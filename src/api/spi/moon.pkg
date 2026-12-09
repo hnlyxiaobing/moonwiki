@@ -1,0 +1,6 @@
+// api/spi: public SPI contract (api:spi@v1).
+// Only depends on core/model and the standard library; must not import the
+// root api, app, cli, platform or eval (enforced by scripts/audit_deps.mbtx).
+import {
+  "moonwiki/moonwiki/src/core/model",
+}

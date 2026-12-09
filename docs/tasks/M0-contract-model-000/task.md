@@ -102,10 +102,10 @@ provides: core:model@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- 上游契约核对：
-- 关键决策：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-09
+- 实际执行目录 / worktree：`D:\MoonBit\moonwiki`，主工作树（非独立 worktree），分支 `task/M0-contract-model-000`（从 main `5737d3b` 切出）
+- 上游契约核对：`M0-infra-audit-000` 已合并，其 report.md §3 明确 `A2 = PASS`；`moon.mod`、`scripts/audit_deps.mbtx` 存在；工具链 `moon 0.1.20261207` / `moonc v1.0.0-rc2+ca74ebe6d`。未发现契约缺陷，未触发 ICR。
+- 关键决策：枚举 `SourceKind`/`FileKind`/`Sensitivity` 用 `pub(all)`（供下游/测试构造）；值对象保持 `pub` 只读、仅经 `make`/`parse` 构造以强制不变量；`RepoPath::compare` 自实现逐 code unit 字典序（本工具链 `String::compare` 为长度优先）；struct 字面量用 `Type::{ }`；无 `?`/`!` 传播操作符，用显式 match；断言用 prelude `assert_true`。详见 report.md §4。
+- `.mbti` 核对：`src/core/model/pkg.generated.mbti` 由 `moon check` 生成，非空，含全部冻结类型与公开构造器；私有辅助函数未导出；未手工编辑。详见 report.md §3。
+- 偏差说明：无功能性偏差。`_build/` 未被 `.gitignore` 覆盖，通过仅暂存白名单文件解决；`moon.mod` 行尾符差异已还原，提交不含其改动；不据此宣称三平台已验证。详见 report.md §6。
+- G1 自检结果：`moon fmt`/`moon fmt --check` 退出 0；`moon check` 退出 0；`moon test src/core/model -v` 与 `moon test` 全项目退出 0（49 passed / 0 failed）；`moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=1 violations=0`）；`moon build --target native` 退出 0。详见 checklist.md / report.md §5。

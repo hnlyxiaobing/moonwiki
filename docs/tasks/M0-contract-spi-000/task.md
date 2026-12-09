@@ -107,11 +107,12 @@ SPI 独立为子包，避免未来根 `src/api` 组装 `app` 时形成 `api -> a
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- core/model `.mbti` 核对：
-- 最小编译 spike：
-- 关键决策：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-09
+- 实际执行目录 / worktree：`d:\MoonBit\moonwiki`，分支 `task/M0-contract-spi-000`（未合并、未推送、未改 INDEX.md）。工具链 `moon 0.1.20261207` / `moonc v1.0.0-rc2` / Windows PowerShell 5。
+- core/model `.mbti` 核对：`src/core/model/pkg.generated.mbti` 存在；`Snapshot`/`FileEntry`/`RepoPath`/`FileKind`/`Sensitivity`/`SourceKind`/`ModelError` 的构造与访问器与本任务用法一致（详见 report.md §A）。未修改 core/model。
+- 最小编译 spike：`target/m0-w0-spikes/spi_spike/`（gitignore，不入 diff）。验证 trait 方法对外部测试包的可见性、数组单元可变状态、自由函数断言与泛型语法（详见 report.md §B）。
+- 关键决策：(1) trait 方法采用「固有 `pub fn` + `pub impl` 委派」双重暴露，解决 `extend`/bare `impl` 不进 `.mbti` 的问题；(2) 假实现跨调用标量状态用长度-1 数组单元承载；(3) 自由辅助函数用 `abort` 而非 `assert_true`，避免 `raise Failure` 级联误报。均不改变契约语义。
+- `.mbti` 核对：`src/api/spi/pkg.generated.mbti` 工具生成、非空（13632 bytes），仅 import `moonbitlang/core/debug` + `src/core/model`；导出 7 个 `pub impl`（四类 SPI），无 app/cli/platform/eval/具体 provider/实验 runtime 泄漏（详见 report.md §C）。
+- 偏差说明：(1) 上述三项工具链驱动的设计选择；(2) scheme-less userinfo 测试用例由 `user:secret@host/repo`（按 authority 规则被接受）改为 `user@host/repo`（被拒绝），匹配已实现 DTO 契约，未改 `git.mbt` 校验逻辑；(3) Windows autocrlf 致 core/model `.mbti` 行尾噪声，提交前 restore 还原。详见 report.md §D。
+- G1 自检结果（退出码均 0）：`moon check`=0（0 errors）；`moon fmt --check src/api/spi`=0；`moon test src/api/spi -v`=58/58；`moon test` 全项目=107/107；`moon run scripts/audit_deps.mbtx`=0（packages=2 violations=0）；`moon build`=0；`moon build --target native`=0。详见 report.md §E。未交付 Session/CLI/NDJSON/默认组装，不宣称真实 provider/三平台/端到端已验证。
+- 评审修复轮 R1（2026-12-09）：G3 交叉评审（review.md，提交 5609023）给出 BLOCKED（1 blocker + 4 minor），已在本分支全部修复并复跑全绿。blocker：`git.mbt` 无 scheme URL 的 authority 不再在首个 `:` 截断（改为仅 `/`/`?`/`#`），`user:secret@host/repo` 现被拒绝并补测；4 minor：`include`→`includes`（消 [0035]）、弃用 API 替换（消 [0020]）、未用句柄加断言（消 [0002]）、report 措辞“包内”→“测试包”。复跑：`moon check` 0 errors（warnings 126→118）、`moon test src/api/spi -v` 60/60、`moon test` 109/109、`audit_deps` 0 violations、`moon build`/`--target native` 0。详见 report.md §H 与 checklist.md R1 小节。未合并 main、未改 INDEX.md、未推远端。

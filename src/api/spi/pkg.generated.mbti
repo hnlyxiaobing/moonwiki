@@ -1,0 +1,412 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/api/spi"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct CancelRegistration {
+  dispose_fn : (Unit) -> Unit
+}
+pub fn CancelRegistration::dispose(Self) -> Unit
+pub fn CancelRegistration::make((Unit) -> Unit) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChangeCandidates {
+  added : Array[String]
+  removed : Array[String]
+  modified : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ChurnData {
+  window : String
+  changed_paths : Array[String]
+  change_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EmbeddingBatch {
+  request_id : String
+  model : String
+  revision : String?
+  dimensions : Int32?
+  items : Array[EmbeddingItem]
+}
+pub fn EmbeddingBatch::dimensions(Self) -> Int32?
+pub fn EmbeddingBatch::fingerprint(Self) -> String
+pub fn EmbeddingBatch::item_count(Self) -> Int32
+pub fn EmbeddingBatch::items(Self) -> ArrayView[EmbeddingItem]
+pub fn EmbeddingBatch::make(String, String, String?, Int32?, Array[EmbeddingItem]) -> Result[Self, SpiError]
+pub fn EmbeddingBatch::model(Self) -> String
+pub fn EmbeddingBatch::request_id(Self) -> String
+pub fn EmbeddingBatch::revision(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EmbeddingCapabilities {
+  max_batch_size : Int32
+  max_dimensions : Int32
+  supports_normalization : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EmbeddingItem {
+  content : String
+}
+pub fn EmbeddingItem::content(Self) -> String
+pub fn EmbeddingItem::make(String) -> Result[Self, SpiError]
+
+#derive(Eq, @debug.Debug)
+pub struct EmbeddingResponse {
+  request_id : String
+  model : String
+  vectors : Array[EmbeddingVector]
+  usage : Usage
+  usage_estimated : Bool
+}
+pub fn EmbeddingResponse::make(String, String, Array[EmbeddingVector], Usage, Bool) -> Result[Self, SpiError]
+pub fn EmbeddingResponse::model(Self) -> String
+pub fn EmbeddingResponse::request_id(Self) -> String
+pub fn EmbeddingResponse::usage(Self) -> Usage
+pub fn EmbeddingResponse::usage_estimated(Self) -> Bool
+pub fn EmbeddingResponse::vectors(Self) -> ArrayView[EmbeddingVector]
+
+#derive(Eq, @debug.Debug)
+pub struct EmbeddingVector {
+  values : Array[Double]
+  dimension : Int32?
+}
+pub fn EmbeddingVector::dimension(Self) -> Int32?
+pub fn EmbeddingVector::make(Array[Double], Int32?) -> Result[Self, SpiError]
+pub fn EmbeddingVector::values(Self) -> ArrayView[Double]
+
+pub struct FakeCancellationToken {
+  cancelled : Array[Bool]
+  callbacks : Array[(Unit) -> Unit]
+  active : Array[Bool]
+}
+pub fn FakeCancellationToken::cancel(Self) -> Unit
+pub fn FakeCancellationToken::is_cancelled(Self) -> Bool
+pub fn FakeCancellationToken::make() -> Self
+pub fn FakeCancellationToken::on_cancel(Self, (Unit) -> Unit) -> CancelRegistration
+pub fn FakeCancellationToken::registered_count(Self) -> Int32
+pub impl CancellationToken for FakeCancellationToken
+
+pub(all) struct FakeFile {
+  path : String
+  content : Array[Byte]
+}
+
+pub struct FakeGitAccess {
+  template_files : Array[FakeFile]
+  template_compare : ChangeCandidates?
+  template_churn : ChurnData?
+  entries : Array[FakeGitEntry]
+  counter : Array[Int32]
+}
+pub fn FakeGitAccess::churn(Self, SnapshotHandle, String) -> Result[ChurnData?, SpiError]
+pub fn FakeGitAccess::compare(Self, SnapshotHandle, SnapshotHandle) -> Result[ChangeCandidates?, SpiError]
+pub fn FakeGitAccess::default() -> Result[Self, SpiError]
+pub fn FakeGitAccess::entry_count(Self) -> Int32
+pub fn FakeGitAccess::make(Array[FakeFile], ChangeCandidates?, ChurnData?) -> Result[Self, SpiError]
+pub fn FakeGitAccess::manifest(Self, SnapshotHandle) -> Result[ManifestStream, SpiError]
+pub fn[T : CancellationToken] FakeGitAccess::prepare(Self, Source, InventoryPolicy, T) -> Result[SnapshotHandle, SpiError]
+pub fn FakeGitAccess::read(Self, SnapshotHandle, String, Int32) -> Result[ReadOutput, SpiError]
+pub fn FakeGitAccess::snapshot_at(Self, Int32) -> @model.Snapshot?
+pub impl GitAccess for FakeGitAccess
+
+type FakeGitEntry
+
+#derive(Eq, @debug.Debug)
+pub struct FileMetadata {
+  entry : @model.FileEntry
+}
+pub fn FileMetadata::entry(Self) -> @model.FileEntry
+pub fn FileMetadata::from_entry(@model.FileEntry) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FinishReason {
+  Stop
+  Length
+  ContentFilter
+  ToolCalls
+  Other(String)
+}
+pub fn FinishReason::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct InventoryPolicy {
+  includes : Array[String]
+  exclude : Array[String]
+  max_files : Int32
+  max_bytes : Int32
+}
+pub fn InventoryPolicy::exclude(Self) -> ArrayView[String]
+pub fn InventoryPolicy::includes(Self) -> ArrayView[String]
+pub fn InventoryPolicy::make(Array[String], Array[String], Int32, Int32) -> Result[Self, SpiError]
+pub fn InventoryPolicy::max_bytes(Self) -> Int32
+pub fn InventoryPolicy::max_files(Self) -> Int32
+pub fn InventoryPolicy::policy_hash(Self) -> String
+
+pub struct ManifestStream {
+  next_fn : (Int32) -> Result[Array[FileMetadata], SpiError]
+}
+pub fn ManifestStream::make((Int32) -> Result[Array[FileMetadata], SpiError]) -> Self
+pub fn ManifestStream::next_batch(Self, Int32) -> Result[Array[FileMetadata], SpiError]
+
+#derive(Eq, @debug.Debug)
+pub struct Message {
+  role : MessageRole
+  content : String
+  name : String?
+}
+pub fn Message::content(Self) -> String
+pub fn Message::make(MessageRole, String, String?) -> Result[Self, SpiError]
+pub fn Message::name(Self) -> String?
+pub fn Message::role(Self) -> MessageRole
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MessageRole {
+  System
+  User
+  Assistant
+  Tool
+}
+pub fn MessageRole::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelCapabilities {
+  max_input_tokens : Int32
+  max_output_tokens : Int32
+  context_window : Int32
+  supports_tools : Bool
+  supports_structured_output : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ModelRequest {
+  request_id : String
+  model : String
+  revision : String?
+  schema : String?
+  language : String?
+  temperature : Double?
+  max_output_tokens : Int32?
+  messages : Array[Message]
+}
+pub fn ModelRequest::fingerprint(Self) -> String
+pub fn ModelRequest::language(Self) -> String?
+pub fn ModelRequest::make(String, String, String?, String?, String?, Double?, Int32?, Array[Message]) -> Result[Self, SpiError]
+pub fn ModelRequest::max_output_tokens(Self) -> Int32?
+pub fn ModelRequest::messages(Self) -> ArrayView[Message]
+pub fn ModelRequest::model(Self) -> String
+pub fn ModelRequest::request_id(Self) -> String
+pub fn ModelRequest::revision(Self) -> String?
+pub fn ModelRequest::schema(Self) -> String?
+pub fn ModelRequest::temperature(Self) -> Double?
+
+#derive(Eq, @debug.Debug)
+pub struct ModelResponse {
+  text : String
+  finish_reason : FinishReason
+  usage : Usage
+  usage_estimated : Bool
+}
+pub fn ModelResponse::finish_reason(Self) -> FinishReason
+pub fn ModelResponse::make(String, FinishReason, Usage, Bool) -> Self
+pub fn ModelResponse::text(Self) -> String
+pub fn ModelResponse::usage(Self) -> Usage
+pub fn ModelResponse::usage_estimated(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct ReadOutput {
+  content : Array[Byte]
+  truncated : Bool
+}
+pub fn ReadOutput::byte_length(Self) -> Int32
+pub fn ReadOutput::content(Self) -> ArrayView[Byte]
+pub fn ReadOutput::make(Array[Byte], Bool) -> Self
+pub fn ReadOutput::truncated(Self) -> Bool
+
+pub struct RecordingEmbeddingProvider {
+  caps : EmbeddingCapabilities
+  scripted : Array[EmbeddingResponse]
+  cursor : Array[Int32]
+  recorded : Array[EmbeddingBatch]
+}
+pub fn RecordingEmbeddingProvider::capabilities(Self) -> EmbeddingCapabilities
+pub fn[T : CancellationToken] RecordingEmbeddingProvider::embed(Self, EmbeddingBatch, T) -> Result[EmbeddingResponse, SpiError]
+pub fn RecordingEmbeddingProvider::make(EmbeddingCapabilities, Array[EmbeddingResponse]) -> Self
+pub fn RecordingEmbeddingProvider::recorded_batches(Self) -> ArrayView[EmbeddingBatch]
+pub fn RecordingEmbeddingProvider::recorded_count(Self) -> Int32
+pub fn RecordingEmbeddingProvider::scripted_remaining(Self) -> Int32
+pub impl EmbeddingProvider for RecordingEmbeddingProvider
+
+pub struct RecordingModelProvider {
+  caps : ModelCapabilities
+  scripted : Array[ModelResponse]
+  cursor : Array[Int32]
+  recorded : Array[ModelRequest]
+}
+pub fn RecordingModelProvider::capabilities(Self) -> ModelCapabilities
+pub fn[T : CancellationToken] RecordingModelProvider::complete(Self, ModelRequest, T) -> Result[ModelResponse, SpiError]
+pub fn RecordingModelProvider::make(ModelCapabilities, Array[ModelResponse]) -> Self
+pub fn RecordingModelProvider::recorded_count(Self) -> Int32
+pub fn RecordingModelProvider::recorded_requests(Self) -> ArrayView[ModelRequest]
+pub fn RecordingModelProvider::scripted_remaining(Self) -> Int32
+pub impl ModelProvider for RecordingModelProvider
+
+pub struct RecordingProgressSink {
+  events : Array[RunEvent]
+  fail_at : Array[Int32]
+}
+pub fn RecordingProgressSink::emit(Self, RunEvent) -> Result[Unit, SpiError]
+pub fn RecordingProgressSink::event_at(Self, Int32) -> RunEvent?
+pub fn RecordingProgressSink::event_count(Self) -> Int32
+pub fn RecordingProgressSink::events(Self) -> ArrayView[RunEvent]
+pub fn RecordingProgressSink::make() -> Self
+pub fn RecordingProgressSink::with_failure(Int32) -> Self
+pub impl ProgressSink for RecordingProgressSink
+
+pub struct ReplayEmbeddingProvider {
+  caps : EmbeddingCapabilities
+  keys : Array[String]
+  responses : Array[EmbeddingResponse]
+  consumed : Array[Bool]
+}
+pub fn ReplayEmbeddingProvider::add(Self, String, EmbeddingResponse) -> Unit
+pub fn ReplayEmbeddingProvider::capabilities(Self) -> EmbeddingCapabilities
+pub fn[T : CancellationToken] ReplayEmbeddingProvider::embed(Self, EmbeddingBatch, T) -> Result[EmbeddingResponse, SpiError]
+pub fn ReplayEmbeddingProvider::entry_count(Self) -> Int32
+pub fn ReplayEmbeddingProvider::make(EmbeddingCapabilities) -> Self
+pub impl EmbeddingProvider for ReplayEmbeddingProvider
+
+pub struct ReplayModelProvider {
+  caps : ModelCapabilities
+  keys : Array[String]
+  responses : Array[ModelResponse]
+  consumed : Array[Bool]
+}
+pub fn ReplayModelProvider::add(Self, String, ModelResponse) -> Unit
+pub fn ReplayModelProvider::capabilities(Self) -> ModelCapabilities
+pub fn[T : CancellationToken] ReplayModelProvider::complete(Self, ModelRequest, T) -> Result[ModelResponse, SpiError]
+pub fn ReplayModelProvider::entry_count(Self) -> Int32
+pub fn ReplayModelProvider::make(ModelCapabilities) -> Self
+pub impl ModelProvider for ReplayModelProvider
+
+#derive(@debug.Debug)
+pub struct RunEvent {
+  kind : String
+  run_id : String
+  sequence : Int32
+  payload : RunEventPayload
+  timestamp_ns : Int64?
+}
+pub fn RunEvent::kind(Self) -> String
+pub fn RunEvent::make(String, String, Int32, RunEventPayload, Int64?) -> Result[Self, SpiError]
+pub fn RunEvent::payload(Self) -> RunEventPayload
+pub fn RunEvent::run_id(Self) -> String
+pub fn RunEvent::sequence(Self) -> Int32
+pub fn RunEvent::timestamp_ns(Self) -> Int64?
+
+#derive(@debug.Debug)
+pub(all) enum RunEventPayload {
+  Text(String)
+  Stage(String)
+  Usage(Usage)
+  Metric(String, Double)
+  Error(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct SnapshotHandle {
+  snapshot_id : String
+}
+pub fn SnapshotHandle::make(String) -> Result[Self, SpiError]
+pub fn SnapshotHandle::snapshot_id(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Source {
+  url : String?
+  local_path : String?
+  branch : String?
+  tag : String?
+  commit : String?
+  subdir : String
+}
+pub fn Source::branch(Self) -> String?
+pub fn Source::commit(Self) -> String?
+pub fn Source::is_local(Self) -> Bool
+pub fn Source::is_remote(Self) -> Bool
+pub fn Source::local_path(Self) -> String?
+pub fn Source::make_git(String, String?, String?, String?, String) -> Result[Self, SpiError]
+pub fn Source::make_local(String, String) -> Result[Self, SpiError]
+pub fn Source::subdir(Self) -> String
+pub fn Source::tag(Self) -> String?
+pub fn Source::url(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SpiError {
+  Cancelled
+  InvalidSource(String)
+  InvalidPolicy(String)
+  InvalidArgument(String)
+  PathNotFound(String)
+  SnapshotNotFound(String)
+  Provider(String)
+  ReplayMiss(String)
+  ReplayConsumed(String)
+  ScriptExhausted(String)
+  DimensionMismatch(String)
+  EmptyBatch
+  Sink(String)
+}
+pub fn SpiError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Usage {
+  input_tokens : Int32
+  output_tokens : Int32
+  total_tokens : Int32
+}
+pub fn Usage::input_tokens(Self) -> Int32
+pub fn Usage::make(Int32, Int32, Int32) -> Result[Self, SpiError]
+pub fn Usage::output_tokens(Self) -> Int32
+pub fn Usage::total_tokens(Self) -> Int32
+
+// Type aliases
+
+// Traits
+pub trait CancellationToken {
+  fn is_cancelled(Self) -> Bool
+  fn on_cancel(Self, (Unit) -> Unit) -> CancelRegistration
+  fn cancel(Self) -> Unit
+}
+
+pub trait EmbeddingProvider {
+  fn capabilities(Self) -> EmbeddingCapabilities
+  fn[T : CancellationToken] embed(Self, EmbeddingBatch, T) -> Result[EmbeddingResponse, SpiError]
+}
+
+pub trait GitAccess {
+  fn[T : CancellationToken] prepare(Self, Source, InventoryPolicy, T) -> Result[SnapshotHandle, SpiError]
+  fn manifest(Self, SnapshotHandle) -> Result[ManifestStream, SpiError]
+  fn read(Self, SnapshotHandle, String, Int32) -> Result[ReadOutput, SpiError]
+  fn compare(Self, SnapshotHandle, SnapshotHandle) -> Result[ChangeCandidates?, SpiError]
+  fn churn(Self, SnapshotHandle, String) -> Result[ChurnData?, SpiError]
+}
+
+pub trait ModelProvider {
+  fn capabilities(Self) -> ModelCapabilities
+  fn[T : CancellationToken] complete(Self, ModelRequest, T) -> Result[ModelResponse, SpiError]
+}
+
+pub trait ProgressSink {
+  fn emit(Self, RunEvent) -> Result[Unit, SpiError]
+}

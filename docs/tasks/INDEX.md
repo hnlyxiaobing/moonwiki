@@ -14,7 +14,7 @@
 
 | task_id | 标题 | 状态 | 依赖 | 子 Agent |
 |---|---|---|---|---|
-| M0-infra-audit-000 | 建立 moon.mod、依赖审计与 CI 基线 | dispatched | 无 | moonbit-platform-dev |
+| M0-infra-audit-000 | 建立 moon.mod、依赖审计与 CI 基线 | merged | 无 | moonbit-platform-dev |
 | M0-contract-model-000 | 冻结 core:model@v1 快照与证据值对象 | drafted | M0-infra-audit-000 | moonbit-core-dev |
 | M0-contract-spi-000 | 冻结 api:spi@v1 公共 DTO、四类 SPI 与离线假实现 | drafted | M0-contract-model-000 | moonbit-entry-dev |
 
@@ -22,7 +22,7 @@
 
 | 契约 | 产出任务 | 冻结状态 | 冻结依据 |
 |---|---|---|---|
-| infra:toolchain@v1 | M0-infra-audit-000 | 未冻结（drafted） | moon.mod、A2/A3 证据、依赖审计自测、CI 脚手架 |
+| infra:toolchain@v1 | M0-infra-audit-000 | 已冻结（merged @ 6910642） | moon.mod、A2 PASS/A3 degraded 证据、依赖审计自测、CI 脚手架 |
 | core:model@v1 | M0-contract-model-000 | 未冻结（drafted） | 工具生成的 .mbti、L0 契约测试、最小内存样例 |
 | api:spi@v1 | M0-contract-spi-000 | 未冻结（drafted） | 工具生成的 .mbti、L0 契约测试、Recording/Replay 假实现 |
 

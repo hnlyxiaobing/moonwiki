@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | M0-infra-audit-000 | 建立 moon.mod、依赖审计与 CI 基线 | merged | 无 | moonbit-platform-dev |
 | M0-contract-model-000 | 冻结 core:model@v1 快照与证据值对象 | merged | M0-infra-audit-000 | moonbit-core-dev |
-| M0-contract-spi-000 | 冻结 api:spi@v1 公共 DTO、四类 SPI 与离线假实现 | drafted | M0-contract-model-000 | moonbit-entry-dev |
+| M0-contract-spi-000 | 冻结 api:spi@v1 公共 DTO、四类 SPI 与离线假实现 | dispatched | M0-contract-model-000 | moonbit-entry-dev |
 
 ## 契约登记
 

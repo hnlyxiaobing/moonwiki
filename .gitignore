@@ -1,0 +1,9 @@
+# MoonBit build output
+target/
+
+# Mooncakes registry modules
+.mooncakes/
+
+# OS artifacts
+.DS_Store
+Thumbs.db

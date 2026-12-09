@@ -1,0 +1,3 @@
+import {
+  "mw_core_imports_app/src/app/runner" @runner,
+}

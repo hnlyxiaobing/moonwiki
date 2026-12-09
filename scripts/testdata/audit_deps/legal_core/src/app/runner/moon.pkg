@@ -1,0 +1,4 @@
+import {
+  "mw_legal_core/src/core/model" @model,
+  "mw_legal_core/src/core/domain" @domain,
+}

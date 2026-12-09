@@ -1,0 +1,4 @@
+import {
+  "mw_legal_core/src/api/spi" @spi,
+  "mw_legal_core/src/core/model" @model,
+}

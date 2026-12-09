@@ -1,0 +1,681 @@
+----
+import {
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/json" @json,
+  "moonbitlang/core/async/fs" @fs,
+  "moonbitlang/core/async/process" @process,
+}
+----
+
+// Dependency-direction audit for the MoonWiki module.
+//
+// Evidence source preference:
+//   1. `moon tree --package --target native --json` (toolchain-backed, gives
+//      package nodes with rel paths and import edges).
+//   2. Deterministic scan of each `moon.pkg` import block when `moon tree`
+//      cannot run (malformed manifest, missing toolchain). This is a manifest
+//      scan, NOT a loose regex over source files.
+//
+// The script never initiates network access; it only reads local files and may
+// spawn the local `moon` toolchain. Expected failures are reported as
+// diagnostic messages and a non-zero exit code, never via panic/abort.
+
+// ---------------------------------------------------------------------------
+// Zone model
+// ---------------------------------------------------------------------------
+
+#derive(Eq)
+enum Zone {
+  Core
+  App
+  Cli
+  ApiRoot
+  ApiSpi
+  Platform
+  Eval
+  Unknown
+}
+
+fn zone_name(z : Zone) -> String {
+  match z {
+    Core => "core"
+    App => "app"
+    Cli => "cli"
+    ApiRoot => "api(root)"
+    ApiSpi => "api/spi"
+    Platform => "platform"
+    Eval => "eval"
+    Unknown => "unknown"
+  }
+}
+
+// Normalize a path to forward slashes without leading "./", leading "/" or
+// trailing "/".
+fn norm(p : String) -> String {
+  let s = p.replace_all(old="\\", new="/")
+  let mut t = s
+  while t.has_prefix("./") {
+    t = t[2:].to_owned()
+  }
+  while t.has_prefix("/") {
+    t = t[1:].to_owned()
+  }
+  while t.has_suffix("/") {
+    t = t[: t.length() - 1].to_owned()
+  }
+  t
+}
+
+// Strip a leading "src/" segment (the module source root). Returns the logical
+// package path used for zone classification, e.g. "src/core/model" -> "core/model".
+fn strip_src(rel : String) -> String {
+  if rel.has_prefix("src/") {
+    rel[4:].to_owned()
+  } else if rel == "src" {
+    ""
+  } else {
+    rel
+  }
+}
+
+fn classify(rel0 : String) -> Zone {
+  let r = strip_src(norm(rel0))
+  if r == "" {
+    return Unknown
+  }
+  if r == "core" || r.has_prefix("core/") {
+    Core
+  } else if r == "app" || r.has_prefix("app/") {
+    App
+  } else if r == "cli" || r.has_prefix("cli/") {
+    Cli
+  } else if r == "eval" || r.has_prefix("eval/") {
+    Eval
+  } else if r == "platform" || r.has_prefix("platform/") {
+    Platform
+  } else if r == "api" || r.has_prefix("api/") {
+    if r == "api/spi" || r.has_prefix("api/spi/") {
+      ApiSpi
+    } else {
+      ApiRoot
+    }
+  } else {
+    Unknown
+  }
+}
+
+fn is_core_model(rel : String) -> Bool {
+  let r = strip_src(norm(rel))
+  r == "core/model" || r.has_prefix("core/model/")
+}
+
+// ---------------------------------------------------------------------------
+// Graph model
+// ---------------------------------------------------------------------------
+
+struct Pkg {
+  rel : String
+  zone : Zone
+}
+
+struct Imported {
+  rel : String
+  zone : Zone
+}
+
+struct Node {
+  pkg : Pkg
+  imports : Array[Imported]
+}
+
+struct Violation {
+  pkg : String
+  imported : String
+  reason : String
+}
+
+// ---------------------------------------------------------------------------
+// moon.pkg import-block parser (deterministic manifest scan)
+// ---------------------------------------------------------------------------
+
+// Extract every quoted package path that appears inside an `import { ... }`
+// block. Comments (// and /* */) and braces outside import blocks are ignored.
+// Returns Err with a diagnostic on malformed input (unbalanced braces,
+// unterminated string).
+fn parse_imports(text : String) -> Result[Array[String], String] {
+  let imports : Array[String] = []
+  let mut in_string = false
+  let mut escape = false
+  let mut line_comment = false
+  let mut block_comment = false
+  let mut in_import = false
+  let mut depth = 0
+  let mut current = ""
+  let mut word = ""
+  let mut last_word = ""
+  let mut prev = ' '
+  for ch in text {
+    if line_comment {
+      if ch == '\n' {
+        line_comment = false
+      }
+      prev = ch
+      continue
+    }
+    if block_comment {
+      if prev == '*' && ch == '/' {
+        block_comment = false
+      }
+      prev = ch
+      continue
+    }
+    if in_string {
+      if escape {
+        escape = false
+        current = current + ch.to_string()
+      } else if ch == '\\' {
+        escape = true
+        current = current + ch.to_string()
+      } else if ch == '"' {
+        in_string = false
+        if in_import {
+          imports.push(current)
+        }
+        current = ""
+      } else {
+        current = current + ch.to_string()
+      }
+      prev = ch
+      continue
+    }
+    // not in string / comment
+    if prev == '/' && ch == '/' {
+      line_comment = true
+      prev = ch
+      continue
+    }
+    if prev == '/' && ch == '*' {
+      block_comment = true
+      prev = ch
+      continue
+    }
+    if ch == '"' {
+      in_string = true
+      current = ""
+      prev = ch
+      continue
+    }
+    let is_ident = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+      (ch >= '0' && ch <= '9') || ch == '_'
+    if is_ident {
+      word = word + ch.to_string()
+      prev = ch
+      continue
+    }
+    // non-identifier char: finalize the current word
+    if word.length() > 0 {
+      last_word = word
+      word = ""
+    }
+    if ch == '{' {
+      if !in_import {
+        if last_word == "import" {
+          in_import = true
+          depth = 1
+          last_word = ""
+        }
+      } else {
+        depth = depth + 1
+      }
+    } else if ch == '}' {
+      if in_import {
+        depth = depth - 1
+        if depth == 0 {
+          in_import = false
+        }
+      }
+    }
+    prev = ch
+  }
+  if in_string {
+    return Err("unterminated string")
+  }
+  if in_import || depth != 0 {
+    return Err("unbalanced import block braces")
+  }
+  Ok(imports)
+}
+
+// ---------------------------------------------------------------------------
+// Filesystem collection (fallback evidence source)
+// ---------------------------------------------------------------------------
+
+fn skip_dir(dir : String) -> Bool {
+  let d = norm(dir)
+  fn is_skip(d : String, name : String) -> Bool {
+    d == name || d.has_suffix("/" + name)
+  }
+  is_skip(d, "_build") || is_skip(d, ".git") || is_skip(d, ".moon") ||
+    is_skip(d, "target") || is_skip(d, "node_modules") || is_skip(d, ".mooncakes") ||
+    is_skip(d, ".trae")
+}
+
+fn rel_from_path(root : String, abs : String) -> String {
+  let r = norm(root)
+  let a = norm(abs)
+  let prefix = r + "/"
+  let mid = if a.has_prefix(prefix) {
+    a[prefix.length():].to_owned()
+  } else {
+    a
+  }
+  let suffix = "/moon.pkg"
+  if mid.has_suffix(suffix) {
+    mid[: mid.length() - suffix.length()].to_owned()
+  } else {
+    mid
+  }
+}
+
+struct FoundPkg {
+  abs : String
+  rel : String
+}
+
+struct KnownPkg {
+  rel : String
+  zone : Zone
+}
+
+struct Resolved {
+  rel : String
+  zone : Zone
+}
+
+// Resolve an import string to a local package (rel, zone). Returns None for
+// standard-library (`moonbitlang/...`) or external/unmatched imports, which are
+// not subject to the internal zone rules.
+fn resolve_local(imp : String, known : Array[KnownPkg]) -> Resolved? {
+  if imp.has_prefix("moonbitlang/") {
+    return None
+  }
+  let mut best : Resolved? = None
+  for k in known {
+    if k.rel == "" {
+      continue
+    }
+    let matches = imp == k.rel || imp.has_suffix("/" + k.rel)
+    if matches {
+      let better = match best {
+        None => true
+        Some(b) => k.rel.length() > b.rel.length()
+      }
+      if better {
+        best = Some(Resolved::{ rel: k.rel, zone: k.zone })
+      }
+    }
+  }
+  best
+}
+
+async fn collect_src_pkgs(root : String) -> Result[Array[FoundPkg], String] {
+  let found : Array[FoundPkg] = []
+  try {
+    @fs.walk(
+      root,
+      fn(dir, names) {
+        for name in names {
+          if name == "moon.pkg" {
+            let abs = norm(dir) + "/" + name
+            let rel = rel_from_path(root, abs)
+            if rel.has_prefix("src/") {
+              found.push(FoundPkg::{ abs: abs, rel: rel })
+            }
+          }
+        }
+      },
+      exclude=skip_dir,
+    )
+  } catch {
+    _ => return Err("filesystem walk failed in " + root)
+  }
+  Ok(found)
+}
+
+async fn load_via_scan(root : String) -> Result[Array[Node], String] {
+  let found = match collect_src_pkgs(root) {
+    Ok(x) => x
+    Err(e) => return Err(e)
+  }
+  let known : Array[KnownPkg] = []
+  for f in found {
+    known.push(KnownPkg::{ rel: f.rel, zone: classify(f.rel) })
+  }
+  let nodes : Array[Node] = []
+  for f in found {
+    let zone = classify(f.rel)
+    let text = try {
+      @fs.read_text(f.abs)
+    } catch {
+      _ => return Err("cannot read moon.pkg: " + f.abs)
+    }
+    let imp_strings = match parse_imports(text) {
+      Ok(x) => x
+      Err(msg) => return Err("malformed moon.pkg (" + f.rel + "): " + msg)
+    }
+    let imps : Array[Imported] = []
+    for imp in imp_strings {
+      match resolve_local(imp, known) {
+        Some(r) => imps.push(Imported::{ rel: r.rel, zone: r.zone })
+        None => ()
+      }
+    }
+    nodes.push(Node::{ pkg: Pkg::{ rel: f.rel, zone: zone }, imports: imps })
+  }
+  Ok(nodes)
+}
+
+// ---------------------------------------------------------------------------
+// moon tree loader (preferred evidence source)
+// ---------------------------------------------------------------------------
+
+#derive(@json.FromJson)
+struct TreeNode {
+  rel : String
+}
+
+#derive(@json.FromJson)
+struct TreeEdge {
+  from : Int
+  to : Int
+}
+
+#derive(@json.FromJson)
+struct TreeOutput {
+  status : String
+  nodes : Array[TreeNode]
+  edges : Array[TreeEdge]
+}
+
+async fn load_via_tree(root : String) -> Result[Array[Node], String] {
+  let result = try {
+    @process.run(
+      "moon",
+      ["tree", "--package", "--target", "native", "--json"],
+      stdout=Collect,
+      cwd=root,
+    )
+  } catch {
+    _ => return Err("cannot spawn moon tree")
+  }
+  if result.exit_code != 0 {
+    return Err("moon tree exited " + result.exit_code.to_string())
+  }
+  let stdout = try {
+    result.stdout_text()
+  } catch {
+    _ => return Err("moon tree output is not valid utf-8")
+  }
+  let parsed = try {
+    @json.parse(stdout)
+  } catch {
+    _ => return Err("moon tree output is not valid json")
+  }
+  let tree : TreeOutput = try {
+    @json.from_json(parsed)
+  } catch {
+    _ => return Err("failed to decode moon tree json")
+  }
+  if tree.status != "success" {
+    return Err("moon tree status: " + tree.status)
+  }
+  // Build a zone table indexed like tree.nodes.
+  let zones : Array[Zone] = []
+  let rels : Array[String] = []
+  for n in tree.nodes {
+    let rel = norm(n.rel)
+    rels.push(rel)
+    zones.push(classify(rel))
+  }
+  let nodes : Array[Node] = []
+  let mut idx = 0
+  for _ in tree.nodes {
+    let rel = rels[idx]
+    let imps : Array[Imported] = []
+    let mut e = 0
+    while e < tree.edges.length() {
+      let edge = tree.edges[e]
+      if edge.from == idx && edge.to >= 0 && edge.to < rels.length() {
+        let trel = rels[edge.to]
+        imps.push(Imported::{ rel: trel, zone: zones[edge.to] })
+      }
+      e = e + 1
+    }
+    if rel.has_prefix("src/") {
+      nodes.push(Node::{ pkg: Pkg::{ rel: rel, zone: zones[idx] }, imports: imps })
+    }
+    idx = idx + 1
+  }
+  Ok(nodes)
+}
+
+// ---------------------------------------------------------------------------
+// Rule engine
+// ---------------------------------------------------------------------------
+
+fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
+  // Unknown import target is always undecidable.
+  if imp_zone == Unknown {
+    return Some("imports package with undecidable zone: " + imp_rel)
+  }
+  match pkg_zone {
+    Core => {
+      if imp_zone == Core {
+        None
+      } else {
+        Some("core may not depend on " + zone_name(imp_zone))
+      }
+    }
+    ApiSpi => {
+      // api/spi only depends on core/model and the standard library.
+      if imp_zone == Core {
+        if is_core_model(imp_rel) {
+          None
+        } else {
+          Some("api/spi may only depend on core/model, got: " + imp_rel)
+        }
+      } else {
+        Some("api/spi may not depend on " + zone_name(imp_zone))
+      }
+    }
+    App => {
+      // app only depends on core, other app packages and the api/spi boundary.
+      if imp_zone == Core || imp_zone == App || imp_zone == ApiSpi {
+        None
+      } else {
+        Some("app may not depend on " + zone_name(imp_zone) +
+          " (providers/cli/root-api/eval forbidden)")
+      }
+    }
+    Cli => {
+      // cli only goes through api (root assembly or spi).
+      if imp_zone == ApiRoot || imp_zone == ApiSpi || imp_zone == Cli {
+        None
+      } else {
+        Some("cli may not depend on " + zone_name(imp_zone) + " (must go through api)")
+      }
+    }
+    ApiRoot => {
+      // api is the assembly root; it must not pull in cli or eval.
+      if imp_zone == Core || imp_zone == App || imp_zone == ApiRoot ||
+        imp_zone == ApiSpi || imp_zone == Platform {
+        None
+      } else {
+        Some("api(root) may not depend on " + zone_name(imp_zone))
+      }
+    }
+    Platform => {
+      // platform adapters implement spi; they must not depend on app/cli/root-api.
+      if imp_zone == Core || imp_zone == ApiSpi || imp_zone == Platform {
+        None
+      } else {
+        Some("platform may not depend on " + zone_name(imp_zone))
+      }
+    }
+    Eval => {
+      // eval is an independent dev tool; its own dependencies are not gated by
+      // the product closure rules (the rule is that product must not depend on eval).
+      None
+    }
+    Unknown => {
+      Some("package has undecidable zone")
+    }
+  }
+}
+
+fn check(nodes : Array[Node]) -> Array[Violation] {
+  let violations : Array[Violation] = []
+  for node in nodes {
+    if node.pkg.zone == Unknown {
+      violations.push(
+        Violation::{ pkg: node.pkg.rel, imported: "", reason: "package has undecidable zone" },
+      )
+    }
+    for imp in node.imports {
+      if imp.rel == node.pkg.rel {
+        continue
+      }
+      match reason_for(node.pkg.zone, imp.zone, imp.rel) {
+        Some(reason) => violations.push(
+          Violation::{ pkg: node.pkg.rel, imported: imp.rel, reason: reason },
+        )
+        None => ()
+      }
+    }
+  }
+  violations
+}
+
+// ---------------------------------------------------------------------------
+// Audit entry points
+// ---------------------------------------------------------------------------
+
+async fn audit_root(root : String) -> Int {
+  let nodes = match load_via_tree(root) {
+    Ok(n) => {
+      println("audit: source=moon_tree root=" + root)
+      n
+    }
+    Err(e) => {
+      println("audit: moon_tree unavailable (" + e + "); falling back to moon.pkg scan")
+      match load_via_scan(root) {
+        Ok(n) => n
+        Err(e2) => {
+          println("audit: scan failed: " + e2)
+          return 1
+        }
+      }
+    }
+  }
+  let violations = check(nodes)
+  println(
+    "audit: packages=" + nodes.length().to_string() + " violations=" +
+      violations.length().to_string(),
+  )
+  for v in violations {
+    if v.imported == "" {
+      println("VIOLATION: " + v.pkg + " : " + v.reason)
+    } else {
+      println("VIOLATION: " + v.pkg + " -> " + v.imported + " : " + v.reason)
+    }
+  }
+  if violations.length() == 0 {
+    0
+  } else {
+    1
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Self-test
+// ---------------------------------------------------------------------------
+
+struct Fixture {
+  name : String
+  expect_zero : Bool
+}
+
+fn testdata_base() -> String {
+  let cwd = match @env.current_dir() {
+    Some(d) => d
+    None => "."
+  }
+  norm(cwd) + "/scripts/testdata/audit_deps"
+}
+
+async fn self_test() -> Int {
+  let base = testdata_base()
+  let fixtures : Array[Fixture] = [
+    Fixture::{ name: "legal_core", expect_zero: true },
+    Fixture::{ name: "core_imports_app", expect_zero: false },
+    Fixture::{ name: "app_imports_provider", expect_zero: false },
+    Fixture::{ name: "cli_bypasses_api", expect_zero: false },
+    Fixture::{ name: "product_imports_eval", expect_zero: false },
+    Fixture::{ name: "malformed_pkg", expect_zero: false },
+    Fixture::{ name: "unknown_zone", expect_zero: false },
+  ]
+  let mut all_ok = true
+  for f in fixtures {
+    let path = base + "/" + f.name
+    let code = audit_root(path)
+    let ok = (code == 0) == f.expect_zero
+    let label = if ok { "PASS" } else { "FAIL" }
+    println(
+      "self-test: " + f.name + " expect_zero=" + f.expect_zero.to_string() +
+        " got=" + code.to_string() + " => " + label,
+    )
+    if !ok {
+      all_ok = false
+    }
+  }
+  let summary = if all_ok { "ALL PASS" } else { "SOME FAILED" }
+  println("self-test: " + summary)
+  if all_ok {
+    0
+  } else {
+    1
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async fn main {
+  let args = @env.args()
+  let mut self_test_mode = false
+  let mut root : String? = None
+  let mut i = 0
+  while i < args.length() {
+    let a = args[i]
+    if a == "--self-test" {
+      self_test_mode = true
+    } else if a == "--root" {
+      if i + 1 < args.length() {
+        root = Some(args[i + 1])
+        i = i + 1
+      }
+    }
+    i = i + 1
+  }
+  let code = if self_test_mode {
+    self_test()
+  } else {
+    let r = match root {
+      Some(x) => x
+      None => "."
+    }
+    audit_root(r)
+  }
+  @env.exit(code)
+}

@@ -100,11 +100,11 @@ provides: infra:toolchain@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- A2 结论与证据：
-- A3 结论与证据：
-- A4 规则字节数：
-- 关键决策：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-09
+- 实际执行目录 / worktree：`D:\MoonBit\moonwiki`，分支 `task/M0-infra-audit-000`；非独立 worktree（见 A3）。
+- A2 结论与证据：**PASS**。`target/m0-w0-spikes/a2` 两包模块根 `moon.mod` 仅 name/version/preferred_target，未登记任何包，`moon tree --package --target native --json` 仍输出 `nodes:[src/app, src/core]` 与 `edges:[{from:0,to:1}]`。详见 `report.md` §3。
+- A3 结论与证据：**degraded**。`git rev-parse --git-dir` 与 `--git-common-dir` 均为 `.git`，同主工作树非独立 worktree；同目录串行执行 `moon check`/`moon test`/native 脚本运行均通过。详见 `report.md` §2。
+- A4 规则字节数：`.trae/rules/**` 共 6 文件 **8898 字节**，< 32K；只读未改。详见 `report.md` §4。
+- 关键决策：审计主证据用 `moon tree --json`，`moon.pkg` import 块确定性扫描为降级（仅畸形包触发）；脚本只依赖 `moonbitlang/core/*`，禁用会触发网络的外部包；只审计 `src/` 下包以排除夹具与缓存；预期失败用非零退出而非 panic。详见 `report.md` §5。
+- 偏差说明：A3=degraded（有证据）；CI remote=unverified（未触发远端）；`moon test` 与 `moon build --target native` 为 structural baseline（0 产品包）。详见 `report.md` §10 与 `checklist.md` §5。
+- G1 自检结果：§5.1–§5.9、§5.12 全部 PASS（退出码见 `report.md` §6/§7）；§5.10 最终清理后 `git status --short` 干净；§5.11 CI 静态核对、远端标 unverified。无 BLOCKED 项。

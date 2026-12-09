@@ -1,0 +1,138 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/model"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn sample_entries() -> Result[Array[FileEntry], ModelError]
+
+pub fn sample_evidence() -> Result[Evidence, ModelError]
+
+pub fn sample_snapshot() -> Result[Snapshot, ModelError]
+
+pub fn sample_snapshot_local() -> Result[Snapshot, ModelError]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Evidence {
+  evidence_id : String
+  path : RepoPath
+  start_line : Int32
+  end_line : Int32
+  content_hash : String
+  excerpt_hash : String
+}
+pub fn Evidence::content_hash(Self) -> String
+pub fn Evidence::end_line(Self) -> Int32
+pub fn Evidence::evidence_id(Self) -> String
+pub fn Evidence::excerpt_hash(Self) -> String
+pub fn Evidence::make(String, RepoPath, Int32, Int32, String, String) -> Result[Self, ModelError]
+pub fn Evidence::path(Self) -> RepoPath
+pub fn Evidence::start_line(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct FileEntry {
+  path : RepoPath
+  size : Int32
+  language : String
+  kind : FileKind
+  content_hash : String
+  eligible : Bool
+  skip_reason : String?
+  sensitivity : Sensitivity
+}
+pub fn FileEntry::content_hash(Self) -> String
+pub fn FileEntry::eligible(Self) -> Bool
+pub fn FileEntry::kind(Self) -> FileKind
+pub fn FileEntry::language(Self) -> String
+pub fn FileEntry::make(RepoPath, Int32, String, FileKind, String, Bool, String?, Sensitivity) -> Result[Self, ModelError]
+pub fn FileEntry::path(Self) -> RepoPath
+pub fn FileEntry::sensitivity(Self) -> Sensitivity
+pub fn FileEntry::size(Self) -> Int32
+pub fn FileEntry::skip_reason(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileKind {
+  Source
+  Documentation
+  Config
+  Manifest
+  Test
+  Other
+}
+
+#derive(Eq, @debug.Debug)
+pub enum ModelError {
+  EmptyPath
+  AbsolutePath
+  DriveLetter
+  UNCPath
+  Backslash
+  NulChar
+  DotSegment
+  DotDotSegment
+  EmptySegment
+  EmptyIdentity(String)
+  DuplicatePath(String)
+  NegativeSize
+  MissingSkipReason
+  UnexpectedSkipReason
+  LocalDirectoryCommit
+  InvalidSubdir
+  InvalidLineRange(String)
+  EvidencePathNotFound(String)
+  EvidenceFileNotEligible(String)
+  EvidenceContentHashMismatch(String)
+}
+pub fn ModelError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct RepoPath {
+  path : String
+}
+pub fn RepoPath::compare(Self, Self) -> Int32
+pub fn RepoPath::parse(String) -> Result[Self, ModelError]
+pub fn RepoPath::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Sensitivity {
+  Unknown
+  Normal
+  Sensitive
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Snapshot {
+  snapshot_id : String
+  commit : String?
+  source_kind : SourceKind
+  subdir : String
+  inventory_policy_hash : String
+  manifest_hash : String
+  entries : Array[FileEntry]
+}
+pub fn Snapshot::check_evidence(Self, Evidence) -> Result[Unit, ModelError]
+pub fn Snapshot::commit(Self) -> String?
+pub fn Snapshot::entries(Self) -> ArrayView[FileEntry]
+pub fn Snapshot::entry_count(Self) -> Int32
+pub fn Snapshot::find_entry(Self, RepoPath) -> FileEntry?
+pub fn Snapshot::inventory_policy_hash(Self) -> String
+pub fn Snapshot::make(String, String?, SourceKind, String, String, String, Array[FileEntry]) -> Result[Self, ModelError]
+pub fn Snapshot::manifest_hash(Self) -> String
+pub fn Snapshot::snapshot_id(Self) -> String
+pub fn Snapshot::source_kind(Self) -> SourceKind
+pub fn Snapshot::subdir(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SourceKind {
+  Git
+  LocalDirectory
+}
+
+// Type aliases
+
+// Traits

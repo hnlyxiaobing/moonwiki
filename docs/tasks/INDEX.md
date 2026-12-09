@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | M0-infra-audit-000 | 建立 moon.mod、依赖审计与 CI 基线 | merged | 无 | moonbit-platform-dev |
 | M0-contract-model-000 | 冻结 core:model@v1 快照与证据值对象 | merged | M0-infra-audit-000 | moonbit-core-dev |
-| M0-contract-spi-000 | 冻结 api:spi@v1 公共 DTO、四类 SPI 与离线假实现 | dispatched | M0-contract-model-000 | moonbit-entry-dev |
+| M0-contract-spi-000 | 冻结 api:spi@v1 公共 DTO、四类 SPI 与离线假实现 | merged | M0-contract-model-000 | moonbit-entry-dev |
 
 ## 契约登记
 
@@ -24,7 +24,7 @@
 |---|---|---|---|
 | infra:toolchain@v1 | M0-infra-audit-000 | 已冻结（merged @ 6910642） | moon.mod、A2 PASS/A3 degraded 证据、依赖审计自测、CI 脚手架 |
 | core:model@v1 | M0-contract-model-000 | 已冻结（merged @ 45c05c3） | 工具生成的 .mbti、L0 契约测试（49 项）、最小内存样例 |
-| api:spi@v1 | M0-contract-spi-000 | 未冻结（drafted） | 工具生成的 .mbti、L0 契约测试、Recording/Replay 假实现 |
+| api:spi@v1 | M0-contract-spi-000 | 已冻结（merged @ 6245faa，G3 R1 闭环） | 工具生成的 .mbti、L0 契约测试（spi 60 项）、Recording/Replay 假实现 |
 
 ## W0 合并队列
 

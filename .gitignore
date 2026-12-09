@@ -4,6 +4,14 @@ target/
 # Mooncakes registry modules
 .mooncakes/
 
+# Trae local state (agents/rules stay versioned)
+.trae/*
+!.trae/agents/
+!.trae/rules/
+
+# Trae screenshots
+.screenshots/
+
 # OS artifacts
 .DS_Store
 Thumbs.db

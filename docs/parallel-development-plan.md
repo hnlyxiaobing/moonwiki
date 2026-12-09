@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.0 |
+| 文档版本 | v1.1（v1.0 基础上新增 §5.2.1 主控提示词模板：派发模板与评审模板） |
 | 状态 | 方案设计稿，待按 §5.7 假设清单逐项验证后落地 |
 | 日期 | 2026-12-09 |
 | 上游依据 | [系统架构](system-architecture.md) v2.0 |
@@ -241,7 +241,7 @@ provides: core:graph@v1            # 本任务冻结交付的契约（ModuleGrap
 | G3 交叉评审 | G2 之前 | `moonbit-reviewer`（非作者） | 按 §4.4 清单评审，产出 review.md：blocker/major/minor 分级；blocker 存在则退回修复（上限 2 轮，仍失败升级主控） |
 | G4 阶段门禁 | M0–M5 每阶段出口 | 主控 + 用户 | 架构文档 §10 对应阶段门禁原文执行（如 M1：L0/L1 通过、同输入哈希稳定、断网通过） |
 
-顺序：G1 → G3 → G2 →（入合并队列）→ 波次同步点 L1 → G4（阶段末）。
+顺序：G1 → G3 → G2 →（入合并队列）→ 波次同步点 L1 → G4（阶段末）。G1/G3 使用的提示词模板见 §5.2.1（派发模板承载 G1 要求，评审模板承载 G3 要求）。
 
 ### 4.4 交叉校验规则（复用架构文档 §13 十二条）
 
@@ -294,7 +294,7 @@ flowchart TB
 由于 [G2] 无调度 API，调度逻辑落地为**主控必须逐步执行的核对协议**（每步有可验证产物）：
 
 1. **建 DAG**：读取 `docs/tasks/**` frontmatter，按 `depends_on` 拓扑分层；校验无环、无未冻结契约依赖（引用 `requires` 不在任何已冻结 `provides` 中 → 派发前必须先派契约任务）。产物：`INDEX.md` 波次标注。
-2. **派发**：当前波次取前 N 个任务（N ≤ 并行上限 3–4 [A1]），逐个以提示词显式指名子 Agent 并给出任务书路径；提示词模板固定包含"只写 paths_write、禁改共享注册表资源、完成后走 §5.3 流程"。产物：INDEX.md 状态置 `dispatched`。
+2. **派发**：当前波次取前 N 个任务（N ≤ 并行上限 3–4 [A1]），逐个以提示词显式指名子 Agent 并给出任务书路径；提示词使用 §5.2.1 派发模板。产物：INDEX.md 状态置 `dispatched`。
 3. **收集与评审**：子 Agent 交付后主控核对 report.md 与 G1 自检完整性 → 转 `review` → 指派 reviewer 执行 G3。
 4. **合并**：review 无 blocker → 进入 §3.5 合并队列 → G2 通过置 `merged`，否则 `blocked` 并记录原因。
 5. **波次推进**：当前波次全部 `merged` → 集成分支跑 L1 → 通过则派发下一波次。
@@ -306,6 +306,39 @@ flowchart TB
 | ICR | §3.4 流程；受影响任务挂起，无关波次继续 |
 | blocker 两轮未修复 | 升级主控重构任务书或拆任务 |
 | 并行任务全部 blocked | 停止派发，向用户报告根因 |
+
+### 5.2.1 主控提示词模板（派发与评审）
+
+主控调度依赖两类固定提示词模板。模板是主控与子 Agent 之间的契约：子 Agent 收到的指令与本文档 §2/§3/§4 条款一一对应，主控不得在派发时随意删改条款，只能按任务实际值填充 `{task_id}` 与 `{subagent}`。若某任务确需偏离模板条款（如共享资源豁免），豁免依据必须预先写在任务书 frontmatter 或经用户确认，并在派发消息中显式声明。
+
+#### 派发模板（主控 → 执行子 Agent，每任务一条消息）
+
+```text
+使用 {subagent} 子智能体执行任务 {task_id}。
+1. 读取 docs/tasks/{task_id}/task.md 全文，确认 zone、package、paths_write、requires、provides 与验收标准。
+2. 若 requires 契约在当前分支不存在或与任务书描述不符：置 blocked，在 report.md 写明证据，走 ICR（§3.4），不得猜测契约。
+3. 只写 paths_write 白名单内的路径；禁改 moon.mod、docs/tasks/INDEX.md、其他任务文件、.trae/**，
+   除非共享资源注册表（§3.2）或任务书 frontmatter 显式豁免（豁免须在派发消息中显式声明）。
+4. 按任务书 §2 职责边界实现，执行中逐项填写 checklist.md。
+5. 完成后执行任务书 §5 全部验收命令，如实填写 report.md（含偏差说明）。
+6. 交付后将分支交回主控；不自行合并、不更新任务状态、不调用真实模型 API 或外部网络
+   （仅 L0/L1 离线测试，见 §4.2）。
+```
+
+#### 评审模板（主控 → moonbit-reviewer，每任务一条消息）
+
+```text
+使用 moonbit-reviewer 子智能体评审任务 {task_id}。
+1. 读取 docs/tasks/{task_id}/ 下的 task.md、report.md、checklist.md 与交付变更。
+2. 执行：白名单审计（git diff --name-only 对照 paths_write，求差集非空即拒绝）
+   → 复跑 moon check 与相关包 moon test 核对 G1 可复现
+   → 按 zone 映射核对架构文档 §13 对应条目（映射表见本文档 §4.4）。
+3. 只写 docs/tasks/{task_id}/review.md，结论 PASS 或 BLOCKED，
+   发现按 blocker/major/minor 分级，每条意见必须指向具体文件与架构条目编号。
+4. blocker 存在则退回修复（上限 2 轮，仍失败升级主控，见 §4.3 G3）。
+```
+
+模板落盘后，各波次主控会话的提示词只需引用"按 parallel-development-plan.md §5.2.1 模板派发/评审"，无需内联模板正文；文档为唯一权威源，提示词内联副本与文档不一致时以文档为准。
 
 ### 5.3 子 Agent 任务领取与执行流程
 

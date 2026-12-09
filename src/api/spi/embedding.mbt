@@ -26,7 +26,7 @@ pub struct EmbeddingItem {
 
 ///|
 pub fn EmbeddingItem::make(content : String) -> Result[EmbeddingItem, SpiError] {
-  let normalized = content.trim_space().to_string()
+  let normalized = content.trim().to_owned()
   if normalized.length() == 0 {
     return Err(InvalidArgument("embedding item content is empty"))
   }

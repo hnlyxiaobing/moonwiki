@@ -2,7 +2,7 @@
 
 ///|
 fn bytes_of(s : String) -> Array[Byte] {
-  s.to_bytes().to_array()
+  @encoding/utf8.encode(s).to_array()
 }
 
 ///|
@@ -76,6 +76,10 @@ test "prepare maps source kind and strips commit for local sources" {
     g.prepare(make_local_source(), make_policy(), make_token()),
     "local",
   )
+  assert_true(
+    h_local.snapshot_id().length() > 0,
+    msg="local handle id non-empty",
+  )
   match g.snapshot_at(0) {
     Some(s) => {
       assert_true(
@@ -90,6 +94,7 @@ test "prepare maps source kind and strips commit for local sources" {
     g.prepare(make_git_source(), make_policy(), make_token()),
     "git",
   )
+  assert_true(h_git.snapshot_id().length() > 0, msg="git handle id non-empty")
   match g.snapshot_at(1) {
     Some(s) =>
       assert_true(s.source_kind() == @model.SourceKind::Git, msg="git kind")

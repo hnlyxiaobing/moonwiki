@@ -127,7 +127,9 @@ pub fn Source::is_local(self : Source) -> Bool {
 ///|
 /// Reject `@` in the url authority (userinfo). The authority runs from the end
 /// of `://` to the first `/`, `?` or `#`; for scheme-less urls it runs to the
-/// first `/` or `:`.
+/// first `/`, `?` or `#` as well. A `:` before the host stays inside the
+/// authority, so `user:secret@host/...` is rejected (the colon does not
+/// truncate the scan and hide a following `@`).
 fn url_authority_has_userinfo(url : String) -> Bool {
   let n = url.length()
   let mut scheme_end : Int32? = None
@@ -156,7 +158,7 @@ fn url_authority_has_userinfo(url : String) -> Bool {
       let mut e = 0
       while e < n {
         let c = url.at(e)
-        if c == 47 || c == 58 {
+        if c == 47 || c == 63 || c == 35 {
           break
         }
         e = e + 1
@@ -197,7 +199,7 @@ fn validate_subdir(subdir : String) -> Result[Unit, SpiError] {
 /// must never return an unbounded manifest or a read larger than `byte_limit`.
 #derive(Eq, Debug)
 pub struct InventoryPolicy {
-  include : Array[String]
+  includes : Array[String]
   exclude : Array[String]
   max_files : Int32
   max_bytes : Int32
@@ -206,7 +208,7 @@ pub struct InventoryPolicy {
 ///|
 /// Construct a validated policy. `max_files` and `max_bytes` must be >= 0.
 pub fn InventoryPolicy::make(
-  include : Array[String],
+  includes : Array[String],
   exclude : Array[String],
   max_files : Int32,
   max_bytes : Int32,
@@ -217,12 +219,12 @@ pub fn InventoryPolicy::make(
   if max_bytes < 0 {
     return Err(InvalidPolicy("max_bytes must be >= 0"))
   }
-  Ok(InventoryPolicy::{ include, exclude, max_files, max_bytes, })
+  Ok(InventoryPolicy::{ includes, exclude, max_files, max_bytes, })
 }
 
 ///|
-pub fn InventoryPolicy::include(self : InventoryPolicy) -> ArrayView[String] {
-  self.include.clamped_view()
+pub fn InventoryPolicy::includes(self : InventoryPolicy) -> ArrayView[String] {
+  self.includes.clamped_view()
 }
 
 ///|
@@ -245,7 +247,7 @@ pub fn InventoryPolicy::max_bytes(self : InventoryPolicy) -> Int32 {
 /// Used to feed `Snapshot.inventory_policy_hash`. Not cryptographic.
 pub fn InventoryPolicy::policy_hash(self : InventoryPolicy) -> String {
   "inc=" +
-  join_strings(self.include, ",") +
+  join_strings(self.includes, ",") +
   ";exc=" +
   join_strings(self.exclude, ",") +
   ";mf=" +

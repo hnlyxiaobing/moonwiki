@@ -142,13 +142,13 @@ pub fn FinishReason::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct InventoryPolicy {
-  include : Array[String]
+  includes : Array[String]
   exclude : Array[String]
   max_files : Int32
   max_bytes : Int32
 }
 pub fn InventoryPolicy::exclude(Self) -> ArrayView[String]
-pub fn InventoryPolicy::include(Self) -> ArrayView[String]
+pub fn InventoryPolicy::includes(Self) -> ArrayView[String]
 pub fn InventoryPolicy::make(Array[String], Array[String], Int32, Int32) -> Result[Self, SpiError]
 pub fn InventoryPolicy::max_bytes(Self) -> Int32
 pub fn InventoryPolicy::max_files(Self) -> Int32

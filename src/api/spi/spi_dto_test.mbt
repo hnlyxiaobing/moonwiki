@@ -98,13 +98,37 @@ test "Source rejects userinfo in url authority" {
 
 ///|
 test "Source rejects scheme-less userinfo before the host" {
-  // For scheme-less urls the authority runs to the first '/' or ':', so a '@'
-  // before that delimiter is userinfo and must be rejected.
+  // For scheme-less urls the authority runs to the first '/' (or '?'/'#');
+  // a ':' before the host stays inside the authority, so any '@' before the
+  // path is userinfo and must be rejected.
   match Source::make_git("user@host/repo", None, None, None, "") {
     Err(InvalidSource(_)) =>
       assert_true(true, msg="scheme-less userinfo rejected")
     _ => assert_true(false, msg="expected InvalidSource")
   }
+}
+
+///|
+test "Source rejects scheme-less userinfo with a colon before the at sign" {
+  // `user:secret@host/repo`: the colon precedes '@' but both lie before the
+  // first '/', so the authority still contains '@' and must be rejected.
+  match Source::make_git("user:secret@host/repo", None, None, None, "") {
+    Err(InvalidSource(m)) =>
+      assert_true(m.contains("userinfo"), msg="mentions userinfo")
+    _ => assert_true(false, msg="expected InvalidSource")
+  }
+}
+
+///|
+test "Source accepts a scheme-less url without userinfo" {
+  // Regression guard: fixing the colon-in-authority scan must not over-reject
+  // legitimate scheme-less host/path urls.
+  let s = must(
+    Source::make_git("github.com/x/y.git", None, None, None, ""),
+    "scheme-less source",
+  )
+  assert_true(s.is_remote(), msg="is remote")
+  assert_true(s.url() == Some("github.com/x/y.git"), msg="url preserved")
 }
 
 ///|

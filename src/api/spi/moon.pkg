@@ -2,5 +2,6 @@
 // Only depends on core/model and the standard library; must not import the
 // root api, app, cli, platform or eval (enforced by scripts/audit_deps.mbtx).
 import {
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonwiki/moonwiki/src/core/model",
 }

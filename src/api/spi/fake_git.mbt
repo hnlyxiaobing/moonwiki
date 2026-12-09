@@ -385,5 +385,5 @@ fn fake_hash_bytes(bytes : Array[Byte]) -> String {
 
 ///|
 fn str_bytes(s : String) -> Array[Byte] {
-  s.to_bytes().to_array()
+  @encoding/utf8.encode(s).to_array()
 }

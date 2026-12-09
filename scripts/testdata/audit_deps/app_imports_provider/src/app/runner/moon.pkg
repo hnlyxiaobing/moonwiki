@@ -1,0 +1,3 @@
+import {
+  "mw_app_imports_provider/src/platform/model_openai" @provider,
+}

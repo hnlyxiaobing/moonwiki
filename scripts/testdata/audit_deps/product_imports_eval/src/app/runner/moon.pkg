@@ -1,0 +1,3 @@
+import {
+  "mw_product_imports_eval/src/eval" @eval,
+}

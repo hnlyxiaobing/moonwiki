@@ -1,0 +1,2 @@
+import {
+  "mw_malformed_pkg/src/core/x" @x,

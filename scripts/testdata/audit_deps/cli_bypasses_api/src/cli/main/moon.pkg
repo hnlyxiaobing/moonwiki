@@ -1,0 +1,3 @@
+import {
+  "mw_cli_bypasses_api/src/core/model" @model,
+}

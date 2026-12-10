@@ -169,3 +169,43 @@ git rev-parse --abbrev-ref HEAD -> task/M0-infra-audit-000
 - `docs/tasks/M0-infra-audit-000/checklist.md`
 - `docs/tasks/M0-infra-audit-000/report.md`
 - `docs/tasks/M0-infra-audit-000/task.md`（仅 §7 追加，frontmatter 与 §1–§6 未改）
+
+## 12. 追加（2026-12-10，主控 / W0 收尾质量基线）
+
+本节由主控在 W0 反思后补充，属于 `infra:toolchain@v1` 的后续强化，不改变 §1–§11 的原始交付结论。
+
+### 12.1 门禁单点化
+
+- 新增 `scripts/gate.mbtx`，顺序执行：`moon fmt --check` → `moon check -d`（警告即错误）→ `moon test` → `moon run scripts/audit_deps.mbtx --root .` → 白名单差集审计（`git diff --name-only <base>..HEAD` 对照 `paths_write`，支持精确路径与 `dir/**`）。
+- 覆盖率棘轮：`--coverage-max <N>`，默认关闭，供波次出口使用。
+- CI 改为调用同一脚本，删除重复的独立 check/test 步骤。
+
+### 12.2 噪声根因修复（实测）
+
+| 噪声 | 根因 | 修复 | 验证 |
+|---|---|---|---|
+| `_build/` 反复出现在 `git status` | `.gitignore` 缺条目 | 新增 `_build/` | 构建后 `git status` 干净 |
+| `.mbti` 每次 `moon check` 后显示 `M` | `core.autocrlf=true` 且无属性规则 | 新增 `.gitattributes`（`*.mbt/.mbti/.mbtx/.mod/.pkg` = `text eol=lf`） | `git add --renormalize` 零内容变更 |
+| 118 条 `[0025] test_unqualified_package` | 测试隐式导入包 API | 按编译器诊断位置机械限定 `@spi.`，5 个测试文件 | `moon check -d` 退出 0；109 测试全过 |
+
+### 12.3 覆盖率基线（`moon coverage analyze`）
+
+- 结果：`Total: 105 uncovered line(s) in 12 file(s)`（2026-12-10，Windows，moon 0.1.20261207）。
+- 未覆盖集中在 `src/api/spi` 的 trait 委派转发与少量访问器；core/model 未出现在未覆盖清单。
+- 棘轮初值：`--coverage-max 105`；W1 每波次只允许持平或下降，新增代码须自带测试。
+
+### 12.4 基准基线（`moon bench -p benchmarks --release`）
+
+机器相关，仅用于同机交错对比；不得据此宣称"优于业界平均"。
+
+| 基准 | 均值 ± σ | 规模 |
+|---|---|---|
+| `RepoPath::compare` | 75.72 ns ± 2.13 ns | 100,000 次/轮 |
+| `Snapshot::find_entry`（10k 条目，线性扫描） | 79.78 µs ± 1.58 µs | 1,220 次/轮 |
+| `Snapshot::make`（10k 条目，排序+去重） | 3.37 ms ± 145.84 µs | 30 次/轮 |
+
+`find_entry` 的 79.78 µs 证实其为 O(n) 线性扫描；W1 若引入有序二分或哈希索引，必须用本表同机复测证明改进。
+
+### 12.5 并行隔离状态（未解决，W1 前必须处理）
+
+A3 仍为 degraded：当前执行环境与主工作树共用 `.git`，无独立 worktree。W0 串行不受影响，但 W1 并行前必须落实 worktree 隔离或改为串行，否则 `paths_write` 与合并队列失去进程级保障。

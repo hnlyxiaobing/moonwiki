@@ -6,7 +6,7 @@
 | 当前波次 | W0（串行契约） |
 | 更新日期 | 2026-12-09 |
 | 唯一写者 | 主控 Agent |
-| 状态口径 | `drafted` → `dispatched` → `in-progress` → `review` → `merged`；异常为 `blocked` |
+| 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
 
 > 经用户裁决，W0 串行顺序调整为 **infra → model → spi**，以解决根 `moon.mod` 不存在导致前序任务无法验收的问题。只有 `M0-infra-audit-000` 获得 `moon.mod` 与仓库工具链文件的显式写入例外。任务状态只有在主控完成对应门禁后才变更。
 

@@ -32,3 +32,7 @@ alwaysApply: true
 - 使用 `moon.mod` / `moon.pkg`；改动代码后必须运行 `moon check` 与相关包 `moon test`。
 - 期望失败用 `Result`，不使用 panic；公共 API 变更需同步更新契约版本与 docs/tasks 追踪记录。
 - 不宣称未实测的质量、延迟、成本、内存或"优于业界平均"；无法验证的结论标注 `unverified`。
+- 门禁单点：`scripts/gate.mbtx` 是 G1 自检、G3 评审与 CI 的唯一门禁实现；不得各自复写检查。`moon check -d`（警告即错误）必须通过。
+- 测试期望即契约：不得修改或删除既有测试断言以使实现通过；若认定规格错误，须评审者裁决并在 review.md 记录，隐瞒即为 blocker。
+- 噪声归零：行尾差异、`_build/`、隐式导入警告等无关输出第二次出现时必须根除根因，不得靠每次手工清理维持"干净"。
+- 性能与覆盖率结论只能来自 `moon bench` / `moon coverage analyze` 的实测输出，并注明机器与命令；基线见 `docs/tasks/M0-infra-audit-000/report.md`。

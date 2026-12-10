@@ -202,10 +202,13 @@ provides: core:graph@v1            # 本任务冻结交付的契约（ModuleGrap
 
 所有合并由主控**串行**执行，禁止依赖平台隐式合并行为 [G3]：
 
-1. 白名单审计（§3.2 第 3 条）。
-2. 工作树/分支与集成分支 `git merge`（冲突时：非重叠区由主控机械合并；重叠区按"契约文件 > 调用方"优先级人工/主控裁决，必要时回退该任务重做）。
+0. 门禁单点实现：`moon run scripts/gate.mbtx --task {task_id} --base main`（fmt --check → check --deny-warn → test → 依赖审计 → 白名单差集）。G1、G3 与 CI 共用该脚本，不得各自复写检查项。波次出口追加 `--coverage-max {baseline}` 棘轮。
+1. 白名单审计（§3.2 第 3 条），由上述脚本机械执行；差集非空即拒绝。
+2. 工作树/分支与集成分支 `git merge --no-commit`，把 INDEX 状态更新并入同一次合并提交（不再为"派发/merged"单独提交）。
 3. 通过合并门禁（§4.3 G2 全量校验）后才允许下一任务入队。
 4. 合并后立即在集成分支验证，失败则回滚该次合并并置任务 `blocked`。
+
+> 2026-12-10 修订：W0 实测显示 21 个提交中仅 4 个承载产品代码，簿记占比过高；且 `_build/`、`.mbti` 行尾、`[0025]` 隐式导入警告三类噪声反复触发手工清理，已分别由 `.gitignore`、`.gitattributes`、测试显式限定根治。状态机同步简化为 `drafted → active → merged | blocked`。
 
 ---
 
@@ -236,8 +239,8 @@ provides: core:graph@v1            # 本任务冻结交付的契约（ModuleGrap
 
 | 门禁 | 节点 | 执行者 | 内容 |
 |---|---|---|---|
-| G1 自检 | 子 Agent 交付前 | 执行子 Agent | 任务书 §5 验收标准逐条执行，结果写入 checklist/report |
-| G2 合并校验 | 每次合并 | 主控 | 全项目 `moon check` + `moon test`（L0）+ 白名单审计 + 依赖审计脚本 |
+| G1 自检 | 子 Agent 交付前 | 执行子 Agent | 任务书 §5 验收标准逐条执行，结果写入 checklist/report；首选 `moon run scripts/gate.mbtx --task {task_id}` |
+| G2 合并校验 | 每次合并 | 主控 | `moon run scripts/gate.mbtx --task {task_id} --base main`（含 fmt/check --deny-warn/test/依赖审计/白名单），再跑一次原生构建 |
 | G3 交叉评审 | G2 之前 | `moonbit-reviewer`（非作者） | 按 §4.4 清单评审，产出 review.md：blocker/major/minor 分级；blocker 存在则退回修复（上限 2 轮，仍失败升级主控） |
 | G4 阶段门禁 | M0–M5 每阶段出口 | 主控 + 用户 | 架构文档 §10 对应阶段门禁原文执行（如 M1：L0/L1 通过、同输入哈希稳定、断网通过） |
 

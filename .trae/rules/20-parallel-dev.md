@@ -19,10 +19,12 @@ globs: docs/tasks/**
 - 执行前核对 `requires` 冻结契约真实存在；不符则置 `blocked` 走 ICR，不得猜测或自行修改契约。
 - 验收标准必须是可执行命令或可核对产物；执行后如实填写 report.md（含偏差说明），不留未声明占位。
 - 并行任务内禁止调用真实模型 API 或外部网络；开发期只用 L0/L1 离线测试与 Recording/Replay 假实现。
-- 合并由主控串行执行：白名单审计 → merge → 全量 `moon check` + `moon test` → 通过才允许下一任务入队。
+- 合并由主控串行执行：`moon run scripts/gate.mbtx --task {task_id}`（含白名单审计）→ merge → 集成分支全量门禁 → 通过才允许下一任务入队。
+- 合并簿记：不单独提交"派发"状态；派发证据为任务分支名与 `task.md §7`。合并时用 `git merge --no-commit`，把 INDEX 状态更新并入同一次合并提交。
 - 自动化脚本用 MoonBit 编写（`.mbtx`），与项目工具链一致。
+- 仓库卫生豁免：主控可直接修改 `.gitattributes`、`.gitignore`、`scripts/**`、`.github/workflows/**` 以修复门禁与噪声根因，改后需在 INDEX 记录；其余 `paths_write` 纪律不变。
 
 ## 粒度与状态
 
 - 一个任务只写一个包；L 级任务必须拆分；跨包修改一律拆为串行契约任务。
-- 状态机：`drafted → dispatched → in-progress → review → merged | blocked`；状态变更由主控统一写入。
+- 状态机：`drafted → active → merged | blocked`（`active` 覆盖派发与执行中）；状态变更由主控统一写入，且必须绑定到分支或合并提交。

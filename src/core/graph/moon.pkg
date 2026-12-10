@@ -1,0 +1,9 @@
+// core/graph: package recognition, dependency edges, entry points and
+// confidence (contract: core:graph@v1).
+// Only depends on core/model and the standard library; must not import app,
+// api, cli, platform or eval (enforced by scripts/audit_deps.mbtx).
+// The package is pure: no file system, network, environment, clock or random
+// source is consulted. Manifest text is supplied by the caller.
+import {
+  "moonwiki/moonwiki/src/core/model",
+}

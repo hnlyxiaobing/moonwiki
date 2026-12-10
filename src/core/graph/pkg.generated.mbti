@@ -1,0 +1,157 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/graph"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub fn analyze(GraphInput) -> PackageGraph
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Confidence {
+  High
+  Medium
+  Low
+}
+
+#derive(Eq, @debug.Debug)
+pub struct DependencyEdge {
+  from : PackagePath
+  to : PackagePath
+}
+pub fn DependencyEdge::from(Self) -> PackagePath
+pub fn DependencyEdge::to(Self) -> PackagePath
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EntryKind {
+  Main
+  Index
+  Server
+  App
+  Cli
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EntryPoint {
+  kind : EntryKind
+  path : String
+}
+pub fn EntryPoint::kind(Self) -> EntryKind
+pub fn EntryPoint::path(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct FanIn {
+  root : PackagePath
+  count : Int32
+}
+pub fn FanIn::count(Self) -> Int32
+pub fn FanIn::root(Self) -> PackagePath
+
+#derive(Eq, @debug.Debug)
+pub enum GraphError {
+  InvalidPackagePath(String)
+  DuplicateManifestPath(String)
+}
+pub fn GraphError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct GraphInput {
+  snapshot : @model.Snapshot
+  manifests : Array[ManifestText]
+}
+pub fn GraphInput::make(@model.Snapshot, Array[ManifestText]) -> Result[Self, GraphError]
+pub fn GraphInput::manifests(Self) -> ArrayView[ManifestText]
+pub fn GraphInput::snapshot(Self) -> @model.Snapshot
+
+#derive(Eq, @debug.Debug)
+pub enum GraphWarning {
+  DegradedScope
+  EmptySnapshot
+  MissingManifestText(String)
+  UnresolvedDependency(String, String)
+  ExternalDependencies(String, Int32)
+}
+pub fn GraphWarning::code(Self) -> String
+pub fn GraphWarning::message(Self) -> String
+pub fn GraphWarning::path(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ManifestKind {
+  Npm
+  Cargo
+  GoMod
+  Pyproject
+  Maven
+  Gradle
+  Csproj
+  MoonMod
+  Composer
+  Gemfile
+  Mix
+}
+pub fn ManifestKind::file_name(Self) -> String
+pub fn ManifestKind::from_file_name(String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub struct ManifestText {
+  path : @model.RepoPath
+  text : String
+}
+pub fn ManifestText::make(@model.RepoPath, String) -> Self
+pub fn ManifestText::path(Self) -> @model.RepoPath
+pub fn ManifestText::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct PackageGraph {
+  nodes : Array[PackageNode]
+  edges : Array[DependencyEdge]
+  fan_in : Array[FanIn]
+  warnings : Array[GraphWarning]
+}
+pub fn PackageGraph::edge_count(Self) -> Int32
+pub fn PackageGraph::edges(Self) -> ArrayView[DependencyEdge]
+pub fn PackageGraph::fan_in(Self) -> ArrayView[FanIn]
+pub fn PackageGraph::find_node(Self, PackagePath) -> PackageNode?
+pub fn PackageGraph::node_count(Self) -> Int32
+pub fn PackageGraph::nodes(Self) -> ArrayView[PackageNode]
+pub fn PackageGraph::warnings(Self) -> ArrayView[GraphWarning]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PackageKind {
+  Manifest
+  Directory
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PackageNode {
+  root : PackagePath
+  kind : PackageKind
+  manifest : ManifestKind?
+  confidence : Confidence
+  entry : EntryPoint?
+  workspace : PackagePath?
+}
+pub fn PackageNode::confidence(Self) -> Confidence
+pub fn PackageNode::entry(Self) -> EntryPoint?
+pub fn PackageNode::kind(Self) -> PackageKind
+pub fn PackageNode::manifest(Self) -> ManifestKind?
+pub fn PackageNode::root(Self) -> PackagePath
+pub fn PackageNode::workspace(Self) -> PackagePath?
+
+#derive(Eq, @debug.Debug)
+pub struct PackagePath {
+  path : String
+}
+pub fn PackagePath::compare(Self, Self) -> Int32
+pub fn PackagePath::is_root(Self) -> Bool
+pub fn PackagePath::parse(String) -> Result[Self, GraphError]
+pub fn PackagePath::to_string(Self) -> String
+
+// Type aliases
+
+// Traits

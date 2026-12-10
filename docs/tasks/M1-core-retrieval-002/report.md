@@ -114,6 +114,7 @@
 | 提交 | 内容 |
 |---|---|
 | `97630b8c5fd9e11f345cca8e5be4ff6e96988244` | BM25/RRF 源码与测试、001 minor 修复、`moon.pkg`、`pkg.generated.mbti` |
-| 紧随其后的文档提交 | `task.md §7`、`checklist.md`、`report.md` |
+| `2491fab1b6ca06ed2fef0ad7f9135fe33f0be7ec` | `task.md §7`、`checklist.md`、`report.md` |
+| 本行所在的文档修订提交 | 在报告表格中补记文档提交 hash，不改变任何源码或验收结论 |
 
 分支保持在 `task/M1-core-retrieval-002`，未合并、未更新 `INDEX.md` 或任务状态，交回主控处理。

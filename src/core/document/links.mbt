@@ -91,13 +91,57 @@ fn scheme_of(target : String) -> String? {
 }
 
 ///|
+/// Return the index just past a `://` authority introducer, or `None`.
+fn authority_start(url : String) -> Int32? {
+  let mut i = 0
+  while i + 2 < url.length() {
+    if url.at(i).to_int() == 58 &&
+      url.at(i + 1).to_int() == 47 &&
+      url.at(i + 2).to_int() == 47 {
+      return Some(i + 3)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// True when the authority component of an absolute URL carries userinfo
+/// credentials (a `@` before the first `/`, `?` or `#`).
+///
+/// Credentials must never be written into a URL, log or report (architecture
+/// §9.2), so a `base_url` such as `https://user:token@host/...` is rejected
+/// instead of being copied into every citation.
+fn authority_has_userinfo(url : String) -> Bool {
+  let start = match authority_start(url) {
+    Some(s) => s
+    None => return false
+  }
+  let mut i = start
+  while i < url.length() {
+    let code = url.at(i).to_int()
+    if code == 47 || code == 63 || code == 35 {
+      // '/', '?', '#'
+      return false
+    }
+    if code == 64 {
+      // '@'
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
 /// Validate a single link target supplied by any layer.
 ///
 /// Rejected: empty targets, control characters, ASCII whitespace, raw HTML and
 /// quoting characters (`<` `>` `"` `'` `` ` ``), backslashes, protocol-relative
-/// targets (`//host/...`) and every scheme except `http`/`https` (so
-/// `javascript:`, `data:`, `file:` and `vbscript:` never pass). Relative
-/// targets without a scheme are accepted.
+/// targets (`//host/...`), every scheme except `http`/`https` (so
+/// `javascript:`, `data:`, `file:` and `vbscript:` never pass), and absolute
+/// URLs whose authority carries userinfo credentials (`https://u:p@host/...`).
+/// Relative targets without a scheme are accepted.
 fn check_link_target(target : String) -> Result[Unit, DocumentError] {
   if target.length() == 0 {
     return Err(UnsafeLink("link target must not be empty"))
@@ -126,6 +170,10 @@ fn check_link_target(target : String) -> Result[Unit, DocumentError] {
     Some(scheme) =>
       if !equals_ascii_ci(scheme, "http") && !equals_ascii_ci(scheme, "https") {
         return Err(UnsafeLink("link scheme is not allowed: " + scheme))
+      } else if authority_has_userinfo(target) {
+        return Err(
+          UnsafeLink("link target must not carry userinfo credentials"),
+        )
       }
     None => ()
   }
@@ -354,10 +402,13 @@ pub fn LinkResolver::resolve(
 /// Validate every link in a rendered Markdown fragment against an allowlist.
 ///
 /// Blocking errors (`UnsafeLink`):
-/// - raw HTML (`<` or `>`), which includes model-supplied `<img>`/`<script>`;
+/// - a raw HTML tag opener, i.e. `<` followed by a letter, `/` or `!`
+///   (`<script>`, `<img ...>`, `<a href=...>`, `</div>`, `<!--`). A bare `>` is
+///   **not** HTML: inference blockquotes (`> 推断：...`, product spec §8.2) and
+///   Mermaid arrows (`-->`) stay valid;
 /// - image syntax (`![`), which covers remote images;
 /// - link targets that are unsafe for any reason (see `check_link_target`),
-///   including `javascript:` and `data:` URIs;
+///   including `javascript:`, `data:` and userinfo-bearing URLs;
 /// - link targets not byte-equal to one of `allowed_hrefs`, i.e. model-created
 ///   links that the resolver did not produce;
 /// - unterminated link targets.
@@ -369,20 +420,9 @@ pub fn validate_markdown_links(
   allowed_hrefs : Array[String],
 ) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
-  let mut has_raw_html = false
-  let mut has_image = false
-  let mut i = 0
-  let n = markdown.length()
-  while i < n {
-    let code = markdown.at(i).to_int()
-    if code == 60 || code == 62 {
-      has_raw_html = true
-    } else if code == 33 && i + 1 < n && markdown.at(i + 1).to_int() == 91 {
-      has_image = true
-    }
-    i = i + 1
-  }
-  if has_raw_html {
+  let has_html_tag = has_raw_html(markdown)
+  let has_image = markdown.contains("![")
+  if has_html_tag {
     errors.push(
       ValidationIssue::make(
         UnsafeLink,
@@ -400,6 +440,7 @@ pub fn validate_markdown_links(
       ),
     )
   }
+  let n = markdown.length()
   let mut cursor = 0
   let mut link_index = 0
   while cursor < n {

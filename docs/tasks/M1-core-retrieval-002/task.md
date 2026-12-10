@@ -96,10 +96,10 @@ provides: core:retrieval@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `M1-core-retrieval-001` 核对结果：
-- 关键决策（BM25 参数与 RRF 默认 k）：
-- `.mbti` 核对（删除行 = 0）：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-10（Asia/Shanghai）
+- 实际执行目录 / worktree：`d:\MoonBit\moonwiki\.worktrees\M1-core-retrieval-002`，分支 `task/M1-core-retrieval-002`，基线 `main=a3ee86c`
+- `M1-core-retrieval-001` 核对结果：已合并进 `main`；chunk/分词源码与 `.mbti` 一致；`requires: core:model@v1` 已冻结，未触发 ICR
+- 关键决策（BM25 参数与 RRF 默认 k）：`k1=1.2`、`b=0.75`（公开常量 + `Bm25Params::default`）；`DEFAULT_RRF_K=60`；IDF 用 `ln(1+(N-df+0.5)/(df+0.5))`；字典序排序使用 `String::lexical_compare`
+- `.mbti` 核对（删除行 = 0）：`moon info` 生成并随源码提交；`git diff main -- src/core/retrieval/pkg.generated.mbti` 删除行 = 0
+- 偏差说明：Setext 标题仍在 v1 范围外；`Chunk::make` 保持区间形态校验，严格文本行数校验由新增 `Chunk::make_checked` 承担（`chunk_file` 已改用）；分词 Unicode 启发式沿用 001；详细声明见 `report.md` §8
+- G1 自检结果：`[GATE] PASS`（fmt / check --deny-warn / test / dependency audit / whitelist audit）；`moon test src/core/retrieval` 111/111，全量 421/421；`audit: packages=6 violations=0`；实现提交 `97630b8c5fd9e11f345cca8e5be4ff6e96988244`

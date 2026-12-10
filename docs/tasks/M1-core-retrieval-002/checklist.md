@@ -1,0 +1,31 @@
+# M1-core-retrieval-002 执行检查清单
+
+- [x] 核对 `M1-core-retrieval-001` 已合并（`main=a3ee86c`），`src/core/retrieval` 的 chunk/分词公开 API 与 `.mbti` 一致
+- [x] 核对上游冻结契约 `core:model@v1` 存在且实现与 `.mbti` 一致，未触发 ICR
+- [x] 复用 001 的 `Chunk` / `tokenize`，未重复实现切分与分词
+- [x] 定义 `Bm25Params`（`k1`、`b`）与显式默认常量 `DEFAULT_BM25_K1 = 1.2`、`DEFAULT_BM25_B = 0.75`
+- [x] 定义倒排索引内存表示 `Bm25Index` / `ChunkEntry` / `TermFrequency`，`INDEX_SCHEMA_VERSION = 1`，字段对齐产品规格 §8.4 的 chunk 记录
+- [x] 纯函数 `build_index(chunks, params)` 与显式策略版本 `build_index_with_policy`，不写盘
+- [x] 纯函数 `search(index, query_tokens, limit)` 实现标准 BM25 的 TF 饱和、文档长度归一与 IDF
+- [x] 同分按 chunk `id` 字典序稳定排序；IDF 随文档频率单调变化、TF 饱和、`b` 长度归一、`k1 = 0` 行为均有 L0 用例
+- [x] 空索引、空查询、查询词全未命中、`limit <= 0` 返回确定空结果，不 panic
+- [x] 定义 `fuse(rankings, k)` 与 `fuse_default`，默认 `k = DEFAULT_RRF_K = 60` 且可显式配置
+- [x] RRF 覆盖两列表融合顺序、`k` 生效、列表内重复 id、跨列表重复 id、单列表退化、同分按 id 排序
+- [x] 融合结果同输入两次 `Eq` 相等；索引同输入两次 `Eq` 相等
+- [x] 全部新增公开类型/函数有文档注释；黑盒测试统一使用 `@retrieval.` / `@model.` 限定
+- [x] 001 G3 minor (1)：新增 `Chunk::make_checked` 用 `text` 物理行数交叉校验闭区间，`chunk_file` 改用该构造器，并补 5 条 L0
+- [x] 001 G3 minor (2)：在 `TokenPolicy` / `tokenize` 文档与报告固化“仅 ASCII 折叠”口径，并补 `CAFÉ -> cafÉ` L0
+- [x] 001 G3 minor (3)：heading 追踪跳过 fenced code block，支持 0–3 个前导空格的 ATX，并补 2 条 L0
+- [x] 未读文件系统/网络/环境变量/时钟/随机源；未调用真实模型或 embedding API
+- [x] 未修改 `moon.mod`、其他包、`INDEX.md`、`.trae/**`、`scripts/**`
+- [x] 未使用 `panic`/`abort`/`try!` 处理预期失败（仅夹具不可达分支使用 `abort`）
+- [x] 未改义或删除 001 既有公开 API（仅新增 `Chunk::make_checked`、BM25/RRF 符号与新错误变体）
+- [x] `moon fmt --check` 通过
+- [x] `moon check -d` 零错误零警告
+- [x] `moon test src/core/retrieval -v` 通过，用例数 111（001 的 61 + 本任务新增 50，≥ 60）
+- [x] 全量 `moon test` 通过（421 个用例）
+- [x] `moon info` 生成 `pkg.generated.mbti` 并与源码同一提交；相对 001 基线删除行 = 0
+- [x] `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=6 violations=0`），本包 import 不含上层区
+- [x] `moon run scripts/gate.mbtx --task M1-core-retrieval-002 --base main` → `[GATE] PASS`
+- [x] `git diff --name-only main..HEAD` 全部落在 `paths_write` 白名单内（gate 白名单审计通过）
+- [x] `report.md` 无未完成项，偏差已声明；`task.md` 仅填写 §7

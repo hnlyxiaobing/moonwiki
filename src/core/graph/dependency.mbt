@@ -1,0 +1,713 @@
+///|
+/// One dependency reference extracted from a manifest.
+priv enum DepRef {
+  /// A registry or workspace dependency addressed by package name.
+  ByName(String)
+  /// A local dependency addressed by a relative path.
+  ByRelative(String)
+}
+
+///|
+/// Creation dialect for JSON-style dependency blocks.
+priv enum JsonDialect {
+  NpmDialect
+  ComposerDialect
+}
+
+///|
+/// References extracted from one manifest plus the count of entries that are
+/// unambiguously external (Maven `<dependency>` elements, git gems, ...).
+priv struct DepParse {
+  refs : Array[DepRef]
+  externals : Int32
+}
+
+///|
+/// Internal package name used for name-based dependency matching.
+priv struct NameEntry {
+  name : String
+  root : String
+}
+
+///|
+/// Outcome of resolving one dependency reference.
+priv enum DepOutcome {
+  /// Resolved to another recognised package root.
+  Target(String)
+  /// Resolved to the depending package itself; dropped without a warning.
+  SelfRef
+  /// Not part of this snapshot (registry/version dependency).
+  External
+  /// Looked local but did not resolve to a recognised package.
+  Unresolved
+}
+
+///|
+/// Whether a trimmed line opens a JSON dependency block for the dialect.
+fn is_json_dep_header(dialect : JsonDialect, line : String) -> Bool {
+  match dialect {
+    NpmDialect =>
+      line.has_prefix("\"dependencies\"") ||
+      line.has_prefix("\"devDependencies\"") ||
+      line.has_prefix("\"peerDependencies\"") ||
+      line.has_prefix("\"optionalDependencies\"")
+    ComposerDialect =>
+      line.has_prefix("\"require\"") || line.has_prefix("\"require-dev\"")
+  }
+}
+
+///|
+/// Extract `"name": "value"` from one trimmed JSON line.
+fn quoted_pair(line : String) -> (String, String)? {
+  let n = line.length()
+  let mut i = 0
+  while i < n {
+    if line.at(i).to_int() == '"'.to_int() {
+      let name_start = i + 1
+      let mut j = name_start
+      while j < n && line.at(j).to_int() != '"'.to_int() {
+        j = j + 1
+      }
+      if j >= n {
+        return None
+      }
+      let name = line[name_start:j].to_owned()
+      let mut k = j + 1
+      while k < n && line.at(k).to_int() != ':'.to_int() {
+        k = k + 1
+      }
+      if k >= n {
+        return None
+      }
+      let mut v = k + 1
+      while v < n &&
+            (
+              line.at(v).to_int() == ' '.to_int() ||
+              line.at(v).to_int() == '\t'.to_int()
+            ) {
+        v = v + 1
+      }
+      if v >= n || line.at(v).to_int() != '"'.to_int() {
+        return None
+      }
+      let mut w = v + 1
+      while w < n && line.at(w).to_int() != '"'.to_int() {
+        w = w + 1
+      }
+      if w >= n {
+        return None
+      }
+      return Some((name, line[v + 1:w].to_owned()))
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Classify a JSON dependency value: `file:` / `link:` / relative paths become
+/// local references, everything else is matched by package name.
+fn json_dependency_ref(name : String, value : String) -> DepRef {
+  if value.has_prefix("file:") {
+    ByRelative(value[5:].to_owned())
+  } else if value.has_prefix("link:") {
+    ByRelative(value[5:].to_owned())
+  } else if value.has_prefix(".") {
+    ByRelative(value)
+  } else {
+    ByName(name)
+  }
+}
+
+///|
+/// Parse a JSON manifest dependency block (npm package.json or composer.json).
+fn parse_json_dependencies(text : String, dialect : JsonDialect) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut in_deps = false
+  let mut depth = 0
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 {
+      continue
+    }
+    if !in_deps {
+      if is_json_dep_header(dialect, trimmed) {
+        in_deps = true
+        depth = brace_delta(trimmed)
+        if depth <= 0 {
+          in_deps = false
+        }
+      }
+    } else {
+      match quoted_pair(trimmed) {
+        Some((name, value)) => refs.push(json_dependency_ref(name, value))
+        None => ()
+      }
+      depth = depth + brace_delta(trimmed)
+      if depth <= 0 {
+        in_deps = false
+      }
+    }
+  }
+  DepParse::{ refs, externals: 0, }
+}
+
+///|
+/// Parse the `name` part of a TOML `key = value` line; `None` when malformed.
+fn toml_key(line : String) -> String? {
+  let idx = find_char(line, '=')
+  if idx <= 0 {
+    return None
+  }
+  let key = line[:idx].trim().to_owned()
+  if key.length() == 0 {
+    None
+  } else {
+    Some(key)
+  }
+}
+
+///|
+/// Parse Cargo dependency tables (`[dependencies]` and its workspace/target
+/// variants). `path` values become local references, `workspace` and version
+/// entries are matched by name.
+fn parse_cargo_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut section = ""
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+      continue
+    }
+    if trimmed.has_prefix("[") && trimmed.has_suffix("]") {
+      section = trimmed
+      continue
+    }
+    if section.contains("dependencies") {
+      match toml_key(trimmed) {
+        Some(name) =>
+          match after_first_equal(trimmed) {
+            Some(value) =>
+              if value.contains("path") {
+                match first_quoted(value) {
+                  Some(path) => refs.push(ByRelative(path))
+                  None => refs.push(ByName(name))
+                }
+              } else {
+                refs.push(ByName(name))
+              }
+            None => ()
+          }
+        None => ()
+      }
+    }
+  }
+  DepParse::{ refs, externals: 0, }
+}
+
+///|
+/// Parse one `replace` directive body (`old => new` / `old => ../path`).
+fn parse_go_replace(refs : Array[DepRef], body : String) -> Unit {
+  let arrow = find_substring(body, "=>")
+  if arrow < 0 {
+    return
+  }
+  let rhs = body[arrow + 2:].trim().to_owned()
+  if rhs.length() == 0 {
+    return
+  }
+  if rhs.has_prefix(".") || rhs.has_prefix("/") || rhs.contains("\\") {
+    refs.push(ByRelative(rhs))
+  } else {
+    let name = first_token(rhs)
+    if name.length() > 0 {
+      refs.push(ByName(name))
+    }
+  }
+}
+
+///|
+/// Parse `go.mod`: `require` entries are matched by module name, `replace`
+/// directives with local paths become local references.
+fn parse_go_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut in_require = false
+  let mut in_replace = false
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("//") {
+      continue
+    }
+    if trimmed == "require (" {
+      in_require = true
+      continue
+    }
+    if trimmed == "replace (" {
+      in_replace = true
+      continue
+    }
+    if trimmed == ")" {
+      in_require = false
+      in_replace = false
+      continue
+    }
+    if trimmed.has_prefix("require ") {
+      let name = first_token(trimmed[8:].trim().to_owned())
+      if name.length() > 0 {
+        refs.push(ByName(name))
+      }
+    } else if trimmed.has_prefix("replace ") {
+      parse_go_replace(refs, trimmed[8:].trim().to_owned())
+    } else if in_require {
+      let name = first_token(trimmed)
+      if name.length() > 0 {
+        refs.push(ByName(name))
+      }
+    } else if in_replace {
+      parse_go_replace(refs, trimmed)
+    }
+  }
+  DepParse::{ refs, externals: 0, }
+}
+
+///|
+/// Parse `pyproject.toml` path dependencies. Only references that name a
+/// relative path are used; registry requirements stay external and are not
+/// counted individually.
+fn parse_pyproject_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+      continue
+    }
+    if trimmed.contains("path") {
+      let candidate = match quoted_after(trimmed, "path") {
+        Some(value) => Some(value)
+        None => first_quoted(trimmed)
+      }
+      match candidate {
+        Some(value) =>
+          if value.has_prefix(".") || value.has_prefix("/") {
+            refs.push(ByRelative(value))
+          }
+        None => ()
+      }
+    }
+  }
+  DepParse::{ refs, externals: 0, }
+}
+
+///|
+/// Parse `pom.xml`: `<module>` entries become local references and each
+/// `<dependency>` element counts as one external dependency.
+fn parse_maven_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut externals : Int32 = 0
+  let open_module = "<module>"
+  let close_module = "</module>"
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.contains(open_module) {
+      let start = find_substring(trimmed, open_module) + open_module.length()
+      let end = find_substring(trimmed, close_module)
+      if end > start {
+        refs.push(ByRelative(trimmed[start:end].trim().to_owned()))
+      }
+    }
+    if trimmed.contains("<dependency>") {
+      externals = externals + 1
+    }
+  }
+  DepParse::{ refs, externals, }
+}
+
+///|
+/// Parse `*.csproj` `ProjectReference Include="..."` entries.
+fn parse_csproj_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.contains("ProjectReference") && trimmed.contains("Include") {
+      match quoted_after(trimmed, "Include") {
+        Some(path) => refs.push(ByRelative(path))
+        None => ()
+      }
+    }
+  }
+  DepParse::{ refs, externals: 0, }
+}
+
+///|
+/// Parse `Gemfile`: `gem ... path:` entries are local, git-backed gems are
+/// external, everything else is matched by gem name.
+fn parse_gemfile_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut externals : Int32 = 0
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.has_prefix("gem ") {
+      let name = match first_quoted(trimmed) {
+        Some(value) => value
+        None => ""
+      }
+      if trimmed.contains("path:") {
+        match quoted_after(trimmed, "path:") {
+          Some(path) => refs.push(ByRelative(path))
+          None => externals = externals + 1
+        }
+      } else if trimmed.contains("git:") || trimmed.contains("github:") {
+        externals = externals + 1
+      } else if name.length() > 0 {
+        refs.push(ByName(name))
+      }
+    }
+  }
+  DepParse::{ refs, externals, }
+}
+
+///|
+/// The dependency name of a `{:name, ...}` Elixir tuple line, or `None`.
+fn mix_dependency_name(line : String) -> String? {
+  let colon = find_char(line, ':')
+  if colon < 0 {
+    return None
+  }
+  let n = line.length()
+  let mut end = colon + 1
+  while end < n &&
+        line.at(end).to_int() != ','.to_int() &&
+        line.at(end).to_int() != '}'.to_int() {
+    end = end + 1
+  }
+  let name = line[colon + 1:end].trim().to_owned()
+  if name.length() == 0 {
+    None
+  } else {
+    Some(name)
+  }
+}
+
+///|
+/// Parse `mix.exs` dependency tuples: `path:` entries are local, other tuples
+/// are matched by package name.
+fn parse_mix_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut externals : Int32 = 0
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.contains("path:") {
+      match quoted_after(trimmed, "path:") {
+        Some(path) => refs.push(ByRelative(path))
+        None => ()
+      }
+    } else if trimmed.has_prefix("{:") {
+      match mix_dependency_name(trimmed) {
+        Some(name) => refs.push(ByName(name))
+        None => externals = externals + 1
+      }
+    }
+  }
+  DepParse::{ refs, externals, }
+}
+
+///|
+/// Dispatch dependency extraction by manifest dialect.
+///
+/// Gradle reads its module list from `settings.gradle`, which is not a
+/// recognised manifest, so no edges are extracted for that dialect.
+fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
+  match kind {
+    Npm => parse_json_dependencies(text, NpmDialect)
+    Cargo => parse_cargo_dependencies(text)
+    GoMod => parse_go_dependencies(text)
+    Pyproject => parse_pyproject_dependencies(text)
+    Maven => parse_maven_dependencies(text)
+    Gradle => DepParse::{ refs: [], externals: 0, }
+    Csproj => parse_csproj_dependencies(text)
+    MoonMod => DepParse::{ refs: [], externals: 0, }
+    Composer => {
+      let parsed = parse_json_dependencies(text, ComposerDialect)
+      let refs = parsed.refs
+      for line in text.split("\n") {
+        let trimmed = line.trim().to_owned()
+        if trimmed.contains("\"url\"") {
+          match quoted_after(trimmed, "\"url\"") {
+            Some(url) =>
+              if url.has_prefix(".") || url.has_prefix("/") {
+                refs.push(ByRelative(url))
+              }
+            None => ()
+          }
+        }
+      }
+      DepParse::{ refs, externals: parsed.externals, }
+    }
+    Gemfile => parse_gemfile_dependencies(text)
+    Mix => parse_mix_dependencies(text)
+  }
+}
+
+///|
+/// Read a TOML value from a specific `[section]`.
+fn toml_section_value(text : String, header : String, key : String) -> String? {
+  let mut section = ""
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+      continue
+    }
+    if trimmed.has_prefix("[") && trimmed.has_suffix("]") {
+      section = trimmed
+      continue
+    }
+    if section == header && trimmed.has_prefix(key) {
+      if trimmed[key.length():].trim().to_owned().has_prefix("=") {
+        match first_quoted(trimmed) {
+          Some(value) => return Some(value)
+          None => ()
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Read a TOML value from any section (`name = "..."`).
+fn toml_flat_value(text : String, key : String) -> String? {
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+      continue
+    }
+    if trimmed.has_prefix(key) {
+      if trimmed[key.length():].trim().to_owned().has_prefix("=") {
+        match first_quoted(trimmed) {
+          Some(value) => return Some(value)
+          None => ()
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+/// The `module` declaration of a `go.mod`, or `None`.
+fn go_module_name(text : String) -> String? {
+  for line in text.split("\n") {
+    let trimmed = line.trim().to_owned()
+    if trimmed.has_prefix("module ") {
+      let name = first_token(trimmed[7:].trim().to_owned())
+      if name.length() > 0 {
+        return Some(name)
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Extract the declared package name of a manifest when the dialect has one.
+fn manifest_name(kind : ManifestKind, text : String) -> String? {
+  match kind {
+    Npm => json_string_field(text, "name")
+    Cargo => toml_section_value(text, "[package]", "name")
+    GoMod => go_module_name(text)
+    Pyproject =>
+      match toml_section_value(text, "[project]", "name") {
+        Some(value) => Some(value)
+        None => toml_section_value(text, "[tool.poetry]", "name")
+      }
+    MoonMod => toml_flat_value(text, "name")
+    Composer => json_string_field(text, "name")
+    Maven => None
+    Gradle => None
+    Csproj => None
+    Gemfile => None
+    Mix => None
+  }
+}
+
+///|
+/// Look up manifest text by exact path.
+fn find_manifest_text(
+  texts : ArrayView[ManifestText],
+  path : String,
+) -> String? {
+  for manifest in texts {
+    if manifest.path.to_string() == path {
+      return Some(manifest.text)
+    }
+  }
+  None
+}
+
+///|
+/// Whether a name is already present in the map.
+fn has_name(names : Array[NameEntry], name : String) -> Bool {
+  for entry in names {
+    if entry.name == name {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Look up an internal package root by declared name.
+fn find_name(names : Array[NameEntry], name : String) -> String? {
+  for entry in names {
+    if entry.name == name {
+      return Some(entry.root)
+    }
+  }
+  None
+}
+
+///|
+/// Build the name-to-root map from recognised packages in deterministic order.
+/// The first package in path order wins when two manifests declare the same
+/// name.
+fn build_name_map(
+  candidates : Array[Candidate],
+  texts : ArrayView[ManifestText],
+) -> Array[NameEntry] {
+  let names : Array[NameEntry] = []
+  for candidate in candidates {
+    match find_manifest_text(texts, candidate.manifest_path) {
+      Some(text) =>
+        match manifest_name(candidate.kind, text) {
+          Some(name) =>
+            if name.length() > 0 && !has_name(names, name) {
+              names.push(NameEntry::{ name, root: candidate.root, })
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  names
+}
+
+///|
+/// Find the recognised package root that owns a resolved path.
+///
+/// Exact matches win; otherwise the longest package root containing the path
+/// (a file or deeper directory inside a package) is selected.
+fn match_package(candidate : String, roots : Array[String]) -> String? {
+  let mut best : String? = None
+  for root in roots {
+    let hit = if root.length() == 0 {
+      candidate.length() == 0
+    } else {
+      candidate == root || candidate.has_prefix(root + "/")
+    }
+    if hit {
+      match best {
+        None => best = Some(root)
+        Some(current) =>
+          if root.length() > current.length() {
+            best = Some(root)
+          }
+      }
+    }
+  }
+  best
+}
+
+///|
+/// Resolve one dependency reference against the packages of this snapshot.
+fn resolve_dep(
+  from_root : String,
+  reference : DepRef,
+  roots : Array[String],
+  names : Array[NameEntry],
+  warnings : Array[GraphWarning],
+) -> DepOutcome {
+  match reference {
+    ByName(name) =>
+      match find_name(names, name) {
+        Some(root) => if root == from_root { SelfRef } else { Target(root) }
+        None => External
+      }
+    ByRelative(spec) =>
+      match resolve_relative(split_path(from_root), spec) {
+        Some(candidate) =>
+          match match_package(candidate, roots) {
+            Some(root) => if root == from_root { SelfRef } else { Target(root) }
+            None => {
+              warnings.push(UnresolvedDependency(from_root, spec))
+              Unresolved
+            }
+          }
+        None => {
+          warnings.push(UnresolvedDependency(from_root, spec))
+          Unresolved
+        }
+      }
+  }
+}
+
+///|
+/// Append an edge unless the same `(from, to)` pair already exists.
+fn push_edge(
+  edges : Array[DependencyEdge],
+  from : PackagePath,
+  to : PackagePath,
+) -> Unit {
+  for edge in edges {
+    if edge.from == from && edge.to == to {
+      return
+    }
+  }
+  edges.push(DependencyEdge::{ from, to, })
+}
+
+///|
+/// Build sorted dependency edges and warnings for all recognised packages.
+fn build_edges(
+  candidates : Array[Candidate],
+  nodes : Array[PackageNode],
+  texts : ArrayView[ManifestText],
+  roots : Array[String],
+  names : Array[NameEntry],
+  warnings : Array[GraphWarning],
+) -> Array[DependencyEdge] {
+  let edges : Array[DependencyEdge] = []
+  let mut i = 0
+  while i < candidates.length() && i < nodes.length() {
+    let candidate = candidates[i]
+    let node = nodes[i]
+    match find_manifest_text(texts, candidate.manifest_path) {
+      Some(text) => {
+        let parsed = parse_dependencies(candidate.kind, text)
+        let mut external = parsed.externals
+        for reference in parsed.refs {
+          match resolve_dep(candidate.root, reference, roots, names, warnings) {
+            Target(target) =>
+              push_edge(edges, node.root, package_path_unchecked(target))
+            SelfRef => ()
+            External => external = external + 1
+            Unresolved => ()
+          }
+        }
+        if external > 0 {
+          warnings.push(ExternalDependencies(candidate.root, external))
+        }
+      }
+      None => warnings.push(MissingManifestText(candidate.manifest_path))
+    }
+    i = i + 1
+  }
+  edges.sort_by(fn(a, b) {
+    let order = a.from.compare(b.from)
+    if order != 0 {
+      order
+    } else {
+      a.to.compare(b.to)
+    }
+  })
+  edges
+}

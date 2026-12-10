@@ -1,0 +1,11 @@
+// core/change: snapshot manifest comparison, dependency impact propagation and
+// manual-edit / page invalidation decisions (contract: core:change@v1).
+// Only depends on core/model, core/graph and the standard library; must not
+// import app, api, cli, platform or eval (enforced by scripts/audit_deps.mbtx).
+// The package is pure: no file system, git, network, environment, clock or
+// random source is consulted. Old/new manifests and page hashes are supplied
+// by the caller, so manifest comparison (not git diff) is authoritative.
+import {
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/graph",
+}

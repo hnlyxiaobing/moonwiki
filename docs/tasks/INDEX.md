@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W1（批次 1、2 全部 merged；出口门禁 PASS，coverage 321） |
+| 当前波次 | W2（进行中；change merged，reporting/local 修复中，git 等待 ICR） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -29,6 +29,7 @@
 | core:graph@v1 | M1-core-graph-001 | 已冻结（merged @ 2cfb512） | 工具生成的 .mbti、L0 契约测试 78 项、包识别/依赖边/入口/置信度 |
 | core:retrieval@v1 | M1-core-retrieval-002 | 已冻结（merged @ 97630b8） | 工具生成的 .mbti、L0 契约测试 111 项、chunk/分词/BM25/RRF |
 | core:document@v1 | M1-core-document-002 | 已冻结（merged @ 860f6e0，G3 R1 major 闭环） | 工具生成的 .mbti、L0 契约测试 118 项、引用/链接/frontmatter/Mermaid 校验 |
+| core:change@v1 | M1-core-change-001 | 已冻结（merged @ 2ec531a） | 工具生成的 .mbti、L0 契约测试 37 项、清单比较/影响传播/人工修改判定 |
 
 ## W0 合并队列
 
@@ -132,6 +133,29 @@
 - `inventory`：`glob` 递归回溯最坏指数级、无 pattern/路径长度上限与取消注入。
 - `graph`：依赖/入口解析 4 项 major（父包误取子包入口、Cargo `{version,path}`、`[workspace.dependencies]` 伪边、`[dependencies.b]` 点号表）。
 - 上述须在 W2 依赖 `core:inventory@v1` / `core:graph@v1` 前以加固任务修复并补 L0；其余 minor 见各任务 review.md。
+
+## W2 任务（M1 并行批次 2）
+
+状态口径：`drafted → dispatched → merged | blocked`。taskcodec 当前仅接受 `dispatched`，尚不接受 `active`，本波次以 `dispatched` 承载执行中状态；该偏差在波次报告中声明。
+
+| task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
+|---|---|---|---|---|---|---|---|---|
+| M1-core-change-001 | 实现清单比较、影响传播与人工修改判定 | src/core/change | M | merged | 无 | core:model@v1, core:graph@v1 | core:change@v1 | moonbit-core-dev |
+| M1-core-reporting-001 | 实现 report.json 契约、覆盖率汇总与确定性序列化 | src/core/reporting | M | dispatched | 无 | core:model@v1 | core:reporting@v1 | moonbit-core-dev |
+| M1-platform-git-001 | 实现 GitAccess 本地/bare 快照、plumbing 与 diff/churn | src/platform/git | L | blocked | 无 | api:spi@v1（ICR 后升 v2）, core:model@v1 | platform:git@v1 | moonbit-platform-dev |
+| M1-platform-local-001 | 实现本地 FS 原子写、路径安全、进程/锁/journal 与 HTTP-TLS 配置 | src/platform/local | L | dispatched | 无 | none | platform:local@v1 | moonbit-platform-dev |
+| M1-contract-spi-002 | 开放 api:spi 五类 trait 以支持跨包适配器 | src/api/spi | S | dispatched | 无 | core:model@v1 | api:spi@v2 | moonbit-entry-dev |
+
+### W2 契约修订（ICR）
+
+- 缺陷：`api:spi@v1` 的 5 个 SPI trait 声明为只读 `pub trait`，跨包 `impl` 报 `[4145] Cannot implement trait ... because it is readonly`；仓库外最小复现确认 `pub(open) trait` 可解。
+- 经用户授权创建 `M1-contract-spi-002`（provides `api:spi@v2`）；该任务合并后，`M1-platform-git-001` 的 requires 升至 `api:spi@v2` 并补 5 个转发 `impl`，再走 G1/G3/G2。
+- 影响面：`platform/git` 及后续所有 model/embedding provider 适配器。
+
+### W2 已知风险（合并后跟踪）
+
+- `core:change@v1`：整包被删除时，仅通过 `depends_on_packages` 声明该包的页面不会进入 affected（G3 major，见该任务 review.md）；需补保守分支与 L0。
+- 状态口径：`active` 尚未被 taskcodec 接受，本波次以 `dispatched` 承载执行中状态；建议后续以独立脚本任务修正 codec。
 
 ## 任务治理硬化（P0/P1，2026-12-10，用户批准）
 

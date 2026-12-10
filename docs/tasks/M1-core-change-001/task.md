@@ -6,7 +6,7 @@ zone: core
 package: src/core/change
 subagent: moonbit-core-dev
 size: M
-status: dispatched
+status: merged
 paths_write:
   - src/core/change/**
   - docs/tasks/M1-core-change-001/task.md
@@ -98,3 +98,13 @@ provides: core:change@v1
 - 禁止新增公共 Port、全局可变状态或环境开关。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 分支：`task/M1-core-change-001`；工作树：`.worktrees/M1-core-change-001`
+- 上游契约：`core:model@v1`、`core:graph@v1` 已核对且与 `.mbti` 一致，未修改
+- 实现：`src/core/change/`（`moon.pkg`、`error` / `change_set` / `page` / `report` /
+  `compute`、37 个同包黑盒 L0 用例、`moon info` 生成的 `.mbti`）
+- 验收：`moon check -d` 退出 0；`moon test src/core/change -v` 37/37；`moon test`
+  520/520；`moon run scripts/audit_deps.mbtx --root .` 退出 0（7 包 0 违规）；
+  `moon run scripts/gate.mbtx --task M1-core-change-001 --base main` 为 `[GATE] PASS`
+- 未合并、未更新任务状态、未修改 `INDEX.md` / `moon.mod` / 其他任务文件 / `.trae/**`
+

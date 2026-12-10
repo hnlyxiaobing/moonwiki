@@ -6,7 +6,7 @@ zone: platform
 package: src/platform/git
 subagent: moonbit-platform-dev
 size: L
-status: dispatched
+status: blocked
 paths_write:
   - src/platform/git/**
   - docs/tasks/M1-platform-git-001/task.md

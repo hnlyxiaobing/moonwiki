@@ -1,0 +1,30 @@
+task_id: M1-contract-spi-002
+title: 开放 api:spi 五类 trait 以支持跨包适配器（api:spi@v2）
+phase: M1
+zone: entry
+package: src/api/spi
+subagent: moonbit-entry-dev
+size: S
+status: dispatched
+paths_write:
+  - src/api/spi/**
+  - docs/tasks/M1-contract-spi-002/task.md
+  - docs/tasks/M1-contract-spi-002/checklist.md
+  - docs/tasks/M1-contract-spi-002/report.md
+paths_read:
+  - src/core/model/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M0-contract-spi-000/report.md
+depends_on: []
+requires: core:model@v1
+provides: api:spi@v2
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-contract-spi-002 --base main
+  - moon test src/api/spi -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

@@ -152,7 +152,7 @@
 ### 契约粒度裁决（W2+ 生效，W1 不回改）
 
 - 一个 domain 包 = 一个 `core:{domain}@v1`；`retrieval`/`document` 不拆子包，不再使用 `provides: none` 两段式。
-- 规模 L 的任务在同一分支以里程碑提交（M1/M2）完成：一个 `task_id`、一个 `provides`、一次终审。
+- 规模 L 的任务在同一分支以里程碑提交（M1/M2）完成：一个 `task_id`、一个 `provides`、一次终审。`task.yaml` 用 `milestones` 列出 ≥2 个里程碑，`taskcodec validate` 强制校验。
 - 仅当某子集出现 ≥2 个独立下游消费者或独立发布节奏时，才升级为子包，并由父包 additive re-export。
 - 依据：W1 实测两段式拆分带来额外契约簿记与 001/002 合并等待，而两个子集并未被独立消费。
 

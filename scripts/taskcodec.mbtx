@@ -34,7 +34,7 @@ fn allowed_status() -> Array[String] {
 }
 
 fn allowed_size() -> Array[String] {
-  ["S", "M"]
+  ["S", "M", "L"]
 }
 
 fn allowed_zone() -> Array[String] {
@@ -298,6 +298,7 @@ struct TaskSpec {
   depends_on : Array[String]
   requires : Array[String]
   provides : Array[String]
+  milestones : Array[String]
   acceptance : Array[String]
   source : String
 }
@@ -318,6 +319,7 @@ fn parse_task(text : String, source : String) -> TaskSpec {
     depends_on: list_of(doc, "depends_on"),
     requires: scalar_or_list(doc, "requires"),
     provides: scalar_or_list(doc, "provides"),
+    milestones: list_of(doc, "milestones"),
     acceptance: list_of(doc, "acceptance"),
     source: source,
   }
@@ -351,10 +353,12 @@ fn validate_spec(spec : TaskSpec) -> Array[String] {
   }
   if spec.size.length() == 0 {
     errors.push("missing size")
-  } else if spec.size == "L" {
-    errors.push("size L is forbidden; split the task (plan §2.4)")
   } else if !has_str(allowed_size(), spec.size) {
-    errors.push("invalid size '" + spec.size + "' (S|M)")
+    errors.push("invalid size '" + spec.size + "' (S|M|L)")
+  } else if spec.size == "L" && spec.milestones.length() < 2 {
+    // Contract granularity ruling: L work stays one task_id/provides and is
+    // delivered as >=2 milestone commits, instead of forking a second task.
+    errors.push("size L requires at least 2 `milestones` (W1 ruling)")
   }
   if spec.status.length() == 0 {
     errors.push("missing status")
@@ -693,6 +697,15 @@ fn render_task_md(spec : TaskSpec) -> String {
     }
   }
   out = out + "\n## 4 交付物\n\n源码、L0 测试、`.mbti`、checklist.md、report.md。\n\n"
+  if spec.milestones.length() > 0 {
+    out = out + "### 里程碑（size L，同一分支按序提交）\n\n"
+    let mut m = 1
+    for ms in spec.milestones {
+      out = out + m.to_string() + ". " + ms + "\n"
+      m = m + 1
+    }
+    out = out + "\n"
+  }
   out = out + "## 5 验收标准（必须全部是可执行命令或可核对产物）\n\n"
   let mut n = 1
   for a in spec.acceptance {
@@ -1258,6 +1271,32 @@ fn sample_overlap_b() -> String {
   s
 }
 
+fn sample_l() -> String {
+  let s =
+    #|task_id: T-core-l-001
+    #|title: large task
+    #|phase: M1
+    #|zone: core
+    #|package: src/core/l
+    #|subagent: moonbit-core-dev
+    #|size: L
+    #|status: drafted
+    #|paths_write:
+    #|  - src/core/l/**
+    #|  - docs/tasks/T-core-l-001/task.md
+    #|paths_read:
+    #|  - src/core/model/**
+    #|depends_on: []
+    #|requires: core:model@v1
+    #|provides: core:l@v1
+    #|milestones:
+    #|  - M1: core model and parsing
+    #|  - M2: validation and freeze
+    #|acceptance:
+    #|  - moon test src/core/l -v
+  s
+}
+
 fn sample_bad() -> String {
   let s =
     #|task_id: T-bad-001
@@ -1347,7 +1386,12 @@ fn selftest() -> Int {
       saw_l = true
     }
   }
-  ok = check("validate: size L rejected", saw_l) && ok
+  ok = check("validate: size L without milestones rejected", saw_l) && ok
+  let l_spec = parse_task(sample_l(), "sample_l")
+  ok = check(
+    "validate: size L with milestones accepted",
+    l_spec.milestones.length() == 2 && validate_spec(l_spec).length() == 0,
+  ) && ok
 
   let rendered = render_task_md(a)
   ok = check(

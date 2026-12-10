@@ -1,0 +1,15 @@
+// cli: command dispatch, argument parsing, exit-code mapping and NDJSON stdout
+// (architecture §4.2 / §5.5; product-spec §6).
+//
+// cli is the ONLY place that maps domain errors to process exit codes
+// (architecture red line). It calls only api:session and api:spi (the latter
+// for the offline fakes + Source / InventoryPolicy value objects); it must
+// never import app or core -- the dependency audit enforces that. All DTOs
+// are constructed and read through @session.* (api:session@v2 re-export wall).
+pkgtype(kind: "executable")
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/session",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "moonbitlang/core/env",
+}

@@ -1,0 +1,96 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/cli"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/session",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+}
+
+// Values
+pub fn capturing_stdio() -> (Stdio, Array[String], Array[String])
+
+pub fn classify_generate_outcome(Bool, Array[String], Int32, Int32, Bool) -> CliOutcome
+
+pub fn dry_generate_flags(String) -> GenerateFlags
+
+pub fn dry_update_flags(String) -> UpdateFlags
+
+pub fn exit_code_of(CliOutcome) -> Int32
+
+pub fn exit_code_of_session_error(@session.SessionError) -> Int32
+
+pub fn no_source_generate_flags() -> GenerateFlags
+
+pub fn parse_args(Array[String]) -> Result[Command, String]
+
+pub fn print_usage(Stdio) -> Unit
+
+pub fn print_version(Stdio) -> Unit
+
+pub fn real_stdio() -> Stdio
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate(GenerateFlags, @session.Session[G, M, E], Stdio) -> CliOutcome
+
+pub fn run_generate_defaulted(GenerateFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update(UpdateFlags, @session.Session[G, M, E], Stdio) -> CliOutcome
+
+pub fn run_update_defaulted(UpdateFlags, Stdio) -> Int32
+
+// Errors
+
+// Types and methods
+pub enum CliOutcome {
+  Ok
+  ArgError(String)
+  ScopeContracted
+  BudgetPartial
+  SessionFailed(@session.SessionError)
+}
+
+pub enum Command {
+  Version
+  Help
+  Generate(GenerateFlags)
+  Update(UpdateFlags)
+}
+
+pub struct GenerateFlags {
+  source : String?
+  out : String
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+  max_pages : String?
+  max_tokens : String?
+  max_cost : String?
+  scope : String?
+  source_links : String?
+}
+
+pub struct Stdio {
+  out : (String) -> Unit
+  err : (String) -> Unit
+}
+
+pub struct UpdateFlags {
+  source : String?
+  snapshot : String?
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+}
+
+// Type aliases
+
+// Traits

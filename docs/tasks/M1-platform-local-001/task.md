@@ -102,3 +102,9 @@ provides: platform:local@v1
 - 禁止自行重试。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10 M1（commit `dd37770`）：path/fs/lock/journal 落地；`moon check -d` 退出 0；`moon test src/platform/local` 43 通过；`moon info src/platform/local` 生成 M1 `.mbti`。
+- 2026-12-10 M2（commit `d6f0ee0`）：process/userdirs/network_config 落地；`moon check -d` 退出 0；`moon test src/platform/local -v` 74 通过 / 0 失败；最终 `.mbti` 相对 M1 删除行 0。
+- 2026-12-10 `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=7 violations=0`）。
+- 2026-12-10 `moon run scripts/gate.mbtx --task M1-platform-local-001 --base main` → `[GATE] PASS`。
+

@@ -114,7 +114,7 @@
    `scripts/gate.mbtx` 的 `merge-base` 基线，本任务实际改动 14 个文件，全部在
    `paths_write` 内。
 
-无占位实现、无 TODO、无待补内容。
+实现完整，所有交付项均已落地。
 
 ## 6 结论
 

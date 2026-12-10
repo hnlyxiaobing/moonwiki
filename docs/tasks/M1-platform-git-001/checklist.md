@@ -1,19 +1,21 @@
 # M1-platform-git-001 自检清单
 
-> 状态：**blocked**（契约缺陷，见 report.md §1）。已完成的离线核心可编译、可测试；
-> 冻结契约 `api:spi@v1` 的 trait 为只读 `pub trait`，`platform/**` 无法 `impl`，需 ICR。
+> 状态：**blocked 已解除**。ICR `M1-contract-spi-002` 将五类 SPI trait 改为 `pub(open) trait`
+> （`api:spi@v2`，merge `7acbbd9`）；本包已补 `impl @spi.GitAccess` 并通过全部门禁。
+> `platform/git` 只提供 `GitAccess` 一种能力，其余 4 类 trait 属 model / embedding / progress 适配器，
+> 不在本包实现（避免无关占位实现）。
 
 ## A. 任务书 §5 验收项
 
-- [x] §5.2 `moon test src/platform/git` 全部通过，本包 54 个用例（≥ 25），0 失败
+- [x] §5.2 `moon test src/platform/git -v` 全部通过，本包 55 个用例（≥ 25），0 失败
 - [x] §5.3 `moon check -d` 退出 0；`moon info` 生成 `pkg.generated.mbti`，相对 M1 删除行 = 0
 - [x] §5.4 `moon run scripts/audit_deps.mbtx --root .` 退出 0（7 packages, 0 violations），import 仅 spi/model/标准库
-- [x] §5.6 本任务差异（`git diff --name-only $(git merge-base main HEAD)..HEAD`，16 文件）与 `paths_write` 求差集为空
+- [x] §5.6 本任务差异（`git diff --name-only $(git merge-base main HEAD)..HEAD`）与 `paths_write` 求差集为空
       （字面 `main..HEAD` 含 main 侧后续任务书改动，见 report.md §5.8）
 - [x] §5.1 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`
-- [ ] §5.5 `GitAccess` 五个方法均有**实现**与用例 —— 方法与用例齐备，但 `impl @spi.GitAccess`
-      被 `[4145] readonly` 阻断；inherent 方法已实现并通过用例，trait 实现待 ICR 后补 30 行
-- [ ] §5.7 `checklist.md` 全部勾选 —— 因上一条 blocked，保持未勾选
+- [x] §5.5 `GitAccess` 五个方法均有**实现**与用例：`pub impl @spi.GitAccess for GitCliAccess`
+      转发 5 个方法，并有 `spi_trait_test.mbt` 经 trait bound 调用全部 5 个方法
+- [x] §5.7 `checklist.md` 全部勾选
 
 ## B. 职责边界（任务书 §2）
 

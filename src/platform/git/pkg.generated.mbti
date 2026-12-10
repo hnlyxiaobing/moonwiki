@@ -29,6 +29,7 @@ pub fn GitCliAccess::read(Self, @spi.SnapshotHandle, String, Int32) -> Result[@s
 pub fn GitCliAccess::resolved_commit(Self, @spi.SnapshotHandle) -> Result[String, @spi.SpiError]
 pub fn GitCliAccess::snapshot_of(Self, @spi.SnapshotHandle) -> Result[@model.Snapshot, @spi.SpiError]
 pub fn GitCliAccess::system() -> Self
+pub impl @spi.GitAccess for GitCliAccess
 
 type GitCommand
 pub fn GitCommand::args(Self) -> ArrayView[String]

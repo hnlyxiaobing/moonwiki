@@ -120,4 +120,9 @@ provides: platform:git@v1
   policy 过滤与上限、取消传播、URL 脱敏；44 个 L0 用例，`moon check -d` 通过。trait impl 按 blocker 暂缺。
 - 2026-12-10 M2：`compare`/`churn` 解析与窗口校验、平台差异夹具；全部 54 个 L0 用例通过，
   `.mbti` 相对 M1 删除行 0，`moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`。
-- 待 ICR 落地后：恢复 5 个 trait 转发 impl（不新增私有实现），补 trait 对象调用用例，即可解除 blocked。
+- 2026-12-10 **blocked 解除**：ICR `M1-contract-spi-002`（`1f22ea7`）将五类 trait 改为
+  `pub(open) trait`；main 经 merge `7acbbd9` 合入本分支，`requires` 更新为 `api:spi@v2`。
+  本包补 `pub impl @spi.GitAccess for GitCliAccess`（5 个方法纯转发），新增
+  `spi_trait_test.mbt` 经 trait bound 调用全部 5 个方法；55 个 L0 用例、
+  `moon check -d` 与 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` 全部通过。
+  其余 4 类 SPI trait 属其它适配器，本包不实现（见 report.md §5.1）。

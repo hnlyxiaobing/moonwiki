@@ -366,3 +366,38 @@ fn git_error(operation : String, output : GitCommandOutput) -> @spi.SpiError {
     @spi.Provider(operation + " failed: " + stderr)
   }
 }
+
+// ---------------------------------------------------------------------------
+// GitAccess impl
+// ---------------------------------------------------------------------------
+
+///|
+/// Frozen SPI implementation (`api:spi@v2`, traits are `pub(open)`).
+/// Each method forwards to the inherent implementation; no behavior is added,
+/// no retry is performed, and all failures stay `Result` values.
+pub impl @spi.GitAccess for GitCliAccess with fn[T : @spi.CancellationToken] prepare(
+  self : GitCliAccess,
+  source : @spi.Source,
+  policy : @spi.InventoryPolicy,
+  cancel : T,
+) -> Result[@spi.SnapshotHandle, @spi.SpiError] {
+  GitCliAccess::prepare(self, source, policy, cancel)
+}
+
+///|
+pub impl @spi.GitAccess for GitCliAccess with fn manifest(
+  self : GitCliAccess,
+  snapshot : @spi.SnapshotHandle,
+) -> Result[@spi.ManifestStream, @spi.SpiError] {
+  GitCliAccess::manifest(self, snapshot)
+}
+
+///|
+pub impl @spi.GitAccess for GitCliAccess with fn read(
+  self : GitCliAccess,
+  snapshot : @spi.SnapshotHandle,
+  path : String,
+  byte_limit : Int32,
+) -> Result[@spi.ReadOutput, @spi.SpiError] {
+  GitCliAccess::read(self, snapshot, path, byte_limit)
+}

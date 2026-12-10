@@ -225,3 +225,25 @@ fn contains_string(haystack : Array[String], needle : String) -> Bool {
 fn sort_strings(items : Array[String]) -> Unit {
   items.sort_by(fn(a, b) { compare_code_units(a, b) })
 }
+
+///|
+/// Frozen SPI implementation (`api:spi@v2`) for candidate comparison; forwards
+/// to the inherent parser and never makes correctness decisions.
+pub impl @spi.GitAccess for GitCliAccess with fn compare(
+  self : GitCliAccess,
+  previous : @spi.SnapshotHandle,
+  current : @spi.SnapshotHandle,
+) -> Result[@spi.ChangeCandidates?, @spi.SpiError] {
+  GitCliAccess::compare(self, previous, current)
+}
+
+///|
+/// Frozen SPI implementation (`api:spi@v2`) for churn; forwards to the inherent
+/// parser and never makes correctness decisions.
+pub impl @spi.GitAccess for GitCliAccess with fn churn(
+  self : GitCliAccess,
+  snapshot : @spi.SnapshotHandle,
+  window : String,
+) -> Result[@spi.ChurnData?, @spi.SpiError] {
+  GitCliAccess::churn(self, snapshot, window)
+}

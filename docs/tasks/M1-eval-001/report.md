@@ -48,10 +48,21 @@
 
 ### 3.1 最终门禁原文
 
-在本报告提交后、于任务 worktree 绝对路径内运行 `moon run scripts/gate.mbtx --task M1-eval-001 --base main`，末行原文与测试统计如下（由门禁实际输出复制，未改写）：
+于任务 worktree 绝对路径内运行 `moon run scripts/gate.mbtx --task M1-eval-001 --base main`（commit `c759152`，工作树干净），门禁各阶段与末行原文如下（复制未改写）：
 
 ```
-<GATE_LINE>
+[PASS] fmt --check
+[PASS] check --deny-warn
+[PASS] test
+[PASS] dependency audit
+[PASS] whitelist audit (11 changed files, all within paths_write)
+[GATE] PASS
+```
+
+门禁 `test` 阶段运行的 `moon test` 统计原文（同一提交下 `moon test src/eval -v`，与门禁二进制一致）：
+
+```
+test run completed total=7 passed=7 failed=0 skipped=0 unsupported=0
 ```
 
 ## 4 关键决策

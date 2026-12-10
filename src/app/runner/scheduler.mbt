@@ -32,7 +32,9 @@ pub fn WorkspaceWriteLock::make() -> WorkspaceWriteLock {
 }
 
 ///|
-pub fn WorkspaceWriteLock::acquire(self : WorkspaceWriteLock) -> Result[Unit, RunnerError] {
+pub fn WorkspaceWriteLock::acquire(
+  self : WorkspaceWriteLock,
+) -> Result[Unit, RunnerError] {
   if self.held[0] {
     return Err(SchedulerError("workspace write lock is already held"))
   }
@@ -104,7 +106,9 @@ pub struct SchedulerEventFeed {
 }
 
 ///|
-pub fn SchedulerEventFeed::make(capacity : Int32) -> Result[SchedulerEventFeed, RunnerError] {
+pub fn SchedulerEventFeed::make(
+  capacity : Int32,
+) -> Result[SchedulerEventFeed, RunnerError] {
   if capacity <= 0 {
     return Err(SchedulerError("feed capacity must be > 0"))
   }
@@ -131,7 +135,11 @@ fn shift_drop_oldest(arr : Array[String]) -> Unit {
   ()
 }
 
-pub fn SchedulerEventFeed::emit(self : SchedulerEventFeed, event : String) -> Unit {
+///|
+pub fn SchedulerEventFeed::emit(
+  self : SchedulerEventFeed,
+  event : String,
+) -> Unit {
   if self.events.length() >= self.capacity {
     shift_drop_oldest(self.events)
   }
@@ -141,7 +149,9 @@ pub fn SchedulerEventFeed::emit(self : SchedulerEventFeed, event : String) -> Un
 
 ///|
 /// Read-only view over the buffered events, oldest first.
-pub fn SchedulerEventFeed::events(self : SchedulerEventFeed) -> ArrayView[String] {
+pub fn SchedulerEventFeed::events(
+  self : SchedulerEventFeed,
+) -> ArrayView[String] {
   self.events.clamped_view()
 }
 
@@ -267,7 +277,7 @@ pub fn Scheduler::build_from_plan(
   }
   // Add root -> every non-root edge.
   match root_node {
-    Some(root_n) => {
+    Some(root_n) =>
       for s in self.steps {
         if s.node_id() != root_n {
           match self.dag.add_edge(s.node_id(), root_n) {
@@ -276,7 +286,6 @@ pub fn Scheduler::build_from_plan(
           }
         }
       }
-    }
     None => ()
   }
   self.built[0] = true

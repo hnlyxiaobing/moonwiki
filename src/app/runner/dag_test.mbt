@@ -7,6 +7,7 @@
 // Ready nodes = nodes with no unsettled predecessors (their dependencies are
 // all settled or they have none).
 
+///|
 test "NodeId rejects empty string" {
   match @runner.NodeId::make("") {
     Ok(_) => abort("expected Err empty id")
@@ -14,6 +15,7 @@ test "NodeId rejects empty string" {
   }
 }
 
+///|
 test "NodeId accepts non-empty" {
   match @runner.NodeId::make("x") {
     Ok(id) => assert_true(id.id() == "x", msg="round trip")
@@ -21,12 +23,14 @@ test "NodeId accepts non-empty" {
   }
 }
 
+///|
 test "DAG starts empty" {
   let g = @runner.DAG::make()
   assert_true(g.node_count() == 0, msg="no nodes")
   assert_true(g.is_complete(), msg="empty DAG is complete")
 }
 
+///|
 test "DAG add_node inserts node" {
   let g = @runner.DAG::make()
   let id = @runner.NodeId::make_unchecked("a")
@@ -39,6 +43,7 @@ test "DAG add_node inserts node" {
   assert_true(!g.is_complete(), msg="not complete when node not settled")
 }
 
+///|
 test "DAG add_node rejects duplicates" {
   let g = @runner.DAG::make()
   let id = @runner.NodeId::make_unchecked("dup")
@@ -52,6 +57,7 @@ test "DAG add_node rejects duplicates" {
   }
 }
 
+///|
 test "DAG mark_settled makes node complete" {
   let g = @runner.DAG::make()
   let id = @runner.NodeId::make_unchecked("a")
@@ -67,6 +73,7 @@ test "DAG mark_settled makes node complete" {
   assert_true(g.is_complete(), msg="settled node => DAG complete")
 }
 
+///|
 test "DAG add_edge creates dependency" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -86,6 +93,7 @@ test "DAG add_edge creates dependency" {
   }
 }
 
+///|
 test "DAG add_edge rejects cycle" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -118,6 +126,7 @@ test "DAG add_edge rejects cycle" {
   }
 }
 
+///|
 test "DAG ready_nodes returns nodes with no unsettled predecessors" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -149,6 +158,7 @@ test "DAG ready_nodes returns nodes with no unsettled predecessors" {
   assert_true(ready.length() == 2, msg="two ready nodes")
 }
 
+///|
 test "DAG settle predecessor unblocks successor" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -177,6 +187,7 @@ test "DAG settle predecessor unblocks successor" {
   assert_true(ready_after[0].id() == "b", msg="b is now ready")
 }
 
+///|
 test "DAG cancel_node propagates to descendants" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -215,6 +226,7 @@ test "DAG cancel_node propagates to descendants" {
   }
 }
 
+///|
 test "DAG topo_order returns valid topological sequence" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -245,6 +257,7 @@ test "DAG topo_order returns valid topological sequence" {
   assert_true(order.length() == 3, msg="three nodes in order")
 }
 
+///|
 test "DAG is_complete with three-level fan-in" {
   let g = @runner.DAG::make()
   let a = @runner.NodeId::make_unchecked("a")
@@ -289,6 +302,7 @@ test "DAG is_complete with three-level fan-in" {
   assert_true(g.is_complete(), msg="DAG complete after c settled")
 }
 
+///|
 test "DAG unknown node on settle returns Err" {
   let g = @runner.DAG::make()
   let ghost = @runner.NodeId::make_unchecked("ghost")

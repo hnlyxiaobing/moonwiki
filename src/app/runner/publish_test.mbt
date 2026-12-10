@@ -1,19 +1,34 @@
 // app/runner blackbox tests: PublishTransaction + PublishPhase.
 
+///|
 test "PublishPhase labels are stable" {
   assert_true(@runner.Idle.label() == "Idle", msg="Idle")
-  assert_true(@runner.ArtifactsWritten.label() == "ArtifactsWritten", msg="ArtifactsWritten")
-  assert_true(@runner.ManifestCommitted.label() == "ManifestCommitted", msg="ManifestCommitted")
-  assert_true(@runner.StateCommitted.label() == "StateCommitted", msg="StateCommitted")
-  assert_true(@runner.PartialPublished("r").label() == "PartialPublished", msg="PartialPublished")
+  assert_true(
+    @runner.ArtifactsWritten.label() == "ArtifactsWritten",
+    msg="ArtifactsWritten",
+  )
+  assert_true(
+    @runner.ManifestCommitted.label() == "ManifestCommitted",
+    msg="ManifestCommitted",
+  )
+  assert_true(
+    @runner.StateCommitted.label() == "StateCommitted",
+    msg="StateCommitted",
+  )
+  assert_true(
+    @runner.PartialPublished("r").label() == "PartialPublished",
+    msg="PartialPublished",
+  )
 }
 
+///|
 fn new_transaction_for_test() -> @runner.PublishTransaction {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
   @runner.PublishTransaction::start("run-tx", ledger)
 }
 
+///|
 test "PublishTransaction starts in Idle" {
   let tx = new_transaction_for_test()
   assert_true(tx.phase() == @runner.Idle, msg="starts Idle")
@@ -21,6 +36,7 @@ test "PublishTransaction starts in Idle" {
   assert_true(tx.log().length() >= 1, msg="start logged")
 }
 
+///|
 test "PublishTransaction add_artifact in Idle and ArtifactsWritten phases" {
   let tx = new_transaction_for_test()
   match tx.add_artifact("page:a.md") {
@@ -34,6 +50,7 @@ test "PublishTransaction add_artifact in Idle and ArtifactsWritten phases" {
   }
 }
 
+///|
 test "PublishTransaction add_artifact after ManifestCommitted is rejected" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -45,6 +62,7 @@ test "PublishTransaction add_artifact after ManifestCommitted is rejected" {
   }
 }
 
+///|
 test "PublishTransaction emit_artifacts transitions phase" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -52,9 +70,13 @@ test "PublishTransaction emit_artifacts transitions phase" {
     Ok(_) => ()
     Err(e) => abort("emit failed: " + e.message())
   }
-  assert_true(tx.phase() == @runner.ArtifactsWritten, msg="now ArtifactsWritten")
+  assert_true(
+    tx.phase() == @runner.ArtifactsWritten,
+    msg="now ArtifactsWritten",
+  )
 }
 
+///|
 test "PublishTransaction emit_artifacts with zero artifacts is rejected" {
   let tx = new_transaction_for_test()
   match tx.emit_artifacts() {
@@ -63,6 +85,7 @@ test "PublishTransaction emit_artifacts with zero artifacts is rejected" {
   }
 }
 
+///|
 test "PublishTransaction bind_manifest_and_report must come after emit" {
   let tx = new_transaction_for_test()
   match tx.bind_manifest_and_report("h1", "r1") {
@@ -71,6 +94,7 @@ test "PublishTransaction bind_manifest_and_report must come after emit" {
   }
 }
 
+///|
 test "PublishTransaction bind_manifest_and_report advances to ManifestCommitted" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -79,9 +103,13 @@ test "PublishTransaction bind_manifest_and_report advances to ManifestCommitted"
     Ok(_) => ()
     Err(e) => abort("manifest/report bind failed: " + e.message())
   }
-  assert_true(tx.phase() == @runner.ManifestCommitted, msg="now ManifestCommitted")
+  assert_true(
+    tx.phase() == @runner.ManifestCommitted,
+    msg="now ManifestCommitted",
+  )
 }
 
+///|
 test "PublishTransaction bind_manifest_and_report rejects empty manifest" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -92,6 +120,7 @@ test "PublishTransaction bind_manifest_and_report rejects empty manifest" {
   }
 }
 
+///|
 test "PublishTransaction commit_state must come after manifest+report" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -102,6 +131,7 @@ test "PublishTransaction commit_state must come after manifest+report" {
   }
 }
 
+///|
 test "PublishTransaction commit_state is terminal transition" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -114,6 +144,7 @@ test "PublishTransaction commit_state is terminal transition" {
   assert_true(tx.phase() == @runner.StateCommitted, msg="now StateCommitted")
 }
 
+///|
 test "PublishTransaction commit_state rejects when budget not idle" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -128,6 +159,7 @@ test "PublishTransaction commit_state rejects when budget not idle" {
   }
 }
 
+///|
 test "PublishTransaction partial_publish from Idle cleans up" {
   let tx = new_transaction_for_test()
   match tx.partial_publish("aborted") {
@@ -141,6 +173,7 @@ test "PublishTransaction partial_publish from Idle cleans up" {
   assert_true(tx.log().length() >= 2, msg="partial logged after start")
 }
 
+///|
 test "PublishTransaction partial_publish mid-publish leaves PartialPublished" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -155,6 +188,7 @@ test "PublishTransaction partial_publish mid-publish leaves PartialPublished" {
   }
 }
 
+///|
 test "PublishTransaction partial_publish after StateCommitted is rejected" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -167,6 +201,7 @@ test "PublishTransaction partial_publish after StateCommitted is rejected" {
   }
 }
 
+///|
 test "PublishTransaction full happy path log is ordered" {
   let tx = new_transaction_for_test()
   let _ = tx.add_artifact("page:a.md")
@@ -176,5 +211,8 @@ test "PublishTransaction full happy path log is ordered" {
   let _ = tx.commit_state()
   // Log: start, artifacts_written, manifest_committed, state_committed = 4 events.
   assert_true(tx.log().length() >= 4, msg="start + emit + bind + state logged")
-  assert_true(tx.phase() == @runner.StateCommitted, msg="happy path ends at StateCommitted")
+  assert_true(
+    tx.phase() == @runner.StateCommitted,
+    msg="happy path ends at StateCommitted",
+  )
 }

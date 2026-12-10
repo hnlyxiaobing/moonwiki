@@ -172,8 +172,9 @@ pub fn BudgetLedger::pending_count(self : BudgetLedger) -> Int32 {
 ///|
 /// True when there are no live reserves and committed totals are zero.
 pub fn BudgetLedger::is_idle(self : BudgetLedger) -> Bool {
-  self.reserves.length() == 0 && self.committed_tokens[0] == 0 &&
-    self.committed_cost_cents[0] == 0
+  self.reserves.length() == 0 &&
+  self.committed_tokens[0] == 0 &&
+  self.committed_cost_cents[0] == 0
 }
 
 ///|
@@ -227,9 +228,9 @@ pub fn BudgetLedger::reserve(
     return Err(
       BudgetExceeded(
         "token cap exceeded: " +
-          total_tok.to_string() +
-          " > " +
-          self.caps.max_tokens().to_string(),
+        total_tok.to_string() +
+        " > " +
+        self.caps.max_tokens().to_string(),
       ),
     )
   }
@@ -238,9 +239,9 @@ pub fn BudgetLedger::reserve(
       return Err(
         BudgetExceeded(
           "cost cap exceeded: " +
-            total_cost.to_string() +
-            " > " +
-            self.caps.max_cost_cents().to_string(),
+          total_cost.to_string() +
+          " > " +
+          self.caps.max_cost_cents().to_string(),
         ),
       )
     }
@@ -284,7 +285,8 @@ pub fn BudgetLedger::settle(
   }
   remove_reserve_at(self, idx)
   self.committed_tokens[0] = self.committed_tokens[0] + actual_tokens
-  self.committed_cost_cents[0] = self.committed_cost_cents[0] + actual_cost_cents
+  self.committed_cost_cents[0] = self.committed_cost_cents[0] +
+    actual_cost_cents
   Ok(())
 }
 

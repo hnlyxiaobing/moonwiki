@@ -110,12 +110,7 @@ pub struct DAG {
 ///|
 /// Build an empty DAG.
 pub fn DAG::make() -> DAG {
-  DAG::{
-    nodes: [],
-    predecessors: [],
-    successors: [],
-    order: [[]],
-  }
+  DAG::{ nodes: [], predecessors: [], successors: [], order: [[]], }
 }
 
 ///|
@@ -136,6 +131,7 @@ pub fn DAG::topological_order(self : DAG) -> ArrayView[Int32] {
   self.order[0].clamped_view()
 }
 
+///|
 fn index_of(self : DAG, id : NodeId) -> Int32? {
   let mut i = 0
   while i < self.nodes.length() {
@@ -147,6 +143,7 @@ fn index_of(self : DAG, id : NodeId) -> Int32? {
   None
 }
 
+///|
 fn predecessors_of(self : DAG, idx : Int32) -> Array[NodeId] {
   if idx < 0 || idx >= self.nodes.length() {
     return []
@@ -154,6 +151,7 @@ fn predecessors_of(self : DAG, idx : Int32) -> Array[NodeId] {
   self.predecessors[idx]
 }
 
+///|
 fn successors_of(self : DAG, idx : Int32) -> Array[NodeId] {
   if idx < 0 || idx >= self.nodes.length() {
     return []
@@ -164,10 +162,7 @@ fn successors_of(self : DAG, idx : Int32) -> Array[NodeId] {
 ///|
 /// Add a node to the graph. Returns an error if the id already exists.
 /// After every structural change the topological order is re-computed.
-pub fn DAG::add_node(
-  self : DAG,
-  node : DAGNode,
-) -> Result[Unit, RunnerError] {
+pub fn DAG::add_node(self : DAG, node : DAGNode) -> Result[Unit, RunnerError] {
   match index_of(self, node.id()) {
     Some(_) => return Err(DAGError("duplicate node id: " + node.id().id()))
     None => ()
@@ -239,10 +234,7 @@ pub fn DAG::cancel_node(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
     self.nodes[top].mark_cancelled()
     for succ_id in successors_of(self, top) {
       match index_of(self, succ_id) {
-        Some(si) =>
-          if !self.nodes[si].is_cancelled() {
-            stack.push(si)
-          }
+        Some(si) => if !self.nodes[si].is_cancelled() { stack.push(si) }
         None => ()
       }
     }
@@ -330,6 +322,7 @@ pub fn DAG::mark_settled(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
 // Topological sort (Kahn's algorithm, stable by node id)
 // ---------------------------------------------------------------------------
 
+///|
 fn sort_by_id(self : DAG, ready : Array[Int32]) -> Unit {
   ready.sort_by(fn(a : Int32, b : Int32) -> Int32 {
     let sa = self.nodes[a].id().id()
@@ -345,6 +338,7 @@ fn sort_by_id(self : DAG, ready : Array[Int32]) -> Unit {
   ()
 }
 
+///|
 fn pop_front(arr : Array[Int32]) -> Int32 {
   // Shift every element left; O(n) — acceptable for runner sizes (<500).
   let first = arr[0]

@@ -1,5 +1,6 @@
 // app/runner blackbox tests: BudgetLedger.
 
+///|
 test "BudgetLedger starts idle with no caps" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -9,6 +10,7 @@ test "BudgetLedger starts idle with no caps" {
   assert_true(ledger.committed_cost_cents() == 0, msg="no committed cost")
 }
 
+///|
 test "BudgetLedger accepts reserve within caps" {
   let caps = @runner.BudgetCaps::make(100, 50)
   let ledger = @runner.BudgetLedger::make(caps)
@@ -26,6 +28,7 @@ test "BudgetLedger accepts reserve within caps" {
   assert_true(!ledger.is_idle(), msg="not idle while reserve is pending")
 }
 
+///|
 test "BudgetLedger rejects reserve exceeding token cap" {
   let caps = @runner.BudgetCaps::make(100, 0)
   let ledger = @runner.BudgetLedger::make(caps)
@@ -36,6 +39,7 @@ test "BudgetLedger rejects reserve exceeding token cap" {
   }
 }
 
+///|
 test "BudgetLedger rejects reserve exceeding cost cap" {
   let caps = @runner.BudgetCaps::make(0, 50)
   let ledger = @runner.BudgetLedger::make(caps)
@@ -46,6 +50,7 @@ test "BudgetLedger rejects reserve exceeding cost cap" {
   }
 }
 
+///|
 test "BudgetLedger rejects duplicate reserve ids" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -56,6 +61,7 @@ test "BudgetLedger rejects duplicate reserve ids" {
   }
 }
 
+///|
 test "BudgetLedger rejects negative tokens" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -65,6 +71,7 @@ test "BudgetLedger rejects negative tokens" {
   }
 }
 
+///|
 test "BudgetLedger rejects empty id" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -74,6 +81,7 @@ test "BudgetLedger rejects empty id" {
   }
 }
 
+///|
 test "BudgetLedger settle commits actuals and drops reserve" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -88,6 +96,7 @@ test "BudgetLedger settle commits actuals and drops reserve" {
   assert_true(!ledger.is_idle(), msg="not idle after commits exist")
 }
 
+///|
 test "BudgetLedger settle with actuals over reserved is still allowed" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -99,6 +108,7 @@ test "BudgetLedger settle with actuals over reserved is still allowed" {
   assert_true(ledger.committed_tokens() == 50, msg="actuals honest")
 }
 
+///|
 test "BudgetLedger settle unknown id returns ReserveNotFound" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -108,6 +118,7 @@ test "BudgetLedger settle unknown id returns ReserveNotFound" {
   }
 }
 
+///|
 test "BudgetLedger settle negative actuals is rejected" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -119,6 +130,7 @@ test "BudgetLedger settle negative actuals is rejected" {
   assert_true(ledger.pending_count() == 1, msg="reserve still present")
 }
 
+///|
 test "BudgetLedger cancel releases reserve without committing" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -133,6 +145,7 @@ test "BudgetLedger cancel releases reserve without committing" {
   assert_true(ledger.is_idle(), msg="idle after cancel")
 }
 
+///|
 test "BudgetLedger cancel unknown id returns ReserveNotFound" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -142,6 +155,7 @@ test "BudgetLedger cancel unknown id returns ReserveNotFound" {
   }
 }
 
+///|
 test "BudgetLedger settle-after-cancel returns ReserveNotFound" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -153,6 +167,7 @@ test "BudgetLedger settle-after-cancel returns ReserveNotFound" {
   }
 }
 
+///|
 test "BudgetLedger multiple reserves count correctly" {
   let caps = @runner.BudgetCaps::make(1000, 1000)
   let ledger = @runner.BudgetLedger::make(caps)
@@ -169,6 +184,7 @@ test "BudgetLedger multiple reserves count correctly" {
   assert_true(ledger.committed_cost_cents() == 75, msg="b cost committed")
 }
 
+///|
 test "BudgetLedger is_idle returns false when committed exist" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)

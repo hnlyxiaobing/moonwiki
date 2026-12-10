@@ -127,6 +127,7 @@ pub fn PublishTransaction::log(self : PublishTransaction) -> ArrayView[String] {
   self.log.clamped_view()
 }
 
+///|
 fn set_phase(self : PublishTransaction, p : PublishPhase) -> Unit {
   self.phase[0] = p
   ()
@@ -143,12 +144,7 @@ pub fn PublishTransaction::add_artifact(
   let cur = self.phase[0]
   match cur {
     Idle | ArtifactsWritten => ()
-    _ =>
-      return Err(
-        PublishError(
-          "cannot add artifact in phase " + cur.label(),
-        ),
-      )
+    _ => return Err(PublishError("cannot add artifact in phase " + cur.label()))
   }
   for a in self.artifacts {
     if a == id {
@@ -162,21 +158,23 @@ pub fn PublishTransaction::add_artifact(
 ///|
 /// Declare all artifacts written. Validates that every registered artifact
 /// is present (in L0 we only track ids — actual content is M2+).
-pub fn PublishTransaction::emit_artifacts(self : PublishTransaction) -> Result[Unit, RunnerError] {
+pub fn PublishTransaction::emit_artifacts(
+  self : PublishTransaction,
+) -> Result[Unit, RunnerError] {
   match self.phase[0] {
     Idle => ()
     other =>
       return Err(
-        PublishError(
-          "emit_artifacts requires Idle phase, got " + other.label(),
-        ),
+        PublishError("emit_artifacts requires Idle phase, got " + other.label()),
       )
   }
   if self.artifacts.length() == 0 {
     return Err(PublishError("emit_artifacts requires at least one artifact"))
   }
   set_phase(self, ArtifactsWritten)
-  self.log.push("artifacts_written count=" + self.artifacts.length().to_string())
+  self.log.push(
+    "artifacts_written count=" + self.artifacts.length().to_string(),
+  )
   Ok(())
 }
 
@@ -215,7 +213,9 @@ pub fn PublishTransaction::bind_manifest_and_report(
 /// pending reserves) and that manifest/report are both present before
 /// binding `state`. After this call the publish is fully visible to
 /// readers.
-pub fn PublishTransaction::commit_state(self : PublishTransaction) -> Result[Unit, RunnerError] {
+pub fn PublishTransaction::commit_state(
+  self : PublishTransaction,
+) -> Result[Unit, RunnerError] {
   match self.phase[0] {
     ManifestCommitted => ()
     other =>
@@ -232,14 +232,13 @@ pub fn PublishTransaction::commit_state(self : PublishTransaction) -> Result[Uni
   }
   match self.report_blob[0] {
     Some(_) => ()
-    None =>
-      return Err(PublishError("report blob missing before state commit"))
+    None => return Err(PublishError("report blob missing before state commit"))
   }
   if !self.budget.is_idle() {
     return Err(
       PublishError(
         "budget ledger not idle at state commit; pending_count=" +
-          self.budget.pending_count().to_string(),
+        self.budget.pending_count().to_string(),
       ),
     )
   }
@@ -263,11 +262,7 @@ pub fn PublishTransaction::partial_publish(
   let cur = self.phase[0]
   match cur {
     StateCommitted | PartialPublished(_) =>
-      return Err(
-        PublishError(
-          "partial_publish invalid after " + cur.label(),
-        ),
-      )
+      return Err(PublishError("partial_publish invalid after " + cur.label()))
     _ => ()
   }
   set_phase(self, PartialPublished(reason))

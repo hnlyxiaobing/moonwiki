@@ -5,6 +5,7 @@
 // Fixtures (mirror core/plan/test_support_test.mbt patterns)
 // ---------------------------------------------------------------------------
 
+///|
 fn test_entry_for_sched(path : String, size : Int32) -> @model.FileEntry {
   let rp = match @model.RepoPath::parse(path) {
     Ok(p) => p
@@ -26,6 +27,7 @@ fn test_entry_for_sched(path : String, size : Int32) -> @model.FileEntry {
   }
 }
 
+///|
 fn test_snapshot_for_sched(pairs : Array[(String, Int32)]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   for pair in pairs {
@@ -47,6 +49,7 @@ fn test_snapshot_for_sched(pairs : Array[(String, Int32)]) -> @model.Snapshot {
   }
 }
 
+///|
 fn test_graph_for_sched(paths : Array[String]) -> @graph.PackageGraph {
   let pairs : Array[(String, Int32)] = []
   let mut i : Int32 = 0
@@ -63,6 +66,7 @@ fn test_graph_for_sched(paths : Array[String]) -> @graph.PackageGraph {
   }
 }
 
+///|
 fn test_plan_for_sched(package_paths : Array[String]) -> @plan.PlanResult {
   let graph = test_graph_for_sched(package_paths)
   let snap_pairs : Array[(String, Int32)] = []
@@ -88,11 +92,13 @@ fn test_plan_for_sched(package_paths : Array[String]) -> @plan.PlanResult {
 // WorkspaceWriteLock
 // ---------------------------------------------------------------------------
 
+///|
 test "WorkspaceWriteLock starts not held" {
   let lock = @runner.WorkspaceWriteLock::make()
   assert_true(!lock.is_held(), msg="fresh lock is free")
 }
 
+///|
 test "WorkspaceWriteLock acquire + release" {
   let lock = @runner.WorkspaceWriteLock::make()
   match lock.acquire() {
@@ -104,6 +110,7 @@ test "WorkspaceWriteLock acquire + release" {
   assert_true(!lock.is_held(), msg="free after release")
 }
 
+///|
 test "WorkspaceWriteLock double-acquire is rejected" {
   let lock = @runner.WorkspaceWriteLock::make()
   let _ = lock.acquire()
@@ -117,6 +124,7 @@ test "WorkspaceWriteLock double-acquire is rejected" {
 // SchedulerEventFeed
 // ---------------------------------------------------------------------------
 
+///|
 test "SchedulerEventFeed rejects non-positive capacity" {
   match @runner.SchedulerEventFeed::make(0) {
     Ok(_) => abort("expected Err zero")
@@ -128,6 +136,7 @@ test "SchedulerEventFeed rejects non-positive capacity" {
   }
 }
 
+///|
 test "SchedulerEventFeed records events" {
   let feed = match @runner.SchedulerEventFeed::make(5) {
     Ok(f) => f
@@ -142,6 +151,7 @@ test "SchedulerEventFeed records events" {
   assert_true(view[2] == "e3", msg="third")
 }
 
+///|
 test "SchedulerEventFeed drops oldest on overflow" {
   let feed = match @runner.SchedulerEventFeed::make(2) {
     Ok(f) => f
@@ -160,6 +170,7 @@ test "SchedulerEventFeed drops oldest on overflow" {
 // Scheduler
 // ---------------------------------------------------------------------------
 
+///|
 test "Scheduler rejects empty run_id" {
   match @runner.Scheduler::make("", 32) {
     Ok(_) => abort("expected Err empty run_id")
@@ -167,6 +178,7 @@ test "Scheduler rejects empty run_id" {
   }
 }
 
+///|
 test "Scheduler build_from_plan requires write lock" {
   let sched = match @runner.Scheduler::make("run-1", 8) {
     Ok(s) => s
@@ -179,6 +191,7 @@ test "Scheduler build_from_plan requires write lock" {
   }
 }
 
+///|
 test "Scheduler build_from_plan instantiates DAG from plan pages" {
   let sched = match @runner.Scheduler::make("run-1", 8) {
     Ok(s) => s
@@ -195,6 +208,7 @@ test "Scheduler build_from_plan instantiates DAG from plan pages" {
   assert_true(sched.dag().node_count() >= 1, msg="at least one node in DAG")
 }
 
+///|
 test "Scheduler root page runs last (fan-in from non-root)" {
   let sched = match @runner.Scheduler::make("run-1", 8) {
     Ok(s) => s
@@ -211,6 +225,7 @@ test "Scheduler root page runs last (fan-in from non-root)" {
   }
 }
 
+///|
 test "Scheduler refresh after root predecessors settled unlocks root" {
   let sched = match @runner.Scheduler::make("run-1", 8) {
     Ok(s) => s
@@ -248,6 +263,7 @@ test "Scheduler refresh after root predecessors settled unlocks root" {
   }
 }
 
+///|
 test "Scheduler emits plan_built event on feed" {
   let sched = match @runner.Scheduler::make("run-1", 8) {
     Ok(s) => s

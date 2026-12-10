@@ -10,16 +10,17 @@ fn one_file_snapshot(
     Ok(p) => p
     Err(e) => return Err(e)
   }
-  let entry = match @model.FileEntry::make(
-    rp,
-    size,
-    "text",
-    @model.FileKind::Source,
-    "hash-1",
-    true,
-    None,
-    @model.Sensitivity::Normal,
-  ) {
+  let entry = match
+    @model.FileEntry::make(
+      rp,
+      size,
+      "text",
+      @model.FileKind::Source,
+      "hash-1",
+      true,
+      None,
+      @model.Sensitivity::Normal,
+    ) {
     Ok(e) => e
     Err(e) => return Err(e)
   }
@@ -34,7 +35,8 @@ fn one_file_snapshot(
   )
 }
 
-///| Fixture: parse a package root path string, aborting only on impossible input.
+///|
+/// Fixture: parse a package root path string, aborting only on impossible input.
 fn parse_root(s : String) -> @graph.PackagePath {
   match @graph.PackagePath::parse(s) {
     Ok(p) => p
@@ -86,7 +88,12 @@ test "estimate_tokens: zero bytes_per_token yields zero tokens" {
   match one_file_snapshot("src/main.mbt", 120) {
     Ok(snap) => {
       let root = parse_root("src")
-      let result = @plan.estimate_tokens(snap, root, @plan.ReferencedPackage, 0.0)
+      let result = @plan.estimate_tokens(
+        snap,
+        root,
+        @plan.ReferencedPackage,
+        0.0,
+      )
       assert_true(result == 0, msg="expected 0, got " + result.to_string())
     }
     Err(e) => assert_true(false, msg=e.message())
@@ -98,7 +105,12 @@ test "estimate_tokens: negative bytes_per_token treated as zero" {
   match one_file_snapshot("src/main.mbt", 120) {
     Ok(snap) => {
       let root = parse_root("src")
-      let result = @plan.estimate_tokens(snap, root, @plan.DependencyPackage, -3.0)
+      let result = @plan.estimate_tokens(
+        snap,
+        root,
+        @plan.DependencyPackage,
+        -3.0,
+      )
       assert_true(result == 0, msg="expected 0, got " + result.to_string())
     }
     Err(e) => assert_true(false, msg=e.message())
@@ -112,7 +124,10 @@ test "estimate_tokens: empty root path captures all eligible entries" {
       let root = parse_root("")
       let result = @plan.estimate_tokens(snap, root, @plan.Architecture, 2.0)
       // ceil(60 * 1.5) = 90
-      assert_true(result == 90, msg="expected 90 for root, got " + result.to_string())
+      assert_true(
+        result == 90,
+        msg="expected 90 for root, got " + result.to_string(),
+      )
     }
     Err(e) => assert_true(false, msg=e.message())
   }

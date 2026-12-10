@@ -8,7 +8,8 @@
 /// two exceed the combined budget the planner returns a `Partial`
 /// outcome with an explanation.
 
-///| Which hard budget dimension is currently violated.
+///|
+/// Which hard budget dimension is currently violated.
 #derive(Eq, Debug)
 enum BudgetExceeded {
   Tokens
@@ -60,21 +61,35 @@ fn included_totals(pages : Array[PagePlan]) -> (Int64, Int64, Int32) {
 /// reverse path string. Returns negative if `pa` should be removed before
 /// `pb`.
 fn compare_for_shrink(
-  pa : PagePlan, da : Int32,
-  pb : PagePlan, db : Int32,
+  pa : PagePlan,
+  da : Int32,
+  pb : PagePlan,
+  db : Int32,
 ) -> Int32 {
   let ka = pa.page_kind().priority_rank()
   let kb = pb.page_kind().priority_rank()
   // Higher rank = lower priority, removed first.
-  if ka > kb { return -1 }
-  if ka < kb { return 1 }
+  if ka > kb {
+    return -1
+  }
+  if ka < kb {
+    return 1
+  }
   // Same rank: deeper pages removed first.
-  if da > db { return -1 }
-  if da < db { return 1 }
+  if da > db {
+    return -1
+  }
+  if da < db {
+    return 1
+  }
   let sa = pa.package_root().to_string()
   let sb = pb.package_root().to_string()
-  if sa > sb { return -1 }
-  if sa < sb { return 1 }
+  if sa > sb {
+    return -1
+  }
+  if sa < sb {
+    return 1
+  }
   0
 }
 
@@ -97,11 +112,14 @@ pub fn shrink(
   if exceeded == None {
     return (pages, None)
   }
-  // Collect shrinkable indices (Core / Dependency / Referenced — priority > 2).
+  // Collect shrinkable indices: must be both low-priority AND currently
+  // included. Scope-excluded pages never enter this set — shrinking
+  // operates only on pages that made it past scope filtering.
   let shrinkable : Array[Int32] = []
   let mut i : Int32 = 0
   while i < pages.length() {
-    if pages[i].page_kind().priority_rank() > 2 {
+    let p = pages[i]
+    if p.page_kind().priority_rank() > 2 && p.included() {
       shrinkable.push(i)
     }
     i = i + 1
@@ -140,9 +158,18 @@ pub fn shrink(
       Some(kind) => {
         removed[idx] = true
         match kind {
-          Tokens => reason_text = Some("token budget exceeded; removed low-priority pages")
-          Cost => reason_text = Some("cost budget exceeded; removed low-priority pages")
-          Pages => reason_text = Some("page-count budget exceeded; removed low-priority pages")
+          Tokens =>
+            reason_text = Some(
+              "token budget exceeded; removed low-priority pages",
+            )
+          Cost =>
+            reason_text = Some(
+              "cost budget exceeded; removed low-priority pages",
+            )
+          Pages =>
+            reason_text = Some(
+              "page-count budget exceeded; removed low-priority pages",
+            )
         }
       }
     }

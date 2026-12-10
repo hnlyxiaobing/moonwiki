@@ -100,9 +100,18 @@ test "plan: identical input twice yields identical result" {
     "m",
   )
   let result2 = @plan.plan(input2, 4.0, 0.002)
-  assert_true(result1.included_count() == result2.included_count(), msg="same count")
-  assert_true(result1.total_tokens() == result2.total_tokens(), msg="same tokens")
-  assert_true(result1.total_cost_cents() == result2.total_cost_cents(), msg="same cost")
+  assert_true(
+    result1.included_count() == result2.included_count(),
+    msg="same count",
+  )
+  assert_true(
+    result1.total_tokens() == result2.total_tokens(),
+    msg="same tokens",
+  )
+  assert_true(
+    result1.total_cost_cents() == result2.total_cost_cents(),
+    msg="same cost",
+  )
   assert_true(result1.outcome() == result2.outcome(), msg="same outcome")
 }
 
@@ -128,15 +137,15 @@ test "plan: extreme page-count cap triggers shrinking" {
     @plan.Partial(_) => assert_true(true, msg="Partial expected for page cap")
     @plan.Full => assert_true(false, msg="should be Partial with cap=1")
   }
-  assert_true(result.included_count() <= 1, msg="at most 1 page included, got " + result.included_count().to_string())
+  assert_true(
+    result.included_count() <= 1,
+    msg="at most 1 page included, got " + result.included_count().to_string(),
+  )
 }
 
 ///|
 test "plan: cost cap triggers shrinking" {
-  let snap = test_snapshot([
-    ("pkg-a/main.mbt", 10000),
-    ("pkg-b/lib.mbt", 10000),
-  ])
+  let snap = test_snapshot([("pkg-a/main.mbt", 10000), ("pkg-b/lib.mbt", 10000)])
   let graph = test_graph(["pkg-a", "pkg-b"])
   // $0.01 cap (1 cent) with expensive model price.
   let budget = @plan.BudgetLimit::make(0, 1, 0)
@@ -176,8 +185,14 @@ test "plan: page ordering is stable across repeated calls" {
   assert_true(p1.length() == p2.length(), msg="same number of pages")
   let mut i : Int32 = 0
   while i < p1.length() {
-    assert_true(p1[i].package_root() == p2[i].package_root(), msg="stable order at " + i.to_string())
-    assert_true(p1[i].page_kind() == p2[i].page_kind(), msg="same kind at " + i.to_string())
+    assert_true(
+      p1[i].package_root() == p2[i].package_root(),
+      msg="stable order at " + i.to_string(),
+    )
+    assert_true(
+      p1[i].page_kind() == p2[i].page_kind(),
+      msg="same kind at " + i.to_string(),
+    )
     i = i + 1
   }
 }

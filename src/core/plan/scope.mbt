@@ -12,13 +12,19 @@ pub struct ScopeResult {
   excluded : Array[@graph.PackagePath]
 }
 
-///| In-scope package roots (deterministic graph order).
-pub fn ScopeResult::included(self : ScopeResult) -> ArrayView[@graph.PackagePath] {
+///|
+/// In-scope package roots (deterministic graph order).
+pub fn ScopeResult::included(
+  self : ScopeResult,
+) -> ArrayView[@graph.PackagePath] {
   self.included.clamped_view()
 }
 
-///| Out-of-scope package roots (deterministic graph order).
-pub fn ScopeResult::excluded(self : ScopeResult) -> ArrayView[@graph.PackagePath] {
+///|
+/// Out-of-scope package roots (deterministic graph order).
+pub fn ScopeResult::excluded(
+  self : ScopeResult,
+) -> ArrayView[@graph.PackagePath] {
   self.excluded.clamped_view()
 }
 
@@ -41,12 +47,11 @@ pub fn apply_scope(
   let included : Array[@graph.PackagePath] = []
   let excluded : Array[@graph.PackagePath] = []
   match scope {
-    Auto => {
+    Auto =>
       for root in all {
         included.push(root)
       }
-    }
-    IncludeList(names) => {
+    IncludeList(names) =>
       for root in all {
         let wanted : Bool = (fn() {
           for name in names {
@@ -63,8 +68,7 @@ pub fn apply_scope(
           excluded.push(root)
         }
       }
-    }
-    ExcludeList(names) => {
+    ExcludeList(names) =>
       for root in all {
         let drop : Bool = (fn() {
           for name in names {
@@ -81,7 +85,6 @@ pub fn apply_scope(
           included.push(root)
         }
       }
-    }
   }
   ScopeResult::{ included, excluded, }
 }

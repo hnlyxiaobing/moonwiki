@@ -56,13 +56,25 @@ pub fn plan(
   let seeds : Array[@graph.PackagePath] = []
   for a in arch {
     let mut dup = false
-    for s in seeds { if s == a { dup = true } }
-    if !dup { seeds.push(a) }
+    for s in seeds {
+      if s == a {
+        dup = true
+      }
+    }
+    if !dup {
+      seeds.push(a)
+    }
   }
   for e in entries {
     let mut dup = false
-    for s in seeds { if s == e { dup = true } }
-    if !dup { seeds.push(e) }
+    for s in seeds {
+      if s == e {
+        dup = true
+      }
+    }
+    if !dup {
+      seeds.push(e)
+    }
   }
   let depths = compute_depths(graph, seeds)
 
@@ -80,7 +92,11 @@ pub fn plan(
       Some(i) => i
       None => -1
     }
-    let d = if idx >= 0 && idx < depths.length() { depths[idx] } else { graph.node_count() }
+    let d = if idx >= 0 && idx < depths.length() {
+      depths[idx]
+    } else {
+      graph.node_count()
+    }
     let tok = estimate_tokens(snapshot, root, kind, bpt)
     let cost = estimate_cost_cents(tok, prc)
     all_plan.push(PagePlan::{
@@ -102,7 +118,11 @@ pub fn plan(
       Some(i) => i
       None => -1
     }
-    let d = if idx >= 0 && idx < depths.length() { depths[idx] } else { graph.node_count() }
+    let d = if idx >= 0 && idx < depths.length() {
+      depths[idx]
+    } else {
+      graph.node_count()
+    }
     let tok = estimate_tokens(snapshot, root, kind, bpt)
     let cost = estimate_cost_cents(tok, prc)
     all_plan.push(PagePlan::{
@@ -132,16 +152,28 @@ pub fn plan(
     let da = plan_depth[a_idx]
     let db = plan_depth[b_idx]
     // Priority ascending.
-    if pa.priority() < pb.priority() { return -1 }
-    if pa.priority() > pb.priority() { return 1 }
+    if pa.priority() < pb.priority() {
+      return -1
+    }
+    if pa.priority() > pb.priority() {
+      return 1
+    }
     // Depth ascending.
-    if da < db { return -1 }
-    if da > db { return 1 }
+    if da < db {
+      return -1
+    }
+    if da > db {
+      return 1
+    }
     // Path ascending.
     let sa = pa.package_root().to_string()
     let sb = pb.package_root().to_string()
-    if sa < sb { return -1 }
-    if sa > sb { return 1 }
+    if sa < sb {
+      return -1
+    }
+    if sa > sb {
+      return 1
+    }
     0
   })
   let sorted_pages : Array[PagePlan] = []

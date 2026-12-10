@@ -67,7 +67,8 @@ fn test_graph(paths : Array[String]) -> @graph.PackageGraph {
   }
 }
 
-///| Build a ScopeResult via apply_scope with the supplied policy.
+///|
+/// Build a ScopeResult via apply_scope with the supplied policy.
 fn scope_result(
   graph : @graph.PackageGraph,
   scope : @plan.ScopePolicy,
@@ -75,7 +76,8 @@ fn scope_result(
   @plan.apply_scope(graph, scope)
 }
 
-///| Find a page kind in a PagePlan array.
+///|
+/// Find a page kind in a PagePlan array.
 fn find_page(
   pages : Array[@plan.PagePlan],
   kind : @plan.PageKind,
@@ -88,7 +90,8 @@ fn find_page(
   None
 }
 
-///| Parse a package path; abort only on impossible input.
+///|
+/// Parse a package path; abort only on impossible input.
 fn pp(s : String) -> @graph.PackagePath {
   match @graph.PackagePath::parse(s) {
     Ok(p) => p

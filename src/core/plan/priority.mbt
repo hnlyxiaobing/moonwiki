@@ -98,18 +98,15 @@ pub fn compute_depths(
 /// 2. Otherwise a node whose root is the repository root (`""`) is
 ///    Architecture.
 /// 3. If neither exists we fall back to the first node by path order.
-pub fn architecture_roots(graph : @graph.PackageGraph) -> Array[@graph.PackagePath] {
+pub fn architecture_roots(
+  graph : @graph.PackageGraph,
+) -> Array[@graph.PackagePath] {
   let nodes = graph.nodes()
   let arch : Array[@graph.PackagePath] = []
   let mut has_root = false
   for node in nodes {
     match node.workspace() {
-      Some(ws) =>
-        if ws == node.root() {
-          arch.push(node.root())
-        } else {
-          ()
-        }
+      Some(ws) => if ws == node.root() { arch.push(node.root()) } else { () }
       None => ()
     }
     if node.root().is_root() {

@@ -62,10 +62,7 @@ pub fn estimate_tokens(
 /// price (dollars). Returns `ceil(tokens / 1000 * price_per_1k * 100)`,
 /// so fractional cents are always rounded up and the result is an
 /// integer non-negative cent value.
-pub fn estimate_cost_cents(
-  tokens : Int64,
-  price_per_1k : Double,
-) -> Int64 {
+pub fn estimate_cost_cents(tokens : Int64, price_per_1k : Double) -> Int64 {
   if tokens <= 0 || price_per_1k <= 0.0 {
     return 0
   }

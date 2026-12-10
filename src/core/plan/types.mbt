@@ -39,11 +39,7 @@ pub fn BudgetLimit::make(
   max_cost_cents : Int64,
   max_pages : Int32,
 ) -> BudgetLimit {
-  BudgetLimit::{
-    max_tokens,
-    max_cost_cents,
-    max_pages,
-  }
+  BudgetLimit::{ max_tokens, max_cost_cents, max_pages, }
 }
 
 ///|
@@ -60,26 +56,26 @@ pub fn BudgetLimit::default() -> BudgetLimit {
   }
 }
 
-///| No token cap for this run.
+///|
+/// No token cap for this run.
 pub fn BudgetLimit::unlimited() -> BudgetLimit {
-  BudgetLimit::{
-    max_tokens: 0,
-    max_cost_cents: 0,
-    max_pages: 0,
-  }
+  BudgetLimit::{ max_tokens: 0, max_cost_cents: 0, max_pages: 0, }
 }
 
-///| The token cap (inclusive). `0` means unlimited.
+///|
+/// The token cap (inclusive). `0` means unlimited.
 pub fn BudgetLimit::max_tokens(self : BudgetLimit) -> Int64 {
   self.max_tokens
 }
 
-///| The cost cap in cents (inclusive). `0` means unlimited.
+///|
+/// The cost cap in cents (inclusive). `0` means unlimited.
 pub fn BudgetLimit::max_cost_cents(self : BudgetLimit) -> Int64 {
   self.max_cost_cents
 }
 
-///| The page cap (inclusive). `0` means unlimited.
+///|
+/// The page cap (inclusive). `0` means unlimited.
 pub fn BudgetLimit::max_pages(self : BudgetLimit) -> Int32 {
   self.max_pages
 }
@@ -108,7 +104,8 @@ pub(all) enum PageKind {
   ReferencedPackage
 }
 
-///| Multiplier applied to the base byte estimate of a page kind.
+///|
+/// Multiplier applied to the base byte estimate of a page kind.
 /// Architecture gets 1.5×, entries 1.3×, everything else 1.0×.
 pub fn PageKind::token_multiplier(self : PageKind) -> Double {
   match self {
@@ -118,7 +115,8 @@ pub fn PageKind::token_multiplier(self : PageKind) -> Double {
   }
 }
 
-///| Static priority rank (smaller is higher). Architecture is always
+///|
+/// Static priority rank (smaller is higher). Architecture is always
 /// first, then entries, core deps, dependency packages, referenced packages.
 pub fn PageKind::priority_rank(self : PageKind) -> Int32 {
   match self {
@@ -181,42 +179,50 @@ pub fn PagePlan::make(
   }
 }
 
-///| The package root covered by this page.
+///|
+/// The package root covered by this page.
 pub fn PagePlan::package_root(self : PagePlan) -> @graph.PackagePath {
   self.package_root
 }
 
-///| The logical page kind.
+///|
+/// The logical page kind.
 pub fn PagePlan::page_kind(self : PagePlan) -> PageKind {
   self.page_kind
 }
 
-///| Static priority (smaller = higher).
+///|
+/// Static priority (smaller = higher).
 pub fn PagePlan::priority(self : PagePlan) -> Int32 {
   self.priority
 }
 
-///| Estimated tokens for this page (never negative).
+///|
+/// Estimated tokens for this page (never negative).
 pub fn PagePlan::token_estimate(self : PagePlan) -> Int64 {
   self.token_estimate
 }
 
-///| Estimated cost in cents (never negative).
+///|
+/// Estimated cost in cents (never negative).
 pub fn PagePlan::cost_estimate_cents(self : PagePlan) -> Int64 {
   self.cost_estimate_cents
 }
 
-///| Whether this page survived budgeting.
+///|
+/// Whether this page survived budgeting.
 pub fn PagePlan::included(self : PagePlan) -> Bool {
   self.included
 }
 
-///| Why this page is in scope.
+///|
+/// Why this page is in scope.
 pub fn PagePlan::include_reason(self : PagePlan) -> String {
   self.include_reason
 }
 
-///| Exclusion rationale, or `None` when included.
+///|
+/// Exclusion rationale, or `None` when included.
 pub fn PagePlan::exclude_reason(self : PagePlan) -> String? {
   self.exclude_reason
 }
@@ -251,27 +257,32 @@ pub struct PlanResult {
   total_cost_cents : Int64
 }
 
-///| Whether the run filled the budget or partially shrank.
+///|
+/// Whether the run filled the budget or partially shrank.
 pub fn PlanResult::outcome(self : PlanResult) -> PlanOutcome {
   self.outcome
 }
 
-///| All candidate pages (included + excluded).
+///|
+/// All candidate pages (included + excluded).
 pub fn PlanResult::pages(self : PlanResult) -> ArrayView[PagePlan] {
   self.pages.clamped_view()
 }
 
-///| Number of included pages.
+///|
+/// Number of included pages.
 pub fn PlanResult::included_count(self : PlanResult) -> Int32 {
   self.included_count
 }
 
-///| Sum of `token_estimate` over included pages.
+///|
+/// Sum of `token_estimate` over included pages.
 pub fn PlanResult::total_tokens(self : PlanResult) -> Int64 {
   self.total_tokens
 }
 
-///| Sum of `cost_estimate_cents` over included pages.
+///|
+/// Sum of `cost_estimate_cents` over included pages.
 pub fn PlanResult::total_cost_cents(self : PlanResult) -> Int64 {
   self.total_cost_cents
 }
@@ -297,7 +308,8 @@ pub struct PlanInput {
   model_name : String
 }
 
-///| Build a planning input with explicit fields, copied defensively.
+///|
+/// Build a planning input with explicit fields, copied defensively.
 pub fn PlanInput::make(
   snapshot : @model.Snapshot,
   graph : @graph.PackageGraph,
@@ -308,27 +320,32 @@ pub fn PlanInput::make(
   PlanInput::{ snapshot, graph, scope, budget, model_name, }
 }
 
-///| The inventory-filtered snapshot.
+///|
+/// The inventory-filtered snapshot.
 pub fn PlanInput::snapshot(self : PlanInput) -> @model.Snapshot {
   self.snapshot
 }
 
-///| The analysed package graph.
+///|
+/// The analysed package graph.
 pub fn PlanInput::graph(self : PlanInput) -> @graph.PackageGraph {
   self.graph
 }
 
-///| Scope selection policy.
+///|
+/// Scope selection policy.
 pub fn PlanInput::scope(self : PlanInput) -> ScopePolicy {
   self.scope
 }
 
-///| Hard budget caps.
+///|
+/// Hard budget caps.
 pub fn PlanInput::budget(self : PlanInput) -> BudgetLimit {
   self.budget
 }
 
-///| Model name (opaque token for tokenizer / price lookup).
+///|
+/// Model name (opaque token for tokenizer / price lookup).
 pub fn PlanInput::model_name(self : PlanInput) -> String {
   self.model_name
 }

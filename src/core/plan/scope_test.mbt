@@ -5,16 +5,16 @@ test "apply_scope: Auto includes every recognised package" {
   let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
   let result = scope_result(graph, @plan.ScopePolicy::Auto)
   let included = result.included()
-  assert_true(included.length() == 3, msg="auto should include all three packages")
+  assert_true(
+    included.length() == 3,
+    msg="auto should include all three packages",
+  )
 }
 
 ///|
 test "apply_scope: IncludeList keeps only listed packages" {
   let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
-  let result = scope_result(
-    graph,
-    @plan.ScopePolicy::IncludeList(["pkg-a"]),
-  )
+  let result = scope_result(graph, @plan.ScopePolicy::IncludeList(["pkg-a"]))
   assert_true(result.included().length() == 1, msg="exactly one included")
   let first = result.included()[0]
   assert_true(first.to_string() == "pkg-a", msg="pkg-a selected")
@@ -34,10 +34,7 @@ test "apply_scope: IncludeList silently ignores absent roots" {
 ///|
 test "apply_scope: ExcludeList drops listed packages" {
   let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
-  let result = scope_result(
-    graph,
-    @plan.ScopePolicy::ExcludeList(["pkg-b"]),
-  )
+  let result = scope_result(graph, @plan.ScopePolicy::ExcludeList(["pkg-b"]))
   assert_true(result.included().length() == 2, msg="2 included after exclude")
   assert_true(result.excluded().length() == 1, msg="1 excluded")
 }
@@ -45,10 +42,7 @@ test "apply_scope: ExcludeList drops listed packages" {
 ///|
 test "apply_scope: ExcludeList with absent roots is a no-op" {
   let graph = test_graph(["pkg-a"])
-  let result = scope_result(
-    graph,
-    @plan.ScopePolicy::ExcludeList(["ghost"]),
-  )
+  let result = scope_result(graph, @plan.ScopePolicy::ExcludeList(["ghost"]))
   assert_true(result.included().length() == 1, msg="nothing excluded")
 }
 

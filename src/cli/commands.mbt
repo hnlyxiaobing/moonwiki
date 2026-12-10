@@ -1,0 +1,1548 @@
+// Command execution: translate a parsed Command into a Session facade call and
+// a classified CliOutcome. This layer owns NO business rules -- it only builds
+// DTOs from parsed flags (through the @session re-export wall), drives the
+// Session facade, and formats human-readable output. Exit-code translation is
+// delegated to exit_codes.mbt (the sole owner of that mapping).
+
+///|
+/// Output sink abstraction so the command runner is testable: main wires the
+/// real stdout/stderr, tests capture into arrays. In --json mode (M2) `out`
+/// carries ONLY NDJSON lines; `err` carries every diagnostic.
+pub struct Stdio {
+  out : (String) -> Unit
+  err : (String) -> Unit
+}
+
+///|
+fn Stdio::out(self : Stdio, s : String) -> Unit {
+  (self.out)(s)
+}
+
+///|
+fn Stdio::err(self : Stdio, s : String) -> Unit {
+  (self.err)(s)
+}
+
+///|
+pub fn real_stdio() -> Stdio {
+  Stdio::{
+    out: fn(s : String) { println(s) },
+    err: fn(s : String) { eprintln(s) },
+  }
+}
+
+///|
+/// Capture sink for L0 tests: returns the Stdio plus the two backing arrays so
+/// tests can read what was written. (Blackbox tests of an executable package
+/// cannot construct Stdio / flags directly, so these builders expose them.)
+pub fn capturing_stdio() -> (Stdio, Array[String], Array[String]) {
+  let out : Array[String] = []
+  let err : Array[String] = []
+  let io = Stdio::{
+    out: fn(s : String) { out.push(s) },
+    err: fn(s : String) { err.push(s) },
+  }
+  (io, out, err)
+}
+
+///|
+/// Offline-safe generate flags: dry-run (no file writes, no model call) against
+/// a local source. Used by L0 e2e tests.
+pub fn dry_generate_flags(source : String) -> GenerateFlags {
+  GenerateFlags::{
+    source: Some(source),
+    out: "wiki",
+    lang: "en",
+    dry_run: true,
+    model: "model-x",
+    provider: "provider-x",
+    json: false,
+    verbose: false,
+    allow_partial: false,
+    subdir: "",
+    max_pages: None,
+    max_tokens: None,
+    max_cost: None,
+    scope: None,
+    source_links: None,
+  }
+}
+
+///|
+/// Generate flags with no source -- triggers the arg-error path (exit 2).
+pub fn no_source_generate_flags() -> GenerateFlags {
+  GenerateFlags::{ ..dry_generate_flags("/tmp/repo"), source: None, }
+}
+
+///|
+/// Offline-safe update flags (dry-run).
+pub fn dry_update_flags(source : String) -> UpdateFlags {
+  UpdateFlags::{
+    source: Some(source),
+    snapshot: None,
+    lang: "en",
+    dry_run: true,
+    model: "model-x",
+    provider: "provider-x",
+    json: false,
+    verbose: false,
+    allow_partial: false,
+    subdir: "",
+  }
+}
+
+///|
+const CLI_VERSION : String = "0.1.0"
+
+///|
+fn make_control() -> @session.RunControl[
+  @spi.RecordingProgressSink,
+  @spi.FakeCancellationToken,
+] {
+  @session.RunControl::make(
+    @spi.RecordingProgressSink::make(),
+    @spi.FakeCancellationToken::make(),
+  )
+}
+
+///|
+/// Public test builder for the default (non-json) progress control. Blackbox
+/// tests of the executable package cannot construct RunControl directly, so
+/// they obtain one through this builder.
+pub fn default_control() -> @session.RunControl[
+  @spi.RecordingProgressSink,
+  @spi.FakeCancellationToken,
+] {
+  make_control()
+}
+
+///|
+fn is_remote(root : String) -> Bool {
+  root.has_prefix("http://") ||
+  root.has_prefix("https://") ||
+  root.has_prefix("git@") ||
+  root.has_prefix("ssh://")
+}
+
+///|
+fn build_source(
+  root : String,
+  subdir : String,
+) -> Result[@spi.Source, CliOutcome] {
+  if is_remote(root) {
+    match @spi.Source::make_git(root, None, None, None, subdir) {
+      Ok(s) => Ok(s)
+      Err(e) =>
+        Err(
+          SessionFailed(
+            @session.SessionError::UseCase(@session.UseCaseError::Spi(e)),
+          ),
+        )
+    }
+  } else {
+    match @session.make_local_source(root, subdir) {
+      Ok(s) => Ok(s)
+      Err(e) => Err(SessionFailed(e))
+    }
+  }
+}
+
+///|
+fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
+  // product-spec §6.5 defaults: max_files 50000, max_size 1 GiB.
+  match @spi.InventoryPolicy::make([], [], 50000, 1_073_741_824) {
+    Ok(p) => Ok(p)
+    Err(e) =>
+      Err(
+        SessionFailed(
+          @session.SessionError::UseCase(@session.UseCaseError::Spi(e)),
+        ),
+      )
+  }
+}
+
+///|
+fn resolve_model(flag : String) -> String {
+  if flag.length() > 0 {
+    flag
+  } else {
+    "gpt-4o-mini"
+  }
+}
+
+///|
+fn resolve_provider(flag : String) -> String {
+  if flag.length() > 0 {
+    flag
+  } else {
+    "openai-compatible"
+  }
+}
+
+///|
+fn build_generate_options(
+  f : GenerateFlags,
+  run_id : String,
+  generated_at : String,
+) -> Result[@session.GenerateOptions, CliOutcome] {
+  let root = match f.source {
+    Some(s) => s
+    None => return Err(ArgError("generate requires a source argument"))
+  }
+  let source = match build_source(root, f.subdir) {
+    Ok(s) => s
+    Err(c) => return Err(c)
+  }
+  let policy = match build_inventory_policy() {
+    Ok(p) => p
+    Err(c) => return Err(c)
+  }
+  let base = @session.GenerateOptions::default(
+    run_id,
+    source,
+    policy,
+    resolve_model(f.model),
+    resolve_provider(f.provider),
+    f.lang,
+    generated_at,
+  )
+  Ok(@session.GenerateOptions::{ ..base, dry_run: f.dry_run, })
+}
+
+///|
+fn print_warnings(warnings : Array[String], io : Stdio) -> Unit {
+  for w in warnings {
+    io.err("warning: " + w)
+  }
+}
+
+///|
+fn print_generate_summary(report : @session.GenerateReport, io : Stdio) -> Unit {
+  let mut acc : Int32 = 0
+  for p in report.pages {
+    if p.success {
+      acc = acc + 1
+    }
+  }
+  let fail = report.pages.length() - acc
+  io.out("run_id: " + report.run_id)
+  io.out(
+    "pages: " + acc.to_string() + " accepted, " + fail.to_string() + " failed",
+  )
+  io.out("chunks_built: " + report.chunks_built.to_string())
+  io.out("partial: " + report.partial.to_string())
+  if report.committed_tokens > 0L {
+    io.out(
+      "tokens: " +
+      report.committed_tokens.to_string() +
+      " cost_cents: " +
+      report.committed_cost_cents.to_string(),
+    )
+  }
+  print_warnings(report.warnings, io)
+}
+
+///|
+fn print_update_summary(report : @session.UpdateReport, io : Stdio) -> Unit {
+  let mut acc : Int32 = 0
+  for p in report.regenerated {
+    if p.success {
+      acc = acc + 1
+    }
+  }
+  io.out("run_id: " + report.run_id)
+  io.out("regenerated: " + acc.to_string() + " succeeded")
+  io.out("carried_forward: " + report.carried_forward.to_string())
+  io.out("chunks_built: " + report.chunks_built.to_string())
+  io.out("partial: " + report.partial.to_string())
+  io.out("no_change: " + report.no_change.to_string())
+  print_warnings(report.warnings, io)
+}
+
+///|
+fn report_outcome(c : CliOutcome, io : Stdio) -> Unit {
+  match c {
+    ArgError(msg) => io.err("error: " + msg)
+    SessionFailed(e) => io.err("error: " + e.message())
+    _ => ()
+  }
+}
+
+///|
+/// Drive `generate` against an injected session and progress control. Generic
+/// so L0 tests can supply offline fakes AND a capturing progress sink; main
+/// supplies the default session via run_generate_defaulted and either the
+/// default control or a JsonProgressSink for --json.
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_generate(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  let opts = match
+    build_generate_options(f, "moonwiki-cli", "1970-01-01T00:00:00Z") {
+    Ok(o) => o
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  match session.generate(opts, rc) {
+    Ok(report) => {
+      let outcome = classify_generate_outcome(
+        report.partial,
+        report.warnings,
+        report.plan.pages.length(),
+        report.plan.included_count,
+        f.allow_partial,
+      )
+      if f.json {
+        let mut accepted : Int32 = 0
+        let mut failed : Int32 = 0
+        for p in report.pages {
+          if p.success {
+            accepted = accepted + 1
+          } else {
+            failed = failed + 1
+          }
+        }
+        io.out(
+          generate_finished_json(
+            report.run_id,
+            "generate",
+            exit_code_of(outcome),
+            accepted,
+            failed,
+            report.chunks_built,
+            report.partial,
+            report.committed_tokens,
+            report.committed_cost_cents,
+            report.plan.pages.length(),
+            report.plan.included_count,
+            report.warnings,
+          ),
+        )
+      } else {
+        print_generate_summary(report, io)
+      }
+      print_warnings(report.warnings, io)
+      outcome
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+  }
+}
+
+///|
+/// Drive `update`. The frozen v2 contract exposes no previous-state loader, so
+/// the baseline snapshot is obtained from a zero-model `rebuild_index` over the
+/// same source; true incremental update from persisted state is a documented
+/// deviation pending a contract addition (report.md).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_update(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  let base = match
+    build_generate_options(
+      generate_flags_of_update(f),
+      "moonwiki-cli",
+      "1970-01-01T00:00:00Z",
+    ) {
+    Ok(o) => o
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let idx_opts = @session.IndexOptions::{
+    run_id: "moonwiki-cli",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+  }
+  let prev_snapshot = match session.rebuild_index(idx_opts, rc) {
+    Ok(r) => r.snapshot
+    Err(e) => {
+      io.err("error: " + e.message())
+      return SessionFailed(e)
+    }
+  }
+  let opts = @session.UpdateOptions::make(base, prev_snapshot, [])
+  match session.update(opts, rc) {
+    Ok(report) => {
+      let outcome = classify_generate_outcome(
+        report.partial,
+        report.warnings,
+        report.plan.pages.length(),
+        report.plan.included_count,
+        f.allow_partial,
+      )
+      if f.json {
+        let mut regen_ok : Int32 = 0
+        let mut regen_fail : Int32 = 0
+        for p in report.regenerated {
+          if p.success {
+            regen_ok = regen_ok + 1
+          } else {
+            regen_fail = regen_fail + 1
+          }
+        }
+        let accepted = report.carried_forward + regen_ok
+        io.out(
+          generate_finished_json(
+            report.run_id,
+            "update",
+            exit_code_of(outcome),
+            accepted,
+            regen_fail,
+            report.chunks_built,
+            report.partial,
+            report.committed_tokens,
+            report.committed_cost_cents,
+            report.plan.pages.length(),
+            report.plan.included_count,
+            report.warnings,
+          ),
+        )
+      } else {
+        print_update_summary(report, io)
+      }
+      print_warnings(report.warnings, io)
+      outcome
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+  }
+}
+
+///|
+fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
+  GenerateFlags::{
+    source: f.source,
+    out: "wiki",
+    lang: f.lang,
+    dry_run: f.dry_run,
+    model: f.model,
+    provider: f.provider,
+    json: f.json,
+    verbose: f.verbose,
+    allow_partial: f.allow_partial,
+    subdir: f.subdir,
+    max_pages: None,
+    max_tokens: None,
+    max_cost: None,
+    scope: None,
+    source_links: None,
+  }
+}
+
+// --- main-path helpers: open the default (local, offline) session and run ---
+//
+// The default session's concrete type names platform provider types
+// (GitCliAccess / Recording*Provider) that cli must not import. The type is
+// therefore inferred on a local `let` binding (no top-level return annotation
+// needed); the generic runners close over whatever it resolves to.
+
+///|
+fn[G, M, E] close_session(session : @session.Session[G, M, E]) -> Unit {
+  let _ = session.close()
+}
+
+///|
+fn require_source(flag : String?, io : Stdio) -> String? {
+  match flag {
+    Some(s) => Some(s)
+    None => {
+      io.err("error: command requires a source argument")
+      None
+    }
+  }
+}
+
+///|
+pub fn run_generate_defaulted(f : GenerateFlags, io : Stdio) -> Int32 {
+  match require_source(f.source, io) {
+    None => exit_code_of(ArgError("missing source"))
+    Some(_) => {
+      let session = @session.Session::open_default(
+        "gpt-4o-mini",
+        "openai-compatible",
+        f.lang,
+      )
+      let outcome = if f.json {
+        run_generate(f, session, io, make_json_control(io.out))
+      } else {
+        run_generate(f, session, io, make_control())
+      }
+      close_session(session)
+      exit_code_of(outcome)
+    }
+  }
+}
+
+///|
+pub fn run_update_defaulted(f : UpdateFlags, io : Stdio) -> Int32 {
+  match require_source(f.source, io) {
+    None => exit_code_of(ArgError("missing source"))
+    Some(_) => {
+      let session = @session.Session::open_default(
+        "gpt-4o-mini",
+        "openai-compatible",
+        f.lang,
+      )
+      let outcome = if f.json {
+        run_update(f, session, io, make_json_control(io.out))
+      } else {
+        run_update(f, session, io, make_control())
+      }
+      close_session(session)
+      exit_code_of(outcome)
+    }
+  }
+}
+
+///|
+pub fn print_version(io : Stdio) -> Unit {
+  io.out("moonwiki " + CLI_VERSION)
+}
+
+///|
+pub fn print_usage(io : Stdio) -> Unit {
+  io.err("moonwiki " + CLI_VERSION + " -- offline wiki generator")
+  io.err("")
+  io.err("USAGE:")
+  io.err("  moonwiki <command> [flags] [source]")
+  io.err("")
+  io.err("COMMANDS:")
+  io.err("  generate <source>       generate a wiki from a source repo")
+  io.err("  update <source>         incrementally update an existing wiki")
+  io.err(
+    "  validate [source]       validate the generated wiki (exit 6 on issues)",
+  )
+  io.err("  search <query> [source] search the indexed wiki")
+  io.err("  index rebuild [source]  rebuild the local chunk index")
+  io.err("  init                    scaffold a .moonwiki.toml project config")
+  io.err("  config <action>         list | get | set project config")
+  io.err("  doctor                  offline environment checks")
+  io.err("  version                 print version and exit")
+  io.err("  help                    show this help and exit")
+  io.err("")
+  io.err("FLAGS (generate/update):")
+  io.err("  --out <dir>         output directory (default: wiki)")
+  io.err("  --lang <zh|en>      language (default: zh)")
+  io.err("  --dry-run           do not write files")
+  io.err("  --allow-partial     allow a partial/scope-contracted run")
+  io.err("  --subdir <path>     subdirectory inside the source")
+  io.err("  --model, --provider override model/provider")
+  io.err("  --json              machine-parseable NDJSON output (stdout)")
+  io.err("  --verbose           verbose diagnostics (stderr)")
+  io.err("")
+  io.err(
+    "EXIT CODES (product-spec §6.4): 0 ok | 2 arg/config | 3 repo access |",
+  )
+  io.err(
+    "  4 scope contracted | 5 budget cap | 6 validation | 7 model | 8 internal",
+  )
+}
+
+// ===========================================================================
+// --json progress control
+// ===========================================================================
+
+///|
+/// Build a RunControl that serializes every RunEvent to one NDJSON line on
+/// `out` (stdout in production). The sink writes synchronously so key events
+/// (usage / budget / terminal) can never be silently dropped.
+fn make_json_control(
+  out : (String) -> Unit,
+) -> @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken] {
+  @session.RunControl::make(
+    JsonProgressSink::{ out, },
+    @spi.FakeCancellationToken::make(),
+  )
+}
+
+///|
+/// Test builder: returns a json control plus the array capturing every NDJSON
+/// line written, so L0 tests can assert the --json contract.
+pub fn capturing_json_control() -> (
+  @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken],
+  Array[String],
+) {
+  let lines : Array[String] = []
+  let out = fn(s : String) { lines.push(s) }
+  (make_json_control(out), lines)
+}
+
+// ===========================================================================
+// Test-only entry points
+//
+// An executable package does NOT export its own trait impls to blackbox test
+// targets, so the tests cannot satisfy `FS : FileSystem` with FakeFileSystem
+// or `P : ProgressSink` with JsonProgressSink directly (those impls live in
+// this package). These wrappers live in package source -- where the impls ARE
+// in scope -- take FakeFileSystem concretely and build the json sink
+// internally, then return the captured NDJSON lines. They also keep the
+// impls referenced so `moon check -d` does not flag them as dead code.
+// ===========================================================================
+
+///|
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+) -> (CliOutcome, Array[String]) {
+  let (rc, lines) = capturing_json_control()
+  let outcome = run_generate(f, session, io, rc)
+  (outcome, lines)
+}
+
+///|
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_json_capture(
+  f : IndexFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+) -> (CliOutcome, Array[String]) {
+  let (rc, lines) = capturing_json_control()
+  let outcome = run_rebuild_index(f, session, io, rc)
+  (outcome, lines)
+}
+
+///|
+pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(
+  f : SearchFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+) -> (CliOutcome, Array[String]) {
+  let (rc, lines) = capturing_json_control()
+  let outcome = run_search(f, session, io, rc)
+  (outcome, lines)
+}
+
+///|
+pub fn[G : @spi.GitAccess, M, E] run_validate_json_capture(
+  f : ValidateFlags,
+  fs : FakeFileSystem,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+) -> (CliOutcome, Array[String]) {
+  let (rc, lines) = capturing_json_control()
+  let outcome = run_validate(f, fs, session, io, rc)
+  (outcome, lines)
+}
+
+///|
+pub fn[G : @spi.GitAccess, M, E] run_validate_fake(
+  f : ValidateFlags,
+  fs : FakeFileSystem,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+) -> CliOutcome {
+  run_validate(f, fs, session, io, make_control())
+}
+
+///|
+pub fn run_init_fake(fs : FakeFileSystem, io : Stdio) -> CliOutcome {
+  run_init(fs, io)
+}
+
+///|
+pub fn run_config_fake(
+  f : ConfigFlags,
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_config(f, fs, io)
+}
+
+///|
+pub fn run_doctor_fake(
+  f : DoctorFlags,
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_doctor(f, fs, io)
+}
+
+// ===========================================================================
+// Shared helpers for the M2 commands
+// ===========================================================================
+
+///|
+/// Resolve a (possibly absent) source flag + subdir into a Source. Absent
+/// source defaults to "." so index/search/validate work against the cwd.
+fn source_of(
+  flag : String?,
+  subdir : String,
+) -> Result[@spi.Source, CliOutcome] {
+  let root = match flag {
+    Some(s) => s
+    None => "."
+  }
+  build_source(root, subdir)
+}
+
+///|
+/// Map an entry-layer fs error to a CLI outcome. All map to exit 2: a missing
+/// wiki dir / unreadable page / invalid path is an invocation/input problem
+/// from the CLI's perspective (documented in report.md; IoError could
+/// alternatively be exit 8 but keeping the surface uniform).
+fn fs_error_to_outcome(e : FsError) -> CliOutcome {
+  match e {
+    NotFound => ArgError("path not found")
+    IoError => ArgError("io error")
+    InvalidPath => ArgError("invalid path")
+  }
+}
+
+///|
+/// Report an fs error to stderr and return its outcome.
+fn fs_fail(e : FsError, io : Stdio) -> CliOutcome {
+  let c = fs_error_to_outcome(e)
+  report_outcome(c, io)
+  c
+}
+
+// ===========================================================================
+// index rebuild
+// ===========================================================================
+
+///|
+/// Drive `index rebuild` against an injected session + control. Zero model,
+/// zero network (architecture §6.3).
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_rebuild_index(
+  f : IndexFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  let source = match source_of(f.source, f.subdir) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let policy = match build_inventory_policy() {
+    Ok(p) => p
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let opts = @session.IndexOptions::{
+    run_id: "moonwiki-index",
+    source,
+    inventory_policy: policy,
+  }
+  match session.rebuild_index(opts, rc) {
+    Ok(report) => {
+      if f.json {
+        io.out(
+          index_finished_json(
+            report.run_id,
+            report.chunk_count,
+            report.files_indexed,
+            report.files_eligible,
+            report.partial,
+          ),
+        )
+      } else {
+        io.out("run_id: " + report.run_id)
+        io.out("chunk_count: " + report.chunk_count.to_string())
+        io.out(
+          "files_indexed: " +
+          report.files_indexed.to_string() +
+          " / " +
+          report.files_eligible.to_string(),
+        )
+        if report.partial {
+          io.err("warning: index rebuild was partial (some files skipped)")
+        }
+      }
+      Ok
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+  }
+}
+
+///|
+pub fn run_rebuild_index_defaulted(f : IndexFlags, io : Stdio) -> Int32 {
+  let session = @session.Session::open_default(
+    "gpt-4o-mini", "openai-compatible", "zh",
+  )
+  let outcome = if f.json {
+    run_rebuild_index(f, session, io, make_json_control(io.out))
+  } else {
+    run_rebuild_index(f, session, io, make_control())
+  }
+  close_session(session)
+  exit_code_of(outcome)
+}
+
+// ===========================================================================
+// search
+// ===========================================================================
+
+///|
+/// Drive `search` against an injected session + control. BM25 over the
+/// snapshot's chunk index; zero model, zero network.
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_search(
+  f : SearchFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  let source = match source_of(f.source, f.subdir) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let policy = match build_inventory_policy() {
+    Ok(p) => p
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let opts = @session.SearchOptions::{
+    run_id: "moonwiki-search",
+    source,
+    inventory_policy: policy,
+    query: f.query,
+    limit: f.limit,
+  }
+  match session.search(opts, rc) {
+    Ok(report) => {
+      if f.json {
+        io.out(
+          search_finished_json(
+            report.run_id,
+            report.query,
+            report.hits.length(),
+            report.index_chunk_count,
+            report.partial,
+          ),
+        )
+      } else {
+        io.out("query: " + report.query)
+        io.out(
+          "hits: " +
+          report.hits.length().to_string() +
+          " (index chunks: " +
+          report.index_chunk_count.to_string() +
+          ")",
+        )
+        for h in report.hits {
+          io.out(
+            h.path +
+            ":" +
+            h.start_line.to_string() +
+            "-" +
+            h.end_line.to_string() +
+            " score=" +
+            h.score.to_string(),
+          )
+          io.out("  " + h.text)
+        }
+        if report.partial {
+          io.err("warning: search index is partial")
+        }
+      }
+      Ok
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+  }
+}
+
+///|
+pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
+  let session = @session.Session::open_default(
+    "gpt-4o-mini", "openai-compatible", "zh",
+  )
+  let outcome = if f.json {
+    run_search(f, session, io, make_json_control(io.out))
+  } else {
+    run_search(f, session, io, make_control())
+  }
+  close_session(session)
+  exit_code_of(outcome)
+}
+
+// ===========================================================================
+// validate
+// ===========================================================================
+
+///|
+/// Drive `validate` against an injected session + control + file system.
+///
+/// The frozen v2 contract exposes `ValidateOptions` but not the
+/// `ValidatePageInput` record type by name, so the page array is built with
+/// record literals whose type is inferred from the `pages` field's expected
+/// type (verified by the compile probe; see report.md). The snapshot is
+/// obtained from a zero-model `rebuild_index`; `evidence` is empty (reference
+/// checks are skipped -- a documented deviation). `!report.is_ok` maps to exit
+/// 6 via `classify_validate_outcome`.
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_validate(
+  f : ValidateFlags,
+  fs : FS,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  let source = match source_of(f.source, f.subdir) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  let policy = match build_inventory_policy() {
+    Ok(p) => p
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  // Rebuild a snapshot so source-line / reference checks can run (zero model).
+  let snap = match
+    session.rebuild_index(
+      @session.IndexOptions::{
+        run_id: "validate-snapshot",
+        source,
+        inventory_policy: policy,
+      },
+      rc,
+    ) {
+    Ok(r) => r.snapshot
+    Err(e) => {
+      io.err("error: " + e.message())
+      return SessionFailed(e)
+    }
+  }
+  // Read wiki pages from the output directory (entry-zone I/O via the fs trait).
+  let names = match fs.list_dir(f.out) {
+    Ok(ns) => ns
+    Err(NotFound) => {
+      io.err(
+        "warning: no wiki directory found at " + f.out + "; nothing to validate",
+      )
+      return Ok
+    }
+    Err(e) => return fs_fail(e, io)
+  }
+  let page_pairs : Array[(String, String)] = []
+  for name in names {
+    if name.has_suffix(".md") {
+      match fs.read_file(f.out + "/" + name) {
+        Ok(content) => page_pairs.push((name, content))
+        Err(_) => io.err("warning: skipped unreadable page " + name)
+      }
+    }
+  }
+  let opts = @session.ValidateOptions::{
+    run_id: "moonwiki-validate",
+    pages: page_pairs.map(fn(p) {
+      { page_id: p.0, markdown: p.1, ir_json: None, }
+    }),
+    snapshot: Some(snap),
+    evidence: [],
+    allowed_paths: [],
+  }
+  match session.validate(opts, rc) {
+    Ok(report) => {
+      let outcome = classify_validate_outcome(report.is_ok)
+      let mut error_pages : Int32 = 0
+      for pr in report.page_results {
+        if !pr.is_ok {
+          error_pages = error_pages + 1
+        }
+      }
+      if f.json {
+        io.out(
+          validate_finished_json(
+            report.run_id,
+            report.is_ok,
+            report.unverified,
+            report.page_results.length(),
+            error_pages,
+            exit_code_of(outcome),
+          ),
+        )
+      } else {
+        io.out("run_id: " + report.run_id)
+        io.out("pages: " + report.page_results.length().to_string())
+        io.out("error_pages: " + error_pages.to_string())
+        io.out("is_ok: " + report.is_ok.to_string())
+        if report.unverified {
+          io.err(
+            "warning: validation is unverified (no usable snapshot/evidence)",
+          )
+        }
+      }
+      outcome
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+  }
+}
+
+///|
+pub fn[FS : FileSystem] run_validate_defaulted(
+  f : ValidateFlags,
+  fs : FS,
+  io : Stdio,
+) -> Int32 {
+  let session = @session.Session::open_default(
+    "gpt-4o-mini",
+    "openai-compatible",
+    f.lang,
+  )
+  let outcome = if f.json {
+    run_validate(f, fs, session, io, make_json_control(io.out))
+  } else {
+    run_validate(f, fs, session, io, make_control())
+  }
+  close_session(session)
+  exit_code_of(outcome)
+}
+
+// ===========================================================================
+// init
+// ===========================================================================
+
+///|
+/// Safe project-level config scaffold. Per the trust-domain redlines, the repo
+/// `.moonwiki.toml` must NEVER carry base_url / api_key_env / proxy / pricing;
+/// those live in user-level config or CLI flags. Only safe keys are written.
+const INIT_TOML : String = "# MoonWiki project config.\n" +
+  "# Safe project-level settings only. Never put base_url, api_key_env,\n" +
+  "# proxy or pricing here -- those belong in user-level config or CLI flags.\n" +
+  "\n" +
+  "[project]\n" +
+  "language = \"zh\"\n" +
+  "output = \"wiki\"\n" +
+  "\n" +
+  "[repository]\n" +
+  "# source = \"https://github.com/owner/repo\"\n" +
+  "subdir = \"\"\n" +
+  "\n" +
+  "[monorepo]\n" +
+  "# excludes = []\n" +
+  "# includes = []\n" +
+  "\n" +
+  "[quality]\n" +
+  "allow_partial = false\n" +
+  "max_pages = 0\n" +
+  "max_tokens = 0\n" +
+  "max_cost_cents = 0\n"
+
+///|
+const PRICING_TOML : String = "# Model pricing overrides (cost accounting only).\n" +
+  "# Copy a provider block and adjust cents-per-1k tokens. Example:\n" +
+  "#   [[openai-compatible]]\n" +
+  "#   input_cents_per_1k = 0.15\n" +
+  "#   output_cents_per_1k = 0.60\n"
+
+///|
+/// Scaffold a `.moonwiki.toml` and `.moonwiki/pricing.toml` in the cwd. All
+/// writes go through the injected FileSystem so L0 tests are deterministic.
+pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
+  match fs.mkdir_p(".moonwiki") {
+    Err(e) => return fs_fail(e, io)
+    Ok(_) => ()
+  }
+  match fs.write_file(".moonwiki.toml", INIT_TOML) {
+    Err(e) => return fs_fail(e, io)
+    Ok(_) => ()
+  }
+  match fs.write_file(".moonwiki/pricing.toml", PRICING_TOML) {
+    Err(e) => return fs_fail(e, io)
+    Ok(_) => ()
+  }
+  io.out("Initialized .moonwiki project config in the current directory.")
+  io.out("Wrote: .moonwiki.toml, .moonwiki/pricing.toml")
+  io.out("")
+  io.out(
+    "Safe defaults only. Add model credentials in your user-level config or",
+  )
+  io.out("via CLI flags -- never commit api keys, base_url or proxy settings.")
+  Ok
+}
+
+// ===========================================================================
+// config (list / get / set)  --  tiny TOML reader/writer, entry-zone only
+// ===========================================================================
+
+///|
+/// Slice `s` by character position. Iterates by `Char` (not `String::at`, whose
+/// `UInt16.to_string` renders the decimal code point) so the slice keeps glyphs.
+fn sub(s : String, start : Int32, end : Int32) -> String {
+  let mut out = ""
+  let mut i = 0
+  for c in s {
+    if i >= start && i < end {
+      out = out + c.to_string()
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// `String::at` returns a UTF-16 code unit (`UInt16`), not `Char`.
+fn is_space(c : UInt16) -> Bool {
+  c == ' ' || c == '\t' || c == '\r'
+}
+
+///|
+fn trim(s : String) -> String {
+  let n = s.length()
+  let mut start = 0
+  while start < n && is_space(s.at(start)) {
+    start = start + 1
+  }
+  let mut end = n
+  while end > start && is_space(s.at(end - 1)) {
+    end = end - 1
+  }
+  sub(s, start, end)
+}
+
+///|
+fn find_eq(s : String) -> Int32? {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    if s.at(i) == '=' {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn strip_quotes(s : String) -> String {
+  let n = s.length()
+  if n >= 2 && s.at(0) == '"' && s.at(n - 1) == '"' {
+    sub(s, 1, n - 1)
+  } else {
+    s
+  }
+}
+
+///|
+fn split_lines(text : String) -> Array[String] {
+  let lines : Array[String] = []
+  let n = text.length()
+  let mut start = 0
+  let mut i = 0
+  while i < n {
+    if text.at(i) == '\n' {
+      lines.push(sub(text, start, i))
+      start = i + 1
+    }
+    i = i + 1
+  }
+  if start < n {
+    lines.push(sub(text, start, n))
+  }
+  lines
+}
+
+///|
+fn join_lines(lines : Array[String]) -> String {
+  let mut out = ""
+  let mut first = true
+  for l in lines {
+    if !first {
+      out = out + "\n"
+    }
+    first = false
+    out = out + l
+  }
+  out
+}
+
+///|
+/// Read `key` under `[section]` from a TOML document; None if absent.
+fn toml_get(text : String, section : String, key : String) -> String? {
+  let mut cur = ""
+  for raw in split_lines(text) {
+    let line = trim(raw)
+    if line.length() == 0 {
+      continue
+    }
+    if line.at(0) == '#' {
+      continue
+    }
+    if line.has_prefix("[") && line.has_suffix("]") {
+      cur = trim(sub(line, 1, line.length() - 1))
+    } else if cur == section {
+      match find_eq(line) {
+        Some(pos) =>
+          if trim(sub(line, 0, pos)) == key {
+            return Some(strip_quotes(trim(sub(line, pos + 1, line.length()))))
+          }
+        None => ()
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Split `section.key` into `(section, key)`; None when there is no dot.
+fn split_key(key : String) -> (String, String)? {
+  let n = key.length()
+  let mut i = 0
+  while i < n {
+    if key.at(i) == '.' {
+      return Some((sub(key, 0, i), sub(key, i + 1, n)))
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn is_int(s : String) -> Bool {
+  let n = s.length()
+  if n == 0 {
+    return false
+  }
+  let mut i = 0
+  if s.at(0) == '-' {
+    i = 1
+  }
+  if i >= n {
+    return false
+  }
+  while i < n {
+    if s.at(i) < '0' || s.at(i) > '9' {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+/// Format a scalar for TOML: bools and ints bare, everything else quoted.
+fn format_scalar(v : String) -> String {
+  if v == "true" || v == "false" || is_int(v) {
+    v
+  } else {
+    "\"" + v + "\""
+  }
+}
+
+///|
+/// Rewrite `key = value` under `[section]`, inserting the section/key if
+/// absent. Lines are otherwise preserved verbatim.
+fn toml_set(
+  text : String,
+  section : String,
+  key : String,
+  value : String,
+) -> String {
+  let lines = split_lines(text)
+  let out_lines : Array[String] = []
+  let mut cur = ""
+  let mut found = false
+  let mut section_seen = false
+  for raw in lines {
+    let line = trim(raw)
+    if line.has_prefix("[") && line.has_suffix("]") {
+      if cur == section && !found {
+        out_lines.push(key + " = " + format_scalar(value))
+        found = true
+      }
+      cur = trim(sub(line, 1, line.length() - 1))
+      if cur == section {
+        section_seen = true
+      }
+      out_lines.push(raw)
+    } else if cur == section && !found {
+      match find_eq(line) {
+        Some(pos) =>
+          if trim(sub(line, 0, pos)) == key {
+            out_lines.push(key + " = " + format_scalar(value))
+            found = true
+          } else {
+            out_lines.push(raw)
+          }
+        None => out_lines.push(raw)
+      }
+    } else {
+      out_lines.push(raw)
+    }
+  }
+  if !found {
+    if !section_seen {
+      out_lines.push("")
+      out_lines.push("[" + section + "]")
+    }
+    out_lines.push(key + " = " + format_scalar(value))
+  }
+  join_lines(out_lines)
+}
+
+///|
+fn[FS : FileSystem] read_config_text(fs : FS) -> Result[String, FsError] {
+  match fs.read_file(".moonwiki.toml") {
+    Ok(s) => Ok(s)
+    Err(NotFound) => Ok("")
+    Err(e) => Err(e)
+  }
+}
+
+///|
+fn[FS : FileSystem] write_config_text(
+  fs : FS,
+  text : String,
+) -> Result[Unit, FsError] {
+  fs.write_file(".moonwiki.toml", text)
+}
+
+///|
+/// `config list | get | set`. The repo `.moonwiki.toml` is the only file
+/// touched; forbidden trust-domain keys (base_url / api_key_env / proxy /
+/// pricing) are refused on write.
+pub fn[FS : FileSystem] run_config(
+  f : ConfigFlags,
+  fs : FS,
+  io : Stdio,
+) -> CliOutcome {
+  let text = match read_config_text(fs) {
+    Ok(t) => t
+    Err(e) => return fs_fail(e, io)
+  }
+  match f.action {
+    "list" => {
+      let lang = match toml_get(text, "project", "language") {
+        Some(v) => v
+        None => "zh"
+      }
+      let out_dir = match toml_get(text, "project", "output") {
+        Some(v) => v
+        None => "wiki"
+      }
+      let partial = match toml_get(text, "quality", "allow_partial") {
+        Some(v) => v
+        None => "false"
+      }
+      if f.json {
+        io.out(
+          json_object([
+            ("kind", json_string("config")),
+            ("action", json_string("list")),
+            ("project.language", json_string(lang)),
+            ("project.output", json_string(out_dir)),
+            ("quality.allow_partial", json_string(partial)),
+          ]),
+        )
+      } else {
+        io.out("project.language = " + lang)
+        io.out("project.output = " + out_dir)
+        io.out("quality.allow_partial = " + partial)
+      }
+      Ok
+    }
+    "get" => {
+      let k = match f.key {
+        Some(s) => s
+        None => {
+          let c = ArgError("config get requires a key")
+          report_outcome(c, io)
+          return c
+        }
+      }
+      let (section, name) = match split_key(k) {
+        Some(pair) => pair
+        None => {
+          let c = ArgError("key must be section.key, e.g. project.language")
+          report_outcome(c, io)
+          return c
+        }
+      }
+      match toml_get(text, section, name) {
+        Some(v) => {
+          if f.json {
+            io.out(
+              json_object([
+                ("kind", json_string("config")),
+                ("action", json_string("get")),
+                ("key", json_string(k)),
+                ("value", json_string(v)),
+              ]),
+            )
+          } else {
+            io.out(v)
+          }
+          Ok
+        }
+        None => {
+          let c = ArgError("config key not found: " + k)
+          report_outcome(c, io)
+          c
+        }
+      }
+    }
+    "set" => {
+      let k = match f.key {
+        Some(s) => s
+        None => {
+          let c = ArgError("config set requires a key")
+          report_outcome(c, io)
+          return c
+        }
+      }
+      let v = match f.value {
+        Some(s) => s
+        None => {
+          let c = ArgError("config set requires a value")
+          report_outcome(c, io)
+          return c
+        }
+      }
+      let (section, name) = match split_key(k) {
+        Some(pair) => pair
+        None => {
+          let c = ArgError("key must be section.key, e.g. project.language")
+          report_outcome(c, io)
+          return c
+        }
+      }
+      // Trust-domain redline: never write these into repo config.
+      if name == "base_url" ||
+        name == "api_key_env" ||
+        name == "proxy" ||
+        name == "pricing" ||
+        section == "model" {
+        let c = ArgError(
+          "refusing to write " +
+          k +
+          " into repo config; set it in user-level config or CLI flags",
+        )
+        report_outcome(c, io)
+        return c
+      }
+      let new_text = toml_set(text, section, name, v)
+      match write_config_text(fs, new_text) {
+        Err(e) => return fs_fail(e, io)
+        Ok(_) => ()
+      }
+      if f.json {
+        io.out(
+          json_object([
+            ("kind", json_string("config")),
+            ("action", json_string("set")),
+            ("key", json_string(k)),
+            ("value", json_string(v)),
+          ]),
+        )
+      } else {
+        io.out("set " + k + " = " + v)
+      }
+      Ok
+    }
+    other => {
+      let c = ArgError("unknown config action: " + other)
+      report_outcome(c, io)
+      c
+    }
+  }
+}
+
+// ===========================================================================
+// doctor
+// ===========================================================================
+
+///|
+/// Offline environment checks: cwd is a git repo, and the conventional model
+/// credential env vars are present. The CLI cannot spawn git (cli must not
+/// import platform and the frozen contract exposes no process-spawn SPI), so
+/// doctor stays offline -- a documented deviation in report.md.
+pub fn[FS : FileSystem] run_doctor(
+  f : DoctorFlags,
+  fs : FS,
+  io : Stdio,
+) -> CliOutcome {
+  let git_repo = fs.exists(".git")
+  let github_token = @env.get_env_var("GITHUB_TOKEN") != None
+  let openai_key = @env.get_env_var("OPENAI_API_KEY") != None
+  let offline = true
+  if f.json {
+    io.out(
+      json_object([
+        ("kind", json_string("doctor")),
+        ("git_repo", json_bool(git_repo)),
+        ("github_token", json_bool(github_token)),
+        ("openai_api_key", json_bool(openai_key)),
+        ("offline", json_bool(offline)),
+      ]),
+    )
+  } else {
+    io.out("doctor: offline environment checks")
+    io.out("")
+    if git_repo {
+      io.out("git_repo: yes")
+    } else {
+      io.out("git_repo: no (run from inside a git repository)")
+    }
+    io.out("github_token: " + (if github_token { "set" } else { "missing" }))
+    io.out("openai_api_key: " + (if openai_key { "set" } else { "missing" }))
+    io.err(
+      "note: doctor runs offline; it cannot execute git or network checks (documented deviation).",
+    )
+  }
+  Ok
+}

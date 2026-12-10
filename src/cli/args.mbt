@@ -1,0 +1,656 @@
+// Argument parsing (product-spec §6.1/§6.2/§6.3/§6.5). Pure: returns a Command
+// or an error string; the caller maps the error to exit code 2. No business
+// rules live here -- only lexical parsing and the usage text.
+
+///|
+/// Parsed CLI invocation.
+pub enum Command {
+  Version
+  Help
+  Generate(GenerateFlags)
+  Update(UpdateFlags)
+  Init
+  Validate(ValidateFlags)
+  Search(SearchFlags)
+  Index(IndexFlags)
+  Config(ConfigFlags)
+  Doctor(DoctorFlags)
+}
+
+///|
+/// Flags for `generate` (product-spec §6.2). Fields that the frozen
+/// api:session@v2 contract cannot apply from primitives (budget / scope /
+/// source-links -- their value types live in core/app and expose no primitive
+/// setters) are parsed for forward compatibility but stay at
+/// GenerateOptions defaults; this is a documented deviation in report.md.
+pub struct GenerateFlags {
+  source : String?
+  out : String
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+  max_pages : String?
+  max_tokens : String?
+  max_cost : String?
+  scope : String?
+  source_links : String?
+}
+
+///|
+pub struct UpdateFlags {
+  source : String?
+  snapshot : String?
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+}
+
+///|
+/// Flags for `validate [path]`. `out` is the wiki directory to validate
+/// (default `./wiki`); `source` defaults to `.` when absent so a snapshot can
+/// be rebuilt for reference checks.
+pub struct ValidateFlags {
+  source : String?
+  out : String
+  lang : String
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+///|
+/// Flags for `search <query> [source]`. `query` is required; `source` defaults
+/// to `.`; `limit` defaults to 10.
+pub struct SearchFlags {
+  source : String?
+  query : String
+  limit : Int32
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+///|
+/// Flags for `index rebuild [source]`.
+pub struct IndexFlags {
+  source : String?
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+///|
+/// Flags for `config <action>`. action ∈ {list, get, set}.
+pub struct ConfigFlags {
+  action : String
+  key : String?
+  value : String?
+  json : Bool
+  verbose : Bool
+}
+
+///|
+/// Flags for `doctor`.
+pub struct DoctorFlags {
+  json : Bool
+  verbose : Bool
+}
+
+///|
+fn is_flag(a : String) -> Bool {
+  a.has_prefix("-")
+}
+
+///|
+fn take_value(
+  argv : Array[String],
+  i : Int32,
+  flag : String,
+) -> Result[String, String] {
+  if i + 1 >= argv.length() {
+    return Err(flag + " requires a value")
+  }
+  let v = argv[i + 1]
+  if is_flag(v) {
+    return Err(flag + " requires a value, got flag " + v)
+  }
+  Ok(v)
+}
+
+///|
+/// Parse a non-negative Int32; returns Err with a message on bad input.
+fn parse_int32(s : String) -> Result[Int32, String] {
+  if s.length() == 0 {
+    return Err("expected an integer")
+  }
+  let mut n : Int32 = 0
+  let mut i = 0
+  while i < s.length() {
+    let c = s.at(i)
+    if c < '0' || c > '9' {
+      return Err("expected an integer, got " + s)
+    }
+    n = n * 10 + (c.to_int() - '0'.to_int())
+    i = i + 1
+  }
+  Ok(n)
+}
+
+///|
+/// Parse the raw argv (including argv[0] = program path).
+pub fn parse_args(argv : Array[String]) -> Result[Command, String] {
+  let n = argv.length()
+  let mut i : Int32 = 1
+  let mut json = false
+  let mut verbose = false
+  while i < n {
+    let a = argv[i]
+    if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else if a == "--help" || a == "-h" || a == "help" {
+      return Ok(Help)
+    } else if a == "--version" || a == "-v" || a == "version" {
+      return Ok(Version)
+    } else {
+      break
+    }
+    i = i + 1
+  }
+  if i >= n {
+    return Ok(Help)
+  }
+  let sub = argv[i]
+  i = i + 1
+  if sub == "generate" {
+    parse_generate(argv, i, json, verbose)
+  } else if sub == "update" {
+    parse_update(argv, i, json, verbose)
+  } else if sub == "init" {
+    parse_init(argv, i, json, verbose)
+  } else if sub == "validate" {
+    parse_validate(argv, i, json, verbose)
+  } else if sub == "search" {
+    parse_search(argv, i, json, verbose)
+  } else if sub == "index" {
+    parse_index(argv, i, json, verbose)
+  } else if sub == "config" {
+    parse_config(argv, i, json, verbose)
+  } else if sub == "doctor" {
+    parse_doctor(argv, i, json, verbose)
+  } else {
+    Err("unknown command: " + sub)
+  }
+}
+
+///|
+fn parse_generate(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let mut source : String? = None
+  let mut out = "wiki"
+  let mut lang = "zh"
+  let mut dry_run = false
+  let mut model = ""
+  let mut provider = ""
+  let mut allow_partial = false
+  let mut subdir = ""
+  let mut max_pages : String? = None
+  let mut max_tokens : String? = None
+  let mut max_cost : String? = None
+  let mut scope : String? = None
+  let mut source_links : String? = None
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match source {
+        None => source = Some(a)
+        Some(_) => return Err("unexpected positional argument: " + a)
+      }
+    } else if a == "--out" {
+      match take_value(argv, i, "--out") {
+        Ok(v) => out = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--lang" {
+      match take_value(argv, i, "--lang") {
+        Ok(v) => lang = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--model" {
+      match take_value(argv, i, "--model") {
+        Ok(v) => model = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--provider" {
+      match take_value(argv, i, "--provider") {
+        Ok(v) => provider = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--max-pages" {
+      match take_value(argv, i, "--max-pages") {
+        Ok(v) => max_pages = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--max-tokens" {
+      match take_value(argv, i, "--max-tokens") {
+        Ok(v) => max_tokens = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--max-cost" {
+      match take_value(argv, i, "--max-cost") {
+        Ok(v) => max_cost = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--scope" {
+      match take_value(argv, i, "--scope") {
+        Ok(v) => scope = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-links" {
+      match take_value(argv, i, "--source-links") {
+        Ok(v) => source_links = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--dry-run" {
+      dry_run = true
+    } else if a == "--allow-partial" {
+      allow_partial = true
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for generate: " + a)
+    }
+    i = i + 1
+  }
+  let flags = GenerateFlags::{
+    source,
+    out,
+    lang,
+    dry_run,
+    model,
+    provider,
+    json,
+    verbose,
+    allow_partial,
+    subdir,
+    max_pages,
+    max_tokens,
+    max_cost,
+    scope,
+    source_links,
+  }
+  Ok(Generate(flags))
+}
+
+///|
+fn parse_update(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let mut source : String? = None
+  let mut snapshot : String? = None
+  let mut lang = "zh"
+  let mut dry_run = false
+  let mut model = ""
+  let mut provider = ""
+  let mut allow_partial = false
+  let mut subdir = ""
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match source {
+        None => source = Some(a)
+        Some(_) => return Err("unexpected positional argument: " + a)
+      }
+    } else if a == "--snapshot" {
+      match take_value(argv, i, "--snapshot") {
+        Ok(v) => snapshot = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--lang" {
+      match take_value(argv, i, "--lang") {
+        Ok(v) => lang = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--model" {
+      match take_value(argv, i, "--model") {
+        Ok(v) => model = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--provider" {
+      match take_value(argv, i, "--provider") {
+        Ok(v) => provider = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--dry-run" {
+      dry_run = true
+    } else if a == "--allow-partial" {
+      allow_partial = true
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for update: " + a)
+    }
+    i = i + 1
+  }
+  let flags = UpdateFlags::{
+    source,
+    snapshot,
+    lang,
+    dry_run,
+    model,
+    provider,
+    json,
+    verbose,
+    allow_partial,
+    subdir,
+  }
+  Ok(Update(flags))
+}
+
+///|
+fn parse_init(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  // init carries no structured flags; --json/--verbose are accepted for
+  // consistency with the global surface but do not change its output.
+  let _ = (json_in, verbose_in)
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if a == "--json" || a == "--verbose" {
+      ()
+    } else {
+      return Err("unknown flag for init: " + a)
+    }
+    i = i + 1
+  }
+  Ok(Init)
+}
+
+///|
+fn parse_validate(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let mut source : String? = None
+  let mut out = "wiki"
+  let mut lang = "zh"
+  let mut subdir = ""
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match source {
+        None => source = Some(a)
+        Some(_) => return Err("unexpected positional argument: " + a)
+      }
+    } else if a == "--out" {
+      match take_value(argv, i, "--out") {
+        Ok(v) => out = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--lang" {
+      match take_value(argv, i, "--lang") {
+        Ok(v) => lang = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for validate: " + a)
+    }
+    i = i + 1
+  }
+  Ok(Validate(ValidateFlags::{ source, out, lang, json, verbose, subdir, }))
+}
+
+///|
+fn parse_search(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let mut query : String? = None
+  let mut source : String? = None
+  let mut limit : Int32 = 10
+  let mut subdir = ""
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match query {
+        None => query = Some(a)
+        Some(_) =>
+          match source {
+            None => source = Some(a)
+            Some(_) => return Err("unexpected positional argument: " + a)
+          }
+      }
+    } else if a == "--limit" {
+      match take_value(argv, i, "--limit") {
+        Ok(v) =>
+          match parse_int32(v) {
+            Ok(l) => limit = l
+            Err(e) => return Err("--limit " + e)
+          }
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for search: " + a)
+    }
+    i = i + 1
+  }
+  let q = match query {
+    Some(s) => s
+    None => return Err("search requires a query argument")
+  }
+  Ok(Search(SearchFlags::{ source, query: q, limit, json, verbose, subdir, }))
+}
+
+///|
+fn parse_index(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let n = argv.length()
+  if start >= n {
+    return Err("index requires a subcommand: rebuild")
+  }
+  let sub = argv[start]
+  if sub != "rebuild" {
+    return Err("unknown index subcommand: " + sub)
+  }
+  let mut source : String? = None
+  let mut subdir = ""
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let mut i = start + 1
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match source {
+        None => source = Some(a)
+        Some(_) => return Err("unexpected positional argument: " + a)
+      }
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for index: " + a)
+    }
+    i = i + 1
+  }
+  Ok(Index(IndexFlags::{ source, json, verbose, subdir, }))
+}
+
+///|
+fn parse_config(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let n = argv.length()
+  if start >= n {
+    return Err("config requires an action: list | get | set")
+  }
+  let action = argv[start]
+  if action != "list" && action != "get" && action != "set" {
+    return Err("unknown config action: " + action)
+  }
+  let mut key : String? = None
+  let mut value : String? = None
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let mut i = start + 1
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match key {
+        None => key = Some(a)
+        Some(_) =>
+          match value {
+            None => value = Some(a)
+            Some(_) => return Err("unexpected positional argument: " + a)
+          }
+      }
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for config: " + a)
+    }
+    i = i + 1
+  }
+  if action == "get" && key == None {
+    return Err("config get requires a key")
+  }
+  if action == "set" && (key == None || value == None) {
+    return Err("config set requires a key and a value")
+  }
+  Ok(Config(ConfigFlags::{ action, key, value, json, verbose, }))
+}
+
+///|
+fn parse_doctor(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for doctor: " + a)
+    }
+    i = i + 1
+  }
+  Ok(Doctor(DoctorFlags::{ json, verbose, }))
+}

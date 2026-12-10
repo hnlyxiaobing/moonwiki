@@ -6,7 +6,7 @@ zone: entry
 package: src/cli
 subagent: moonbit-entry-dev
 size: L
-status: drafted
+status: merged
 paths_write:
   - src/cli/**
   - docs/tasks/M1-entry-cli-001/task.md
@@ -50,7 +50,7 @@ provides: none
 
 ## 3 输入与依赖
 
-- requires：api:session@v1
+- requires：api:session@v2（M1-icr-api-session-v2-001 升版后重导出 DTO 并补 rebuild_index 门面，cli 仅 import @session 即可合规消费）
 
 ## 4 交付物
 

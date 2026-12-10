@@ -1,0 +1,226 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/cli"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/session",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+}
+
+// Values
+pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.FakeCancellationToken], Array[String])
+
+pub fn capturing_stdio() -> (Stdio, Array[String], Array[String])
+
+pub fn classify_generate_outcome(Bool, Array[String], Int32, Int32, Bool) -> CliOutcome
+
+pub fn classify_validate_outcome(Bool) -> CliOutcome
+
+pub fn default_control() -> @session.RunControl[@spi.RecordingProgressSink, @spi.FakeCancellationToken]
+
+pub fn dry_generate_flags(String) -> GenerateFlags
+
+pub fn dry_update_flags(String) -> UpdateFlags
+
+pub fn exit_code_of(CliOutcome) -> Int32
+
+pub fn exit_code_of_session_error(@session.SessionError) -> Int32
+
+pub fn fake_file_system() -> (FakeFileSystem, Array[(String, String)], Array[String])
+
+pub fn generate_finished_json(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String]) -> String
+
+pub fn index_finished_json(String, Int32, Int32, Int32, Bool) -> String
+
+pub fn json_bool(Bool) -> String
+
+pub fn json_object(Array[(String, String)]) -> String
+
+pub fn json_string(String) -> String
+
+pub fn ndjson_of_event(@spi.RunEvent) -> String
+
+pub fn no_source_generate_flags() -> GenerateFlags
+
+pub fn parse_args(Array[String]) -> Result[Command, String]
+
+pub fn print_usage(Stdio) -> Unit
+
+pub fn print_version(Stdio) -> Unit
+
+pub fn real_file_system() -> RealFileSystem
+
+pub fn real_stdio() -> Stdio
+
+pub fn[FS : FileSystem] run_config(ConfigFlags, FS, Stdio) -> CliOutcome
+
+pub fn run_config_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[FS : FileSystem] run_doctor(DoctorFlags, FS, Stdio) -> CliOutcome
+
+pub fn run_doctor_fake(DoctorFlags, FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_generate(GenerateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn run_generate_defaulted(GenerateFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(GenerateFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
+
+pub fn run_init_fake(FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_rebuild_index(IndexFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn run_rebuild_index_defaulted(IndexFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_json_capture(IndexFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_search(SearchFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn run_search_defaulted(SearchFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(SearchFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_update(UpdateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn run_update_defaulted(UpdateFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_validate(ValidateFlags, FS, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn[FS : FileSystem] run_validate_defaulted(ValidateFlags, FS, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E] run_validate_fake(ValidateFlags, FakeFileSystem, @session.Session[G, M, E], Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M, E] run_validate_json_capture(ValidateFlags, FakeFileSystem, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn search_finished_json(String, String, Int32, Int32, Bool) -> String
+
+pub fn validate_finished_json(String, Bool, Bool, Int32, Int32, Int32) -> String
+
+// Errors
+
+// Types and methods
+pub enum CliOutcome {
+  Ok
+  ArgError(String)
+  ScopeContracted
+  BudgetPartial
+  ValidationIssues
+  SessionFailed(@session.SessionError)
+}
+
+pub enum Command {
+  Version
+  Help
+  Generate(GenerateFlags)
+  Update(UpdateFlags)
+  Init
+  Validate(ValidateFlags)
+  Search(SearchFlags)
+  Index(IndexFlags)
+  Config(ConfigFlags)
+  Doctor(DoctorFlags)
+}
+
+pub struct ConfigFlags {
+  action : String
+  key : String?
+  value : String?
+  json : Bool
+  verbose : Bool
+}
+
+pub struct DoctorFlags {
+  json : Bool
+  verbose : Bool
+}
+
+pub struct FakeFileSystem {
+  files : Array[(String, String)]
+  dirs : Array[String]
+}
+
+pub enum FsError {
+  NotFound
+  IoError
+  InvalidPath
+}
+
+pub struct GenerateFlags {
+  source : String?
+  out : String
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+  max_pages : String?
+  max_tokens : String?
+  max_cost : String?
+  scope : String?
+  source_links : String?
+}
+
+pub struct IndexFlags {
+  source : String?
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+pub struct JsonProgressSink {
+  out : (String) -> Unit
+}
+
+pub struct RealFileSystem {
+}
+
+pub struct SearchFlags {
+  source : String?
+  query : String
+  limit : Int32
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+pub struct Stdio {
+  out : (String) -> Unit
+  err : (String) -> Unit
+}
+
+pub struct UpdateFlags {
+  source : String?
+  snapshot : String?
+  lang : String
+  dry_run : Bool
+  model : String
+  provider : String
+  json : Bool
+  verbose : Bool
+  allow_partial : Bool
+  subdir : String
+}
+
+pub struct ValidateFlags {
+  source : String?
+  out : String
+  lang : String
+  json : Bool
+  verbose : Bool
+  subdir : String
+}
+
+// Type aliases
+
+// Traits
+pub trait FileSystem {
+  fn read_file(Self, String) -> Result[String, FsError]
+  fn write_file(Self, String, String) -> Result[Unit, FsError]
+  fn list_dir(Self, String) -> Result[Array[String], FsError]
+  fn exists(Self, String) -> Bool
+  fn mkdir_p(Self, String) -> Result[Unit, FsError]
+}

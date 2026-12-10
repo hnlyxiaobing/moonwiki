@@ -87,7 +87,7 @@ ICR 落地后本包只需补回 `git_access.mbt` / `diff.mbt` 末尾的 5 个 tr
 | 3 | `moon check -d` | exit 0，0 error / 0 warning |
 | 4 | `moon info` | 生成 `src/platform/git/pkg.generated.mbti`；相对 M1 提交 `git diff --numstat` = `2 0`（删除行 0） |
 | 5 | `moon run scripts/audit_deps.mbtx --root .` | exit 0，`packages=7 violations=0` |
-| 6 | `git diff --name-only main..HEAD` ∩ `paths_write` | 空（gate whitelist 11 files，均在本包路径内） |
+| 6 | `git diff --name-only $(git merge-base main HEAD)..HEAD` ∩ `paths_write` | 空（16 files，均在本任务 `paths_write` 内；gate whitelist PASS）。注：字面命令 `main..HEAD` 会因 main 在本分支点之后修改了其它任务书而列出无关的 `docs/tasks/M1-core-*` / `M1-platform-local-001` 文件，见 §5.8 |
 | 7 | `moon fmt --check`（gate 第 1 步） | PASS（仅对 `src/platform/git` 执行过格式化） |
 
 机器：Windows / `x86_64-pc-windows-msvc`，`moon` 0.1.20261207（本机实测输出）。
@@ -136,6 +136,11 @@ ICR 落地后本包只需补回 `git_access.mbt` / `diff.mbt` 末尾的 5 个 tr
 6. **分类为适配器本地启发式。** `FileKind` / `language` 仅按路径与扩展名推导，`Sensitivity` 恒为 `Normal`；
    不读取文件内容、不做秘密扫描。
 7. **远程能力 out of scope。** 不实现 clone/fetch/鉴权，`Source::is_remote` 一律 `InvalidSource` 且零命令调用。
+8. **`main..HEAD` 与 merge-base 差异。** `main` 在本分支点 `9c841a6` 之后又提交了
+   `e3baab0 chore(tasks): mark W2 tasks dispatched`，修改了多份任务书；因此字面 `git diff --name-only main..HEAD`
+   会把 main 侧的这些修改反向列入（`M docs/tasks/M1-core-*` 等），并非本任务改动。
+   本任务自身差异以 `git merge-base main HEAD..HEAD` 为准（16 个文件，全部在 `paths_write`），
+   与 `scripts/gate.mbtx` 的 whitelist 口径一致。未修改任何其它任务书。
 
 ## 6 结论
 

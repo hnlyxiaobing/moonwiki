@@ -8,7 +8,8 @@
 - [x] §5.2 `moon test src/platform/git` 全部通过，本包 54 个用例（≥ 25），0 失败
 - [x] §5.3 `moon check -d` 退出 0；`moon info` 生成 `pkg.generated.mbti`，相对 M1 删除行 = 0
 - [x] §5.4 `moon run scripts/audit_deps.mbtx --root .` 退出 0（7 packages, 0 violations），import 仅 spi/model/标准库
-- [x] §5.6 `git diff --name-only main..HEAD` 与 `paths_write` 求差集为空
+- [x] §5.6 本任务差异（`git diff --name-only $(git merge-base main HEAD)..HEAD`，16 文件）与 `paths_write` 求差集为空
+      （字面 `main..HEAD` 含 main 侧后续任务书改动，见 report.md §5.8）
 - [x] §5.1 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`
 - [ ] §5.5 `GitAccess` 五个方法均有**实现**与用例 —— 方法与用例齐备，但 `impl @spi.GitAccess`
       被 `[4145] readonly` 阻断；inherent 方法已实现并通过用例，trait 实现待 ICR 后补 30 行

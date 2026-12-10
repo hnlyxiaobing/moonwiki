@@ -1,0 +1,359 @@
+// platform/local: HTTP/TLS client configuration (no handshake here).
+//
+// This module only *validates and holds* the network configuration for a
+// future HTTP client. It never connects, never performs a TLS handshake and
+// never reads a credential value from the environment. Secrets are only
+// accepted through in-memory setters and are excluded from `describe`/errors,
+// so they cannot leak into logs, argv or cache keys.
+//
+// Trust boundary (architecture §4.1, product spec §13): `base_url`, proxy, CA
+// bundle and the API-key *environment variable name* come from user-level
+// trusted configuration (or explicit CLI flags), never from repository files.
+
+///|
+/// Errors returned by the [`NetworkConfig`] builders.
+///
+/// No variant echoes a credential: a URL that embeds `user:password@` is
+/// rejected with a message that names the problem, not the secret.
+#derive(Eq, Debug)
+pub enum HttpConfigError {
+  /// The base URL is not an absolute `http://` / `https://` URL with a host.
+  InvalidBaseUrl(String)
+  /// A URL embeds user info (`user:password@host`); secrets must stay in memory.
+  CredentialsInUrl
+  /// The proxy URL is not an absolute `http://` / `https://` URL with a host.
+  InvalidProxy(String)
+  /// The CA bundle path is empty or contains an illegal character.
+  InvalidCaBundle(String)
+  /// The timeout is outside `1..=600000` milliseconds.
+  InvalidTimeout(Int32)
+  /// The API-key environment variable name is not a valid identifier.
+  InvalidApiKeyEnv(String)
+}
+
+///|
+/// Render a stable, human-readable diagnostic for the error.
+pub fn HttpConfigError::message(self : HttpConfigError) -> String {
+  match self {
+    InvalidBaseUrl(reason) => "invalid base URL: " + reason
+    CredentialsInUrl =>
+      "URL must not embed credentials; use in-memory secrets instead"
+    InvalidProxy(reason) => "invalid proxy URL: " + reason
+    InvalidCaBundle(reason) => "invalid CA bundle path: " + reason
+    InvalidTimeout(ms) =>
+      "timeout must be within 1..=600000 ms, got " + ms.to_string()
+    InvalidApiKeyEnv(name) =>
+      "invalid API-key environment variable name: " + name
+  }
+}
+
+///|
+/// Validated HTTP client configuration.
+///
+/// The default timeout is 30 000 ms. `proxy_password` is a memory-only secret:
+/// it is never rendered by [`NetworkConfig::describe`] and never included in
+/// error messages. This type intentionally does not derive `Debug`.
+pub struct NetworkConfig {
+  priv base_url : String
+  priv proxy : String?
+  priv ca_bundle : String?
+  priv timeout_ms : Int32
+  priv api_key_env : String?
+  priv proxy_password : String?
+}
+
+///|
+/// Create a configuration for `base_url` with deterministic defaults
+/// (no proxy, no CA bundle, no API-key env, 30 000 ms timeout).
+///
+/// `base_url` must be an absolute `http://` or `https://` URL with a non-empty
+/// host and no embedded credentials and no fragment.
+pub fn NetworkConfig::new(
+  base_url : String,
+) -> Result[NetworkConfig, HttpConfigError] {
+  match validate_http_url(base_url, true) {
+    Ok(_) => ()
+    Err(issue) => return Err(base_url_issue(issue))
+  }
+  Ok(NetworkConfig::{
+    base_url,
+    proxy: None,
+    ca_bundle: None,
+    timeout_ms: 30000,
+    api_key_env: None,
+    proxy_password: None,
+  })
+}
+
+///|
+/// Set the proxy URL (absolute `http://` / `https://`, no embedded
+/// credentials; proxy authentication is supplied separately in memory).
+pub fn NetworkConfig::with_proxy(
+  self : NetworkConfig,
+  proxy_url : String,
+) -> Result[NetworkConfig, HttpConfigError] {
+  match validate_http_url(proxy_url, false) {
+    Ok(_) => Ok({ ..self, proxy: Some(proxy_url), })
+    Err(issue) => Err(proxy_issue(issue))
+  }
+}
+
+///|
+/// Set the CA bundle path (a filesystem path to a PEM trust bundle).
+///
+/// Only the path is stored; the bundle is loaded by the HTTP client at
+/// connection time (L2, unverified offline).
+pub fn NetworkConfig::with_ca_bundle(
+  self : NetworkConfig,
+  path : String,
+) -> Result[NetworkConfig, HttpConfigError] {
+  match validate_local_path(path) {
+    Ok(_) => Ok({ ..self, ca_bundle: Some(path), })
+    Err(e) => Err(e)
+  }
+}
+
+///|
+/// Set the request timeout in milliseconds (`1..=600000`).
+pub fn NetworkConfig::with_timeout_ms(
+  self : NetworkConfig,
+  timeout_ms : Int32,
+) -> Result[NetworkConfig, HttpConfigError] {
+  if timeout_ms <= 0 || timeout_ms > 600000 {
+    return Err(InvalidTimeout(timeout_ms))
+  }
+  Ok({ ..self, timeout_ms, })
+}
+
+///|
+/// Set the *name* of the environment variable that holds the API key.
+///
+/// The value is never read here, so the secret stays in the caller's
+/// credential boundary. The name must be a valid environment identifier.
+pub fn NetworkConfig::with_api_key_env(
+  self : NetworkConfig,
+  name : String,
+) -> Result[NetworkConfig, HttpConfigError] {
+  if !is_env_name(name) {
+    return Err(InvalidApiKeyEnv(name))
+  }
+  Ok({ ..self, api_key_env: Some(name), })
+}
+
+///|
+/// Supply the proxy password in memory (never from the URL).
+///
+/// The value is returned by [`NetworkConfig::proxy_password`] for the HTTP
+/// client and is deliberately absent from `describe` and every error.
+pub fn NetworkConfig::with_proxy_password(
+  self : NetworkConfig,
+  password : String,
+) -> NetworkConfig {
+  { ..self, proxy_password: Some(password), }
+}
+
+///|
+/// The validated base URL.
+pub fn NetworkConfig::base_url(self : NetworkConfig) -> String {
+  self.base_url
+}
+
+///|
+/// The configured proxy URL, if any.
+pub fn NetworkConfig::proxy(self : NetworkConfig) -> String? {
+  self.proxy
+}
+
+///|
+/// The configured CA bundle path, if any.
+pub fn NetworkConfig::ca_bundle(self : NetworkConfig) -> String? {
+  self.ca_bundle
+}
+
+///|
+/// The configured request timeout in milliseconds.
+pub fn NetworkConfig::timeout_ms(self : NetworkConfig) -> Int32 {
+  self.timeout_ms
+}
+
+///|
+/// The configured API-key environment variable name, if any.
+pub fn NetworkConfig::api_key_env(self : NetworkConfig) -> String? {
+  self.api_key_env
+}
+
+///|
+/// The in-memory proxy password for authentication.
+///
+/// This is a secret: never log it, never put it in argv and never use it in a
+/// cache key.
+pub fn NetworkConfig::proxy_password(self : NetworkConfig) -> String? {
+  self.proxy_password
+}
+
+///|
+/// Whether an in-memory proxy password is configured.
+pub fn NetworkConfig::has_proxy_password(self : NetworkConfig) -> Bool {
+  match self.proxy_password {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+/// A redacted one-line description safe for logs and `doctor` output.
+///
+/// It never contains the proxy password and never echoes a URL that was
+/// rejected. Only the base URL, flags and numeric settings are shown.
+pub fn NetworkConfig::describe(self : NetworkConfig) -> String {
+  let proxy_state = match self.proxy {
+    Some(_) => "proxy=on"
+    None => "proxy=off"
+  }
+  let ca_state = match self.ca_bundle {
+    Some(_) => "ca_bundle=set"
+    None => "ca_bundle=none"
+  }
+  let auth_state = match self.proxy_password {
+    Some(_) => "proxy_auth=memory"
+    None => "proxy_auth=none"
+  }
+  let key_state = match self.api_key_env {
+    Some(name) => "api_key_env=" + name
+    None => "api_key_env=none"
+  }
+  self.base_url +
+  " (" +
+  proxy_state +
+  ", " +
+  ca_state +
+  ", " +
+  auth_state +
+  ", timeout_ms=" +
+  self.timeout_ms.to_string() +
+  ", " +
+  key_state +
+  ")"
+}
+
+///|
+/// Internal URL validation issue, translated to the public error by the
+/// caller so base-URL and proxy failures keep distinct variants.
+#derive(Eq, Debug)
+enum UrlIssue {
+  Bad(String)
+  Credentials
+}
+
+///|
+fn base_url_issue(issue : UrlIssue) -> HttpConfigError {
+  match issue {
+    Bad(reason) => InvalidBaseUrl(reason)
+    Credentials => CredentialsInUrl
+  }
+}
+
+///|
+fn proxy_issue(issue : UrlIssue) -> HttpConfigError {
+  match issue {
+    Bad(reason) => InvalidProxy(reason)
+    Credentials => CredentialsInUrl
+  }
+}
+
+///|
+/// Validate an absolute HTTP(S) URL.
+///
+/// `is_base` additionally rejects fragments (a base URL identifies a service,
+/// not a document). User info before the host is always rejected.
+fn validate_http_url(url : String, is_base : Bool) -> Result[Unit, UrlIssue] {
+  if url.length() == 0 {
+    return Err(Bad("URL is empty"))
+  }
+  if url.contains_code_unit(0) {
+    return Err(Bad("URL contains a NUL byte"))
+  }
+  let lowered = url.to_lower()
+  let scheme_end = if lowered.has_prefix("https://") {
+    8
+  } else if lowered.has_prefix("http://") {
+    7
+  } else {
+    return Err(Bad("URL must start with http:// or https://"))
+  }
+  let rest = url[scheme_end:].to_owned()
+  if rest.length() == 0 {
+    return Err(Bad("URL has no host"))
+  }
+  let mut end = 0
+  while end < rest.length() {
+    let c = rest.at(end)
+    // '/' '?' '#' terminate the authority component
+    if c == 47 || c == 63 || c == 35 {
+      break
+    }
+    end = end + 1
+  }
+  let authority = rest[:end].to_owned()
+  let tail = rest[end:].to_owned()
+  if authority.length() == 0 {
+    return Err(Bad("URL has no host"))
+  }
+  if authority.contains_char('@') {
+    return Err(Credentials)
+  }
+  for c in authority {
+    if c.to_int() <= 0x20 || c == '\\' {
+      return Err(Bad("host contains a whitespace or illegal char"))
+    }
+  }
+  if authority.has_prefix(":") || authority.has_suffix(":") {
+    return Err(Bad("host is empty"))
+  }
+  if is_base && tail.contains_char('#') {
+    return Err(Bad("base URL must not carry a fragment"))
+  }
+  Ok(())
+}
+
+///|
+/// Validate a filesystem path kept in the configuration (CA bundle).
+fn validate_local_path(path : String) -> Result[Unit, HttpConfigError] {
+  if path.length() == 0 {
+    return Err(InvalidCaBundle("path is empty"))
+  }
+  if path.contains_code_unit(0) {
+    return Err(InvalidCaBundle("path contains a NUL byte"))
+  }
+  for c in path {
+    if c.to_int() < 0x20 {
+      return Err(InvalidCaBundle("path contains a control character"))
+    }
+  }
+  Ok(())
+}
+
+///|
+/// Whether `name` is a portable environment variable name
+/// (`[A-Za-z_][A-Za-z0-9_]*`).
+fn is_env_name(name : String) -> Bool {
+  if name.length() == 0 {
+    return false
+  }
+  let mut first = true
+  for c in name {
+    let code = c.to_int()
+    let is_upper = code >= 65 && code <= 90
+    let is_lower = code >= 97 && code <= 122
+    let is_digit = code >= 48 && code <= 57
+    if first {
+      if !(is_upper || is_lower || code == 95) {
+        return false
+      }
+      first = false
+    } else if !(is_upper || is_lower || is_digit || code == 95) {
+      return false
+    }
+  }
+  true
+}

@@ -9,11 +9,14 @@
 // `app`, `cli`, the root `api` or `eval`.
 
 import {
-  "moonbitlang/core/async/fs" @fs,
-  "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
 }
 
 import {
   "moonbitlang/core/async",
-  "moonbitlang/core/async/fs" @fs,
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/utf8",
 } for "test"

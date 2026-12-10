@@ -1,0 +1,53 @@
+task_id: M1-app-usecases-001
+title: 实现应用用例编排门面（generate/update/validate/search/index/config/doctor）
+phase: M1
+zone: app
+package: src/app/usecases
+subagent: moonbit-app-dev
+size: L
+status: drafted
+paths_write:
+  - src/app/usecases/**
+  - docs/tasks/M1-app-usecases-001/task.md
+  - docs/tasks/M1-app-usecases-001/checklist.md
+  - docs/tasks/M1-app-usecases-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/inventory/**
+  - src/core/graph/**
+  - src/core/plan/**
+  - src/core/retrieval/**
+  - src/core/context/**
+  - src/core/document/**
+  - src/core/change/**
+  - src/core/reporting/**
+  - src/app/runner/**
+  - src/api/spi/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on: []
+requires:
+  - core:model@v1
+  - core:inventory@v1
+  - core:graph@v1
+  - core:plan@v1
+  - core:retrieval@v1
+  - core:document@v1
+  - core:change@v1
+  - core:reporting@v1
+  - core:context@v1
+  - app:runner@v1
+  - api:spi@v2
+provides: app:usecases@v1
+milestones:
+  - M1: generate/update 用例编排，串联 runner 与 core 流水线，注入 SPI，落 L0（Recording/Replay 零网络）
+  - M2: validate/search/index rebuild/config/doctor 门面与公共 DTO/错误，全量 L0 与 .mbti 冻结
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-app-usecases-001 --base main
+  - moon test src/app/usecases -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

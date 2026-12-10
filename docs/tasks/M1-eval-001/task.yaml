@@ -1,0 +1,35 @@
+task_id: M1-eval-001
+title: 实现离线评测二进制（eval：Recording/Replay 驱动 Session）
+phase: M1
+zone: entry
+package: src/eval
+subagent: moonbit-entry-dev
+size: M
+status: drafted
+paths_write:
+  - src/eval/**
+  - docs/tasks/M1-eval-001/task.md
+  - docs/tasks/M1-eval-001/checklist.md
+  - docs/tasks/M1-eval-001/report.md
+paths_read:
+  - src/api/session/**
+  - src/api/spi/**
+  - src/app/usecases/**
+  - src/app/runner/**
+  - src/core/model/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on:
+  - M1-entry-api-session-001
+requires:
+  - api:session@v1
+provides: none
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-eval-001 --base main
+  - moon test src/eval -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

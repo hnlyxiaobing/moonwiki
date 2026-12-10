@@ -1,0 +1,42 @@
+task_id: M1-entry-api-session-001
+title: 实现 Session 运行时与默认组装根（api/session）
+phase: M1
+zone: entry
+package: src/api/session
+subagent: moonbit-entry-dev
+size: L
+status: drafted
+paths_write:
+  - src/api/session/**
+  - docs/tasks/M1-entry-api-session-001/task.md
+  - docs/tasks/M1-entry-api-session-001/checklist.md
+  - docs/tasks/M1-entry-api-session-001/report.md
+paths_read:
+  - src/app/usecases/**
+  - src/app/runner/**
+  - src/api/spi/**
+  - src/platform/local/**
+  - src/platform/git/**
+  - src/core/model/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on:
+  - M1-app-usecases-001
+requires:
+  - app:usecases@v1
+  - api:spi@v2
+  - platform:local@v1
+  - platform:git@v1
+provides: api:session@v1
+milestones:
+  - M1: Session 类型与运行时生命周期（open/close 幂等、显式持有 provider、无全局单例），generate/update 门面复用 usecases
+  - M2: 默认组装（platform:local + platform:git + spi fakes）、validate/search 门面、RunControl 注入与 L0 生命周期测试、.mbti 冻结
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-entry-api-session-001 --base main
+  - moon test src/api/session -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

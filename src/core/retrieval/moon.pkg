@@ -1,0 +1,9 @@
+// core/retrieval: deterministic chunking and tokenization (retrieval segment 1).
+// Pure computation only: no filesystem, network, environment, clock or random
+// source. The package depends on core/model and the standard library; it must
+// not import app, api, cli, platform or eval (enforced by
+// scripts/audit_deps.mbtx).
+import {
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonwiki/moonwiki/src/core/model",
+}

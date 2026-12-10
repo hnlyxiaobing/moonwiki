@@ -1,0 +1,123 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/retrieval"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub const CHUNK_SCHEMA_VERSION : Int32 = 1
+
+pub const DEFAULT_CHUNK_MAX_BYTES : Int32 = 8000
+
+pub const DEFAULT_CHUNK_MAX_LINES : Int32 = 200
+
+pub const DEFAULT_LOWERCASE : Bool = true
+
+pub const DEFAULT_SPLIT_IDENTIFIERS : Bool = true
+
+pub const DEFAULT_TOKEN_MIN_LENGTH : Int32 = 1
+
+pub fn chunk_file(ChunkInput, ChunkPolicy) -> Result[Array[Chunk], RetrievalError]
+
+pub fn tokenize(String, TokenPolicy) -> Array[Token]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Chunk {
+  schema_version : Int32
+  id : String
+  path : String
+  start_line : Int32
+  end_line : Int32
+  language : String
+  kind : ChunkKind
+  heading_path : Array[String]
+  content_hash : String
+  text : String
+}
+pub fn Chunk::content_hash(Self) -> String
+pub fn Chunk::end_line(Self) -> Int32
+pub fn Chunk::heading_path(Self) -> Array[String]
+pub fn Chunk::id(Self) -> String
+pub fn Chunk::kind(Self) -> ChunkKind
+pub fn Chunk::language(Self) -> String
+pub fn Chunk::make(@model.RepoPath, Int32, Int32, String, @model.FileKind, Array[String], String, String) -> Result[Self, RetrievalError]
+pub fn Chunk::path(Self) -> String
+pub fn Chunk::schema_version(Self) -> Int32
+pub fn Chunk::start_line(Self) -> Int32
+pub fn Chunk::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ChunkInput {
+  path : @model.RepoPath
+  language : String
+  kind : @model.FileKind
+  content_hash : String
+  text : String
+}
+pub fn ChunkInput::content_hash(Self) -> String
+pub fn ChunkInput::kind(Self) -> @model.FileKind
+pub fn ChunkInput::language(Self) -> String
+pub fn ChunkInput::make(@model.RepoPath, String, @model.FileKind, String, String) -> Result[Self, RetrievalError]
+pub fn ChunkInput::path(Self) -> @model.RepoPath
+pub fn ChunkInput::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChunkKind {
+  Code
+  Doc
+  Config
+  Manifest
+  Other
+}
+pub fn ChunkKind::from_file_kind(@model.FileKind) -> Self
+pub fn ChunkKind::schema_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ChunkPolicy {
+  max_lines : Int32
+  max_bytes : Int32
+}
+pub fn ChunkPolicy::default() -> Self
+pub fn ChunkPolicy::make(Int32, Int32) -> Result[Self, RetrievalError]
+pub fn ChunkPolicy::max_bytes(Self) -> Int32
+pub fn ChunkPolicy::max_lines(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub enum RetrievalError {
+  EmptyText
+  EmptyLanguage
+  EmptyContentHash
+  InvalidLineRange(String)
+  InvalidChunkPolicy(String)
+  InvalidTokenPolicy(String)
+}
+pub fn RetrievalError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Token {
+  text : String
+}
+pub fn Token::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct TokenPolicy {
+  min_length : Int32
+  split_identifiers : Bool
+  lowercase : Bool
+  stop_words : Array[String]
+}
+pub fn TokenPolicy::default() -> Self
+pub fn TokenPolicy::lowercase(Self) -> Bool
+pub fn TokenPolicy::make(Int32, Bool, Bool, Array[String]) -> Result[Self, RetrievalError]
+pub fn TokenPolicy::min_length(Self) -> Int32
+pub fn TokenPolicy::split_identifiers(Self) -> Bool
+pub fn TokenPolicy::stop_words(Self) -> Array[String]
+
+// Type aliases
+
+// Traits

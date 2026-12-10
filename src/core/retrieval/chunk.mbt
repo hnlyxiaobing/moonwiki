@@ -1,0 +1,261 @@
+///|
+/// Schema version of the chunk record defined by product spec §8.4.
+///
+/// Every `Chunk` produced by this package carries this exact value; the field
+/// exists so that `chunks.jsonl` consumers can version-dispatch.
+pub const CHUNK_SCHEMA_VERSION : Int32 = 1
+
+///|
+/// Search-index kind of a chunk (product spec §8.4 `kind` field).
+///
+/// The mapping from the inventory-level `FileKind` is deterministic:
+/// `Source` and `Test` become `Code`, `Documentation` becomes `Doc`, and the
+/// remaining kinds map one-to-one. The schema spelling is exposed through
+/// `schema_string`.
+#derive(Eq, Debug)
+pub(all) enum ChunkKind {
+  /// Source or test code (`"code"`).
+  Code
+  /// Documentation such as Markdown (`"doc"`).
+  Doc
+  /// Configuration files (`"config"`).
+  Config
+  /// Manifest / inventory files (`"manifest"`).
+  Manifest
+  /// Anything not covered above (`"other"`).
+  Other
+}
+
+///|
+/// Map an inventory `FileKind` to the chunk kind recorded in the index.
+pub fn ChunkKind::from_file_kind(kind : @model.FileKind) -> ChunkKind {
+  match kind {
+    Source => Code
+    Test => Code
+    Documentation => Doc
+    Config => Config
+    Manifest => Manifest
+    Other => Other
+  }
+}
+
+///|
+/// The stable schema spelling of the chunk kind (`"code"`, `"doc"`,
+/// `"config"`, `"manifest"`, `"other"`).
+pub fn ChunkKind::schema_string(self : ChunkKind) -> String {
+  match self {
+    Code => "code"
+    Doc => "doc"
+    Config => "config"
+    Manifest => "manifest"
+    Other => "other"
+  }
+}
+
+///|
+/// One chunk of a source file: a contiguous, 1-based closed line interval.
+///
+/// Invariants (validated by `Chunk::make`):
+/// - `schema_version` is always `CHUNK_SCHEMA_VERSION` (1);
+/// - `start_line >= 1` and `end_line >= start_line`;
+/// - `id` is `path#Lstart-Lend`, derived from the location, so the same path
+///   and interval always produce the same identifier;
+/// - `language` and `content_hash` are non-empty (the hash is supplied by the
+///   caller; this package never reads files or computes cryptographic hashes).
+///
+/// `text` may be empty when the chunk consists solely of blank lines.
+#derive(Eq, Debug)
+pub struct Chunk {
+  schema_version : Int32
+  id : String
+  path : String
+  start_line : Int32
+  end_line : Int32
+  language : String
+  kind : ChunkKind
+  heading_path : Array[String]
+  content_hash : String
+  text : String
+}
+
+///|
+/// Construct a chunk, validating its line range and identity fields.
+///
+/// The identifier is derived deterministically as `path#Lstart-Lend`; the
+/// schema version is fixed to `CHUNK_SCHEMA_VERSION`. Illegal ranges, an empty
+/// language or an empty content hash yield `Err`, never a panic.
+pub fn Chunk::make(
+  path : @model.RepoPath,
+  start_line : Int32,
+  end_line : Int32,
+  language : String,
+  kind : @model.FileKind,
+  heading_path : Array[String],
+  content_hash : String,
+  text : String,
+) -> Result[Chunk, RetrievalError] {
+  if start_line < 1 {
+    return Err(InvalidLineRange("start_line must be >= 1"))
+  }
+  if end_line < start_line {
+    return Err(InvalidLineRange("end_line must be >= start_line"))
+  }
+  if language.length() == 0 {
+    return Err(EmptyLanguage)
+  }
+  if content_hash.length() == 0 {
+    return Err(EmptyContentHash)
+  }
+  let path_text = path.to_string()
+  let id = path_text +
+    "#L" +
+    start_line.to_string() +
+    "-L" +
+    end_line.to_string()
+  Ok(Chunk::{
+    schema_version: CHUNK_SCHEMA_VERSION,
+    id,
+    path: path_text,
+    start_line,
+    end_line,
+    language,
+    kind: ChunkKind::from_file_kind(kind),
+    heading_path: heading_path.copy(),
+    content_hash,
+    text,
+  })
+}
+
+///|
+/// The schema version of this chunk record; always `1`.
+pub fn Chunk::schema_version(self : Chunk) -> Int32 {
+  self.schema_version
+}
+
+///|
+/// The deterministic chunk identifier, `path#Lstart-Lend`.
+pub fn Chunk::id(self : Chunk) -> String {
+  self.id
+}
+
+///|
+/// The repository-relative path of the chunked file.
+pub fn Chunk::path(self : Chunk) -> String {
+  self.path
+}
+
+///|
+/// 1-based start line of the chunk (inclusive).
+pub fn Chunk::start_line(self : Chunk) -> Int32 {
+  self.start_line
+}
+
+///|
+/// 1-based end line of the chunk (inclusive).
+pub fn Chunk::end_line(self : Chunk) -> Int32 {
+  self.end_line
+}
+
+///|
+/// The language tag supplied by the caller.
+pub fn Chunk::language(self : Chunk) -> String {
+  self.language
+}
+
+///|
+/// The schema kind of the chunk.
+pub fn Chunk::kind(self : Chunk) -> ChunkKind {
+  self.kind
+}
+
+///|
+/// The heading hierarchy in effect at the chunk start, outermost first.
+///
+/// Empty for code chunks and for documentation chunks without a preceding
+/// heading.
+pub fn Chunk::heading_path(self : Chunk) -> Array[String] {
+  self.heading_path.copy()
+}
+
+///|
+/// The whole-file content hash supplied by the caller (opaque to this
+/// package).
+pub fn Chunk::content_hash(self : Chunk) -> String {
+  self.content_hash
+}
+
+///|
+/// The chunk text: its lines joined with `"\n"` (LF, no trailing newline).
+pub fn Chunk::text(self : Chunk) -> String {
+  self.text
+}
+
+///|
+/// The caller-supplied file contents and metadata handed to `chunk_file`.
+///
+/// This package never reads the file system: the path, language, inventory
+/// kind, content hash and text are all injected, which keeps chunking pure and
+/// reproducible.
+#derive(Eq, Debug)
+pub struct ChunkInput {
+  path : @model.RepoPath
+  language : String
+  kind : @model.FileKind
+  content_hash : String
+  text : String
+}
+
+///|
+/// Construct a chunk input, rejecting empty text, language or content hash.
+///
+/// An empty file has no line to chunk and is reported as `EmptyText` instead
+/// of silently producing zero chunks.
+pub fn ChunkInput::make(
+  path : @model.RepoPath,
+  language : String,
+  kind : @model.FileKind,
+  content_hash : String,
+  text : String,
+) -> Result[ChunkInput, RetrievalError] {
+  if text.length() == 0 {
+    return Err(EmptyText)
+  }
+  if language.length() == 0 {
+    return Err(EmptyLanguage)
+  }
+  if content_hash.length() == 0 {
+    return Err(EmptyContentHash)
+  }
+  Ok(ChunkInput::{ path, language, kind, content_hash, text, })
+}
+
+///|
+/// The file path of the input.
+pub fn ChunkInput::path(self : ChunkInput) -> @model.RepoPath {
+  self.path
+}
+
+///|
+/// The language tag of the input.
+pub fn ChunkInput::language(self : ChunkInput) -> String {
+  self.language
+}
+
+///|
+/// The inventory kind of the input, which decides the chunk kind and whether
+/// heading tracking runs.
+pub fn ChunkInput::kind(self : ChunkInput) -> @model.FileKind {
+  self.kind
+}
+
+///|
+/// The whole-file content hash supplied by the caller.
+pub fn ChunkInput::content_hash(self : ChunkInput) -> String {
+  self.content_hash
+}
+
+///|
+/// The file text to split.
+pub fn ChunkInput::text(self : ChunkInput) -> String {
+  self.text
+}

@@ -1,0 +1,37 @@
+// app/runner: DAG scheduler, budget ledger, cancellation propagation and
+// publish-transaction skeleton (app:runner@v1).
+//
+// This package is the orchestration layer of the run pipeline: it owns no
+// filesystem, network, clock, environment or randomness; time and randomness
+// are injected by the caller. It only depends on the frozen core contracts
+// and the api:spi@v2 abstract boundary — never on platform/** concrete
+// providers or cli.
+//
+// Architecture redlines enforced here:
+//   * BudgetLedger is per-run (no global singleton); every model / embedding
+//     attempt must reserve worst-case tokens and settle or cancel afterwards.
+//   * DAG nodes carry a cancellation domain; cancellation propagates to every
+//     live descendant.
+//   * Publish transaction has three explicit phases (artifacts ->
+//     manifest+report -> state); state commits last and only after all prior
+//     artifacts are written and validated.
+//
+// Explicit imports follow the frozen requires contract:
+//   - core:plan@v1       — PlanResult / PagePlan consumed by scheduler
+//   - core:graph@v1      — @graph.PackageGraph / @graph.GraphInput used by
+//     scheduler_test fixtures; needed at moon.pkg level because BlackboxTest
+//     compilation cannot reach transitive-only deps through core/plan
+//   - core:model@v1      — @model.Snapshot / @model.FileEntry used by
+//     scheduler_test fixtures (same BlackboxTest resolution constraint)
+//   - api:spi@v2         — RunEvent / SpiError used by error module
+//
+// Later phases (M2+) will add core:change@v1, core:reporting@v1 and
+// core:context@v1 when the scheduler wires them into actual page-generation
+// steps, at which point core:graph@v1 and core:model@v1 will become
+// production-source deps rather than test-only.
+import {
+  "moonwiki/moonwiki/src/core/plan",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/api/spi",
+}

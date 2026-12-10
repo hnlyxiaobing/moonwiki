@@ -6,7 +6,7 @@ zone: app
 package: src/app/runner
 subagent: moonbit-app-dev
 size: M
-status: dispatched
+status: merged
 paths_write:
   - src/app/runner/**
   - docs/tasks/M1-app-runner-001/task.md

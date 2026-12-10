@@ -1,0 +1,96 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/eval"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/usecases",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn assess() -> Result[EvalReport, EvalError]
+
+pub fn assess_fixture(String) -> Result[EvalReport, EvalError]
+
+pub fn assess_record() -> Result[EvalReport, EvalError]
+
+pub fn assess_replay(Array[RecordedExchange]) -> Result[EvalReport, EvalError]
+
+pub fn build_replay_from_exchanges(Array[RecordedExchange]) -> @spi.ReplayModelProvider
+
+pub fn build_replay_model(Array[@spi.ModelRequest], Array[@spi.ModelResponse]) -> @spi.ReplayModelProvider
+
+pub fn builtin_script() -> Array[@spi.ModelResponse]
+
+pub fn emb_caps() -> @spi.EmbeddingCapabilities
+
+pub fn exchanges_to_json(Array[RecordedExchange]) -> String
+
+pub fn hash_string(String) -> String
+
+pub fn make_exchanges() -> Result[Array[RecordedExchange], EvalError]
+
+pub fn make_git() -> Result[@spi.FakeGitAccess, EvalError]
+
+pub fn make_options(String) -> Result[@usecases.GenerateOptions, EvalError]
+
+pub fn model_caps() -> @spi.ModelCapabilities
+
+pub fn parse_recording(String) -> Result[Array[RecordedExchange], EvalError]
+
+pub fn run_recording(Array[@spi.ModelResponse], @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
+
+pub fn run_replay(@spi.ReplayModelProvider, @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
+
+// Errors
+
+// Types and methods
+type Args
+
+pub(all) enum EvalError {
+  InvalidFixture(String)
+  RecordFailed(String)
+  ReplayFailed(String)
+  RecordingFile(String)
+}
+pub fn EvalError::kind(Self) -> String
+pub fn EvalError::message(Self) -> String
+pub fn EvalError::to_json(Self) -> String
+
+pub(all) struct EvalReport {
+  fixture : String
+  passed : Bool
+  deterministic : Bool
+  output_hash : String
+  runs : Int32
+  page_count : Int32
+  event_count : Int32
+  model_requests : Int32
+  tokens_input : Int32
+  tokens_output : Int32
+  tokens_total : Int32
+  committed_tokens : Int64
+  failures : Array[String]
+}
+pub fn EvalReport::to_json(Self) -> String
+
+pub(all) struct RecordedExchange {
+  key : String
+  response : @spi.ModelResponse
+}
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+type RecordingEntry
+
+pub(all) struct RunOutcome {
+  report : @usecases.GenerateReport
+  event_count : Int32
+  model_requests : Array[@spi.ModelRequest]
+  tokens_input : Int32
+  tokens_output : Int32
+  tokens_total : Int32
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,17 @@
+// eval: independent offline evaluation binary (architecture §4.2 / §8.4).
+//
+// eval is NOT depended on by the product binary (cli / api); audit_deps
+// enforces that the product dependency closure excludes eval. It drives a
+// Session through the public api:session@v1 facade with injected Recording /
+// Replay providers (api:spi@v2) over fixed offline fixtures, never touching a
+// real model or the network, and emits a machine-parseable report.
+pkgtype(kind: "executable")
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/session",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/usecases",
+  "moonbitlang/core/json",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+}

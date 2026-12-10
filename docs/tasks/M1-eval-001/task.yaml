@@ -5,7 +5,7 @@ zone: entry
 package: src/eval
 subagent: moonbit-entry-dev
 size: M
-status: dispatched
+status: merged
 paths_write:
   - src/eval/**
   - docs/tasks/M1-eval-001/task.md

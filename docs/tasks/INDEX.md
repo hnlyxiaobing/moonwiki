@@ -267,11 +267,12 @@
 | M1-entry-api-session-001 | Session 运行时与默认组装根 | src/api/session | L | merged | M1-app-usecases-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v1 | moonbit-entry-dev |
 | M1-icr-api-session-v2-001 | ICR：api/session 重导出 usecases DTO 并补 rebuild_index 门面（升 api:session@v2） | src/api/session | M | drafted | M1-entry-api-session-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v2 | moonbit-entry-dev |
 | M1-entry-cli-001 | CLI 命令分发、参数解析与退出码映射 | src/cli | L | blocked | M1-entry-api-session-001, M1-icr-api-session-v2-001 | api:session@v2（待 ICR merged 后重派） | none | moonbit-entry-dev |
-| M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | src/eval | M | dispatched | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
+| M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | src/eval | M | merged | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
 
 ### W4 已知风险（合并后跟踪，均不阻塞）
 
 - `app:usecases@v1` G3 记录 2 项 major：(1) `generate.mbt` 全失败时缺 `success_count==0` 守卫，空集被 publish 拒绝导致提前 return、丢失 partial 报告且无 L0；(2) ICR 绕行向 PublishTransaction 注入结构上空闲账本绕过预算守卫，待 `app:runner@v1` `is_idle` 修复后移除双账本与手工 `pending_count()` 守卫。1 项 minor 见该任务 review.md。
 - `[ICR] app:runner@v1` `BudgetLedger::is_idle()` 契约过严：实现要求 `committed_tokens==0 && committed_cost_cents==0`，而文档描述为无 pending 预留；导致结算了真实模型花费的运行 publish 失败。usecases 区内绕行未改 runner；待后续 runner 修复任务裁决（仅检查 `pending_count()==0`）。本波次不连真实模型，L0 不受影响。
+- `M1-eval-001` G3 记录 1 项 major（本波次豁免）：`src/eval` 直 `import app/usecases`，根因是 `Session` 公共签名引用 `@usecases.*` DTO 而 session 未重导出；`audit_deps` Eval 分支返回 None 故门禁合规，但分层债务需在 `M1-icr-api-session-v2-001` 升 v2 重导出 DTO 后清理（届时 eval/cli 均可改为仅 import `@session`）。4 项 minor 见该任务 review.md；其中 report.md 原声称"两次请求共享同一指纹、指纹不含消息体"与二进制实测不符（实测 `key0_eq_key1=False`、指纹含 system/user），已在 G2 合并时据实更正，断言与实现未动。
 
 

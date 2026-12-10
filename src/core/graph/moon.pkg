@@ -5,5 +5,5 @@
 // The package is pure: no file system, network, environment, clock or random
 // source is consulted. Manifest text is supplied by the caller.
 import {
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }

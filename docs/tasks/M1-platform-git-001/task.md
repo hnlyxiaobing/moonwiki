@@ -39,7 +39,7 @@ provides: platform:git@v1
 
 - 做：
   1. 核对 `api:spi@v1`、`core:model@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 走 ICR。
-  2. 创建 `src/platform/git/moon.pkg`，import `moonwiki/moonwiki/src/api/spi`、`moonwiki/moonwiki/src/core/model` 与必要标准库；不 import `app` / `cli` / 根 `api` / `eval`。
+  2. 创建 `src/platform/git/moon.pkg`，import `hnlyxiaobing/moonwiki/src/api/spi`、`hnlyxiaobing/moonwiki/src/core/model` 与必要标准库；不 import `app` / `cli` / 根 `api` / `eval`。
   3. 定义适配器类型并 `impl GitAccess`：
      - `prepare`：仅接受本地路径与 bare 仓库；用 `rev-parse` / `ls-tree -r` / `cat-file` 读取对象并构造 `SnapshotHandle` 与 manifest；`Source::is_remote` 返回明确 `SpiError`，绝不发起网络。
      - `manifest`：分批返回 `FileMetadata`，遵守 `InventoryPolicy` 的 includes / exclude / max_files / max_bytes；超限返回错误。

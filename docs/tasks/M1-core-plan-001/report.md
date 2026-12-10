@@ -8,9 +8,9 @@
 
 | 契约 | moon.pkg 路径 | 状态 | 备注 |
 |------|--------------|------|------|
-| `core:model@v1` | `moonwiki/moonwiki/src/core/model` | ✅ 冻结可用 | RepoPath, FileEntry, Snapshot, Sensitivity, FileKind 全部存在并稳定 |
+| `core:model@v1` | `hnlyxiaobing/moonwiki/src/core/model` | ✅ 冻结可用 | RepoPath, FileEntry, Snapshot, Sensitivity, FileKind 全部存在并稳定 |
 | `core:inventory@v1` | — | 未直接 import（plan 消费其产物 Snapshot） | inventory 包的 InventoryPolicy/InputResult/InventoryError 供上层（app）调用，plan 只接最终过滤后的 Snapshot |
-| `core:graph@v1` | `moonwiki/moonwiki/src/core/graph` | ✅ 冻结可用 | PackageGraph, PackageNode, PackagePath, PackageKind, FanIn, GraphInput, EntryKind 全部存在并稳定 |
+| `core:graph@v1` | `hnlyxiaobing/moonwiki/src/core/graph` | ✅ 冻结可用 | PackageGraph, PackageNode, PackagePath, PackageKind, FanIn, GraphInput, EntryKind 全部存在并稳定 |
 
 **偏差说明**：任务书 requires 列出 `core:inventory@v1` 作为直接依赖，但经分析 plan 包不需要直接调用 inventory 的任何函数——它只消费 inventory 过滤后的 Snapshot 作为 plan() 输入。moon.pkg 仅 import model + graph，属于合理裁剪。若后续发现需要 inventory 特定返回类型，再追加 import。
 

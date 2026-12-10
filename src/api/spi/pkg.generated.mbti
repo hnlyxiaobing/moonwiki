@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moonwiki/moonwiki/src/api/spi"
+package "hnlyxiaobing/moonwiki/src/api/spi"
 
 import {
+  "hnlyxiaobing/moonwiki/src/core/model",
   "moonbitlang/core/debug",
-  "moonwiki/moonwiki/src/core/model",
 }
 
 // Values

@@ -39,7 +39,7 @@
 
 ## 依赖方向与测试核对
 
-- 依赖方向：`src/core/retrieval/moon.pkg` 仅 import `moonbitlang/core/encoding/utf8` 与 `moonwiki/moonwiki/src/core/model`，不含 `app`/`api`/`cli`/`platform`/`eval`；`audit_deps.mbtx` 实测 `violations=0`。PASS。
+- 依赖方向：`src/core/retrieval/moon.pkg` 仅 import `moonbitlang/core/encoding/utf8` 与 `hnlyxiaobing/moonwiki/src/core/model`，不含 `app`/`api`/`cli`/`platform`/`eval`；`audit_deps.mbtx` 实测 `violations=0`。PASS。
 - 测试：61 个黑盒 L0 用例（`@retrieval.`/`@model.` 限定），覆盖全部公开构造器/访问器、`chunk_file`/`tokenize` 正常路径、边界（CRLF、尾换行、前导空行、超长单行、精确字节边界）与错误分支（空文本/空语言/空哈希/非法行区间/非法策略）；期望失败均用 `Result` + `match`，未用 `assert` 断言错误路径的 panic。PASS。
 - 占位实现：源码与测试中无 `TODO`/`FIXME`/`placeholder`/`unimplemented`/“待补/占位”字样；`chunk_file` 内防御性 `EmptyText` 分支已在 `report.md` 声明为不可达防御而非未完成实现。PASS。
 - 测试期望审计（第 8 步）：本任务为新包，diff 中 `*_test.mbt`/`fixtures_test.mbt` 均为新增文件，未修改或删除任何既有断言/夹具；全仓其它测试文件不在 diff 内。无“改测试掩盖缺陷”迹象。PASS。

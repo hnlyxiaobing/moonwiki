@@ -26,7 +26,7 @@
 
 | 路径 | 内容 |
 |------|------|
-| `src/core/inventory/moon.pkg` | 仅 import `moonwiki/moonwiki/src/core/model` |
+| `src/core/inventory/moon.pkg` | 仅 import `hnlyxiaobing/moonwiki/src/core/model` |
 | `src/core/inventory/policy.mbt` | `InventoryPolicy`（限额、include/exclude、跳过类别、敏感路径）与 `SkipCategories` |
 | `src/core/inventory/input.mbt` | `RawFileEntry`、`InventoryInput`、`ManifestResult` |
 | `src/core/inventory/error.mbt` | `InventoryError` 与稳定诊断 `message` |

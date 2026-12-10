@@ -16,7 +16,7 @@
   - `gate.mbtx` → `[PASS] test`（全仓 187/187）、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[SKIP] coverage ratchet (no --coverage-max given)`、`[GATE] PASS`，退出 0；
   - `moon fmt --check` → 退出 0；
   - `moon check` 触发 Info 生成后 `git status --porcelain` 为空，说明 `pkg.generated.mbti` 与源码一致且未过期。
-- 依赖方向：`moon.pkg` 仅 import `moonwiki/moonwiki/src/core/model`；`audit_deps` 通过，未出现 `app/api/cli/platform/eval`，core 未读盘/网络/环境/时钟/随机。
+- 依赖方向：`moon.pkg` 仅 import `hnlyxiaobing/moonwiki/src/core/model`；`audit_deps` 通过，未出现 `app/api/cli/platform/eval`，core 未读盘/网络/环境/时钟/随机。
 
 ## 发现
 

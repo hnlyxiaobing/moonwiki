@@ -8,5 +8,5 @@ import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonbitlang/core/hashmap",
   "moonbitlang/core/math",
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }

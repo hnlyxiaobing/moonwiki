@@ -12,7 +12,7 @@
 | # | 职责 / 禁止项 | 结果 | 证据 |
 |---|---------------|------|------|
 | 1 | 核对 `core:model@v1` 冻结契约与 `.mbti` 一致 | pass | `src/core/model/pkg.generated.mbti` 存在；`RepoPath`/`FileEntry`/`Snapshot`/`FileKind`/`Sensitivity`/`SourceKind`/`ModelError` 签名与任务书 §3 一致，见 report.md §1 |
-| 2 | `moon.pkg` 仅 import 本仓库 `core/model` 与必要标准库；不 import 上层区 | pass | `src/core/inventory/moon.pkg` 仅 `moonwiki/moonwiki/src/core/model`；`audit_deps` packages=3 violations=0 |
+| 2 | `moon.pkg` 仅 import 本仓库 `core/model` 与必要标准库；不 import 上层区 | pass | `src/core/inventory/moon.pkg` 仅 `hnlyxiaobing/moonwiki/src/core/model`；`audit_deps` packages=3 violations=0 |
 | 3 | `InventoryPolicy` 显式字段：总字节/文件数/单文件字节/include/exclude/跳过类别/敏感路径 | pass | `policy.mbt`；无环境变量、时钟、随机默认值；默认值仅 `default_safe()` 一处 |
 | 4 | 上游输入类型：路径/大小/语言/`FileKind`/`content_hash`/二进制标志/敏感信号 | pass | `input.mbt` 中 `RawFileEntry`、`InventoryInput` |
 | 5 | 纯函数 `build_manifest`：过滤、去重、排序、`FileEntry`、`@model.Snapshot::make` | pass | `manifest.mbt`；身份字段由输入提供，仅校验非空与不变量，不实现哈希 |

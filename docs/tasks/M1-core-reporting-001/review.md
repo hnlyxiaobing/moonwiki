@@ -10,7 +10,7 @@
 - 基线：`merge-base(main, HEAD) = 9c841a6`；本分支 3 个提交 `fd8bd23`、`eb3fbe1`、`7b128c9`。
 - 白名单：`git diff --name-only 9c841a6..HEAD` 共 21 个文件（`src/core/reporting/**` 18 个 + 3 个任务文档），与 `paths_write` 求差集为空。
 - 门禁复跑：`[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`（`total=560 passed=560 failed=0`）、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS`；执行者 G1 自检可复现。
-- 依赖方向：`src/core/reporting/moon.pkg` 仅 import `moonwiki/moonwiki/src/core/model` 与 `moonbitlang/core/encoding/utf8`，未 import `app`/`api`/`cli`/`platform`/`eval`/`core/document`。
+- 依赖方向：`src/core/reporting/moon.pkg` 仅 import `hnlyxiaobing/moonwiki/src/core/model` 与 `moonbitlang/core/encoding/utf8`，未 import `app`/`api`/`cli`/`platform`/`eval`/`core/document`。
 - 测试期望审计：`git diff 9c841a6..HEAD -- src/core/reporting` 删除行数为 0，全部为新增文件；未修改或删除任何既有断言/夹具期望。新增测试中存在一处“把凭据写进期望”的错误契约（见 blocker），需按下述裁决修正。
 
 ## 发现

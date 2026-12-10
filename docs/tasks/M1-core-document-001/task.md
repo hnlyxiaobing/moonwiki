@@ -36,7 +36,7 @@ provides: none
 
 - 做：
   1. 核对 `core:model@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 并走 ICR。
-  2. 创建 `src/core/document/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
+  2. 创建 `src/core/document/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
   3. 定义 PageIR 数据模型（对应架构 §5.3）：`schema_version`、`page_id`、`confidence`（high/medium/low）、`blocks[]`；块类型至少含 `heading`（level+text）、`claim`（kind=fact/inference、text、evidence_ids）、纯文本/段落；不得引入可执行内容块。
   4. 严格 JSON 解析：拒绝未知字段、重复键、越界值（如 heading level 越界、空 text、非法 confidence、fact 无 evidence 不在此处裁决但结构必须保留）；不使用正则“抢救”正文；解析失败返回可诊断 `DocumentError`。
   5. 渲染：把 PageIR 渲染为 Markdown 正文；普通文本按纯文本转义，禁止原始 HTML/脚本/`javascript:`/data URI/远程图片；heading 输出 `#` 层级；claim 输出正文（引用链接由 `LinkResolver` 在 002 校验阶段生成，本段可先输出可读的 `path:Lx-Ly` 纯文本占位，但不得伪造链接）。

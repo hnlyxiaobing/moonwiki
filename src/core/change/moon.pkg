@@ -6,6 +6,6 @@
 // random source is consulted. Old/new manifests and page hashes are supplied
 // by the caller, so manifest comparison (not git diff) is authoritative.
 import {
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/core/graph",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/graph",
 }

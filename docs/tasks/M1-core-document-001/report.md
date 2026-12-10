@@ -14,7 +14,7 @@
 
 `requires: core:model@v1` 已冻结：`src/core/model/pkg.generated.mbti` 存在，包含
 `RepoPath`、`Evidence`、`ModelError`，且 `src/core/model/*.mbt` 与接口一致。
-本包只 import `moonwiki/moonwiki/src/core/model`。
+本包只 import `hnlyxiaobing/moonwiki/src/core/model`。
 
 ## 2 实现内容
 

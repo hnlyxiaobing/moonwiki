@@ -8,7 +8,7 @@
 ## 1. 上游契约核对（§5.1）
 
 - `M0-infra-audit-000` 已合并入 main。其 `docs/tasks/M0-infra-audit-000/report.md` **§3 末行明确 `结论（A2 = PASS）`**：新增包目录及相互 import 无需登记到根 `moon.mod`，`moon tree --json` 可提供依赖证据。
-- `moon.mod`（根，name=`moonwiki/moonwiki`）与 `scripts/audit_deps.mbtx` 均存在。
+- `moon.mod`（根，name=`hnlyxiaobing/moonwiki`）与 `scripts/audit_deps.mbtx` 均存在。
 - 工具链版本（与 infra 报告一致）：
   - `moon 0.1.20261207 (454d7df 2026-12-07)`
   - `moonc v1.0.0-rc2+ca74ebe6d (2026-12-04)`

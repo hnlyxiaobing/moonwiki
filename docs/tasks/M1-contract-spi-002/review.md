@@ -24,7 +24,7 @@
 | `moon info` 后 `git status --porcelain` | 空输出（`.mbti` 与源码同步，非手工编辑） |
 | `git grep '^test ' main/HEAD -- src/api/spi` | main = 60、HEAD = 65（新增 5，无删除） |
 
-`api/spi` 的 `moon.pkg` 仅 import `moonbitlang/core/encoding/utf8` 与 `moonwiki/moonwiki/src/core/model`，依赖方向符合 entry 区约束；core 未 import 上层区，app/cli 未被改动。
+`api/spi` 的 `moon.pkg` 仅 import `moonbitlang/core/encoding/utf8` 与 `hnlyxiaobing/moonwiki/src/core/model`，依赖方向符合 entry 区约束；core 未 import 上层区，app/cli 未被改动。
 
 ## 按 zone 核对（entry：架构 §13-1、8、9、10、12）
 

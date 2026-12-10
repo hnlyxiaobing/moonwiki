@@ -36,7 +36,7 @@ provides: core:inventory@v1
 
 - 做：
   1. 核对 `core:model@v1` 已冻结且实现与 `src/core/model/pkg.generated.mbti` 一致；不一致立即置 `blocked` 并在 report.md 写明证据，走 ICR。
-  2. 创建 `src/core/inventory/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与必要的标准库；不得 import `app`、`api`、`cli`、`platform`、`eval`。
+  2. 创建 `src/core/inventory/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与必要的标准库；不得 import `app`、`api`、`cli`、`platform`、`eval`。
   3. 定义 `InventoryPolicy`：仓库总字节上限、文件数上限、单文件字节上限、include/exclude 规则、跳过类别（二进制/构建产物/依赖目录/锁文件/压缩包/媒体文件）、敏感路径规则。全部为显式字段，禁止环境变量、时钟、随机默认值。
   4. 定义上游输入类型（如 `RawFileEntry`/`InventoryInput`）：路径、字节大小、语言、`FileKind`、`content_hash`、二进制判定标志、敏感信号。二进制判定与内容哈希由上游提供，本包不做内容嗅探。
   5. 纯函数 `build_manifest(policy, input) -> Result[ManifestResult, InventoryError]`：按策略过滤、去重、排序，生成带 `eligible`/`skip_reason` 的 `FileEntry`，再经 `@model.Snapshot::make` 组装 `Snapshot`。身份字段（`snapshot_id`、`manifest_hash`、`policy_hash`、`commit?`、`source_kind`、`subdir`）由输入提供，本包只校验非空与不变量，不实现加密哈希。

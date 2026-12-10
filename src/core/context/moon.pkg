@@ -8,8 +8,8 @@
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonbitlang/core/hashmap",
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/core/retrieval",
-  "moonwiki/moonwiki/src/core/document",
-  "moonwiki/moonwiki/src/core/reporting",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
+  "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/reporting",
 }

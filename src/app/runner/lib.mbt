@@ -8,7 +8,7 @@
 //   * publish.mbt       -> PublishPhase, PublishTransaction
 //
 // MoonBit exposes every `pub` item cross-package automatically; this file
-// exists so downstream code can `import "moonwiki/moonwiki/src/app/runner"`
+// exists so downstream code can `import "hnlyxiaobing/moonwiki/src/app/runner"`
 // and get a single clear place to look up the surface.
 
 // Public symbols are already visible from their owning module files; no

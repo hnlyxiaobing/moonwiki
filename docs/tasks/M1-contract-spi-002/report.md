@@ -25,7 +25,7 @@
       ╭─[ src/api/spi/trait_open_test.mbt:52:6 ]
    52 │ impl @spi.ProgressSink for LocalSink with fn emit(
       │              ╰────────── Cannot implement trait
-      │                          '@moonwiki/moonwiki/src/api/spi.ProgressSink' because it is readonly.
+      │                          '@hnlyxiaobing/moonwiki/src/api/spi.ProgressSink' because it is readonly.
   Error: [4018]   # 级联：sink_emit 的 S : ProgressSink 边界无法满足
   Failed with 0 warnings, 2 errors.   # exit 1
   ```

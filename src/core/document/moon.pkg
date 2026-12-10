@@ -4,5 +4,5 @@
 // Only depends on core/model and the standard library; never imports app, api,
 // cli, platform or eval (enforced by scripts/audit_deps.mbtx).
 import {
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }

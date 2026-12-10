@@ -36,7 +36,7 @@ provides: none
 
 - 做：
   1. 核对 `core:model@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 并走 ICR。
-  2. 创建 `src/core/retrieval/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
+  2. 创建 `src/core/retrieval/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
   3. 定义 chunk 数据模型（对应产品规格 §8.4 `chunks.jsonl` schema v1）：`schema_version`、`id`、`path`、`start_line`、`end_line`、`language`、`kind`、`heading_path`、`content_hash`、`text`。`id` 形如 `path#Lstart-Lend`，由内容与定位确定性生成。
   4. 纯函数 `chunk_file(input, policy) -> Result[Array[Chunk], RetrievalError]`：输入为调用方提供的文件路径、语言、文本与 `content_hash`（本包不读盘、不算加密哈希）；按行区间切分，遵守最大行数/最大字节上限；行号为 1-based 闭区间且必须落在文本真实行范围内。
   5. 文档类文件识别 heading 层级并生成 `heading_path`；代码类文件 `kind = code`，文档类 `kind = doc`，其余按输入 `FileKind` 映射。

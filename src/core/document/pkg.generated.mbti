@@ -7,6 +7,13 @@ import {
 }
 
 // Values
+pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
+
+pub fn validate_frontmatter(FrontmatterDraft, RenderContext) -> ValidationReport
+
+pub fn validate_markdown_links(String, Array[String]) -> ValidationReport
+
+pub fn validate_references(PageIr, @model.Snapshot, Array[@model.Evidence]) -> ValidationReport
 
 // Errors
 
@@ -17,6 +24,15 @@ pub(all) enum Block {
   Claim(ClaimBlock)
   Paragraph(ParagraphBlock)
 }
+
+#derive(Eq, @debug.Debug)
+pub struct Citation {
+  label : String
+  href : String?
+}
+pub fn Citation::href(Self) -> String?
+pub fn Citation::label(Self) -> String
+pub fn Citation::render(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct ClaimBlock {
@@ -53,6 +69,7 @@ pub enum DocumentError {
   UnknownField(String)
   UnsupportedSchemaVersion(Int32)
   EmptyPageId
+  InvalidPageId(String)
   InvalidConfidence(String)
   UnknownBlockType(String)
   HeadingLevelOutOfRange(Int32)
@@ -66,8 +83,28 @@ pub enum DocumentError {
   EmptyCommit
   EmptyModel
   EmptyLanguage
+  InvalidLinkMode(String)
+  RemoteLinkRequiresCommit
+  UnsafeLink(String)
+  MermaidEmpty
+  MermaidUnsupportedKind(String)
+  MermaidForbidden(String)
 }
 pub fn DocumentError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FrontmatterDraft {
+  title : String?
+  slug : String?
+  order : String?
+  generated_at : String?
+  commit : String?
+  model : String?
+  language : String?
+  confidence : String?
+  sources : Array[String]?
+  extra_fields : Array[String]
+}
 
 #derive(Eq, @debug.Debug)
 pub struct HeadingBlock {
@@ -76,6 +113,37 @@ pub struct HeadingBlock {
 }
 pub fn HeadingBlock::level(Self) -> Int32
 pub fn HeadingBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct LinkResolver {
+  mode : SourceLinkMode
+  commit : String?
+  remote_base : String?
+  relative_prefix : String
+}
+pub fn LinkResolver::make(SourceLinkMode, commit? : String, remote_base? : String, relative_prefix? : String) -> Result[Self, DocumentError]
+pub fn LinkResolver::mode(Self) -> SourceLinkMode
+pub fn LinkResolver::resolve(Self, @model.Evidence) -> Result[Citation, DocumentError]
+
+#derive(Eq, @debug.Debug)
+pub struct MermaidDiagram {
+  kind : MermaidKind
+  lines : Array[String]
+}
+pub fn MermaidDiagram::kind(Self) -> MermaidKind
+pub fn MermaidDiagram::lines(Self) -> ArrayView[String]
+pub fn MermaidDiagram::render_fenced(Self) -> String
+pub fn MermaidDiagram::source(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MermaidKind {
+  Flowchart
+  Sequence
+  Class
+  State
+  Er
+}
+pub fn MermaidKind::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct PageIr {
@@ -121,6 +189,79 @@ pub fn RenderContext::render_page(Self, PageIr) -> String
 pub fn RenderContext::slug(Self) -> @model.RepoPath
 pub fn RenderContext::sources(Self) -> ArrayView[@model.RepoPath]
 pub fn RenderContext::title(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct SourceExemption {
+  cited : Int32
+  required : Int32
+  available : Int32
+}
+pub fn SourceExemption::available(Self) -> Int32
+pub fn SourceExemption::cited(Self) -> Int32
+pub fn SourceExemption::make(Int32, Int32, Int32) -> Self
+pub fn SourceExemption::required(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SourceLinkMode {
+  Relative
+  Remote
+  NoLinks
+}
+pub fn SourceLinkMode::parse(String) -> Result[Self, DocumentError]
+pub fn SourceLinkMode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationCode {
+  FactWithoutEvidence
+  UnknownEvidenceId
+  EvidenceRejected
+  InsufficientSources
+  SourcesWaived
+  FrontmatterMissingField
+  FrontmatterTypeMismatch
+  FrontmatterInvalidValue
+  FrontmatterSourcesNotCanonical
+  FrontmatterSystemOverride
+  FrontmatterUnknownField
+  UnsafeLink
+}
+pub fn ValidationCode::severity(Self) -> ValidationSeverity
+pub fn ValidationCode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ValidationIssue {
+  code : ValidationCode
+  location : String
+  detail : String
+}
+pub fn ValidationIssue::code(Self) -> ValidationCode
+pub fn ValidationIssue::detail(Self) -> String
+pub fn ValidationIssue::location(Self) -> String
+pub fn ValidationIssue::make(ValidationCode, String, String) -> Self
+pub fn ValidationIssue::render(Self) -> String
+pub fn ValidationIssue::severity(Self) -> ValidationSeverity
+
+#derive(Eq, @debug.Debug)
+pub struct ValidationReport {
+  errors : Array[ValidationIssue]
+  warnings : Array[ValidationIssue]
+  source_exemption : SourceExemption?
+}
+pub fn ValidationReport::empty() -> Self
+pub fn ValidationReport::errors(Self) -> ArrayView[ValidationIssue]
+pub fn ValidationReport::is_ok(Self) -> Bool
+pub fn ValidationReport::make(Array[ValidationIssue], Array[ValidationIssue], source_exemption? : SourceExemption) -> Self
+pub fn ValidationReport::merge(Self, Self) -> Self
+pub fn ValidationReport::render(Self) -> String
+pub fn ValidationReport::source_exemption(Self) -> SourceExemption?
+pub fn ValidationReport::warnings(Self) -> ArrayView[ValidationIssue]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationSeverity {
+  Blocking
+  Warning
+}
+pub fn ValidationSeverity::to_string(Self) -> String
 
 // Type aliases
 

@@ -97,7 +97,8 @@
 | 命令 | 实测输出 | 退出码 |
 |---|---|---|
 | `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS` | 0 |
-| `git diff --name-only main..HEAD` | 21 个文件：`src/core/reporting/**` 18 个（源码、测试、`moon.pkg`、`.mbti`）+ 3 个任务文档；与 `paths_write` 差集为空 | 0 |
+| `git diff --name-only $(git merge-base main HEAD)..HEAD` | 21 个文件：`src/core/reporting/**` 18 个（源码、测试、`moon.pkg`、`.mbti`）+ 3 个任务文档；与 `paths_write` 差集为空 | 0 |
+| `git diff --name-only main..HEAD` | 28 个文件；其中 7 个 `M` 来自 `main` 侧提交 `e3baab0 chore(tasks): mark W2 tasks dispatched`（其他任务文档与本任务 `task.yaml`），本任务从未写这些文件。`main` 在分支创建后前进，门禁按惯例用 `merge-base` 求差（`scripts/gate.mbtx` 注释已说明） | 0 |
 
 ## 6 关键决策
 

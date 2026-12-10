@@ -98,20 +98,39 @@ fn hex_value(code : Int32) -> Int32 {
 }
 
 ///|
+/// Maximum JSON container nesting depth accepted by the reader.
+///
+/// The limit bounds recursion so adversarial input can never exhaust the
+/// process stack (G3 finding: unbounded recursion overflowed at ~8000 nested
+/// containers in a debug build). 64 is far above the page IR's real shape
+/// (root object -> blocks array -> block object -> evidence id strings).
+let max_json_nesting_depth : Int32 = 64
+
+///|
 /// Parse one JSON value starting at the cursor.
+///
+/// `depth` is the number of enclosing containers; exceeding
+/// `max_json_nesting_depth` yields a `JsonSyntax` error instead of recursing
+/// further.
 fn JsonParser::parse_value(
   self : JsonParser,
+  depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
+  if depth > max_json_nesting_depth {
+    return Err(
+      self.syntax("nesting depth exceeds " + max_json_nesting_depth.to_string()),
+    )
+  }
   match self.peek() {
     None => Err(self.syntax("unexpected end of input"))
     Some(c) => {
       let code = c.to_int()
       if code == 123 {
         // '{'
-        self.parse_object()
+        self.parse_object(depth)
       } else if code == 91 {
         // '['
-        self.parse_array()
+        self.parse_array(depth)
       } else if code == 34 {
         // '"'
         match self.parse_string() {
@@ -368,9 +387,10 @@ fn JsonParser::parse_hex4(self : JsonParser) -> Result[Int32, DocumentError] {
 }
 
 ///|
-/// Parse a JSON array.
+/// Parse a JSON array. `depth` counts the enclosing containers.
 fn JsonParser::parse_array(
   self : JsonParser,
+  depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
   self.pos = self.pos + 1
   let items : Array[JsonValue] = []
@@ -386,7 +406,7 @@ fn JsonParser::parse_array(
   let mut running = true
   while running {
     self.skip_whitespace()
-    let item = match self.parse_value() {
+    let item = match self.parse_value(depth + 1) {
       Ok(v) => v
       Err(e) => return Err(e)
     }
@@ -413,9 +433,11 @@ fn JsonParser::parse_array(
 }
 
 ///|
-/// Parse a JSON object, rejecting duplicate keys.
+/// Parse a JSON object, rejecting duplicate keys. `depth` counts the enclosing
+/// containers.
 fn JsonParser::parse_object(
   self : JsonParser,
+  depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
   self.pos = self.pos + 1
   let fields : Array[(String, JsonValue)] = []
@@ -457,7 +479,7 @@ fn JsonParser::parse_object(
     }
     self.pos = self.pos + 1
     self.skip_whitespace()
-    let value = match self.parse_value() {
+    let value = match self.parse_value(depth + 1) {
       Ok(v) => v
       Err(e) => return Err(e)
     }
@@ -488,7 +510,7 @@ fn JsonParser::parse_object(
 fn parse_json_strict(text : String) -> Result[JsonValue, DocumentError] {
   let parser = JsonParser::{ text, pos: 0, }
   parser.skip_whitespace()
-  let value = match parser.parse_value() {
+  let value = match parser.parse_value(0) {
     Ok(v) => v
     Err(e) => return Err(e)
   }

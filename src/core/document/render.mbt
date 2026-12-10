@@ -101,11 +101,19 @@ pub struct RenderContext {
 }
 
 ///|
-/// True when `text` is a single printable line (no C0 controls or DEL).
+/// True when `text` is not a single printable line.
+///
+/// Rejected: C0 controls (`< 0x20`), DEL (`0x7F`), C1 controls (`0x80..0x9F`,
+/// including NEL), and the Unicode line/paragraph separators U+2028/U+2029.
+/// The Unicode line breaks matter because YAML parsers treat them as line
+/// breaks inside double-quoted scalars, which would silently rewrite the value.
 fn has_control_char(text : String) -> Bool {
   for c in text {
     let code = c.to_int()
-    if code < 32 || code == 127 {
+    if code < 32 ||
+      (code >= 127 && code <= 159) ||
+      code == 0x2028 ||
+      code == 0x2029 {
       return true
     }
   }
@@ -151,8 +159,11 @@ fn canonical_sources(input : Array[@model.RepoPath]) -> Array[@model.RepoPath] {
 /// Build a validated `RenderContext`.
 ///
 /// `slug` must be a valid repository-relative path (validated by
-/// `@model.RepoPath::parse`); the text fields must be non-empty single printable
-/// lines. `sources` is sorted and de-duplicated so the frontmatter is
+/// `@model.RepoPath::parse`) **and** a single printable line; every source path
+/// is held to the same single-line rule. `@model.RepoPath` alone only rejects
+/// NUL/backslash, so a path containing `\n`, C1 controls or U+2028/U+2029 would
+/// otherwise survive into the YAML frontmatter and be silently rewritten by a
+/// YAML parser. `sources` is sorted and de-duplicated so the frontmatter is
 /// canonical. Never panics; invalid input yields a `DocumentError`.
 pub fn RenderContext::make(
   title : String,
@@ -170,6 +181,9 @@ pub fn RenderContext::make(
   }
   if has_control_char(title) {
     return Err(InvalidText("title"))
+  }
+  if has_control_char(slug) {
+    return Err(InvalidText("slug"))
   }
   let parsed_slug = match @model.RepoPath::parse(slug) {
     Ok(p) => p
@@ -198,6 +212,13 @@ pub fn RenderContext::make(
   }
   if has_control_char(language) {
     return Err(InvalidText("language"))
+  }
+  let mut source_index = 0
+  for source in sources {
+    if has_control_char(source.to_string()) {
+      return Err(InvalidText("sources[" + source_index.to_string() + "]"))
+    }
+    source_index = source_index + 1
   }
   Ok(RenderContext::{
     title,
@@ -270,8 +291,9 @@ pub fn RenderContext::sources(
 
 ///|
 /// Quote a scalar for YAML using a double-quoted string with `"` and `\`
-/// escaped. Validated metadata contains no control characters, so this output
-/// is always a single physical line.
+/// escaped. `RenderContext::make` rejects control characters and Unicode line
+/// separators for every field (including slug and sources), so this output is
+/// always a single physical line and no YAML parser can rewrite the value.
 fn yaml_quote(value : String) -> String {
   let mut out = "\""
   for c in value {

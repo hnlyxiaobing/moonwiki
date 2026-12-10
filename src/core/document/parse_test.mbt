@@ -275,3 +275,65 @@ test "parse rejects a leading-zero number" {
   )
   assert_true(e.message().contains("invalid JSON"), msg=e.message())
 }
+
+///|
+test "parse rejects 1000 nested arrays instead of overflowing the stack" {
+  let mut nested = ""
+  let mut i = 0
+  while i < 1000 {
+    nested = nested + "["
+    i = i + 1
+  }
+  i = 0
+  while i < 1000 {
+    nested = nested + "]"
+    i = i + 1
+  }
+  let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":" +
+    nested +
+    "}"
+  let e = expect_parse_error(json)
+  assert_true(e.message().contains("nesting depth"), msg=e.message())
+}
+
+///|
+test "parse rejects 1000 nested objects instead of overflowing the stack" {
+  let mut nested = ""
+  let mut i = 0
+  while i < 1000 {
+    nested = nested + "{\"a\":"
+    i = i + 1
+  }
+  nested = nested + "1"
+  i = 0
+  while i < 1000 {
+    nested = nested + "}"
+    i = i + 1
+  }
+  let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":" +
+    nested +
+    "}"
+  let e = expect_parse_error(json)
+  assert_true(e.message().contains("nesting depth"), msg=e.message())
+}
+
+///|
+test "parse stays within the depth limit below the cap and reports a schema error" {
+  let mut nested = ""
+  let mut i = 0
+  while i < 32 {
+    nested = nested + "["
+    i = i + 1
+  }
+  i = 0
+  while i < 32 {
+    nested = nested + "]"
+    i = i + 1
+  }
+  let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":" +
+    nested +
+    "}"
+  let e = expect_parse_error(json)
+  assert_true(!e.message().contains("nesting depth"), msg=e.message())
+  assert_true(e.message().contains("must be a JSON object"), msg=e.message())
+}

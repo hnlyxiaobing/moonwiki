@@ -266,3 +266,114 @@ test "model IR cannot override system-injected frontmatter" {
     msg="frontmatter confidence comes from the context",
   )
 }
+
+///|
+test "render context rejects control characters in slug" {
+  let empty : Array[@model.RepoPath] = []
+  let newline_slug = "a" + '\u000A'.to_string() + "b"
+  // Upstream RepoPath intentionally allows a newline, so this layer must guard.
+  match @model.RepoPath::parse(newline_slug) {
+    Ok(_) => ()
+    Err(e) =>
+      assert_true(
+        false,
+        msg="fixture: RepoPath should accept a newline: " + e.message(),
+      )
+  }
+  let bad_slugs : Array[String] = [
+    newline_slug,
+    "a" + '\u0009'.to_string() + "b",
+    "a" + '\u007F'.to_string() + "b",
+    "a" + '\u2028'.to_string() + "b",
+  ]
+  for slug in bad_slugs {
+    match
+      @document.RenderContext::make(
+        "t",
+        slug,
+        0,
+        "now",
+        "c",
+        "m",
+        "zh",
+        @document.Confidence::High,
+        empty,
+      ) {
+      Ok(_) =>
+        assert_true(false, msg="control character in slug must be rejected")
+      Err(e) => {
+        assert_true(e.message().contains("slug"), msg=e.message())
+        assert_true(
+          e.message().contains("single printable line"),
+          msg=e.message(),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "render context rejects control characters in sources" {
+  let bad_paths : Array[String] = [
+    "src/a" + '\u000A'.to_string() + "b.mbt",
+    "src/a" + '\u0009'.to_string() + "b.mbt",
+    "src/a" + '\u007F'.to_string() + "b.mbt",
+    "src/a" + '\u2028'.to_string() + "b.mbt",
+  ]
+  for raw in bad_paths {
+    let path = match @model.RepoPath::parse(raw) {
+      Ok(p) => p
+      Err(e) =>
+        abort("test fixture: RepoPath rejected a fixture path: " + e.message())
+    }
+    let sources : Array[@model.RepoPath] = [path]
+    match
+      @document.RenderContext::make(
+        "t",
+        "p",
+        0,
+        "now",
+        "c",
+        "m",
+        "zh",
+        @document.Confidence::High,
+        sources,
+      ) {
+      Ok(_) =>
+        assert_true(false, msg="control character in sources must be rejected")
+      Err(e) => {
+        assert_true(e.message().contains("sources"), msg=e.message())
+        assert_true(
+          e.message().contains("single printable line"),
+          msg=e.message(),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "frontmatter output contains no control characters or Unicode line breaks" {
+  let ctx = fixture_context(
+    "认证模块",
+    "modules/auth",
+    @document.Confidence::High,
+    duplicate_sources(),
+  )
+  let fm = ctx.render_frontmatter()
+  let mut bad = false
+  for c in fm {
+    let code = c.to_int()
+    let is_line_feed = code == 10
+    if !is_line_feed &&
+      (
+        code < 32 ||
+        (code >= 127 && code <= 159) ||
+        code == 0x2028 ||
+        code == 0x2029
+      ) {
+      bad = true
+    }
+  }
+  assert_true(!bad, msg="frontmatter must contain only LF line breaks")
+}

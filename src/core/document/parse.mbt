@@ -334,7 +334,9 @@ fn parse_blocks(
 /// - `schema_version` must be `1`, `page_id` must be non-empty, `confidence`
 ///   must be `high`, `medium` or `low`;
 /// - heading levels must be in `1..=6`; every text field must be a non-empty
-///   single printable line; `evidence_ids` entries must be non-empty.
+///   single printable line; `evidence_ids` entries must be non-empty;
+/// - JSON container nesting is capped at 64, so adversarial input yields a
+///   `JsonSyntax` error instead of exhausting the process stack.
 ///
 /// The function never panics: every failure is a `DocumentError`.
 pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {

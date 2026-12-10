@@ -94,7 +94,10 @@
 
 ## 5 门禁（提交后追加的实测行）
 
-见本节末尾的 `[GATE]` 与 whitelist 实测行。
+| 命令 | 实测输出 | 退出码 |
+|---|---|---|
+| `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS` | 0 |
+| `git diff --name-only main..HEAD` | 21 个文件：`src/core/reporting/**` 18 个（源码、测试、`moon.pkg`、`.mbti`）+ 3 个任务文档；与 `paths_write` 差集为空 | 0 |
 
 ## 6 关键决策
 

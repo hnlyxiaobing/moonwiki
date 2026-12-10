@@ -102,4 +102,6 @@ provides: core:reporting@v1
 - `moon check -d` 退出 0；`moon test src/core/reporting -v` 77/77 通过；全仓 `moon test` 559/559 通过。
 - `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=7 violations=0`）。
 - `moon info -p src/core/reporting` 生成 `pkg.generated.mbti`，未手改。
+- `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` → `[GATE] PASS`
+  （fmt/check/test/依赖审计/白名单审计全通过；21 个改动文件全部在 `paths_write` 内）。
 - 详细命令、契约不变量映射与偏差见同目录 `report.md`。

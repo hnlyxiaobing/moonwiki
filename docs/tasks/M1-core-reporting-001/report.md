@@ -104,7 +104,7 @@
 
 | 命令 | 实测输出 | 退出码 |
 |---|---|---|
-| `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS` | 0 |
+| `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[WARN] working tree is not clean; whitelist covers committed diff only`（唯一未跟踪文件是评审方写入的 `review.md`，不属本任务提交）、`[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS` | 0 |
 | `git diff --name-only $(git merge-base main HEAD)..HEAD` | 21 个文件：`src/core/reporting/**` 18 个（源码、测试、`moon.pkg`、`.mbti`）+ 3 个任务文档；与 `paths_write` 差集为空 | 0 |
 | `git diff --name-only main..HEAD` | 47 个文件；其中 26 个来自 `main` 侧已合并任务（如 `5b0c883 feat(core/change): ...`，含其他任务文档、`INDEX.md`、`src/core/change/**` 与本任务 `task.yaml`），本任务从未写这些文件。`main` 在分支创建后持续前进，门禁与验收统一按 `merge-base` 求差（`scripts/gate.mbtx` 注释、任务书 §5.6 的等价口径） | 0 |
 

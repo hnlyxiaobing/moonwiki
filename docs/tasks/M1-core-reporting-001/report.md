@@ -20,7 +20,7 @@
 | 文件 | 内容 |
 |---|---|
 | `moon.pkg` | 仅 import `core/model` 与标准库 `encoding/utf8` |
-| `error.mbt` | `ReportingError`（14 个稳定变体）与 `message()` |
+| `error.mbt` | `ReportingError`（15 个稳定变体）与 `message()`；凭据错误不回显 URL |
 | `text.mbt` | 单行文本/控制字符/空白校验（包内） |
 | `json.mbt` | 固定字段序 JSON 写入与 RFC 8259 转义（包内） |
 | `hash.mbt` | FNV-1a 32-bit 确定性哈希（`fnv1a32:` + 8 位小写十六进制） |
@@ -41,7 +41,10 @@
 - `report.json` 字段序固定；数组先排序去重；`warnings`/`errors` 排序后序列化，
   消除事件顺序。
 - `report_hash` 只覆盖语义字段：`generated_at`、`run_id`、`phases`（耗时）与
-  `estimated_cost_micros` 被排除；同一输入两次输出字节相等。
+  `estimated_cost_micros` 被排除；覆盖率部分同时覆盖 analyzed 路径集合与
+  skipped 路径/reason 集合，避免“计数相同但文件不同”的报告哈希相同；同一输入两次
+  输出字节相等。
+- 凭据诊断固定文案，永不回显含凭据 URL（架构 §9.2/§13-1）。
 - 未调用任何真实模型/embedding API，未发起网络请求。
 
 ## 3 公开 API 与不变量 → L0 用例
@@ -50,7 +53,7 @@
 
 类型与函数：
 
-- `ReportingError` / `message`
+- `ReportingError` / `message`（含 `CredentialInUrl` 固定文案、`InvalidPageId`）
 - `ValidationCategory` / `ValidationSeverity` / `ValidationItem` / `ValidationCounts` /
   `ValidationSummary`
 - `CoverageSkip` / `CoverageInput` / `CoverageSummary` / `ReasonCount`
@@ -78,6 +81,11 @@
 | 空页面、空警告不产生伪条目 | “empty pages warnings and errors serialize as empty arrays”、“blank and duplicate warnings produce no fake entries” |
 | scope/index manifest 字段完整且确定性 | `index_manifest_test.mbt` “JSON is complete and deterministic”；`scope_manifest_test.mbt` “JSON is complete and deterministic” |
 | index manifest 拒绝凭据 URL、hybrid/bm25 与 embedding_model 不一致 | `index_manifest_test.mbt` 对应 4 个用例 |
+| 凭据 URL 的 `message()` 为固定文案，不回显 userinfo/token | `error_test.mbt`、`index_manifest_test.mbt` “rejects credential-bearing repository URLs” |
+| 无 scheme 的 `user:token@host`、query/fragment 凭据参数被拒绝；scp 形式 `git@host:path` 与普通 query 仍接受 | “rejects scheme-less user-info credentials”、“rejects credential query and fragment parameters”、“accepts benign query parameters”、“accepts a scp-style repository location” |
+| 页面 id 必须是仓库相对路径形状；`../`、绝对路径、盘符、反斜杠、空段、裸 `<`/`>` 被拒绝 | `report_test.mbt` “page ids must be repository-relative path identities” |
+| `report_hash` 覆盖 analyzed/skipped 路径身份，而非仅计数 | “report hash covers coverage path identity, not only counts” |
+| warnings/errors 为集合语义：空白丢弃、重复折叠、顺序稳定 | “warning and error order is normalized and order-independent”、“blank and duplicate warnings produce no fake entries” |
 | scope manifest 拒绝未选中的 deep/thin、deep/thin 重叠、选中/排除重叠、重复评分 | `scope_manifest_test.mbt` 对应 5 个用例 |
 
 ## 4 验收命令与实测结果
@@ -85,20 +93,20 @@
 | # | 命令 | 结果 |
 |---|---|---|
 | 1 | `moon check -d` | 退出 0，零错误零警告 |
-| 2 | `moon test src/core/reporting -v` | `Total tests: 77, passed: 77, failed: 0` |
-| 3 | `moon test`（全仓） | `Total tests: 559, passed: 559, failed: 0` |
+| 2 | `moon test src/core/reporting -v` | `Total tests: 82, passed: 82, failed: 0` |
+| 3 | `moon test`（全仓） | `Total tests: 565, passed: 565, failed: 0` |
 | 4 | `moon info -p src/core/reporting` | 生成 `src/core/reporting/pkg.generated.mbti`，未手改，随源码同一提交 |
 | 5 | `moon run scripts/audit_deps.mbtx --root .` | 退出 0；`audit: packages=7 violations=0`；本包 import 仅 `core/model` + `encoding/utf8` |
-| 6 | `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | 见 §5（提交后执行） |
-| 7 | `git diff --name-only main..HEAD` | 全部位于 `paths_write`：`src/core/reporting/**` 与 3 个任务文档 |
+| 6 | `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[GATE] PASS`（详见 §5） |
+| 7 | `git diff --name-only $(git merge-base main HEAD)..HEAD` | 全部位于 `paths_write`：`src/core/reporting/**` 与 3 个任务文档 |
 
-## 5 门禁（提交后追加的实测行）
+## 5 门禁（第 2 轮修复后重跑）
 
 | 命令 | 实测输出 | 退出码 |
 |---|---|---|
 | `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` | `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (21 changed files, all within paths_write)`、`[GATE] PASS` | 0 |
 | `git diff --name-only $(git merge-base main HEAD)..HEAD` | 21 个文件：`src/core/reporting/**` 18 个（源码、测试、`moon.pkg`、`.mbti`）+ 3 个任务文档；与 `paths_write` 差集为空 | 0 |
-| `git diff --name-only main..HEAD` | 28 个文件；其中 7 个 `M` 来自 `main` 侧提交 `e3baab0 chore(tasks): mark W2 tasks dispatched`（其他任务文档与本任务 `task.yaml`），本任务从未写这些文件。`main` 在分支创建后前进，门禁按惯例用 `merge-base` 求差（`scripts/gate.mbtx` 注释已说明） | 0 |
+| `git diff --name-only main..HEAD` | 47 个文件；其中 26 个来自 `main` 侧已合并任务（如 `5b0c883 feat(core/change): ...`，含其他任务文档、`INDEX.md`、`src/core/change/**` 与本任务 `task.yaml`），本任务从未写这些文件。`main` 在分支创建后持续前进，门禁与验收统一按 `merge-base` 求差（`scripts/gate.mbtx` 注释、任务书 §5.6 的等价口径） | 0 |
 
 ## 6 关键决策
 
@@ -116,6 +124,12 @@
    哈希输入是固定字段序的规范 JSON 子集。
 7. **校验计数 64 位聚合**：单项与逐类聚合用 `Int64` 累加并显式检查 `Int32` 上界，
    避免回绕/截断；`total_*` 返回 `Int64`。
+8. **凭据诊断零回显**：`CredentialInUrl` 不携带 URL，`message()` 固定为
+   `repo_url must not contain credentials`；检测覆盖 `user:token@host`（含无 scheme）、
+   query/fragment 中的 `token`/`access_token`/`api_key`/`password` 等键，scp 形式
+   `git@host:path` 与普通 query 仍接受。
+9. **页面 id 按仓库相对路径校验**：复用 `RepoPath::parse` 并额外拒绝裸 `<`/`>`；
+   URL/HTML 转义仍由渲染方负责。
 
 ## 7 偏差声明
 
@@ -132,15 +146,22 @@
 4. **`PackageScore`/`ScopeManifest` 是对 scope.json 的保守形状定义**：只覆盖
    “选中/排除/原因/预算/页面分配/评分”与架构 §5.2 的 `schema_version`、深度/薄页、
    contracted；未定义产品规格尚未固定的更多字段。
-5. **warnings/errors 排序去重并过滤空白**：为满足“事件顺序不进入哈希”，同时避免空
-   列表产生伪条目；过滤行为已写入 `ReportInput::make` 文档。
+5. **warnings/errors 为集合语义**：排序去重并过滤空白；为满足“事件顺序不进入哈希”，
+   同时避免空列表产生伪条目。调用方如需出现次数，必须把次数或页面上下文写进消息文本
+   （`ReportInput::make` 与 `Report::warnings/errors` 文档已注明）。
 6. **`report_hash` 非密码学哈希**：任务只要求确定性身份哈希，未指定算法；FNV-1a
    32-bit 足够做字节级身份校验，已明确标注不承诺抗碰撞安全性（`unverified`）。
-7. **未新增 `moon.pkg` 之外的依赖**；未修改 `moon.mod`、其他包、`INDEX.md`、
+7. **凭据 URL 检测为拒绝而非剥离**：无法在 core 内安全改写调用方 URL 且不丢失语义，
+   因此含 userinfo 或凭据 query/fragment 的 `repo_url` 返回固定文案错误；错误对象与
+   `message()` 均不含 URL。
+8. **页面 id 边界**：本包只保证 id 是仓库相对路径形状，不负责渲染转义；`PageReport`
+   文档已声明该边界。
+9. **未新增 `moon.pkg` 之外的依赖**；未修改 `moon.mod`、其他包、`INDEX.md`、
    `scripts/**`、`.trae/**`。
 
 ## 8 结论
 
 `core:reporting@v1` 的报告契约、覆盖率汇总、四类校验注入汇总与
-scope/index manifest 已实现；包内 77 个黑盒 L0 用例全部通过，全仓 559 个用例无回归，
+scope/index manifest 已实现；第 2 轮修复完成凭据零回显、无 scheme/query 凭据检测、
+页面 id 边界与哈希覆盖路径身份。包内 82 个黑盒 L0 用例全部通过，全仓 565 个用例无回归，
 `moon check -d` 零诊断，依赖审计 0 违规，`.mbti` 由工具生成并与源码同一提交。

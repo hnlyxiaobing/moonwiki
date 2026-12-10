@@ -206,11 +206,73 @@ test "index manifest rejects credential-bearing repository URLs" {
       true,
     ) {
     Ok(_) => abort("fixture: credentialed URL must be rejected")
-    Err(e) =>
+    Err(e) => {
+      assert_eq(e.message(), "repo_url must not contain credentials")
+      assert_true(!e.message().contains("token"), msg="must not echo secret")
+      assert_true(!e.message().contains("user:"), msg="must not echo userinfo")
+    }
+  }
+}
+
+///|
+fn manifest_with_url(
+  url : String,
+) -> Result[@reporting.IndexManifest, @reporting.ReportingError] {
+  @reporting.IndexManifest::make(
+    1,
+    url,
+    Some("abc"),
+    "2026-01-01T00:00:00Z",
+    1,
+    1,
+    ["moonbit"],
+    @reporting.IndexMode::Bm25,
+    None,
+    true,
+  )
+}
+
+///|
+test "index manifest rejects scheme-less user-info credentials" {
+  match manifest_with_url("user:token@example.com/acme/repo") {
+    Ok(_) => abort("fixture: scheme-less userinfo must be rejected")
+    Err(e) => {
+      assert_eq(e.message(), "repo_url must not contain credentials")
+      assert_true(!e.message().contains("token"), msg="must not echo secret")
+    }
+  }
+}
+
+///|
+test "index manifest rejects credential query and fragment parameters" {
+  match manifest_with_url("https://example.com/acme/repo?access_token=secret") {
+    Ok(_) => abort("fixture: access_token query must be rejected")
+    Err(e) => assert_eq(e.message(), "repo_url must not contain credentials")
+  }
+  match
+    manifest_with_url("https://example.com/acme/repo?ref=main&api_key=secret") {
+    Ok(_) => abort("fixture: api_key query must be rejected")
+    Err(e) => assert_eq(e.message(), "repo_url must not contain credentials")
+  }
+  match manifest_with_url("https://example.com/acme/repo#access_token=secret") {
+    Ok(_) => abort("fixture: access_token fragment must be rejected")
+    Err(e) => assert_eq(e.message(), "repo_url must not contain credentials")
+  }
+  match manifest_with_url("https://example.com/acme/repo?accessToken=secret") {
+    Ok(_) => abort("fixture: camelCase accessToken must be rejected")
+    Err(e) => assert_eq(e.message(), "repo_url must not contain credentials")
+  }
+}
+
+///|
+test "index manifest accepts benign query parameters" {
+  match manifest_with_url("https://example.com/acme/repo?ref=main&depth=1") {
+    Ok(value) =>
       assert_eq(
-        e.message(),
-        "repo_url must not contain credentials: https://user:token@example.com/acme/repo",
+        value.repo_url(),
+        "https://example.com/acme/repo?ref=main&depth=1",
       )
+    Err(e) => abort("fixture: benign query rejected: " + e.message())
   }
 }
 

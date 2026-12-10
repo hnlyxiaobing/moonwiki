@@ -315,6 +315,48 @@ test "report embeds aggregated coverage counts" {
 }
 
 ///|
+test "page ids must be repository-relative path identities" {
+  let valid = @reporting.PageReport::make(["modules/auth", "00-overview"], [], [])
+  match valid {
+    Ok(_) => ()
+    Err(e) => abort("fixture: valid page ids rejected: " + e.message())
+  }
+  let invalid : Array[String] = [
+    "../escape", "/absolute", "a\\b", "a//b", "C:/drive", "a<b",
+  ]
+  for value in invalid {
+    match @reporting.PageReport::make([value], [], []) {
+      Ok(_) => abort("fixture: invalid page id accepted: " + value)
+      Err(e) =>
+        assert_eq(
+          e.message(),
+          "page id is not a repository-relative path: " + value,
+        )
+    }
+  }
+}
+
+///|
+test "report hash covers coverage path identity, not only counts" {
+  let first = report_of(
+    input_with(coverage=@reporting.CoverageInput::make([path("README.md")], [])),
+  )
+  let second = report_of(
+    input_with(
+      coverage=@reporting.CoverageInput::make([path("src/lib.mbt")], []),
+    ),
+  )
+  assert_eq(first.coverage().analyzed(), 1)
+  assert_eq(second.coverage().analyzed(), 1)
+  assert_eq(first.coverage().uncovered(), 3)
+  assert_eq(second.coverage().uncovered(), 3)
+  assert_true(
+    first.report_hash() != second.report_hash(),
+    msg="different analyzed paths must hash differently",
+  )
+}
+
+///|
 test "report embeds the four validation families and items" {
   let summary = match
     @reporting.ValidationSummary::make([

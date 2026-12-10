@@ -188,7 +188,8 @@ pub enum ReportingError {
   IneligibleCoveragePath(String)
   DuplicateSkipReason(String)
   UnsupportedSchemaVersion(Int32)
-  CredentialInUrl(String)
+  InvalidPageId(String)
+  CredentialInUrl
   InconsistentIndexMode(String)
   InvalidScope(String)
 }

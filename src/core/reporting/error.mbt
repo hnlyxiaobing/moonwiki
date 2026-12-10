@@ -38,9 +38,16 @@ pub enum ReportingError {
   /// A manifest carries a `schema_version` that this package does not support.
   /// The payload is the observed version.
   UnsupportedSchemaVersion(Int32)
-  /// A repository URL carries user-info credentials (`user:token@host`). The
-  /// payload is the offending URL.
-  CredentialInUrl(String)
+  /// A page id is not a repository-relative path shape (absolute, drive-letter,
+  /// UNC, backslash, empty or dot segment, or raw HTML delimiters). The payload
+  /// is the offending page id.
+  InvalidPageId(String)
+  /// A repository URL carries user-info credentials (`user:token@host`) or a
+  /// credential-bearing query/fragment parameter.
+  ///
+  /// The variant deliberately carries **no payload**: diagnostics must never
+  /// echo a credential-bearing URL into logs, reports or events.
+  CredentialInUrl
   /// `index_mode` and `embedding_model` disagree (`hybrid` requires an
   /// embedding model, `bm25` must not carry one). The payload is the mode.
   InconsistentIndexMode(String)
@@ -59,13 +66,14 @@ pub fn ReportingError::message(self : ReportingError) -> String {
     ZeroCount(field) => "count must be positive: " + field
     DuplicatePhase(phase) => "duplicate phase entry: " + phase
     PageStatusConflict(page) => "page is both written and failed: " + page
+    InvalidPageId(page) => "page id is not a repository-relative path: " + page
     CountOverflow => "validation count exceeds the supported range"
     UnknownCoveragePath(path) => "coverage path is not in the snapshot: " + path
     IneligibleCoveragePath(path) => "coverage path is not eligible: " + path
     DuplicateSkipReason(path) => "path has conflicting skip reasons: " + path
     UnsupportedSchemaVersion(version) =>
       "unsupported schema_version: " + version.to_string()
-    CredentialInUrl(url) => "repo_url must not contain credentials: " + url
+    CredentialInUrl => "repo_url must not contain credentials"
     InconsistentIndexMode(mode) =>
       "embedding_model does not match index_mode: " + mode
     InvalidScope(detail) => "invalid scope manifest: " + detail

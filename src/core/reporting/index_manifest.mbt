@@ -77,8 +77,8 @@ pub fn IndexManifest::make(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  if url_authority(repo_url).contains("@") {
-    return Err(CredentialInUrl(repo_url))
+  if url_has_credentials(repo_url) {
+    return Err(CredentialInUrl)
   }
   match require_optional_text(commit, "index.commit") {
     Ok(_) => ()
@@ -208,21 +208,108 @@ pub fn IndexManifest::to_json(self : IndexManifest) -> String {
 }
 
 ///|
-/// The authority component of a `scheme://authority/...` URL, or `""` when the
-/// input has no scheme separator. Used to reject `user:token@host` URLs.
+/// Whether a repository location carries credentials in user-info or in a
+/// query/fragment parameter.
+///
+/// Rejected forms include `https://user:token@host/repo`,
+/// `user:token@host/repo` (no scheme) and `https://host/repo?access_token=...`.
+/// A scp-style `git@host:path` location is accepted: the colon appears after
+/// the `@`, so it is a host/path separator rather than a password separator.
+fn url_has_credentials(url : String) -> Bool {
+  authority_has_userinfo(url_authority(url)) ||
+  has_credential_param(query_part(url)) ||
+  has_credential_param(fragment_part(url))
+}
+
+///|
+/// The authority component of a URL, with or without a `://` scheme marker.
+/// The authority stops at the first `/`, `?` or `#`.
 fn url_authority(url : String) -> String {
-  match url.find("://") {
+  let rest = match url.find("://") {
+    Some(index) => url[index + 3:].to_owned()
+    None => url
+  }
+  let mut out = ""
+  for c in rest {
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    out = out + c.to_string()
+  }
+  out
+}
+
+///|
+/// Whether the authority carries `user:password@` user-info. A bare `user@`
+/// (for example `git@`) is a transport username, not a credential.
+fn authority_has_userinfo(authority : String) -> Bool {
+  match authority.find("@") {
+    None => false
+    Some(index) => authority[:index].to_owned().contains(":")
+  }
+}
+
+///|
+/// The query string of a URL, excluding `?` and any fragment.
+fn query_part(url : String) -> String {
+  match url.find("?") {
     None => ""
-    Some(index) => {
-      let rest = url[index + 3:].to_owned()
-      let mut out = ""
-      for c in rest {
-        if c == '/' || c == '?' || c == '#' {
-          break
-        }
-        out = out + c.to_string()
+    Some(start) => {
+      let rest = url[start + 1:].to_owned()
+      match rest.find("#") {
+        Some(end) => rest[:end].to_owned()
+        None => rest
       }
-      out
     }
   }
+}
+
+///|
+/// The fragment of a URL, excluding `#`.
+fn fragment_part(url : String) -> String {
+  match url.find("#") {
+    None => ""
+    Some(start) => url[start + 1:].to_owned()
+  }
+}
+
+///|
+/// Whether a query/fragment payload contains a credential-bearing parameter
+/// name (case-insensitive exact key match, before `=`).
+fn has_credential_param(payload : String) -> Bool {
+  for pair in payload.split("&") {
+    let pair = pair.to_owned()
+    let key = match pair.find("=") {
+      Some(index) => pair[:index].to_owned()
+      None => pair
+    }
+    if is_credential_key(key.to_lower()) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// The fixed set of query/fragment keys treated as credentials.
+fn is_credential_key(key : String) -> Bool {
+  key == "token" ||
+  key == "auth_token" ||
+  key == "authtoken" ||
+  key == "access_token" ||
+  key == "accesstoken" ||
+  key == "access-token" ||
+  key == "api_key" ||
+  key == "apikey" ||
+  key == "api-key" ||
+  key == "x-api-key" ||
+  key == "xapikey" ||
+  key == "password" ||
+  key == "passwd" ||
+  key == "secret" ||
+  key == "client_secret" ||
+  key == "clientsecret" ||
+  key == "credential" ||
+  key == "credentials" ||
+  key == "authorization"
 }

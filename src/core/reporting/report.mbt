@@ -116,8 +116,14 @@ pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
 ///|
 /// Planned pages and their actual outcome.
 ///
-/// Each list is sorted, duplicate-free and must not contain blank page ids. A
-/// page may not appear in both `written` and `failed`. Whether `written` and
+/// Each list is sorted, duplicate-free and must not contain blank page ids.
+/// A page id is an opaque repository-relative path identity (for example
+/// `modules/auth`), not a URL or HTML fragment: absolute paths, drive letters,
+/// backslashes, empty/dot segments and raw `<`/`>` are rejected here. URL/HTML
+/// escaping of the identity when rendering remains the renderer's
+/// responsibility.
+///
+/// A page may not appear in both `written` and `failed`. Whether `written` and
 /// `failed` cover the plan is a plan-reconciliation concern owned by the caller;
 /// this package reports both lists verbatim.
 #derive(Eq, Debug)
@@ -134,15 +140,15 @@ pub fn PageReport::make(
   written : Array[String],
   failed : Array[String],
 ) -> Result[PageReport, ReportingError] {
-  let planned = match normalize_names(planned, "pages.planned") {
+  let planned = match normalize_page_ids(planned, "pages.planned") {
     Ok(values) => values
     Err(e) => return Err(e)
   }
-  let written = match normalize_names(written, "pages.written") {
+  let written = match normalize_page_ids(written, "pages.written") {
     Ok(values) => values
     Err(e) => return Err(e)
   }
-  let failed = match normalize_names(failed, "pages.failed") {
+  let failed = match normalize_page_ids(failed, "pages.failed") {
     Ok(values) => values
     Err(e) => return Err(e)
   }
@@ -176,10 +182,13 @@ pub fn PageReport::failed(self : PageReport) -> ArrayView[String] {
 /// Everything the caller observed during a run.
 ///
 /// `make` normalizes every list (sort, de-duplicate), rejects blank identity
-/// fields, duplicate phase names and negative usage, and filters blank
-/// warnings/errors so an empty warning list never produces a fake entry.
-/// `generated_at` and `run_id` may be empty but never contain control
-/// characters.
+/// fields, invalid page ids, duplicate phase names and negative usage, and
+/// filters blank warnings/errors so an empty warning list never produces a fake
+/// entry. Warnings and errors are treated as **sets**: duplicates collapse and
+/// order is normalized. Callers that need occurrence counts should encode the
+/// count or page context in the message text itself; the report does not
+/// invent one. `generated_at` and `run_id` may be empty but never contain
+/// control characters.
 #derive(Eq, Debug)
 pub struct ReportInput {
   tool_version : String
@@ -390,13 +399,17 @@ pub fn Report::coverage(self : Report) -> CoverageSummary {
 }
 
 ///|
-/// Warnings in stable text order (duplicates removed, blanks filtered).
+/// Warnings in stable text order. Treated as a set: blanks are dropped and
+/// duplicates collapse; encode occurrence counts in the message text if
+/// needed.
 pub fn Report::warnings(self : Report) -> ArrayView[String] {
   self.input.warnings.clamped_view()
 }
 
 ///|
-/// Errors in stable text order (duplicates removed, blanks filtered).
+/// Errors in stable text order. Treated as a set: blanks are dropped and
+/// duplicates collapse; encode occurrence counts in the message text if
+/// needed.
 pub fn Report::errors(self : Report) -> ArrayView[String] {
   self.input.errors.clamped_view()
 }
@@ -418,7 +431,10 @@ pub fn Report::partial(self : Report) -> Bool {
 /// hexadecimal digits).
 ///
 /// It covers semantic fields only. Changing `generated_at`, `run_id`, phase
-/// timings, warning/error order or the estimated cost never changes it.
+/// timings, warning/error order or the estimated cost never changes it. The
+/// analyzed path set and the skipped path/reason set are included, so a report
+/// that analyzed different files is a different report even when the coverage
+/// counts coincide.
 pub fn Report::report_hash(self : Report) -> String {
   self.report_hash
 }
@@ -478,6 +494,7 @@ fn hash_payload(
     "}"
   out = out + ",\"validation\":" + validation_json(input.validation)
   out = out + ",\"coverage\":" + coverage_json(coverage)
+  out = out + ",\"coverage_paths\":" + coverage_paths_json(coverage)
   out = out + ",\"warnings\":" + json_string_array(input.warnings)
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
@@ -594,18 +611,90 @@ fn coverage_json(summary : CoverageSummary) -> String {
 }
 
 ///|
-/// Normalize a list of page ids/package names: validate, sort and de-duplicate.
+/// Serialize the coverage path/reason identity used by `report_hash`.
+/// Counts alone are not enough: analyzing a different set of files with the
+/// same eligible/analyzed/skipped totals must produce a different hash.
+fn coverage_paths_json(summary : CoverageSummary) -> String {
+  let mut out = "{\"analyzed\":["
+  let mut first = true
+  for path in summary.analyzed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out = out + "],\"skipped\":["
+  first = true
+  for skip in summary.skipped_entries {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"path\":" +
+      json_string(skip.path.to_string()) +
+      ",\"reason\":" +
+      json_string(skip.reason) +
+      "}"
+  }
+  out + "]}"
+}
+
+///|
+/// Normalize a list of page ids: validate repository-relative path shape, then
+/// sort and de-duplicate.
+fn normalize_page_ids(
+  items : Array[String],
+  field : String,
+) -> Result[Array[String], ReportingError] {
+  for item in items {
+    match require_text(item, field) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if !is_page_id_shape(item) {
+      return Err(InvalidPageId(item))
+    }
+  }
+  Ok(sort_and_dedupe(items))
+}
+
+///|
+/// Whether a page id is a repository-relative path identity. Uses the shared
+/// `RepoPath` grammar (rejects absolute paths, drive letters, backslashes and
+/// empty/dot segments) and additionally rejects raw HTML delimiters.
+fn is_page_id_shape(value : String) -> Bool {
+  if value.contains("<") || value.contains(">") {
+    return false
+  }
+  match @model.RepoPath::parse(value) {
+    Ok(_) => true
+    Err(_) => false
+  }
+}
+
+///|
+/// Normalize a list of package/language/phase names: validate, sort and
+/// de-duplicate.
 fn normalize_names(
   items : Array[String],
   field : String,
 ) -> Result[Array[String], ReportingError] {
-  let sorted = items.copy()
-  for item in sorted {
+  for item in items {
     match require_text(item, field) {
       Ok(_) => ()
       Err(e) => return Err(e)
     }
   }
+  Ok(sort_and_dedupe(items))
+}
+
+///|
+/// Copy, sort lexicographically and de-duplicate a string list. The caller's
+/// array is never mutated.
+fn sort_and_dedupe(items : Array[String]) -> Array[String] {
+  let sorted = items.copy()
   sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
   let unique : Array[String] = []
   for item in sorted {
@@ -614,7 +703,7 @@ fn normalize_names(
       unique.push(item)
     }
   }
-  Ok(unique)
+  unique
 }
 
 ///|

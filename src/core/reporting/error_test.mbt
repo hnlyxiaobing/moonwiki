@@ -47,6 +47,9 @@ test "reporting error messages are stable and field-specific" {
       true,
     ) {
     Ok(_) => abort("fixture: credentialed URL must be rejected")
-    Err(e) => assert_true(e.message().contains("credentials"), msg="credential")
+    Err(e) => {
+      assert_eq(e.message(), "repo_url must not contain credentials")
+      assert_true(!e.message().contains("token"), msg="must not echo secret")
+    }
   }
 }

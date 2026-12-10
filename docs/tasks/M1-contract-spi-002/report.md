@@ -63,7 +63,7 @@
 
 | # | 命令 | 退出码 | 结果 |
 |---|------|--------|------|
-| 1 | `moon run scripts/gate.mbtx --task M1-contract-spi-002 --base main` | 0 | `[PASS] fmt --check` / `check --deny-warn` / `test` / `dependency audit` / `whitelist audit (7 changed files, all within paths_write)`；`[GATE] PASS` |
+| 1 | `moon run scripts/gate.mbtx --task M1-contract-spi-002 --base main` | 0 | `[PASS] fmt --check` / `check --deny-warn` / `test` / `dependency audit` / `whitelist audit (10 changed files, all within paths_write)`；`[GATE] PASS`（最终 HEAD 复跑一致） |
 | 2 | `moon test src/api/spi -v` | 0 | `Total tests: 65, passed: 65, failed: 0`（既有 60 + 新增 5；既有用例零删改） |
 | 3 | `moon check -d` | 0 | 0 error、0 warning（警告即错误口径） |
 | 4 | `moon info` | 0 | `.mbti` 与源码同提交；5 个 `pub(open) trait`；`5 5` 行 |

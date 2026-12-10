@@ -325,6 +325,13 @@ fn parse_task(text : String, source : String) -> TaskSpec {
   }
 }
 
+// True when `pkg` is exactly the zone-root package or a package nested under
+// it. Zone roots (src/cli, src/eval, src/api, ...) are valid packages on their
+// own, so a bare prefix match with a trailing slash would wrongly reject them.
+fn pkg_in_zone(pkg : String, zone_root : String) -> Bool {
+  pkg == zone_root || pkg.has_prefix(zone_root + "/")
+}
+
 // ---------------------------------------------------------------------------
 // Per-task validation
 // ---------------------------------------------------------------------------
@@ -384,13 +391,13 @@ fn validate_spec(spec : TaskSpec) -> Array[String] {
       errors.push("paths_write must contain '" + task_md + "'")
     }
     if spec.pkg.has_prefix("src/") {
-      let zone_ok = (spec.zone == "core" && spec.pkg.has_prefix("src/core/")) ||
-        (spec.zone == "app" && spec.pkg.has_prefix("src/app/")) ||
-        (spec.zone == "platform" && spec.pkg.has_prefix("src/platform/")) ||
+      let zone_ok = (spec.zone == "core" && pkg_in_zone(spec.pkg, "src/core")) ||
+        (spec.zone == "app" && pkg_in_zone(spec.pkg, "src/app")) ||
+        (spec.zone == "platform" && pkg_in_zone(spec.pkg, "src/platform")) ||
         (spec.zone == "entry" &&
-          (spec.pkg.has_prefix("src/cli/") ||
-            spec.pkg.has_prefix("src/api/") ||
-            spec.pkg.has_prefix("src/eval/")))
+          (pkg_in_zone(spec.pkg, "src/cli") ||
+            pkg_in_zone(spec.pkg, "src/api") ||
+            pkg_in_zone(spec.pkg, "src/eval")))
       if !zone_ok {
         errors.push(
           "zone '" + spec.zone + "' does not match package '" + spec.pkg + "'",

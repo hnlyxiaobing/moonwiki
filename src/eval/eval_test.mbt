@@ -1,12 +1,131 @@
-// L0 test for the eval package (milestone 1: compile + idiom check).
+// L0 test suite for the eval package.
 //
-// Blackbox: symbols of the package under test are referenced as @eval.*,
+// Blackbox: symbols of the package under test are referenced as @eval.* ,
 // mirroring src/api/session/session_test.mbt (@session.*). Unqualified
 // self-package references would trigger warning [0025] under `moon check -d`.
+// All assertions are grounded in the offline fixture (no real model / network
+// / clock): fakes are wired in by the fixture builders, and the tests prove
+// that nothing is fabricated on either the recording or the replay side.
 
 ///|
-test "eval smoke: report carries its fields" {
-  let r = @eval.EvalReport::make(true, 3)
-  assert_true(r.passed, msg="passed flag is preserved")
-  assert_true(r.page_count == 3, msg="page_count is preserved")
+/// Unwrap an eval Result, aborting only on fixture-unreachable failure.
+fn[T] must_ok(r : Result[T, @eval.EvalError], ctx : String) -> T {
+  match r {
+    Ok(v) => v
+    Err(e) => abort(ctx + ": " + e.kind() + ": " + e.message())
+  }
+}
+
+///|
+test "hash is deterministic and discriminating" {
+  let h1 = @eval.hash_string("hello world")
+  let h2 = @eval.hash_string("hello world")
+  let h3 = @eval.hash_string("hello worle")
+  assert_true(h1 == h2, msg="same input -> same digest")
+  assert_true(h1 != h3, msg="different input -> different digest")
+  assert_true(h1.length() == 8, msg="digest is 8 lowercase hex chars")
+}
+
+///|
+test "builtin fixture runs offline: record + replay pass" {
+  let r = must_ok(@eval.assess(), "assess")
+  assert_true(r.passed, msg="assess passed")
+  assert_true(r.deterministic, msg="record and replay page output hashes equal")
+  assert_true(r.runs == 2, msg="two runs (record + replay)")
+  assert_true(r.page_count >= 1, msg="at least one page generated")
+  assert_true(r.model_requests >= 1, msg="at least one model request recorded")
+  assert_true(r.event_count >= 1, msg="at least one progress event")
+  assert_true(r.output_hash.length() == 8, msg="output hash is 8 hex chars")
+  assert_true(
+    r.tokens_total >= r.tokens_input,
+    msg="token totals are consistent",
+  )
+  assert_true(r.committed_tokens >= 0, msg="committed tokens is non-negative")
+  assert_true(
+    r.failures.length() == 0,
+    msg="no failures reported on the happy path",
+  )
+}
+
+///|
+test "determinism: repeated assess yields identical output hash" {
+  let a = must_ok(@eval.assess(), "assess a")
+  let b = must_ok(@eval.assess(), "assess b")
+  assert_true(
+    a.output_hash == b.output_hash,
+    msg="hash stable across assess calls",
+  )
+  assert_true(
+    a.page_count == b.page_count,
+    msg="page count stable across assess calls",
+  )
+  assert_true(
+    a.model_requests == b.model_requests,
+    msg="request count stable across assess calls",
+  )
+}
+
+///|
+test "recording strictness: an exhausted script fails (nothing fabricated)" {
+  let opts = must_ok(@eval.make_options("eval-empty"), "opts")
+  let empty : Array[@spi.ModelResponse] = []
+  match @eval.run_recording(empty, opts) {
+    Ok(_) => assert_true(false, msg="expected failure on an empty script")
+    Err(e) => {
+      assert_true(
+        e.kind() == "record_failed",
+        msg="kind is record_failed: got " + e.kind(),
+      )
+      assert_true(
+        e.message().contains("generate"),
+        msg="message names generate: " + e.message(),
+      )
+    }
+  }
+}
+
+///|
+test "replay strictness: an empty recording cannot replay (no fabricated success)" {
+  // A replay provider with zero exchanges cannot satisfy the pipeline's first
+  // model request: it must surface ReplayMiss as a replay_failed error rather
+  // than fabricate a response. This is the L0 proof that replay never invents
+  // output. (Under the frozen ModelRequest::fingerprint contract the two
+  // pipeline requests share one fingerprint, so omitting that single key is
+  // equivalent to an empty recording for miss-detection.)
+  match @eval.assess_replay([]) {
+    Ok(_) =>
+      assert_true(false, msg="expected replay failure with an empty recording")
+    Err(e) =>
+      assert_true(
+        e.kind() == "replay_failed",
+        msg="kind is replay_failed: got " + e.kind(),
+      )
+  }
+}
+
+///|
+test "replay from the full recording reproduces the run" {
+  let exchanges = must_ok(@eval.make_exchanges(), "make_exchanges")
+  assert_true(
+    exchanges.length() >= 1,
+    msg="recording produced at least one exchange",
+  )
+  let r = must_ok(@eval.assess_replay(exchanges), "assess_replay")
+  assert_true(r.passed, msg="replay from the full recording passes")
+  assert_true(r.page_count >= 1, msg="replay produces pages")
+}
+
+///|
+test "report to_json is flat and machine-parseable" {
+  let r = must_ok(@eval.assess(), "assess")
+  let j = r.to_json()
+  assert_true(j.has_prefix("{"), msg="json starts with {")
+  assert_true(j.has_suffix("}"), msg="json ends with }")
+  assert_true(j.contains("\"passed\":true"), msg="has passed field")
+  assert_true(
+    j.contains("\"deterministic\":true"),
+    msg="has deterministic field",
+  )
+  assert_true(j.contains("\"page_count\":"), msg="has page_count field")
+  assert_true(j.contains("\"failures\":[]"), msg="has failures array")
 }

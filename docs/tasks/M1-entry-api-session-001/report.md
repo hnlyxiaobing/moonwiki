@@ -36,7 +36,7 @@
 
 | # | 命令 | 结果 |
 |---|---|---|
-| 1 | `moon run scripts/gate.mbtx --task M1-entry-api-session-001 --base main` | 退出码 0；末行原文 `[GATE] PASS`（whitelist: 9 changed files, all within paths_write；fmt/check/test/audit 全 PASS） |
+| 1 | `moon run scripts/gate.mbtx --task M1-entry-api-session-001 --base main` | 退出码 0；末行原文 `[GATE] PASS`（whitelist: all changed files within paths_write；fmt/check/test/audit 全 PASS） |
 | 2 | `moon test src/api/session -v` | 退出码 0；原文 `test run completed total=9 passed=9 failed=0 skipped=0 unsupported=0` / `Total tests: 9, passed: 9, failed: 0.` |
 | 3 | `moon check -d` | 退出码 0；`Finished. moon: no work to do`（零错误零警告） |
 | 4 | `moon run scripts/audit_deps.mbtx --root .` | 退出码 0；原文 `audit: source=moon_tree root=.` / `audit: packages=15 violations=0` |

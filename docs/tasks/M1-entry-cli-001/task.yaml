@@ -5,7 +5,7 @@ zone: entry
 package: src/cli
 subagent: moonbit-entry-dev
 size: L
-status: drafted
+status: blocked
 paths_write:
   - src/cli/**
   - docs/tasks/M1-entry-cli-001/task.md

@@ -1,0 +1,44 @@
+task_id: M1-icr-api-session-v2-001
+title: "ICR：api/session 重导出 usecases DTO 并补 rebuild_index 门面（升 api:session@v2）"
+phase: M1
+zone: entry
+package: src/api/session
+subagent: moonbit-entry-dev
+size: M
+status: drafted
+paths_write:
+  - src/api/session/**
+  - docs/tasks/M1-icr-api-session-v2-001/task.md
+  - docs/tasks/M1-icr-api-session-v2-001/checklist.md
+  - docs/tasks/M1-icr-api-session-v2-001/report.md
+paths_read:
+  - src/app/usecases/**
+  - src/app/runner/**
+  - src/api/spi/**
+  - src/platform/local/**
+  - src/platform/git/**
+  - src/core/model/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M1-entry-api-session-001/**
+  - docs/tasks/M1-entry-cli-001/task.md
+depends_on:
+  - M1-entry-api-session-001
+requires:
+  - app:usecases@v1
+  - api:spi@v2
+  - platform:local@v1
+  - platform:git@v1
+provides: api:session@v2
+milestones:
+  - "M1: 用 pub type 别名在 src/api/session 重导出 usecases 公共 DTO（GenerateOptions/GenerateReport/UpdateOptions/UpdateReport/ValidateOptions/ValidateReport/SearchOptions/SearchReport/IndexOptions/IndexReport）与错误类型 UseCaseError；使下游可经 @session.* 访问而无需 import app；用 repo 外临时 spike 验证仅 import session 的包能构造 options 并读 report 字段（moon check -d 通过，spike 用完删除）；moon fmt 与 moon check -d 通过"
+  - "M2: 补 Session::rebuild_index 门面（透传 usecases::rebuild_index，与 generate/update/validate/search 门面同构，收 RunControl，返回 Result[IndexReport, SessionError]）；补对应 L0 黑盒用例；.mbti 随源码同提交；全量 gate --task PASS"
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-icr-api-session-v2-001 --base main
+  - moon test src/api/session -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

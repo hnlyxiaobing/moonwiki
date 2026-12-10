@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W4（usecases/session merged；cli/eval 待派发；出口覆盖率阈值 600，待实测裁决） |
+| 当前波次 | W4（usecases/session merged；eval G3 中；cli blocked 待 ICR；新增 M1-icr-api-session-v2-001 升 api:session@v2；出口覆盖率阈值 600，待实测裁决） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -38,7 +38,8 @@
 | platform:git@v1 | M1-platform-git-001 | 已冻结（merged @ 40cd609） | 工具生成的 .mbti、L0 契约测试 64 项、本地/bare 快照、plumbing、diff/churn、子进程环境净化 |
 | core:reporting@v1 | M1-core-reporting-001 | 已冻结（merged @ f4852b2） | 工具生成的 .mbti、L0 契约测试 82 项、report.json 契约/覆盖率汇总/确定性序列化/manifest |
 | app:usecases@v1 | M1-app-usecases-001 | 已冻结（merged，W4 批1；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 17 项、7 用例门面编排 + 公共 DTO/错误；仅依赖 core + runner + 注入 spi，不 import 具体 provider |
-| api:session@v1 | M1-entry-api-session-001 | 已冻结（merged，W4 批2；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 9 项、Session 生命周期 + 同步门面 + 默认组装根；显式持有 provider 无全局单例，close 幂等，取消传播；仅依赖 usecases + spi + platform，不 import cli/eval |
+| api:session@v1 | M1-entry-api-session-001 | 已冻结（merged，W4 批2；已被 v2 取代，见 M1-icr-api-session-v2-001；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 9 项、Session 生命周期 + 同步门面 + 默认组装根；显式持有 provider 无全局单例，close 幂等，取消传播；仅依赖 usecases + spi + platform，不 import cli/eval |
+| api:session@v2 | M1-icr-api-session-v2-001 | ICR 修订中（additive：重导出 usecases DTO + 补 rebuild_index 门面；merged 后标记已冻结） | v1 全部内容 + `pub type` 重导出 DTO/UseCaseError + `Session::rebuild_index` 门面；下游可经 `@session.*` 合规消费，无需 import app |
 
 ## W0 合并队列
 
@@ -258,14 +259,15 @@
 
 ## W4 任务（M1 入口组装波次）
 
-状态口径：`drafted → dispatched → merged | blocked`。本波次真实并行度 1→1→2：usecases（app 层）→ session（api 组装根，依赖 usecases）→ {cli, eval} 并行（均依赖 session），对应架构 §4.1 编译器可见依赖序。taskcodec `queue` 已证明：usecases → session → cli → eval。
+状态口径：`drafted → dispatched → merged | blocked`。本波次真实并行度 1→1→2：usecases（app 层）→ session（api 组装根，依赖 usecases）→ {cli, eval} 并行（均依赖 session），对应架构 §4.1 编译器可见依赖序。cli 核对契约时发现 api:session@v1 不可合规消费（DTO 未重导出 + 缺 rebuild_index 门面），按 ICR 流程新增 M1-icr-api-session-v2-001 升 v2 后重派 cli。taskcodec `queue` 已证明：usecases → session → icr(session v2) → cli → eval。
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
 | M1-app-usecases-001 | 应用用例编排门面（generate/update/validate/search/index/config/doctor） | src/app/usecases | L | merged | 无 | core:*@v1, app:runner@v1, api:spi@v2 | app:usecases@v1 | moonbit-app-dev |
 | M1-entry-api-session-001 | Session 运行时与默认组装根 | src/api/session | L | merged | M1-app-usecases-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v1 | moonbit-entry-dev |
-| M1-entry-cli-001 | CLI 命令分发、参数解析与退出码映射 | src/cli | L | drafted | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
-| M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | src/eval | M | drafted | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
+| M1-icr-api-session-v2-001 | ICR：api/session 重导出 usecases DTO 并补 rebuild_index 门面（升 api:session@v2） | src/api/session | M | drafted | M1-entry-api-session-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v2 | moonbit-entry-dev |
+| M1-entry-cli-001 | CLI 命令分发、参数解析与退出码映射 | src/cli | L | blocked | M1-entry-api-session-001, M1-icr-api-session-v2-001 | api:session@v2（待 ICR merged 后重派） | none | moonbit-entry-dev |
+| M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | src/eval | M | dispatched | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
 
 ### W4 已知风险（合并后跟踪，均不阻塞）
 

@@ -1,0 +1,314 @@
+// Blackbox L0 tests for prepare / manifest (local snapshot plumbing).
+
+///|
+test "prepare records rev-parse then ls-tree plumbing" {
+  let (_, _, calls) = prepared_fixture()
+  assert_true(calls.length() == 2, msg="two plumbing calls")
+  assert_true(
+    calls[0].contains("git -C repo rev-parse --verify HEAD^{commit}"),
+    msg=calls[0],
+  )
+  assert_true(
+    calls[1].contains("git -C repo ls-tree -r -l -z --full-tree"),
+    msg=calls[1],
+  )
+}
+
+///|
+test "prepare yields the standard manifest in code-unit path order" {
+  let (access, handle, _) = prepared_fixture()
+  let stream = match access.manifest(handle) {
+    Ok(s) => s
+    Err(e) => abort("manifest: " + e.message())
+  }
+  let paths = manifest_paths(stream)
+  assert_true(paths.length() == 5, msg=paths.length().to_string())
+  assert_true(paths[0] == "README.md", msg=paths[0])
+  assert_true(paths[1] == "docs/b.md", msg=paths[1])
+  assert_true(paths[2] == "link.txt", msg=paths[2])
+  assert_true(paths[3] == "src/a.mbt", msg=paths[3])
+  assert_true(paths[4] == "vendor/lib", msg=paths[4])
+}
+
+///|
+test "manifest entries agree with the snapshot (path, size, content hash)" {
+  let (access, handle, _) = prepared_fixture()
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  let stream = match access.manifest(handle) {
+    Ok(s) => s
+    Err(e) => abort("manifest: " + e.message())
+  }
+  let items = manifest_entries(stream)
+  assert_true(items.length() == snapshot.entry_count(), msg="same entry count")
+  let entries = snapshot.entries()
+  let mut i = 0
+  while i < items.length() {
+    let meta = items[i].entry()
+    let entry = entries[i]
+    assert_true(meta.path() == entry.path(), msg="path at " + i.to_string())
+    assert_true(meta.size() == entry.size(), msg="size at " + i.to_string())
+    assert_true(
+      meta.content_hash() == entry.content_hash(),
+      msg="hash at " + i.to_string(),
+    )
+    i = i + 1
+  }
+  assert_true(entries[3].content_hash() == "h-a", msg="git blob id is the hash")
+}
+
+///|
+test "snapshot records eligibility and non-empty skip reasons" {
+  let (access, handle, _) = prepared_fixture()
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  let entries = snapshot.entries()
+  assert_true(entries[0].eligible(), msg="README eligible")
+  assert_true(entries[1].eligible(), msg="docs eligible")
+  assert_true(entries[2].path().to_string() == "link.txt", msg="symlink entry")
+  assert_true(!entries[2].eligible(), msg="symlink ineligible")
+  match entries[2].skip_reason() {
+    Some(reason) => assert_true(reason.contains("symlink"), msg=reason)
+    None => assert_true(false, msg="symlink needs a skip reason")
+  }
+  assert_true(
+    entries[4].path().to_string() == "vendor/lib",
+    msg="submodule entry",
+  )
+  assert_true(!entries[4].eligible(), msg="submodule ineligible")
+  match entries[4].skip_reason() {
+    Some(reason) => assert_true(reason.contains("submodule"), msg=reason)
+    None => assert_true(false, msg="submodule needs a skip reason")
+  }
+}
+
+///|
+test "subdir scope keeps only entries under the subdirectory" {
+  let (access, calls) = scripted_access(prepare_steps("commit-1"))
+  let handle = prepare_ok(access, local_source("repo", "src"), allow_all())
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  assert_true(snapshot.subdir() == "src", msg="snapshot subdir")
+  assert_true(snapshot.entry_count() == 1, msg="only src/a.mbt")
+  assert_true(
+    snapshot.entries()[0].path().to_string() == "src/a.mbt",
+    msg="scoped path",
+  )
+  assert_true(calls.length() == 2, msg="two calls")
+}
+
+///|
+test "include patterns make unmatched files ineligible" {
+  let (access, _) = scripted_access(prepare_steps("commit-1"))
+  let pol = policy(["**/*.mbt"], [], 10, 1000)
+  let handle = prepare_ok(access, local_source("repo", ""), pol)
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  let entries = snapshot.entries()
+  assert_true(!entries[0].eligible(), msg="README excluded by include list")
+  match entries[0].skip_reason() {
+    Some(reason) => assert_true(reason.contains("not matched"), msg=reason)
+    None => assert_true(false, msg="reason required")
+  }
+  assert_true(entries[3].eligible(), msg="src/a.mbt matched")
+}
+
+///|
+test "exclude patterns mark files ineligible with an explicit reason" {
+  let (access, _) = scripted_access(prepare_steps("commit-1"))
+  let pol = policy([], ["docs/**"], 10, 1000)
+  let handle = prepare_ok(access, local_source("repo", ""), pol)
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  let entry = snapshot.entries()[1]
+  assert_true(entry.path().to_string() == "docs/b.md", msg="entry path")
+  assert_true(!entry.eligible(), msg="excluded")
+  match entry.skip_reason() {
+    Some(reason) => assert_true(reason.contains("excluded"), msg=reason)
+    None => assert_true(false, msg="reason required")
+  }
+}
+
+///|
+test "max_files cap is an explicit provider error" {
+  let (access, _) = scripted_access(prepare_steps("commit-1"))
+  match
+    access.prepare(local_source("repo", ""), policy([], [], 2, 1000), token()) {
+    Ok(_) =>
+      assert_true(false, msg="max_files=2 must fail with 3 eligible files")
+    Err(e) => assert_true(e.message().contains("max_files=2"), msg=e.message())
+  }
+}
+
+///|
+test "max_bytes cap is an explicit provider error" {
+  let (access, _) = scripted_access(prepare_steps("commit-1"))
+  match
+    access.prepare(local_source("repo", ""), policy([], [], 10, 10), token()) {
+    Ok(_) =>
+      assert_true(false, msg="max_bytes=10 must fail with 16 eligible bytes")
+    Err(e) => assert_true(e.message().contains("max_bytes=10"), msg=e.message())
+  }
+}
+
+///|
+test "non-repository input maps to a redacted provider error" {
+  let (access, _) = scripted_access([
+    fail_step(
+      "rev-parse", "fatal: not a git repository: https://user:pw@example.com/r\n",
+      128,
+    ),
+  ])
+  match access.prepare(local_source("repo", ""), allow_all(), token()) {
+    Ok(_) => assert_true(false, msg="non-repository must fail")
+    Err(e) => {
+      assert_true(e.message().contains("rev-parse failed"), msg=e.message())
+      assert_true(!e.message().contains("pw@"), msg=e.message())
+      assert_true(
+        e.message().contains("https://***@example.com/r"),
+        msg=e.message(),
+      )
+    }
+  }
+}
+
+///|
+test "remote sources are rejected without executing git" {
+  let built = @spi.Source::make_git(
+    "https://example.com/secret-token/repo.git",
+    None,
+    None,
+    None,
+    "",
+  )
+  let source = match built {
+    Ok(s) => s
+    Err(e) => abort("source fixture: " + e.message())
+  }
+  let (access, calls) = scripted_access([])
+  match access.prepare(source, allow_all(), token()) {
+    Ok(_) => assert_true(false, msg="remote source must be rejected")
+    Err(e) => {
+      assert_true(e.message().contains("remote sources"), msg=e.message())
+      assert_true(!e.message().contains("secret-token"), msg=e.message())
+    }
+  }
+  assert_true(calls.length() == 0, msg="no git invocation")
+}
+
+///|
+test "cancellation before prepare is observed without running git" {
+  let (access, calls) = scripted_access(prepare_steps("commit-1"))
+  let cancel = token()
+  cancel.cancel()
+  match access.prepare(local_source("repo", ""), allow_all(), cancel) {
+    Ok(_) => assert_true(false, msg="cancelled prepare must fail")
+    Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
+  }
+  assert_true(calls.length() == 0, msg="no git invocation")
+}
+
+///|
+test "cancellation during rev-parse stops before ls-tree" {
+  let cancel = token()
+  let (access, calls) = scripted_access([
+    cancelling_step("rev-parse", "commit-1\n", cancel),
+    step("ls-tree", standard_tree()),
+  ])
+  match access.prepare(local_source("repo", ""), allow_all(), cancel) {
+    Ok(_) => assert_true(false, msg="cancelled prepare must fail")
+    Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
+  }
+  assert_true(calls.length() == 1, msg="ls-tree must not run")
+}
+
+///|
+test "unknown snapshot handles are rejected by manifest and snapshot_of" {
+  let (access, _, _) = prepared_fixture()
+  let missing = match @spi.SnapshotHandle::make("no-such-snapshot") {
+    Ok(h) => h
+    Err(e) => abort("handle fixture: " + e.message())
+  }
+  match access.manifest(missing) {
+    Ok(_) => assert_true(false, msg="unknown manifest handle must fail")
+    Err(e) =>
+      assert_true(e.message().contains("snapshot not found"), msg=e.message())
+  }
+  match access.snapshot_of(missing) {
+    Ok(_) => assert_true(false, msg="unknown snapshot must fail")
+    Err(e) =>
+      assert_true(e.message().contains("snapshot not found"), msg=e.message())
+  }
+}
+
+///|
+test "include globs are case-sensitive and support ? and *" {
+  let (access, _) = scripted_access(prepare_steps("commit-1"))
+  // Lower-case pattern must not match the upper-case README.
+  let pol = policy(["**/readme.md", "src/?.mbt"], [], 10, 1000)
+  let handle = prepare_ok(access, local_source("repo", ""), pol)
+  let snapshot = match access.snapshot_of(handle) {
+    Ok(s) => s
+    Err(e) => abort("snapshot: " + e.message())
+  }
+  assert_true(!snapshot.entries()[0].eligible(), msg="case-sensitive miss")
+  assert_true(snapshot.entries()[3].eligible(), msg="single-character wildcard")
+}
+
+///|
+test "manifest next_batch(0) is empty and does not advance the cursor" {
+  let (access, handle, _) = prepared_fixture()
+  let stream = match access.manifest(handle) {
+    Ok(s) => s
+    Err(e) => abort("manifest: " + e.message())
+  }
+  match stream.next_batch(0) {
+    Ok(batch) => assert_true(batch.length() == 0, msg="zero batch is empty")
+    Err(e) => assert_true(false, msg=e.message())
+  }
+  match stream.next_batch(2) {
+    Ok(batch) => {
+      assert_true(batch.length() == 2, msg="two entries")
+      assert_true(
+        batch[0].entry().path().to_string() == "README.md",
+        msg="cursor not advanced",
+      )
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}
+
+///|
+test "resolved commit and snapshot id are exposed for diagnostics" {
+  let (access, handle, _) = prepared_fixture()
+  match access.resolved_commit(handle) {
+    Ok(commit) => assert_true(commit == "commit-1", msg=commit)
+    Err(e) => assert_true(false, msg=e.message())
+  }
+  let missing = match @spi.SnapshotHandle::make("no-such-snapshot") {
+    Ok(h) => h
+    Err(e) => abort("handle fixture: " + e.message())
+  }
+  match access.resolved_commit(missing) {
+    Ok(_) => assert_true(false, msg="unknown handle must fail")
+    Err(e) =>
+      assert_true(e.message().contains("snapshot not found"), msg=e.message())
+  }
+}
+
+///|
+test "prepared_count tracks prepared snapshots" {
+  let (access, handle, _) = prepared_fixture()
+  assert_true(access.prepared_count() == 1, msg="one prepared snapshot")
+  assert_true(handle.snapshot_id().length() > 0, msg="non-empty snapshot id")
+}

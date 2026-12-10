@@ -1,0 +1,308 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/reporting"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub const INDEX_SCHEMA_VERSION : Int32 = 1
+
+pub const REPORT_SCHEMA_VERSION : Int32 = 1
+
+pub const SCOPE_SCHEMA_VERSION : Int32 = 1
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct CoverageInput {
+  analyzed : Array[@model.RepoPath]
+  skipped : Array[CoverageSkip]
+}
+pub fn CoverageInput::analyzed(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageInput::empty() -> Self
+pub fn CoverageInput::make(Array[@model.RepoPath], Array[CoverageSkip]) -> Self
+pub fn CoverageInput::skipped(Self) -> ArrayView[CoverageSkip]
+
+#derive(Eq, @debug.Debug)
+pub struct CoverageSkip {
+  path : @model.RepoPath
+  reason : String
+}
+pub fn CoverageSkip::make(@model.RepoPath, String) -> Result[Self, ReportingError]
+pub fn CoverageSkip::path(Self) -> @model.RepoPath
+pub fn CoverageSkip::reason(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct CoverageSummary {
+  eligible : Int32
+  analyzed : Int32
+  skipped : Int32
+  uncovered : Int32
+  analyzed_paths : Array[@model.RepoPath]
+  skipped_entries : Array[CoverageSkip]
+  skipped_reasons : Array[ReasonCount]
+}
+pub fn CoverageSummary::analyzed(Self) -> Int32
+pub fn CoverageSummary::analyzed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::eligible(Self) -> Int32
+pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
+pub fn CoverageSummary::skipped(Self) -> Int32
+pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]
+pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
+pub fn CoverageSummary::uncovered(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct IndexManifest {
+  schema_version : Int32
+  repo_url : String
+  commit : String?
+  generated_at : String
+  file_count : Int32
+  chunk_count : Int32
+  languages : Array[String]
+  index_mode : IndexMode
+  embedding_model : String?
+  complete : Bool
+}
+pub fn IndexManifest::chunk_count(Self) -> Int32
+pub fn IndexManifest::commit(Self) -> String?
+pub fn IndexManifest::complete(Self) -> Bool
+pub fn IndexManifest::embedding_model(Self) -> String?
+pub fn IndexManifest::file_count(Self) -> Int32
+pub fn IndexManifest::generated_at(Self) -> String
+pub fn IndexManifest::index_mode(Self) -> IndexMode
+pub fn IndexManifest::languages(Self) -> ArrayView[String]
+pub fn IndexManifest::make(Int32, String, String?, String, Int32, Int32, Array[String], IndexMode, String?, Bool) -> Result[Self, ReportingError]
+pub fn IndexManifest::repo_url(Self) -> String
+pub fn IndexManifest::schema_version(Self) -> Int32
+pub fn IndexManifest::to_json(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IndexMode {
+  Bm25
+  Hybrid
+}
+pub fn IndexMode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct PackageScore {
+  package_path : String
+  score_basis_points : Int32
+}
+pub fn PackageScore::make(String, Int32) -> Result[Self, ReportingError]
+pub fn PackageScore::package_path(Self) -> String
+pub fn PackageScore::score_basis_points(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct PageReport {
+  planned : Array[String]
+  written : Array[String]
+  failed : Array[String]
+}
+pub fn PageReport::failed(Self) -> ArrayView[String]
+pub fn PageReport::make(Array[String], Array[String], Array[String]) -> Result[Self, ReportingError]
+pub fn PageReport::planned(Self) -> ArrayView[String]
+pub fn PageReport::written(Self) -> ArrayView[String]
+
+#derive(Eq, @debug.Debug)
+pub struct PhaseTiming {
+  phase : String
+  millis : Int64
+}
+pub fn PhaseTiming::make(String, Int64) -> Result[Self, ReportingError]
+pub fn PhaseTiming::millis(Self) -> Int64
+pub fn PhaseTiming::phase(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ReasonCount {
+  reason : String
+  count : Int32
+}
+pub fn ReasonCount::count(Self) -> Int32
+pub fn ReasonCount::reason(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Report {
+  schema_version : Int32
+  input : ReportInput
+  commit : String?
+  snapshot_id : String
+  coverage : CoverageSummary
+  report_hash : String
+}
+pub fn Report::commit(Self) -> String?
+pub fn Report::cost_capped(Self) -> Bool
+pub fn Report::coverage(Self) -> CoverageSummary
+pub fn Report::errors(Self) -> ArrayView[String]
+pub fn Report::generated_at(Self) -> String
+pub fn Report::language(Self) -> String
+pub fn Report::make(ReportInput, @model.Snapshot) -> Result[Self, ReportingError]
+pub fn Report::model(Self) -> String
+pub fn Report::pages(Self) -> PageReport
+pub fn Report::partial(Self) -> Bool
+pub fn Report::phases(Self) -> ArrayView[PhaseTiming]
+pub fn Report::provider(Self) -> String
+pub fn Report::report_hash(Self) -> String
+pub fn Report::run_id(Self) -> String
+pub fn Report::schema_version(Self) -> Int32
+pub fn Report::snapshot_id(Self) -> String
+pub fn Report::to_json(Self) -> String
+pub fn Report::tool_version(Self) -> String
+pub fn Report::usage(Self) -> Usage
+pub fn Report::validation(Self) -> ValidationSummary
+pub fn Report::warnings(Self) -> ArrayView[String]
+
+#derive(Eq, @debug.Debug)
+pub struct ReportInput {
+  tool_version : String
+  model : String
+  provider : String
+  language : String
+  generated_at : String
+  run_id : String
+  pages : PageReport
+  phases : Array[PhaseTiming]
+  usage : Usage
+  validation : ValidationSummary
+  coverage : CoverageInput
+  warnings : Array[String]
+  errors : Array[String]
+  cost_capped : Bool
+  partial : Bool
+}
+pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
+pub enum ReportingError {
+  EmptyField(String)
+  InvalidText(String)
+  NegativeValue(String)
+  ZeroCount(String)
+  DuplicatePhase(String)
+  PageStatusConflict(String)
+  CountOverflow
+  UnknownCoveragePath(String)
+  IneligibleCoveragePath(String)
+  DuplicateSkipReason(String)
+  UnsupportedSchemaVersion(Int32)
+  InvalidPageId(String)
+  CredentialInUrl
+  InconsistentIndexMode(String)
+  InvalidScope(String)
+}
+pub fn ReportingError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ScopeExclusion {
+  package_path : String
+  reason : String
+}
+pub fn ScopeExclusion::make(String, String) -> Result[Self, ReportingError]
+pub fn ScopeExclusion::package_path(Self) -> String
+pub fn ScopeExclusion::reason(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ScopeManifest {
+  schema_version : Int32
+  mode : ScopeMode
+  selected_packages : Array[String]
+  excluded : Array[ScopeExclusion]
+  deep_packages : Array[String]
+  thin_packages : Array[String]
+  scores : Array[PackageScore]
+  budget_pages : Int32
+  contracted : Bool
+}
+pub fn ScopeManifest::budget_pages(Self) -> Int32
+pub fn ScopeManifest::contracted(Self) -> Bool
+pub fn ScopeManifest::deep_packages(Self) -> ArrayView[String]
+pub fn ScopeManifest::excluded(Self) -> ArrayView[ScopeExclusion]
+pub fn ScopeManifest::make(Int32, ScopeMode, Array[String], Array[ScopeExclusion], Array[String], Array[String], Array[PackageScore], Int32, Bool) -> Result[Self, ReportingError]
+pub fn ScopeManifest::mode(Self) -> ScopeMode
+pub fn ScopeManifest::schema_version(Self) -> Int32
+pub fn ScopeManifest::scores(Self) -> ArrayView[PackageScore]
+pub fn ScopeManifest::selected_packages(Self) -> ArrayView[String]
+pub fn ScopeManifest::thin_packages(Self) -> ArrayView[String]
+pub fn ScopeManifest::to_json(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScopeMode {
+  Auto
+  All
+  Changed
+  Packages
+}
+pub fn ScopeMode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Usage {
+  input_tokens : Int64
+  output_tokens : Int64
+  estimated_cost_micros : Int64
+}
+pub fn Usage::estimated_cost_micros(Self) -> Int64
+pub fn Usage::input_tokens(Self) -> Int64
+pub fn Usage::make(Int64, Int64, Int64) -> Result[Self, ReportingError]
+pub fn Usage::output_tokens(Self) -> Int64
+pub fn Usage::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationCategory {
+  References
+  Links
+  Mermaid
+  Frontmatter
+}
+pub fn ValidationCategory::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ValidationCounts {
+  errors : Int32
+  warnings : Int32
+}
+pub fn ValidationCounts::errors(Self) -> Int32
+pub fn ValidationCounts::make(Int32, Int32) -> Result[Self, ReportingError]
+pub fn ValidationCounts::total(Self) -> Int64
+pub fn ValidationCounts::warnings(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct ValidationItem {
+  category : ValidationCategory
+  severity : ValidationSeverity
+  code : String
+  count : Int32
+}
+pub fn ValidationItem::category(Self) -> ValidationCategory
+pub fn ValidationItem::code(Self) -> String
+pub fn ValidationItem::count(Self) -> Int32
+pub fn ValidationItem::make(ValidationCategory, ValidationSeverity, String, Int32) -> Result[Self, ReportingError]
+pub fn ValidationItem::severity(Self) -> ValidationSeverity
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ValidationSeverity {
+  Error
+  Warning
+}
+pub fn ValidationSeverity::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ValidationSummary {
+  references : ValidationCounts
+  links : ValidationCounts
+  mermaid : ValidationCounts
+  frontmatter : ValidationCounts
+  items : Array[ValidationItem]
+}
+pub fn ValidationSummary::counts(Self, ValidationCategory) -> ValidationCounts
+pub fn ValidationSummary::empty() -> Self
+pub fn ValidationSummary::items(Self) -> ArrayView[ValidationItem]
+pub fn ValidationSummary::make(Array[ValidationItem]) -> Result[Self, ReportingError]
+pub fn ValidationSummary::total_errors(Self) -> Int64
+pub fn ValidationSummary::total_warnings(Self) -> Int64
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,22 @@
+// platform/local: internal platform helpers for MoonWiki.
+//
+// Scope (architecture §4.1 / §4.2): filesystem atomic writes, process
+// execution, workspace locking, journal persistence, user directory
+// resolution and HTTP/TLS client configuration.
+//
+// These are implementation details of the platform zone, NOT public Ports:
+// the package must not be re-exported as a stable SPI, and it must not import
+// `app`, `cli`, the root `api` or `eval`.
+
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+}
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/utf8",
+} for "test"

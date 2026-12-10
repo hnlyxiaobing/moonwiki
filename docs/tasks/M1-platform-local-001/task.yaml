@@ -5,7 +5,7 @@ zone: platform
 package: src/platform/local
 subagent: moonbit-platform-dev
 size: L
-status: drafted
+status: merged
 paths_write:
   - src/platform/local/**
   - docs/tasks/M1-platform-local-001/task.md

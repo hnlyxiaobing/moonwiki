@@ -6,7 +6,7 @@ zone: platform
 package: src/platform/local
 subagent: moonbit-platform-dev
 size: L
-status: drafted
+status: merged
 paths_write:
   - src/platform/local/**
   - docs/tasks/M1-platform-local-001/task.md
@@ -102,3 +102,11 @@ provides: platform:local@v1
 - 禁止自行重试。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10 M1（commit `dd37770`）：path/fs/lock/journal 落地；`moon check -d` 退出 0；`moon test src/platform/local` 43 通过；`moon info src/platform/local` 生成 M1 `.mbti`。
+- 2026-12-10 M2（commit `d6f0ee0`）：process/userdirs/network_config 落地；`moon check -d` 退出 0；`moon test src/platform/local -v` 74 通过 / 0 失败；最终 `.mbti` 相对 M1 删除行 0。
+- 2026-12-10 `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=7 violations=0`）。
+- 2026-12-10 `moon run scripts/gate.mbtx --task M1-platform-local-001 --base main` → `[GATE] PASS`。
+- 2026-12-10 G3 第 1 轮 BLOCKED 修复：journal 写入侧拒绝 C0/NUL 并保存执行 `max_bytes`（`TooLarge`），open 先按文件大小拒绝；删除锁的模块级可变注册表，改为纯 OS 文件锁；进程落盘/kill 与跨进程锁标注 `unverified`；补 round-trip、预算、stderr 截断、非法 cwd、query 凭据、目录 NUL 等 L0。修复后 `moon check -d` 退出 0，`moon test src/platform/local -v` 83 通过 / 0 失败，gate `[GATE] PASS`。
+
+

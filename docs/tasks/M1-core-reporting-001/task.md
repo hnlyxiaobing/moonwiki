@@ -6,7 +6,7 @@ zone: core
 package: src/core/reporting
 subagent: moonbit-core-dev
 size: M
-status: drafted
+status: merged
 paths_write:
   - src/core/reporting/**
   - docs/tasks/M1-core-reporting-001/task.md
@@ -97,3 +97,16 @@ provides: core:reporting@v1
 - 禁止新增公共 Port、全局可变状态或环境开关。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10：在 `.worktrees/M1-core-reporting-001` 完成 `src/core/reporting` 实现与黑盒 L0 测试。
+- 第 2 轮（G3 修复）：`CredentialInUrl` 改为固定文案且不回显 URL；拒绝无 scheme 的
+  `user:token@host` 与 query/fragment 凭据参数；页面 id 增加仓库相对路径边界；
+  `report_hash` 覆盖 analyzed/skipped 路径身份；warnings/errors 集合语义写入文档。
+- `moon check -d` 退出 0；`moon test src/core/reporting -v` 82/82 通过；全仓 `moon test` 565/565 通过。
+- `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=7 violations=0`）。
+- `moon info -p src/core/reporting` 生成 `pkg.generated.mbti`，未手改。
+- `moon run scripts/gate.mbtx --task M1-core-reporting-001 --base main` → `[GATE] PASS`
+  （fmt/check/test/依赖审计/白名单审计全通过；merge-base 口径 21 个改动文件全部在
+  `paths_write` 内）。任务书 §5.6 的 `main..HEAD` 字面差会包含分支创建后 `main` 侧已合并的
+  其他任务文件，门禁与该验收项统一按 `merge-base(main, HEAD)` 求差。
+- 详细命令、契约不变量映射与偏差见同目录 `report.md`。

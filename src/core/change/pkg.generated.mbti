@@ -1,0 +1,119 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/change"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub fn compare_snapshots(@model.Snapshot, @model.Snapshot) -> ChangeSet
+
+pub fn compute_changes(@model.Snapshot, @model.Snapshot, @graph.PackageGraph, Array[PageState]) -> Result[ChangeReport, ChangeError]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub enum ChangeError {
+  EmptyPageId
+  EmptyPageHash(String, String)
+  DuplicatePageId(String)
+}
+pub fn ChangeError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ChangeReport {
+  change_set : ChangeSet
+  affected_packages : Array[@graph.PackagePath]
+  invalidations : Array[PageInvalidation]
+  warnings : Array[@graph.GraphWarning]
+  no_change : Bool
+}
+pub fn ChangeReport::affected_packages(Self) -> ArrayView[@graph.PackagePath]
+pub fn ChangeReport::change_set(Self) -> ChangeSet
+pub fn ChangeReport::has_invalidations(Self) -> Bool
+pub fn ChangeReport::invalidations(Self) -> ArrayView[PageInvalidation]
+pub fn ChangeReport::no_change(Self) -> Bool
+pub fn ChangeReport::warnings(Self) -> ArrayView[@graph.GraphWarning]
+
+#derive(Eq, @debug.Debug)
+pub struct ChangeSet {
+  added : Array[@model.RepoPath]
+  removed : Array[@model.RepoPath]
+  modified : Array[@model.RepoPath]
+}
+pub fn ChangeSet::added(Self) -> ArrayView[@model.RepoPath]
+pub fn ChangeSet::added_count(Self) -> Int32
+pub fn ChangeSet::changed_paths(Self) -> Array[@model.RepoPath]
+pub fn ChangeSet::is_empty(Self) -> Bool
+pub fn ChangeSet::modified(Self) -> ArrayView[@model.RepoPath]
+pub fn ChangeSet::modified_count(Self) -> Int32
+pub fn ChangeSet::removed(Self) -> ArrayView[@model.RepoPath]
+pub fn ChangeSet::removed_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum InvalidationReason {
+  FileChanged
+  PackageChanged
+  ManualEdit
+  PlanChanged
+  FingerprintChanged
+}
+pub fn InvalidationReason::code(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ManualEditStatus {
+  ManualEdit
+  Unmodified
+  NeverGenerated
+  Missing
+}
+pub fn ManualEditStatus::disposition(Self) -> PageDisposition
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PageDisposition {
+  Preserve
+  Overwrite
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PageInvalidation {
+  page_id : String
+  reasons : Array[InvalidationReason]
+}
+pub fn PageInvalidation::has_reason(Self, InvalidationReason) -> Bool
+pub fn PageInvalidation::page_id(Self) -> String
+pub fn PageInvalidation::reasons(Self) -> ArrayView[InvalidationReason]
+
+#derive(Eq, @debug.Debug)
+pub struct PageState {
+  page_id : String
+  depends_on_files : Array[@model.RepoPath]
+  depends_on_packages : Array[@graph.PackagePath]
+  last_generated_hash : String?
+  current_content_hash : String?
+  previous_plan_hash : String?
+  current_plan_hash : String?
+  previous_fingerprint : String?
+  current_fingerprint : String?
+}
+pub fn PageState::current_content_hash(Self) -> String?
+pub fn PageState::current_fingerprint(Self) -> String?
+pub fn PageState::current_plan_hash(Self) -> String?
+pub fn PageState::default_disposition(Self) -> PageDisposition
+pub fn PageState::depends_on_files(Self) -> ArrayView[@model.RepoPath]
+pub fn PageState::depends_on_packages(Self) -> ArrayView[@graph.PackagePath]
+pub fn PageState::fingerprint_changed(Self) -> Bool
+pub fn PageState::last_generated_hash(Self) -> String?
+pub fn PageState::make(String, Array[@model.RepoPath], Array[@graph.PackagePath], String?, String?, String?, String?, String?, String?) -> Result[Self, ChangeError]
+pub fn PageState::manual_edit_status(Self) -> ManualEditStatus
+pub fn PageState::page_id(Self) -> String
+pub fn PageState::plan_changed(Self) -> Bool
+pub fn PageState::previous_fingerprint(Self) -> String?
+pub fn PageState::previous_plan_hash(Self) -> String?
+
+// Type aliases
+
+// Traits

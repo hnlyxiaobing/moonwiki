@@ -5,7 +5,7 @@ zone: core
 package: src/core/change
 subagent: moonbit-core-dev
 size: M
-status: drafted
+status: merged
 paths_write:
   - src/core/change/**
   - docs/tasks/M1-core-change-001/task.md

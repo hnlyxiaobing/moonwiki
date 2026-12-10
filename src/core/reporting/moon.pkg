@@ -1,0 +1,10 @@
+// core/reporting: `report.json` contract, coverage aggregation, deterministic
+// serialization and scope/index manifest shapes (core:reporting@v1).
+//
+// Pure functions only. No filesystem, network, environment, clock or random
+// source is accessed here; timestamps, run identifiers and identifiers are
+// passed explicitly by the caller.
+import {
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonwiki/moonwiki/src/core/model",
+}

@@ -340,7 +340,11 @@ fn opt(s : String?) -> String {
 /// The model extension boundary. No `retry` method and no hidden retry policy:
 /// the caller owns attempt budgeting. `complete` checks the cancellation token
 /// and returns `Err(Cancelled)` instead of a fabricated response.
-pub trait ModelProvider {
+///
+/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
+/// implement it: a plain `pub trait` is readonly and rejects cross-package
+/// `impl` with `[4145]`. The method set and semantics are unchanged.
+pub(open) trait ModelProvider {
   /// Declared capabilities of this provider/model.
   fn capabilities(Self) -> ModelCapabilities
   /// Run one completion. Expected failures (cancel, provider error, ...) are

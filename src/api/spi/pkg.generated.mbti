@@ -383,18 +383,18 @@ pub fn Usage::total_tokens(Self) -> Int32
 // Type aliases
 
 // Traits
-pub trait CancellationToken {
+pub(open) trait CancellationToken {
   fn is_cancelled(Self) -> Bool
   fn on_cancel(Self, (Unit) -> Unit) -> CancelRegistration
   fn cancel(Self) -> Unit
 }
 
-pub trait EmbeddingProvider {
+pub(open) trait EmbeddingProvider {
   fn capabilities(Self) -> EmbeddingCapabilities
   fn[T : CancellationToken] embed(Self, EmbeddingBatch, T) -> Result[EmbeddingResponse, SpiError]
 }
 
-pub trait GitAccess {
+pub(open) trait GitAccess {
   fn[T : CancellationToken] prepare(Self, Source, InventoryPolicy, T) -> Result[SnapshotHandle, SpiError]
   fn manifest(Self, SnapshotHandle) -> Result[ManifestStream, SpiError]
   fn read(Self, SnapshotHandle, String, Int32) -> Result[ReadOutput, SpiError]
@@ -402,11 +402,11 @@ pub trait GitAccess {
   fn churn(Self, SnapshotHandle, String) -> Result[ChurnData?, SpiError]
 }
 
-pub trait ModelProvider {
+pub(open) trait ModelProvider {
   fn capabilities(Self) -> ModelCapabilities
   fn[T : CancellationToken] complete(Self, ModelRequest, T) -> Result[ModelResponse, SpiError]
 }
 
-pub trait ProgressSink {
+pub(open) trait ProgressSink {
   fn emit(Self, RunEvent) -> Result[Unit, SpiError]
 }

@@ -204,6 +204,14 @@
 - `moon run scripts/gate.mbtx` → `[GATE] PASS`（fmt/check/test/依赖审计）。
 - `moon run scripts/gate.mbtx --json` → `{"tool":"gate","gate":"PASS",...}`。
 
+### 门禁假阳性修复（W4 前，2026-12-10）
+
+- W3 实测缺陷：在主检出运行 `gate.mbtx --task <id>` 时 `merge-base(main, HEAD) = HEAD`，白名单 diff 为空，仍输出 `[PASS] ... 0 changed files` 与 `[GATE] PASS`——假阳性；同分支在 worktree 内实跑立刻暴露 fmt 失败。
+- 修复：`--task` 下 `changed == 0` 判 FAIL；工作树不干净判 FAIL（新增 `clean tree` 步骤）；`run_step` 同时捕获 stderr，成功时不再回灌 moon 日志（仅失败时打印尾部）。
+- 派发模板（`taskcodec prompt --kind dispatch`）新增交付封包条款：里程碑即提交、交付前 `git status --porcelain` 为空、提交前 `moon fmt`、gate 末行 `[GATE] PASS` 才交回，并把 `[GATE] PASS` 与 `test total=` 写入 report.md。
+- 同步更新 `.trae/rules/00-moonwiki-redlines.md`、`20-parallel-dev.md` 与四个开发 agent 定义；评审者新增空分支/脏树入口核对。
+- 验证：`taskcodec selftest` ALL PASS；主检出代跑 `--task` 由 PASS 变为 FAIL；脏树 `--task` 为 FAIL；全仓 gate PASS。
+
 ## W3 任务（M1 并行批次 3）
 
 状态口径：`drafted → dispatched → merged | blocked`。本波次同样以 `dispatched` 承载执行中状态（taskcodec 仍不接受 `active`）。

@@ -1,10 +1,10 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moonwiki/moonwiki/src/api/session"
+package "hnlyxiaobing/moonwiki/src/api/session"
 
 import {
-  "moonwiki/moonwiki/src/api/spi",
-  "moonwiki/moonwiki/src/app/usecases",
-  "moonwiki/moonwiki/src/platform/git",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/usecases",
+  "hnlyxiaobing/moonwiki/src/platform/git",
 }
 
 // Values

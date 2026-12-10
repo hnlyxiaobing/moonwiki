@@ -9,7 +9,7 @@
 //
 // MoonBit exposes every `pub` item cross-package automatically; this file
 // exists so downstream code (cli, eval) can import
-// "moonwiki/moonwiki/src/api/session" and find the whole surface in one place.
+// "hnlyxiaobing/moonwiki/src/api/session" and find the whole surface in one place.
 
 // Public symbols are already visible from their owning module files; no
 // re-export needed here.

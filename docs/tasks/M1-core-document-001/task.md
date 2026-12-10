@@ -90,10 +90,10 @@ provides: none
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `core:model@v1` 核对结果：
-- 关键决策（IR 块类型与转义规则）：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-10T11:25+08:00
+- 实际执行目录 / worktree：`D:\MoonBit\moonwiki\.worktrees\M1-core-document-001`（分支 `task/M1-core-document-001`）
+- `core:model@v1` 核对结果：已冻结且一致；`src/core/model/pkg.generated.mbti` 含 `RepoPath`、`Evidence`、`ModelError`
+- 关键决策（IR 块类型与转义规则）：块类型仅 `heading`/`claim`/`paragraph`；fact 与 inference 结构保留，inference 渲染为 `> 推断：`；`&<>` 转 HTML 实体，其余 ASCII 标点做 CommonMark 反斜杠转义；frontmatter 九字段只取 `RenderContext`
+- `.mbti` 核对：`moon info` 生成 `src/core/document/pkg.generated.mbti`，未手改，与源码同一提交（提交 `5d643355d690ee1af1f39386a138107897e9eb97`）
+- 偏差说明：未输出 `path:Lx-Ly` 证据占位（IR 无 path/line，ids 保留给 002 的 LinkResolver）；接受空 blocks；claim 内重复 evidence_id 原样保留；四类校验与 5 源文件/fact 证据裁决属 002。详见 `report.md §5`
+- G1 自检结果：`[GATE] PASS`（fmt/check -d/test/audit/whitelist 全 PASS，12 个变更文件均在 `paths_write`）；包内 L0 `50/50`，全仓 `159/159`，`audit_deps` violations=0

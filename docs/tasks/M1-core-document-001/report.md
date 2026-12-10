@@ -40,7 +40,7 @@
 
 | # | 命令 | 结果 |
 |---|---|---|
-| 1 | `moon run scripts/gate.mbtx --task M1-core-document-001 --base main` | `[GATE] PASS`；`[PASS] fmt --check`、`check --deny-warn`、`test`、`dependency audit`；`[PASS] whitelist audit (12 changed files, all within paths_write)`；`[INFO] isolation: worktree` |
+| 1 | `moon run scripts/gate.mbtx --task M1-core-document-001 --base main` | `[GATE] PASS`；`[PASS] fmt --check`、`check --deny-warn`、`test`、`dependency audit`；源码提交时 `[PASS] whitelist audit (12 changed files, all within paths_write)`，最终 HEAD（含 3 个任务文档）复跑为 `15 changed files, all within paths_write`；`[INFO] isolation: worktree` |
 | 2 | `moon test src/core/document -v` | `Total tests: 50, passed: 50, failed: 0` |
 | 3 | `moon info` | 生成 `src/core/document/pkg.generated.mbti`（新包首次为新文件，删除行 0），未手改 |
 | 4 | 契约子集 | 50 个用例覆盖：合法 IR、未知字段、重复键、heading 越界、空 text、非法 confidence、fact/inference 保留、HTML/link/URI 中和、heading 层级、frontmatter 顺序、IR 无法覆盖系统字段、重复渲染字节相等 |

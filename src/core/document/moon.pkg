@@ -1,0 +1,8 @@
+// core/document: PageIR strict parsing, deterministic Markdown rendering and
+// frontmatter generation (M1-core-document-001 subset).
+//
+// Only depends on core/model and the standard library; never imports app, api,
+// cli, platform or eval (enforced by scripts/audit_deps.mbtx).
+import {
+  "moonwiki/moonwiki/src/core/model",
+}

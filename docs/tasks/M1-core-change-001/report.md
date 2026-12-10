@@ -78,7 +78,15 @@
 | 4 | `moon fmt --check` | 退出 0 |
 | 5 | `moon test`（全模块） | `Total tests: 520, passed: 520, failed: 0` |
 | 6 | `moon run scripts/audit_deps.mbtx --root .` | 退出 0，`packages=7 violations=0` |
-| 7 | `git diff --name-only main..HEAD` 与 `paths_write` 差集 | 空（仅 `src/core/change/**` 与三个任务文档） |
+| 7 | `git diff --name-only $(git merge-base main HEAD)..HEAD` 与 `paths_write` 差集 | 空：14 个文件全部在 `src/core/change/**` 与三个任务文档内 |
+
+说明（第 7 行）：本工作树从 `9c841a6` 分出后，`main` 已前进到 `e3baab0` 并新增了
+`M1-core-reporting-001`、`M1-platform-git-001`、`M1-platform-local-001` 的任务书。因此
+字面执行 `git diff --name-only main..HEAD` 会把“main 有、本分支未触碰”的 7 个文件列成
+删除差异；它们不是本任务改动。`scripts/gate.mbtx` 按设计使用 `merge-base(main, HEAD)`
+作为 diff 基线（gate 源码注释记录的 W1 修复），实测：
+`[PASS] whitelist audit (14 changed files, all within paths_write)`。
+本任务分支未修改这些其他任务文件。
 
 `.mbti` 为本包新增契约，删除行 = 0；`moon info src/core/change` 生成后未手工编辑，
 `moon fmt --check` 与 `moon check -d` 仍通过。
@@ -101,6 +109,10 @@
 6. **`no_change` 只由清单空 + 无页面失效决定**：仅存在图警告（如未解析依赖）不会制造伪失效。
 7. **本包不计算任何哈希**：所有内容哈希、计划哈希、生成指纹均由调用方注入；包内不读取
    文件系统、git、网络、环境变量、时钟或随机源。
+8. **分支基线与 main 前进**：本分支从 `9c841a6` 分出，`main` 其后在 `e3baab0` 新增了其他
+   W2 任务书。字面 `main..HEAD` 会把这些“main 有、本分支未触碰”的文件列为差异；按
+   `scripts/gate.mbtx` 的 `merge-base` 基线，本任务实际改动 14 个文件，全部在
+   `paths_write` 内。
 
 无占位实现、无 TODO、无待补内容。
 

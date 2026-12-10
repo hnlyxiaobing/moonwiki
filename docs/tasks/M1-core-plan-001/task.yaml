@@ -1,0 +1,34 @@
+task_id: M1-core-plan-001
+title: 实现统一单调规划器（scope + pages + token 预算）
+phase: M1
+zone: core
+package: src/core/plan
+subagent: moonbit-core-dev
+size: M
+status: drafted
+paths_write:
+  - src/core/plan/**
+  - docs/tasks/M1-core-plan-001/task.md
+  - docs/tasks/M1-core-plan-001/checklist.md
+  - docs/tasks/M1-core-plan-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/inventory/**
+  - src/core/graph/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on: []
+requires:
+  - core:model@v1
+  - core:inventory@v1
+  - core:graph@v1
+provides: core:plan@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-core-plan-001 --base main
+  - moon test src/core/plan -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

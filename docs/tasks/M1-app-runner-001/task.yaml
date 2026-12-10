@@ -1,0 +1,42 @@
+task_id: M1-app-runner-001
+title: 实现 DAG 调度、预算账本、取消传播与发布事务骨架
+phase: M1
+zone: app
+package: src/app/runner
+subagent: moonbit-app-dev
+size: M
+status: drafted
+paths_write:
+  - src/app/runner/**
+  - docs/tasks/M1-app-runner-001/task.md
+  - docs/tasks/M1-app-runner-001/checklist.md
+  - docs/tasks/M1-app-runner-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/change/**
+  - src/core/reporting/**
+  - src/core/plan/**
+  - src/core/context/**
+  - src/api/spi/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on:
+  - M1-core-plan-001
+  - M1-core-context-001
+requires:
+  - core:model@v1
+  - core:change@v1
+  - core:reporting@v1
+  - core:plan@v1
+  - core:context@v1
+  - api:spi@v2
+provides: app:runner@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-app-runner-001 --base main
+  - moon test src/app/runner -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

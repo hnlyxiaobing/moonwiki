@@ -1,0 +1,36 @@
+task_id: M1-core-context-001
+title: 实现证据表、上下文打包与版本化 prompt
+phase: M1
+zone: core
+package: src/core/context
+subagent: moonbit-core-dev
+size: M
+status: drafted
+paths_write:
+  - src/core/context/**
+  - docs/tasks/M1-core-context-001/task.md
+  - docs/tasks/M1-core-context-001/checklist.md
+  - docs/tasks/M1-core-context-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/retrieval/**
+  - src/core/document/**
+  - src/core/reporting/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+depends_on: []
+requires:
+  - core:model@v1
+  - core:retrieval@v1
+  - core:document@v1
+  - core:reporting@v1
+provides: core:context@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-core-context-001 --base main
+  - moon test src/core/context -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

@@ -53,7 +53,7 @@ Gate 原文（worktree 绝对路径内运行，含隔离信息）：
 [PASS] test
 [PASS] dependency audit
 [INFO] whitelist diff base: merge-base(main, HEAD) = e647c38f553d9f2de6393b127e020dd8ef7710fa
-[PASS] whitelist audit (10 changed files, all within paths_write)
+[PASS] whitelist audit (12 changed files, all within paths_write)
 [SKIP] coverage ratchet (no --coverage-max given)
 [GATE] PASS
 ```

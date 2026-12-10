@@ -93,10 +93,18 @@ provides: core:document@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `M1-core-document-001` 核对结果：
-- 关键决策（LinkResolver 默认与 Mermaid 白名单）：
-- `.mbti` 核对（删除行 = 0）：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-10
+- 实际执行目录 / worktree：`D:\MoonBit\moonwiki\.worktrees\M1-core-document-002`，分支 `task/M1-core-document-002`
+- `M1-core-document-001` 核对结果：已合并（main = `a3ee86c`）；`src/core/document` IR/渲染公开 API 与
+  `.mbti` 一致；`requires: core:model@v1` 的 `Snapshot`/`Evidence`/`RepoPath`/`check_evidence` 均可用。
+  源码提交 `860f6e0`（源码 + 测试 + `pkg.generated.mbti` 同一提交）。
+- 关键决策（LinkResolver 默认与 Mermaid 白名单）：`LinkResolver` 默认 `relative`、前缀 `../`（非空自动补 `/`）；
+  `remote` 强制已解析 commit 且 base 必须是绝对 http(s)（拒绝 javascript:/data:/协议相对/裸 HTML）；
+  `none` 仅保留 `path:Lx-Ly`。Mermaid 仅接受 `flowchart`/`sequenceDiagram`/`classDiagram`/`stateDiagram`/`erDiagram`，
+  拒绝 click、`%%{` directive、callback/onclick/href、javascript:/data: 与裸 HTML，输出行归一化后确定性序列化。
+- `.mbti` 核对（删除行 = 0）：`git diff main -- src/core/document/pkg.generated.mbti` 删除行 0、新增 141 行，未手改。
+- 偏差说明：见 `report.md §6`（heading level 变体受 `Int32` payload 限制未携带块路径；
+  frontmatter 校验消费 `FrontmatterDraft` 而非解析 YAML；Mermaid 禁用词为安全优先的子串匹配；
+  `stateDiagram-v2` 按规格不接受）。
+- G1 自检结果：`[GATE] PASS`；`moon test src/core/document -v` 111 passed / 0 failed；全仓 426 passed；
+  `moon check -d` 零诊断；`audit: packages=6 violations=0`；whitelist 审计通过（15 个源码文件，全部在 `paths_write`）。

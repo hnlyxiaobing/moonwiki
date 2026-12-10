@@ -33,7 +33,7 @@
 | core:change@v1 | M1-core-change-001 | 已冻结（merged @ 2ec531a） | 工具生成的 .mbti、L0 契约测试 37 项、清单比较/影响传播/人工修改判定 |
 | core:context@v1 | M1-core-context-001 | 已冻结（merged @ 3299f6f） | 工具生成的 .mbti、L0 契约测试 33 项、证据表/context 打包/版本化 prompt |
 | core:plan@v1 | M1-core-plan-001 | 已冻结（merged @ f1be760） | 工具生成的 .mbti、L0 契约测试 33 项、scope + pages + 预算 + 单调收缩 |
-| app:runner@v1 | M1-app-runner-001 | 已冻结（merged @ <runner-merge-commit>） | 工具生成的 .mbti、L0 契约测试 58 项、BudgetLedger/DAG/Scheduler/PublishTransaction |
+| app:runner@v1 | M1-app-runner-001 | 已冻结（merged @ 2e0e51e） | 工具生成的 .mbti、L0 契约测试 58 项、BudgetLedger/DAG/Scheduler/PublishTransaction |
 | platform:local@v1 | M1-platform-local-001 | 已冻结（merged @ 398389f） | 工具生成的 .mbti、L0 契约测试 83 项、路径安全/原子写/锁/journal/进程/HTTP 配置 |
 | platform:git@v1 | M1-platform-git-001 | 已冻结（merged @ 40cd609） | 工具生成的 .mbti、L0 契约测试 64 项、本地/bare 快照、plumbing、diff/churn、子进程环境净化 |
 | core:reporting@v1 | M1-core-reporting-001 | 已冻结（merged @ f4852b2） | 工具生成的 .mbti、L0 契约测试 82 项、report.json 契约/覆盖率汇总/确定性序列化/manifest |

@@ -23,13 +23,18 @@ pub enum DocumentError {
   UnsupportedSchemaVersion(Int32)
   /// `page_id` was empty.
   EmptyPageId
+  /// `page_id` is not a valid repository-relative path shape. The payload is
+  /// the underlying `ModelError` message.
+  InvalidPageId(String)
   /// `confidence` is not one of `high`, `medium` or `low`.
   InvalidConfidence(String)
-  /// A block object has an unsupported `type` value.
+  /// A block object has an unsupported `type` value. The payload is the value
+  /// followed by its block path (for example `html (at blocks[0])`).
   UnknownBlockType(String)
   /// A heading `level` is outside the closed range `1..=6`.
   HeadingLevelOutOfRange(Int32)
-  /// A claim `kind` is neither `fact` nor `inference`.
+  /// A claim `kind` is neither `fact` nor `inference`. The payload is the value
+  /// followed by its field path (for example `guess (at blocks[1].kind)`).
   InvalidClaimKind(String)
   /// A required text field was empty. The payload is the field path.
   EmptyText(String)
@@ -52,6 +57,23 @@ pub enum DocumentError {
   EmptyModel
   /// `RenderContext.language` was empty.
   EmptyLanguage
+  /// A source-link mode is not one of `relative`, `remote` or `none`.
+  InvalidLinkMode(String)
+  /// `remote` source links require the caller-resolved commit.
+  RemoteLinkRequiresCommit
+  /// A link target is unsafe: it is empty, carries control characters or raw
+  /// HTML, is protocol-relative, or uses a scheme other than `http`/`https`
+  /// (for example `javascript:` or `data:`). The payload carries the detail.
+  UnsafeLink(String)
+  /// A Mermaid source had no non-blank line.
+  MermaidEmpty
+  /// The Mermaid diagram kind is outside the five supported kinds. The payload
+  /// is the first token of the source.
+  MermaidUnsupportedKind(String)
+  /// A Mermaid source contains a forbidden construct (`click`, a directive,
+  /// a callback/href token, a `javascript:`/`data:` URI or raw HTML). The
+  /// payload names the construct.
+  MermaidForbidden(String)
 }
 
 ///|
@@ -66,6 +88,7 @@ pub fn DocumentError::message(self : DocumentError) -> String {
     UnsupportedSchemaVersion(version) =>
       "unsupported schema_version: " + version.to_string()
     EmptyPageId => "page_id must not be empty"
+    InvalidPageId(detail) => "page_id is not a valid path shape: " + detail
     InvalidConfidence(value) =>
       "confidence must be one of high, medium, low; got: " + value
     UnknownBlockType(value) => "unknown block type: " + value
@@ -75,12 +98,21 @@ pub fn DocumentError::message(self : DocumentError) -> String {
       "claim kind must be fact or inference; got: " + value
     EmptyText(path) => "text must not be empty: " + path
     InvalidText(path) => "text must be a single printable line: " + path
-    InvalidEvidenceId(path) => "evidence id must be non-empty: " + path
+    InvalidEvidenceId(detail) => "invalid evidence id: " + detail
     EmptyTitle => "frontmatter title must not be empty"
     InvalidSlug(detail) => "frontmatter slug is invalid: " + detail
     EmptyGeneratedAt => "frontmatter generated_at must not be empty"
     EmptyCommit => "frontmatter commit must not be empty"
     EmptyModel => "frontmatter model must not be empty"
     EmptyLanguage => "frontmatter language must not be empty"
+    InvalidLinkMode(value) =>
+      "source link mode must be relative, remote or none; got: " + value
+    RemoteLinkRequiresCommit =>
+      "remote source links require the resolved commit"
+    UnsafeLink(detail) => "unsafe link: " + detail
+    MermaidEmpty => "mermaid diagram must not be empty"
+    MermaidUnsupportedKind(kind) =>
+      "mermaid diagram kind is not supported: " + kind
+    MermaidForbidden(detail) => "mermaid construct is not allowed: " + detail
   }
 }

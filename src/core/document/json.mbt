@@ -104,23 +104,19 @@ fn hex_value(code : Int32) -> Int32 {
 /// process stack (G3 finding: unbounded recursion overflowed at ~8000 nested
 /// containers in a debug build). 64 is far above the page IR's real shape
 /// (root object -> blocks array -> block object -> evidence id strings).
+/// Exactly 64 containers are accepted; opening the 65th fails.
 let max_json_nesting_depth : Int32 = 64
 
 ///|
 /// Parse one JSON value starting at the cursor.
 ///
-/// `depth` is the number of enclosing containers; exceeding
-/// `max_json_nesting_depth` yields a `JsonSyntax` error instead of recursing
-/// further.
+/// `depth` is the number of containers already open. The limit is enforced
+/// when a container is opened (not for scalar children), so a document with
+/// exactly 64 nested containers still parses while the 65th is rejected.
 fn JsonParser::parse_value(
   self : JsonParser,
   depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
-  if depth > max_json_nesting_depth {
-    return Err(
-      self.syntax("nesting depth exceeds " + max_json_nesting_depth.to_string()),
-    )
-  }
   match self.peek() {
     None => Err(self.syntax("unexpected end of input"))
     Some(c) => {
@@ -387,11 +383,16 @@ fn JsonParser::parse_hex4(self : JsonParser) -> Result[Int32, DocumentError] {
 }
 
 ///|
-/// Parse a JSON array. `depth` counts the enclosing containers.
+/// Parse a JSON array. `depth` counts the containers already open.
 fn JsonParser::parse_array(
   self : JsonParser,
   depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
+  if depth >= max_json_nesting_depth {
+    return Err(
+      self.syntax("nesting depth exceeds " + max_json_nesting_depth.to_string()),
+    )
+  }
   self.pos = self.pos + 1
   let items : Array[JsonValue] = []
   self.skip_whitespace()
@@ -433,12 +434,17 @@ fn JsonParser::parse_array(
 }
 
 ///|
-/// Parse a JSON object, rejecting duplicate keys. `depth` counts the enclosing
-/// containers.
+/// Parse a JSON object, rejecting duplicate keys. `depth` counts the containers
+/// already open.
 fn JsonParser::parse_object(
   self : JsonParser,
   depth : Int32,
 ) -> Result[JsonValue, DocumentError] {
+  if depth >= max_json_nesting_depth {
+    return Err(
+      self.syntax("nesting depth exceeds " + max_json_nesting_depth.to_string()),
+    )
+  }
   self.pos = self.pos + 1
   let fields : Array[(String, JsonValue)] = []
   self.skip_whitespace()

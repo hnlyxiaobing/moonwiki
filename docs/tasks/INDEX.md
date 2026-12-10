@@ -28,6 +28,7 @@
 | core:inventory@v1 | M1-core-inventory-001 | 已冻结（merged @ fe073e1） | 工具生成的 .mbti、L0 契约测试 67 项、确定性过滤/路径安全策略 |
 | core:graph@v1 | M1-core-graph-001 | 已冻结（merged @ 2cfb512） | 工具生成的 .mbti、L0 契约测试 78 项、包识别/依赖边/入口/置信度 |
 | core:retrieval@v1 | M1-core-retrieval-002 | 已冻结（merged @ 97630b8） | 工具生成的 .mbti、L0 契约测试 111 项、chunk/分词/BM25/RRF |
+| core:document@v1 | M1-core-document-002 | 已冻结（merged @ 860f6e0，G3 R1 major 闭环） | 工具生成的 .mbti、L0 契约测试 118 项、引用/链接/frontmatter/Mermaid 校验 |
 
 ## W0 合并队列
 
@@ -64,7 +65,7 @@
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
 | M1-core-retrieval-002 | BM25 索引与 RRF 融合 | src/core/retrieval | M | merged | M1-core-retrieval-001 | core:model@v1 | core:retrieval@v1 | moonbit-core-dev |
-| M1-core-document-002 | 引用/链接/frontmatter/Mermaid 四类校验 | src/core/document | M | drafted | M1-core-document-001 | core:model@v1 | core:document@v1 | moonbit-core-dev |
+| M1-core-document-002 | 引用/链接/frontmatter/Mermaid 四类校验 | src/core/document | M | merged | M1-core-document-001 | core:model@v1 | core:document@v1 | moonbit-core-dev |
 
 ### W1 拆分与契约冻结说明
 
@@ -86,4 +87,6 @@
 | document | minor | block 错误不带路径；`InvalidEvidenceId` 消息不区分空/控制字符；深度 64/65 边界用例缺失；`page_id` 未做路径形态校验 | 纳入 `M1-core-document-002` 冻结前 |
 
 批次 1 仅 inventory/graph 冻结包契约（`core:inventory@v1`、`core:graph@v1`）；retrieval/document 的包契约分别在 002 合并后登记。
+
+批次 2 处置结果：retrieval-001 的 3 项 minor（`end_line` 交叉校验、fenced code、ASCII 折叠口径）已在 retrieval-002 落实；document-001 的 4 项 minor 已在 document-002 落实（heading 块路径受 payload 类型限制仍为已声明偏差）。document-002 第 1 轮 major（裸 `>` 误判 raw HTML）与 userinfo 凭据项已修复，第 2 轮 G3 PASS；剩余 minor 见各任务 review.md。
 

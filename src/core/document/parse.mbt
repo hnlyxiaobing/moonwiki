@@ -136,7 +136,8 @@ fn validate_plain_text(
 }
 
 ///|
-/// Parse a claim kind.
+/// Parse a claim kind. The field path is carried into the diagnostic so a
+/// block-level schema error can be located precisely.
 fn parse_claim_kind(
   value : String,
   path : String,
@@ -146,8 +147,7 @@ fn parse_claim_kind(
   } else if value == "inference" {
     Ok(Inference)
   } else {
-    let _ = path
-    Err(InvalidClaimKind(value))
+    Err(InvalidClaimKind(value + " (at " + path + ")"))
   }
 }
 
@@ -170,10 +170,12 @@ fn parse_evidence_ids(
           Err(e) => return Err(e)
         }
         if id.length() == 0 {
-          return Err(InvalidEvidenceId(item_path))
+          return Err(InvalidEvidenceId(item_path + " is empty"))
         }
         if has_control_char(id) {
-          return Err(InvalidEvidenceId(item_path))
+          return Err(
+            InvalidEvidenceId(item_path + " contains control characters"),
+          )
         }
         out.push(id)
         index = index + 1
@@ -294,7 +296,7 @@ fn parse_block(
     }
     Ok(Paragraph(ParagraphBlock::{ text, }))
   } else {
-    Err(UnknownBlockType(block_type))
+    Err(UnknownBlockType(block_type + " (at " + path + ")"))
   }
 }
 
@@ -381,6 +383,10 @@ pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
   }
   if has_control_char(page_id) {
     return Err(InvalidText("page_id"))
+  }
+  match @model.RepoPath::parse(page_id) {
+    Ok(_) => ()
+    Err(e) => return Err(InvalidPageId(e.message()))
   }
   let confidence_value = match required_field(fields, "confidence", "root") {
     Ok(v) => v

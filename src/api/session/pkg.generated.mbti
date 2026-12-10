@@ -4,9 +4,11 @@ package "moonwiki/moonwiki/src/api/session"
 import {
   "moonwiki/moonwiki/src/api/spi",
   "moonwiki/moonwiki/src/app/usecases",
+  "moonwiki/moonwiki/src/platform/git",
 }
 
 // Values
+pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
 
 // Errors
 
@@ -32,7 +34,10 @@ pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::generate(Self[G, M, E], @usecases.GenerateOptions, RunControl[P, C]) -> Result[@usecases.GenerateReport, SessionError]
 pub fn[G, M, E] Session::is_closed(Self[G, M, E]) -> Bool
 pub fn[G, M, E] Session::open(SessionConfig, G, M, E) -> Self[G, M, E]
+pub fn Session::open_default(String, String, String) -> Self[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::search(Self[G, M, E], @usecases.SearchOptions, RunControl[P, C]) -> Result[@usecases.SearchReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
+pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
 
 pub(all) struct SessionConfig {
   model_name : String
@@ -50,5 +55,6 @@ pub fn SessionError::kind(Self) -> String
 pub fn SessionError::message(Self) -> String
 
 // Type aliases
+pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
 
 // Traits

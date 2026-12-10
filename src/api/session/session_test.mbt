@@ -159,3 +159,166 @@ test "two sessions are independent: closing one does not affect the other" {
     Err(other) => abort("expected Closed, got " + other.kind())
   }
 }
+
+///|
+fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
+  @usecases.GenerateOptions::{
+    run_id: o.run_id,
+    source: o.source,
+    inventory_policy: o.inventory_policy,
+    model_name: o.model_name,
+    provider: o.provider,
+    language: o.language,
+    generated_at: o.generated_at,
+    dry_run: true,
+    budget: o.budget,
+    scope: o.scope,
+    bytes_per_token: o.bytes_per_token,
+    price_per_1k: o.price_per_1k,
+    source_link_mode: o.source_link_mode,
+    source_link_commit: o.source_link_commit,
+    source_link_remote_base: o.source_link_remote_base,
+  }
+}
+
+///|
+test "caller cancellation short-circuits to Cancelled before provider work" {
+  let (session, model) = fake_session()
+  let token = @spi.FakeCancellationToken::make()
+  token.cancel()
+  let rc = @session.RunControl::make(@spi.RecordingProgressSink::make(), token)
+  match session.generate(base_opts("run-cancel"), rc) {
+    Err(@session.SessionError::UseCase(@usecases.UseCaseError::Cancelled)) => ()
+    Ok(_) => abort("expected Cancelled on a pre-cancelled token")
+    Err(other) => abort("expected Cancelled, got " + other.kind())
+  }
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call when the run is pre-cancelled",
+  )
+}
+
+///|
+test "update facade reports no-change without model calls" {
+  let (session, model) = fake_session()
+  let prev = must(
+    session.generate(with_dry_run(base_opts("run-prev")), rc()),
+    "prev dry-run",
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="dry-run generate makes no model call",
+  )
+  let opts = @usecases.UpdateOptions::make(
+    base_opts("run-upd"),
+    prev.snapshot,
+    [],
+  )
+  let report = must(session.update(opts, rc()), "update ok")
+  assert_true(
+    report.no_change,
+    msg="identical snapshot through the facade reports no_change",
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call on a no-change update",
+  )
+  assert_true(
+    report.regenerated.length() == 0,
+    msg="nothing regenerated on no_change",
+  )
+}
+
+///|
+test "validate facade validates pages and surfaces issues" {
+  let (session, _model) = fake_session()
+  let page = @usecases.ValidatePageInput::{
+    page_id: "p1",
+    markdown: "# Title\n\nSee [missing](does-not-exist.md).",
+    ir_json: None,
+  }
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val",
+    pages: [page],
+    snapshot: None,
+    evidence: [],
+    allowed_paths: [],
+  }
+  let report = must(session.validate(opts, rc()), "validate ok")
+  assert_true(
+    report.page_results.length() == 1,
+    msg="one page validated through the facade",
+  )
+  assert_true(report.unverified, msg="no snapshot => results are unverified")
+  assert_true(!report.is_ok, msg="broken link is reported as an issue")
+}
+
+///|
+test "search facade builds an index over the snapshot" {
+  let (session, _model) = fake_session()
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let opts = @usecases.SearchOptions::{
+    run_id: "run-search",
+    source,
+    inventory_policy: policy,
+    query: "the",
+    limit: 5,
+  }
+  let report = must(session.search(opts, rc()), "search ok")
+  assert_true(
+    report.index_chunk_count > 0,
+    msg="facade built a chunk index from the snapshot",
+  )
+}
+
+///|
+test "make_local_source rejects path traversal and accepts a safe subdir" {
+  match @session.make_local_source("/repo", "../escape") {
+    Err(@session.SessionError::InvalidInput(_)) => ()
+    Ok(_) => abort("expected InvalidInput for a '..' subdir")
+    Err(other) => abort("expected InvalidInput, got " + other.kind())
+  }
+  let source = must(@session.make_local_source("/repo", ""), "empty subdir")
+  assert_true(!source.is_remote(), msg="empty subdir yields a local source")
+}
+
+///|
+test "default assembly runs offline through platform:git" {
+  // Real local git binary, no network, no model: dry_run reads the snapshot
+  // from the current worktree via GitCliAccess and returns before any model
+  // call. This proves the default wiring (platform:git + spi fakes) runs.
+  let session = @session.Session::open_default("m", "p", "en")
+  let cwd = match @env.current_dir() {
+    Some(s) => s
+    None => abort("current_dir unavailable")
+  }
+  // Restrict to this package's own directory: small, deterministic, well under
+  // the inventory caps, and guaranteed present in the task worktree.
+  let source = must(
+    @session.make_local_source(cwd, "src/api/session"),
+    "session subdir source",
+  )
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 1000, 10_000_000),
+    "policy",
+  )
+  let base = @usecases.GenerateOptions::default(
+    "run-default", source, policy, "m", "p", "en", "2026-01-01T00:00:00Z",
+  )
+  let report = must(
+    session.generate(with_dry_run(base), rc()),
+    "default dry-run generate",
+  )
+  assert_true(
+    report.snapshot.entry_count() > 0,
+    msg="default assembly read the local git snapshot",
+  )
+  assert_true(
+    report.pages.length() == 0,
+    msg="dry-run produces no pages through the default assembly",
+  )
+}

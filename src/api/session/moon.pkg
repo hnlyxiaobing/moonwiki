@@ -16,4 +16,11 @@
 import {
   "moonwiki/moonwiki/src/app/usecases",
   "moonwiki/moonwiki/src/api/spi",
+  "moonwiki/moonwiki/src/platform/git",
+  "moonwiki/moonwiki/src/platform/local",
 }
+
+// env is only used by the offline default-assembly L0 test (current_dir).
+import {
+  "moonbitlang/core/env",
+} for "test"

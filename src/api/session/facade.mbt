@@ -1,14 +1,17 @@
-// Sync facade: generate / update (api:session@v1).
+// Sync facade: generate / update / validate / search (api:session@v1).
 //
 // Each facade reuses the Session runtime (the held providers) instead of
 // starting a runtime per call. It builds a fresh per-run cancellation token,
 // links the caller's token to it (so caller cancel OR Session::close cancels
 // the run), drives the use case, then clears the in-flight token. A closed
-// Session is rejected before any provider is touched.
+// Session is rejected before any provider is touched; an already-cancelled
+// caller token short-circuits before any work starts.
 //
 // The per-call boilerplate is inlined (not shared through a helper) because
 // MoonBit rejects an unused trait bound under `-d`: each bound is exercised
-// directly by the `@usecases.*` call in the same function body.
+// directly by the `@usecases.*` call in the same function body. Bounds mirror
+// app:usecases@v1 exactly (validate constrains nothing on G/M/E; search only
+// on G; generate/update on G + M).
 
 ///|
 /// Run a full cold-start wiki generation. Reuses the Session's providers;
@@ -26,6 +29,9 @@ pub fn[
 ) -> Result[@usecases.GenerateReport, SessionError] {
   if self.is_closed() {
     return Err(Closed("session is closed"))
+  }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
   }
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
@@ -63,6 +69,9 @@ pub fn[
   if self.is_closed() {
     return Err(Closed("session is closed"))
   }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
@@ -73,6 +82,79 @@ pub fn[
     rc.progress,
   )
   let result = @usecases.update(services, options, run_token)
+  reg.dispose()
+  self.run_token[0] = None
+  match result {
+    Ok(r) => Ok(r)
+    Err(e) => Err(UseCase(e))
+  }
+}
+
+///|
+/// Validate generated wiki pages (markdown structure + internal links;
+/// references only when a snapshot + evidence are supplied). Zero model, zero
+/// network. Constrains only the progress sink + cancellation token, matching
+/// app:usecases@v1.
+pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(
+  self : Session[G, M, E],
+  options : @usecases.ValidateOptions,
+  rc : RunControl[P, C],
+) -> Result[@usecases.ValidateReport, SessionError] {
+  if self.is_closed() {
+    return Err(Closed("session is closed"))
+  }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
+  let run_token = @spi.FakeCancellationToken::make()
+  self.run_token[0] = Some(run_token)
+  let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
+  let services = @usecases.Services::make(
+    self.git,
+    self.model,
+    self.embedding,
+    rc.progress,
+  )
+  let result = @usecases.validate(services, options, run_token)
+  reg.dispose()
+  self.run_token[0] = None
+  match result {
+    Ok(r) => Ok(r)
+    Err(e) => Err(UseCase(e))
+  }
+}
+
+///|
+/// BM25 retrieval over the snapshot's chunk index. Rebuilds the index from the
+/// current snapshot on every call; zero model, zero network. Constrains only
+/// `G : GitAccess` (plus progress + cancellation), matching app:usecases@v1.
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] Session::search(
+  self : Session[G, M, E],
+  options : @usecases.SearchOptions,
+  rc : RunControl[P, C],
+) -> Result[@usecases.SearchReport, SessionError] {
+  if self.is_closed() {
+    return Err(Closed("session is closed"))
+  }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
+  let run_token = @spi.FakeCancellationToken::make()
+  self.run_token[0] = Some(run_token)
+  let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
+  let services = @usecases.Services::make(
+    self.git,
+    self.model,
+    self.embedding,
+    rc.progress,
+  )
+  let result = @usecases.search(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None
   match result {

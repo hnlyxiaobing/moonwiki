@@ -33,3 +33,12 @@
 3. `M0-contract-spi-000`
 
 每项必须依次通过 G1 自检、G3 交叉评审、白名单审计、主控合并及全项目 `moon check` + `moon test`；前一项未置为 `merged`，不得派发后一项。三项全部 merged 后，主控在集成分支再跑一次全量 `moon check` + `moon test`，由用户决定是否进入 W1。
+
+## W0 收尾加固（2026-12-10，主控）
+
+- `.gitattributes` 行尾归一（`mbt/mbti/mbtx/mod/pkg` = LF）+ `_build/` 忽略：根治 `_build/` 与 `.mbti` 假修改噪声。
+- `scripts/gate.mbtx`：G1/G3/CI 单点门禁（fmt --check → check --deny-warn → test → 依赖审计 → 白名单差集 → 可选覆盖率棘轮）；CI 已切换到该脚本。
+- `moon check --deny-warn` 通过：118 条 `[0025] test_unqualified_package` 按编译器诊断位置机械限定 `@spi.`。
+- 基线：覆盖率 `105 uncovered lines / 12 files`；基准见 `docs/tasks/M0-infra-audit-000/report.md §12`（`RepoPath::compare` 75.72 ns、10k `find_entry` 79.78 µs、10k `Snapshot::make` 3.37 ms）。
+- 状态机简化为 `drafted → active → merged | blocked`；合并时 INDEX 更新并入 merge 提交；已合并任务分支全部清理。
+- 待办（W1 前）：worktree 隔离未落实（A3 仍为 degraded）。

@@ -1,5 +1,6 @@
 # Normalize line endings so toolchain-generated files (`.mbti`) never show
 # spurious "modified" states on Windows with core.autocrlf=true.
+/.gitattributes text eol=lf
 *.mbt   text eol=lf
 *.mbti  text eol=lf
 *.mbtx  text eol=lf

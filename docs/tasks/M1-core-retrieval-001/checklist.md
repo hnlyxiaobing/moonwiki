@@ -1,0 +1,28 @@
+# M1-core-retrieval-001 执行检查清单
+
+- [x] 核对 `core:model@v1` 已冻结，`.mbti` 与实现一致（`RepoPath`/`FileEntry`/`FileKind`/`ModelError`）
+- [x] 创建 `src/core/retrieval/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与标准库 `encoding/utf8`
+- [x] 定义 chunk 数据模型：`schema_version`、`id`、`path`、`start_line`、`end_line`、`language`、`kind`、`heading_path`、`content_hash`、`text`
+- [x] `id` 形如 `path#Lstart-Lend`，同内容同定位稳定；`schema_version = 1`
+- [x] 纯函数 `chunk_file(input, policy) -> Result[Array[Chunk], RetrievalError]`，不读盘、不算加密哈希
+- [x] 行区间 1-based 闭区间，切分后连续无缝、无越界、无重叠
+- [x] 最大行数 / 最大字节（UTF-8）上限生效；单行超长时确定性独占一块
+- [x] 文档类识别 heading 层级并生成 `heading_path`；无 heading 时为空
+- [x] `kind` 映射：代码 `code`、文档 `doc`、其余按 `FileKind` 一一映射
+- [x] 纯函数 `tokenize(text, policy) -> Array[Token]`：确定性、语言无关
+- [x] 分词拆分 `camelCase` / `snake_case`，ASCII 大小写归一，Unicode 字母数字保留
+- [x] 分词策略字段显式：最小长度、是否拆分标识符、是否小写、停用词表（空表无隐式停用词）
+- [x] 空文本、非法行区间（0/倒置）、非法策略返回可诊断 `Result` 错误，不 panic
+- [x] 全部公开类型/函数有文档注释；黑盒测试统一使用 `@retrieval.` / `@model.` 限定
+- [x] 未实现 BM25、倒排索引、RRF、embedding（属于 M1-core-retrieval-002）
+- [x] 未读文件系统/网络/环境变量/时钟/随机源；未计算 SHA-256
+- [x] 未修改 `moon.mod`、其他包、`INDEX.md`、`.trae/**`、`scripts/**`
+- [x] 未使用 `panic`/`abort`/`try!` 处理预期失败（仅夹具不可达分支使用 `abort`）
+- [x] `moon fmt` 后 `moon fmt --check` 通过
+- [x] `moon check -d` 零错误零警告
+- [x] `moon test src/core/retrieval -v` 通过，用例数 61（≥ 30）
+- [x] 全量 `moon test` 通过（170 个用例）
+- [x] `moon info` 生成 `pkg.generated.mbti` 并与源码同一提交，无删除行
+- [x] `moon run scripts/audit_deps.mbtx --root .` 退出 0，本包 import 不含上层区
+- [x] `git diff --name-only main..HEAD` 全部落在 `paths_write` 白名单内（gate 白名单审计通过）
+- [x] `report.md` 无未完成项，偏差已声明

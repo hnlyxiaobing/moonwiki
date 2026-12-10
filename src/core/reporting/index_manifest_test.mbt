@@ -1,0 +1,319 @@
+// Blackbox L0 tests for the index manifest contract.
+
+///|
+fn bm25_manifest() -> @reporting.IndexManifest {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc123"),
+      "2026-01-01T00:00:00Z",
+      3,
+      10,
+      ["rust", "moonbit", "rust"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(value) => value
+    Err(e) => abort("fixture: index manifest rejected: " + e.message())
+  }
+}
+
+///|
+test "index manifest exposes the contract fields" {
+  let manifest = bm25_manifest()
+  assert_eq(manifest.schema_version(), 1)
+  assert_eq(manifest.repo_url(), "https://example.com/acme/repo")
+  match manifest.commit() {
+    Some(value) => assert_eq(value, "abc123")
+    None => abort("fixture: git index has a commit")
+  }
+  assert_eq(manifest.generated_at(), "2026-01-01T00:00:00Z")
+  assert_eq(manifest.file_count(), 3)
+  assert_eq(manifest.chunk_count(), 10)
+  assert_eq(manifest.languages().length(), 2)
+  assert_eq(manifest.languages()[0], "moonbit")
+  assert_eq(manifest.languages()[1], "rust")
+  assert_true(manifest.index_mode() == @reporting.IndexMode::Bm25, msg="mode")
+  match manifest.embedding_model() {
+    Some(_) => abort("fixture: bm25 has no embedding model")
+    None => ()
+  }
+  assert_true(manifest.complete(), msg="complete")
+}
+
+///|
+test "index manifest JSON is complete and deterministic" {
+  let first = bm25_manifest().to_json()
+  let second = bm25_manifest().to_json()
+  assert_eq(first, second)
+  let keys : Array[String] = [
+    "\"schema_version\":1", "\"repo_url\":\"https://example.com/acme/repo\"", "\"commit\":\"abc123\"",
+    "\"generated_at\":\"2026-01-01T00:00:00Z\"", "\"file_count\":3", "\"chunk_count\":10",
+    "\"languages\":[\"moonbit\",\"rust\"]", "\"index_mode\":\"bm25\"", "\"embedding_model\":null",
+    "\"complete\":true",
+  ]
+  for key in keys {
+    assert_true(first.contains(key), msg="missing " + key)
+  }
+}
+
+///|
+test "hybrid index requires and serializes an embedding model" {
+  let manifest = match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      None,
+      "2026-01-01T00:00:00Z",
+      1,
+      2,
+      ["moonbit"],
+      @reporting.IndexMode::Hybrid,
+      Some("embed-v1"),
+      false,
+    ) {
+    Ok(value) => value
+    Err(e) => abort("fixture: hybrid manifest rejected: " + e.message())
+  }
+  let json = manifest.to_json()
+  assert_true(json.contains("\"index_mode\":\"hybrid\""), msg="mode")
+  assert_true(
+    json.contains("\"embedding_model\":\"embed-v1\""),
+    msg="embedding model",
+  )
+  assert_true(json.contains("\"commit\":null"), msg="local commit")
+  assert_true(json.contains("\"complete\":false"), msg="incomplete flag")
+}
+
+///|
+test "hybrid index without an embedding model is rejected" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Hybrid,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: hybrid without embedding must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "embedding_model does not match index_mode: hybrid",
+      )
+  }
+}
+
+///|
+test "bm25 index with an embedding model is rejected" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      Some("embed-v1"),
+      true,
+    ) {
+    Ok(_) => abort("fixture: bm25 with embedding must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "embedding_model does not match index_mode: bm25")
+  }
+}
+
+///|
+test "index manifest rejects unsupported schema versions" {
+  match
+    @reporting.IndexManifest::make(
+      2,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: version 2 must be rejected")
+    Err(e) => assert_eq(e.message(), "unsupported schema_version: 2")
+  }
+}
+
+///|
+test "index manifest rejects negative statistics" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      -1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: negative file count must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "value must not be negative: index.file_count")
+  }
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      -1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: negative chunk count must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "value must not be negative: index.chunk_count")
+  }
+}
+
+///|
+test "index manifest rejects credential-bearing repository URLs" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://user:token@example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: credentialed URL must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "repo_url must not contain credentials: https://user:token@example.com/acme/repo",
+      )
+  }
+}
+
+///|
+test "index manifest accepts a scp-style repository location" {
+  let manifest = @reporting.IndexManifest::make(
+    1,
+    "git@example.com:acme/repo.git",
+    Some("abc"),
+    "2026-01-01T00:00:00Z",
+    0,
+    0,
+    [],
+    @reporting.IndexMode::Bm25,
+    None,
+    true,
+  )
+  match manifest {
+    Ok(value) => assert_eq(value.repo_url(), "git@example.com:acme/repo.git")
+    Err(e) => abort("fixture: scp-style URL rejected: " + e.message())
+  }
+}
+
+///|
+test "index manifest requires a generation timestamp" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: empty generated_at must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "field must not be empty: index.generated_at")
+  }
+}
+
+///|
+test "index manifest rejects an empty optional commit and embedding model" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some(" "),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: blank commit must be rejected")
+    Err(e) => assert_eq(e.message(), "field must not be empty: index.commit")
+  }
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit"],
+      @reporting.IndexMode::Hybrid,
+      Some(""),
+      true,
+    ) {
+    Ok(_) => abort("fixture: blank embedding model must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "field must not be empty: index.embedding_model")
+  }
+}
+
+///|
+test "index languages reject blank entries" {
+  match
+    @reporting.IndexManifest::make(
+      1,
+      "https://example.com/acme/repo",
+      Some("abc"),
+      "2026-01-01T00:00:00Z",
+      1,
+      1,
+      ["moonbit", " "],
+      @reporting.IndexMode::Bm25,
+      None,
+      true,
+    ) {
+    Ok(_) => abort("fixture: blank language must be rejected")
+    Err(e) => assert_eq(e.message(), "field must not be empty: index.languages")
+  }
+}
+
+///|
+test "index mode spellings are canonical" {
+  assert_eq(@reporting.IndexMode::Bm25.to_string(), "bm25")
+  assert_eq(@reporting.IndexMode::Hybrid.to_string(), "hybrid")
+}

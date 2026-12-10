@@ -1,0 +1,678 @@
+// `report.json` contract and deterministic serialization (core:reporting@v1).
+//
+// The report is assembled from caller-injected observations: identity fields,
+// the page plan and its outcome, phase timings, token/cost usage, the four
+// validation tallies, coverage and the warning/error lists. This package never
+// reads a clock, environment variable, file or network; timestamps, run
+// identifiers and costs are supplied by the caller.
+//
+// Determinism rules:
+// - every array is sorted by a documented stable key before serialization;
+// - field order in the JSON is fixed;
+// - `report_hash` covers only semantic fields: timestamps, the run id, phase
+//   timings and estimated cost are excluded, and warnings/errors are sorted so
+//   event order cannot change the hash.
+
+///|
+/// The `report.json` schema version emitted by this package.
+pub const REPORT_SCHEMA_VERSION : Int32 = 1
+
+///|
+/// The duration of one pipeline phase.
+///
+/// `millis` is a caller-measured duration, not a timestamp; it is serialized in
+/// the report but deliberately excluded from `report_hash`.
+#derive(Eq, Debug)
+pub struct PhaseTiming {
+  phase : String
+  millis : Int64
+}
+
+///|
+/// Construct a validated phase timing. The phase name must be non-blank and
+/// free of control characters; the duration must be non-negative.
+pub fn PhaseTiming::make(
+  phase : String,
+  millis : Int64,
+) -> Result[PhaseTiming, ReportingError] {
+  match require_text(phase, "phase") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if millis < 0L {
+    return Err(NegativeValue("phase.millis"))
+  }
+  Ok(PhaseTiming::{ phase, millis, })
+}
+
+///|
+/// The phase name.
+pub fn PhaseTiming::phase(self : PhaseTiming) -> String {
+  self.phase
+}
+
+///|
+/// The measured duration in milliseconds.
+pub fn PhaseTiming::millis(self : PhaseTiming) -> Int64 {
+  self.millis
+}
+
+///|
+/// Token usage and estimated cost of one run.
+///
+/// Costs are integer micro-units so the serialized value never depends on
+/// floating-point formatting. The cost is excluded from `report_hash`; token
+/// totals are included.
+#derive(Eq, Debug)
+pub struct Usage {
+  input_tokens : Int64
+  output_tokens : Int64
+  estimated_cost_micros : Int64
+}
+
+///|
+/// Construct validated usage totals. All values must be non-negative.
+pub fn Usage::make(
+  input_tokens : Int64,
+  output_tokens : Int64,
+  estimated_cost_micros : Int64,
+) -> Result[Usage, ReportingError] {
+  if input_tokens < 0L {
+    return Err(NegativeValue("usage.input_tokens"))
+  }
+  if output_tokens < 0L {
+    return Err(NegativeValue("usage.output_tokens"))
+  }
+  if estimated_cost_micros < 0L {
+    return Err(NegativeValue("usage.estimated_cost_micros"))
+  }
+  Ok(Usage::{ input_tokens, output_tokens, estimated_cost_micros, })
+}
+
+///|
+/// Zero usage with zero estimated cost.
+pub fn Usage::zero() -> Usage {
+  Usage::{ input_tokens: 0L, output_tokens: 0L, estimated_cost_micros: 0L, }
+}
+
+///|
+/// The number of input tokens.
+pub fn Usage::input_tokens(self : Usage) -> Int64 {
+  self.input_tokens
+}
+
+///|
+/// The number of output tokens.
+pub fn Usage::output_tokens(self : Usage) -> Int64 {
+  self.output_tokens
+}
+
+///|
+/// The estimated cost in micro-units of the configured currency.
+pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
+  self.estimated_cost_micros
+}
+
+///|
+/// Planned pages and their actual outcome.
+///
+/// Each list is sorted, duplicate-free and must not contain blank page ids. A
+/// page may not appear in both `written` and `failed`. Whether `written` and
+/// `failed` cover the plan is a plan-reconciliation concern owned by the caller;
+/// this package reports both lists verbatim.
+#derive(Eq, Debug)
+pub struct PageReport {
+  planned : Array[String]
+  written : Array[String]
+  failed : Array[String]
+}
+
+///|
+/// Construct a validated page report.
+pub fn PageReport::make(
+  planned : Array[String],
+  written : Array[String],
+  failed : Array[String],
+) -> Result[PageReport, ReportingError] {
+  let planned = match normalize_names(planned, "pages.planned") {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let written = match normalize_names(written, "pages.written") {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let failed = match normalize_names(failed, "pages.failed") {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  for page in written {
+    if contains_name(failed, page) {
+      return Err(PageStatusConflict(page))
+    }
+  }
+  Ok(PageReport::{ planned, written, failed, })
+}
+
+///|
+/// The planned page ids in stable order.
+pub fn PageReport::planned(self : PageReport) -> ArrayView[String] {
+  self.planned.clamped_view()
+}
+
+///|
+/// The page ids that were written successfully, in stable order.
+pub fn PageReport::written(self : PageReport) -> ArrayView[String] {
+  self.written.clamped_view()
+}
+
+///|
+/// The page ids that failed, in stable order.
+pub fn PageReport::failed(self : PageReport) -> ArrayView[String] {
+  self.failed.clamped_view()
+}
+
+///|
+/// Everything the caller observed during a run.
+///
+/// `make` normalizes every list (sort, de-duplicate), rejects blank identity
+/// fields, duplicate phase names and negative usage, and filters blank
+/// warnings/errors so an empty warning list never produces a fake entry.
+/// `generated_at` and `run_id` may be empty but never contain control
+/// characters.
+#derive(Eq, Debug)
+pub struct ReportInput {
+  tool_version : String
+  model : String
+  provider : String
+  language : String
+  generated_at : String
+  run_id : String
+  pages : PageReport
+  phases : Array[PhaseTiming]
+  usage : Usage
+  validation : ValidationSummary
+  coverage : CoverageInput
+  warnings : Array[String]
+  errors : Array[String]
+  cost_capped : Bool
+  partial : Bool
+}
+
+///|
+/// Construct a validated report input. Lists are copied and normalized; the
+/// caller's arrays are not mutated.
+pub fn ReportInput::make(
+  tool_version : String,
+  model : String,
+  provider : String,
+  language : String,
+  generated_at : String,
+  run_id : String,
+  pages : PageReport,
+  phases : Array[PhaseTiming],
+  usage : Usage,
+  validation : ValidationSummary,
+  coverage : CoverageInput,
+  warnings : Array[String],
+  errors : Array[String],
+  cost_capped : Bool,
+  partial : Bool,
+) -> Result[ReportInput, ReportingError] {
+  match require_text(tool_version, "tool_version") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_text(model, "model") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_text(provider, "provider") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_text(language, "language") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_optional_line(generated_at, "generated_at") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_optional_line(run_id, "run_id") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  let phases = match normalize_phases(phases) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  Ok(ReportInput::{
+    tool_version,
+    model,
+    provider,
+    language,
+    generated_at,
+    run_id,
+    pages,
+    phases,
+    usage,
+    validation,
+    coverage,
+    warnings: normalize_messages(warnings),
+    errors: normalize_messages(errors),
+    cost_capped,
+    partial,
+  })
+}
+
+///|
+/// A complete report bound to a snapshot.
+///
+/// The commit and snapshot id come from the snapshot, so the report can never
+/// claim a commit that the analyzed inventory did not observe.
+#derive(Eq, Debug)
+pub struct Report {
+  schema_version : Int32
+  input : ReportInput
+  commit : String?
+  snapshot_id : String
+  coverage : CoverageSummary
+  report_hash : String
+}
+
+///|
+/// Build the final report by aggregating coverage against `snapshot` and
+/// computing the deterministic `report_hash`.
+pub fn Report::make(
+  input : ReportInput,
+  snapshot : @model.Snapshot,
+) -> Result[Report, ReportingError] {
+  let coverage = match CoverageSummary::from_input(snapshot, input.coverage) {
+    Ok(summary) => summary
+    Err(e) => return Err(e)
+  }
+  let report_hash = stable_hash(hash_payload(input, snapshot, coverage))
+  Ok(Report::{
+    schema_version: REPORT_SCHEMA_VERSION,
+    input,
+    commit: snapshot.commit(),
+    snapshot_id: snapshot.snapshot_id(),
+    coverage,
+    report_hash,
+  })
+}
+
+///|
+/// The report schema version.
+pub fn Report::schema_version(self : Report) -> Int32 {
+  self.schema_version
+}
+
+///|
+/// The generated tool version.
+pub fn Report::tool_version(self : Report) -> String {
+  self.input.tool_version
+}
+
+///|
+/// The model identifier.
+pub fn Report::model(self : Report) -> String {
+  self.input.model
+}
+
+///|
+/// The provider identifier.
+pub fn Report::provider(self : Report) -> String {
+  self.input.provider
+}
+
+///|
+/// The output language.
+pub fn Report::language(self : Report) -> String {
+  self.input.language
+}
+
+///|
+/// The caller-supplied generation timestamp. Serialized but excluded from
+/// `report_hash`.
+pub fn Report::generated_at(self : Report) -> String {
+  self.input.generated_at
+}
+
+///|
+/// The caller-supplied run identifier. Serialized but excluded from
+/// `report_hash`.
+pub fn Report::run_id(self : Report) -> String {
+  self.input.run_id
+}
+
+///|
+/// The analyzed commit, or `None` for a local-directory snapshot.
+pub fn Report::commit(self : Report) -> String? {
+  self.commit
+}
+
+///|
+/// The snapshot identity the report covers.
+pub fn Report::snapshot_id(self : Report) -> String {
+  self.snapshot_id
+}
+
+///|
+/// The page plan and outcome.
+pub fn Report::pages(self : Report) -> PageReport {
+  self.input.pages
+}
+
+///|
+/// Phase timings in stable phase-name order.
+pub fn Report::phases(self : Report) -> ArrayView[PhaseTiming] {
+  self.input.phases.clamped_view()
+}
+
+///|
+/// Token usage and estimated cost.
+pub fn Report::usage(self : Report) -> Usage {
+  self.input.usage
+}
+
+///|
+/// The aggregated four-family validation summary.
+pub fn Report::validation(self : Report) -> ValidationSummary {
+  self.input.validation
+}
+
+///|
+/// The aggregated coverage summary.
+pub fn Report::coverage(self : Report) -> CoverageSummary {
+  self.coverage
+}
+
+///|
+/// Warnings in stable text order (duplicates removed, blanks filtered).
+pub fn Report::warnings(self : Report) -> ArrayView[String] {
+  self.input.warnings.clamped_view()
+}
+
+///|
+/// Errors in stable text order (duplicates removed, blanks filtered).
+pub fn Report::errors(self : Report) -> ArrayView[String] {
+  self.input.errors.clamped_view()
+}
+
+///|
+/// Whether the run stopped because the cost cap was reached.
+pub fn Report::cost_capped(self : Report) -> Bool {
+  self.input.cost_capped
+}
+
+///|
+/// Whether the run produced a partial result.
+pub fn Report::partial(self : Report) -> Bool {
+  self.input.partial
+}
+
+///|
+/// The deterministic report identity hash (`fnv1a32:` plus eight lowercase
+/// hexadecimal digits).
+///
+/// It covers semantic fields only. Changing `generated_at`, `run_id`, phase
+/// timings, warning/error order or the estimated cost never changes it.
+pub fn Report::report_hash(self : Report) -> String {
+  self.report_hash
+}
+
+///|
+/// Serialize the report to deterministic JSON (canonical field order, no
+/// insignificant whitespace). The same input always yields byte-equal output.
+pub fn Report::to_json(self : Report) -> String {
+  let input = self.input
+  let mut out = "{"
+  out = out + "\"schema_version\":" + self.schema_version.to_string()
+  out = out + ",\"report_hash\":" + json_string(self.report_hash)
+  out = out + ",\"tool_version\":" + json_string(input.tool_version)
+  out = out + ",\"model\":" + json_string(input.model)
+  out = out + ",\"provider\":" + json_string(input.provider)
+  out = out + ",\"language\":" + json_string(input.language)
+  out = out + ",\"commit\":" + json_optional_string(self.commit)
+  out = out + ",\"snapshot_id\":" + json_string(self.snapshot_id)
+  out = out + ",\"run_id\":" + json_string(input.run_id)
+  out = out + ",\"generated_at\":" + json_string(input.generated_at)
+  out = out + ",\"pages\":" + pages_json(input.pages)
+  out = out + ",\"phases\":" + phases_json(input.phases)
+  out = out + ",\"usage\":" + usage_json(input.usage)
+  out = out + ",\"validation\":" + validation_json(input.validation)
+  out = out + ",\"coverage\":" + coverage_json(self.coverage)
+  out = out + ",\"warnings\":" + json_string_array(input.warnings)
+  out = out + ",\"errors\":" + json_string_array(input.errors)
+  out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
+  out = out + ",\"partial\":" + input.partial.to_string()
+  out + "}"
+}
+
+///|
+/// The canonical payload hashed into `report_hash`.
+///
+/// Deliberately omitted: `generated_at`, `run_id`, `phases` (timings) and
+/// `estimated_cost_micros`.
+fn hash_payload(
+  input : ReportInput,
+  snapshot : @model.Snapshot,
+  coverage : CoverageSummary,
+) -> String {
+  let mut out = "{"
+  out = out + "\"schema_version\":" + REPORT_SCHEMA_VERSION.to_string()
+  out = out + ",\"tool_version\":" + json_string(input.tool_version)
+  out = out + ",\"model\":" + json_string(input.model)
+  out = out + ",\"provider\":" + json_string(input.provider)
+  out = out + ",\"language\":" + json_string(input.language)
+  out = out + ",\"commit\":" + json_optional_string(snapshot.commit())
+  out = out + ",\"snapshot_id\":" + json_string(snapshot.snapshot_id())
+  out = out + ",\"pages\":" + pages_json(input.pages)
+  out = out +
+    ",\"usage\":{\"input_tokens\":" +
+    input.usage.input_tokens.to_string() +
+    ",\"output_tokens\":" +
+    input.usage.output_tokens.to_string() +
+    "}"
+  out = out + ",\"validation\":" + validation_json(input.validation)
+  out = out + ",\"coverage\":" + coverage_json(coverage)
+  out = out + ",\"warnings\":" + json_string_array(input.warnings)
+  out = out + ",\"errors\":" + json_string_array(input.errors)
+  out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
+  out = out + ",\"partial\":" + input.partial.to_string()
+  out + "}"
+}
+
+///|
+/// Serialize the page report object.
+fn pages_json(pages : PageReport) -> String {
+  "{\"planned\":" +
+  json_string_array(pages.planned) +
+  ",\"written\":" +
+  json_string_array(pages.written) +
+  ",\"failed\":" +
+  json_string_array(pages.failed) +
+  "}"
+}
+
+///|
+/// Serialize the phase timing array.
+fn phases_json(phases : Array[PhaseTiming]) -> String {
+  let mut out = "["
+  let mut first = true
+  for phase in phases {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"phase\":" +
+      json_string(phase.phase) +
+      ",\"millis\":" +
+      phase.millis.to_string() +
+      "}"
+  }
+  out + "]"
+}
+
+///|
+/// Serialize the usage object.
+fn usage_json(usage : Usage) -> String {
+  "{\"input_tokens\":" +
+  usage.input_tokens.to_string() +
+  ",\"output_tokens\":" +
+  usage.output_tokens.to_string() +
+  ",\"estimated_cost_micros\":" +
+  usage.estimated_cost_micros.to_string() +
+  "}"
+}
+
+///|
+/// Serialize one error/warning tally.
+fn counts_json(counts : ValidationCounts) -> String {
+  "{\"errors\":" +
+  counts.errors.to_string() +
+  ",\"warnings\":" +
+  counts.warnings.to_string() +
+  "}"
+}
+
+///|
+/// Serialize the validation summary object.
+fn validation_json(summary : ValidationSummary) -> String {
+  let mut out = "{"
+  out = out + "\"references\":" + counts_json(summary.references)
+  out = out + ",\"links\":" + counts_json(summary.links)
+  out = out + ",\"mermaid\":" + counts_json(summary.mermaid)
+  out = out + ",\"frontmatter\":" + counts_json(summary.frontmatter)
+  out = out + ",\"items\":["
+  let mut first = true
+  for item in summary.items {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"category\":" +
+      json_string(item.category.to_string()) +
+      ",\"severity\":" +
+      json_string(item.severity.to_string()) +
+      ",\"code\":" +
+      json_string(item.code) +
+      ",\"count\":" +
+      item.count.to_string() +
+      "}"
+  }
+  out + "]}"
+}
+
+///|
+/// Serialize the coverage summary object.
+fn coverage_json(summary : CoverageSummary) -> String {
+  let mut out = "{"
+  out = out + "\"eligible\":" + summary.eligible.to_string()
+  out = out + ",\"analyzed\":" + summary.analyzed.to_string()
+  out = out + ",\"skipped\":" + summary.skipped.to_string()
+  out = out + ",\"uncovered\":" + summary.uncovered.to_string()
+  out = out + ",\"skipped_reasons\":["
+  let mut first = true
+  for reason in summary.skipped_reasons {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"reason\":" +
+      json_string(reason.reason) +
+      ",\"count\":" +
+      reason.count.to_string() +
+      "}"
+  }
+  out + "]}"
+}
+
+///|
+/// Normalize a list of page ids/package names: validate, sort and de-duplicate.
+fn normalize_names(
+  items : Array[String],
+  field : String,
+) -> Result[Array[String], ReportingError] {
+  let sorted = items.copy()
+  for item in sorted {
+    match require_text(item, field) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
+  let unique : Array[String] = []
+  for item in sorted {
+    let last = unique.length() - 1
+    if last < 0 || unique[last] != item {
+      unique.push(item)
+    }
+  }
+  Ok(unique)
+}
+
+///|
+/// Whether a sorted string array contains `value`.
+fn contains_name(items : Array[String], value : String) -> Bool {
+  match items.search_by(fn(candidate) { candidate == value }) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+/// Sort and de-duplicate phase timings; duplicate phase names are ambiguous
+/// input and rejected.
+fn normalize_phases(
+  phases : Array[PhaseTiming],
+) -> Result[Array[PhaseTiming], ReportingError] {
+  let sorted = phases.copy()
+  sorted.sort_by(fn(a, b) { a.phase.lexical_compare(b.phase) })
+  let unique : Array[PhaseTiming] = []
+  for phase in sorted {
+    let last = unique.length() - 1
+    if last >= 0 && unique[last].phase == phase.phase {
+      return Err(DuplicatePhase(phase.phase))
+    }
+    unique.push(phase)
+  }
+  Ok(unique)
+}
+
+///|
+/// Normalize free-form messages: drop blanks, sort and de-duplicate. Sorting
+/// removes the event order from the serialized report and from `report_hash`.
+fn normalize_messages(items : Array[String]) -> Array[String] {
+  let sorted = items.copy()
+  sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
+  let unique : Array[String] = []
+  for item in sorted {
+    if is_blank(item) {
+      continue
+    }
+    let last = unique.length() - 1
+    if last < 0 || unique[last] != item {
+      unique.push(item)
+    }
+  }
+  unique
+}
+
+///|
+/// Validate a field that may be empty but must not contain control characters.
+fn require_optional_line(
+  text : String,
+  field : String,
+) -> Result[Unit, ReportingError] {
+  if has_control_chars(text) {
+    Err(InvalidText(field))
+  } else {
+    Ok(())
+  }
+}

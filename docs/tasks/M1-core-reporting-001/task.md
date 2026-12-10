@@ -97,3 +97,9 @@ provides: core:reporting@v1
 - 禁止新增公共 Port、全局可变状态或环境开关。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10：在 `.worktrees/M1-core-reporting-001` 完成 `src/core/reporting` 实现与黑盒 L0 测试。
+- `moon check -d` 退出 0；`moon test src/core/reporting -v` 77/77 通过；全仓 `moon test` 559/559 通过。
+- `moon run scripts/audit_deps.mbtx --root .` 退出 0（`packages=7 violations=0`）。
+- `moon info -p src/core/reporting` 生成 `pkg.generated.mbti`，未手改。
+- 详细命令、契约不变量映射与偏差见同目录 `report.md`。

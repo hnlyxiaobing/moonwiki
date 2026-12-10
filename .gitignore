@@ -1,13 +1,10 @@
 # MoonBit build output
 target/
+_build/
 
 # Mooncakes registry modules
 .mooncakes/
 
-# Trae local state (agents/rules stay versioned)
-.trae/*
-!.trae/agents/
-!.trae/rules/
 
 # Trae screenshots
 .screenshots/

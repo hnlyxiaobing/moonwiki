@@ -246,3 +246,192 @@ pub fn UpdateReport::regenerated_count(self : UpdateReport) -> Int32 {
   }
   n
 }
+
+// ===========================================================================
+// M2: validate / search / index / config / doctor DTOs
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// validate
+// ---------------------------------------------------------------------------
+
+///|
+/// One page to validate: its rendered markdown and the optional PageIr JSON
+/// front-matter block used for reference validation.
+pub(all) struct ValidatePageInput {
+  page_id : String
+  markdown : String
+  ir_json : String?
+}
+
+///|
+/// Per-page validation outcome. `unverified` is true when no snapshot was
+/// supplied, so source-line / reference checks could not run (architecture
+/// §6.3: validate must not claim a full pass in that case).
+pub(all) struct PageValidationResult {
+  page_id : String
+  is_ok : Bool
+  error_count : Int32
+  warning_count : Int32
+  unverified : Bool
+}
+
+///|
+/// Inputs for the `validate` use case. `snapshot` is optional: when `None`,
+/// only markdown structure + internal links are validated and every result is
+/// marked `unverified`. `evidence` is the evidence list used by
+/// `document.validate_references`; when empty, reference checks are skipped.
+pub(all) struct ValidateOptions {
+  run_id : String
+  pages : Array[ValidatePageInput]
+  snapshot : @model.Snapshot?
+  evidence : Array[@model.Evidence]
+  allowed_paths : Array[String]
+}
+
+///|
+/// Result of the `validate` use case: the merged report across all pages plus
+/// a per-page breakdown.
+pub(all) struct ValidateReport {
+  run_id : String
+  merged : @document.ValidationReport
+  page_results : Array[PageValidationResult]
+  is_ok : Bool
+  unverified : Bool
+}
+
+// ---------------------------------------------------------------------------
+// search
+// ---------------------------------------------------------------------------
+
+///|
+/// Inputs for the `search` use case (BM25 over the snapshot's chunk index).
+/// Zero model, zero network (architecture §6.3).
+pub(all) struct SearchOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+  query : String
+  limit : Int32
+}
+
+///|
+/// One search hit (a scored chunk).
+pub(all) struct SearchHit {
+  path : String
+  start_line : Int32
+  end_line : Int32
+  score : Double
+  text : String
+}
+
+///|
+/// Result of the `search` use case. `partial` is true when the index was built
+/// over an incomplete manifest (some eligible files failed to read / chunk) —
+/// §6.3 requires that status to be surfaced, never hidden.
+pub(all) struct SearchReport {
+  run_id : String
+  query : String
+  hits : Array[SearchHit]
+  index_chunk_count : Int32
+  partial : Bool
+}
+
+// ---------------------------------------------------------------------------
+// index rebuild
+// ---------------------------------------------------------------------------
+
+///|
+/// Inputs for the `rebuild_index` use case. Index rebuild only refreshes the
+/// retrieval index + manifest; it never calls the model and never advances the
+/// page-generation publish state (architecture §6.3).
+pub(all) struct IndexOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+}
+
+///|
+/// Result of an index rebuild. `files_indexed` counts eligible files that
+/// produced at least one chunk; `partial` is true when any eligible file was
+/// skipped.
+pub(all) struct IndexReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  chunk_count : Int32
+  files_indexed : Int32
+  files_eligible : Int32
+  partial : Bool
+}
+
+// ---------------------------------------------------------------------------
+// config (trust-domain validation)
+// ---------------------------------------------------------------------------
+
+///|
+/// A parsed view of one config source's top-level keys. The use-case layer
+/// does not parse TOML or read files — the caller (api/session) parses the
+/// config and injects this view. `source` labels the origin ("repo" / "user").
+pub(all) struct RepoConfigView {
+  source : String
+  present_keys : Array[String]
+}
+
+///|
+/// One trust-domain violation.
+pub(all) struct ConfigViolation {
+  key : String
+  reason : String
+}
+
+///|
+/// Inputs for the `validate_config` use case: the repository config view (which
+/// must never carry connection / credential / pricing fields per the trust
+/// redlines) and the optional user-level config view (where those fields are
+/// allowed to originate).
+pub(all) struct ConfigOptions {
+  run_id : String
+  repo_config : RepoConfigView
+  user_config : RepoConfigView?
+}
+
+///|
+/// Result of config trust-domain validation. `is_ok` is true only when the
+/// repository config carries none of the forbidden keys.
+pub(all) struct ConfigReport {
+  run_id : String
+  is_ok : Bool
+  violations : Array[ConfigViolation]
+  repo_ok : Bool
+}
+
+// ---------------------------------------------------------------------------
+// doctor (consistency diagnostics)
+// ---------------------------------------------------------------------------
+
+///|
+/// Inputs for the `doctor` use case: the previously generated canonical
+/// snapshot + page states, compared against a freshly built current snapshot
+/// to surface drift / missing pages (architecture §6.3 diagnostics). Zero
+/// model, zero network.
+pub(all) struct DoctorOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+  previous_snapshot : @model.Snapshot
+  previous_pages : Array[@change.PageState]
+}
+
+///|
+/// Result of a consistency diagnostic. `is_consistent` is true when the
+/// current snapshot shows no content/manifest change and no previously
+/// generated page is invalidated or missing.
+pub(all) struct DoctorReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  change_report : @change.ChangeReport
+  drifted_pages : Array[String]
+  missing_pages : Array[String]
+  is_consistent : Bool
+  warnings : Array[String]
+}

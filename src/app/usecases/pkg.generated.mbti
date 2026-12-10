@@ -17,6 +17,8 @@ import {
 }
 
 // Values
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] doctor(Services[G, M, E, P], DoctorOptions, C) -> Result[DoctorReport, UseCaseError]
+
 pub fn from_change(@change.ChangeError) -> UseCaseError
 
 pub fn from_context(@context.ContextError) -> UseCaseError
@@ -39,11 +41,55 @@ pub fn from_spi(@spi.SpiError) -> UseCaseError
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] generate(Services[G, M, E, P], GenerateOptions, C) -> Result[GenerateReport, UseCaseError]
 
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] rebuild_index(Services[G, M, E, P], IndexOptions, C) -> Result[IndexReport, UseCaseError]
+
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] search(Services[G, M, E, P], SearchOptions, C) -> Result[SearchReport, UseCaseError]
+
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] update(Services[G, M, E, P], UpdateOptions, C) -> Result[UpdateReport, UseCaseError]
+
+pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(Services[G, M, E, P], ValidateOptions, C) -> Result[ValidateReport, UseCaseError]
+
+pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_config(Services[G, M, E, P], ConfigOptions, C) -> Result[ConfigReport, UseCaseError]
 
 // Errors
 
 // Types and methods
+pub(all) struct ConfigOptions {
+  run_id : String
+  repo_config : RepoConfigView
+  user_config : RepoConfigView?
+}
+
+pub(all) struct ConfigReport {
+  run_id : String
+  is_ok : Bool
+  violations : Array[ConfigViolation]
+  repo_ok : Bool
+}
+
+pub(all) struct ConfigViolation {
+  key : String
+  reason : String
+}
+
+pub(all) struct DoctorOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+  previous_snapshot : @model.Snapshot
+  previous_pages : Array[@change.PageState]
+}
+
+pub(all) struct DoctorReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  change_report : @change.ChangeReport
+  drifted_pages : Array[String]
+  missing_pages : Array[String]
+  is_consistent : Bool
+  warnings : Array[String]
+}
+
 pub(all) struct GenerateOptions {
   run_id : String
   source : @spi.Source
@@ -88,6 +134,58 @@ pub(all) struct GeneratedPage {
   fingerprint : String
   validation_ok : Bool
   success : Bool
+}
+
+pub(all) struct IndexOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+}
+
+pub(all) struct IndexReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  chunk_count : Int32
+  files_indexed : Int32
+  files_eligible : Int32
+  partial : Bool
+}
+
+pub(all) struct PageValidationResult {
+  page_id : String
+  is_ok : Bool
+  error_count : Int32
+  warning_count : Int32
+  unverified : Bool
+}
+
+pub(all) struct RepoConfigView {
+  source : String
+  present_keys : Array[String]
+}
+
+pub(all) struct SearchHit {
+  path : String
+  start_line : Int32
+  end_line : Int32
+  score : Double
+  text : String
+}
+
+pub(all) struct SearchOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+  query : String
+  limit : Int32
+}
+
+pub(all) struct SearchReport {
+  run_id : String
+  query : String
+  hits : Array[SearchHit]
+  index_chunk_count : Int32
+  partial : Bool
 }
 
 pub struct Services[G, M, E, P] {
@@ -146,6 +244,28 @@ pub(all) enum UseCaseError {
 }
 pub fn UseCaseError::kind(Self) -> String
 pub fn UseCaseError::message(Self) -> String
+
+pub(all) struct ValidateOptions {
+  run_id : String
+  pages : Array[ValidatePageInput]
+  snapshot : @model.Snapshot?
+  evidence : Array[@model.Evidence]
+  allowed_paths : Array[String]
+}
+
+pub(all) struct ValidatePageInput {
+  page_id : String
+  markdown : String
+  ir_json : String?
+}
+
+pub(all) struct ValidateReport {
+  run_id : String
+  merged : @document.ValidationReport
+  page_results : Array[PageValidationResult]
+  is_ok : Bool
+  unverified : Bool
+}
 
 // Type aliases
 

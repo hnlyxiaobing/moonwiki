@@ -264,6 +264,68 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index(
   Ok((chunks, index))
 }
 
+///|
+/// Like `build_chunks_and_index` but also reports how many eligible files were
+/// skipped (read failure / chunk failure), so callers can surface a partial
+/// index (architecture §6.3: a partial index must show partial status).
+fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index_tracked(
+  git : G,
+  handle : @spi.SnapshotHandle,
+  snapshot : @model.Snapshot,
+  cancel : C,
+) -> Result[
+  (Array[@retrieval.Chunk], @retrieval.Bm25Index, Int32),
+  UseCaseError,
+] {
+  let chunks : Array[@retrieval.Chunk] = []
+  let policy = @retrieval.ChunkPolicy::default()
+  let mut skipped : Int32 = 0
+  for entry in snapshot.entries() {
+    if !entry.eligible() {
+      continue
+    }
+    match check_cancel(cancel) {
+      Err(e) => return Err(e)
+      _ => ()
+    }
+    match git.read(handle, entry.path().to_string(), 1048576) {
+      Err(_) => {
+        skipped = skipped + 1
+        continue
+      }
+      Ok(view) => {
+        let text = decode_text(view.content())
+        match
+          @retrieval.ChunkInput::make(
+            entry.path(),
+            entry.language(),
+            entry.kind(),
+            entry.content_hash(),
+            text,
+          ) {
+          Err(_) => {
+            skipped = skipped + 1
+            continue
+          }
+          Ok(input) =>
+            match @retrieval.chunk_file(input, policy) {
+              Ok(more) =>
+                for c in more {
+                  chunks.push(c)
+                }
+              Err(_) => {
+                skipped = skipped + 1
+                continue
+              }
+            }
+        }
+      }
+    }
+  }
+  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
+  Ok((chunks, index, skipped))
+}
+
 // ---------------------------------------------------------------------------
 // Model attempt with budget discipline (the critical §8.1 boundary)
 // ---------------------------------------------------------------------------

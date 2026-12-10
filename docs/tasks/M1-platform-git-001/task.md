@@ -6,7 +6,7 @@ zone: platform
 package: src/platform/git
 subagent: moonbit-platform-dev
 size: L
-status: blocked
+status: dispatched
 paths_write:
   - src/platform/git/**
   - docs/tasks/M1-platform-git-001/task.md
@@ -61,7 +61,7 @@ provides: platform:git@v1
 
 ## 3 输入与依赖
 
-- 上游契约 `api:spi@v1`：`GitAccess`、`Source`、`InventoryPolicy`、`SnapshotHandle`、`ManifestStream`、`FileMetadata`、`ReadOutput`、`ChangeCandidates`、`ChurnData`、`SpiError`、`CancellationToken`，以 `.mbti` 为准。
+- 上游契约 `api:spi@v2`：`GitAccess`、`Source`、`InventoryPolicy`、`SnapshotHandle`、`ManifestStream`、`FileMetadata`、`ReadOutput`、`ChangeCandidates`、`ChurnData`、`SpiError`、`CancellationToken`，以 `.mbti` 为准。
 - 上游契约 `core:model@v1`：`RepoPath`、`FileEntry`、`Snapshot`、`FileKind`、`Sensitivity`，以 `.mbti` 为准。
 - 权威规则：架构 §4.1、§5.1、§6；产品规格 §5.1、§11.1、§12；架构 §13-1（信任域）、§13-7（缓存键与权限）、§13-11（Windows / 锁 / rename 夹具）。
 - 平台适配器纪律：不自行重试、不绕过预算与事件（架构 §5.4）；只有 4 类公共 SPI 是对外契约。

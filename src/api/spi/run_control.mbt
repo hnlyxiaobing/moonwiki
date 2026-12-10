@@ -91,7 +91,11 @@ pub fn RunEvent::timestamp_ns(self : RunEvent) -> Int64? {
 /// The progress sink boundary. `emit` returns `Result` so a failed write of a
 /// key event (usage, budget, page terminal, validation, error, run/stage
 /// terminal) is observable to the caller; it must not be silently dropped.
-pub trait ProgressSink {
+///
+/// Declared `pub(open)` (api:spi@v2) so downstream `cli` / `platform` adapters
+/// can implement it: a plain `pub trait` is readonly and rejects cross-package
+/// `impl` with `[4145]`. The method set and semantics are unchanged.
+pub(open) trait ProgressSink {
   fn emit(Self, event : RunEvent) -> Result[Unit, SpiError]
 }
 
@@ -122,7 +126,11 @@ pub fn CancelRegistration::dispose(self : CancelRegistration) -> Unit {
 /// re-fire callbacks); `is_cancelled` reflects the current state; `on_cancel`
 /// registers a callback that fires once on cancellation and returns a handle
 /// that can `dispose` to unregister.
-pub trait CancellationToken {
+///
+/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
+/// implement it: a plain `pub trait` is readonly and rejects cross-package
+/// `impl` with `[4145]`. The method set and semantics are unchanged.
+pub(open) trait CancellationToken {
   fn is_cancelled(Self) -> Bool
   fn on_cancel(Self, callback : (Unit) -> Unit) -> CancelRegistration
   fn cancel(Self) -> Unit

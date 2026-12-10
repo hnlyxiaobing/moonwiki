@@ -5,7 +5,7 @@ zone: entry
 package: src/api/spi
 subagent: moonbit-entry-dev
 size: S
-status: dispatched
+status: merged
 paths_write:
   - src/api/spi/**
   - docs/tasks/M1-contract-spi-002/task.md

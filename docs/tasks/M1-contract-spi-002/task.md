@@ -6,7 +6,7 @@ zone: entry
 package: src/api/spi
 subagent: moonbit-entry-dev
 size: S
-status: dispatched
+status: merged
 paths_write:
   - src/api/spi/**
   - docs/tasks/M1-contract-spi-002/task.md
@@ -80,3 +80,8 @@ provides: api:spi@v2
 - 禁止用 `panic`/`abort`/`try!` 处理预期失败；返回 `Result` 的函数用 `match`。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10 `moonbit-entry-dev`：按 ICR 将 `GitAccess` / `ModelProvider` / `EmbeddingProvider` / `ProgressSink` / `CancellationToken` 五处 `pub trait` 改为 `pub(open) trait`（4 个文件，方法签名与语义零变更）；`moon info` 重生成 `.mbti`（5 行替换）；新增黑盒 L0 回归 `trait_open_test.mbt`（5 项，跨包 impl 编译并运行通过，[4145] 守卫）。
+- 验收实测：`moon test src/api/spi -v` 65/65（既有 60 + 新增 5）、`moon test` 488/488、`moon check -d` 0、`moon run scripts/audit_deps.mbtx --root .` violations=0、`moon run scripts/gate.mbtx --task M1-contract-spi-002 --base main` → `[GATE] PASS`。详见 `report.md`。
+- 受影响任务：`M1-platform-git-001` 的 `requires` 需由 `api:spi@v1` 升至 `api:spi@v2`（该文件不在本任务 `paths_write`，未修改，交由主控）。
+

@@ -24,7 +24,8 @@
 |---|---|---|---|
 | infra:toolchain@v1 | M0-infra-audit-000 | 已冻结（merged @ 6910642） | moon.mod、A2 PASS/A3 degraded 证据、依赖审计自测、CI 脚手架 |
 | core:model@v1 | M0-contract-model-000 | 已冻结（merged @ 45c05c3） | 工具生成的 .mbti、L0 契约测试（49 项）、最小内存样例 |
-| api:spi@v1 | M0-contract-spi-000 | 已冻结（merged @ 6245faa，G3 R1 闭环） | 工具生成的 .mbti、L0 契约测试（spi 60 项）、Recording/Replay 假实现 |
+| api:spi@v1 | M0-contract-spi-000 | 已被 api:spi@v2 取代（原 merged @ 6245faa） | 工具生成的 .mbti、L0 契约测试（spi 60 项）、Recording/Replay 假实现 |
+| api:spi@v2 | M1-contract-spi-002 | 已冻结（merged @ 6c977ec） | 5 个 SPI trait 改为 pub(open)、既有 60 项 + 跨包 impl 守卫 5 项、Recording/Replay 假实现 |
 | core:inventory@v1 | M1-core-inventory-001 | 已冻结（merged @ fe073e1） | 工具生成的 .mbti、L0 契约测试 67 项、确定性过滤/路径安全策略 |
 | core:graph@v1 | M1-core-graph-001 | 已冻结（merged @ 2cfb512） | 工具生成的 .mbti、L0 契约测试 78 项、包识别/依赖边/入口/置信度 |
 | core:retrieval@v1 | M1-core-retrieval-002 | 已冻结（merged @ 97630b8） | 工具生成的 .mbti、L0 契约测试 111 项、chunk/分词/BM25/RRF |
@@ -144,14 +145,14 @@
 |---|---|---|---|---|---|---|---|---|
 | M1-core-change-001 | 实现清单比较、影响传播与人工修改判定 | src/core/change | M | merged | 无 | core:model@v1, core:graph@v1 | core:change@v1 | moonbit-core-dev |
 | M1-core-reporting-001 | 实现 report.json 契约、覆盖率汇总与确定性序列化 | src/core/reporting | M | merged | 无 | core:model@v1 | core:reporting@v1 | moonbit-core-dev |
-| M1-platform-git-001 | 实现 GitAccess 本地/bare 快照、plumbing 与 diff/churn | src/platform/git | L | blocked | 无 | api:spi@v1（ICR 后升 v2）, core:model@v1 | platform:git@v1 | moonbit-platform-dev |
+| M1-platform-git-001 | 实现 GitAccess 本地/bare 快照、plumbing 与 diff/churn | src/platform/git | L | dispatched | 无 | api:spi@v2, core:model@v1 | platform:git@v1 | moonbit-platform-dev |
 | M1-platform-local-001 | 实现本地 FS 原子写、路径安全、进程/锁/journal 与 HTTP-TLS 配置 | src/platform/local | L | merged | 无 | none | platform:local@v1 | moonbit-platform-dev |
-| M1-contract-spi-002 | 开放 api:spi 五类 trait 以支持跨包适配器 | src/api/spi | S | dispatched | 无 | core:model@v1 | api:spi@v2 | moonbit-entry-dev |
+| M1-contract-spi-002 | 开放 api:spi 五类 trait 以支持跨包适配器 | src/api/spi | S | merged | 无 | core:model@v1 | api:spi@v2 | moonbit-entry-dev |
 
 ### W2 契约修订（ICR）
 
 - 缺陷：`api:spi@v1` 的 5 个 SPI trait 声明为只读 `pub trait`，跨包 `impl` 报 `[4145] Cannot implement trait ... because it is readonly`；仓库外最小复现确认 `pub(open) trait` 可解。
-- 经用户授权创建 `M1-contract-spi-002`（provides `api:spi@v2`）；该任务合并后，`M1-platform-git-001` 的 requires 升至 `api:spi@v2` 并补 5 个转发 `impl`，再走 G1/G3/G2。
+- 经用户授权创建 `M1-contract-spi-002`（provides `api:spi@v2`），已 merged；`M1-platform-git-001` 的 requires 已升至 `api:spi@v2`，补 5 个转发 `impl` 后再走 G1/G3/G2。
 - 影响面：`platform/git` 及后续所有 model/embedding provider 适配器。
 
 ### W2 已知风险（合并后跟踪）

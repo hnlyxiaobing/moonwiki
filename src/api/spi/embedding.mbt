@@ -274,7 +274,11 @@ fn opt_s(s : String?) -> String {
 /// The embedding extension boundary. No retry method and no hidden retry policy.
 /// `embed` checks the cancellation token and returns `Err(Cancelled)` instead
 /// of a fabricated response.
-pub trait EmbeddingProvider {
+///
+/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
+/// implement it: a plain `pub trait` is readonly and rejects cross-package
+/// `impl` with `[4145]`. The method set and semantics are unchanged.
+pub(open) trait EmbeddingProvider {
   /// Declared capabilities of this provider/model.
   fn capabilities(Self) -> EmbeddingCapabilities
   /// Embed one batch. An empty batch is `Err(EmptyBatch)`; expected failures

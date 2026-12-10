@@ -1,4 +1,4 @@
-// api/spi: public SPI contract (api:spi@v1).
+// api/spi: public SPI contract (api:spi@v2; open traits since v2).
 // Only depends on core/model and the standard library; must not import the
 // root api, app, cli, platform or eval (enforced by scripts/audit_deps.mbtx).
 import {

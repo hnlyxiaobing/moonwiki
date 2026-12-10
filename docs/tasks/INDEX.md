@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W4（usecases/session/eval/ICR(session v2)/cli 全部 merged；出口覆盖率阈值 600，待实测裁决） |
+| 当前波次 | W4 已完成（5 任务全 merged；出口覆盖率阈值 1050，用户裁决；实测 1010 uncovered / 97 files，test 956）；暂停，待 W5 派发 |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -37,9 +37,9 @@
 | platform:local@v1 | M1-platform-local-001 | 已冻结（merged @ 398389f） | 工具生成的 .mbti、L0 契约测试 83 项、路径安全/原子写/锁/journal/进程/HTTP 配置 |
 | platform:git@v1 | M1-platform-git-001 | 已冻结（merged @ 40cd609） | 工具生成的 .mbti、L0 契约测试 64 项、本地/bare 快照、plumbing、diff/churn、子进程环境净化 |
 | core:reporting@v1 | M1-core-reporting-001 | 已冻结（merged @ f4852b2） | 工具生成的 .mbti、L0 契约测试 82 项、report.json 契约/覆盖率汇总/确定性序列化/manifest |
-| app:usecases@v1 | M1-app-usecases-001 | 已冻结（merged，W4 批1；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 17 项、7 用例门面编排 + 公共 DTO/错误；仅依赖 core + runner + 注入 spi，不 import 具体 provider |
-| api:session@v1 | M1-entry-api-session-001 | 已冻结（merged，W4 批2；已被 v2 取代，见 M1-icr-api-session-v2-001；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 9 项、Session 生命周期 + 同步门面 + 默认组装根；显式持有 provider 无全局单例，close 幂等，取消传播；仅依赖 usecases + spi + platform，不 import cli/eval |
-| api:session@v2 | M1-icr-api-session-v2-001 | 已冻结（merged，W4 ICR；哈希见 W4 波次报告） | v1 全部内容 + `pub type` 重导出 11 个 DTO/UseCaseError + `Session::rebuild_index` 门面；下游可经 `@session.*` 合规消费，无需 import app；纯 additive，v1 调用方零破坏 |
+| app:usecases@v1 | M1-app-usecases-001 | 已冻结（merged @ 92e9d38，W4 批1） | 工具生成的 .mbti、L0 测试 17 项、7 用例门面编排 + 公共 DTO/错误；仅依赖 core + runner + 注入 spi，不 import 具体 provider |
+| api:session@v1 | M1-entry-api-session-001 | 已冻结（merged @ c55b484，W4 批2；已被 v2 取代，见 M1-icr-api-session-v2-001） | 工具生成的 .mbti、L0 测试 9 项、Session 生命周期 + 同步门面 + 默认组装根；显式持有 provider 无全局单例，close 幂等，取消传播；仅依赖 usecases + spi + platform，不 import cli/eval |
+| api:session@v2 | M1-icr-api-session-v2-001 | 已冻结（merged @ 422b323，W4 ICR） | v1 全部内容 + `pub type` 重导出 11 个 DTO/UseCaseError + `Session::rebuild_index` 门面；下游可经 `@session.*` 合规消费，无需 import app；纯 additive，v1 调用方零破坏 |
 
 ## W0 合并队列
 
@@ -273,6 +273,34 @@
 
 - `app:usecases@v1` G3 记录 2 项 major：(1) `generate.mbt` 全失败时缺 `success_count==0` 守卫，空集被 publish 拒绝导致提前 return、丢失 partial 报告且无 L0；(2) ICR 绕行向 PublishTransaction 注入结构上空闲账本绕过预算守卫，待 `app:runner@v1` `is_idle` 修复后移除双账本与手工 `pending_count()` 守卫。1 项 minor 见该任务 review.md。
 - `[ICR] app:runner@v1` `BudgetLedger::is_idle()` 契约过严：实现要求 `committed_tokens==0 && committed_cost_cents==0`，而文档描述为无 pending 预留；导致结算了真实模型花费的运行 publish 失败。usecases 区内绕行未改 runner；待后续 runner 修复任务裁决（仅检查 `pending_count()==0`）。本波次不连真实模型，L0 不受影响。
-- `M1-eval-001` G3 记录 1 项 major（本波次豁免）：`src/eval` 直 `import app/usecases`，根因是 `Session` 公共签名引用 `@usecases.*` DTO 而 session 未重导出；`audit_deps` Eval 分支返回 None 故门禁合规，但分层债务需在 `M1-icr-api-session-v2-001` 升 v2 重导出 DTO 后清理（届时 eval/cli 均可改为仅 import `@session`）。4 项 minor 见该任务 review.md；其中 report.md 原声称"两次请求共享同一指纹、指纹不含消息体"与二进制实测不符（实测 `key0_eq_key1=False`、指纹含 system/user），已在 G2 合并时据实更正，断言与实现未动。
+- `M1-eval-001` G3 记录 1 项 major（本波次豁免）：`src/eval` 直 `import app/usecases`，根因是 `Session` 公共签名引用 `@usecases.*` DTO 而 session 未重导出；`audit_deps` Eval 分支返回 None 故门禁合规。该分层债务的解锁条件 `M1-icr-api-session-v2-001` 已 merged @ 422b323（升 v2 重导出 DTO），v2 打通后 eval/cli 现均可改为仅 import `@session`，但该清理不属 W4 范围，留作后续小任务跟踪。4 项 minor 见该任务 review.md；其中 report.md 原声称"两次请求共享同一指纹、指纹不含消息体"与二进制实测不符（实测 `key0_eq_key1=False`、指纹含 system/user），已在 G2 合并时据实更正，断言与实现未动。
+
+### W4 出口门禁
+
+- `moon run scripts/gate.mbtx --coverage-max 1050` → `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`（956/956）、`[PASS] dependency audit`、`[SKIP] whitelist (no --task)`、`[PASS] coverage (1010 uncovered lines, baseline 1050)`、`[GATE] PASS`。
+- 覆盖率阈值由 W3 的 600 上调至 **1050**（用户裁决）；实测 1010 uncovered / 97 files，增量为 W4 新增 5 包（app/usecases、api/session、api/session v2 ICR、eval、cli）的错误与防御分支；未删测试、未写空测试。
+- 五任务合并提交：usecases `92e9d38`、session `c55b484`、eval `8f1aaa9`、ICR(session v2) `422b323`、cli `30f427e`；每次合并后 main 全量 gate 即时复跑 PASS；所有 worktree 与 `task/*` 分支已清理，main 干净（仅主检出）。
+- 流程偏差：cli 初派核对契约时发现 `api:session@v1` 不可合规消费（DTO 未重导出 + 缺 `rebuild_index` 门面），按 ICR 流程新增 `M1-icr-api-session-v2-001` 升 v2 后重派 cli；期间 origin 前进 3 提交（模块重命名 `moonwiki/moonwiki`→`hnlyxiaobing/moonwiki` 等），session 分支经合 main + 同步前缀修复（`0494b61`）后并入。均已沉淀，不影响交付。
+
+### W4 交付摘要
+
+| task_id | 交付 | 主要公共 API | .mbti | 包内测试 | G1/G3/G2 |
+|---|---|---|---|---|---|
+| M1-app-usecases-001 | 7 用例门面编排（generate/update/validate/search/index/config/doctor）+ 公共 DTO/错误 | DTO（`GenerateOptions` 等）、`UseCaseError`、7 个用例函数 | 工具生成，同提交，删除 0 | 17 | PASS / PASS(2 major,1 minor) / PASS |
+| M1-entry-api-session-001 | Session 运行时、同步门面、默认组装根 | `Session` 生命周期 + generate/update/validate/search 门面 | 工具生成，同提交，删除 0 | 9 | PASS / PASS(0 blocker,4 minor) / PASS |
+| M1-icr-api-session-v2-001 | ICR：`pub type` 重导出 11 个 DTO/UseCaseError + `Session::rebuild_index` 门面（升 api:session@v2） | 11 个 `pub type` 重导出 + `rebuild_index`（纯 additive，v1 零破坏） | 工具生成，+23/删除 0 | 14 | PASS / PASS(0 问题) / PASS |
+| M1-entry-cli-001 | 命令分发、参数解析、退出码映射（仅 cli）、`--json` NDJSON 事件流 | 无 provides（可执行包 `pkgtype executable`）；DTO 经 `@session.*` 消费，不 import app | 工具生成，同提交，删除 0 | 40 | PASS / PASS(3 minor) / PASS |
+| M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | 无 provides（可执行包）；run/record/replay 三模式 | 工具生成，同提交，删除 0 | 7 | PASS / PASS(1 major 豁免,4 minor) / PASS |
+
+> 全模块测试总数 956（W4 开局 878，净增 78）。`api:session@v1` 已被 `@v2` 取代但保留冻结行供追溯；cli/eval provides 为 none，不进契约表。每个任务的 G1 均由主控在 worktree 绝对路径亲自复跑（`isolation: worktree`），G3 均由非作者的新 moonbit-reviewer 执行。
+
+### W4 未实测 / unverified
+
+- 真实 model / embedding provider 连接、真实网络、企业代理与 CA 链未执行（W4 仅 L0 离线；provider 适配归 M2，本波次不派发、不声称覆盖）。
+- 跨平台（三平台构建、路径/锁/rename 语义）未实测；覆盖率数值来自当前 Windows 工具链。
+- 崩溃恢复（runner 发布事务三阶段真实进程崩溃）、`reserve → settle` 跨进程争用未实测（承自 W3）。
+- 远程 git（clone/fetch/鉴权）、子进程全环境净化仍为 `unverified`（承自 W2）。
+- cli 二进制的真实端到端（连真实模型生成 wiki）未实测；本次仅离线 fake provider 验证退出码、NDJSON 形态与凭据红线。
+- eval 的 rubric judge / 断言支持度归 L3/M4，未实现（非偏差）；eval 直 import app/usecases 的分层债务清理（改用 `@session.*`）已由 v2 解锁但不属 W4 范围，留后续小任务。
 
 

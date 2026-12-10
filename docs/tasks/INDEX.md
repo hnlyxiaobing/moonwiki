@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W3（plan/context/runner 全部 merged；覆盖率阈值待定） |
+| 当前波次 | W3（plan/context/runner 全部 merged；出口覆盖率阈值 600，gate PASS） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -203,4 +203,46 @@
 - `moon run scripts/taskcodec.mbtx queue` → 6 项依赖序输出。
 - `moon run scripts/gate.mbtx` → `[GATE] PASS`（fmt/check/test/依赖审计）。
 - `moon run scripts/gate.mbtx --json` → `{"tool":"gate","gate":"PASS",...}`。
+
+## W3 任务（M1 并行批次 3）
+
+状态口径：`drafted → dispatched → merged | blocked`。本波次同样以 `dispatched` 承载执行中状态（taskcodec 仍不接受 `active`）。
+
+| task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
+|---|---|---|---|---|---|---|---|---|
+| M1-core-plan-001 | 实现统一单调规划器（scope + pages + token 预算） | src/core/plan | M | merged | 无 | core:model@v1, core:inventory@v1, core:graph@v1 | core:plan@v1 | moonbit-core-dev |
+| M1-core-context-001 | 实现证据表、上下文打包与版本化 prompt | src/core/context | M | merged | 无 | core:model@v1, core:retrieval@v1, core:document@v1, core:reporting@v1 | core:context@v1 | moonbit-core-dev |
+| M1-app-runner-001 | 实现 DAG 调度、预算账本、取消传播与发布事务骨架 | src/app/runner | M | merged | M1-core-plan-001, M1-core-context-001 | core:model@v1, core:change@v1, core:reporting@v1, core:plan@v1, core:context@v1, api:spi@v2 | app:runner@v1 | moonbit-app-dev |
+
+### W3 调度形态
+
+- 真实并行度为 2：plan 与 context 的 `paths_write` 两两不相交，可并行；runner 的 `requires` 含 `core:plan@v1` / `core:context@v1`，preflight 强制要求两者已在 INDEX 登记冻结，故 runner 必须在二者合并后串行派发。
+- 这是并行计划的真实形态（并行度 = requires 契约已就绪的子任务数），非纪律偏差。
+
+### W3 出口门禁
+
+- `moon run scripts/gate.mbtx --coverage-max 600` → `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`（878/878）、`[PASS] dependency audit`（12 packages / 0 violations）、`[SKIP] whitelist (no --task)`、`[PASS] coverage (597 uncovered lines, baseline 600)`、`[GATE] PASS`。
+- 覆盖率阈值由 W2 的 500 上调至 **600**（用户裁决）；实测 597 uncovered / 72 files，增量为 W3 新增三包（plan/context/runner，约 85 源文件）的错误与防御分支；未删测试、未写空测试。
+- 三任务合并提交：plan `f1be760`、context `3299f6f`、runner `2e0e51e`；合并后 main 全量 gate PASS，runner worktree 与 `task/M1-app-runner-001` 分支已清理。
+
+### W3 交付摘要
+
+| task_id | 交付 | 主要公共 API | .mbti | 测试 | G1/G3/G2 |
+|---|---|---|---|---|---|
+| core-plan-001 | scope + pages + token 预算 + 单调收缩 | `PlanInput`、`Plan`、`plan`、预算与收缩策略 | 新增，同提交，删除 0 | 33 | PASS / PASS / PASS |
+| core-context-001 | 证据表、context 打包、版本化 prompt | `EvidenceTable`、`ContextBundle`、`pack_context`、prompt 版本化 | 新增，同提交，删除 0 | 33 | PASS / PASS / PASS |
+| app-runner-001 | DAG、预算账本、调度器、发布事务 | `BudgetCaps`、`BudgetLedger`、`DAG`、`Scheduler`、`PublishTransaction`、`RunnerError` | 新增，同提交，删除 0 | 58 | PASS / PASS(1 轮) / PASS |
+
+### W3 已知风险（合并后跟踪，均不阻塞）
+
+- `app:runner@v1`：G3 记录 6 项 minor——`NodeId::make` catch-all 错误静默兜底、`NodeId::make_unchecked` 对外暴露、`DAGNode.is_cancelled` 语义双重、`SchedulerEventFeed::emit` 返回 Unit（关键事件 sink 失败不可观测）、`BudgetLedger` 经 Array 引用共享未注释、report.md 偏差声明不准确。详见 `docs/tasks/M1-app-runner-001/review.md`。
+- `core:plan@v1` / `core:context@v1` 的剩余 minor 见各任务 review.md。
+- 执行者漏跑 `moon fmt`，由主控补提 `fix(app/runner): moon fmt`（`4e6f069`）后 gate 转绿；执行者声称“gate/audit_deps 未执行”已由主控亲测推翻（两项均 PASS）。该偏差按“子 agent 报告不可信、主控必复核”处理，已在本波次沉淀。
+
+### W3 未实测 / unverified
+
+- 真实 model / embedding provider 连、真实网络、企业代理与 CA 链未执行（W3 仅 L0 离线）。
+- 跨平台（三平台构建、路径/锁/rename 语义）未实测；覆盖率数值来自当前 Windows 工具链。
+- runner 发布事务三阶段的真实进程崩溃恢复未实测；`reserve → settle` 的并发争用在单进程夹具下验证，跨进程未验证。
+- 远程 git（clone/fetch/鉴权）、子进程全环境净化仍为 `unverified`（承自 W2）。
 

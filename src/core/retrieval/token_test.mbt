@@ -8,6 +8,15 @@ test "tokenize returns nothing for empty text" {
 }
 
 ///|
+test "tokenize folds ASCII uppercase only" {
+  let tokens = @retrieval.tokenize("CAFÉ", @retrieval.TokenPolicy::default())
+  assert_true(
+    join_strings(token_texts(tokens), "|") == "cafÉ",
+    msg=join_strings(token_texts(tokens), "|"),
+  )
+}
+
+///|
 test "tokenize splits camelCase identifiers" {
   let tokens = @retrieval.tokenize(
     "fooBarBaz",

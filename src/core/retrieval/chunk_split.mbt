@@ -123,7 +123,7 @@ pub fn chunk_file(
       []
     }
     let chunk = match
-      Chunk::make(
+      Chunk::make_checked(
         input.path(),
         start + 1,
         stop,
@@ -191,23 +191,29 @@ fn join_lines(lines : Array[String], start : Int32, stop : Int32) -> String {
 ///|
 /// Parse an ATX heading line `#`..`######` followed by a space/end.
 ///
-/// Returns the level and the trimmed heading text; returns `None` for seven or
-/// more hashes, for a `#` not followed by whitespace (e.g. `#include`) and for
-/// an empty heading.
+/// Up to three leading spaces are allowed (CommonMark). Returns the level and
+/// the trimmed heading text; returns `None` for seven or more hashes, for a
+/// `#` not followed by whitespace (e.g. `#include`), for an empty heading, for
+/// four or more leading spaces and for any non-space indentation.
 fn parse_heading(line : String) -> (Int32, String)? {
   let chars = line.to_array()
   let n = chars.length()
+  let mut start = 0
+  while start < n && start < 3 && chars[start] == ' ' {
+    start = start + 1
+  }
   let mut hashes = 0
-  while hashes < n && hashes < 7 && chars[hashes] == '#' {
+  while start + hashes < n && hashes < 7 && chars[start + hashes] == '#' {
     hashes = hashes + 1
   }
   if hashes == 0 || hashes > 6 {
     return None
   }
-  if hashes < n && !chars[hashes].is_whitespace() {
+  let after = start + hashes
+  if after < n && !chars[after].is_whitespace() {
     return None
   }
-  let mut text_start = hashes
+  let mut text_start = after
   while text_start < n && chars[text_start].is_whitespace() {
     text_start = text_start + 1
   }
@@ -222,29 +228,98 @@ fn parse_heading(line : String) -> (Int32, String)? {
 }
 
 ///|
+/// Detect a Markdown code-fence run at the start of a line.
+///
+/// Up to three leading spaces are allowed, followed by a run of at least three
+/// backticks or tildes. Returns the fence character, its run length and the
+/// index just after the run. Whether the line opens or closes a fence is
+/// decided by `heading_paths`.
+fn fence_run(line : String) -> (Char, Int32, Int32)? {
+  let chars = line.to_array()
+  let n = chars.length()
+  let mut start = 0
+  while start < n && start < 3 && chars[start] == ' ' {
+    start = start + 1
+  }
+  if start >= n {
+    return None
+  }
+  let marker = chars[start]
+  if marker != '`' && marker != '~' {
+    return None
+  }
+  let mut end = start
+  while end < n && chars[end] == marker {
+    end = end + 1
+  }
+  if end - start < 3 {
+    return None
+  }
+  Some((marker, end - start, end))
+}
+
+///|
+/// Whether `chars[end..]` contains only whitespace.
+fn only_whitespace_from(chars : Array[Char], end : Int32) -> Bool {
+  let mut i = end
+  while i < chars.length() {
+    if !chars[i].is_whitespace() {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
 /// Compute the heading hierarchy in effect at every line.
 ///
 /// A heading line belongs to its own heading section, so the heading on line
-/// `i` is applied before recording the path for `i`.
+/// `i` is applied before recording the path for `i`. Fenced code blocks
+/// (backtick or tilde fences) are skipped: their content never opens a heading.
+/// Setext headings are outside the v1 contract and are not recognised.
 fn heading_paths(lines : Array[String]) -> Array[Array[String]] {
   let out : Array[Array[String]] = []
   let levels : Array[Int32] = []
   let texts : Array[String] = []
+  let mut fence_marker : Char? = None
+  let mut fence_length = 0
   let mut i = 0
   let n = lines.length()
   while i < n {
-    match parse_heading(lines[i]) {
-      Some((level, text)) => {
-        let mut keep = levels.length()
-        while keep > 0 && levels[keep - 1] >= level {
-          keep = keep - 1
+    let line = lines[i]
+    let mut is_heading = false
+    match fence_run(line) {
+      Some((marker, length, end)) =>
+        match fence_marker {
+          None => {
+            fence_marker = Some(marker)
+            fence_length = length
+          }
+          Some(opened) =>
+            if marker == opened &&
+              length >= fence_length &&
+              only_whitespace_from(line.to_array(), end) {
+              fence_marker = None
+              fence_length = 0
+            }
         }
-        levels.truncate(keep)
-        texts.truncate(keep)
-        levels.push(level)
-        texts.push(text)
+      None => if fence_marker is None { is_heading = true }
+    }
+    if is_heading {
+      match parse_heading(line) {
+        Some((level, text)) => {
+          let mut keep = levels.length()
+          while keep > 0 && levels[keep - 1] >= level {
+            keep = keep - 1
+          }
+          levels.truncate(keep)
+          texts.truncate(keep)
+          levels.push(level)
+          texts.push(text)
+        }
+        None => ()
       }
-      None => ()
     }
     out.push(texts.copy())
     i = i + 1

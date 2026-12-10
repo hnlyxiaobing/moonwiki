@@ -413,7 +413,11 @@ pub(all) struct ChurnData {
 /// The Git extension boundary. Implementations live in `platform/**`; the
 /// in-package `FakeGitAccess` is an offline test double. No method may retry,
 /// read the clock, or access configuration on its own.
-pub trait GitAccess {
+///
+/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
+/// implement it: a plain `pub trait` is readonly and rejects cross-package
+/// `impl` with `[4145]`. The method set and semantics are unchanged.
+pub(open) trait GitAccess {
   /// Materialize a snapshot for `source` under `policy`. Cancellation before or
   /// during preparation yields `Err(Cancelled)`. Generic over the token type
   /// because MoonBit traits are not first-class types; the bound exposes only

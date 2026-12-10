@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W2（进行中；change merged，reporting/local 修复中，git 等待 ICR） |
+| 当前波次 | W2（4 任务 + ICR 全部 merged；覆盖率实测 486 uncovered lines，待用户裁决阈值） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |

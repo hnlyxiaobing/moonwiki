@@ -1,0 +1,189 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/app/runner"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/api/spi",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/plan",
+}
+
+// Values
+pub fn node_id_for_path(@graph.PackagePath) -> NodeId
+
+pub fn snapshot_has_source(@model.Snapshot) -> Bool
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct BudgetCaps {
+  max_tokens : Int64
+  max_cost_cents : Int64
+}
+pub fn BudgetCaps::make(Int64, Int64) -> Self
+pub fn BudgetCaps::max_cost_cents(Self) -> Int64
+pub fn BudgetCaps::max_tokens(Self) -> Int64
+pub fn BudgetCaps::unlimited() -> Self
+
+pub struct BudgetLedger {
+  caps : BudgetCaps
+  reserves : Array[Reserve]
+  committed_tokens : Array[Int64]
+  committed_cost_cents : Array[Int64]
+}
+pub fn BudgetLedger::cancel(Self, String) -> Result[Unit, RunnerError]
+pub fn BudgetLedger::caps(Self) -> BudgetCaps
+pub fn BudgetLedger::committed_cost_cents(Self) -> Int64
+pub fn BudgetLedger::committed_tokens(Self) -> Int64
+pub fn BudgetLedger::is_idle(Self) -> Bool
+pub fn BudgetLedger::make(BudgetCaps) -> Self
+pub fn BudgetLedger::pending_cost_cents(Self) -> Int64
+pub fn BudgetLedger::pending_count(Self) -> Int32
+pub fn BudgetLedger::pending_tokens(Self) -> Int64
+pub fn BudgetLedger::reserve(Self, String, Int64, Int64) -> Result[Reserve, RunnerError]
+pub fn BudgetLedger::settle(Self, String, Int64, Int64) -> Result[Unit, RunnerError]
+
+pub struct DAG {
+  nodes : Array[DAGNode]
+  predecessors : Array[Array[NodeId]]
+  successors : Array[Array[NodeId]]
+  order : Array[Array[Int32]]
+}
+pub fn DAG::add_edge(Self, NodeId, NodeId) -> Result[Unit, RunnerError]
+pub fn DAG::add_node(Self, DAGNode) -> Result[Unit, RunnerError]
+pub fn DAG::cancel_all(Self) -> Unit
+pub fn DAG::cancel_node(Self, NodeId) -> Result[Unit, RunnerError]
+pub fn DAG::is_complete(Self) -> Bool
+pub fn DAG::make() -> Self
+pub fn DAG::mark_settled(Self, NodeId) -> Result[Unit, RunnerError]
+pub fn DAG::node_count(Self) -> Int32
+pub fn DAG::nodes(Self) -> ArrayView[DAGNode]
+pub fn DAG::ready_nodes(Self) -> Array[NodeId]
+pub fn DAG::topological_order(Self) -> ArrayView[Int32]
+
+pub struct DAGNode {
+  id : NodeId
+  payload : String
+  cancelled : Array[Bool]
+}
+pub fn DAGNode::id(Self) -> NodeId
+pub fn DAGNode::is_cancelled(Self) -> Bool
+pub fn DAGNode::make(NodeId, String) -> Self
+pub fn DAGNode::mark_cancelled(Self) -> Unit
+pub fn DAGNode::payload(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NodeId {
+  id : String
+}
+pub fn NodeId::id(Self) -> String
+pub fn NodeId::make(String) -> Result[Self, RunnerError]
+pub fn NodeId::make_unchecked(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PublishPhase {
+  Idle
+  ArtifactsWritten
+  ManifestCommitted
+  StateCommitted
+  PartialPublished(String)
+}
+pub fn PublishPhase::label(Self) -> String
+
+pub struct PublishTransaction {
+  run_id : String
+  phase : Array[PublishPhase]
+  artifacts : Array[String]
+  manifest_blob : Array[String?]
+  report_blob : Array[String?]
+  state_blob : Array[String?]
+  log : Array[String]
+  budget : BudgetLedger
+}
+pub fn PublishTransaction::add_artifact(Self, String) -> Result[Unit, RunnerError]
+pub fn PublishTransaction::bind_manifest_and_report(Self, String, String) -> Result[Unit, RunnerError]
+pub fn PublishTransaction::commit_state(Self) -> Result[Unit, RunnerError]
+pub fn PublishTransaction::emit_artifacts(Self) -> Result[Unit, RunnerError]
+pub fn PublishTransaction::log(Self) -> ArrayView[String]
+pub fn PublishTransaction::partial_publish(Self, String) -> Result[Unit, RunnerError]
+pub fn PublishTransaction::phase(Self) -> PublishPhase
+pub fn PublishTransaction::run_id(Self) -> String
+pub fn PublishTransaction::start(String, BudgetLedger) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Reserve {
+  id : String
+  tokens : Int64
+  cost_cents : Int64
+}
+pub fn Reserve::cost_cents(Self) -> Int64
+pub fn Reserve::id(Self) -> String
+pub fn Reserve::make(String, Int64, Int64) -> Self
+pub fn Reserve::tokens(Self) -> Int64
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RunnerError {
+  BudgetExceeded(String)
+  ReserveNotFound(String)
+  Cancelled(String)
+  DAGError(String)
+  SchedulerError(String)
+  PublishError(String)
+  Spi(String)
+  Internal(String)
+}
+pub fn RunnerError::from_spi(@spi.SpiError) -> Self
+pub fn RunnerError::kind(Self) -> String
+pub fn RunnerError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SchedStep {
+  node_id : NodeId
+  package_root : String
+  step_index : Int32
+}
+pub fn SchedStep::make_step(NodeId, String, Int32) -> Self
+pub fn SchedStep::node_id(Self) -> NodeId
+pub fn SchedStep::package_root(Self) -> String
+pub fn SchedStep::step_index(Self) -> Int32
+
+pub struct Scheduler {
+  run_id : String
+  lock : WorkspaceWriteLock
+  dag : DAG
+  steps : Array[SchedStep]
+  feed : SchedulerEventFeed
+  built : Array[Bool]
+}
+pub fn Scheduler::build_from_plan(Self, @plan.PlanResult) -> Result[Unit, RunnerError]
+pub fn Scheduler::dag(Self) -> DAG
+pub fn Scheduler::feed(Self) -> SchedulerEventFeed
+pub fn Scheduler::is_built(Self) -> Bool
+pub fn Scheduler::lock(Self) -> WorkspaceWriteLock
+pub fn Scheduler::make(String, Int32) -> Result[Self, RunnerError]
+pub fn Scheduler::refresh(Self) -> Array[NodeId]
+pub fn Scheduler::run_id(Self) -> String
+pub fn Scheduler::steps(Self) -> ArrayView[SchedStep]
+
+pub struct SchedulerEventFeed {
+  capacity : Int32
+  events : Array[String]
+}
+pub fn SchedulerEventFeed::emit(Self, String) -> Unit
+pub fn SchedulerEventFeed::events(Self) -> ArrayView[String]
+pub fn SchedulerEventFeed::make(Int32) -> Result[Self, RunnerError]
+pub fn SchedulerEventFeed::size(Self) -> Int32
+
+pub struct WorkspaceWriteLock {
+  held : Array[Bool]
+}
+pub fn WorkspaceWriteLock::acquire(Self) -> Result[Unit, RunnerError]
+pub fn WorkspaceWriteLock::is_held(Self) -> Bool
+pub fn WorkspaceWriteLock::make() -> Self
+pub fn WorkspaceWriteLock::release(Self) -> Unit
+
+// Type aliases
+
+// Traits

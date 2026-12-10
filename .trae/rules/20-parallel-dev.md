@@ -29,6 +29,7 @@ globs: docs/tasks/**
 
 - 并行任务必须在独立 worktree 中执行：`moon run scripts/worktree.mbtx add <task-id>`，目录为 `<repo>/.worktrees/<task-id>`，分支 `task/<task-id>`。
 - 派发消息必须给出 worktree 绝对路径，并要求所有命令以该路径为 cwd；文件读写一律用绝对路径，禁止在主检出直接改源码。
+- cwd 已是 worktree 绝对路径时直接执行 `git`/`moon`；不要再叠加 `git -C .worktrees/<id>` 这类相对路径（W3 实测因此报 `cannot change to`）。
 - 每个任务在 worktree 内先跑 `moon run scripts/gate.mbtx --task <task-id> --base main`，再交回主控；主控合并后执行 `remove <task-id> --delete-branch`。
 - 禁止在 `.worktrees/**` 内再创建 worktree；`.worktrees/` 已在 `.gitignore`。
 - 若无法创建 worktree，任务串行执行并在 report 标 `degraded`；gate 的 `[INFO] isolation:` 行是判定依据。

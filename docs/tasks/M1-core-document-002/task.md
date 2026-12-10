@@ -106,5 +106,6 @@ provides: core:document@v1
 - 偏差说明：见 `report.md §6`（heading level 变体受 `Int32` payload 限制未携带块路径；
   frontmatter 校验消费 `FrontmatterDraft` 而非解析 YAML；Mermaid 禁用词为安全优先的子串匹配；
   `stateDiagram-v2` 按规格不接受）。
-- G1 自检结果：`[GATE] PASS`；`moon test src/core/document -v` 111 passed / 0 failed；全仓 426 passed；
-  `moon check -d` 零诊断；`audit: packages=6 violations=0`；whitelist 审计通过（15 个源码文件，全部在 `paths_write`）。
+- G1 自检结果：`[GATE] PASS`；`moon test src/core/document -v` 118 passed / 0 failed（G3 major 修复后）；
+  全仓 426 passed；`moon check -d` 零诊断；`audit: packages=6 violations=0`；whitelist 审计通过
+  （19 个文件，全部在 `paths_write`）。G3 major 修复提交 `b7027d7`，证据见 `report.md §8`。

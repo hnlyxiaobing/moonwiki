@@ -4,7 +4,8 @@
 - 分支：`task/M1-core-document-002`
 - worktree：`D:\MoonBit\moonwiki\.worktrees\M1-core-document-002`（main = `a3ee86c`，001 已合并）
 - 源码 + 测试 + `.mbti` 提交：`860f6e0`（`feat(core/document): reference, link, frontmatter and Mermaid validation`）
-- 本报告、`checklist.md` 与 `task.md §7` 随后以文档提交追加到同一分支。
+- G3 major 修复提交：`b7027d7`（`fix(core/document): narrow raw HTML detection and reject URL userinfo`）
+- 本报告、`checklist.md` 与 `task.md §7` 随后以文档提交追加到同一分支（G3 修复证据见 §8）。
 
 ## 1 上游契约核对
 
@@ -41,12 +42,12 @@
 | # | 命令 | 结果 |
 |---|---|---|
 | 1 | `moon run scripts/gate.mbtx --task M1-core-document-002 --base main` | `[GATE] PASS`；`[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (15 changed files, all within paths_write)`；`[INFO] isolation: worktree` |
-| 2 | `moon test src/core/document -v` | `Total tests: 111, passed: 111, failed: 0`（001 基线 56 + 本任务 55） |
+| 2 | `moon test src/core/document -v` | `Total tests: 118, passed: 118, failed: 0`（001 基线 56 + 本任务 62） |
 | 3 | `moon info` + `git diff main -- src/core/document/pkg.generated.mbti` | 删除行 `0`、新增 141 行（脚本统计排除 `---` 头） |
 | 4 | `moon run scripts/audit_deps.mbtx --root .` | 退出 0：`audit: packages=6 violations=0`；本包 import 仅 `core/model` |
 | 5 | `moon check -d` | 0 错误、0 警告 |
 | 6 | `moon test`（全仓） | `Total tests: 426, passed: 426, failed: 0` |
-| 7 | `git diff --name-only main..HEAD` | 源码提交 15 个文件，全部位于 `src/core/document/**`；加本任务 3 个白名单文档后 18 个，仍全部在 `paths_write` 内 |
+| 7 | `git diff --name-only main..HEAD` | 19 个文件：`src/core/document/**` 源码与测试 16 个 + 3 个白名单任务文档，全部在 `paths_write` 内 |
 
 契约子集覆盖（每条不变量都有 L0 用例）：
 
@@ -100,8 +101,53 @@
    属于安全优先的刻意收紧（产品规格要求“不输出坏图”）；已在文档注释中说明。
 5. **`stateDiagram-v2` 不被接受**：任务书与产品规格只列 `stateDiagram`，本实现严格按五类白名单。
 6. 未新增 `moon.pkg` import；未修改 `moon.mod`、`INDEX.md`、`scripts/**`、`.trae/**`、其他包。
+7. **G3 major 修复带来的语义收紧/放宽**（详见 §8）：raw HTML 判定从“任意 `<`/`>`”改为“HTML 标签起始”，
+   裸 `>`、blockquote、Mermaid `-->` 不再误拒；绝对 `http(s)` target 的 authority 含 `@` 一律拒绝，
+   防止凭据进入 URL/citation。两项均为安全与正确性修复，未改变公开签名。
 
 ## 7 结论
 
-任务范围内四类校验与 `core:document@v1` 新增 API 实现完成；包内 111 个 L0 用例、全仓 426 个用例全部通过，
+任务范围内四类校验与 `core:document@v1` 新增 API 实现完成；G3 major 修复后包内 118 个 L0 用例全部通过，
 `moon check -d` 零诊断，依赖审计与白名单审计通过，`[GATE] PASS`；`.mbti` 相对 001 删除行 0。
+
+## 8 G3 major 修复记录（用户裁决：先修后合）
+
+### 8.1 问题
+
+`validate_markdown_links` 旧实现把任意 `>` 与 `<` 都判为 raw HTML。这与同包合法输出冲突：
+
+- `render.mbt` 对 inference 固定输出 `> 推断：…`（产品规格 §8.2）；
+- Mermaid 围栏内的箭头 `-->`。
+
+对整页调用该函数会把这些合法内容判成 `UnsafeLink`（过拒绝）。
+
+### 8.2 修复
+
+1. **只识别真正的 HTML 标签起始**：复用 `has_raw_html`（`<` 后接 ASCII 字母、`/` 或 `!`）判定
+   `<script`、`<img`、`<a `、`</div>`、`<!--`。裸 `>`、blockquote、`-->`、以及 `1 < 2` 这类裸 `<` 不再误判。
+2. **拒绝 URL userinfo 凭据**（reviewer 标记的凭据红线）：新增 `authority_has_userinfo`，
+   `check_link_target` 对绝对 `http(s)` target 检查 authority，含 `@` 的 `https://user:token@host/...`
+   直接 `UnsafeLink`。因此 `LinkResolver::make(Remote, remote_base=...)` 无法把带 token 的 URL 写进 citation；
+   即使调用方把该 URL 放进 `allowed_hrefs`，Markdown 扫描仍拒绝。
+3. 未改动任何既有断言；仅追加 7 个新 L0 用例（`links_regression_test.mbt`）。
+
+### 8.3 新增 L0
+
+- inference blockquote `> 推断：…` 通过；
+- Mermaid `flowchart TD` + `A --> B` 通过；
+- `1 < 2 and 3 > 2 and a < b` 通过；
+- `<script>`、`<img src=...>`、`<a href=...>`、`<!-- -->`、`</div>` 仍被拒；
+- `javascript:`、data URI 仍被拒；
+- `https://token@...`、`https://user:secret@...` 作为 remote base 被拒；
+- 被 allowlist 的 userinfo URL 仍被拒。
+
+### 8.4 修复后门禁（commit `b7027d7`）
+
+| 命令 | 结果 |
+|---|---|
+| `moon check -d` | 退出 0，零错误零警告 |
+| `moon test src/core/document -v` | `Total tests: 118, passed: 118, failed: 0` |
+| `moon run scripts/gate.mbtx --task M1-core-document-002 --base main` | `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[PASS] whitelist audit (19 changed files, all within paths_write)`、`[GATE] PASS` |
+| `moon info` + `git diff main -- .../pkg.generated.mbti` | 本次修复未改公开签名，`.mbti` 无变化；相对上一提交与 001 基线删除行均为 0 |
+
+范围外 minor（`click`/`data:` 子串过宽、`is_rfc3339_utc` 月日校验、`order` 字面量）按指示未改。

@@ -47,7 +47,9 @@
 ## 5 验收命令（任务书 §5）
 
 - [x] `moon run scripts/gate.mbtx --task M1-core-document-002 --base main` → `[GATE] PASS`
-- [x] `moon test src/core/document -v` → 111 passed / 0 failed（≥65）
+- [x] `moon test src/core/document -v` → 118 passed / 0 failed（≥65；G3 major 修复后新增 7 个用例）
+- [x] G3 major 修复：裸 `>`/blockquote/Mermaid `-->` 不再误判 raw HTML；`<script>`/`<img>`/`<a href>` 仍拒绝
+- [x] 凭据红线：remote base / 绝对 target 的 authority 含 userinfo（`@`）被拒，补 L0
 - [x] `.mbti` 相对 001 基线删除行 = 0
 - [x] `moon run scripts/audit_deps.mbtx --root .` → 退出 0，`violations=0`
 - [x] `git diff --name-only main..HEAD` ⊆ `paths_write`

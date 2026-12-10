@@ -1,0 +1,352 @@
+----
+import {
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/async/fs" @fs,
+  "moonbitlang/core/async/process" @process,
+}
+----
+
+// Single-source quality gate for MoonWiki.
+//
+// Used by all three gate roles so nobody re-implements the checks:
+//   - G1 self-check (executor)
+//   - G3 cross review (moonbit-reviewer)
+//   - CI baseline (.github/workflows/ci.yml)
+//
+// Usage (run from the module root):
+//   moon run scripts/gate.mbtx
+//   moon run scripts/gate.mbtx --task M0-contract-spi-000 --base main
+//
+// Steps, in order:
+//   1. moon fmt --check
+//   2. moon check --deny-warn      (warnings are errors)
+//   3. moon test
+//   4. moon run scripts/audit_deps.mbtx --root .
+//   5. whitelist audit: every file in `git diff --name-only <base>..HEAD`
+//      must match a `paths_write` glob from docs/tasks/<task>/task.md
+//      (supported forms: exact path, or `dir/**` prefix).
+//
+// Expected failures print a diagnostic and exit non-zero; never panic.
+
+///|
+fn matches(pattern : String, path : String) -> Bool {
+  if pattern.has_suffix("/**") {
+    let prefix = pattern[: pattern.length() - 3].to_owned() + "/"
+    path.has_prefix(prefix)
+  } else {
+    pattern == path
+  }
+}
+
+///|
+fn is_allowed(path : String, patterns : Array[String]) -> Bool {
+  for p in patterns {
+    if matches(p, path) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Parse the `paths_write:` list from a task book's YAML frontmatter.
+/// Only the first block is read; parsing stops at the next top-level key.
+fn parse_paths_write(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut in_block = false
+  for line in text.split("\n") {
+    let t : String = line.trim().to_owned()
+    if t == "paths_write:" {
+      in_block = true
+      continue
+    }
+    if in_block {
+      if t.has_prefix("- ") {
+        out.push(t[2:].trim().to_owned())
+      } else if t.length() > 0 && !t.has_prefix("#") {
+        in_block = false
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Parse a non-negative decimal integer; returns -1 on invalid input.
+fn parse_uint(s : String) -> Int {
+  if s.length() == 0 {
+    return -1
+  }
+  let mut acc = 0
+  for c in s {
+    let d = c.to_int() - '0'.to_int()
+    if d < 0 || d > 9 {
+      return -1
+    }
+    acc = acc * 10 + d
+  }
+  acc
+}
+
+///|
+fn print_tail(label : String, text : String) -> Unit {
+  let lines : Array[StringView] = text.split("\n").collect()
+  let n = lines.length()
+  let start = if n > 30 { n - 30 } else { 0 }
+  println(label + " (last " + (n - start).to_string() + " lines):")
+  for j in start..<n {
+    let l : String = lines[j].to_owned()
+    if l.length() > 0 {
+      println("  " + l)
+    }
+  }
+}
+
+///|
+async fn run_step(
+  root : String,
+  name : String,
+  program : String,
+  cmd_args : Array[String],
+) -> Bool {
+  let result = try {
+    @process.run(program, cmd_args, stdout=Collect, cwd=root)
+  } catch {
+    _ => {
+      println("[FAIL] " + name + " (cannot spawn " + program + ")")
+      return false
+    }
+  }
+  if result.exit_code != 0 {
+    println("[FAIL] " + name + " (exit " + result.exit_code.to_string() + ")")
+    let out = try {
+      result.stdout_text()
+    } catch {
+      _ => ""
+    }
+    print_tail("stdout", out)
+    return false
+  }
+  println("[PASS] " + name)
+  true
+}
+
+///|
+async fn check_whitelist(root : String, task_id : String, base : String) -> Bool {
+  let task_rel = "docs/tasks/" + task_id + "/task.md"
+  let task_abs = if root == "." { task_rel } else { root + "/" + task_rel }
+  let text = try {
+    @fs.read_text(task_abs)
+  } catch {
+    _ => {
+      println("[FAIL] whitelist: cannot read " + task_rel)
+      return false
+    }
+  }
+  let patterns = parse_paths_write(text)
+  if patterns.length() == 0 {
+    println("[FAIL] whitelist: no paths_write entries in " + task_rel)
+    return false
+  }
+  let result = try {
+    @process.run(
+      "git",
+      ["diff", "--name-only", base + "..HEAD"],
+      stdout=Collect,
+      cwd=root,
+    )
+  } catch {
+    _ => {
+      println("[FAIL] whitelist: cannot run git")
+      return false
+    }
+  }
+  if result.exit_code != 0 {
+    println("[FAIL] whitelist: git diff exited " + result.exit_code.to_string())
+    return false
+  }
+  let stdout = try {
+    result.stdout_text()
+  } catch {
+    _ => ""
+  }
+  let violations : Array[String] = []
+  let mut changed = 0
+  for line in stdout.split("\n") {
+    let p : String = line.trim().to_owned()
+    if p.length() > 0 {
+      changed = changed + 1
+      if !is_allowed(p, patterns) {
+        violations.push(p)
+      }
+    }
+  }
+  if violations.length() > 0 {
+    println(
+      "[FAIL] whitelist audit: " +
+      violations.length().to_string() +
+      " file(s) outside paths_write",
+    )
+    for v in violations {
+      println("  - " + v)
+    }
+    return false
+  }
+  println(
+    "[PASS] whitelist audit (" +
+    changed.to_string() +
+    " changed files, all within paths_write)",
+  )
+  true
+}
+
+///|
+/// Ratchet check for coverage: fail when uncovered lines exceed `max_uncovered`.
+/// Only used at wave exits (W0/W1/...), not on every commit.
+async fn check_coverage(root : String, max_uncovered : Int) -> Bool {
+  let result = try {
+    @process.run("moon", ["coverage", "analyze"], stdout=Collect, cwd=root)
+  } catch {
+    _ => {
+      println("[FAIL] coverage: cannot spawn moon coverage")
+      return false
+    }
+  }
+  if result.exit_code != 0 {
+    println("[FAIL] coverage: analyze exited " + result.exit_code.to_string())
+    return false
+  }
+  let out = try {
+    result.stdout_text()
+  } catch {
+    _ => ""
+  }
+  let mut total : Int? = None
+  for line in out.split("\n") {
+    let l : String = line.trim().to_owned()
+    if l.has_prefix("Total:") {
+      let mut acc = 0
+      let mut seen = false
+      for c in l[6:].to_owned() {
+        let d = c.to_int() - '0'.to_int()
+        if d >= 0 && d <= 9 {
+          acc = acc * 10 + d
+          seen = true
+        } else if seen {
+          break
+        }
+      }
+      if seen {
+        total = Some(acc)
+      }
+    }
+  }
+  match total {
+    Some(n) =>
+      if n > max_uncovered {
+        println(
+          "[FAIL] coverage: " +
+          n.to_string() +
+          " uncovered lines exceeds baseline " +
+          max_uncovered.to_string(),
+        )
+        return false
+      } else {
+        println(
+          "[PASS] coverage (" +
+          n.to_string() +
+          " uncovered lines, baseline " +
+          max_uncovered.to_string() +
+          ")",
+        )
+      }
+    None => {
+      println("[FAIL] coverage: cannot parse total from moon coverage output")
+      return false
+    }
+  }
+  true
+}
+
+///|
+async fn note_dirty_tree(root : String) -> Unit {
+  let result = try {
+    @process.run("git", ["status", "--porcelain"], stdout=Collect, cwd=root)
+  } catch {
+    _ => return
+  }
+  let stdout = try {
+    result.stdout_text()
+  } catch {
+    _ => return
+  }
+  if stdout.trim().to_owned().length() > 0 {
+    println("[WARN] working tree is not clean; whitelist covers committed diff only")
+  }
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  let mut root = "."
+  let mut task : String? = None
+  let mut base = "main"
+  let mut coverage_max = 0
+  let mut i = 1
+  while i < args.length() {
+    let a = args[i]
+    if a == "--root" && i + 1 < args.length() {
+      root = args[i + 1]
+      i = i + 2
+    } else if a == "--task" && i + 1 < args.length() {
+      task = Some(args[i + 1])
+      i = i + 2
+    } else if a == "--base" && i + 1 < args.length() {
+      base = args[i + 1]
+      i = i + 2
+    } else if a == "--coverage-max" && i + 1 < args.length() {
+      coverage_max = parse_uint(args[i + 1])
+      if coverage_max < 0 {
+        println("--coverage-max expects a non-negative integer")
+        @env.exit(2)
+      }
+      i = i + 2
+    } else {
+      println("unknown or incomplete argument: " + a)
+      @env.exit(2)
+    }
+  }
+  note_dirty_tree(root) |> ignore
+  if !run_step(root, "fmt --check", "moon", ["fmt", "--check"]) {
+    @env.exit(1)
+  }
+  if !run_step(root, "check --deny-warn", "moon", ["check", "-d"]) {
+    @env.exit(1)
+  }
+  if !run_step(root, "test", "moon", ["test"]) {
+    @env.exit(1)
+  }
+  if !run_step(
+    root,
+    "dependency audit",
+    "moon",
+    ["run", "scripts/audit_deps.mbtx", "--root", "."],
+  ) {
+    @env.exit(1)
+  }
+  match task {
+    Some(id) =>
+      if !check_whitelist(root, id, base) {
+        @env.exit(1)
+      }
+    None => println("[SKIP] whitelist audit (no --task given)")
+  }
+  if coverage_max > 0 {
+    if !check_coverage(root, coverage_max) {
+      @env.exit(1)
+    }
+  } else {
+    println("[SKIP] coverage ratchet (no --coverage-max given)")
+  }
+  println("[GATE] PASS")
+}

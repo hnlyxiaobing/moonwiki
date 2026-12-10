@@ -36,26 +36,16 @@ jobs:
           moon version --all
           moon version --all | grep -F "${MOON_VERSION}"
 
-      - name: Format check
+      - name: Gate (fmt --check, check --deny-warn, test, dependency audit)
         shell: bash
-        run: moon fmt --check
-
-      - name: Check
-        shell: bash
-        run: moon check
-
-      - name: Test
-        shell: bash
-        run: moon test
-
-      - name: Native build
-        shell: bash
-        run: moon build --target native
-
-      - name: Audit root (native)
-        shell: bash
-        run: moon run --target native scripts/audit_deps.mbtx --root .
+        run: |
+          set -euo pipefail
+          moon run scripts/gate.mbtx
 
       - name: Audit self-test
         shell: bash
         run: moon run scripts/audit_deps.mbtx --self-test
+
+      - name: Native build
+        shell: bash
+        run: moon build --target native

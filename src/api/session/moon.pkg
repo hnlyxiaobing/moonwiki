@@ -1,0 +1,19 @@
+// api/session: default assembly root + public Session facade (api:session@v1).
+//
+// api is the single default assembly root (architecture §4.3 / §5.4): this
+// package owns the `Session` runtime lifecycle, exposes a sync facade that
+// reuses the Session runtime across calls, and wires platform:git (GitAccess)
+// + platform:local (path safety) + the spi fakes into a concrete default
+// Session. It depends only on app/usecases, api/spi and platform/*; the
+// dependency audit forbids it from importing cli or eval.
+//
+// Explicit imports follow the frozen requires contract:
+//   - app:usecases@v1   — generate / update / validate / search facades + DTOs
+//   - api:spi@v2        — GitAccess / ModelProvider / EmbeddingProvider /
+//     ProgressSink / CancellationToken + the offline fakes
+//   - platform:git@v1   — GitCliAccess (GitAccess over the system git binary)
+//   - platform:local@v1 — path safety helpers used at the assembly boundary
+import {
+  "moonwiki/moonwiki/src/app/usecases",
+  "moonwiki/moonwiki/src/api/spi",
+}

@@ -9,23 +9,69 @@ import {
 // Values
 pub const CHUNK_SCHEMA_VERSION : Int32 = 1
 
+pub const DEFAULT_BM25_B : Double = 0.75
+
+pub const DEFAULT_BM25_K1 : Double = 1.2
+
 pub const DEFAULT_CHUNK_MAX_BYTES : Int32 = 8000
 
 pub const DEFAULT_CHUNK_MAX_LINES : Int32 = 200
 
 pub const DEFAULT_LOWERCASE : Bool = true
 
+pub const DEFAULT_RRF_K : Int32 = 60
+
 pub const DEFAULT_SPLIT_IDENTIFIERS : Bool = true
 
 pub const DEFAULT_TOKEN_MIN_LENGTH : Int32 = 1
 
+pub const INDEX_SCHEMA_VERSION : Int32 = 1
+
+pub fn build_index(Array[Chunk], Bm25Params) -> Bm25Index
+
+pub fn build_index_with_policy(Array[Chunk], Bm25Params, TokenPolicy) -> Bm25Index
+
 pub fn chunk_file(ChunkInput, ChunkPolicy) -> Result[Array[Chunk], RetrievalError]
+
+pub fn fuse(Array[Array[String]], Int32) -> Array[FusedResult]
+
+pub fn fuse_default(Array[Array[String]]) -> Array[FusedResult]
+
+pub fn search(Bm25Index, Array[Token], Int32) -> Array[ScoredChunk]
 
 pub fn tokenize(String, TokenPolicy) -> Array[Token]
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Bm25Index {
+  schema_version : Int32
+  params : Bm25Params
+  entries : Array[ChunkEntry]
+  document_frequencies : Array[TermFrequency]
+  total_token_count : Int32
+}
+pub fn Bm25Index::average_token_count(Self) -> Double
+pub fn Bm25Index::document_frequencies(Self) -> Array[TermFrequency]
+pub fn Bm25Index::document_frequency(Self, String) -> Int32
+pub fn Bm25Index::entries(Self) -> Array[ChunkEntry]
+pub fn Bm25Index::is_empty(Self) -> Bool
+pub fn Bm25Index::length(Self) -> Int32
+pub fn Bm25Index::params(Self) -> Bm25Params
+pub fn Bm25Index::schema_version(Self) -> Int32
+pub fn Bm25Index::total_token_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct Bm25Params {
+  k1 : Double
+  b : Double
+}
+pub fn Bm25Params::b(Self) -> Double
+pub fn Bm25Params::default() -> Self
+pub fn Bm25Params::k1(Self) -> Double
+pub fn Bm25Params::make(Double, Double) -> Result[Self, RetrievalError]
+
 #derive(Eq, @debug.Debug)
 pub struct Chunk {
   schema_version : Int32
@@ -46,10 +92,22 @@ pub fn Chunk::id(Self) -> String
 pub fn Chunk::kind(Self) -> ChunkKind
 pub fn Chunk::language(Self) -> String
 pub fn Chunk::make(@model.RepoPath, Int32, Int32, String, @model.FileKind, Array[String], String, String) -> Result[Self, RetrievalError]
+pub fn Chunk::make_checked(@model.RepoPath, Int32, Int32, String, @model.FileKind, Array[String], String, String) -> Result[Self, RetrievalError]
 pub fn Chunk::path(Self) -> String
 pub fn Chunk::schema_version(Self) -> Int32
 pub fn Chunk::start_line(Self) -> Int32
 pub fn Chunk::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ChunkEntry {
+  chunk : Chunk
+  token_count : Int32
+  term_frequencies : Array[TermFrequency]
+}
+pub fn ChunkEntry::chunk(Self) -> Chunk
+pub fn ChunkEntry::term_frequencies(Self) -> Array[TermFrequency]
+pub fn ChunkEntry::term_frequency(Self, String) -> Int32
+pub fn ChunkEntry::token_count(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct ChunkInput {
@@ -88,6 +146,14 @@ pub fn ChunkPolicy::max_bytes(Self) -> Int32
 pub fn ChunkPolicy::max_lines(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
+pub struct FusedResult {
+  id : String
+  score : Double
+}
+pub fn FusedResult::id(Self) -> String
+pub fn FusedResult::score(Self) -> Double
+
+#derive(Eq, @debug.Debug)
 pub enum RetrievalError {
   EmptyText
   EmptyLanguage
@@ -95,8 +161,26 @@ pub enum RetrievalError {
   InvalidLineRange(String)
   InvalidChunkPolicy(String)
   InvalidTokenPolicy(String)
+  InvalidBm25Params(String)
+  InconsistentChunkText(String)
 }
 pub fn RetrievalError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ScoredChunk {
+  chunk : Chunk
+  score : Double
+}
+pub fn ScoredChunk::chunk(Self) -> Chunk
+pub fn ScoredChunk::score(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub struct TermFrequency {
+  term : String
+  frequency : Int32
+}
+pub fn TermFrequency::frequency(Self) -> Int32
+pub fn TermFrequency::term(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct Token {

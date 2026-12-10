@@ -84,6 +84,11 @@ pub struct Chunk {
 /// The identifier is derived deterministically as `path#Lstart-Lend`; the
 /// schema version is fixed to `CHUNK_SCHEMA_VERSION`. Illegal ranges, an empty
 /// language or an empty content hash yield `Err`, never a panic.
+///
+/// This constructor validates the interval shape only and does not inspect
+/// `text`: metadata-only callers may supply any text. When the chunk text is
+/// available, prefer `Chunk::make_checked`, which additionally requires the
+/// text to contain exactly `end_line - start_line + 1` physical lines.
 pub fn Chunk::make(
   path : @model.RepoPath,
   start_line : Int32,
@@ -124,6 +129,63 @@ pub fn Chunk::make(
     content_hash,
     text,
   })
+}
+
+///|
+/// Construct a chunk and cross-check its text against the declared interval.
+///
+/// Besides every `Chunk::make` validation, the chunk text must contain exactly
+/// `end_line - start_line + 1` physical lines, where an empty string counts as
+/// one blank line and lines are separated by `"\n"`. A chunk text is therefore
+/// always consistent with its 1-based closed line interval. `chunk_file` uses
+/// this constructor, so every chunk produced by the package satisfies the
+/// invariant. Mismatches yield `Err(InconsistentChunkText(...))`, never a panic.
+pub fn Chunk::make_checked(
+  path : @model.RepoPath,
+  start_line : Int32,
+  end_line : Int32,
+  language : String,
+  kind : @model.FileKind,
+  heading_path : Array[String],
+  content_hash : String,
+  text : String,
+) -> Result[Chunk, RetrievalError] {
+  let chunk = match
+    Chunk::make(
+      path, start_line, end_line, language, kind, heading_path, content_hash, text,
+    ) {
+    Ok(chunk) => chunk
+    Err(e) => return Err(e)
+  }
+  let expected = end_line - start_line + 1
+  let actual = physical_line_count(text)
+  if actual != expected {
+    return Err(
+      InconsistentChunkText(
+        "text has " +
+        actual.to_string() +
+        " line(s) but the interval expects " +
+        expected.to_string(),
+      ),
+    )
+  }
+  Ok(chunk)
+}
+
+///|
+/// Number of physical lines in `text`; the empty string has one blank line.
+///
+/// This is the same line model used by `chunk_file` before joining: lines are
+/// separated by `"\n"` and a trailing newline therefore denotes a final empty
+/// line.
+fn physical_line_count(text : String) -> Int32 {
+  let mut count = 1
+  for c in text {
+    if c == '\n' {
+      count = count + 1
+    }
+  }
+  count
 }
 
 ///|

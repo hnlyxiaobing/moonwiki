@@ -27,6 +27,7 @@
 | api:spi@v1 | M0-contract-spi-000 | 已冻结（merged @ 6245faa，G3 R1 闭环） | 工具生成的 .mbti、L0 契约测试（spi 60 项）、Recording/Replay 假实现 |
 | core:inventory@v1 | M1-core-inventory-001 | 已冻结（merged @ fe073e1） | 工具生成的 .mbti、L0 契约测试 67 项、确定性过滤/路径安全策略 |
 | core:graph@v1 | M1-core-graph-001 | 已冻结（merged @ 2cfb512） | 工具生成的 .mbti、L0 契约测试 78 项、包识别/依赖边/入口/置信度 |
+| core:retrieval@v1 | M1-core-retrieval-002 | 已冻结（merged @ 97630b8） | 工具生成的 .mbti、L0 契约测试 111 项、chunk/分词/BM25/RRF |
 
 ## W0 合并队列
 
@@ -62,7 +63,7 @@
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
-| M1-core-retrieval-002 | BM25 索引与 RRF 融合 | src/core/retrieval | M | drafted | M1-core-retrieval-001 | core:model@v1 | core:retrieval@v1 | moonbit-core-dev |
+| M1-core-retrieval-002 | BM25 索引与 RRF 融合 | src/core/retrieval | M | merged | M1-core-retrieval-001 | core:model@v1 | core:retrieval@v1 | moonbit-core-dev |
 | M1-core-document-002 | 引用/链接/frontmatter/Mermaid 四类校验 | src/core/document | M | drafted | M1-core-document-001 | core:model@v1 | core:document@v1 | moonbit-core-dev |
 
 ### W1 拆分与契约冻结说明

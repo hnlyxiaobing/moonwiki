@@ -21,6 +21,12 @@ pub enum RetrievalError {
   InvalidChunkPolicy(String)
   /// A `TokenPolicy` field is invalid (negative/zero minimum length).
   InvalidTokenPolicy(String)
+  /// A `Bm25Params` field is invalid (negative/NaN/infinite `k1`, or `b`
+  /// outside `[0, 1]`).
+  InvalidBm25Params(String)
+  /// `Chunk::make_checked`: the chunk text does not contain exactly as many
+  /// physical lines as the declared closed line interval.
+  InconsistentChunkText(String)
 }
 
 ///|
@@ -33,5 +39,7 @@ pub fn RetrievalError::message(self : RetrievalError) -> String {
     InvalidLineRange(reason) => "chunk line range invalid: " + reason
     InvalidChunkPolicy(reason) => "chunk policy invalid: " + reason
     InvalidTokenPolicy(reason) => "token policy invalid: " + reason
+    InvalidBm25Params(reason) => "bm25 params invalid: " + reason
+    InconsistentChunkText(reason) => "chunk text inconsistent: " + reason
   }
 }

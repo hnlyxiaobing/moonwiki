@@ -531,3 +531,141 @@ test "chunk_file is deterministic for the same input" {
     (_, Err(e)) => assert_true(false, msg=e.message())
   }
 }
+
+///|
+test "chunk make_checked accepts matching text lines" {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path("a.mbt"),
+      1,
+      2,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "h",
+      "let a = 1\nlet b = 2",
+    ) {
+    Ok(chunk) => {
+      assert_true(chunk.start_line() == 1, msg="start line")
+      assert_true(chunk.end_line() == 2, msg="end line")
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}
+
+///|
+test "chunk make_checked treats empty text as one blank line" {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path("a.mbt"),
+      1,
+      1,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "h",
+      "",
+    ) {
+    Ok(chunk) => assert_true(chunk.text() == "", msg="empty text kept")
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}
+
+///|
+test "chunk make_checked rejects too few text lines" {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path("a.mbt"),
+      1,
+      3,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "h",
+      "one line",
+    ) {
+    Ok(_) => assert_true(false, msg="short text must be rejected")
+    Err(e) => assert_true(e.message().contains("expects 3"), msg=e.message())
+  }
+}
+
+///|
+test "chunk make_checked rejects too many text lines" {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path("a.mbt"),
+      1,
+      1,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "h",
+      "one\ntwo",
+    ) {
+    Ok(_) => assert_true(false, msg="long text must be rejected")
+    Err(e) => assert_true(e.message().contains("line"), msg=e.message())
+  }
+}
+
+///|
+test "chunk make_checked propagates range errors" {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path("a.mbt"),
+      0,
+      1,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "h",
+      "x",
+    ) {
+    Ok(_) => assert_true(false, msg="invalid range must be rejected")
+    Err(e) => assert_true(e.message().contains(">= 1"), msg=e.message())
+  }
+}
+
+///|
+test "chunk_file ignores headings inside fenced code blocks" {
+  let text = "# Real\n```text\n# Fake\n```\n```\n# StillFake\n```\n## After"
+  let input = fixture_input("docs/a.md", @model.FileKind::Documentation, text)
+  match @retrieval.chunk_file(input, fixture_policy(1, 1000)) {
+    Err(e) => assert_true(false, msg=e.message())
+    Ok(chunks) => {
+      assert_true(chunks.length() == 8, msg="one chunk per line")
+      let expected : Array[String] = [
+        "Real", "Real", "Real", "Real", "Real", "Real", "Real", "Real/After",
+      ]
+      let mut i = 0
+      while i < chunks.length() {
+        let actual = join_strings(chunks[i].heading_path(), "/")
+        assert_true(actual == expected[i], msg="line " + i.to_string())
+        i = i + 1
+      }
+    }
+  }
+}
+
+///|
+test "chunk_file recognises up to three leading spaces before ATX" {
+  let text = "   # Indented\ntext\n    # TooDeep"
+  let input = fixture_input("docs/a.md", @model.FileKind::Documentation, text)
+  match @retrieval.chunk_file(input, fixture_policy(1, 1000)) {
+    Err(e) => assert_true(false, msg=e.message())
+    Ok(chunks) => {
+      assert_true(chunks.length() == 3, msg="one chunk per line")
+      assert_true(
+        join_strings(chunks[0].heading_path(), "/") == "Indented",
+        msg=join_strings(chunks[0].heading_path(), "/"),
+      )
+      assert_true(
+        join_strings(chunks[1].heading_path(), "/") == "Indented",
+        msg=join_strings(chunks[1].heading_path(), "/"),
+      )
+      assert_true(
+        join_strings(chunks[2].heading_path(), "/") == "Indented",
+        msg=join_strings(chunks[2].heading_path(), "/"),
+      )
+    }
+  }
+}

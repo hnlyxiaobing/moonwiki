@@ -88,3 +88,95 @@ fn token_texts(tokens : Array[@retrieval.Token]) -> Array[String] {
   }
   out
 }
+
+///|
+fn newline_count(text : String) -> Int32 {
+  let mut count = 0
+  for c in text {
+    if c == '\n' {
+      count = count + 1
+    }
+  }
+  count
+}
+
+///|
+fn fixture_chunk(path : String, text : String) -> @retrieval.Chunk {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path(path),
+      1,
+      1 + newline_count(text),
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "sha256:fixture",
+      text,
+    ) {
+    Ok(chunk) => chunk
+    Err(e) => abort("fixture chunk invalid: " + e.message())
+  }
+}
+
+///|
+fn fixture_tokens(text : String) -> Array[@retrieval.Token] {
+  @retrieval.tokenize(text, @retrieval.TokenPolicy::default())
+}
+
+///|
+fn fixture_params(k1 : Double, b : Double) -> @retrieval.Bm25Params {
+  match @retrieval.Bm25Params::make(k1, b) {
+    Ok(params) => params
+    Err(e) => abort("fixture bm25 params invalid: " + e.message())
+  }
+}
+
+///|
+fn join_chunk_ids(chunks : Array[@retrieval.Chunk]) -> String {
+  let ids : Array[String] = []
+  let mut i = 0
+  while i < chunks.length() {
+    ids.push(chunks[i].id())
+    i = i + 1
+  }
+  join_strings(ids, "|")
+}
+
+///|
+fn scored_ids(results : Array[@retrieval.ScoredChunk]) -> Array[String] {
+  let out : Array[String] = []
+  let mut i = 0
+  while i < results.length() {
+    out.push(results[i].chunk().id())
+    i = i + 1
+  }
+  out
+}
+
+///|
+fn join_scored_ids(results : Array[@retrieval.ScoredChunk]) -> String {
+  join_strings(scored_ids(results), "|")
+}
+
+///|
+fn fused_ids(results : Array[@retrieval.FusedResult]) -> Array[String] {
+  let out : Array[String] = []
+  let mut i = 0
+  while i < results.length() {
+    out.push(results[i].id())
+    i = i + 1
+  }
+  out
+}
+
+///|
+fn join_fused_ids(results : Array[@retrieval.FusedResult]) -> String {
+  join_strings(fused_ids(results), "|")
+}
+
+///|
+fn approx_equal(a : Double, b : Double) -> Bool {
+  let diff = a - b
+  let magnitude = if diff < 0.0 { -diff } else { diff }
+  magnitude < 1.0e-12
+}

@@ -4,6 +4,9 @@
 // not import app, api, cli, platform or eval (enforced by
 // scripts/audit_deps.mbtx).
 import {
+  "moonbitlang/core/double",
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/math",
   "moonwiki/moonwiki/src/core/model",
 }

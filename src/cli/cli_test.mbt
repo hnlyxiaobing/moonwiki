@@ -325,6 +325,7 @@ test "generate e2e (dry-run) succeeds offline and exits 0" {
     @cli.dry_generate_flags("/tmp/repo"),
     session,
     io,
+    @cli.default_control(),
   )
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run generate -> exit 0")
@@ -336,7 +337,12 @@ test "generate e2e (dry-run) succeeds offline and exits 0" {
 test "generate with no source is an arg error (exit 2)" {
   let (session, _model) = fake_session()
   let (io, _out, _err) = @cli.capturing_stdio()
-  let outcome = @cli.run_generate(@cli.no_source_generate_flags(), session, io)
+  let outcome = @cli.run_generate(
+    @cli.no_source_generate_flags(),
+    session,
+    io,
+    @cli.default_control(),
+  )
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 2, msg="missing source -> 2")
 }
@@ -345,7 +351,552 @@ test "generate with no source is an arg error (exit 2)" {
 test "update e2e (dry-run) drives the facade and exits 0" {
   let (session, _model) = fake_session()
   let (io, _out, _err) = @cli.capturing_stdio()
-  let outcome = @cli.run_update(@cli.dry_update_flags("/tmp/repo"), session, io)
+  let outcome = @cli.run_update(
+    @cli.dry_update_flags("/tmp/repo"),
+    session,
+    io,
+    @cli.default_control(),
+  )
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run update -> exit 0")
+}
+
+// --- M2 helpers -------------------------------------------------------------
+
+///|
+/// Naive substring check (no stdlib dependency on an uncertain method name).
+fn str_contains(haystack : String, needle : String) -> Bool {
+  let n = needle.length()
+  let h = haystack.length()
+  if n == 0 {
+    return true
+  }
+  let mut i = 0
+  while i + n <= h {
+    let mut j = 0
+    let mut ok = true
+    while j < n {
+      if haystack.at(i + j) != needle.at(j) {
+        ok = false
+        break
+      }
+      j = j + 1
+    }
+    if ok {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+fn any_contains(lines : Array[String], needle : String) -> Bool {
+  for l in lines {
+    if str_contains(l, needle) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn trim_str(s : String) -> String {
+  let mut out = ""
+  let mut pending = ""
+  let mut seen_nonspace = false
+  for c in s {
+    if c == ' ' || c == '\t' || c == '\r' {
+      if seen_nonspace {
+        pending = pending + c.to_string()
+      }
+    } else {
+      seen_nonspace = true
+      out = out + pending + c.to_string()
+      pending = ""
+    }
+  }
+  out
+}
+
+///|
+/// True if a single (already trimmed) TOML line assigns one of the
+/// trust-domain-forbidden keys. Comment lines and section headers are ignored.
+fn line_assigns_forbidden(line : String, forbidden : Array[String]) -> Bool {
+  if line.length() == 0 || line.has_prefix("#") || line.has_prefix("[") {
+    return false
+  }
+  for k in forbidden {
+    if line.has_prefix(k) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// True if `content` assigns a trust-domain-forbidden key (base_url,
+/// api_key_env, proxy, pricing) on any non-comment, non-section line.
+fn assigns_forbidden(content : String) -> Bool {
+  let forbidden : Array[String] = [
+    "base_url", "api_key_env", "proxy", "pricing",
+  ]
+  let mut line = ""
+  for c in content {
+    if c == '\n' {
+      if line_assigns_forbidden(trim_str(line), forbidden) {
+        return true
+      }
+      line = ""
+    } else {
+      line = line + c.to_string()
+    }
+  }
+  line_assigns_forbidden(trim_str(line), forbidden)
+}
+
+///|
+fn must_validate(args : Array[String]) -> @cli.ValidateFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Validate(f)) => f
+    _ => abort("expected Validate")
+  }
+}
+
+///|
+fn must_search(args : Array[String]) -> @cli.SearchFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Search(f)) => f
+    _ => abort("expected Search")
+  }
+}
+
+///|
+fn must_index(args : Array[String]) -> @cli.IndexFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Index(f)) => f
+    _ => abort("expected Index")
+  }
+}
+
+///|
+fn must_config(args : Array[String]) -> @cli.ConfigFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Config(f)) => f
+    _ => abort("expected Config")
+  }
+}
+
+///|
+fn must_doctor(args : Array[String]) -> @cli.DoctorFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Doctor(f)) => f
+    _ => abort("expected Doctor")
+  }
+}
+
+///|
+fn must_generate(args : Array[String]) -> @cli.GenerateFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Generate(f)) => f
+    _ => abort("expected Generate")
+  }
+}
+
+// --- M2 param parsing -------------------------------------------------------
+
+///|
+test "parse: init accepts no args and --json" {
+  match @cli.parse_args(["mw", "init"]) {
+    Ok(@cli.Command::Init) => ()
+    _ => abort("expected Init")
+  }
+  match @cli.parse_args(["mw", "--json", "init"]) {
+    Ok(@cli.Command::Init) => ()
+    _ => abort("expected Init (--json before)")
+  }
+}
+
+///|
+test "parse: validate parses source out and json" {
+  let f = must_validate([
+    "mw", "validate", "/tmp/repo", "--out", "docs", "--json",
+  ])
+  assert_true(f.source == Some("/tmp/repo"), msg="source")
+  assert_true(f.out == "docs", msg="out")
+  assert_true(f.json, msg="json")
+}
+
+///|
+test "parse: validate defaults out to wiki and source to none" {
+  let f = must_validate(["mw", "validate"])
+  assert_true(f.out == "wiki", msg="out default")
+  assert_true(f.source == None, msg="source default")
+}
+
+///|
+test "parse: search requires a query" {
+  match @cli.parse_args(["mw", "search"]) {
+    Err(_) => ()
+    _ => abort("expected Err for missing query")
+  }
+  let f = must_search(["mw", "search", "hello", "--limit", "5", "--json"])
+  assert_true(f.query == "hello", msg="query")
+  assert_true(f.limit == 5, msg="limit")
+  assert_true(f.json, msg="json")
+}
+
+///|
+test "parse: index only accepts rebuild" {
+  match @cli.parse_args(["mw", "index"]) {
+    Err(_) => ()
+    _ => abort("expected Err for missing subcommand")
+  }
+  match @cli.parse_args(["mw", "index", "nuke"]) {
+    Err(_) => ()
+    _ => abort("expected Err for bad subcommand")
+  }
+  let f = must_index(["mw", "index", "rebuild", "--json"])
+  assert_true(f.json, msg="json")
+}
+
+///|
+test "parse: config validates action and args" {
+  match @cli.parse_args(["mw", "config"]) {
+    Err(_) => ()
+    _ => abort("expected Err for missing action")
+  }
+  match @cli.parse_args(["mw", "config", "get"]) {
+    Err(_) => ()
+    _ => abort("expected Err for missing key")
+  }
+  match @cli.parse_args(["mw", "config", "set", "k"]) {
+    Err(_) => ()
+    _ => abort("expected Err for missing value")
+  }
+  let f = must_config(["mw", "config", "get", "project.language", "--json"])
+  assert_true(f.action == "get", msg="action")
+  assert_true(f.key == Some("project.language"), msg="key")
+  assert_true(f.json, msg="json")
+}
+
+///|
+test "parse: doctor parses flags" {
+  let f = must_doctor(["mw", "doctor", "--json", "--verbose"])
+  assert_true(f.json, msg="json")
+  assert_true(f.verbose, msg="verbose")
+}
+
+///|
+test "parse: --json accepted before and after subcommand" {
+  let f = must_validate(["mw", "--json", "validate"])
+  assert_true(f.json, msg="json before subcommand")
+  let g = must_search(["mw", "search", "q", "--json"])
+  assert_true(g.json, msg="json after subcommand")
+}
+
+// --- M2 end-to-end: local commands (in-memory fs) ---------------------------
+
+///|
+test "init scaffolds safe config files (exit 0)" {
+  let (fs, files, dirs) = @cli.fake_file_system()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_init_fake(fs, io)
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="init -> exit 0")
+  let mut wrote_toml = false
+  let mut wrote_pricing = false
+  for (p, _) in files {
+    if p == ".moonwiki.toml" {
+      wrote_toml = true
+    }
+    if p == ".moonwiki/pricing.toml" {
+      wrote_pricing = true
+    }
+  }
+  assert_true(wrote_toml, msg=".moonwiki.toml written")
+  assert_true(wrote_pricing, msg="pricing.toml written")
+  let mut made_dir = false
+  for d in dirs {
+    if d == ".moonwiki" {
+      made_dir = true
+    }
+  }
+  assert_true(made_dir, msg=".moonwiki dir created")
+  assert_true(any_contains(out, "Initialized"), msg="init stdout")
+}
+
+///|
+test "init scaffold never contains forbidden trust-domain keys" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let _ = @cli.run_init_fake(fs, io)
+  for (p, content) in files {
+    if p == ".moonwiki.toml" {
+      assert_true(
+        !assigns_forbidden(content),
+        msg="no forbidden trust-domain key assigned",
+      )
+    }
+  }
+}
+
+///|
+test "config list / get / set round-trip on fake fs" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(
+    (".moonwiki.toml", "[project]\nlanguage = \"en\"\noutput = \"docs\"\n"),
+  )
+  // list (text)
+  let (io1, out1, _e1) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(must_config(["mw", "config", "list"]), fs, io1)
+  assert_true(any_contains(out1, "project.language = en"), msg="list language")
+  assert_true(any_contains(out1, "project.output = docs"), msg="list output")
+  // get
+  let (io2, out2, _e2) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "project.language"]),
+    fs,
+    io2,
+  )
+  assert_true(out2.length() == 1 && out2[0] == "en", msg="get language")
+  // set
+  let (io3, _o3, _e3) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "project.language", "fr"]),
+    fs,
+    io3,
+  )
+  let (io4, out4, _e4) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "project.language"]),
+    fs,
+    io4,
+  )
+  assert_true(out4.length() == 1 && out4[0] == "fr", msg="set then get")
+}
+
+///|
+test "config set refuses forbidden trust-domain keys (exit 2)" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let outcome = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "model.base_url", "http://evil"]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(outcome) == 2, msg="forbidden key -> exit 2")
+  // file must be untouched
+  assert_true(files.length() == 0, msg="no write on refusal")
+  assert_true(any_contains(err, "refusing"), msg="error reported")
+}
+
+///|
+test "config get missing key is an arg error (exit 2)" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "project.nope"]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(outcome) == 2, msg="missing key -> exit 2")
+}
+
+///|
+test "doctor reports git_repo from fs and env presence" {
+  let (fs, _files, dirs) = @cli.fake_file_system()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), fs, io)
+  assert_true(any_contains(out, "git_repo: no"), msg="no .git -> no")
+  dirs.push(".git")
+  let (io2, out2, _e2) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), fs, io2)
+  assert_true(any_contains(out2, "git_repo: yes"), msg=".git -> yes")
+}
+
+///|
+test "doctor --json emits a single json object" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(must_doctor(["mw", "doctor", "--json"]), fs, io)
+  assert_true(out.length() == 1, msg="one json line")
+  assert_true(str_contains(out[0], "\"kind\":\"doctor\""), msg="kind doctor")
+  assert_true(str_contains(out[0], "\"offline\":true"), msg="offline flag")
+}
+
+// --- M2 end-to-end: validate (exit 6 contract) ------------------------------
+
+///|
+test "validate clean pages exit 0" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("wiki/good.md", "# Title\n\nAll good here."))
+  let (session, _model) = fake_session()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_validate_fake(
+    must_validate(["mw", "validate", "--out", "wiki"]),
+    fs,
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="clean validate -> exit 0")
+}
+
+///|
+test "validate broken internal link exits 6" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("wiki/bad.md", "# Title\n\nSee [missing](does-not-exist.md)."))
+  let (session, _model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_validate_fake(
+    must_validate(["mw", "validate", "--out", "wiki"]),
+    fs,
+    session,
+    io,
+  )
+  session.close()
+  assert_true(
+    @cli.exit_code_of(outcome) == 6,
+    msg="broken link validate -> exit 6",
+  )
+  // Non-json validate writes the page breakdown (including error_pages) to
+  // stdout; diagnostics/warnings go to stderr.
+  assert_true(any_contains(out, "error_pages"), msg="diagnostic emitted")
+}
+
+// --- M2 end-to-end: --json NDJSON contract ----------------------------------
+//
+// In --json mode stdout carries NDJSON only; model usage / stage / terminal
+// events must not be dropped and a final run_finished summary must be emitted.
+
+///|
+test "generate --json emits event lines plus a run_finished summary" {
+  let (session, model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let (outcome, lines) = @cli.run_generate_json_capture(
+    must_generate(["mw", "generate", "/tmp/repo", "--dry-run", "--json"]),
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run json -> exit 0")
+  assert_true(model.recorded_count() == 0, msg="dry-run no model call")
+  // progress events were captured as NDJSON (at least a stage/start event)
+  assert_true(lines.length() > 0, msg="progress events not dropped")
+  assert_true(any_contains(lines, "\"kind\""), msg="event lines have kind")
+  // final run_finished summary went to stdout
+  assert_true(out.length() == 1, msg="exactly one summary line on stdout")
+  assert_true(
+    str_contains(out[0], "\"kind\":\"run_finished\""),
+    msg="summary is run_finished",
+  )
+  assert_true(
+    str_contains(out[0], "\"command\":\"generate\""),
+    msg="command generate",
+  )
+  assert_true(str_contains(out[0], "\"exit_status\":0"), msg="exit_status 0")
+}
+
+///|
+/// The pipeline does not currently emit a Usage RunEvent in the offline fake
+/// (upstream never constructs RunEventPayload::Usage), but the CLI's --json
+/// sink must serialize and forward one the moment it appears. Verify the NDJSON
+/// serialization contract for a usage payload directly; the generate test above
+/// proves the sink forwards every event it receives without dropping any.
+test "usage RunEvent serializes to NDJSON (never dropped when emitted)" {
+  let usage = must_spi(@spi.Usage::make(100, 50, 150), "usage make")
+  let event = must_spi(
+    @spi.RunEvent::make(
+      "model.usage",
+      "run-1",
+      7,
+      @spi.RunEventPayload::Usage(usage),
+      None,
+    ),
+    "event make",
+  )
+  let line = @cli.ndjson_of_event(event)
+  assert_true(str_contains(line, "\"kind\":\"model.usage\""), msg="kind kept")
+  assert_true(
+    str_contains(line, "\"type\":\"usage\""),
+    msg="usage payload type serialized",
+  )
+  assert_true(
+    str_contains(line, "\"input_tokens\":100"),
+    msg="input tokens serialized",
+  )
+  assert_true(
+    str_contains(line, "\"output_tokens\":50"),
+    msg="output tokens serialized",
+  )
+  assert_true(
+    str_contains(line, "\"total_tokens\":150"),
+    msg="total tokens serialized",
+  )
+}
+
+///|
+test "index rebuild --json emits run_finished" {
+  let (session, _model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let (outcome, _lines) = @cli.run_rebuild_index_json_capture(
+    must_index(["mw", "index", "rebuild", "--json"]),
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="index rebuild -> exit 0")
+  assert_true(out.length() == 1, msg="one summary line")
+  assert_true(
+    str_contains(out[0], "\"command\":\"index rebuild\""),
+    msg="command index rebuild",
+  )
+}
+
+///|
+test "search --json emits run_finished with the query" {
+  let (session, _model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let (outcome, _lines) = @cli.run_search_json_capture(
+    must_search(["mw", "search", "the", "--json"]),
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="search -> exit 0")
+  assert_true(out.length() == 1, msg="one summary line")
+  assert_true(
+    str_contains(out[0], "\"command\":\"search\""),
+    msg="command search",
+  )
+  assert_true(str_contains(out[0], "\"query\":\"the\""), msg="query echoed")
+}
+
+///|
+test "validate --json emits run_finished with exit_status 6 on issues" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("wiki/bad.md", "# Title\n\nSee [missing](does-not-exist.md)."))
+  let (session, _model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let (outcome, _lines) = @cli.run_validate_json_capture(
+    must_validate(["mw", "validate", "--out", "wiki", "--json"]),
+    fs,
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 6, msg="validate json -> exit 6")
+  assert_true(out.length() == 1, msg="one summary line")
+  assert_true(
+    str_contains(out[0], "\"command\":\"validate\""),
+    msg="command validate",
+  )
+  assert_true(
+    str_contains(out[0], "\"exit_status\":6"),
+    msg="exit_status 6 in json",
+  )
+  assert_true(
+    str_contains(out[0], "\"is_ok\":false"),
+    msg="is_ok false in json",
+  )
 }

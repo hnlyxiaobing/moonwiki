@@ -1,0 +1,516 @@
+/*
+ * Minimal synchronous file-system access for the CLI entry layer.
+ *
+ * The MoonBit core stdlib ships no `fs` package, so the CLI (the only layer
+ * permitted to touch the outside world directly) performs its own small file
+ * I/O through this native stub. It is deliberately tiny: read a whole file,
+ * write a whole file, list a directory, test existence, and create a directory
+ * tree. All paths are validated to reject NUL / ASCII control bytes so a value
+ * can never be silently truncated or forged into a different path.
+ *
+ * Frame protocol for the Bytes-returning calls:
+ *   int32 status        (0 ok, 1 not found, 2 io / not-a-dir, 3 invalid path)
+ *   int32 payload_len
+ *   uint8 payload[payload_len]
+ *
+ * - read_file : payload = raw file bytes (caller decodes UTF-8)
+ * - list_dir  : payload = NUL-separated UTF-8 entry names (files + dirs,
+ *               excluding "." and ".."); payload_len is the total byte length
+ *               including the terminating NUL
+ *
+ * write_file / exists / mkdir_p return a plain int32 status (0 ok).
+ * No business rules live here; this is pure OS shimming.
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "moonbit.h"
+
+#define MW_PATH_INVALID 3
+#define MW_PATH_NOT_FOUND 1
+#define MW_PATH_IO 2
+#define MW_PATH_OK 0
+
+static void put_i32(uint8_t *p, int32_t v) { memcpy(p, &v, sizeof(v)); }
+
+static int mw_path_invalid(const uint8_t *s, int32_t n) {
+  if (n <= 0) {
+    return 1;
+  }
+  for (int32_t i = 0; i < n; i++) {
+    uint8_t c = s[i];
+    if (c == 0 || c < 0x20 || c == 0x7f) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static moonbit_bytes_t mw_frame(int32_t status, const uint8_t *payload,
+                                int32_t payload_len) {
+  int32_t total = 8 + (payload_len > 0 ? payload_len : 0);
+  moonbit_bytes_t r = moonbit_make_bytes_raw(total);
+  put_i32(r + 0, status);
+  put_i32(r + 4, payload_len);
+  if (payload_len > 0 && payload != NULL) {
+    memcpy(r + 8, payload, (size_t)payload_len);
+  }
+  return r;
+}
+
+static moonbit_bytes_t mw_empty_frame(int32_t status) {
+  return mw_frame(status, NULL, 0);
+}
+
+#ifdef _WIN32
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+static WCHAR *mw_utf8_to_utf16(const uint8_t *s, int32_t n) {
+  if (n <= 0) {
+    return NULL;
+  }
+  int need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)s,
+                                 n, NULL, 0);
+  if (need <= 0) {
+    return NULL;
+  }
+  WCHAR *w = (WCHAR *)malloc(((size_t)need + 1) * sizeof(WCHAR));
+  if (!w) {
+    return NULL;
+  }
+  int got = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)s,
+                                n, w, need);
+  if (got <= 0) {
+    free(w);
+    return NULL;
+  }
+  w[got] = L'\0';
+  return w;
+}
+
+/* Convert a NUL-terminated UTF-16 string to a freshly malloc'd UTF-8 buffer
+ * (not NUL-terminated); returns the byte length via *out_len. NULL on error. */
+static uint8_t *mw_utf16_to_utf8(const WCHAR *w, int32_t *out_len) {
+  int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+  if (len <= 0) {
+    return NULL;
+  }
+  /* len includes the trailing NUL */
+  uint8_t *buf = (uint8_t *)malloc((size_t)len);
+  if (!buf) {
+    return NULL;
+  }
+  int got = WideCharToMultiByte(CP_UTF8, 0, w, -1, (char *)buf, len, NULL, NULL);
+  if (got <= 0) {
+    free(buf);
+    return NULL;
+  }
+  *out_len = got - 1; /* drop the trailing NUL */
+  return buf;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_cli_fs_read_file(moonbit_bytes_t path,
+                                          int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  free(w);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+      return mw_empty_frame(MW_PATH_NOT_FOUND);
+    }
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(h, &size)) {
+    CloseHandle(h);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  int32_t n = (int32_t)size.QuadPart;
+  if (n < 0) {
+    CloseHandle(h);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  uint8_t *buf = (uint8_t *)malloc(n > 0 ? (size_t)n : 1);
+  if (buf == NULL) {
+    CloseHandle(h);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  DWORD got = 0;
+  int32_t total = 0;
+  while (total < n) {
+    DWORD want = (DWORD)(n - total);
+    if (!ReadFile(h, buf + total, want, &got, NULL) || got == 0) {
+      break;
+    }
+    total += (int32_t)got;
+  }
+  CloseHandle(h);
+  moonbit_bytes_t r = mw_frame(MW_PATH_OK, buf, total);
+  free(buf);
+  return r;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_write_file(moonbit_bytes_t path, int32_t path_len,
+                                   moonbit_bytes_t content,
+                                   int32_t content_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return MW_PATH_INVALID;
+  }
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return MW_PATH_INVALID;
+  }
+  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+  free(w);
+  if (h == INVALID_HANDLE_VALUE) {
+    return MW_PATH_IO;
+  }
+  int32_t written = 0;
+  while (written < content_len) {
+    DWORD got = 0;
+    if (!WriteFile(h, content + written, (DWORD)(content_len - written), &got,
+                   NULL) ||
+        got == 0) {
+      break;
+    }
+    written += (int32_t)got;
+  }
+  CloseHandle(h);
+  return written == content_len ? MW_PATH_OK : MW_PATH_IO;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_exists(moonbit_bytes_t path, int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return 0;
+  }
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return 0;
+  }
+  DWORD attr = GetFileAttributesW(w);
+  free(w);
+  return attr != INVALID_FILE_ATTRIBUTES ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_mkdir_p(moonbit_bytes_t path, int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return MW_PATH_INVALID;
+  }
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return MW_PATH_INVALID;
+  }
+  /* Create each ancestor prefix in turn. */
+  int32_t wlen = (int32_t)wcslen(w);
+  for (int32_t i = 1; i <= wlen; i++) {
+    WCHAR c = w[i];
+    if (c != L'\\' && c != L'/' && c != L'\0') {
+      continue;
+    }
+    if (i == 1) {
+      /* drive root or leading slash */
+      continue;
+    }
+    WCHAR saved = w[i];
+    w[i] = L'\0';
+    DWORD attr = GetFileAttributesW(w);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+      if (!CreateDirectoryW(w, NULL)) {
+        DWORD err = GetLastError();
+        if (err != ERROR_ALREADY_EXISTS) {
+          free(w);
+          return MW_PATH_IO;
+        }
+      }
+    } else if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+      free(w);
+      return MW_PATH_IO;
+    }
+    w[i] = saved;
+  }
+  free(w);
+  return MW_PATH_OK;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_cli_fs_list_dir(moonbit_bytes_t path,
+                                         int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  /* Append "\*" to the search pattern. */
+  int32_t wlen = (int32_t)wcslen(w);
+  WCHAR *pat = (WCHAR *)malloc(((size_t)wlen + 3) * sizeof(WCHAR));
+  if (pat == NULL) {
+    free(w);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  memcpy(pat, w, (size_t)wlen * sizeof(WCHAR));
+  pat[wlen] = L'\\';
+  pat[wlen + 1] = L'*';
+  pat[wlen + 2] = L'\0';
+  free(w);
+
+  /* Collect names into a growable NUL-separated UTF-8 buffer. */
+  uint8_t *buf = NULL;
+  int32_t buf_len = 0;
+  int32_t buf_cap = 0;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(pat, &fd);
+  free(pat);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+      return mw_empty_frame(MW_PATH_NOT_FOUND);
+    }
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  int ok = 1;
+  do {
+    const WCHAR *name = fd.cFileName;
+    if (wcscmp(name, L".") == 0 || wcscmp(name, L"..") == 0) {
+      continue;
+    }
+    int32_t name_len = 0;
+    uint8_t *u = mw_utf16_to_utf8(name, &name_len);
+    if (u == NULL) {
+      ok = 0;
+      break;
+    }
+    if (buf_len + name_len + 1 > buf_cap) {
+      int32_t cap = buf_cap ? buf_cap : 1024;
+      while (cap < buf_len + name_len + 1) {
+        cap *= 2;
+      }
+      uint8_t *p = (uint8_t *)realloc(buf, (size_t)cap);
+      if (p == NULL) {
+        free(u);
+        ok = 0;
+        break;
+      }
+      buf = p;
+      buf_cap = cap;
+    }
+    memcpy(buf + buf_len, u, (size_t)name_len);
+    buf_len += name_len;
+    buf[buf_len] = 0;
+    buf_len += 1;
+    free(u);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  if (!ok) {
+    free(buf);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  moonbit_bytes_t r = mw_frame(MW_PATH_OK, buf, buf_len);
+  free(buf);
+  return r;
+}
+
+#else
+
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <dirent.h>
+#include <unistd.h>
+
+static char *mw_strdup_n(const uint8_t *s, int32_t n) {
+  char *p = (char *)malloc((size_t)n + 1);
+  if (p == NULL) {
+    return NULL;
+  }
+  memcpy(p, s, (size_t)n);
+  p[n] = '\0';
+  return p;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_cli_fs_read_file(moonbit_bytes_t path,
+                                          int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  char *p = mw_strdup_n(path, path_len);
+  if (p == NULL) {
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  FILE *f = fopen(p, "rb");
+  free(p);
+  if (f == NULL) {
+    if (errno == ENOENT) {
+      return mw_empty_frame(MW_PATH_NOT_FOUND);
+    }
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  if (fseek(f, 0, SEEK_END) != 0) {
+    fclose(f);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  long sz = ftell(f);
+  if (sz < 0) {
+    fclose(f);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  rewind(f);
+  int32_t n = (int32_t)sz;
+  uint8_t *buf = (uint8_t *)malloc(n > 0 ? (size_t)n : 1);
+  if (buf == NULL) {
+    fclose(f);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  size_t got = fread(buf, 1, (size_t)n, f);
+  fclose(f);
+  moonbit_bytes_t r = mw_frame(MW_PATH_OK, buf, (int32_t)got);
+  free(buf);
+  return r;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_write_file(moonbit_bytes_t path, int32_t path_len,
+                                   moonbit_bytes_t content,
+                                   int32_t content_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return MW_PATH_INVALID;
+  }
+  char *p = mw_strdup_n(path, path_len);
+  if (p == NULL) {
+    return MW_PATH_IO;
+  }
+  FILE *f = fopen(p, "wb");
+  free(p);
+  if (f == NULL) {
+    return MW_PATH_IO;
+  }
+  size_t wrote = fwrite(content, 1, (size_t)content_len, f);
+  fclose(f);
+  return wrote == (size_t)content_len ? MW_PATH_OK : MW_PATH_IO;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_exists(moonbit_bytes_t path, int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return 0;
+  }
+  char *p = mw_strdup_n(path, path_len);
+  if (p == NULL) {
+    return 0;
+  }
+  struct stat st;
+  int r = stat(p, &st);
+  free(p);
+  return r == 0 ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_cli_fs_mkdir_p(moonbit_bytes_t path, int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return MW_PATH_INVALID;
+  }
+  char *p = mw_strdup_n(path, path_len);
+  if (p == NULL) {
+    return MW_PATH_IO;
+  }
+  /* Walk prefixes, creating each. */
+  for (int32_t i = 1; i <= path_len; i++) {
+    char c = (i == path_len) ? '\0' : p[i];
+    if (c != '/' && c != '\0') {
+      continue;
+    }
+    char saved = p[i];
+    p[i] = '\0';
+    struct stat st;
+    if (stat(p, &st) == 0) {
+      if (!S_ISDIR(st.st_mode)) {
+        free(p);
+        return MW_PATH_IO;
+      }
+    } else {
+      if (mkdir(p, 0755) != 0 && errno != EEXIST) {
+        free(p);
+        return MW_PATH_IO;
+      }
+    }
+    p[i] = saved;
+  }
+  free(p);
+  return MW_PATH_OK;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_cli_fs_list_dir(moonbit_bytes_t path,
+                                         int32_t path_len) {
+  if (mw_path_invalid(path, path_len)) {
+    return mw_empty_frame(MW_PATH_INVALID);
+  }
+  char *p = mw_strdup_n(path, path_len);
+  if (p == NULL) {
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  DIR *d = opendir(p);
+  free(p);
+  if (d == NULL) {
+    if (errno == ENOENT) {
+      return mw_empty_frame(MW_PATH_NOT_FOUND);
+    }
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  uint8_t *buf = NULL;
+  int32_t buf_len = 0;
+  int32_t buf_cap = 0;
+  int ok = 1;
+  struct dirent *e;
+  while ((e = readdir(d)) != NULL) {
+    const char *name = e->d_name;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+      continue;
+    }
+    int32_t name_len = (int32_t)strlen(name);
+    if (buf_len + name_len + 1 > buf_cap) {
+      int32_t cap = buf_cap ? buf_cap : 1024;
+      while (cap < buf_len + name_len + 1) {
+        cap *= 2;
+      }
+      uint8_t *nb = (uint8_t *)realloc(buf, (size_t)cap);
+      if (nb == NULL) {
+        ok = 0;
+        break;
+      }
+      buf = nb;
+      buf_cap = cap;
+    }
+    memcpy(buf + buf_len, name, (size_t)name_len);
+    buf_len += name_len;
+    buf[buf_len] = 0;
+    buf_len += 1;
+  }
+  closedir(d);
+  if (!ok) {
+    free(buf);
+    return mw_empty_frame(MW_PATH_IO);
+  }
+  moonbit_bytes_t r = mw_frame(MW_PATH_OK, buf, buf_len);
+  free(buf);
+  return r;
+}
+
+#endif

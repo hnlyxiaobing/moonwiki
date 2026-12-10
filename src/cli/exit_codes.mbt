@@ -9,7 +9,6 @@
 
 ///|
 /// Classified outcome of one CLI invocation, before exit-code translation.
-/// `ValidationIssues` is added in M2 together with the `validate` command.
 pub enum CliOutcome {
   /// Command succeeded (exit 0).
   Ok
@@ -19,6 +18,8 @@ pub enum CliOutcome {
   ScopeContracted
   /// Budget cap reached with partial output preserved (exit 5).
   BudgetPartial
+  /// Validation found issues in the generated wiki (exit 6).
+  ValidationIssues
   /// The Session facade returned an error; mapped by `exit_code_of_session_error`.
   SessionFailed(@session.SessionError)
 }
@@ -33,6 +34,7 @@ pub fn exit_code_of(o : CliOutcome) -> Int32 {
     ArgError(_) => 2
     ScopeContracted => 4
     BudgetPartial => 5
+    ValidationIssues => 6
     SessionFailed(e) => exit_code_of_session_error(e)
   }
 }
@@ -114,4 +116,16 @@ pub fn classify_generate_outcome(
     return ScopeContracted
   }
   Ok
+}
+
+///|
+/// Classify a validate report into an outcome. Pure: takes only the boolean
+/// `is_ok` field so the classifier stays core-import-free and testable without
+/// constructing core value objects (exit 6 when validation found issues).
+pub fn classify_validate_outcome(is_ok : Bool) -> CliOutcome {
+  if is_ok {
+    Ok
+  } else {
+    ValidationIssues
+  }
 }

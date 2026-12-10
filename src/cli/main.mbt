@@ -32,5 +32,11 @@ fn run_cli(argv : Array[String], io : Stdio) -> Int32 {
     }
     Generate(f) => run_generate_defaulted(f, io)
     Update(f) => run_update_defaulted(f, io)
+    Init => exit_code_of(run_init(real_file_system(), io))
+    Validate(f) => run_validate_defaulted(f, real_file_system(), io)
+    Search(f) => run_search_defaulted(f, io)
+    Index(f) => run_rebuild_index_defaulted(f, io)
+    Config(f) => exit_code_of(run_config(f, real_file_system(), io))
+    Doctor(f) => exit_code_of(run_doctor(f, real_file_system(), io))
   }
 }

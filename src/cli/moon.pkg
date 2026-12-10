@@ -12,4 +12,9 @@ import {
   "hnlyxiaobing/moonwiki/src/api/session",
   "hnlyxiaobing/moonwiki/src/api/spi",
   "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
 }
+
+options(
+  "native-stub": [ "stub.c" ],
+)

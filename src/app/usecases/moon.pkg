@@ -1,0 +1,58 @@
+// app/usecases: application use-case orchestration facade (app:usecases@v1).
+//
+// This package is the single application use-case layer: it wires the frozen
+// core pure functions (inventory / graph / plan / retrieval / context /
+// document / change / reporting) together with app:runner@v1 (DAG scheduling,
+// budget ledger, publish transaction) into the seven product use cases:
+// generate / update / validate / search / index rebuild / config / doctor.
+//
+// Architecture redlines enforced here:
+//   * Dependency direction UC --> RUN --> DOM: this package only depends on
+//     core/*, the sibling app/runner, and the api:spi@v2 abstract boundary.
+//     It never imports platform/* concrete providers, cli, eval or the api
+//     root assembly (dependency audit, gate step 4).
+//   * Budget discipline: every model / embedding attempt reserves worst-case
+//     tokens on the runner BudgetLedger before invocation and settles (or
+//     cancels) afterwards; cancellation and errors release unused reserves
+//     so commit_state only ever observes an idle ledger (architecture §8.1).
+//   * Incremental correctness is decided by manifest / fingerprint comparison
+//     in core:change, never by git diff or commit identity (§6.2 rule 1).
+//   * State commits last: the runner PublishTransaction only advances to
+//     StateCommitted after all artifacts are emitted and the manifest +
+//     report are bound (§7.2).
+//   * Zero network, zero real model at L0: tests drive the pipeline with the
+//     spi Recording/Replay fakes (RecordingModelProvider / FakeGitAccess /
+//     FakeCancellationToken / RecordingProgressSink).
+//
+// Explicit imports follow the frozen requires contract:
+//   - core:model@v1       — Snapshot / FileEntry / RepoPath / Evidence
+//   - core:inventory@v1   — build_manifest / InventoryInput
+//   - core:graph@v1       — analyze / GraphInput / PackageGraph
+//   - core:plan@v1        — plan / PlanInput / PlanResult
+//   - core:retrieval@v1   — chunk_file / build_index / search
+//   - core:context@v1     — EvidenceTable / select / ContextPack
+//   - core:document@v1    — PageIr / validate_references / RenderContext
+//   - core:change@v1      — compare_snapshots / compute_changes
+//   - core:reporting@v1   — Report / ReportInput / CoverageSummary
+//   - app:runner@v1       — BudgetLedger / Scheduler / PublishTransaction
+//   - api:spi@v2          — GitAccess / ModelProvider / EmbeddingProvider /
+//     ProgressSink / CancellationToken (injected; no concrete provider)
+import {
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/inventory",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/plan",
+  "moonwiki/moonwiki/src/core/retrieval",
+  "moonwiki/moonwiki/src/core/context",
+  "moonwiki/moonwiki/src/core/document",
+  "moonwiki/moonwiki/src/core/change",
+  "moonwiki/moonwiki/src/core/reporting",
+  "moonwiki/moonwiki/src/app/runner",
+  "moonwiki/moonwiki/src/api/spi",
+  // moonbitlang/core packages referenced directly (@debug / @hashmap /
+  // @encoding/utf8) must be imported explicitly — they are not auto-available
+  // to this package.
+  "moonbitlang/core/debug",
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+}

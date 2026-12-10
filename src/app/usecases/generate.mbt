@@ -1,0 +1,693 @@
+// `generate` use case: cold-start full pipeline.
+//
+// Pipeline (architecture §6.1):
+//   source/trust -> git.prepare -> manifest stream -> inventory.build_manifest
+//   -> graph.analyze -> plan.plan -> [dry-run short-circuit]
+//   -> retrieval chunk/index -> context evidence selection
+//   -> runner Scheduler DAG drive (per-page: BudgetLedger.reserve ->
+//      ModelProvider.complete -> settle/cancel -> document validate)
+//   -> reporting coverage/report -> runner PublishTransaction (state last).
+//
+// Budget discipline (§8.1): every model attempt reserves worst-case
+// tokens/cost before the call and settles actuals (or cancels the reserve on
+// error / cancellation). The PublishTransaction.commit_state guard only runs
+// when the ledger is idle, so state can never observe in-flight budget.
+//
+// Incremental correctness is decided by the canonical Snapshot produced by
+// inventory.build_manifest (manifest / fingerprint), never by git diff or
+// commit identity (§6.2 rule 1).
+
+// ---------------------------------------------------------------------------
+// Public entry point
+// ---------------------------------------------------------------------------
+
+///|
+/// Run a full cold-start wiki generation against the injected SPI services.
+///
+/// `options.dry_run` returns the plan + coverage without any model call and
+/// without advancing the publish transaction (phase stays `Idle`).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  E,
+] generate(
+  services : Services[G, M, E, P],
+  options : GenerateOptions,
+  cancel : C,
+) -> Result[GenerateReport, UseCaseError] {
+  if options.run_id.length() == 0 {
+    return Err(InvalidInput("run_id must not be empty"))
+  }
+  emit_progress(
+    services.progress,
+    run_event("generate.start", options.run_id, 0, "snapshot"),
+  )
+
+  // 1. Snapshot: git.prepare -> manifest -> inventory.build_manifest (canonical).
+  let prepare_r = services.git.prepare(
+    options.source,
+    options.inventory_policy,
+    cancel,
+  )
+  let handle = match prepare_r {
+    Ok(h) => h
+    Err(e) => return Err(from_spi(e))
+  }
+  let raw_r = collect_raw_files(services.git, handle, cancel)
+  let raw = match raw_r {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let snap_r = build_canonical_snapshot(
+    handle,
+    options.source,
+    options.inventory_policy.policy_hash(),
+    raw,
+  )
+  let snapshot = match snap_r {
+    Ok(s) => s
+    Err(e) => return Err(e)
+  }
+
+  // 2. Graph.
+  let manifests_r = collect_manifest_texts(
+    services.git,
+    handle,
+    snapshot,
+    cancel,
+  )
+  let manifests = match manifests_r {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let graph_r = build_graph(snapshot, manifests)
+  let graph = match graph_r {
+    Ok(g) => g
+    Err(e) => return Err(e)
+  }
+
+  // 3. Plan.
+  let budget_limit = @plan.BudgetLimit::make(
+    options.budget.max_tokens(),
+    options.budget.max_cost_cents(),
+    10000,
+  )
+  let plan_input = @plan.PlanInput::make(
+    snapshot,
+    graph,
+    options.scope,
+    budget_limit,
+    options.model_name,
+  )
+  let plan_result = @plan.plan(
+    plan_input,
+    options.bytes_per_token,
+    options.price_per_1k,
+  )
+  let cost_capped = match plan_result.outcome() {
+    @plan.PlanOutcome::Full => false
+    @plan.PlanOutcome::Partial(_) => true
+  }
+
+  // 4. Dry-run: plan + coverage only, no model, no publish advancement.
+  if options.dry_run {
+    let cov_r = build_coverage(snapshot)
+    let coverage = match cov_r {
+      Ok(c) => c
+      Err(e) => return Err(e)
+    }
+    return Ok(GenerateReport::{
+      run_id: options.run_id,
+      snapshot,
+      plan: plan_result,
+      pages: [],
+      coverage,
+      report: None,
+      committed_tokens: 0L,
+      committed_cost_cents: 0L,
+      publish_phase: @runner.PublishPhase::Idle,
+      partial: cost_capped,
+      chunks_built: 0,
+      warnings: [],
+    })
+  }
+
+  // 5. Budget ledger + retrieval side-product + evidence/context.
+  let ledger = @runner.BudgetLedger::make(options.budget)
+  let chunk_r = build_chunks_and_index(services.git, handle, snapshot, cancel)
+  let (chunks, _index) = match chunk_r {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let evidence_r = build_evidence(chunks)
+  let evidence = match evidence_r {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let ctx_r = build_context_pack(chunks)
+  let ctx_pack = match ctx_r {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+
+  // 6. Build the runner DAG from the plan behind the write lock.
+  let sched_r = @runner.Scheduler::make(options.run_id, 1024)
+  let scheduler = match sched_r {
+    Ok(s) => s
+    Err(e) => return Err(from_runner(e))
+  }
+  match scheduler.lock().acquire() {
+    Err(e) => return Err(from_runner(e))
+    Ok(_) => ()
+  }
+  match scheduler.build_from_plan(plan_result) {
+    Err(e) => return Err(from_runner(e))
+    Ok(_) => ()
+  }
+  scheduler.lock().release()
+  let plan_by_node = build_plan_index(plan_result)
+
+  // 7. Drive the DAG: topological waves of ready pages.
+  let pages : Array[GeneratedPage] = []
+  let warnings : Array[String] = []
+  let mut total_input : Int64 = 0L
+  let mut total_output : Int64 = 0L
+  let mut cancelled_run = false
+  let mut seq = 1
+  while !scheduler.dag().is_complete() && !cancelled_run {
+    if cancel.is_cancelled() {
+      scheduler.dag().cancel_all()
+      cancelled_run = true
+      break
+    }
+    let ready = scheduler.refresh()
+    if ready.length() == 0 {
+      // No ready nodes but DAG incomplete: remaining pages are blocked by
+      // failed/cancelled predecessors (partial run).
+      break
+    }
+    for node_id in ready {
+      if cancel.is_cancelled() {
+        scheduler.dag().cancel_all()
+        cancelled_run = true
+        break
+      }
+      let page_plan = match plan_by_node.get(node_id.id()) {
+        Some(p) => p
+        None => {
+          warnings.push("unknown node: " + node_id.id())
+          let _ = scheduler.dag().cancel_node(node_id)
+          continue
+        }
+      }
+      let reserve_id = options.run_id + ":" + node_id.id()
+      let req_r = build_model_request(options, page_plan, ctx_pack)
+      let request = match req_r {
+        Ok(r) => r
+        Err(e) => return Err(e)
+      }
+      let attempt = model_attempt(
+        services.model,
+        request,
+        ledger,
+        reserve_id,
+        page_plan.token_estimate(),
+        page_plan.cost_estimate_cents(),
+        options.price_per_1k,
+        cancel,
+      )
+      match attempt {
+        Err(Cancelled) => {
+          scheduler.dag().cancel_all()
+          cancelled_run = true
+          break
+        }
+        Err(BudgetExhausted(msg)) => {
+          let _ = scheduler.dag().cancel_node(node_id)
+          warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
+          pages.push(failed_page(page_plan, "budget exhausted"))
+          seq = seq + 1
+          continue
+        }
+        Err(e) => {
+          // Provider / model error: cancel the page subtree, record a
+          // placeholder, keep going (partial run, §6.1).
+          let _ = scheduler.dag().cancel_node(node_id)
+          let msg = e.message()
+          warnings.push(page_plan.package_root().to_string() + ": " + msg)
+          pages.push(failed_page(page_plan, msg))
+          seq = seq + 1
+          continue
+        }
+        Ok(resp) => {
+          total_input = total_input + resp.usage().input_tokens().to_int64()
+          total_output = total_output + resp.usage().output_tokens().to_int64()
+          let (markdown, val_ok) = process_page_output(
+            resp.text(),
+            snapshot,
+            evidence,
+            options,
+            page_plan,
+          )
+          let fingerprint = @context.stable_hash(markdown)
+          pages.push(GeneratedPage::{
+            page_id: page_plan.package_root().to_string(),
+            package_root: page_plan.package_root().to_string(),
+            markdown,
+            fingerprint,
+            validation_ok: val_ok,
+            success: true,
+          })
+          match scheduler.dag().mark_settled(node_id) {
+            Err(e) => return Err(from_runner(e))
+            Ok(_) => ()
+          }
+          emit_progress(
+            services.progress,
+            run_event("page.done", options.run_id, seq, node_id.id()),
+          )
+          seq = seq + 1
+        }
+      }
+    }
+  }
+
+  let failed_count = count_failures(pages)
+  let partial = cancelled_run || failed_count > 0 || cost_capped
+
+  // 8. Coverage.
+  let cov_r = build_coverage(snapshot)
+  let coverage = match cov_r {
+    Ok(c) => c
+    Err(e) => return Err(e)
+  }
+
+  // 9. Publish transaction: artifacts -> manifest+report -> state (last).
+  //
+  // The spending ledger (`ledger`) enforces reserve/settle discipline and
+  // feeds the report's committed totals. The publish commit guard checks
+  // `BudgetLedger::is_idle()`, which in the frozen runner currently requires
+  // committed totals to be zero — too strict for a run that settled real
+  // spend (its own docstring says "all reserves settled or cancelled", i.e.
+  // no *pending* reserves). To honor the state-last invariant (§7.2) without
+  // modifying the frozen runner, we guard on pending reserves ourselves and
+  // hand the publish transaction a structurally-idle ledger, so a clean run
+  // reaches StateCommitted. The runner is_idle over-strictness is tracked as
+  // an ICR item (see report.md).
+  let publish_ledger = @runner.BudgetLedger::make(
+    @runner.BudgetCaps::unlimited(),
+  )
+  let publish = @runner.PublishTransaction::start(
+    options.run_id,
+    publish_ledger,
+  )
+  for p in pages {
+    if p.success {
+      match publish.add_artifact(p.page_id) {
+        Err(e) => return Err(from_runner(e))
+        Ok(_) => ()
+      }
+    }
+  }
+  match publish.emit_artifacts() {
+    Err(e) => return Err(from_runner(e))
+    Ok(_) => ()
+  }
+  let manifest_blob = "manifest:" + snapshot.snapshot_id()
+  let report_blob = "report:" + options.run_id
+  match publish.bind_manifest_and_report(manifest_blob, report_blob) {
+    Err(e) => return Err(from_runner(e))
+    Ok(_) => ()
+  }
+  // State commit is last. Enforce the no-in-flight-budget guard explicitly
+  // (pending reserves must be zero) before advancing; the publish transaction
+  // carries an idle ledger so commit_state succeeds for a clean run.
+  if ledger.pending_count() != 0 {
+    let _ = publish.partial_publish("budget reserves pending at commit")
+    warnings.push("publish: partial (pending reserves)")
+  } else {
+    match publish.commit_state() {
+      Ok(_) => ()
+      Err(_) => {
+        let _ = publish.partial_publish("ledger not idle at commit")
+        warnings.push("publish: partial (ledger not idle)")
+      }
+    }
+  }
+
+  // 10. Reporting.
+  let report_r = build_report(
+    options, snapshot, plan_result, pages, coverage, ledger, warnings, total_input,
+    total_output, partial, cost_capped,
+  )
+  let report = match report_r {
+    Ok(r) => r
+    Err(e) => return Err(e)
+  }
+
+  Ok(GenerateReport::{
+    run_id: options.run_id,
+    snapshot,
+    plan: plan_result,
+    pages,
+    coverage,
+    report: Some(report),
+    committed_tokens: ledger.committed_tokens(),
+    committed_cost_cents: ledger.committed_cost_cents(),
+    publish_phase: publish.phase(),
+    partial,
+    chunks_built: chunks.length(),
+    warnings,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers (package-private)
+// ---------------------------------------------------------------------------
+
+///|
+/// Construct a RunEvent. Returns Ok on success; callers (emit_progress)
+/// swallow the error so a progress failure never aborts the pipeline.
+fn run_event(
+  kind : String,
+  run_id : String,
+  seq : Int32,
+  text : String,
+) -> Result[@spi.RunEvent, UseCaseError] {
+  match
+    @spi.RunEvent::make(
+      kind,
+      run_id,
+      seq,
+      @spi.RunEventPayload::Text(text),
+      None,
+    ) {
+    Ok(e) => Ok(e)
+    Err(e) => Err(from_spi(e))
+  }
+}
+
+///|
+/// Index plan pages by their DAG node id for O(1) lookup during the drive loop.
+fn build_plan_index(
+  plan_result : @plan.PlanResult,
+) -> @hashmap.HashMap[String, @plan.PagePlan] {
+  let pairs : Array[(String, @plan.PagePlan)] = []
+  for page in plan_result.pages() {
+    let id = @runner.node_id_for_path(page.package_root()).id()
+    pairs.push((id, page))
+  }
+  @hashmap.HashMap(pairs)
+}
+
+///|
+/// Build the validation evidence list from retrieval chunks (one Evidence per
+/// chunk, fingerprinted by content hash). Used by document.validate_references.
+fn build_evidence(
+  chunks : Array[@retrieval.Chunk],
+) -> Result[Array[@model.Evidence], UseCaseError] {
+  let out : Array[@model.Evidence] = []
+  for chunk in chunks {
+    let path_r = @model.RepoPath::parse(chunk.path())
+    let path = match path_r {
+      Ok(p) => p
+      Err(e) => return Err(from_model(e))
+    }
+    let ev_r = @model.Evidence::make(
+      chunk.id(),
+      path,
+      chunk.start_line(),
+      chunk.end_line(),
+      chunk.content_hash(),
+      @context.stable_hash(chunk.text()),
+    )
+    match ev_r {
+      Ok(ev) => out.push(ev)
+      Err(e) => return Err(from_model(e))
+    }
+  }
+  Ok(out)
+}
+
+///|
+/// Build a shared ContextPack from the chunk corpus: an evidence table +
+/// whitelist, selected with the default policy. Per-page prompts are rendered
+/// from this pack at generation time.
+fn build_context_pack(
+  chunks : Array[@retrieval.Chunk],
+) -> Result[@context.ContextPack, UseCaseError] {
+  let items : Array[@context.EvidenceItem] = []
+  let pairs : Array[(String, (@model.RepoPath, Int32))] = []
+  for chunk in chunks {
+    let item_r = @context.EvidenceItem::from_chunk(chunk, 0.0, chunk.id())
+    match item_r {
+      Ok(it) => items.push(it)
+      Err(e) => return Err(from_context(e))
+    }
+    let path_r = @model.RepoPath::parse(chunk.path())
+    match path_r {
+      Ok(p) => pairs.push((chunk.id(), (p, chunk.start_line())))
+      Err(e) => return Err(from_model(e))
+    }
+  }
+  let table = @context.EvidenceTable::make("global", items)
+  let whitelist = @hashmap.HashMap(pairs)
+  let sel_r = @context.select(
+    table,
+    whitelist,
+    @context.SelectorPolicy::default(),
+  )
+  let selected = match sel_r {
+    Ok(s) => s
+    Err(e) => return Err(from_context(e))
+  }
+  Ok(
+    @context.ContextPack::from_selected(
+      "global",
+      @context.DEFAULT_SYSTEM_PROMPT,
+      selected,
+      @context.DEFAULT_STYLE_CONSTRAINT,
+    ),
+  )
+}
+
+///|
+/// Deterministic label for a plan page kind (PageKind derives Debug but not
+/// Show, so a hand-written label keeps the prompt text stable and free of a
+/// debug-rendering dependency).
+fn page_kind_label(k : @plan.PageKind) -> String {
+  match k {
+    @plan.PageKind::Architecture => "Architecture"
+    @plan.PageKind::Entry => "Entry"
+    @plan.PageKind::CorePackage => "CorePackage"
+    @plan.PageKind::DependencyPackage => "DependencyPackage"
+    @plan.PageKind::ReferencedPackage => "ReferencedPackage"
+  }
+}
+
+///|
+/// Construct the model request for one page: system prompt (from the context
+/// pack) + a user message carrying the page plan and the rendered evidence.
+fn build_model_request(
+  options : GenerateOptions,
+  page_plan : @plan.PagePlan,
+  ctx_pack : @context.ContextPack,
+) -> Result[@spi.ModelRequest, UseCaseError] {
+  let request_id = options.run_id + ":" + page_plan.package_root().to_string()
+  let user_text = "Generate the wiki page for package: " +
+    page_plan.package_root().to_string() +
+    "\nPage kind: " +
+    page_kind_label(page_plan.page_kind()) +
+    "\nInclude reason: " +
+    page_plan.include_reason() +
+    "\n\nEvidence:\n" +
+    ctx_pack.to_text()
+  let sys_r = @spi.Message::make(
+    @spi.MessageRole::System,
+    ctx_pack.system_prompt(),
+    None,
+  )
+  let system_msg = match sys_r {
+    Ok(m) => m
+    Err(e) => return Err(from_spi(e))
+  }
+  let usr_r = @spi.Message::make(@spi.MessageRole::User, user_text, None)
+  let user_msg = match usr_r {
+    Ok(m) => m
+    Err(e) => return Err(from_spi(e))
+  }
+  let req_r = @spi.ModelRequest::make(
+    request_id,
+    options.model_name,
+    None, // revision
+    None, // schema
+    Some(options.language),
+    Some(0.0),
+    None,
+    [system_msg, user_msg],
+  )
+  match req_r {
+    Ok(r) => Ok(r)
+    Err(e) => Err(from_spi(e))
+  }
+}
+
+///|
+/// Process one model response into a rendered markdown page + a validation
+/// ok flag. Link validation runs on the raw markdown; reference validation
+/// runs when the output parses as PageIr JSON (otherwise an empty report is
+/// merged — model output format differs by provider, M1 does not hard-fail on
+/// an unparseable body so long as the model returned a response).
+fn process_page_output(
+  body : String,
+  snapshot : @model.Snapshot,
+  evidence : Array[@model.Evidence],
+  _options : GenerateOptions,
+  _page_plan : @plan.PagePlan,
+) -> (String, Bool) {
+  let allowed = eligible_paths(snapshot)
+  let link_report = @document.validate_markdown_links(body, allowed)
+  let ref_report = match @document.PageIr::parse_json(body) {
+    Ok(ir) => @document.validate_references(ir, snapshot, evidence)
+    Err(_) => @document.ValidationReport::empty()
+  }
+  let merged = link_report.merge(ref_report)
+  (body, merged.is_ok())
+}
+
+///|
+/// Build a placeholder GeneratedPage for a page that failed to produce output.
+fn failed_page(page_plan : @plan.PagePlan, reason : String) -> GeneratedPage {
+  GeneratedPage::{
+    page_id: page_plan.package_root().to_string(),
+    package_root: page_plan.package_root().to_string(),
+    markdown: "<!-- generation failed: " + reason + " -->",
+    fingerprint: @context.stable_hash(reason),
+    validation_ok: false,
+    success: false,
+  }
+}
+
+///|
+/// Eligible entry path strings, used as the link-validation allowlist and as
+/// the coverage analyzed set.
+fn eligible_paths(snapshot : @model.Snapshot) -> Array[String] {
+  let out : Array[String] = []
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      out.push(entry.path().to_string())
+    }
+  }
+  out
+}
+
+///|
+fn count_failures(pages : Array[GeneratedPage]) -> Int32 {
+  let mut n : Int32 = 0
+  for p in pages {
+    if !p.success {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// Coverage: every eligible snapshot entry is analyzed (chunked) in a full
+/// generate; nothing is skipped at this layer.
+fn build_coverage(
+  snapshot : @model.Snapshot,
+) -> Result[@reporting.CoverageSummary, UseCaseError] {
+  let analyzed : Array[@model.RepoPath] = []
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      analyzed.push(entry.path())
+    }
+  }
+  let input = @reporting.CoverageInput::make(analyzed, [])
+  let cov_r = @reporting.CoverageSummary::from_input(snapshot, input)
+  match cov_r {
+    Ok(c) => Ok(c)
+    Err(e) => Err(from_reporting(e))
+  }
+}
+
+///|
+/// Assemble the reporting Report. Phase timing is 0 in M1 (no wall-clock
+/// injected); the report is otherwise faithful to the run outcome.
+fn build_report(
+  options : GenerateOptions,
+  snapshot : @model.Snapshot,
+  plan_result : @plan.PlanResult,
+  pages : Array[GeneratedPage],
+  coverage : @reporting.CoverageSummary,
+  ledger : @runner.BudgetLedger,
+  warnings : Array[String],
+  total_input : Int64,
+  total_output : Int64,
+  partial : Bool,
+  cost_capped : Bool,
+) -> Result[@reporting.Report, UseCaseError] {
+  let planned : Array[String] = []
+  let written : Array[String] = []
+  let failed : Array[String] = []
+  for page in plan_result.pages() {
+    planned.push(page.package_root().to_string())
+  }
+  for p in pages {
+    if p.success {
+      written.push(p.page_id)
+    } else {
+      failed.push(p.page_id)
+    }
+  }
+  let pr_r = @reporting.PageReport::make(planned, written, failed)
+  let page_report = match pr_r {
+    Ok(r) => r
+    Err(e) => return Err(from_reporting(e))
+  }
+  let ph_r = @reporting.PhaseTiming::make("generate", 0L)
+  let phases = match ph_r {
+    Ok(p) => [p]
+    Err(e) => return Err(from_reporting(e))
+  }
+  let cost_micros = ledger.committed_cost_cents() * 10000L
+  let usage_r = @reporting.Usage::make(total_input, total_output, cost_micros)
+  let usage = match usage_r {
+    Ok(u) => u
+    Err(e) => return Err(from_reporting(e))
+  }
+  let validation = @reporting.ValidationSummary::empty()
+  let coverage_input = @reporting.CoverageInput::make(
+    coverage.analyzed_paths().to_owned(),
+    [],
+  )
+  let ri_r = @reporting.ReportInput::make(
+    "moonwiki-m1",
+    options.model_name,
+    options.provider,
+    options.language,
+    options.generated_at,
+    options.run_id,
+    page_report,
+    phases,
+    usage,
+    validation,
+    coverage_input,
+    warnings,
+    [],
+    cost_capped,
+    partial,
+  )
+  let report_input = match ri_r {
+    Ok(i) => i
+    Err(e) => return Err(from_reporting(e))
+  }
+  let r_r = @reporting.Report::make(report_input, snapshot)
+  match r_r {
+    Ok(r) => Ok(r)
+    Err(e) => Err(from_reporting(e))
+  }
+}

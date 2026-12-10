@@ -6,7 +6,7 @@ zone: app
 package: src/app/usecases
 subagent: moonbit-app-dev
 size: L
-status: drafted
+status: merged
 paths_write:
   - src/app/usecases/**
   - docs/tasks/M1-app-usecases-001/task.md

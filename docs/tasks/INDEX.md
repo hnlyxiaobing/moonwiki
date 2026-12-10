@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W1（并行；任务书 drafted，待用户确认后派发） |
+| 当前波次 | W1（批次 1、2 全部 merged；出口门禁 PASS，coverage 321） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -47,7 +47,7 @@
 - 状态机简化为 `drafted → active → merged | blocked`；合并时 INDEX 更新并入 merge 提交；已合并任务分支全部清理。
 - W1 前置条件（A3）已解决：`scripts/worktree.mbtx` 提供 `.worktrees/<task-id>` 独立检出 + `task/<task-id>` 分支；`moon` 不发现点目录内包（实测 `moon tree` 3 包不变），worktree 内门禁与测试可独立运行；gate 打印 `[INFO] isolation: worktree|degraded` 作为证据。派发 W1 时必须以 worktree 绝对路径为 cwd。
 
-## W1 任务（M1 并行批次，drafted）
+## W1 任务（M1 并行批次，已完成）
 
 状态口径：`drafted → active → merged | blocked`。全部任务仅消费已冻结的 `core:model@v1`，不修改该契约。
 
@@ -60,7 +60,7 @@
 | M1-core-retrieval-001 | chunk 切分与确定性分词 | src/core/retrieval | M | merged | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
 | M1-core-document-001 | PageIR 严格解析、Markdown 渲染与 frontmatter 生成 | src/core/document | M | merged | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
 
-### 批次 2（2 并行，待批次 1 全部 merged 后派发）
+### 批次 2（2 并行，已合并）
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
@@ -89,4 +89,47 @@
 批次 1 仅 inventory/graph 冻结包契约（`core:inventory@v1`、`core:graph@v1`）；retrieval/document 的包契约分别在 002 合并后登记。
 
 批次 2 处置结果：retrieval-001 的 3 项 minor（`end_line` 交叉校验、fenced code、ASCII 折叠口径）已在 retrieval-002 落实；document-001 的 4 项 minor 已在 document-002 落实（heading 块路径受 payload 类型限制仍为已声明偏差）。document-002 第 1 轮 major（裸 `>` 误判 raw HTML）与 userinfo 凭据项已修复，第 2 轮 G3 PASS；剩余 minor 见各任务 review.md。
+
+## W1 波次报告（2026-12-10）
+
+### DoD 核对
+
+- [x] 全部 W1 任务 merged（6/6）
+- [x] main 上 `moon run scripts/gate.mbtx --coverage-max 321` → `[GATE] PASS`
+- [x] 新契约已登记：`core:inventory@v1 @ fe073e1`、`core:graph@v1 @ 2cfb512`、`core:retrieval@v1 @ 97630b8`、`core:document@v1 @ 860f6e0`
+- [x] 所有 worktree 已 remove，`task/M1-*` 分支已删
+- [x] INDEX 状态、依赖、子 Agent 与事实一致
+- [x] 未实测项单列（见下）
+
+### 逐任务交付
+
+| task_id | 交付 | 新增公共 API（摘要） | .mbti | 测试 | G1/G3/G2 |
+|---|---|---|---|---|---|
+| inventory-001 | 过滤/清单/路径安全 | `InventoryPolicy`、`RawFileEntry`、`build_manifest`、`ManifestResult` | 新增，同提交，删除 0 | 67 | PASS / PASS / PASS |
+| graph-001 | 包识别/依赖边/入口/置信度 | `PackageGraph`、`analyze`、`PackageNode`、`DependencyEdge` | 新增，同提交，删除 0 | 78 | PASS / PASS / PASS |
+| retrieval-001 | chunk/分词 | `Chunk`、`chunk_file`、`tokenize` | 新增，同提交，删除 0 | 61 | PASS / PASS / PASS |
+| retrieval-002 | BM25/RRF | `Bm25Index`、`build_index`、`search`、`fuse` | additive，删除 0 | 111（包） | PASS / PASS / PASS |
+| document-001 | PageIR/渲染/frontmatter | `PageIr`、严格 JSON 解析、`render_frontmatter` | 新增，同提交，删除 0 | 56（2 轮闭环） | PASS / PASS(2 轮) / PASS |
+| document-002 | 引用/链接/frontmatter/Mermaid 校验 | `ValidationReport`、`LinkResolver`、四类校验 | additive，删除 0 | 118（包） | PASS / PASS(2 轮) / PASS |
+
+合并提交：inventory `978be81`、graph `c0426c6`、retrieval-001 `2e097ad`、document-001 `a3ee86c`、retrieval-002 `626abe0`、document-002 `37a6b28`。
+
+### 门禁与覆盖率证据
+
+- 全项目测试：433 passed / 0 failed（document-002 复审时在 worktree 复跑；main 出口门禁 `[PASS] test`）。
+- W1 出口门禁：`moon run scripts/gate.mbtx --coverage-max 321` → `[PASS] fmt --check`、`[PASS] check --deny-warn`、`[PASS] test`、`[PASS] dependency audit`、`[SKIP] whitelist (no --task)`、`[PASS] coverage (321 uncovered lines, baseline 321)`、`[GATE] PASS`。
+- 覆盖率基线由 105 调整为 **321**（用户裁决）；新增包约 220 行未覆盖，集中于 JSON/清单方言/校验的错误与防御分支，逐文件统计见本轮记录；未删测试、未写空测试。
+
+### 未实测 / unverified
+
+- A1「3–4 并行安全」仍为 unverified；本波次实测批次 1 四并行、批次 2 两并行均完成，但仅为本次本机证据，不构成并发上限保证。
+- L2 真实 provider、真实网络、企业代理/CA、CI 远端未执行（并行期仅 L0/L1 离线）。
+- 跨平台（三平台构建/路径/锁/rename）未实测；覆盖率数值来自当前 Windows 工具链（moon 0.1.20261207）。
+- 覆盖率阈值 321 为本次实测值，其他机器可能因工具链差异而不同。
+
+### 剩余风险（后续加固）
+
+- `inventory`：`glob` 递归回溯最坏指数级、无 pattern/路径长度上限与取消注入。
+- `graph`：依赖/入口解析 4 项 major（父包误取子包入口、Cargo `{version,path}`、`[workspace.dependencies]` 伪边、`[dependencies.b]` 点号表）。
+- 上述须在 W2 依赖 `core:inventory@v1` / `core:graph@v1` 前以加固任务修复并补 L0；其余 minor 见各任务 review.md。
 

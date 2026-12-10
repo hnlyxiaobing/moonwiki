@@ -5,7 +5,7 @@ zone: entry
 package: src/api/session
 subagent: moonbit-entry-dev
 size: L
-status: drafted
+status: merged
 paths_write:
   - src/api/session/**
   - docs/tasks/M1-entry-api-session-001/task.md

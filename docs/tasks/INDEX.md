@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W4（usecases merged；session/cli/eval 待派发；出口覆盖率阈值 600，待实测裁决） |
+| 当前波次 | W4（usecases/session merged；cli/eval 待派发；出口覆盖率阈值 600，待实测裁决） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -38,6 +38,7 @@
 | platform:git@v1 | M1-platform-git-001 | 已冻结（merged @ 40cd609） | 工具生成的 .mbti、L0 契约测试 64 项、本地/bare 快照、plumbing、diff/churn、子进程环境净化 |
 | core:reporting@v1 | M1-core-reporting-001 | 已冻结（merged @ f4852b2） | 工具生成的 .mbti、L0 契约测试 82 项、report.json 契约/覆盖率汇总/确定性序列化/manifest |
 | app:usecases@v1 | M1-app-usecases-001 | 已冻结（merged，W4 批1；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 17 项、7 用例门面编排 + 公共 DTO/错误；仅依赖 core + runner + 注入 spi，不 import 具体 provider |
+| api:session@v1 | M1-entry-api-session-001 | 已冻结（merged，W4 批2；哈希见 W4 波次报告） | 工具生成的 .mbti、L0 测试 9 项、Session 生命周期 + 同步门面 + 默认组装根；显式持有 provider 无全局单例，close 幂等，取消传播；仅依赖 usecases + spi + platform，不 import cli/eval |
 
 ## W0 合并队列
 
@@ -262,7 +263,7 @@
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
 | M1-app-usecases-001 | 应用用例编排门面（generate/update/validate/search/index/config/doctor） | src/app/usecases | L | merged | 无 | core:*@v1, app:runner@v1, api:spi@v2 | app:usecases@v1 | moonbit-app-dev |
-| M1-entry-api-session-001 | Session 运行时与默认组装根 | src/api/session | L | drafted | M1-app-usecases-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v1 | moonbit-entry-dev |
+| M1-entry-api-session-001 | Session 运行时与默认组装根 | src/api/session | L | merged | M1-app-usecases-001 | app:usecases@v1, api:spi@v2, platform:local@v1, platform:git@v1 | api:session@v1 | moonbit-entry-dev |
 | M1-entry-cli-001 | CLI 命令分发、参数解析与退出码映射 | src/cli | L | drafted | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
 | M1-eval-001 | 离线评测二进制（Recording/Replay 驱动 Session） | src/eval | M | drafted | M1-entry-api-session-001 | api:session@v1 | none | moonbit-entry-dev |
 

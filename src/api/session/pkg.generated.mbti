@@ -1,0 +1,60 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/api/session"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/usecases",
+  "hnlyxiaobing/moonwiki/src/platform/git",
+}
+
+// Values
+pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
+
+// Errors
+
+// Types and methods
+pub(all) struct RunControl[P, C] {
+  progress : P
+  cancel : C
+}
+pub fn[P, C] RunControl::cancel(Self[P, C]) -> C
+pub fn[P, C] RunControl::make(P, C) -> Self[P, C]
+pub fn[P, C] RunControl::progress(Self[P, C]) -> P
+
+pub struct Session[G, M, E] {
+  config : SessionConfig
+  git : G
+  model : M
+  embedding : E
+  closed : Array[Bool]
+  run_token : Array[@spi.FakeCancellationToken?]
+}
+pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
+pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::generate(Self[G, M, E], @usecases.GenerateOptions, RunControl[P, C]) -> Result[@usecases.GenerateReport, SessionError]
+pub fn[G, M, E] Session::is_closed(Self[G, M, E]) -> Bool
+pub fn[G, M, E] Session::open(SessionConfig, G, M, E) -> Self[G, M, E]
+pub fn Session::open_default(String, String, String) -> Self[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::search(Self[G, M, E], @usecases.SearchOptions, RunControl[P, C]) -> Result[@usecases.SearchReport, SessionError]
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
+pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
+
+pub(all) struct SessionConfig {
+  model_name : String
+  provider : String
+  language : String
+}
+pub fn SessionConfig::make(String, String, String) -> Self
+
+pub(all) enum SessionError {
+  Closed(String)
+  UseCase(@usecases.UseCaseError)
+  InvalidInput(String)
+}
+pub fn SessionError::kind(Self) -> String
+pub fn SessionError::message(Self) -> String
+
+// Type aliases
+pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+
+// Traits

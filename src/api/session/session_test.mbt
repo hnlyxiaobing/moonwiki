@@ -1,0 +1,324 @@
+// Blackbox L0 tests for api:session@v1 (milestone 1: lifecycle + generate).
+//
+// Offline only: every provider is an spi fake (FakeGitAccess /
+// RecordingModelProvider / RecordingEmbeddingProvider / FakeCancellationToken /
+// RecordingProgressSink). No network, no real model, no clock. Assertions
+// cover: open/close idempotency, closed-Session rejection, facade pass-through
+// to app:usecases, and independence of two Sessions.
+
+// ---------------------------------------------------------------------------
+// Fixture helpers (unreachable-error abort is allowed in test fixtures)
+// ---------------------------------------------------------------------------
+
+///|
+fn[T] must(r : Result[T, @session.SessionError], ctx : String) -> T {
+  match r {
+    Ok(v) => v
+    Err(e) => abort(ctx + " => " + e.message())
+  }
+}
+
+///|
+fn[T] must_spi(r : Result[T, @spi.SpiError], ctx : String) -> T {
+  match r {
+    Ok(v) => v
+    Err(e) => abort(ctx + " => " + e.message())
+  }
+}
+
+///|
+fn model_caps() -> @spi.ModelCapabilities {
+  @spi.ModelCapabilities::{
+    max_input_tokens: 1000,
+    max_output_tokens: 500,
+    context_window: 1500,
+    supports_tools: true,
+    supports_structured_output: false,
+  }
+}
+
+///|
+fn emb_caps() -> @spi.EmbeddingCapabilities {
+  @spi.EmbeddingCapabilities::{
+    max_batch_size: 64,
+    max_dimensions: 1024,
+    supports_normalization: true,
+  }
+}
+
+///|
+fn model_resp(text : String) -> @spi.ModelResponse {
+  let usage = must_spi(@spi.Usage::make(100, 50, 150), "usage")
+  @spi.ModelResponse::make(text, @spi.FinishReason::Stop, usage, false)
+}
+
+///|
+fn fake_session() -> (
+  @session.Session[
+    @spi.FakeGitAccess,
+    @spi.RecordingModelProvider,
+    @spi.RecordingEmbeddingProvider,
+  ],
+  @spi.RecordingModelProvider,
+) {
+  let git = must_spi(@spi.FakeGitAccess::default(), "fake git")
+  let script : Array[@spi.ModelResponse] = [
+    model_resp("# Page A\n\nbody a"),
+    model_resp("# Page B\n\nbody b"),
+    model_resp("# Page C\n\nbody c"),
+    model_resp("# Page D\n\nbody d"),
+    model_resp("# Page E\n\nbody e"),
+    model_resp("# Page F\n\nbody f"),
+    model_resp("# Page G\n\nbody g"),
+    model_resp("# Page H\n\nbody h"),
+  ]
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
+  let session = @session.Session::open(cfg, git, model, embedding)
+  (session, model)
+}
+
+///|
+fn base_opts(run_id : String) -> @usecases.GenerateOptions {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  @usecases.GenerateOptions::default(
+    run_id, source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
+  )
+}
+
+///|
+fn rc() -> @session.RunControl[
+  @spi.RecordingProgressSink,
+  @spi.FakeCancellationToken,
+] {
+  @session.RunControl::make(
+    @spi.RecordingProgressSink::make(),
+    @spi.FakeCancellationToken::make(),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+///|
+test "generate passes through to usecases and drives the model" {
+  let (session, model) = fake_session()
+  let report = must(session.generate(base_opts("run-gen"), rc()), "generate ok")
+  assert_true(!session.is_closed(), msg="session stays open after a run")
+  assert_true(
+    report.pages.length() >= 1,
+    msg="facade produced at least one page through usecases",
+  )
+  assert_true(
+    model.recorded_count() >= 1,
+    msg="model provider was invoked through the facade",
+  )
+  assert_true(
+    report.chunks_built >= 1,
+    msg="chunks were built (full pipeline ran)",
+  )
+}
+
+///|
+test "close is idempotent and rejects operations on a closed session" {
+  let (session, _model) = fake_session()
+  assert_true(!session.is_closed(), msg="fresh session is open")
+  // First close marks it closed and would cancel any in-flight run.
+  session.close()
+  assert_true(session.is_closed(), msg="session is closed after close")
+  // Second close is a no-op (idempotent): must not panic or error.
+  session.close()
+  assert_true(session.is_closed(), msg="still closed after second close")
+  // A closed Session rejects a new operation before touching providers.
+  match session.generate(base_opts("run-closed"), rc()) {
+    Err(@session.SessionError::Closed(_)) => ()
+    Ok(_) => abort("expected Err(Closed) on a closed session")
+    Err(other) => abort("expected Closed, got " + other.kind())
+  }
+}
+
+///|
+test "two sessions are independent: closing one does not affect the other" {
+  let (s1, _m1) = fake_session()
+  let (s2, _m2) = fake_session()
+  s1.close()
+  assert_true(s1.is_closed(), msg="s1 is closed")
+  assert_true(!s2.is_closed(), msg="s2 is unaffected by s1.close")
+  // s2 can still run; s1 cannot.
+  let r2 = must(s2.generate(base_opts("run-s2"), rc()), "s2 generate ok")
+  assert_true(r2.pages.length() >= 1, msg="s2 produced pages")
+  match s1.generate(base_opts("run-s1"), rc()) {
+    Err(@session.SessionError::Closed(_)) => ()
+    Ok(_) => abort("expected s1 to reject after close")
+    Err(other) => abort("expected Closed, got " + other.kind())
+  }
+}
+
+///|
+fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
+  @usecases.GenerateOptions::{
+    run_id: o.run_id,
+    source: o.source,
+    inventory_policy: o.inventory_policy,
+    model_name: o.model_name,
+    provider: o.provider,
+    language: o.language,
+    generated_at: o.generated_at,
+    dry_run: true,
+    budget: o.budget,
+    scope: o.scope,
+    bytes_per_token: o.bytes_per_token,
+    price_per_1k: o.price_per_1k,
+    source_link_mode: o.source_link_mode,
+    source_link_commit: o.source_link_commit,
+    source_link_remote_base: o.source_link_remote_base,
+  }
+}
+
+///|
+test "caller cancellation short-circuits to Cancelled before provider work" {
+  let (session, model) = fake_session()
+  let token = @spi.FakeCancellationToken::make()
+  token.cancel()
+  let rc = @session.RunControl::make(@spi.RecordingProgressSink::make(), token)
+  match session.generate(base_opts("run-cancel"), rc) {
+    Err(@session.SessionError::UseCase(@usecases.UseCaseError::Cancelled)) => ()
+    Ok(_) => abort("expected Cancelled on a pre-cancelled token")
+    Err(other) => abort("expected Cancelled, got " + other.kind())
+  }
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call when the run is pre-cancelled",
+  )
+}
+
+///|
+test "update facade reports no-change without model calls" {
+  let (session, model) = fake_session()
+  let prev = must(
+    session.generate(with_dry_run(base_opts("run-prev")), rc()),
+    "prev dry-run",
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="dry-run generate makes no model call",
+  )
+  let opts = @usecases.UpdateOptions::make(
+    base_opts("run-upd"),
+    prev.snapshot,
+    [],
+  )
+  let report = must(session.update(opts, rc()), "update ok")
+  assert_true(
+    report.no_change,
+    msg="identical snapshot through the facade reports no_change",
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call on a no-change update",
+  )
+  assert_true(
+    report.regenerated.length() == 0,
+    msg="nothing regenerated on no_change",
+  )
+}
+
+///|
+test "validate facade validates pages and surfaces issues" {
+  let (session, _model) = fake_session()
+  let page = @usecases.ValidatePageInput::{
+    page_id: "p1",
+    markdown: "# Title\n\nSee [missing](does-not-exist.md).",
+    ir_json: None,
+  }
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val",
+    pages: [page],
+    snapshot: None,
+    evidence: [],
+    allowed_paths: [],
+  }
+  let report = must(session.validate(opts, rc()), "validate ok")
+  assert_true(
+    report.page_results.length() == 1,
+    msg="one page validated through the facade",
+  )
+  assert_true(report.unverified, msg="no snapshot => results are unverified")
+  assert_true(!report.is_ok, msg="broken link is reported as an issue")
+}
+
+///|
+test "search facade builds an index over the snapshot" {
+  let (session, _model) = fake_session()
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let opts = @usecases.SearchOptions::{
+    run_id: "run-search",
+    source,
+    inventory_policy: policy,
+    query: "the",
+    limit: 5,
+  }
+  let report = must(session.search(opts, rc()), "search ok")
+  assert_true(
+    report.index_chunk_count > 0,
+    msg="facade built a chunk index from the snapshot",
+  )
+}
+
+///|
+test "make_local_source rejects path traversal and accepts a safe subdir" {
+  match @session.make_local_source("/repo", "../escape") {
+    Err(@session.SessionError::InvalidInput(_)) => ()
+    Ok(_) => abort("expected InvalidInput for a '..' subdir")
+    Err(other) => abort("expected InvalidInput, got " + other.kind())
+  }
+  let source = must(@session.make_local_source("/repo", ""), "empty subdir")
+  assert_true(!source.is_remote(), msg="empty subdir yields a local source")
+}
+
+///|
+test "default assembly runs offline through platform:git" {
+  // Real local git binary, no network, no model: dry_run reads the snapshot
+  // from the current worktree via GitCliAccess and returns before any model
+  // call. This proves the default wiring (platform:git + spi fakes) runs.
+  let session = @session.Session::open_default("m", "p", "en")
+  let cwd = match @env.current_dir() {
+    Some(s) => s
+    None => abort("current_dir unavailable")
+  }
+  // Restrict to this package's own directory: small, deterministic, well under
+  // the inventory caps, and guaranteed present in the task worktree.
+  let source = must(
+    @session.make_local_source(cwd, "src/api/session"),
+    "session subdir source",
+  )
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 1000, 10_000_000),
+    "policy",
+  )
+  let base = @usecases.GenerateOptions::default(
+    "run-default", source, policy, "m", "p", "en", "2026-01-01T00:00:00Z",
+  )
+  let report = must(
+    session.generate(with_dry_run(base), rc()),
+    "default dry-run generate",
+  )
+  assert_true(
+    report.snapshot.entry_count() > 0,
+    msg="default assembly read the local git snapshot",
+  )
+  assert_true(
+    report.pages.length() == 0,
+    msg="dry-run produces no pages through the default assembly",
+  )
+}

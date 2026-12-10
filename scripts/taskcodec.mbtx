@@ -829,6 +829,7 @@ fn usage() -> Unit {
     #|  render    <task-id> [--force]      write task.md/checklist.md/report.md from task.yaml
     #|  prompt    <task-id> [--kind dispatch|review]
     #|  index     <task-id>                print the INDEX.md table row
+    #|  status    <task-id> <status>       sync status in task.yaml and task.md
     #|  preflight <task-id> [--base main]  task book committed + requires frozen + no branch/worktree
     #|  queue     [<task-id>...]           dependency-respecting merge order
     #|  selftest                           in-process assertions over parser/validator
@@ -966,6 +967,61 @@ async fn cmd_index(root : String, id : String) -> Int {
     }
     None => {
       println("[FAIL] index: docs/tasks/" + id + "/task.yaml not found")
+      1
+    }
+  }
+}
+
+// Rewrite the first top-level `status:` line. Used to keep task.yaml and the
+// task.md frontmatter in sync without touching any other line.
+fn replace_status_line(text : String, status : String) -> String {
+  let out : Array[String] = []
+  let mut replaced = false
+  for line in text.split("\n") {
+    let t : String = line.trim().to_owned()
+    if !replaced && t.has_prefix("status:") {
+      out.push("status: " + status)
+      replaced = true
+    } else {
+      out.push(line.to_owned())
+    }
+  }
+  join_str(out, "\n")
+}
+
+async fn cmd_status(root : String, id : String, status : String) -> Int {
+  if !has_str(allowed_status(), status) {
+    println("[FAIL] status: invalid status '" + status + "'")
+    return 2
+  }
+  let yaml_path = norm(root) + "/docs/tasks/" + id + "/task.yaml"
+  let md_path = norm(root) + "/docs/tasks/" + id + "/task.md"
+  let yaml_text = try {
+    @fs.read_text(yaml_path)
+  } catch {
+    _ => {
+      println("[FAIL] status: cannot read " + yaml_path)
+      return 1
+    }
+  }
+  let md_text = try {
+    @fs.read_text(md_path)
+  } catch {
+    _ => {
+      println("[FAIL] status: cannot read " + md_path)
+      return 1
+    }
+  }
+  let new_yaml = replace_status_line(yaml_text, status)
+  let new_md = replace_status_line(md_text, status)
+  try {
+    @fs.write_text(yaml_path, new_yaml)
+    @fs.write_text(md_path, new_md)
+    println("[PASS] status " + id + " -> " + status)
+    0
+  } catch {
+    _ => {
+      println("[FAIL] status: cannot write task book files")
       1
     }
   }
@@ -1393,6 +1449,16 @@ fn selftest() -> Int {
     l_spec.milestones.length() == 2 && validate_spec(l_spec).length() == 0,
   ) && ok
 
+  let synced = replace_status_line("task_id: X\nstatus: drafted\n", "merged")
+  ok = check(
+    "status: only the status line changes",
+    synced.contains("status: merged") && synced.contains("task_id: X"),
+  ) && ok
+  ok = check(
+    "status: no status line is a no-op",
+    replace_status_line("title: X\n", "merged") == "title: X\n",
+  ) && ok
+
   let rendered = render_task_md(a)
   ok = check(
     "render: frontmatter + sections",
@@ -1484,6 +1550,13 @@ async fn main {
         2
       } else {
         cmd_index(root, positional[0])
+      }
+    "status" =>
+      if positional.length() < 2 {
+        usage()
+        2
+      } else {
+        cmd_status(root, positional[0], positional[1])
       }
     "preflight" =>
       if positional.length() < 1 {

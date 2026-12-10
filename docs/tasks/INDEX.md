@@ -142,6 +142,7 @@
 - 试点：W1 六任务已转换 task.yaml；`validate` PASS（6 文件）、`queue` 给出依赖序、`selftest` 全部检查 PASS。
 - 派发前固定顺序：task.yaml 与 task.md 提交到 main → `moon run scripts/taskcodec.mbtx preflight <task-id>` 全 PASS → `moon run scripts/worktree.mbtx add <task-id>`。preflight 检查 task.yaml 合法、task.md 已提交且在 base 上存在、无未提交改动、分支/工作树目录空闲、`requires` 已在 INDEX 登记冻结。
 - 合并队列由 `taskcodec queue` 机械给出；白名单仍由 gate 单点审计。
+- 状态同步用 `moon run scripts/taskcodec.mbtx status <task-id> <status>`，只改 task.yaml 与 task.md 的 `status:` 行；INDEX 仍由主控在合并提交中更新。
 
 ### gate.mbtx（P0）
 

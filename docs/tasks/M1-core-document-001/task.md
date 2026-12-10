@@ -96,4 +96,5 @@ provides: none
 - 关键决策（IR 块类型与转义规则）：块类型仅 `heading`/`claim`/`paragraph`；fact 与 inference 结构保留，inference 渲染为 `> 推断：`；`&<>` 转 HTML 实体，其余 ASCII 标点做 CommonMark 反斜杠转义；frontmatter 九字段只取 `RenderContext`
 - `.mbti` 核对：`moon info` 生成 `src/core/document/pkg.generated.mbti`，未手改，与源码同一提交（提交 `5d643355d690ee1af1f39386a138107897e9eb97`）
 - 偏差说明：未输出 `path:Lx-Ly` 证据占位（IR 无 path/line，ids 保留给 002 的 LinkResolver）；接受空 blocks；claim 内重复 evidence_id 原样保留；四类校验与 5 源文件/fact 证据裁决属 002。详见 `report.md §5`
-- G1 自检结果：`[GATE] PASS`（fmt/check -d/test/audit/whitelist 全 PASS，12 个变更文件均在 `paths_write`）；包内 L0 `50/50`，全仓 `159/159`，`audit_deps` violations=0
+- G1 自检结果：`[GATE] PASS`（fmt/check -d/test/audit/whitelist 全 PASS，15 个变更文件均在 `paths_write`）；包内 L0 `56/56`，全仓 `165/165`，`audit_deps` violations=0
+- G3 修复：2 个 blocker 已修复并新增 6 个 L0 用例（JSON 嵌套深度上限 64；slug/sources 拒绝 C0/C1、DEL、U+2028/U+2029），未改动既有断言；修复提交 `834053f99bc9a49854851e03e370d17d03347f61`，复跑 gate `[GATE] PASS`，详见 `report.md §7`

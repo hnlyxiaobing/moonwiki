@@ -34,7 +34,7 @@
 
 - [x] `moon run scripts/gate.mbtx --task M1-core-document-001 --base main` →
       `[GATE] PASS`（提交后实测，见 report.md）。
-- [x] `moon test src/core/document -v` 全部通过；用例数 50（≥ 30）。
+- [x] `moon test src/core/document -v` 全部通过；用例数 56（≥ 30）。
 - [x] `moon info` 生成 `src/core/document/pkg.generated.mbti`，与源码同一提交；
       新包首次为新文件，删除行 0。
 - [x] 合法 IR 解析成功；未知字段、重复键、越界 heading level、空 text、
@@ -47,4 +47,8 @@
 - [x] `moon run scripts/audit_deps.mbtx --root .` 退出 0；本包 import 不含
       `app`/根 `api`/`cli`/`platform`/`eval`。
 - [x] `git diff --name-only main..HEAD` 与 `paths_write` 求差集为空。
+- [x] G3 Blocker 1：JSON 容器嵌套深度上限 64，1000 层数组/对象返回
+      `DocumentError` 而非栈溢出；新增 3 个 L0 用例。
+- [x] G3 Blocker 2：`slug` 与每个 `source` 拒绝 C0/C1、DEL、U+2028/U+2029；
+      新增 3 个 L0 用例锁定，且未修改既有断言。
 - [x] `checklist.md` 全部勾选；`report.md` 无占位/待补/TODO，偏差已声明。

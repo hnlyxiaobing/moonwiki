@@ -10,7 +10,7 @@
 
 ## 职责边界（任务书 §2）
 
-- [x] 创建 `src/core/graph/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与标准库
+- [x] 创建 `src/core/graph/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与标准库
 - [x] 纯输入 `GraphInput`：`Snapshot` + 调用方提供的清单路径→文本映射；不读盘
 - [x] 清单识别：`package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`pom.xml`、`build.gradle(.kts)`、`*.csproj`、`moon.mod`/`moon.mod.json`、`composer.json`、`Gemfile`、`mix.exs`
 - [x] 工作区标记：`pnpm-workspace.yaml`、`lerna.json`、`nx.json`、`turbo.json`、`go.work`、Cargo `[workspace]`

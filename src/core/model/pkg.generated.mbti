@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moonwiki/moonwiki/src/core/model"
+package "hnlyxiaobing/moonwiki/src/core/model"
 
 import {
   "moonbitlang/core/debug",

@@ -6,5 +6,5 @@
 // passed explicitly by the caller.
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }

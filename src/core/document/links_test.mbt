@@ -115,7 +115,7 @@ test "remote resolver binds the resolved commit into the href" {
     @document.LinkResolver::make(
       @document.SourceLinkMode::Remote,
       commit="abc123",
-      remote_base="https://github.com/moonwiki/moonwiki/blob/",
+      remote_base="https://github.com/hnlyxiaobing/moonwiki/blob/",
     ) {
     Ok(r) => r
     Err(e) => abort("test fixture: resolver rejected: " + e.message())
@@ -125,14 +125,14 @@ test "remote resolver binds the resolved commit into the href" {
       assert_true(
         citation.href() ==
         Some(
-          "https://github.com/moonwiki/moonwiki/blob/abc123/src/auth/login.ts#L42-L78",
+          "https://github.com/hnlyxiaobing/moonwiki/blob/abc123/src/auth/login.ts#L42-L78",
         ),
         msg="commit must be bound into the href",
       )
       assert_true(
         citation
         .render()
-        .contains("https://github.com/moonwiki/moonwiki/blob/abc123/"),
+        .contains("https://github.com/hnlyxiaobing/moonwiki/blob/abc123/"),
         msg=citation.render(),
       )
     }

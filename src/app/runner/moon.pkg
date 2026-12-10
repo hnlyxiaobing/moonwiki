@@ -30,8 +30,8 @@
 // steps, at which point core:graph@v1 and core:model@v1 will become
 // production-source deps rather than test-only.
 import {
-  "moonwiki/moonwiki/src/core/plan",
-  "moonwiki/moonwiki/src/core/graph",
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/core/plan",
+  "hnlyxiaobing/moonwiki/src/core/graph",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/api/spi",
 }

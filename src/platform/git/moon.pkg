@@ -6,8 +6,8 @@
 // never be reinterpreted as shell syntax.
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
-  "moonwiki/moonwiki/src/api/spi",
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }
 
 import {

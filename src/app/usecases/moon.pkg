@@ -38,17 +38,17 @@
 //   - api:spi@v2          — GitAccess / ModelProvider / EmbeddingProvider /
 //     ProgressSink / CancellationToken (injected; no concrete provider)
 import {
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/core/inventory",
-  "moonwiki/moonwiki/src/core/graph",
-  "moonwiki/moonwiki/src/core/plan",
-  "moonwiki/moonwiki/src/core/retrieval",
-  "moonwiki/moonwiki/src/core/context",
-  "moonwiki/moonwiki/src/core/document",
-  "moonwiki/moonwiki/src/core/change",
-  "moonwiki/moonwiki/src/core/reporting",
-  "moonwiki/moonwiki/src/app/runner",
-  "moonwiki/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/inventory",
+  "hnlyxiaobing/moonwiki/src/core/graph",
+  "hnlyxiaobing/moonwiki/src/core/plan",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
+  "hnlyxiaobing/moonwiki/src/core/context",
+  "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/change",
+  "hnlyxiaobing/moonwiki/src/core/reporting",
+  "hnlyxiaobing/moonwiki/src/app/runner",
+  "hnlyxiaobing/moonwiki/src/api/spi",
   // moonbitlang/core packages referenced directly (@debug / @hashmap /
   // @encoding/utf8) must be imported explicitly — they are not auto-available
   // to this package.

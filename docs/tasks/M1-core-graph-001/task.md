@@ -36,7 +36,7 @@ provides: core:graph@v1
 
 - 做：
   1. 核对 `core:model@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 并走 ICR。
-  2. 创建 `src/core/graph/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
+  2. 创建 `src/core/graph/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与必要标准库；不 import 上层区。
   3. 定义纯输入类型（如 `GraphInput`）：`Snapshot` 条目 + 调用方提供的“清单文件路径 → 文本”映射（文件读取由 platform 完成，本包不读盘）。
   4. 包识别：支持产品规格 §5.6 列出的清单文件（`package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`pom.xml`、`build.gradle(.kts)`、`*.csproj`、`moon.mod`/`moon.mod.json`、`composer.json`、`Gemfile`、`mix.exs`）与工作区标记（`pnpm-workspace.yaml`、`lerna.json`、`nx.json`、`turbo.json`、`go.work`、Cargo `[workspace]`）；识别深度 ≤ 4。
   5. 跳过目录：`node_modules`、`vendor`、`dist` 及构建产物目录；不得把被跳过目录内的清单当作包。

@@ -1,7 +1,7 @@
 # M1-core-retrieval-001 执行检查清单
 
 - [x] 核对 `core:model@v1` 已冻结，`.mbti` 与实现一致（`RepoPath`/`FileEntry`/`FileKind`/`ModelError`）
-- [x] 创建 `src/core/retrieval/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与标准库 `encoding/utf8`
+- [x] 创建 `src/core/retrieval/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与标准库 `encoding/utf8`
 - [x] 定义 chunk 数据模型：`schema_version`、`id`、`path`、`start_line`、`end_line`、`language`、`kind`、`heading_path`、`content_hash`、`text`
 - [x] `id` 形如 `path#Lstart-Lend`，同内容同定位稳定；`schema_version = 1`
 - [x] 纯函数 `chunk_file(input, policy) -> Result[Array[Chunk], RetrievalError]`，不读盘、不算加密哈希

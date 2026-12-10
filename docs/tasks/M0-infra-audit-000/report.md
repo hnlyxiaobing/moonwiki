@@ -162,7 +162,7 @@ git rev-parse --abbrev-ref HEAD -> task/M0-infra-audit-000
 
 ## 11. 最终交付物清单
 
-- `moon.mod`（根，name=moonwiki/moonwiki, version=0.1.0, preferred_target=native）
+- `moon.mod`（根，name=hnlyxiaobing/moonwiki, version=0.1.0, preferred_target=native）
 - `scripts/audit_deps.mbtx`
 - `scripts/testdata/audit_deps/**`（7 类夹具）
 - `.github/workflows/ci.yml`

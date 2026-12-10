@@ -40,7 +40,7 @@ provides: infra:toolchain@v1
 
 - 做：
   1. 在实现前先完成 A2、A3 最小 spike，并将命令、执行目录、stdout/stderr 摘要、退出码和结论写入 `report.md`；不得先批量实现再补证据。
-  2. 创建根 `moon.mod`：本地工作名使用 `moonwiki/moonwiki`，版本 `0.1.0`，源码根为 `src`，首选后端为 `native`。该名称仅是本地构建名，不代表 Mooncakes 重名复核或发布权已完成。
+  2. 创建根 `moon.mod`：本地工作名使用 `hnlyxiaobing/moonwiki`，版本 `0.1.0`，源码根为 `src`，首选后端为 `native`。该名称仅是本地构建名，不代表 Mooncakes 重名复核或发布权已完成。
   3. 保持模块依赖最小；优先使用当前工具链自带的 `moonbitlang/core/*`。不得为审计脚本引入未经证明必要的第三方依赖。
   4. 创建 `scripts/audit_deps.mbtx`，使用 MoonBit Script Mode 实现依赖审计；不得新增 PowerShell、Python、Node 或 shell 脚本承载审计逻辑。
   5. 审计至少覆盖：`core` 不得依赖 `app`/根 `api`/`cli`/`platform`/`eval`；`api/spi` 只依赖 `core/model` 与标准库；`app` 不得依赖具体 provider、`cli` 或根 `api` 组装包，只允许领域包和 `api/spi` 注入边界；`cli` 不得直接依赖 `app`/`core`/`platform`；产品包不得依赖 `eval`；`platform` 不得依赖 `app`/`cli`/根 `api`。

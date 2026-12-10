@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moonwiki/moonwiki/src/core/graph"
+package "hnlyxiaobing/moonwiki/src/core/graph"
 
 import {
+  "hnlyxiaobing/moonwiki/src/core/model",
   "moonbitlang/core/debug",
-  "moonwiki/moonwiki/src/core/model",
 }
 
 // Values

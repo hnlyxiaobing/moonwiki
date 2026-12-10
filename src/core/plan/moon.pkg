@@ -4,6 +4,6 @@
 // monotonic shrinking. Pure functions only; no filesystem, network,
 // clock, environment or random source is consulted.
 import {
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/core/graph",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/graph",
 }

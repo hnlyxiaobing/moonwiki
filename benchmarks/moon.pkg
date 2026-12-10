@@ -2,5 +2,5 @@
 // Lives outside `src/` so it is not part of the product dependency graph.
 import {
   "moonbitlang/core/bench",
-  "moonwiki/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/model",
 }

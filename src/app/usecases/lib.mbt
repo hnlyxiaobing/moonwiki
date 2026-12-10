@@ -13,7 +13,7 @@
 //
 // MoonBit exposes every `pub` item cross-package automatically; this file
 // exists so downstream code (api/session, cli, eval) can import
-// "moonwiki/moonwiki/src/app/usecases" and find the whole surface in one
+// "hnlyxiaobing/moonwiki/src/app/usecases" and find the whole surface in one
 // place.
 
 // Public symbols are already visible from their owning module files; no

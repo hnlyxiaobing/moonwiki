@@ -34,7 +34,7 @@
 ## 分区核对（zone=core，§13 条目 2、3、4、5、8、12）
 
 - **§13-2 模型绕开 `evidence_id` 制造路径/行号/HTML/链接/Mermaid**：PASS。`PageIr`/`Block` 不含 path/line/HTML/link 字段；`escape_text`（`render.mbt:17-33`）把 `&<>` 转实体并对其余 ASCII 标点加 CommonMark 反斜杠转义，`![...](...)`、`javascript:`、`data:`、`https://` 均无法形成链接/图片；本段不渲染 `evidence_ids`（`render.mbt:62-63` 明确留给 002）。`page_id` 当前无输出通道，见 minor 第 4 条。
-- **§13-3 模型/embedding 尝试未经预算预留**：PASS / N/A。本包不调用模型/embedding、不引入 provider；`moon.pkg` 仅 import `moonwiki/moonwiki/src/core/model`。
+- **§13-3 模型/embedding 尝试未经预算预留**：PASS / N/A。本包不调用模型/embedding、不引入 provider；`moon.pkg` 仅 import `hnlyxiaobing/moonwiki/src/core/model`。
 - **§13-4 用 Git diff/commit 代替 manifest/fingerprint**：PASS / N/A。本包无增量判定、无 manifest/fingerprint、无 Git 访问；`sources` 由调用方注入的 `RepoPath` 排序去重（`render.mbt:128-156`）。
 - **§13-5 preserved/pending/placeholder/失败页永久跳过**：PASS / N/A。本包无页面状态机或缓存；空 `blocks` 渲染为 `""`，已在 `report.md §5.3` 声明，不属于“占位页被跳过”，是否要求非空块属 002 裁决范围。
 - **§13-8 新增非产品所需公共 Port、全局状态、隐式环境开关、插件体系**：PASS。公开面只有值类型与访问器；`grep` 无模块级 `let mut`、无 `@fs/@env/@net/@time/@random`、无 provider/Port；唯一的模块级 `let` 是只读常量 `max_json_nesting_depth`（`json.mbt:107`）。
@@ -43,7 +43,7 @@
 
 ## 依赖方向审查
 
-- `src/core/document/moon.pkg` 仅 import `moonwiki/moonwiki/src/core/model`，不含 `app`/根 `api`/`cli`/`platform`/`eval`；`scripts/audit_deps.mbtx` 在门禁中 `[PASS] dependency audit`（`violations=0`）。
+- `src/core/document/moon.pkg` 仅 import `hnlyxiaobing/moonwiki/src/core/model`，不含 `app`/根 `api`/`cli`/`platform`/`eval`；`scripts/audit_deps.mbtx` 在门禁中 `[PASS] dependency audit`（`violations=0`）。
 - 无文件系统、网络、环境变量、时钟、随机源访问；`generated_at`/`commit` 由 `RenderContext` 显式传入（`render.mbt:168-178`），本包不读时钟。
 - `core/document` 不 import 上层区，符合 core 区方向。
 

@@ -9,7 +9,7 @@
 - [x] 核对 `core:model@v1` 冻结契约：`src/core/model/pkg.generated.mbti` 存在，
       含 `RepoPath`、`Evidence`、`ModelError`，实现与 `.mbti` 一致。
 - [x] 创建 `src/core/document/moon.pkg`，仅 import
-      `moonwiki/moonwiki/src/core/model`，不 import 上层区。
+      `hnlyxiaobing/moonwiki/src/core/model`，不 import 上层区。
 - [x] 定义 PageIR 数据模型：`schema_version`、`page_id`、`confidence`、
       `blocks[]`；块类型为 `HeadingBlock`（level+text）、`ClaimBlock`
       （kind=fact/inference、text、evidence_ids）、`ParagraphBlock`。

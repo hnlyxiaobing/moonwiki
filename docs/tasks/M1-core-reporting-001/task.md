@@ -36,7 +36,7 @@ provides: core:reporting@v1
 
 - 做：
   1. 核对 `core:model@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 走 ICR。
-  2. 创建 `src/core/reporting/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model` 与必要标准库。
+  2. 创建 `src/core/reporting/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model` 与必要标准库。
   3. 定义 `ReportInput` / `Report`：工具版本、模型、provider、语言、commit；计划页面与实际页面；阶段耗时；输入/输出 token 与成本；四类校验计数；覆盖率；警告/错误；`cost_capped` 与 `partial` 标志。
   4. 定义 reporting 自有校验结构（如 `ValidationSummary`），调用方注入逐项计数与条目；不得 import `core/document` 或复制其类型。
   5. 覆盖率汇总：以 `Snapshot.entries` 的 `eligible` 为分母基准，结合调用方注入的 analyzed / skipped 计算计数；同一路径不得重复计入；`skipped_reasons` 稳定聚合。

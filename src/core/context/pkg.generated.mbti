@@ -1,13 +1,13 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "moonwiki/moonwiki/src/core/context"
+package "hnlyxiaobing/moonwiki/src/core/context"
 
 import {
+  "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/reporting",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
   "moonbitlang/core/debug",
   "moonbitlang/core/hashmap",
-  "moonwiki/moonwiki/src/core/document",
-  "moonwiki/moonwiki/src/core/model",
-  "moonwiki/moonwiki/src/core/reporting",
-  "moonwiki/moonwiki/src/core/retrieval",
 }
 
 // Values

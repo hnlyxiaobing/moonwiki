@@ -39,7 +39,7 @@ provides: core:change@v1
 
 - 做：
   1. 核对 `core:model@v1`、`core:graph@v1` 已冻结且实现与 `.mbti` 一致；不一致置 `blocked` 走 ICR。
-  2. 创建 `src/core/change/moon.pkg`，仅 import `moonwiki/moonwiki/src/core/model`、`moonwiki/moonwiki/src/core/graph` 与必要标准库。
+  2. 创建 `src/core/change/moon.pkg`，仅 import `hnlyxiaobing/moonwiki/src/core/model`、`hnlyxiaobing/moonwiki/src/core/graph` 与必要标准库。
   3. 清单比较：以 `RepoPath` + `content_hash` 为键，输出 `added` / `removed` / `modified`；同内容不同路径不误判为修改；输出按 `RepoPath::compare` 稳定排序。
   4. 影响传播：以 `PackageGraph` 的 `DependencyEdge` 构建**反向**依赖（谁依赖谁），把变更文件映射到受影响包，再经调用方注入的「页面 → 依赖文件 / 依赖包」映射得到受影响页面；遍历必须确定性且对环安全（去重 + 访问集）。
   5. 人工修改判定：页面当前内容哈希 ≠ 上次生成哈希 → 标记为人工修改；只输出判定与默认处置建议（保留 / 可覆盖），不自行执行保留或覆盖。

@@ -22,7 +22,7 @@
 曾触发：
 
 ```
-Error: [4145] Cannot implement trait '@moonwiki/moonwiki/src/api/spi.GitAccess' because it is readonly.
+Error: [4145] Cannot implement trait '@hnlyxiaobing/moonwiki/src/api/spi.GitAccess' because it is readonly.
 ```
 
 独立两包最小复现确认；ICR 请求为“五类 trait 改 `pub(open) trait`，签名不变”。

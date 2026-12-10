@@ -46,7 +46,7 @@
 
 ## 依赖方向与纯度
 
-- [moon.pkg](file:///d:/MoonBit/moonwiki/.worktrees/M1-core-document-002/src/core/document/moon.pkg) 仅 import `moonwiki/moonwiki/src/core/model`（`.mbti` 另含标准库 `core/debug`）；无 `app`/根 `api`/`cli`/`platform`/`eval`。
+- [moon.pkg](file:///d:/MoonBit/moonwiki/.worktrees/M1-core-document-002/src/core/document/moon.pkg) 仅 import `hnlyxiaobing/moonwiki/src/core/model`（`.mbti` 另含标准库 `core/debug`）；无 `app`/根 `api`/`cli`/`platform`/`eval`。
 - 全包 grep 无 `@fs`/`@env`/`@net`/`@time`/`@random`/`now()`；时间、commit、证据、快照、remote base、相对前缀全部由调用方注入（[links.mbt:L256-L333](file:///d:/MoonBit/moonwiki/.worktrees/M1-core-document-002/src/core/document/links.mbt#L256-L333)）。
 - 同输入同输出：报告按固定遍历序追加，Mermaid 行归一化，L0 以 `Eq` 与 `render()` 字节稳定性断言（`validation_test.mbt:89-96`、`references_test.mbt:306-314`、`links_test.mbt:282-289`、`mermaid_test.mbt:149-162`、`frontmatter_validation_test.mbt:333-340`）。
 

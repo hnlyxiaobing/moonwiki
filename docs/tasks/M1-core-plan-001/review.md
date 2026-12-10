@@ -48,7 +48,7 @@
 
 ## 依赖方向审查
 
-- `src/core/plan/moon.pkg` 仅 import `"moonwiki/moonwiki/src/core/model"` 和 `"moonwiki/moonwiki/src/core/graph"` —— 符合 core zone 约束，不 import app/api/cli/platform/eval/retrieval/document。
+- `src/core/plan/moon.pkg` 仅 import `"hnlyxiaobing/moonwiki/src/core/model"` 和 `"hnlyxiaobing/moonwiki/src/core/graph"` —— 符合 core zone 约束，不 import app/api/cli/platform/eval/retrieval/document。
 - `audit_deps.mbtx` 实测 violations=0。
 - **结论：PASS**
 

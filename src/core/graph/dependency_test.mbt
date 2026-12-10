@@ -309,7 +309,7 @@ test "maven dependency elements are counted as external" {
 ///|
 test "a moon.mod manifest without dependencies produces no warnings" {
   let graph = test_graph(["moon.mod"], [
-    test_manifest("moon.mod", "name = \"moonwiki/moonwiki\"\n"),
+    test_manifest("moon.mod", "name = \"hnlyxiaobing/moonwiki\"\n"),
   ])
   assert_true(graph.node_count() == 1, msg="one node")
   assert_true(graph.edge_count() == 0, msg="no edges")

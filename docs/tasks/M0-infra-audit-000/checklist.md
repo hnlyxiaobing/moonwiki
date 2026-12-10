@@ -23,7 +23,7 @@
 | # | 要求 | 证据位置 | 状态 |
 |---|------|----------|------|
 | 1 | A2/A3 spike 先于实现，证据写入 report | report.md §A2 / §A3 | PASS |
-| 2 | 根 moon.mod：name=moonwiki/moonwiki, version=0.1.0, src 根, native | moon.mod | PASS |
+| 2 | 根 moon.mod：name=hnlyxiaobing/moonwiki, version=0.1.0, src 根, native | moon.mod | PASS |
 | 3 | 依赖最小，仅用 moonbitlang/core/* | scripts/audit_deps.mbtx frontmatter（env/json/async/fs/async/process） | PASS |
 | 4 | scripts/audit_deps.mbtx 用 MoonBit Script Mode；无 PS/Python/Node/shell 审计逻辑 | scripts/audit_deps.mbtx | PASS |
 | 5 | 审计覆盖 6 条依赖方向规则 | scripts/audit_deps.mbtx `reason_for`；夹具验证见 §5.6 | PASS |

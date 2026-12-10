@@ -33,7 +33,7 @@
 ## §C `src/api/spi/pkg.generated.mbti` 审阅
 
 - 工具生成（`// Generated using moon info, DON'T EDIT IT`），非空，13634 bytes（R1 后）。
-- import 仅两行：`moonbitlang/core/debug`（标准库）与 `moonwiki/moonwiki/src/core/model`（冻结契约）。**无** `@app`/`@cli`/`@platform`/`@eval`/具体 provider/实验 runtime 引用。R1 新增的编译期导入 `moonbitlang/core/encoding/utf8`（`@encoding/utf8`，仅用于私有函数与测试中的字节转换，属标准库）未出现在公共 `.mbti`，公共 surface 保持纯净。
+- import 仅两行：`moonbitlang/core/debug`（标准库）与 `hnlyxiaobing/moonwiki/src/core/model`（冻结契约）。**无** `@app`/`@cli`/`@platform`/`@eval`/具体 provider/实验 runtime 引用。R1 新增的编译期导入 `moonbitlang/core/encoding/utf8`（`@encoding/utf8`，仅用于私有函数与测试中的字节转换，属标准库）未出现在公共 `.mbti`，公共 surface 保持纯净。
 - 导出 7 个 `pub impl`：
   - `pub impl GitAccess for FakeGitAccess`
   - `pub impl ModelProvider for RecordingModelProvider`

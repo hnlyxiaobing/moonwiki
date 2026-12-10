@@ -56,7 +56,7 @@
 | M1-core-inventory-001 | 确定性文件清单、过滤与路径安全策略 | src/core/inventory | M | merged | 无 | core:model@v1 | core:inventory@v1 | moonbit-core-dev |
 | M1-core-graph-001 | 包识别、依赖边、入口与置信度 | src/core/graph | M | merged | 无 | core:model@v1 | core:graph@v1 | moonbit-core-dev |
 | M1-core-retrieval-001 | chunk 切分与确定性分词 | src/core/retrieval | M | merged | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
-| M1-core-document-001 | PageIR 严格解析、Markdown 渲染与 frontmatter 生成 | src/core/document | M | drafted | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
+| M1-core-document-001 | PageIR 严格解析、Markdown 渲染与 frontmatter 生成 | src/core/document | M | merged | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
 
 ### 批次 2（2 并行，待批次 1 全部 merged 后派发）
 
@@ -70,4 +70,19 @@
 - `retrieval`（chunk+分词+BM25+RRF）与 `document`（PageIR+渲染+四类校验）评估超出单任务 M，按 parallel-development-plan §2.4 各拆为两段串行子任务；批次 1 四任务并行的 `paths_write` 两两不相交。
 - 每包的两段串行子任务共同构成一个包契约，仅由**第二段**声明 `provides: core:{pkg}@v1`；第一段声明 `provides: none`，避免同一包出现两个契约提供者。`core:retrieval@v1`、`core:document@v1` 在对应第二段合并后登记契约并冻结。
 - 冻结后只允许 additive；第二段 `.mbti` 相对第一段基线删除行必须为 0。
+
+### W1 剩余风险与后续加固（2026-12-10，用户裁决：先合并）
+
+批次 1 的 G3 结论均为 PASS（document-001 经 2 轮：BLOCKED→修复→PASS）。以下 major/minor 不阻断合并，已列入后续加固任务，须在 W2 依赖相关契约前处理：
+
+| 包 | 级别 | 问题 | 处置 |
+|---|---|---|---|
+| inventory | major | `glob` 递归回溯最坏指数级，pattern/路径无长度上限、无取消注入（§9.3/§13-11） | W2 前加固：长度上限 + 非回溯匹配或取消注入 |
+| inventory | minor | 漏 `pnpm-lock.yaml`；`max_total_bytes` Int32 限制 >2GiB；重复 `compare_code_units`；`is_windows_reserved_name` 不必要导出 | 随加固任务 |
+| graph | major | 入口识别父包误取子包/`node_modules`；Cargo `{version,path}` 取错串；`[workspace.dependencies]` 伪边；`[dependencies.b]` 点号表解析错误 | W2 前加固：解析与入口归属 + L0 用例 |
+| graph | minor | 单行 JSON 依赖丢边、warning 凭据回显、workspace 自指、Maven `dependencyManagement` 偏高、pyproject 启发式 | 随加固任务 |
+| retrieval | minor | chunk `end_line` 未与文本交叉校验；大小写折叠仅 ASCII；heading 不跳过 fenced code | 纳入 `M1-core-retrieval-002` 冻结前 |
+| document | minor | block 错误不带路径；`InvalidEvidenceId` 消息不区分空/控制字符；深度 64/65 边界用例缺失；`page_id` 未做路径形态校验 | 纳入 `M1-core-document-002` 冻结前 |
+
+批次 1 仅 inventory/graph 冻结包契约（`core:inventory@v1`、`core:graph@v1`）；retrieval/document 的包契约分别在 002 合并后登记。
 

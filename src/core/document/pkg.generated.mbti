@@ -1,0 +1,127 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/document"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Block {
+  Heading(HeadingBlock)
+  Claim(ClaimBlock)
+  Paragraph(ParagraphBlock)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ClaimBlock {
+  kind : ClaimKind
+  text : String
+  evidence_ids : Array[String]
+}
+pub fn ClaimBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn ClaimBlock::kind(Self) -> ClaimKind
+pub fn ClaimBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ClaimKind {
+  Fact
+  Inference
+}
+pub fn ClaimKind::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Confidence {
+  High
+  Medium
+  Low
+}
+pub fn Confidence::parse(String) -> Result[Self, DocumentError]
+pub fn Confidence::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub enum DocumentError {
+  JsonSyntax(String)
+  JsonDuplicateKey(String)
+  JsonType(String)
+  MissingField(String)
+  UnknownField(String)
+  UnsupportedSchemaVersion(Int32)
+  EmptyPageId
+  InvalidConfidence(String)
+  UnknownBlockType(String)
+  HeadingLevelOutOfRange(Int32)
+  InvalidClaimKind(String)
+  EmptyText(String)
+  InvalidText(String)
+  InvalidEvidenceId(String)
+  EmptyTitle
+  InvalidSlug(String)
+  EmptyGeneratedAt
+  EmptyCommit
+  EmptyModel
+  EmptyLanguage
+}
+pub fn DocumentError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct HeadingBlock {
+  level : Int32
+  text : String
+}
+pub fn HeadingBlock::level(Self) -> Int32
+pub fn HeadingBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct PageIr {
+  schema_version : Int32
+  page_id : String
+  confidence : Confidence
+  blocks : Array[Block]
+}
+pub fn PageIr::blocks(Self) -> ArrayView[Block]
+pub fn PageIr::confidence(Self) -> Confidence
+pub fn PageIr::page_id(Self) -> String
+pub fn PageIr::parse_json(String) -> Result[Self, DocumentError]
+pub fn PageIr::render_body(Self) -> String
+pub fn PageIr::schema_version(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct ParagraphBlock {
+  text : String
+}
+pub fn ParagraphBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct RenderContext {
+  title : String
+  slug : @model.RepoPath
+  order : Int32
+  generated_at : String
+  commit : String
+  model : String
+  language : String
+  confidence : Confidence
+  sources : Array[@model.RepoPath]
+}
+pub fn RenderContext::commit(Self) -> String
+pub fn RenderContext::confidence(Self) -> Confidence
+pub fn RenderContext::generated_at(Self) -> String
+pub fn RenderContext::language(Self) -> String
+pub fn RenderContext::make(String, String, Int32, String, String, String, String, Confidence, Array[@model.RepoPath]) -> Result[Self, DocumentError]
+pub fn RenderContext::model(Self) -> String
+pub fn RenderContext::order(Self) -> Int32
+pub fn RenderContext::render_frontmatter(Self) -> String
+pub fn RenderContext::render_page(Self, PageIr) -> String
+pub fn RenderContext::slug(Self) -> @model.RepoPath
+pub fn RenderContext::sources(Self) -> ArrayView[@model.RepoPath]
+pub fn RenderContext::title(Self) -> String
+
+// Type aliases
+
+// Traits

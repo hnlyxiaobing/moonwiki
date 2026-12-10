@@ -1,0 +1,113 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/inventory"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub fn build_manifest(InventoryPolicy, InventoryInput) -> Result[ManifestResult, InventoryError]
+
+pub fn check_case_insensitive_collisions(Array[String]) -> Result[Unit, InventoryError]
+
+pub fn check_path_safety(String) -> Result[Unit, InventoryError]
+
+pub fn is_windows_reserved_name(String) -> Bool
+
+pub fn matches_glob(String, String) -> Bool
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub enum InventoryError {
+  InvalidLimit(String)
+  InvalidSize(String)
+  InvalidPath(String, String)
+  ReservedName(String)
+  TrailingDotOrSpace(String)
+  CaseInsensitiveCollision(String, String)
+  DuplicatePath(String)
+  TooManyFiles(Int32, Int32)
+  RepositoryTooLarge(Int64, Int32)
+  FileTooLarge(String, Int32, Int32)
+  Model(@model.ModelError)
+}
+pub fn InventoryError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct InventoryInput {
+  snapshot_id : String
+  commit : String?
+  source_kind : @model.SourceKind
+  subdir : String
+  policy_hash : String
+  manifest_hash : String
+  files : Array[RawFileEntry]
+}
+pub fn InventoryInput::make(String, String?, @model.SourceKind, String, String, String, Array[RawFileEntry]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct InventoryPolicy {
+  max_total_bytes : Int32
+  max_files : Int32
+  max_file_bytes : Int32
+  includes : Array[String]
+  excludes : Array[String]
+  skip : SkipCategories
+  sensitive_paths : Array[String]
+}
+pub fn InventoryPolicy::default_safe() -> Self
+pub fn InventoryPolicy::excludes(Self) -> ArrayView[String]
+pub fn InventoryPolicy::includes(Self) -> ArrayView[String]
+pub fn InventoryPolicy::make(Int32, Int32, Int32, Array[String], Array[String], SkipCategories, Array[String]) -> Result[Self, InventoryError]
+pub fn InventoryPolicy::max_file_bytes(Self) -> Int32
+pub fn InventoryPolicy::max_files(Self) -> Int32
+pub fn InventoryPolicy::max_total_bytes(Self) -> Int32
+pub fn InventoryPolicy::sensitive_paths(Self) -> ArrayView[String]
+pub fn InventoryPolicy::skip(Self) -> SkipCategories
+
+#derive(Eq, @debug.Debug)
+pub struct ManifestResult {
+  snapshot : @model.Snapshot
+  eligible_count : Int32
+  skipped_count : Int32
+}
+pub fn ManifestResult::eligible_count(Self) -> Int32
+pub fn ManifestResult::skipped_count(Self) -> Int32
+pub fn ManifestResult::snapshot(Self) -> @model.Snapshot
+
+#derive(Eq, @debug.Debug)
+pub struct RawFileEntry {
+  path : String
+  size : Int32
+  language : String
+  kind : @model.FileKind
+  content_hash : String
+  is_binary : Bool
+  sensitive : Bool
+}
+pub fn RawFileEntry::make(String, Int32, String, @model.FileKind, String, Bool, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct SkipCategories {
+  binary : Bool
+  build_artifacts : Bool
+  dependency_dirs : Bool
+  lock_files : Bool
+  archives : Bool
+  media : Bool
+}
+pub fn SkipCategories::all() -> Self
+pub fn SkipCategories::archives(Self) -> Bool
+pub fn SkipCategories::binary(Self) -> Bool
+pub fn SkipCategories::build_artifacts(Self) -> Bool
+pub fn SkipCategories::dependency_dirs(Self) -> Bool
+pub fn SkipCategories::lock_files(Self) -> Bool
+pub fn SkipCategories::media(Self) -> Bool
+pub fn SkipCategories::none() -> Self
+
+// Type aliases
+
+// Traits

@@ -98,10 +98,11 @@ provides: core:inventory@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `core:model@v1` 核对结果：
-- 关键决策：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-10
+- 实际执行目录 / worktree：`d:\MoonBit\moonwiki\.worktrees\M1-core-inventory-001`（分支 `task/M1-core-inventory-001`，`[INFO] isolation: worktree`）
+- `core:model@v1` 核对结果：通过。`pkg.generated.mbti` 中 `RepoPath`/`FileEntry`/`Snapshot`/`FileKind`/`Sensitivity`/`SourceKind`/`ModelError` 与任务书 §3 一致，未修改 `core/model`，未触发 ICR。
+- 关键决策：限额在过滤前对全部上游文件判定；跳过原因固定优先级（敏感→二进制→构建产物→依赖目录→锁文件→压缩包→媒体→exclude→include）；exclude 优先于 include；完全同路径同元数据折叠、同路径异元数据报错、仅大小写不同报冲突；身份字段由输入提供且只经 `Snapshot::make` 校验；产品规格默认值仅存在于 `default_safe()`。
+- `.mbti` 核对：`moon info` 生成，与源码同一提交；新增包首次生成，基线删除行 = 0；未手改。
+- 偏差说明：`api:spi@v1` 已冻结同名 SPI `InventoryPolicy`，与 `core:inventory@v1` 权威策略的映射留待后续契约任务（本任务未改 `api/spi`）；Unicode NFC/NFD 规范化冲突未检测，已标 `unverified`（见 `check_path_safety` 文档与 report.md §4）。
+- G1 自检结果：`moon check -d` 0 错误；`moon test src/core/inventory -v` 67/67；全项目 `moon test` 176/176；`audit_deps` packages=3 violations=0；`scripts/gate.mbtx --task M1-core-inventory-001 --base main` → `[GATE] PASS`（含 fmt/check/test/依赖审计/白名单）。实现提交：`fe073e154801f4cb62b6a18a01d80ca93e2af4ef`。
+

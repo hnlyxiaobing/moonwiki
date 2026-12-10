@@ -87,8 +87,15 @@ fn parse_name_status(
           @spi.Provider("malformed git diff output (rename without paths)"),
         )
       }
-      removed.push(tokens[i].to_owned())
-      added.push(tokens[i + 1].to_owned())
+      let old = tokens[i].to_owned()
+      let new = tokens[i + 1].to_owned()
+      if old.length() == 0 || new.length() == 0 {
+        return Err(
+          @spi.Provider("malformed git diff output (empty rename path)"),
+        )
+      }
+      removed.push(old)
+      added.push(new)
       i = i + 2
     } else {
       if i >= tokens.length() {
@@ -97,6 +104,9 @@ fn parse_name_status(
         )
       }
       let path = tokens[i].to_owned()
+      if path.length() == 0 {
+        return Err(@spi.Provider("malformed git diff output (empty path)"))
+      }
       i = i + 1
       if letter == 65 {
         added.push(path)

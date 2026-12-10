@@ -126,3 +126,7 @@ provides: platform:git@v1
   `spi_trait_test.mbt` 经 trait bound 调用全部 5 个方法；55 个 L0 用例、
   `moon check -d` 与 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` 全部通过。
   其余 4 类 SPI trait 属其它适配器，本包不实现（见 report.md §5.1）。
+- 2026-12-10 **G3 第 1 轮 3 major 闭环**：manifest 指纹纳入 `FileKind`（`mh2-` 前缀，新增仅 kind 变化用例）；
+  子进程环境改为 `git_environment_policy()` + C 端过滤父环境（补 `CREATE_UNICODE_ENVIRONMENT`，
+  新增真实子进程毒值用例）；`read`/`compare`/`churn` 取消缺口在 report.md §5 第 9 条显式声明（unverified，
+  需 ICR，未改 `api/spi`）。修复若干 minor；64 个 L0 用例、`moon check -d`、gate 全部通过。

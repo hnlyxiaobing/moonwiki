@@ -189,7 +189,7 @@ fn build_snapshot(
       @model.SourceKind::Git,
       subdir,
       policy.policy_hash(),
-      manifest_hash(entries),
+      manifest_fingerprint(entries),
       entries,
     ) {
     Ok(s) => s
@@ -253,17 +253,55 @@ fn policy_excludes(policy : @spi.InventoryPolicy, path : String) -> Bool {
 }
 
 ///|
+/// Maximum accepted glob pattern length. Bounds the memo table of
+/// `glob_match` to `(256 + 1) * (path_len + 1)`; longer patterns are rejected
+/// by `validate_policy_patterns` instead of being silently truncated.
+pub const MAX_GLOB_PATTERN : Int32 = 256
+
+///|
 /// Glob match against a whole repository-relative path.
 ///
 /// Supported: `?` (one non-`/` code unit), `*` (zero or more non-`/` code
 /// units), `**` (zero or more code units including `/`). No implicit anchoring
 /// beyond the pattern itself; matching is case-sensitive.
+///
+/// Each `(pattern_pos, path_pos)` state is evaluated once (memoized), so the
+/// worst case is O(pattern_len * path_len) instead of exponential backtracking.
 fn glob_match(pattern : String, path : String) -> Bool {
-  glob_at(pattern, 0, path, 0)
+  let cols = path.length() + 1
+  let memo : Array[Int32] = Array::make((pattern.length() + 1) * cols, 0)
+  glob_at(pattern, 0, path, 0, memo, cols)
 }
 
 ///|
-fn glob_at(pattern : String, pi : Int32, path : String, si : Int32) -> Bool {
+/// Memoized matcher: 0 = unseen, 1 = match, 2 = no match.
+fn glob_at(
+  pattern : String,
+  pi : Int32,
+  path : String,
+  si : Int32,
+  memo : Array[Int32],
+  cols : Int32,
+) -> Bool {
+  let idx = pi * cols + si
+  let cached = memo[idx]
+  if cached != 0 {
+    return cached == 1
+  }
+  let result = glob_step(pattern, pi, path, si, memo, cols)
+  memo[idx] = if result { 1 } else { 2 }
+  result
+}
+
+///|
+fn glob_step(
+  pattern : String,
+  pi : Int32,
+  path : String,
+  si : Int32,
+  memo : Array[Int32],
+  cols : Int32,
+) -> Bool {
   if pi >= pattern.length() {
     return si >= path.length()
   }
@@ -278,15 +316,15 @@ fn glob_at(pattern : String, pi : Int32, path : String, si : Int32) -> Bool {
         next = next + 1
       }
     }
-    if glob_at(pattern, next, path, si) {
+    if glob_at(pattern, next, path, si, memo, cols) {
       return true
     }
     if si < path.length() {
       if double_star {
-        return glob_at(pattern, pi, path, si + 1)
+        return glob_at(pattern, pi, path, si + 1, memo, cols)
       }
       if path.at(si) != 47 {
-        return glob_at(pattern, pi, path, si + 1)
+        return glob_at(pattern, pi, path, si + 1, memo, cols)
       }
     }
     false
@@ -294,18 +332,57 @@ fn glob_at(pattern : String, pi : Int32, path : String, si : Int32) -> Bool {
     // '?'
     si < path.length() &&
     path.at(si) != 47 &&
-    glob_at(pattern, pi + 1, path, si + 1)
+    glob_at(pattern, pi + 1, path, si + 1, memo, cols)
   } else {
     si < path.length() &&
     c == path.at(si) &&
-    glob_at(pattern, pi + 1, path, si + 1)
+    glob_at(pattern, pi + 1, path, si + 1, memo, cols)
   }
 }
 
 ///|
-/// Deterministic manifest hash over the (sorted) entries. Not cryptographic;
-/// it only needs to change whenever path / size / content hash change.
-fn manifest_hash(entries : Array[@model.FileEntry]) -> String {
+/// Reject over-long glob patterns before any plumbing runs, so pattern cost is
+/// bounded (see `MAX_GLOB_PATTERN`).
+fn validate_policy_patterns(
+  policy : @spi.InventoryPolicy,
+) -> Result[Unit, @spi.SpiError] {
+  for pattern in policy.includes() {
+    if pattern.length() > MAX_GLOB_PATTERN {
+      return Err(
+        @spi.InvalidPolicy(
+          "include pattern is longer than " +
+          MAX_GLOB_PATTERN.to_string() +
+          " characters",
+        ),
+      )
+    }
+  }
+  for pattern in policy.exclude() {
+    if pattern.length() > MAX_GLOB_PATTERN {
+      return Err(
+        @spi.InvalidPolicy(
+          "exclude pattern is longer than " +
+          MAX_GLOB_PATTERN.to_string() +
+          " characters",
+        ),
+      )
+    }
+  }
+  Ok(())
+}
+
+///|
+/// Deterministic manifest fingerprint over the (sorted) entries.
+///
+/// Fields are exactly the ones the architecture defines for `manifest_hash`:
+/// path, kind, size and content hash, separated by NUL so concatenation cannot
+/// collide across field boundaries. The `mh2-` prefix versions the input
+/// format (kind was added in v2), so cached identities from v1 are invalidated.
+///
+/// Not cryptographic: this is a 31-based rolling hash modulo 1_000_000_007.
+/// It is an identity/incremental marker, never a security hash; a deliberate
+/// collision is outside the threat model.
+pub fn manifest_fingerprint(entries : Array[@model.FileEntry]) -> String {
   let sorted = entries.copy()
   sorted.sort_by(fn(a, b) {
     compare_code_units(a.path().to_string(), b.path().to_string())
@@ -313,13 +390,28 @@ fn manifest_hash(entries : Array[@model.FileEntry]) -> String {
   let mut h : Int32 = 7
   for e in sorted {
     h = fold_string(h, e.path().to_string())
-    h = fold_string(h, "|")
+    h = fold_string(h, "\u{0}")
+    h = fold_string(h, kind_label(e.kind()))
+    h = fold_string(h, "\u{0}")
     h = fold_string(h, e.size().to_string())
-    h = fold_string(h, "|")
+    h = fold_string(h, "\u{0}")
     h = fold_string(h, e.content_hash())
     h = fold_string(h, "\n")
   }
-  "mh-" + h.to_string()
+  "mh2-" + h.to_string()
+}
+
+///|
+/// Stable wire label for a `FileKind` (never localized, never reordered).
+fn kind_label(kind : @model.FileKind) -> String {
+  match kind {
+    @model.FileKind::Source => "source"
+    @model.FileKind::Documentation => "documentation"
+    @model.FileKind::Config => "config"
+    @model.FileKind::Manifest => "manifest"
+    @model.FileKind::Test => "test"
+    @model.FileKind::Other => "other"
+  }
 }
 
 ///|

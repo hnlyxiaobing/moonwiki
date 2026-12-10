@@ -71,3 +71,31 @@ fn find_from(text : String, from : Int32, needle : String) -> Int32? {
   }
   None
 }
+
+///|
+/// Flatten repository-controlled diagnostics into one bounded line: control
+/// characters (including ANSI escapes and embedded newlines) become spaces and
+/// the result is capped at `MAX_DIAGNOSTIC` code units. This keeps error text
+/// from forging log / CLI lines; `redact_userinfo` must run first.
+pub const MAX_DIAGNOSTIC : Int32 = 512
+
+///|
+fn sanitize_diagnostic(text : String) -> String {
+  let limit = if text.length() > MAX_DIAGNOSTIC {
+    MAX_DIAGNOSTIC
+  } else {
+    text.length()
+  }
+  let mut out = ""
+  let mut i = 0
+  while i < limit {
+    let c = text.at(i).to_int()
+    if c < 32 || c == 127 {
+      out = out + " "
+    } else {
+      out = out + text[i:i + 1].to_owned()
+    }
+    i = i + 1
+  }
+  out.trim().to_owned()
+}

@@ -210,10 +210,59 @@ pub fn GitRunner::run(
 /// The production runner: executes the program directly (never through a
 /// shell) and captures stdout/stderr synchronously.
 ///
-/// The child inherits no credentials from this adapter: argv and cwd are
-/// forwarded verbatim, and nothing is added to the environment.
+/// The child environment is filtered with `git_environment_policy`: every
+/// `GIT_*` variable inherited from the parent (GIT_DIR, GIT_WORK_TREE,
+/// GIT_CONFIG_*, ...) is dropped and `GIT_TERMINAL_PROMPT=0` is forced. A
+/// repository can therefore only be selected through the explicit `-C`
+/// argument, and the ambient environment cannot redirect the target repository,
+/// config or credential prompts.
 pub fn GitRunner::system() -> GitRunner {
   GitRunner::make(fn(command) { run_without_shell(command) })
+}
+
+///|
+/// Environment variable prefix reserved for git. Any variable with this prefix
+/// is dropped from the child environment; see `git_environment_policy`.
+const GIT_ENV_PREFIX : String = "GIT_"
+
+///|
+/// `true` when `name` is a git-controlled variable (case-insensitive, because
+/// Windows environment names are case-insensitive).
+pub fn is_git_env_name(name : String) -> Bool {
+  if name.length() < GIT_ENV_PREFIX.length() {
+    return false
+  }
+  let mut i = 0
+  while i < GIT_ENV_PREFIX.length() {
+    if ascii_upper(name.at(i).to_int()) != GIT_ENV_PREFIX.at(i).to_int() {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+/// Environment policy for every spawned child, as a pair
+/// `(dropped name prefixes, forced NAME=VALUE overrides)`.
+///
+/// The native stub removes inherited variables whose name starts with a prefix
+/// (case-insensitive) and then applies the overrides. Dropping the whole `GIT_`
+/// namespace covers GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_* and the other
+/// repository-redirection knobs; `GIT_TERMINAL_PROMPT=0` forbids credential
+/// prompts. The policy lives in MoonBit (not the C stub) so L0 tests pin it
+/// without forking a process.
+pub fn git_environment_policy() -> (Array[String], Array[String]) {
+  (["GIT_"], ["GIT_TERMINAL_PROMPT=0"])
+}
+
+///|
+fn ascii_upper(c : Int32) -> Int32 {
+  if c >= 97 && c <= 122 {
+    c - 32
+  } else {
+    c
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -221,14 +270,19 @@ pub fn GitRunner::system() -> GitRunner {
 // ---------------------------------------------------------------------------
 
 ///|
-/// Runs `argv` with `cwd`, capturing stdout/stderr. The native stub frames the
-/// result as documented in `stub.c`.
-#borrow(cwd, argv)
+/// Runs `argv` with `cwd`, filters the inherited environment by `prefixes` and
+/// applies `overrides` (both NUL-separated lists), capturing stdout/stderr. The
+/// native stub frames the result as documented in `stub.c`.
+#borrow(cwd, argv, prefixes, overrides)
 extern "c" fn moonwiki_git_capture(
   cwd : Bytes,
   cwd_len : Int32,
   argv : Bytes,
   argv_len : Int32,
+  prefixes : Bytes,
+  prefixes_len : Int32,
+  overrides : Bytes,
+  overrides_len : Int32,
 ) -> Bytes = "moonwiki_git_capture"
 
 ///|
@@ -237,8 +291,31 @@ fn run_without_shell(
 ) -> Result[GitCommandOutput, @spi.SpiError] {
   let argv = pack_argv(command.program, command.args)
   let cwd = @encoding/utf8.encode(command.cwd)
-  let frame = moonwiki_git_capture(cwd, cwd.length(), argv, argv.length())
+  let (prefixes, overrides) = git_environment_policy()
+  let prefixes_bytes = pack_list(prefixes)
+  let overrides_bytes = pack_list(overrides)
+  let frame = moonwiki_git_capture(
+    cwd,
+    cwd.length(),
+    argv,
+    argv.length(),
+    prefixes_bytes,
+    prefixes_bytes.length(),
+    overrides_bytes,
+    overrides_bytes.length(),
+  )
   decode_frame(frame)
+}
+
+///|
+/// Pack a NUL-separated list of strings. The byte length is passed separately,
+/// so no extra trailing NUL is required.
+fn pack_list(items : Array[String]) -> Bytes {
+  let buf : Array[Byte] = []
+  for item in items {
+    push_utf8_nul(buf, item)
+  }
+  Bytes::from_array(buf)
 }
 
 ///|
@@ -271,8 +348,12 @@ fn decode_frame(frame : Bytes) -> Result[GitCommandOutput, @spi.SpiError] {
   let out_len = i32_at(frame, 8)
   let out_truncated = i32_at(frame, 12) != 0
   let err_len = i32_at(frame, 16)
+  let err_truncated = i32_at(frame, 20) != 0
   if out_len < 0 || err_len < 0 || 24 + out_len + err_len > frame.length() {
     return Err(@spi.Provider("process capture frame is malformed"))
+  }
+  if err_truncated {
+    return Err(@spi.Provider("command stderr exceeded the capture limit"))
   }
   if spawn_err != 0 {
     return Err(

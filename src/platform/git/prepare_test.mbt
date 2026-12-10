@@ -216,6 +216,7 @@ test "cancellation before prepare is observed without running git" {
     Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
   }
   assert_true(calls.length() == 0, msg="no git invocation")
+  assert_true(access.prepared_count() == 0, msg="no half-built snapshot")
 }
 
 ///|
@@ -230,6 +231,104 @@ test "cancellation during rev-parse stops before ls-tree" {
     Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
   }
   assert_true(calls.length() == 1, msg="ls-tree must not run")
+  assert_true(access.prepared_count() == 0, msg="no half-built snapshot")
+}
+
+///|
+test "cancellation during ls-tree stops before publishing a snapshot" {
+  let cancel = token()
+  let (access, calls) = scripted_access([
+    step("rev-parse", "commit-1\n"),
+    cancelling_step("ls-tree", standard_tree(), cancel),
+  ])
+  match access.prepare(local_source("repo", ""), allow_all(), cancel) {
+    Ok(_) => assert_true(false, msg="cancelled prepare must fail")
+    Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
+  }
+  assert_true(
+    calls.length() == 2,
+    msg="both plumbing calls ran before the cancel",
+  )
+  assert_true(access.prepared_count() == 0, msg="no half-built snapshot")
+}
+
+///|
+test "diagnostics are flattened and control characters removed" {
+  let (access, _) = scripted_access([
+    fail_step("rev-parse", "fatal\u{1b}[31mboom\nsecond\u{0}line", 128),
+  ])
+  match access.prepare(local_source("repo", ""), allow_all(), token()) {
+    Ok(_) => assert_true(false, msg="non-repository must fail")
+    Err(e) => {
+      assert_true(!e.message().contains("\u{1b}"), msg="no ANSI escape")
+      assert_true(!e.message().contains("\n"), msg="single line")
+      assert_true(!e.message().contains("\u{0}"), msg="no NUL")
+      assert_true(e.message().contains("boom"), msg=e.message())
+    }
+  }
+}
+
+///|
+test "over-long glob patterns are rejected as an invalid policy" {
+  let mut long = ""
+  let mut i = 0
+  while i < 300 {
+    long = long + "a"
+    i = i + 1
+  }
+  let (access, calls) = scripted_access([])
+  match
+    access.prepare(
+      local_source("repo", ""),
+      policy([long], [], 10, 1000),
+      token(),
+    ) {
+    Ok(_) => assert_true(false, msg="over-long pattern must fail")
+    Err(e) => assert_true(e.message().contains("longer than"), msg=e.message())
+  }
+  assert_true(calls.length() == 0, msg="no git invocation")
+}
+
+///|
+test "manifest fingerprint includes kind and is stable" {
+  let path = match @model.RepoPath::parse("src/a.mbt") {
+    Ok(p) => p
+    Err(e) => abort("path fixture: " + e.message())
+  }
+  let source_built = @model.FileEntry::make(
+    path,
+    10,
+    "moonbit",
+    @model.FileKind::Source,
+    "h-a",
+    true,
+    None,
+    @model.Sensitivity::Normal,
+  )
+  let source = match source_built {
+    Ok(e) => e
+    Err(e) => abort("entry fixture: " + e.message())
+  }
+  let test_built = @model.FileEntry::make(
+    path,
+    10,
+    "moonbit",
+    @model.FileKind::Test,
+    "h-a",
+    true,
+    None,
+    @model.Sensitivity::Normal,
+  )
+  let test_entry = match test_built {
+    Ok(e) => e
+    Err(e) => abort("entry fixture: " + e.message())
+  }
+  let a = @git.manifest_fingerprint([source])
+  let b = @git.manifest_fingerprint([test_entry])
+  let c = @git.manifest_fingerprint([source])
+  assert_true(a != b, msg="kind-only change must change the fingerprint")
+  assert_true(a == c, msg="identical entries are stable")
+  assert_true(a.has_prefix("mh2-"), msg=a)
 }
 
 ///|

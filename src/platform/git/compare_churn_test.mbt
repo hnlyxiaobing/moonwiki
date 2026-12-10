@@ -229,3 +229,25 @@ test "churn rejects an unknown snapshot handle" {
       assert_true(e.message().contains("snapshot not found"), msg=e.message())
   }
 }
+
+///|
+test "compare rejects a diff record whose path token is empty" {
+  let (access, prev, cur, _) = with_two_snapshots([
+    step("diff --name-status -z", "M\u{0}"),
+  ])
+  match access.compare(prev, cur) {
+    Ok(_) => assert_true(false, msg="empty path must fail")
+    Err(e) => assert_true(e.message().contains("malformed"), msg=e.message())
+  }
+}
+
+///|
+test "compare rejects a rename record with an empty new path" {
+  let (access, prev, cur, _) = with_two_snapshots([
+    step("diff --name-status -z", "R100\u{0}old.txt\u{0}"),
+  ])
+  match access.compare(prev, cur) {
+    Ok(_) => assert_true(false, msg="empty rename target must fail")
+    Err(e) => assert_true(e.message().contains("malformed"), msg=e.message())
+  }
+}

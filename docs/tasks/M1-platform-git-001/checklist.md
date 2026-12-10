@@ -7,11 +7,11 @@
 
 ## A. 任务书 §5 验收项
 
-- [x] §5.2 `moon test src/platform/git -v` 全部通过，本包 55 个用例（≥ 25），0 失败
+- [x] §5.2 `moon test src/platform/git -v` 全部通过，本包 64 个用例（≥ 25），0 失败
 - [x] §5.3 `moon check -d` 退出 0；`moon info` 生成 `pkg.generated.mbti`，相对 M1 删除行 = 0
 - [x] §5.4 `moon run scripts/audit_deps.mbtx --root .` 退出 0（7 packages, 0 violations），import 仅 spi/model/标准库
 - [x] §5.6 本任务差异（`git diff --name-only $(git merge-base main HEAD)..HEAD`）与 `paths_write` 求差集为空
-      （字面 `main..HEAD` 含 main 侧后续任务书改动，见 report.md §5.8）
+      （字面 `main..HEAD` 含 main 侧后续任务书改动，见 report.md §3 第 6 行）
 - [x] §5.1 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`
 - [x] §5.5 `GitAccess` 五个方法均有**实现**与用例：`pub impl @spi.GitAccess for GitCliAccess`
       转发 5 个方法，并有 `spi_trait_test.mbt` 经 trait bound 调用全部 5 个方法
@@ -29,6 +29,11 @@
 - [x] 命令执行器为包内注入类型，L0 全用脚本化假执行器，未依赖开发机 git 状态
 - [x] 非零退出 / 输出不可解析 / 对象缺失映射为 `SpiError`，无 `panic` / `try!`
 - [x] 每个 plumbing 调用前后检查 `CancellationToken`，取消返回 `Cancelled`
+- [x] **取消缺口已声明**：冻结 `api:spi@v2` 的 `read` / `compare` / `churn` 无 token 参数，
+      三者不响应取消，已在 report.md §5 第 9 条标注 unverified 并说明需 ICR；未修改 `api/spi`
+- [x] manifest 指纹覆盖架构 §5.1 全部字段（path / kind / size / content_hash），仅 kind 变化即改变指纹
+- [x] 子进程环境按 `git_environment_policy()` 过滤：丢弃 `GIT_*` 前缀并强制 `GIT_TERMINAL_PROMPT=0`，
+      有真实子进程用例证明父进程 `GIT_DIR` 等毒值不可见
 - [x] 凭据不出现在 argv / URL / 日志 / 错误；URL userinfo 脱敏有专门用例
 - [x] 远程 `Source` 返回明确错误且不执行任何命令（不联网）
 - [x] 公开类型与函数均有文档注释

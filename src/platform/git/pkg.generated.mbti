@@ -9,6 +9,16 @@ import {
 // Values
 pub const CAPTURE_LIMIT : Int32 = 8388608
 
+pub const MAX_DIAGNOSTIC : Int32 = 512
+
+pub const MAX_GLOB_PATTERN : Int32 = 256
+
+pub fn git_environment_policy() -> (Array[String], Array[String])
+
+pub fn is_git_env_name(String) -> Bool
+
+pub fn manifest_fingerprint(Array[@model.FileEntry]) -> String
+
 pub fn redact_userinfo(String) -> String
 
 // Errors

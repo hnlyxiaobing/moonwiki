@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "moonbit.h"
 
 #define MW_MAX_CAPTURE (8 * 1024 * 1024)
@@ -254,9 +255,166 @@ static int mw_append_arg(WCHAR **buf, int32_t *len, int32_t *cap,
   return 0;
 }
 
+/* Case-insensitive (ASCII) check that an entry's name starts with `prefix`. */
+static int mw_name_has_prefix(const WCHAR *entry, const WCHAR *prefix) {
+  for (;;) {
+    WCHAR p = *prefix;
+    if (p == L'\0') {
+      return 1;
+    }
+    WCHAR e = *entry;
+    if (e == L'\0' || e == L'=') {
+      return 0;
+    }
+    WCHAR ue = (e >= L'a' && e <= L'z') ? (WCHAR)(e - 32) : e;
+    WCHAR up = (p >= L'a' && p <= L'z') ? (WCHAR)(p - 32) : p;
+    if (ue != up) {
+      return 0;
+    }
+    entry++;
+    prefix++;
+  }
+}
+
+static int mw_entry_matches_any_prefix(const WCHAR *entry,
+                                       const WCHAR *prefixes) {
+  for (const WCHAR *p = prefixes; *p; p += wcslen(p) + 1) {
+    if (mw_name_has_prefix(entry, p)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* True when `entry` and `override` ("NAME=VALUE") share the same name. */
+static int mw_same_env_name(const WCHAR *entry, const WCHAR *override) {
+  for (;;) {
+    WCHAR o = *override;
+    if (o == L'\0' || o == L'=') {
+      return o == L'=' && *entry == L'=';
+    }
+    WCHAR e = *entry;
+    if (e == L'\0' || e == L'=') {
+      return 0;
+    }
+    WCHAR ue = (e >= L'a' && e <= L'z') ? (WCHAR)(e - 32) : e;
+    WCHAR uo = (o >= L'a' && o <= L'z') ? (WCHAR)(o - 32) : o;
+    if (ue != uo) {
+      return 0;
+    }
+    entry++;
+    override++;
+  }
+}
+
+static int mw_compare_env_names(const void *a, const void *b) {
+  const WCHAR *x = *(const WCHAR *const *)a;
+  const WCHAR *y = *(const WCHAR *const *)b;
+  for (;;) {
+    WCHAR cx = *x;
+    WCHAR cy = *y;
+    WCHAR ux = (cx >= L'a' && cx <= L'z') ? (WCHAR)(cx - 32) : cx;
+    WCHAR uy = (cy >= L'a' && cy <= L'z') ? (WCHAR)(cy - 32) : cy;
+    if (ux != uy) {
+      return ux < uy ? -1 : 1;
+    }
+    if (cx == L'\0') {
+      return 0;
+    }
+    x++;
+    y++;
+  }
+}
+
+/*
+ * Build a CreateProcessW environment block from the *parent* environment:
+ * drop entries whose name matches a prefix, drop entries overridden by name,
+ * append the overrides, then sort case-insensitively (as CreateProcessW
+ * requires). Building from GetEnvironmentStringsW keeps the special
+ * `=C:=...` drive entries and the original encoding; it also avoids handing
+ * CreateProcessW a hand-packed block it may reject with ERROR_INVALID_PARAMETER.
+ */
+static WCHAR *mw_build_child_env(const WCHAR *prefixes,
+                                 const WCHAR *overrides) {
+  LPWCH parent = GetEnvironmentStringsW();
+  if (parent == NULL) {
+    return NULL;
+  }
+  size_t parent_count = 0;
+  for (const WCHAR *p = parent; *p; p += wcslen(p) + 1) {
+    parent_count++;
+  }
+  size_t override_count = 0;
+  for (const WCHAR *p = overrides; *p; p += wcslen(p) + 1) {
+    override_count++;
+  }
+  size_t cap = parent_count + override_count;
+  const WCHAR **items =
+      (const WCHAR **)malloc((cap ? cap : 1) * sizeof(const WCHAR *));
+  if (items == NULL) {
+    FreeEnvironmentStringsW(parent);
+    return NULL;
+  }
+  size_t n = 0;
+  for (const WCHAR *p = parent; *p; p += wcslen(p) + 1) {
+    if (mw_entry_matches_any_prefix(p, prefixes)) {
+      continue;
+    }
+    int overridden = 0;
+    for (const WCHAR *q = overrides; *q; q += wcslen(q) + 1) {
+      if (mw_same_env_name(p, q)) {
+        overridden = 1;
+        break;
+      }
+    }
+    if (!overridden) {
+      items[n++] = p;
+    }
+  }
+  for (const WCHAR *q = overrides; *q; q += wcslen(q) + 1) {
+    items[n++] = q;
+  }
+  qsort(items, n, sizeof(const WCHAR *), mw_compare_env_names);
+  size_t total = 1;
+  for (size_t i = 0; i < n; i++) {
+    total += wcslen(items[i]) + 1;
+  }
+  WCHAR *block = (WCHAR *)malloc(total * sizeof(WCHAR));
+  if (block != NULL) {
+    size_t pos = 0;
+    for (size_t i = 0; i < n; i++) {
+      size_t len = wcslen(items[i]);
+      memcpy(block + pos, items[i], len * sizeof(WCHAR));
+      pos += len;
+      block[pos] = L'\0';
+      pos++;
+    }
+    block[pos] = L'\0';
+  }
+  free(items);
+  FreeEnvironmentStringsW(parent);
+  return block;
+}
+
+/* Convert a NUL-separated UTF-8 list; an empty list becomes one empty string. */
+static WCHAR *mw_list_to_utf16(const uint8_t *s, int32_t n) {
+  if (n <= 0) {
+    WCHAR *w = (WCHAR *)malloc(sizeof(WCHAR));
+    if (w != NULL) {
+      w[0] = L'\0';
+    }
+    return w;
+  }
+  return mw_utf8_to_utf16(s, n);
+}
+
 MOONBIT_FFI_EXPORT
 moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
-                                     moonbit_bytes_t argv, int32_t argv_len) {
+                                     moonbit_bytes_t argv, int32_t argv_len,
+                                     moonbit_bytes_t prefixes,
+                                     int32_t prefixes_len,
+                                     moonbit_bytes_t overrides,
+                                     int32_t overrides_len) {
   mw_buf out;
   mw_buf err;
   mw_buf_init(&out);
@@ -266,6 +424,9 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   WCHAR *cwd_w = NULL;
   WCHAR *cmd = NULL;
   WCHAR *argv_w = NULL;
+  WCHAR *prefixes_w = NULL;
+  WCHAR *overrides_w = NULL;
+  WCHAR *env_w = NULL;
   HANDLE out_r = NULL;
   HANDLE out_w = NULL;
   HANDLE err_r = NULL;
@@ -279,6 +440,17 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
 
   argv_w = mw_utf8_to_utf16(argv, argv_len);
   if (argv_w == NULL) {
+    spawn_err = 1;
+    goto done;
+  }
+  prefixes_w = mw_list_to_utf16(prefixes, prefixes_len);
+  overrides_w = mw_list_to_utf16(overrides, overrides_len);
+  if (prefixes_w == NULL || overrides_w == NULL) {
+    spawn_err = 1;
+    goto done;
+  }
+  env_w = mw_build_child_env(prefixes_w, overrides_w);
+  if (env_w == NULL) {
     spawn_err = 1;
     goto done;
   }
@@ -336,7 +508,8 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   si.hStdInput = nul;
   si.hStdOutput = out_w;
   si.hStdError = err_w;
-  if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL,
+  if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE,
+                      CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env_w,
                       cwd_w, &si, &pi)) {
     spawn_err = (int32_t)GetLastError();
     goto done;
@@ -394,6 +567,9 @@ done:
   free(cwd_w);
   free(cmd);
   free(argv_w);
+  free(prefixes_w);
+  free(overrides_w);
+  free(env_w);
   {
     moonbit_bytes_t r = mw_frame(exit_code, spawn_err, &out, &err);
     mw_buf_free(&out);
@@ -404,9 +580,157 @@ done:
 
 #else
 
+/* Look up NAME in a sanitized KEY=VALUE environment array. */
+static char *mw_env_lookup(char **envp, const char *name) {
+  size_t n = strlen(name);
+  for (int i = 0; envp[i] != NULL; i++) {
+    if (strncmp(envp[i], name, n) == 0 && envp[i][n] == '=') {
+      return envp[i] + n + 1;
+    }
+  }
+  return NULL;
+}
+
+/* exec with the explicit environment, searching PATH from that environment. */
+static void mw_exec_with_env(char **args, char **envp) {
+  if (strchr(args[0], '/') != NULL) {
+    execve(args[0], args, envp);
+    return;
+  }
+  const char *path = mw_env_lookup(envp, "PATH");
+  if (path == NULL) {
+    path = "/usr/local/bin:/usr/bin:/bin";
+  }
+  const char *p = path;
+  for (;;) {
+    const char *end = strchr(p, ':');
+    size_t dlen = end ? (size_t)(end - p) : strlen(p);
+    if (dlen == 0) {
+      execve(args[0], args, envp);
+    } else {
+      char buf[4096];
+      size_t need = dlen + 1 + strlen(args[0]) + 1;
+      if (need <= sizeof(buf)) {
+        memcpy(buf, p, dlen);
+        buf[dlen] = '/';
+        memcpy(buf + dlen + 1, args[0], strlen(args[0]) + 1);
+        execve(buf, args, envp);
+      }
+    }
+    if (end == NULL) {
+      break;
+    }
+    p = end + 1;
+  }
+}
+
+extern char **environ;
+
+/* Case-insensitive (ASCII) check that an entry's name starts with `prefix`. */
+static int mw_name_has_prefix(const char *entry, const char *prefix) {
+  for (;;) {
+    char p = *prefix;
+    if (p == '\0') {
+      return 1;
+    }
+    char e = *entry;
+    if (e == '\0' || e == '=') {
+      return 0;
+    }
+    char ue = (e >= 'a' && e <= 'z') ? (char)(e - 32) : e;
+    char up = (p >= 'a' && p <= 'z') ? (char)(p - 32) : p;
+    if (ue != up) {
+      return 0;
+    }
+    entry++;
+    prefix++;
+  }
+}
+
+static int mw_entry_matches_any_prefix(const char *entry,
+                                       const char *prefixes) {
+  for (const char *p = prefixes; *p; p += strlen(p) + 1) {
+    if (mw_name_has_prefix(entry, p)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* True when `entry` and `override` ("NAME=VALUE") share the same name. */
+static int mw_same_env_name(const char *entry, const char *override) {
+  for (;;) {
+    char o = *override;
+    if (o == '\0' || o == '=') {
+      return o == '=' && *entry == '=';
+    }
+    char e = *entry;
+    if (e == '\0' || e == '=') {
+      return 0;
+    }
+    char ue = (e >= 'a' && e <= 'z') ? (char)(e - 32) : e;
+    char uo = (o >= 'a' && o <= 'z') ? (char)(o - 32) : o;
+    if (ue != uo) {
+      return 0;
+    }
+    entry++;
+    override++;
+  }
+}
+
+/*
+ * Build a child environment from the parent's `environ`: drop entries whose
+ * name matches a prefix, drop entries overridden by name, then append the
+ * overrides. Entries point into `environ` / `overrides`; the caller keeps both
+ * alive until after exec.
+ */
+static char **mw_build_child_env(const char *prefixes, const char *overrides,
+                                 int32_t *out_count) {
+  int32_t nenv = 0;
+  while (environ != NULL && environ[nenv] != NULL) {
+    nenv++;
+  }
+  int32_t nov = 0;
+  for (const char *p = overrides; *p; p += strlen(p) + 1) {
+    nov++;
+  }
+  char **out =
+      (char **)calloc((size_t)nenv + (size_t)nov + 1, sizeof(char *));
+  if (out == NULL) {
+    return NULL;
+  }
+  int32_t k = 0;
+  for (int32_t i = 0; i < nenv; i++) {
+    const char *entry = environ[i];
+    if (mw_entry_matches_any_prefix(entry, prefixes)) {
+      continue;
+    }
+    int overridden = 0;
+    for (const char *q = overrides; *q; q += strlen(q) + 1) {
+      if (mw_same_env_name(entry, q)) {
+        overridden = 1;
+        break;
+      }
+    }
+    if (!overridden) {
+      out[k++] = (char *)entry;
+    }
+  }
+  for (const char *q = overrides; *q; q += strlen(q) + 1) {
+    out[k++] = (char *)q;
+  }
+  out[k] = NULL;
+  *out_count = k;
+  return out;
+}
+
 MOONBIT_FFI_EXPORT
 moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
-                                     moonbit_bytes_t argv, int32_t argv_len) {
+                                     moonbit_bytes_t argv, int32_t argv_len,
+                                     moonbit_bytes_t prefixes,
+                                     int32_t prefixes_len,
+                                     moonbit_bytes_t overrides,
+                                     int32_t overrides_len) {
   mw_buf out;
   mw_buf err;
   mw_buf_init(&out);
@@ -419,6 +743,10 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   char *argv_copy = NULL;
   char **args = NULL;
   int32_t argc = 0;
+  char *prefixes_copy = NULL;
+  char *overrides_copy = NULL;
+  char **envp = NULL;
+  int32_t envc = 0;
   pid_t pid = -1;
 
   argv_copy = (char *)malloc((size_t)argv_len + 1);
@@ -454,6 +782,26 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
     }
     args[k] = NULL;
   }
+  /* The environment is the parent's, filtered by the policy lists. */
+  prefixes_copy = (char *)malloc((size_t)prefixes_len + 1);
+  if (prefixes_copy == NULL) {
+    spawn_err = 1;
+    goto done;
+  }
+  memcpy(prefixes_copy, prefixes, (size_t)prefixes_len);
+  prefixes_copy[prefixes_len] = '\0';
+  overrides_copy = (char *)malloc((size_t)overrides_len + 1);
+  if (overrides_copy == NULL) {
+    spawn_err = 1;
+    goto done;
+  }
+  memcpy(overrides_copy, overrides, (size_t)overrides_len);
+  overrides_copy[overrides_len] = '\0';
+  envp = mw_build_child_env(prefixes_copy, overrides_copy, &envc);
+  if (envp == NULL) {
+    spawn_err = 1;
+    goto done;
+  }
   if (cwd_len > 0) {
     cwd_s = (char *)malloc((size_t)cwd_len + 1);
     if (cwd_s == NULL) {
@@ -487,9 +835,8 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
     if (cwd_s != NULL) {
       (void)chdir(cwd_s);
     }
-    execvp(args[0], args);
-    _exit(127);
-  }
+    mw_exec_with_env(args, envp);
+    _exit(127);  }
   close(pipe_out[1]);
   pipe_out[1] = -1;
   close(pipe_err[1]);
@@ -561,6 +908,9 @@ done:
   }
   free(args);
   free(argv_copy);
+  free(envp);
+  free(overrides_copy);
+  free(prefixes_copy);
   free(cwd_s);
   {
     moonbit_bytes_t r = mw_frame(exit_code, spawn_err, &out, &err);

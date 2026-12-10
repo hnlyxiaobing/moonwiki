@@ -111,6 +111,10 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
       Err(e) => return Err(@spi.InvalidSource(e.message()))
     }
   }
+  match validate_policy_patterns(policy) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
   let revision = "HEAD"
   let resolved = match
     run_git(self.runner, [
@@ -355,7 +359,7 @@ fn trim_listing_text(
 /// Map a failed git invocation to a provider error with redacted diagnostics.
 fn git_error(operation : String, output : GitCommandOutput) -> @spi.SpiError {
   let stderr = match output.stderr_text() {
-    Ok(text) => redact_userinfo(text.trim().to_owned())
+    Ok(text) => sanitize_diagnostic(redact_userinfo(text))
     Err(_) => ""
   }
   if stderr.length() == 0 {

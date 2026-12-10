@@ -1,0 +1,33 @@
+task_id: M1-core-document-002
+title: 实现引用/链接/frontmatter/Mermaid 四类校验并冻结 core:document@v1（document 第二段）
+phase: M1
+zone: core
+package: src/core/document
+subagent: moonbit-core-dev
+size: M
+status: merged
+paths_write:
+  - src/core/document/**
+  - docs/tasks/M1-core-document-002/task.md
+  - docs/tasks/M1-core-document-002/checklist.md
+  - docs/tasks/M1-core-document-002/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/document/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M0-infra-audit-000/report.md
+  - docs/tasks/M1-core-document-001/report.md
+depends_on:
+  - M1-core-document-001
+requires: core:model@v1
+provides: core:document@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-core-document-002 --base main
+  - moon test src/core/document -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

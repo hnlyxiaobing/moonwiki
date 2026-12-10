@@ -1,0 +1,34 @@
+task_id: M1-core-retrieval-002
+title: 实现 BM25 索引与 RRF 融合并冻结 core:retrieval@v1（retrieval 第二段）
+phase: M1
+zone: core
+package: src/core/retrieval
+subagent: moonbit-core-dev
+size: M
+status: merged
+paths_write:
+  - src/core/retrieval/**
+  - docs/tasks/M1-core-retrieval-002/task.md
+  - docs/tasks/M1-core-retrieval-002/checklist.md
+  - docs/tasks/M1-core-retrieval-002/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/retrieval/**
+  - src/core/graph/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M0-infra-audit-000/report.md
+  - docs/tasks/M1-core-retrieval-001/report.md
+depends_on:
+  - M1-core-retrieval-001
+requires: core:model@v1
+provides: core:retrieval@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-core-retrieval-002 --base main
+  - moon test src/core/retrieval -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

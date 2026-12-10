@@ -132,6 +132,36 @@ async fn run_step(
 }
 
 ///|
+/// Resolve the diff base for the whitelist audit.
+///
+/// `merge-base <base> HEAD` keeps a task branch's diff stable while the
+/// integration branch advances: `main..HEAD` would otherwise include commits
+/// merged into main *after* the task branched (W1 finding: four G3 runs had to
+/// wait for each other's merges). Falls back to `base` when merge-base cannot
+/// be computed (e.g. unrelated histories).
+async fn compute_diff_base(root : String, base : String) -> String {
+  let result = try {
+    @process.run("git", ["merge-base", base, "HEAD"], stdout=Collect, cwd=root)
+  } catch {
+    _ => return base
+  }
+  if result.exit_code != 0 {
+    return base
+  }
+  let out = try {
+    result.stdout_text()
+  } catch {
+    _ => return base
+  }
+  let t = out.trim().to_owned()
+  if t.length() == 0 {
+    base
+  } else {
+    t
+  }
+}
+
+///|
 async fn check_whitelist(root : String, task_id : String, base : String) -> Bool {
   let task_rel = "docs/tasks/" + task_id + "/task.md"
   let task_abs = if root == "." { task_rel } else { root + "/" + task_rel }
@@ -148,10 +178,17 @@ async fn check_whitelist(root : String, task_id : String, base : String) -> Bool
     println("[FAIL] whitelist: no paths_write entries in " + task_rel)
     return false
   }
+  let diff_base = compute_diff_base(root, base)
+  println(
+    "[INFO] whitelist diff base: merge-base(" +
+    base +
+    ", HEAD) = " +
+    diff_base,
+  )
   let result = try {
     @process.run(
       "git",
-      ["diff", "--name-only", base + "..HEAD"],
+      ["diff", "--name-only", diff_base + "..HEAD"],
       stdout=Collect,
       cwd=root,
     )
@@ -176,6 +213,12 @@ async fn check_whitelist(root : String, task_id : String, base : String) -> Bool
     let p : String = line.trim().to_owned()
     if p.length() > 0 {
       changed = changed + 1
+      // review.md is written by the G3 reviewer, not the executor. Allow it
+      // implicitly so the executor whitelist never has to list someone else's
+      // artifact (W1 finding: review.md had to live outside the whitelist).
+      if p == "docs/tasks/" + task_id + "/review.md" {
+        continue
+      }
       if !is_allowed(p, patterns) {
         violations.push(p)
       }
@@ -319,12 +362,75 @@ async fn note_dirty_tree(root : String) -> Unit {
 }
 
 ///|
+struct StepResult {
+  name : String
+  ok : Bool
+}
+
+///|
+fn json_escape(s : String) -> String {
+  let mut out = ""
+  for c in s {
+    if c == '"' {
+      out = out + "\\\""
+    } else if c == '\\' {
+      out = out + "\\\\"
+    } else if c == '\n' {
+      out = out + "\\n"
+    } else if c == '\r' {
+      out = out + "\\r"
+    } else if c == '\t' {
+      out = out + "\\t"
+    } else {
+      out = out + c.to_string()
+    }
+  }
+  out
+}
+
+///|
+/// Emit a single-line machine-readable summary for CI. Human output above is
+/// unchanged; this is additive so existing parsers keep working.
+fn print_json_report(task : String?, steps : Array[StepResult], code : Int) -> Unit {
+  let mut items = ""
+  let mut first = true
+  for s in steps {
+    if !first {
+      items = items + ","
+    }
+    first = false
+    let status = if s.ok { "pass" } else { "fail" }
+    items = items +
+      "{\"name\":\"" +
+      json_escape(s.name) +
+      "\",\"status\":\"" +
+      status +
+      "\"}"
+  }
+  let gate = if code == 0 { "PASS" } else { "FAIL" }
+  let task_json = match task {
+    Some(t) => "\"" + json_escape(t) + "\""
+    None => "null"
+  }
+  println(
+    "{\"tool\":\"gate\",\"task\":" +
+    task_json +
+    ",\"gate\":\"" +
+    gate +
+    "\",\"steps\":[" +
+    items +
+    "]}",
+  )
+}
+
+///|
 async fn main {
   let args = @env.args()
   let mut root = "."
   let mut task : String? = None
   let mut base = "main"
   let mut coverage_max = 0
+  let mut json = false
   let mut i = 1
   while i < args.length() {
     let a = args[i]
@@ -344,6 +450,9 @@ async fn main {
         @env.exit(2)
       }
       i = i + 2
+    } else if a == "--json" {
+      json = true
+      i = i + 1
     } else {
       println("unknown or incomplete argument: " + a)
       @env.exit(2)
@@ -351,36 +460,62 @@ async fn main {
   }
   note_dirty_tree(root) |> ignore
   note_isolation(root) |> ignore
-  if !run_step(root, "fmt --check", "moon", ["fmt", "--check"]) {
-    @env.exit(1)
+  let steps : Array[StepResult] = []
+  let mut failed = false
+  if !failed {
+    let ok = run_step(root, "fmt --check", "moon", ["fmt", "--check"])
+    steps.push(StepResult::{ name: "fmt --check", ok: ok })
+    failed = !ok
   }
-  if !run_step(root, "check --deny-warn", "moon", ["check", "-d"]) {
-    @env.exit(1)
+  if !failed {
+    let ok = run_step(root, "check --deny-warn", "moon", ["check", "-d"])
+    steps.push(StepResult::{ name: "check --deny-warn", ok: ok })
+    failed = !ok
   }
-  if !run_step(root, "test", "moon", ["test"]) {
-    @env.exit(1)
+  if !failed {
+    let ok = run_step(root, "test", "moon", ["test"])
+    steps.push(StepResult::{ name: "test", ok: ok })
+    failed = !ok
   }
-  if !run_step(
-    root,
-    "dependency audit",
-    "moon",
-    ["run", "scripts/audit_deps.mbtx", "--root", "."],
-  ) {
-    @env.exit(1)
+  if !failed {
+    let ok = run_step(
+      root,
+      "dependency audit",
+      "moon",
+      ["run", "scripts/audit_deps.mbtx", "--root", "."],
+    )
+    steps.push(StepResult::{ name: "dependency audit", ok: ok })
+    failed = !ok
   }
-  match task {
-    Some(id) =>
-      if !check_whitelist(root, id, base) {
-        @env.exit(1)
+  if !failed {
+    match task {
+      Some(id) => {
+        let ok = check_whitelist(root, id, base)
+        steps.push(StepResult::{ name: "whitelist audit", ok: ok })
+        failed = !ok
       }
-    None => println("[SKIP] whitelist audit (no --task given)")
-  }
-  if coverage_max > 0 {
-    if !check_coverage(root, coverage_max) {
-      @env.exit(1)
+      None => println("[SKIP] whitelist audit (no --task given)")
     }
-  } else {
-    println("[SKIP] coverage ratchet (no --coverage-max given)")
   }
-  println("[GATE] PASS")
+  if !failed {
+    if coverage_max > 0 {
+      let ok = check_coverage(root, coverage_max)
+      steps.push(StepResult::{ name: "coverage ratchet", ok: ok })
+      failed = !ok
+    } else {
+      println("[SKIP] coverage ratchet (no --coverage-max given)")
+    }
+  }
+  let code = if failed { 1 } else { 0 }
+  if code == 0 {
+    println("[GATE] PASS")
+  } else {
+    println("[GATE] FAIL")
+  }
+  if json {
+    print_json_report(task, steps, code)
+  }
+  if code != 0 {
+    @env.exit(code)
+  }
 }

@@ -133,3 +133,35 @@
 - `graph`：依赖/入口解析 4 项 major（父包误取子包入口、Cargo `{version,path}`、`[workspace.dependencies]` 伪边、`[dependencies.b]` 点号表）。
 - 上述须在 W2 依赖 `core:inventory@v1` / `core:graph@v1` 前以加固任务修复并补 L0；其余 minor 见各任务 review.md。
 
+## 任务治理硬化（P0/P1，2026-12-10，用户批准）
+
+### Task-as-Code（P1）
+
+- 机械字段唯一来源：`docs/tasks/<task-id>/task.yaml`（`task_id/title/phase/zone/package/subagent/size/status/paths_write/paths_read/depends_on/requires/provides/acceptance`）。散文仍在 `task.md`；两者冲突时以 `task.yaml` 为准并重新生成校对。
+- 单点实现：`scripts/taskcodec.mbtx`，子命令 `validate / render / prompt / index / preflight / queue / selftest`。
+- 试点：W1 六任务已转换 task.yaml；`validate` PASS（6 文件）、`queue` 给出依赖序、`selftest` 全部检查 PASS。
+- 派发前固定顺序：task.yaml 与 task.md 提交到 main → `moon run scripts/taskcodec.mbtx preflight <task-id>` 全 PASS → `moon run scripts/worktree.mbtx add <task-id>`。preflight 检查 task.yaml 合法、task.md 已提交且在 base 上存在、无未提交改动、分支/工作树目录空闲、`requires` 已在 INDEX 登记冻结。
+- 合并队列由 `taskcodec queue` 机械给出；白名单仍由 gate 单点审计。
+
+### gate.mbtx（P0）
+
+- 白名单 diff 基改为 `git merge-base <base> HEAD`：任务分支不再因 main 前进而混入他人提交（W1 中 4 个 G3 被迫等齐的根因）。
+- `docs/tasks/<task-id>/review.md` 隐式允许：评审者产物不属于执行者白名单，不再需要外挂主检出。
+- 新增 `--json`：保留原逐行输出，另追加一行机读汇总，CI 可解析。
+
+### 契约粒度裁决（W2+ 生效，W1 不回改）
+
+- 一个 domain 包 = 一个 `core:{domain}@v1`；`retrieval`/`document` 不拆子包，不再使用 `provides: none` 两段式。
+- 规模 L 的任务在同一分支以里程碑提交（M1/M2）完成：一个 `task_id`、一个 `provides`、一次终审。
+- 仅当某子集出现 ≥2 个独立下游消费者或独立发布节奏时，才升级为子包，并由父包 additive re-export。
+- 依据：W1 实测两段式拆分带来额外契约簿记与 001/002 合并等待，而两个子集并未被独立消费。
+
+### 实测证据（本机，moon 0.1.20261207）
+
+- `moon run scripts/taskcodec.mbtx selftest` → ALL PASS。
+- `moon run scripts/taskcodec.mbtx validate` → `[PASS] validate (6 task.yaml files)`。
+- `moon run scripts/taskcodec.mbtx preflight M1-core-retrieval-002` → 8/8 PASS（含 requires 冻结校验）。
+- `moon run scripts/taskcodec.mbtx queue` → 6 项依赖序输出。
+- `moon run scripts/gate.mbtx` → `[GATE] PASS`（fmt/check/test/依赖审计）。
+- `moon run scripts/gate.mbtx --json` → `{"tool":"gate","gate":"PASS",...}`。
+

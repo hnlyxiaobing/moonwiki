@@ -1,0 +1,134 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/plan"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub fn apply_scope(@graph.PackageGraph, ScopePolicy) -> ScopeResult
+
+pub fn architecture_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
+
+pub fn classify_node(@graph.PackageGraph, @graph.PackagePath, Array[@graph.PackagePath], Array[@graph.PackagePath], Array[Int32]) -> PageKind
+
+pub fn compute_depths(@graph.PackageGraph, Array[@graph.PackagePath]) -> Array[Int32]
+
+pub fn entry_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
+
+pub fn estimate_cost_cents(Int64, Double) -> Int64
+
+pub fn estimate_tokens(@model.Snapshot, @graph.PackagePath, PageKind, Double) -> Int64
+
+pub fn include_reason_for(PageKind) -> String
+
+pub fn plan(PlanInput, Double, Double) -> PlanResult
+
+pub fn shrink(Array[PagePlan], Array[Int32], BudgetLimit) -> (Array[PagePlan], String?)
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+type BudgetExceeded
+
+#derive(Eq, @debug.Debug)
+pub struct BudgetLimit {
+  max_tokens : Int64
+  max_cost_cents : Int64
+  max_pages : Int32
+}
+pub fn BudgetLimit::default() -> Self
+pub fn BudgetLimit::make(Int64, Int64, Int32) -> Self
+pub fn BudgetLimit::max_cost_cents(Self) -> Int64
+pub fn BudgetLimit::max_pages(Self) -> Int32
+pub fn BudgetLimit::max_tokens(Self) -> Int64
+pub fn BudgetLimit::unlimited() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PageKind {
+  Architecture
+  Entry
+  CorePackage
+  DependencyPackage
+  ReferencedPackage
+}
+pub fn PageKind::priority_rank(Self) -> Int32
+pub fn PageKind::token_multiplier(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub struct PagePlan {
+  package_root : @graph.PackagePath
+  page_kind : PageKind
+  priority : Int32
+  token_estimate : Int64
+  cost_estimate_cents : Int64
+  included : Bool
+  include_reason : String
+  exclude_reason : String?
+}
+pub fn PagePlan::cost_estimate_cents(Self) -> Int64
+pub fn PagePlan::exclude_reason(Self) -> String?
+pub fn PagePlan::include_reason(Self) -> String
+pub fn PagePlan::included(Self) -> Bool
+pub fn PagePlan::make(@graph.PackagePath, PageKind, Int32, Int64, Int64, Bool, String, String?) -> Self
+pub fn PagePlan::package_root(Self) -> @graph.PackagePath
+pub fn PagePlan::page_kind(Self) -> PageKind
+pub fn PagePlan::priority(Self) -> Int32
+pub fn PagePlan::token_estimate(Self) -> Int64
+
+#derive(Eq, @debug.Debug)
+pub struct PlanInput {
+  snapshot : @model.Snapshot
+  graph : @graph.PackageGraph
+  scope : ScopePolicy
+  budget : BudgetLimit
+  model_name : String
+}
+pub fn PlanInput::budget(Self) -> BudgetLimit
+pub fn PlanInput::graph(Self) -> @graph.PackageGraph
+pub fn PlanInput::make(@model.Snapshot, @graph.PackageGraph, ScopePolicy, BudgetLimit, String) -> Self
+pub fn PlanInput::model_name(Self) -> String
+pub fn PlanInput::scope(Self) -> ScopePolicy
+pub fn PlanInput::snapshot(Self) -> @model.Snapshot
+
+#derive(Eq, @debug.Debug)
+pub enum PlanOutcome {
+  Full
+  Partial(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PlanResult {
+  outcome : PlanOutcome
+  pages : Array[PagePlan]
+  included_count : Int32
+  total_tokens : Int64
+  total_cost_cents : Int64
+}
+pub fn PlanResult::included_count(Self) -> Int32
+pub fn PlanResult::outcome(Self) -> PlanOutcome
+pub fn PlanResult::pages(Self) -> ArrayView[PagePlan]
+pub fn PlanResult::total_cost_cents(Self) -> Int64
+pub fn PlanResult::total_tokens(Self) -> Int64
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScopePolicy {
+  Auto
+  IncludeList(Array[String])
+  ExcludeList(Array[String])
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ScopeResult {
+  included : Array[@graph.PackagePath]
+  excluded : Array[@graph.PackagePath]
+}
+pub fn ScopeResult::excluded(Self) -> ArrayView[@graph.PackagePath]
+pub fn ScopeResult::included(Self) -> ArrayView[@graph.PackagePath]
+
+// Type aliases
+
+// Traits

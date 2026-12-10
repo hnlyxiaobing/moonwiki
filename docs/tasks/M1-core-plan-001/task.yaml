@@ -5,7 +5,7 @@ zone: core
 package: src/core/plan
 subagent: moonbit-core-dev
 size: M
-status: dispatched
+status: merged
 paths_write:
   - src/core/plan/**
   - docs/tasks/M1-core-plan-001/task.md

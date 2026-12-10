@@ -1,0 +1,351 @@
+///|
+/// Scope selection policy for the planner.
+///
+/// `Auto` means include every recognised package that passes inventory
+/// filtering; `IncludeList` restricts to an explicit set of package roots
+/// (strings parsed by `@graph.PackagePath::parse`, silently ignored if a
+/// root is absent from the graph); `ExcludeList` drops listed roots while
+/// keeping everything else that `Auto` would include.
+#derive(Eq, Debug)
+pub(all) enum ScopePolicy {
+  /// Include every recognised package in graph order.
+  Auto
+  /// Include only these explicit package roots (missing roots are ignored).
+  IncludeList(Array[String])
+  /// Exclude these package roots from the default scope.
+  ExcludeList(Array[String])
+}
+
+///|
+/// Hard budget caps for a single planning run.
+///
+/// All three limits are inclusive; exceeding any one triggers monotonic
+/// shrinking. A limit of `0` means "no cap" for that dimension, so callers
+/// can opt out of token / cost / page limits independently.
+#derive(Eq, Debug)
+pub struct BudgetLimit {
+  /// Maximum total tokens across all included pages (`0` = unlimited).
+  max_tokens : Int64
+  /// Maximum total cost in cents (`0` = unlimited).
+  max_cost_cents : Int64
+  /// Maximum number of included pages (`0` = unlimited).
+  max_pages : Int32
+}
+
+///|
+/// Build an explicit budget. Use `0` for any dimension you want unlimited.
+pub fn BudgetLimit::make(
+  max_tokens : Int64,
+  max_cost_cents : Int64,
+  max_pages : Int32,
+) -> BudgetLimit {
+  BudgetLimit::{ max_tokens, max_cost_cents, max_pages, }
+}
+
+///|
+/// The default budget used when the caller supplies no limits.
+///
+/// Values are generous enough to cover typical repositories (a million
+/// tokens, ten thousand cents = \$100, and five hundred pages) but still
+/// give the planner room to demonstrate shrinking on pathological inputs.
+pub fn BudgetLimit::default() -> BudgetLimit {
+  BudgetLimit::{
+    max_tokens: 1_000_000,
+    max_cost_cents: 10_000,
+    max_pages: 500,
+  }
+}
+
+///|
+/// No token cap for this run.
+pub fn BudgetLimit::unlimited() -> BudgetLimit {
+  BudgetLimit::{ max_tokens: 0, max_cost_cents: 0, max_pages: 0, }
+}
+
+///|
+/// The token cap (inclusive). `0` means unlimited.
+pub fn BudgetLimit::max_tokens(self : BudgetLimit) -> Int64 {
+  self.max_tokens
+}
+
+///|
+/// The cost cap in cents (inclusive). `0` means unlimited.
+pub fn BudgetLimit::max_cost_cents(self : BudgetLimit) -> Int64 {
+  self.max_cost_cents
+}
+
+///|
+/// The page cap (inclusive). `0` means unlimited.
+pub fn BudgetLimit::max_pages(self : BudgetLimit) -> Int32 {
+  self.max_pages
+}
+
+///|
+/// Logical classification of a planned page, used to pick priority and
+/// token multipliers.
+///
+/// - `Architecture`: the workspace root (or the repository root when no
+///   workspace is detected); gets the highest priority and a 1.5× token
+///   multiplier.
+/// - `Entry`: a package with a recognised entry point (`main`, `index`,
+///   `server`, `app`, `cli`); priority 2 and 1.3× multiplier.
+/// - `CorePackage`: a direct dependency of an entry / architecture
+///   package; priority 3 and 1.0× multiplier.
+/// - `DependencyPackage`: a package that other recognised packages depend
+///   on; priority 4 and 1.0× multiplier.
+/// - `ReferencedPackage`: everything else that remains after scope
+///   filtering; priority 5 and 1.0× multiplier.
+#derive(Eq, Debug)
+pub(all) enum PageKind {
+  Architecture
+  Entry
+  CorePackage
+  DependencyPackage
+  ReferencedPackage
+}
+
+///|
+/// Multiplier applied to the base byte estimate of a page kind.
+/// Architecture gets 1.5×, entries 1.3×, everything else 1.0×.
+pub fn PageKind::token_multiplier(self : PageKind) -> Double {
+  match self {
+    Architecture => 1.5
+    Entry => 1.3
+    _ => 1.0
+  }
+}
+
+///|
+/// Static priority rank (smaller is higher). Architecture is always
+/// first, then entries, core deps, dependency packages, referenced packages.
+pub fn PageKind::priority_rank(self : PageKind) -> Int32 {
+  match self {
+    Architecture => 1
+    Entry => 2
+    CorePackage => 3
+    DependencyPackage => 4
+    ReferencedPackage => 5
+  }
+}
+
+///|
+/// One package-level page produced by the planner, regardless of whether
+/// it is currently included in the final plan.
+///
+/// `included` indicates whether the page survived budgeting; when false
+/// `exclude_reason` carries a short, human-readable rationale.
+#derive(Eq, Debug)
+pub struct PagePlan {
+  /// Package root this page covers.
+  package_root : @graph.PackagePath
+  /// Logical classification (`Architecture`, `Entry`, …).
+  page_kind : PageKind
+  /// Static priority rank tied to `page_kind` (smaller = higher).
+  priority : Int32
+  /// Deterministically estimated token count for this page.
+  token_estimate : Int64
+  /// Deterministically estimated cost in cents.
+  cost_estimate_cents : Int64
+  /// Whether this page is included in the final plan.
+  included : Bool
+  /// Short human-readable reason why this page is in scope.
+  include_reason : String
+  /// Non-empty when `included` is false; explains why.
+  exclude_reason : String?
+}
+
+///|
+/// Build a PagePlan directly (used by the planner and by blackbox tests
+/// to construct candidate pages for shrinking).
+pub fn PagePlan::make(
+  package_root : @graph.PackagePath,
+  page_kind : PageKind,
+  priority : Int32,
+  token_estimate : Int64,
+  cost_estimate_cents : Int64,
+  included : Bool,
+  include_reason : String,
+  exclude_reason : String?,
+) -> PagePlan {
+  PagePlan::{
+    package_root,
+    page_kind,
+    priority,
+    token_estimate,
+    cost_estimate_cents,
+    included,
+    include_reason,
+    exclude_reason,
+  }
+}
+
+///|
+/// The package root covered by this page.
+pub fn PagePlan::package_root(self : PagePlan) -> @graph.PackagePath {
+  self.package_root
+}
+
+///|
+/// The logical page kind.
+pub fn PagePlan::page_kind(self : PagePlan) -> PageKind {
+  self.page_kind
+}
+
+///|
+/// Static priority (smaller = higher).
+pub fn PagePlan::priority(self : PagePlan) -> Int32 {
+  self.priority
+}
+
+///|
+/// Estimated tokens for this page (never negative).
+pub fn PagePlan::token_estimate(self : PagePlan) -> Int64 {
+  self.token_estimate
+}
+
+///|
+/// Estimated cost in cents (never negative).
+pub fn PagePlan::cost_estimate_cents(self : PagePlan) -> Int64 {
+  self.cost_estimate_cents
+}
+
+///|
+/// Whether this page survived budgeting.
+pub fn PagePlan::included(self : PagePlan) -> Bool {
+  self.included
+}
+
+///|
+/// Why this page is in scope.
+pub fn PagePlan::include_reason(self : PagePlan) -> String {
+  self.include_reason
+}
+
+///|
+/// Exclusion rationale, or `None` when included.
+pub fn PagePlan::exclude_reason(self : PagePlan) -> String? {
+  self.exclude_reason
+}
+
+///|
+/// Outcome of one planning run with respect to budget.
+///
+/// `Full` means every in-scope page fit inside all three hard limits;
+/// `Partial` means shrinking removed some packages to satisfy at least one
+/// cap. The reason string is stable across equal inputs and never contains
+/// timestamps, absolute paths or host-specific data.
+#derive(Eq, Debug)
+pub enum PlanOutcome {
+  /// All in-scope packages fit inside the budget.
+  Full
+  /// Some packages were removed by monotonic shrinking.
+  Partial(String)
+}
+
+///|
+/// Final result of a planning run.
+///
+/// `pages` carries every candidate that entered the planning phase, with
+/// `included = false` and an `exclude_reason` for pages dropped by scope
+/// or shrinking. Total token / cost figures only sum over included pages.
+#derive(Eq, Debug)
+pub struct PlanResult {
+  outcome : PlanOutcome
+  pages : Array[PagePlan]
+  included_count : Int32
+  total_tokens : Int64
+  total_cost_cents : Int64
+}
+
+///|
+/// Whether the run filled the budget or partially shrank.
+pub fn PlanResult::outcome(self : PlanResult) -> PlanOutcome {
+  self.outcome
+}
+
+///|
+/// All candidate pages (included + excluded).
+pub fn PlanResult::pages(self : PlanResult) -> ArrayView[PagePlan] {
+  self.pages.clamped_view()
+}
+
+///|
+/// Number of included pages.
+pub fn PlanResult::included_count(self : PlanResult) -> Int32 {
+  self.included_count
+}
+
+///|
+/// Sum of `token_estimate` over included pages.
+pub fn PlanResult::total_tokens(self : PlanResult) -> Int64 {
+  self.total_tokens
+}
+
+///|
+/// Sum of `cost_estimate_cents` over included pages.
+pub fn PlanResult::total_cost_cents(self : PlanResult) -> Int64 {
+  self.total_cost_cents
+}
+
+///|
+/// Pure value input to the planner.
+///
+/// The snapshot should already have been filtered and validated by
+/// `core:inventory`. The graph comes from `core:graph::analyze`. Scope,
+/// budget and model name are all caller-supplied. The planner never
+/// consults the file system, clock or randomness.
+#derive(Eq, Debug)
+pub struct PlanInput {
+  /// Inventory-filtered snapshot.
+  snapshot : @model.Snapshot
+  /// Analysed package graph from `core:graph`.
+  graph : @graph.PackageGraph
+  /// Scope selection policy.
+  scope : ScopePolicy
+  /// Hard budget caps (use `BudgetLimit::default()` when unspecified).
+  budget : BudgetLimit
+  /// Model name passed through to the tokenizer / price lookup.
+  model_name : String
+}
+
+///|
+/// Build a planning input with explicit fields, copied defensively.
+pub fn PlanInput::make(
+  snapshot : @model.Snapshot,
+  graph : @graph.PackageGraph,
+  scope : ScopePolicy,
+  budget : BudgetLimit,
+  model_name : String,
+) -> PlanInput {
+  PlanInput::{ snapshot, graph, scope, budget, model_name, }
+}
+
+///|
+/// The inventory-filtered snapshot.
+pub fn PlanInput::snapshot(self : PlanInput) -> @model.Snapshot {
+  self.snapshot
+}
+
+///|
+/// The analysed package graph.
+pub fn PlanInput::graph(self : PlanInput) -> @graph.PackageGraph {
+  self.graph
+}
+
+///|
+/// Scope selection policy.
+pub fn PlanInput::scope(self : PlanInput) -> ScopePolicy {
+  self.scope
+}
+
+///|
+/// Hard budget caps.
+pub fn PlanInput::budget(self : PlanInput) -> BudgetLimit {
+  self.budget
+}
+
+///|
+/// Model name (opaque token for tokenizer / price lookup).
+pub fn PlanInput::model_name(self : PlanInput) -> String {
+  self.model_name
+}

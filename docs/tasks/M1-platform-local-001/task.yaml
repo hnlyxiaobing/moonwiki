@@ -1,0 +1,34 @@
+task_id: M1-platform-local-001
+title: 实现本地 FS 原子写、路径安全、进程/锁/journal 与 HTTP-TLS 配置
+phase: M1
+zone: platform
+package: src/platform/local
+subagent: moonbit-platform-dev
+size: L
+status: drafted
+paths_write:
+  - src/platform/local/**
+  - docs/tasks/M1-platform-local-001/task.md
+  - docs/tasks/M1-platform-local-001/checklist.md
+  - docs/tasks/M1-platform-local-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/api/spi/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M1-core-inventory-001/report.md
+depends_on: []
+requires: none
+provides: platform:local@v1
+milestones:
+  - M1: FS 原子写、路径规范化/Windows 保留名拒绝、文件锁与 journal
+  - M2: 进程输出上限、用户目录解析、HTTP/TLS 配置注入与安全用例，最终 .mbti 相对 M1 删除行 0
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-platform-local-001 --base main
+  - moon test src/platform/local -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

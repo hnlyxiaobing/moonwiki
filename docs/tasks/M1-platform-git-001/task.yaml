@@ -1,0 +1,36 @@
+task_id: M1-platform-git-001
+title: 实现 GitAccess 本地/bare 快照、plumbing 与 diff/churn
+phase: M1
+zone: platform
+package: src/platform/git
+subagent: moonbit-platform-dev
+size: L
+status: drafted
+paths_write:
+  - src/platform/git/**
+  - docs/tasks/M1-platform-git-001/task.md
+  - docs/tasks/M1-platform-git-001/checklist.md
+  - docs/tasks/M1-platform-git-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/api/spi/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M0-contract-spi-000/report.md
+depends_on: []
+requires:
+  - api:spi@v1
+  - core:model@v1
+provides: platform:git@v1
+milestones:
+  - M1: 本地/bare snapshot 与 rev-parse/ls-tree/cat-file plumbing，prepare/manifest/read 与注入式命令执行器
+  - M2: compare/churn、取消传播、凭据与 argv 安全用例，最终 .mbti 相对 M1 删除行 0
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-platform-git-001 --base main
+  - moon test src/platform/git -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

@@ -1,0 +1,33 @@
+task_id: M1-core-change-001
+title: 实现清单比较、影响传播与人工修改判定
+phase: M1
+zone: core
+package: src/core/change
+subagent: moonbit-core-dev
+size: M
+status: drafted
+paths_write:
+  - src/core/change/**
+  - docs/tasks/M1-core-change-001/task.md
+  - docs/tasks/M1-core-change-001/checklist.md
+  - docs/tasks/M1-core-change-001/report.md
+paths_read:
+  - src/core/model/**
+  - src/core/graph/**
+  - moon.mod
+  - scripts/**
+  - docs/system-architecture.md
+  - docs/parallel-development-plan.md
+  - docs/product-spec.md
+  - docs/tasks/INDEX.md
+  - docs/tasks/M1-core-graph-001/report.md
+depends_on: []
+requires:
+  - core:model@v1
+  - core:graph@v1
+provides: core:change@v1
+acceptance:
+  - moon run scripts/gate.mbtx --task M1-core-change-001 --base main
+  - moon test src/core/change -v
+  - moon check -d
+  - moon run scripts/audit_deps.mbtx --root .

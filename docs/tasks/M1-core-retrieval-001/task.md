@@ -94,10 +94,15 @@ provides: none
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `core:model@v1` 核对结果：
+- 开始时间：2026-12-10（Asia/Shanghai）
+- 实际执行目录 / worktree：`d:\MoonBit\moonwiki\.worktrees\M1-core-retrieval-001`，分支 `task/M1-core-retrieval-001`
+- `core:model@v1` 核对结果：已冻结且存在。`src/core/model/pkg.generated.mbti` 提供 `RepoPath`、`FileEntry`、`FileKind`、`ModelError`；抽查 `path.mbt`、`enums.mbt`、`error.mbt` 与 `.mbti` 一致，`moon check -d` 通过，未发现契约缺陷。
 - 关键决策（chunk 边界与分词规则）：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+  - 行切分：按 `\n` 切分、丢弃末尾换行产生的空尾行、每行去掉一个尾部 `\r`；chunk 文本用 `\n` 重新连接（无尾换行），CRLF 输入归一化。
+  - 边界：先按 `max_lines`、再按 `max_bytes`（UTF-8）取最长可行前缀；每块至少一行，单行本身超 `max_bytes` 时独占一块（不切行、不丢弃），行区间连续无缝、无重叠。
+  - 文档 heading：仅 `Documentation` 追踪 ATX `#`..`######`（要求后接空白），层级栈在 `level >= 当前` 时弹栈；chunk 记录其首行生效的层级；7 个及以上 `#`、`#no-space`、空标题不算 heading；代码与其他类型 heading 路径恒为空。
+  - kind：`Source`/`Test` → `code`，`Documentation` → `doc`，`Config`/`Manifest`/`Other` 一一映射。
+  - 分词：词字符为 ASCII 字母数字、Unicode 数字（`is_numeric`）或可打印且不在显式标点/符号区块内的非 ASCII 字符；拆分 `camelCase`、连续大写后的 `Xxx` 边界与 `snake_case`；大小写折叠为 ASCII（标准库 `String::to_lower` 仅支持 ASCII）；停用词表完全由调用方提供，空表即无停用词。
+- `.mbti` 核对：`moon info` 生成 `src/core/retrieval/pkg.generated.mbti`，与源码同一提交；新包首次生成，无删除行；未手工编辑。
+- 偏差说明：见 `report.md` 的“偏差与限制”小节（防御性 `EmptyText` 分支、ASCII-only 大小写折叠、Unicode 字母判定为显式区块排除启发式）。
+- G1 自检结果：`moon run scripts/gate.mbtx --task M1-core-retrieval-001 --base main` → `[GATE] PASS`；`moon test src/core/retrieval -v` 61 个用例全部通过。

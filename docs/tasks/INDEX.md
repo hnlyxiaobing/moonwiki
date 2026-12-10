@@ -55,7 +55,7 @@
 |---|---|---|---|---|---|---|---|---|
 | M1-core-inventory-001 | 确定性文件清单、过滤与路径安全策略 | src/core/inventory | M | merged | 无 | core:model@v1 | core:inventory@v1 | moonbit-core-dev |
 | M1-core-graph-001 | 包识别、依赖边、入口与置信度 | src/core/graph | M | merged | 无 | core:model@v1 | core:graph@v1 | moonbit-core-dev |
-| M1-core-retrieval-001 | chunk 切分与确定性分词 | src/core/retrieval | M | drafted | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
+| M1-core-retrieval-001 | chunk 切分与确定性分词 | src/core/retrieval | M | merged | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
 | M1-core-document-001 | PageIR 严格解析、Markdown 渲染与 frontmatter 生成 | src/core/document | M | drafted | 无 | core:model@v1 | none（子集） | moonbit-core-dev |
 
 ### 批次 2（2 并行，待批次 1 全部 merged 后派发）

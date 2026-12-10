@@ -98,10 +98,10 @@ provides: core:graph@v1
 
 ## 7 执行记录（子 Agent 填写）
 
-- 开始时间：
-- 实际执行目录 / worktree：
-- `core:model@v1` 核对结果：
-- 关键决策：
-- `.mbti` 核对：
-- 偏差说明：
-- G1 自检结果：
+- 开始时间：2026-12-10（Asia/Shanghai）
+- 实际执行目录 / worktree：`D:\MoonBit\moonwiki\.worktrees\M1-core-graph-001`，分支 `task/M1-core-graph-001`
+- `core:model@v1` 核对结果：已冻结且存在；`src/core/model/pkg.generated.mbti` 与源码一致，提供 `Snapshot`、`FileEntry`、`RepoPath`、`FileKind`、`ModelError`，未修改契约
+- 关键决策：`PackagePath` 以 `""` 表示仓库根；深度按清单目录段数 ≤4；workspace 标记只提供归属、不额外生成节点；置信度 `High`/`Medium`/`Low`；入口声明优先于命名；外部依赖按包聚合为单条警告；`analyze` 为全函数，失败仅出现在输入构造
+- `.mbti` 核对：`moon info` 生成 `src/core/graph/pkg.generated.mbti`，与源码同一提交（`2cfb5128b8d754eee8eae0df091ce1829153bf2d`），未手工编辑，删除行 = 0
+- 偏差说明：见 `docs/tasks/M1-core-graph-001/report.md`（无占位/TODO；Gradle 依赖边为空等范围说明已声明）
+- G1 自检结果：`moon run scripts/gate.mbtx --task M1-core-graph-001 --base main` → `[GATE] PASS`；`moon test src/core/graph` 78 passed / 0 failed；`moon test` 187 passed / 0 failed；`moon check -d`、`moon fmt --check`、`audit_deps` 均退出 0

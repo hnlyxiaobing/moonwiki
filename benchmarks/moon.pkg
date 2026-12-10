@@ -1,0 +1,6 @@
+// Deterministic micro-benchmarks for frozen core contracts (W1 baseline).
+// Lives outside `src/` so it is not part of the product dependency graph.
+import {
+  "moonbitlang/core/bench",
+  "moonwiki/moonwiki/src/core/model",
+}

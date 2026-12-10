@@ -6,12 +6,12 @@ fn bytes_of(s : String) -> Array[Byte] {
 }
 
 ///|
-fn fake() -> FakeGitAccess {
-  must(FakeGitAccess::default(), "default fake")
+fn fake() -> @spi.FakeGitAccess {
+  must(@spi.FakeGitAccess::default(), "default fake")
 }
 
 ///|
-fn collect_manifest(stream : ManifestStream) -> Array[String] {
+fn collect_manifest(stream : @spi.ManifestStream) -> Array[String] {
   let out : Array[String] = []
   let mut done = false
   while !done {
@@ -106,7 +106,7 @@ test "prepare maps source kind and strips commit for local sources" {
 test "subdir is propagated into the prepared snapshot" {
   let g = fake()
   let src = must(
-    Source::make_git("https://github.com/x/y.git", None, None, None, "pkg"),
+    @spi.Source::make_git("https://github.com/x/y.git", None, None, None, "pkg"),
     "src",
   )
   let _ = must(g.prepare(src, make_policy(), make_token()), "prepare subdir")
@@ -137,7 +137,7 @@ test "manifest batches are bounded and an empty batch ends the stream" {
 ///|
 test "manifest on unknown snapshot is SnapshotNotFound" {
   let g = fake()
-  let bad = must(SnapshotHandle::make("nope"), "bad")
+  let bad = must(@spi.SnapshotHandle::make("nope"), "bad")
   match g.manifest(bad) {
     Err(SnapshotNotFound(_)) => assert_true(true, msg="not found")
     _ => assert_true(false, msg="expected SnapshotNotFound")
@@ -154,7 +154,7 @@ test "read returns full content and never exceeds byte_limit" {
   match g.read(handle, "README.md", 1000) {
     Ok(out) => {
       assert_true(!out.truncated(), msg="not truncated")
-      let expected = ReadOutput::make(
+      let expected = @spi.ReadOutput::make(
         bytes_of("# MoonWiki\n\nHello, world."),
         false,
       )
@@ -202,7 +202,7 @@ test "read unknown path is PathNotFound; unknown snapshot is SnapshotNotFound" {
     Err(PathNotFound(p)) => assert_true(p == "missing.mbt", msg="path echoed")
     _ => assert_true(false, msg="expected PathNotFound")
   }
-  let bad = must(SnapshotHandle::make("nope"), "bad")
+  let bad = must(@spi.SnapshotHandle::make("nope"), "bad")
   match g.read(bad, "README.md", 10) {
     Err(SnapshotNotFound(_)) => assert_true(true, msg="snapshot not found")
     _ => assert_true(false, msg="expected SnapshotNotFound")
@@ -221,7 +221,7 @@ test "compare returns configured candidates and validates both handles" {
     }
     _ => assert_true(false, msg="expected Some candidates")
   }
-  let bad = must(SnapshotHandle::make("nope"), "bad")
+  let bad = must(@spi.SnapshotHandle::make("nope"), "bad")
   match g.compare(bad, h2) {
     Err(SnapshotNotFound(_)) => assert_true(true, msg="previous missing")
     _ => assert_true(false, msg="expected SnapshotNotFound")
@@ -243,7 +243,7 @@ test "churn returns configured data and validates the handle" {
     }
     _ => assert_true(false, msg="expected Some churn")
   }
-  let bad = must(SnapshotHandle::make("nope"), "bad")
+  let bad = must(@spi.SnapshotHandle::make("nope"), "bad")
   match g.churn(bad, "1w") {
     Err(SnapshotNotFound(_)) => assert_true(true, msg="snapshot missing")
     _ => assert_true(false, msg="expected SnapshotNotFound")
@@ -253,8 +253,8 @@ test "churn returns configured data and validates the handle" {
 ///|
 test "make with no compare/churn returns None outputs" {
   let g = must(
-    FakeGitAccess::make(
-      [FakeFile::{ path: "a.mbt", content: bytes_of("x"), }],
+    @spi.FakeGitAccess::make(
+      [@spi.FakeFile::{ path: "a.mbt", content: bytes_of("x"), }],
       None,
       None,
     ),

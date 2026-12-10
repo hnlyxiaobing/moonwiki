@@ -3,7 +3,7 @@
 
 ///|
 test "token starts uncancelled and cancel flips state" {
-  let t = FakeCancellationToken::make()
+  let t = @spi.FakeCancellationToken::make()
   assert_true(!t.is_cancelled(), msg="not cancelled")
   t.cancel()
   assert_true(t.is_cancelled(), msg="cancelled after cancel")
@@ -11,7 +11,7 @@ test "token starts uncancelled and cancel flips state" {
 
 ///|
 test "cancel is idempotent: callbacks fire only once" {
-  let t = FakeCancellationToken::make()
+  let t = @spi.FakeCancellationToken::make()
   let fires : Array[Int32] = [0]
   let _ = t.on_cancel(fn(_ : Unit) { fires[0] = fires[0] + 1 })
   t.cancel()
@@ -21,7 +21,7 @@ test "cancel is idempotent: callbacks fire only once" {
 
 ///|
 test "registered_count tracks on_cancel registrations" {
-  let t = FakeCancellationToken::make()
+  let t = @spi.FakeCancellationToken::make()
   assert_true(t.registered_count() == 0, msg="none initially")
   let _ = t.on_cancel(fn(_ : Unit) { () })
   let _ = t.on_cancel(fn(_ : Unit) { () })
@@ -30,7 +30,7 @@ test "registered_count tracks on_cancel registrations" {
 
 ///|
 test "disposed callbacks do not fire on later cancel" {
-  let t = FakeCancellationToken::make()
+  let t = @spi.FakeCancellationToken::make()
   let fires : Array[Int32] = [0]
   let reg = t.on_cancel(fn(_ : Unit) { fires[0] = fires[0] + 1 })
   reg.dispose()
@@ -41,7 +41,7 @@ test "disposed callbacks do not fire on later cancel" {
 
 ///|
 test "undisposed callback fires, disposed sibling does not" {
-  let t = FakeCancellationToken::make()
+  let t = @spi.FakeCancellationToken::make()
   let a : Array[Int32] = [0]
   let b : Array[Int32] = [0]
   let _ = t.on_cancel(fn(_ : Unit) { a[0] = a[0] + 1 })
@@ -54,9 +54,9 @@ test "undisposed callback fires, disposed sibling does not" {
 
 ///|
 test "sink records events in order" {
-  let sink = RecordingProgressSink::make()
-  let e0 = must(RunEvent::make("a", "r", 0, Text("x"), None), "e0")
-  let e1 = must(RunEvent::make("b", "r", 1, Text("y"), None), "e1")
+  let sink = @spi.RecordingProgressSink::make()
+  let e0 = must(@spi.RunEvent::make("a", "r", 0, Text("x"), None), "e0")
+  let e1 = must(@spi.RunEvent::make("b", "r", 1, Text("y"), None), "e1")
   match sink.emit(e0) {
     Ok(_) => assert_true(true, msg="emit0 ok")
     _ => assert_true(false, msg="emit0 failed")
@@ -78,10 +78,10 @@ test "sink records events in order" {
 
 ///|
 test "sink with_failure propagates Err(Sink) and still records the event" {
-  let sink = RecordingProgressSink::with_failure(1)
-  let e0 = must(RunEvent::make("a", "r", 0, Text("x"), None), "e0")
-  let e1 = must(RunEvent::make("b", "r", 1, Text("y"), None), "e1")
-  let e2 = must(RunEvent::make("c", "r", 2, Text("z"), None), "e2")
+  let sink = @spi.RecordingProgressSink::with_failure(1)
+  let e0 = must(@spi.RunEvent::make("a", "r", 0, Text("x"), None), "e0")
+  let e1 = must(@spi.RunEvent::make("b", "r", 1, Text("y"), None), "e1")
+  let e2 = must(@spi.RunEvent::make("c", "r", 2, Text("z"), None), "e2")
   match sink.emit(e0) {
     Ok(_) => assert_true(true, msg="emit0 ok")
     _ => assert_true(false, msg="emit0 should succeed")

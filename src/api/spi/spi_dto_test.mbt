@@ -4,7 +4,7 @@
 ///|
 /// Unwrap a `Result` or fail the test with the error's message. Shared by every
 /// test file in this package (same package namespace).
-fn[T] must(r : Result[T, SpiError], ctx : String) -> T {
+fn[T] must(r : Result[T, @spi.SpiError], ctx : String) -> T {
   match r {
     Ok(v) => v
     Err(e) => abort(ctx + " => " + e.message())
@@ -12,14 +12,14 @@ fn[T] must(r : Result[T, SpiError], ctx : String) -> T {
 }
 
 ///|
-fn make_msg(content : String) -> Message {
-  must(Message::make(User, content, None), "message")
+fn make_msg(content : String) -> @spi.Message {
+  must(@spi.Message::make(User, content, None), "message")
 }
 
 ///|
-fn make_model_req(id : String) -> ModelRequest {
+fn make_model_req(id : String) -> @spi.ModelRequest {
   must(
-    ModelRequest::make(id, "model-x", None, None, None, None, None, [
+    @spi.ModelRequest::make(id, "model-x", None, None, None, None, None, [
       make_msg("hi"),
     ]),
     "model request",
@@ -27,14 +27,14 @@ fn make_model_req(id : String) -> ModelRequest {
 }
 
 ///|
-fn make_model_resp(text : String) -> ModelResponse {
-  let usage = must(Usage::make(2, 1, 3), "usage")
-  ModelResponse::make(text, Stop, usage, false)
+fn make_model_resp(text : String) -> @spi.ModelResponse {
+  let usage = must(@spi.Usage::make(2, 1, 3), "usage")
+  @spi.ModelResponse::make(text, Stop, usage, false)
 }
 
 ///|
-fn make_model_caps() -> ModelCapabilities {
-  ModelCapabilities::{
+fn make_model_caps() -> @spi.ModelCapabilities {
+  @spi.ModelCapabilities::{
     max_input_tokens: 1000,
     max_output_tokens: 500,
     context_window: 1500,
@@ -44,8 +44,8 @@ fn make_model_caps() -> ModelCapabilities {
 }
 
 ///|
-fn make_embedding_caps() -> EmbeddingCapabilities {
-  EmbeddingCapabilities::{
+fn make_embedding_caps() -> @spi.EmbeddingCapabilities {
+  @spi.EmbeddingCapabilities::{
     max_batch_size: 64,
     max_dimensions: 1024,
     supports_normalization: true,
@@ -53,26 +53,26 @@ fn make_embedding_caps() -> EmbeddingCapabilities {
 }
 
 ///|
-fn make_policy() -> InventoryPolicy {
-  must(InventoryPolicy::make([], [], 100, 1_000_000), "policy")
+fn make_policy() -> @spi.InventoryPolicy {
+  must(@spi.InventoryPolicy::make([], [], 100, 1_000_000), "policy")
 }
 
 ///|
-fn make_token() -> FakeCancellationToken {
-  FakeCancellationToken::make()
+fn make_token() -> @spi.FakeCancellationToken {
+  @spi.FakeCancellationToken::make()
 }
 
 ///|
-fn make_git_source() -> Source {
+fn make_git_source() -> @spi.Source {
   must(
-    Source::make_git("https://github.com/x/y.git", None, None, None, ""),
+    @spi.Source::make_git("https://github.com/x/y.git", None, None, None, ""),
     "git source",
   )
 }
 
 ///|
-fn make_local_source() -> Source {
-  must(Source::make_local("/tmp/repo", ""), "local source")
+fn make_local_source() -> @spi.Source {
+  must(@spi.Source::make_local("/tmp/repo", ""), "local source")
 }
 
 // ---------------------------------------------------------------------------
@@ -81,7 +81,7 @@ fn make_local_source() -> Source {
 
 ///|
 test "Source rejects empty url" {
-  match Source::make_git("", None, None, None, "") {
+  match @spi.Source::make_git("", None, None, None, "") {
     Err(InvalidSource(_)) => assert_true(true, msg="empty url rejected")
     _ => assert_true(false, msg="expected InvalidSource")
   }
@@ -89,7 +89,8 @@ test "Source rejects empty url" {
 
 ///|
 test "Source rejects userinfo in url authority" {
-  match Source::make_git("https://user:secret@host/x", None, None, None, "") {
+  match
+    @spi.Source::make_git("https://user:secret@host/x", None, None, None, "") {
     Err(InvalidSource(m)) =>
       assert_true(m.contains("userinfo"), msg="mentions userinfo")
     _ => assert_true(false, msg="expected InvalidSource")
@@ -101,7 +102,7 @@ test "Source rejects scheme-less userinfo before the host" {
   // For scheme-less urls the authority runs to the first '/' (or '?'/'#');
   // a ':' before the host stays inside the authority, so any '@' before the
   // path is userinfo and must be rejected.
-  match Source::make_git("user@host/repo", None, None, None, "") {
+  match @spi.Source::make_git("user@host/repo", None, None, None, "") {
     Err(InvalidSource(_)) =>
       assert_true(true, msg="scheme-less userinfo rejected")
     _ => assert_true(false, msg="expected InvalidSource")
@@ -112,7 +113,7 @@ test "Source rejects scheme-less userinfo before the host" {
 test "Source rejects scheme-less userinfo with a colon before the at sign" {
   // `user:secret@host/repo`: the colon precedes '@' but both lie before the
   // first '/', so the authority still contains '@' and must be rejected.
-  match Source::make_git("user:secret@host/repo", None, None, None, "") {
+  match @spi.Source::make_git("user:secret@host/repo", None, None, None, "") {
     Err(InvalidSource(m)) =>
       assert_true(m.contains("userinfo"), msg="mentions userinfo")
     _ => assert_true(false, msg="expected InvalidSource")
@@ -124,7 +125,7 @@ test "Source accepts a scheme-less url without userinfo" {
   // Regression guard: fixing the colon-in-authority scan must not over-reject
   // legitimate scheme-less host/path urls.
   let s = must(
-    Source::make_git("github.com/x/y.git", None, None, None, ""),
+    @spi.Source::make_git("github.com/x/y.git", None, None, None, ""),
     "scheme-less source",
   )
   assert_true(s.is_remote(), msg="is remote")
@@ -141,7 +142,7 @@ test "Source valid git url builds a remote source" {
 
 ///|
 test "Source rejects empty local path" {
-  match Source::make_local("", "") {
+  match @spi.Source::make_local("", "") {
     Err(InvalidSource(_)) => assert_true(true, msg="empty path rejected")
     _ => assert_true(false, msg="expected InvalidSource")
   }
@@ -157,12 +158,24 @@ test "Source valid local path builds a local source" {
 ///|
 test "Source rejects invalid subdir via core/model RepoPath" {
   match
-    Source::make_git("https://github.com/x/y.git", None, None, None, "/abs") {
+    @spi.Source::make_git(
+      "https://github.com/x/y.git",
+      None,
+      None,
+      None,
+      "/abs",
+    ) {
     Err(InvalidSource(_)) => assert_true(true, msg="absolute subdir rejected")
     _ => assert_true(false, msg="expected InvalidSource")
   }
   match
-    Source::make_git("https://github.com/x/y.git", None, None, None, "a/../b") {
+    @spi.Source::make_git(
+      "https://github.com/x/y.git",
+      None,
+      None,
+      None,
+      "a/../b",
+    ) {
     Err(InvalidSource(_)) => assert_true(true, msg="dotdot subdir rejected")
     _ => assert_true(false, msg="expected InvalidSource")
   }
@@ -171,7 +184,7 @@ test "Source rejects invalid subdir via core/model RepoPath" {
 ///|
 test "Source accepts a valid subdir" {
   let s = must(
-    Source::make_git("https://github.com/x/y.git", None, None, None, "pkg"),
+    @spi.Source::make_git("https://github.com/x/y.git", None, None, None, "pkg"),
     "subdir",
   )
   assert_true(s.subdir() == "pkg", msg="subdir stored")
@@ -183,11 +196,11 @@ test "Source accepts a valid subdir" {
 
 ///|
 test "InventoryPolicy rejects negative caps" {
-  match InventoryPolicy::make([], [], -1, 100) {
+  match @spi.InventoryPolicy::make([], [], -1, 100) {
     Err(InvalidPolicy(_)) => assert_true(true, msg="negative max_files")
     _ => assert_true(false, msg="expected InvalidPolicy")
   }
-  match InventoryPolicy::make([], [], 1, -1) {
+  match @spi.InventoryPolicy::make([], [], 1, -1) {
     Err(InvalidPolicy(_)) => assert_true(true, msg="negative max_bytes")
     _ => assert_true(false, msg="expected InvalidPolicy")
   }
@@ -198,41 +211,41 @@ test "InventoryPolicy accessors and deterministic policy_hash" {
   let p = make_policy()
   assert_true(p.max_files() == 100, msg="max_files")
   assert_true(p.max_bytes() == 1_000_000, msg="max_bytes")
-  let p2 = must(InventoryPolicy::make([], [], 100, 1_000_000), "policy2")
+  let p2 = must(@spi.InventoryPolicy::make([], [], 100, 1_000_000), "policy2")
   assert_true(p.policy_hash() == p2.policy_hash(), msg="deterministic hash")
 }
 
 ///|
 test "SnapshotHandle rejects empty id" {
-  match SnapshotHandle::make("") {
+  match @spi.SnapshotHandle::make("") {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty id rejected")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  let h = must(SnapshotHandle::make("s1"), "handle")
+  let h = must(@spi.SnapshotHandle::make("s1"), "handle")
   assert_true(h.snapshot_id() == "s1", msg="id stored")
 }
 
 ///|
 test "RunEvent validation" {
-  match RunEvent::make("", "r", 0, Text("x"), None) {
+  match @spi.RunEvent::make("", "r", 0, Text("x"), None) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty kind")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  match RunEvent::make("k", "", 0, Text("x"), None) {
+  match @spi.RunEvent::make("k", "", 0, Text("x"), None) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty run_id")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  match RunEvent::make("k", "r", -1, Text("x"), None) {
+  match @spi.RunEvent::make("k", "r", -1, Text("x"), None) {
     Err(InvalidArgument(_)) => assert_true(true, msg="negative sequence")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  let e = must(RunEvent::make("k", "r", 3, Text("x"), None), "event")
+  let e = must(@spi.RunEvent::make("k", "r", 3, Text("x"), None), "event")
   assert_true(e.sequence() == 3, msg="sequence stored")
 }
 
 ///|
 test "Message rejects empty content" {
-  match Message::make(User, "", None) {
+  match @spi.Message::make(User, "", None) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty content")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
@@ -240,7 +253,7 @@ test "Message rejects empty content" {
 
 ///|
 test "Usage rejects negative counts" {
-  match Usage::make(-1, 0, 0) {
+  match @spi.Usage::make(-1, 0, 0) {
     Err(InvalidArgument(_)) => assert_true(true, msg="negative input")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
@@ -248,13 +261,16 @@ test "Usage rejects negative counts" {
 
 ///|
 test "role and finish reason to_string" {
-  assert_true(MessageRole::User.to_string() == "user", msg="user")
+  assert_true(@spi.MessageRole::User.to_string() == "user", msg="user")
   assert_true(
-    MessageRole::Assistant.to_string() == "assistant",
+    @spi.MessageRole::Assistant.to_string() == "assistant",
     msg="assistant",
   )
-  assert_true(FinishReason::Stop.to_string() == "stop", msg="stop")
-  assert_true(FinishReason::Other("x").to_string() == "other:x", msg="other")
+  assert_true(@spi.FinishReason::Stop.to_string() == "stop", msg="stop")
+  assert_true(
+    @spi.FinishReason::Other("x").to_string() == "other:x",
+    msg="other",
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -264,16 +280,20 @@ test "role and finish reason to_string" {
 ///|
 test "ModelRequest validates request_id / model / messages" {
   match
-    ModelRequest::make("", "m", None, None, None, None, None, [make_msg("x")]) {
+    @spi.ModelRequest::make("", "m", None, None, None, None, None, [
+      make_msg("x"),
+    ]) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty request_id")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
   match
-    ModelRequest::make("r", "", None, None, None, None, None, [make_msg("x")]) {
+    @spi.ModelRequest::make("r", "", None, None, None, None, None, [
+      make_msg("x"),
+    ]) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty model")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  match ModelRequest::make("r", "m", None, None, None, None, None, []) {
+  match @spi.ModelRequest::make("r", "m", None, None, None, None, None, []) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty messages")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
@@ -282,14 +302,14 @@ test "ModelRequest validates request_id / model / messages" {
 ///|
 test "ModelRequest rejects out-of-range temperature and negative max_output_tokens" {
   match
-    ModelRequest::make("r", "m", None, None, None, Some(3.0), None, [
+    @spi.ModelRequest::make("r", "m", None, None, None, Some(3.0), None, [
       make_msg("x"),
     ]) {
     Err(InvalidArgument(_)) => assert_true(true, msg="temp > 2")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
   match
-    ModelRequest::make("r", "m", None, None, None, None, Some(-1), [
+    @spi.ModelRequest::make("r", "m", None, None, None, None, Some(-1), [
       make_msg("x"),
     ]) {
     Err(InvalidArgument(_)) => assert_true(true, msg="negative max_output")
@@ -306,7 +326,7 @@ test "ModelRequest fingerprint excludes request_id but includes messages" {
     msg="same fp despite request_id",
   )
   let r3 = must(
-    ModelRequest::make("c", "model-x", None, None, None, None, None, [
+    @spi.ModelRequest::make("c", "model-x", None, None, None, None, None, [
       make_msg("bye"),
     ]),
     "req3",
@@ -329,9 +349,9 @@ test "ModelResponse carries usage and finish reason" {
 
 ///|
 test "EmbeddingItem trims and rejects empty" {
-  let item = must(EmbeddingItem::make("  hi  "), "item")
+  let item = must(@spi.EmbeddingItem::make("  hi  "), "item")
   assert_true(item.content() == "hi", msg="trimmed")
-  match EmbeddingItem::make("   ") {
+  match @spi.EmbeddingItem::make("   ") {
     Err(InvalidArgument(_)) => assert_true(true, msg="whitespace rejected")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
@@ -339,36 +359,36 @@ test "EmbeddingItem trims and rejects empty" {
 
 ///|
 test "EmbeddingBatch validates ids and dimensions" {
-  match EmbeddingBatch::make("", "m", None, None, []) {
+  match @spi.EmbeddingBatch::make("", "m", None, None, []) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty request_id")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  match EmbeddingBatch::make("r", "m", None, Some(0), []) {
+  match @spi.EmbeddingBatch::make("r", "m", None, Some(0), []) {
     Err(InvalidArgument(_)) => assert_true(true, msg="dimensions < 1")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
-  let b = must(EmbeddingBatch::make("r", "m", None, Some(8), []), "batch")
+  let b = must(@spi.EmbeddingBatch::make("r", "m", None, Some(8), []), "batch")
   assert_true(b.item_count() == 0, msg="empty batch allowed at construction")
 }
 
 ///|
 test "EmbeddingBatch fingerprint is deterministic and content-sensitive" {
   let b1 = must(
-    EmbeddingBatch::make("r", "m", None, Some(8), [
-      must(EmbeddingItem::make("a"), "i"),
+    @spi.EmbeddingBatch::make("r", "m", None, Some(8), [
+      must(@spi.EmbeddingItem::make("a"), "i"),
     ]),
     "b1",
   )
   let b2 = must(
-    EmbeddingBatch::make("r2", "m", None, Some(8), [
-      must(EmbeddingItem::make("a"), "i"),
+    @spi.EmbeddingBatch::make("r2", "m", None, Some(8), [
+      must(@spi.EmbeddingItem::make("a"), "i"),
     ]),
     "b2",
   )
   assert_true(b1.fingerprint() == b2.fingerprint(), msg="request_id excluded")
   let b3 = must(
-    EmbeddingBatch::make("r", "m", None, Some(8), [
-      must(EmbeddingItem::make("b"), "i"),
+    @spi.EmbeddingBatch::make("r", "m", None, Some(8), [
+      must(@spi.EmbeddingItem::make("b"), "i"),
     ]),
     "b3",
   )
@@ -377,24 +397,24 @@ test "EmbeddingBatch fingerprint is deterministic and content-sensitive" {
 
 ///|
 test "EmbeddingVector rejects dimension mismatch" {
-  match EmbeddingVector::make([1.0, 2.0], Some(3)) {
+  match @spi.EmbeddingVector::make([1.0, 2.0], Some(3)) {
     Err(DimensionMismatch(_)) => assert_true(true, msg="mismatch rejected")
     _ => assert_true(false, msg="expected DimensionMismatch")
   }
-  let v = must(EmbeddingVector::make([1.0, 2.0], Some(2)), "vector")
+  let v = must(@spi.EmbeddingVector::make([1.0, 2.0], Some(2)), "vector")
   assert_true(v.dimension() == Some(2), msg="dimension stored")
 }
 
 ///|
 test "EmbeddingResponse rejects inconsistent known dimensions and empty ids" {
-  let v1 = must(EmbeddingVector::make([1.0, 2.0], Some(2)), "v1")
-  let v2 = must(EmbeddingVector::make([1.0, 2.0, 3.0], Some(3)), "v2")
+  let v1 = must(@spi.EmbeddingVector::make([1.0, 2.0], Some(2)), "v1")
+  let v2 = must(@spi.EmbeddingVector::make([1.0, 2.0, 3.0], Some(3)), "v2")
   match
-    EmbeddingResponse::make(
+    @spi.EmbeddingResponse::make(
       "r",
       "m",
       [v1, v2],
-      must(Usage::make(1, 0, 1), "u"),
+      must(@spi.Usage::make(1, 0, 1), "u"),
       false,
     ) {
     Err(DimensionMismatch(_)) =>
@@ -402,7 +422,13 @@ test "EmbeddingResponse rejects inconsistent known dimensions and empty ids" {
     _ => assert_true(false, msg="expected DimensionMismatch")
   }
   match
-    EmbeddingResponse::make("", "m", [], must(Usage::make(0, 0, 0), "u"), false) {
+    @spi.EmbeddingResponse::make(
+      "",
+      "m",
+      [],
+      must(@spi.Usage::make(0, 0, 0), "u"),
+      false,
+    ) {
     Err(InvalidArgument(_)) => assert_true(true, msg="empty request_id")
     _ => assert_true(false, msg="expected InvalidArgument")
   }
@@ -414,7 +440,7 @@ test "EmbeddingResponse rejects inconsistent known dimensions and empty ids" {
 
 ///|
 test "SpiError::message covers every variant with a non-empty string" {
-  let cases : Array[SpiError] = [
+  let cases : Array[@spi.SpiError] = [
     Cancelled,
     InvalidSource("s"),
     InvalidPolicy("p"),
@@ -438,7 +464,7 @@ test "SpiError::message covers every variant with a non-empty string" {
 
 ///|
 test "ManifestStream rejects negative batch limit" {
-  let stream = ManifestStream::make(fn(_ : Int32) { Ok([]) })
+  let stream = @spi.ManifestStream::make(fn(_ : Int32) { Ok([]) })
   match stream.next_batch(-1) {
     Err(InvalidArgument(_)) => assert_true(true, msg="negative limit rejected")
     _ => assert_true(false, msg="expected InvalidArgument")
@@ -447,7 +473,7 @@ test "ManifestStream rejects negative batch limit" {
 
 ///|
 test "ManifestStream empty batch signals exhaustion" {
-  let stream = ManifestStream::make(fn(_ : Int32) { Ok([]) })
+  let stream = @spi.ManifestStream::make(fn(_ : Int32) { Ok([]) })
   match stream.next_batch(5) {
     Ok(batch) => assert_true(batch.length() == 0, msg="empty = exhausted")
     _ => assert_true(false, msg="expected Ok empty")

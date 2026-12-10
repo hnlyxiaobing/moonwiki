@@ -3,13 +3,13 @@
 
 ///|
 test "model provider reports configured capabilities" {
-  let p = RecordingModelProvider::make(make_model_caps(), [])
+  let p = @spi.RecordingModelProvider::make(make_model_caps(), [])
   assert_true(p.capabilities().context_window == 1500, msg="caps")
 }
 
 ///|
 test "recording provider drains the script and records every call" {
-  let p = RecordingModelProvider::make(make_model_caps(), [
+  let p = @spi.RecordingModelProvider::make(make_model_caps(), [
     make_model_resp("a"),
     make_model_resp("b"),
   ])
@@ -30,7 +30,9 @@ test "recording provider drains the script and records every call" {
 
 ///|
 test "cancelled token short-circuits complete and is not recorded" {
-  let p = RecordingModelProvider::make(make_model_caps(), [make_model_resp("a")])
+  let p = @spi.RecordingModelProvider::make(make_model_caps(), [
+    make_model_resp("a"),
+  ])
   let token = make_token()
   token.cancel()
   match p.complete(make_model_req("x"), token) {
@@ -42,7 +44,7 @@ test "cancelled token short-circuits complete and is not recorded" {
 
 ///|
 test "replay matches by request_id and plays each entry once" {
-  let p = ReplayModelProvider::make(make_model_caps())
+  let p = @spi.ReplayModelProvider::make(make_model_caps())
   p.add("req-1", make_model_resp("hello"))
   let token = make_token()
   match p.complete(make_model_req("req-1"), token) {
@@ -62,7 +64,7 @@ test "replay matches by request_id and plays each entry once" {
 
 ///|
 test "replay falls back to normalized fingerprint when request_id differs" {
-  let p = ReplayModelProvider::make(make_model_caps())
+  let p = @spi.ReplayModelProvider::make(make_model_caps())
   let template = make_model_req("ignored-id")
   p.add(template.fingerprint(), make_model_resp("fp-ok"))
   let token = make_token()

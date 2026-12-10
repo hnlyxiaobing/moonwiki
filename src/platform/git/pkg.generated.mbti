@@ -1,0 +1,69 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/platform/git"
+
+import {
+  "moonwiki/moonwiki/src/api/spi",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+// Values
+pub const CAPTURE_LIMIT : Int32 = 8388608
+
+pub const MAX_DIAGNOSTIC : Int32 = 512
+
+pub const MAX_GLOB_PATTERN : Int32 = 256
+
+pub fn git_environment_policy() -> (Array[String], Array[String])
+
+pub fn is_git_env_name(String) -> Bool
+
+pub fn manifest_fingerprint(Array[@model.FileEntry]) -> String
+
+pub fn redact_userinfo(String) -> String
+
+// Errors
+
+// Types and methods
+pub struct GitCliAccess {
+  runner : GitRunner
+  prepared : Array[PreparedSnapshot]
+  counter : Array[Int32]
+}
+pub fn GitCliAccess::churn(Self, @spi.SnapshotHandle, String) -> Result[@spi.ChurnData?, @spi.SpiError]
+pub fn GitCliAccess::compare(Self, @spi.SnapshotHandle, @spi.SnapshotHandle) -> Result[@spi.ChangeCandidates?, @spi.SpiError]
+pub fn GitCliAccess::make(GitRunner) -> Self
+pub fn GitCliAccess::manifest(Self, @spi.SnapshotHandle) -> Result[@spi.ManifestStream, @spi.SpiError]
+pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(Self, @spi.Source, @spi.InventoryPolicy, T) -> Result[@spi.SnapshotHandle, @spi.SpiError]
+pub fn GitCliAccess::prepared_count(Self) -> Int32
+pub fn GitCliAccess::read(Self, @spi.SnapshotHandle, String, Int32) -> Result[@spi.ReadOutput, @spi.SpiError]
+pub fn GitCliAccess::resolved_commit(Self, @spi.SnapshotHandle) -> Result[String, @spi.SpiError]
+pub fn GitCliAccess::snapshot_of(Self, @spi.SnapshotHandle) -> Result[@model.Snapshot, @spi.SpiError]
+pub fn GitCliAccess::system() -> Self
+pub impl @spi.GitAccess for GitCliAccess
+
+type GitCommand
+pub fn GitCommand::args(Self) -> ArrayView[String]
+pub fn GitCommand::cwd(Self) -> String
+pub fn GitCommand::make(String, Array[String], String) -> Result[Self, @spi.SpiError]
+pub fn GitCommand::program(Self) -> String
+
+type GitCommandOutput
+pub fn GitCommandOutput::exit_code(Self) -> Int32
+pub fn GitCommandOutput::from_text(Int32, String, String) -> Self
+pub fn GitCommandOutput::make(Int32, Bytes, Bytes, Bool) -> Self
+pub fn GitCommandOutput::stderr(Self) -> Bytes
+pub fn GitCommandOutput::stderr_text(Self) -> Result[String, @spi.SpiError]
+pub fn GitCommandOutput::stdout(Self) -> Bytes
+pub fn GitCommandOutput::stdout_text(Self) -> Result[String, @spi.SpiError]
+pub fn GitCommandOutput::stdout_truncated(Self) -> Bool
+
+type GitRunner
+pub fn GitRunner::make((GitCommand) -> Result[GitCommandOutput, @spi.SpiError]) -> Self
+pub fn GitRunner::run(Self, GitCommand) -> Result[GitCommandOutput, @spi.SpiError]
+pub fn GitRunner::system() -> Self
+
+type PreparedSnapshot
+
+// Type aliases
+
+// Traits

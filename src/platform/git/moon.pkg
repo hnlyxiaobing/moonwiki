@@ -1,0 +1,19 @@
+// platform/git: GitAccess adapter over the system `git` binary (platform:git@v1).
+//
+// Implements the frozen `api:spi` GitAccess boundary only; it does not import
+// app/cli/root-api/eval. Command execution is injected and synchronous; the
+// native `stub.c` runs a child process without a shell so repository paths can
+// never be reinterpreted as shell syntax.
+import {
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonwiki/moonwiki/src/api/spi",
+  "moonwiki/moonwiki/src/core/model",
+}
+
+import {
+  "moonbitlang/core/env",
+} for "test"
+
+options(
+  "native-stub": [ "stub.c" ],
+)

@@ -6,7 +6,7 @@ zone: platform
 package: src/platform/git
 subagent: moonbit-platform-dev
 size: L
-status: dispatched
+status: merged
 paths_write:
   - src/platform/git/**
   - docs/tasks/M1-platform-git-001/task.md
@@ -111,3 +111,22 @@ provides: platform:git@v1
 - 禁止削弱或删除任何既有测试断言。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10 契约核对：`api:spi@v1`、`core:model@v1` 存在且 `.mbti` 与描述一致。
+- 2026-12-10 **blocked（ICR）**：`api/spi` 五个 trait 为 `pub trait`（跨包只读），
+  `pub impl @spi.GitAccess for GitCliAccess` 触发 `[4145] Cannot implement trait ... because it is readonly`。
+  最小两包复现确认；`pub(open) trait` 可解。未修改冻结契约，证据与请求见 report.md §1.1。
+- 2026-12-10 M1 提交 `5f08d97`：注入式 runner（脚本化 + native stub）、`prepare`/`manifest`/`read`、
+  policy 过滤与上限、取消传播、URL 脱敏；44 个 L0 用例，`moon check -d` 通过。trait impl 按 blocker 暂缺。
+- 2026-12-10 M2：`compare`/`churn` 解析与窗口校验、平台差异夹具；全部 54 个 L0 用例通过，
+  `.mbti` 相对 M1 删除行 0，`moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`。
+- 2026-12-10 **blocked 解除**：ICR `M1-contract-spi-002`（`1f22ea7`）将五类 trait 改为
+  `pub(open) trait`；main 经 merge `7acbbd9` 合入本分支，`requires` 更新为 `api:spi@v2`。
+  本包补 `pub impl @spi.GitAccess for GitCliAccess`（5 个方法纯转发），新增
+  `spi_trait_test.mbt` 经 trait bound 调用全部 5 个方法；55 个 L0 用例、
+  `moon check -d` 与 `moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` 全部通过。
+  其余 4 类 SPI trait 属其它适配器，本包不实现（见 report.md §5.1）。
+- 2026-12-10 **G3 第 1 轮 3 major 闭环**：manifest 指纹纳入 `FileKind`（`mh2-` 前缀，新增仅 kind 变化用例）；
+  子进程环境改为 `git_environment_policy()` + C 端过滤父环境（补 `CREATE_UNICODE_ENVIRONMENT`，
+  新增真实子进程毒值用例）；`read`/`compare`/`churn` 取消缺口在 report.md §5 第 9 条显式声明（unverified，
+  需 ICR，未改 `api/spi`）。修复若干 minor；64 个 L0 用例、`moon check -d`、gate 全部通过。

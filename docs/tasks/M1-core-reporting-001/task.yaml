@@ -5,7 +5,7 @@ zone: core
 package: src/core/reporting
 subagent: moonbit-core-dev
 size: M
-status: drafted
+status: dispatched
 paths_write:
   - src/core/reporting/**
   - docs/tasks/M1-core-reporting-001/task.md

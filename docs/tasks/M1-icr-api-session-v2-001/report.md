@@ -72,14 +72,13 @@ gate 关键输出原文：
 [PASS] test
 [PASS] dependency audit
 [INFO] whitelist diff base: merge-base(main, HEAD) = 97e936a26a49f0085da1ee1ee0bdb5f95818546e
-[PASS] whitelist audit (5 changed files, all within paths_write)
+[PASS] whitelist audit (7 changed files, all within paths_write)
 [GATE] PASS
 ```
 
 `test total=` 原文：`test run completed total=14 passed=14 failed=0 skipped=0 unsupported=0`
 
-白名单审计 diff（`merge-base..HEAD`）仅含 5 个文件，全部命中 `src/api/session/**`：
-`facade.mbt`、`lib.mbt`、`pkg.generated.mbti`、`reexport.mbt`、`session_test.mbt`。`main` 前进产生的 `src/eval/**`、`docs/tasks/M1-eval-001/**`、`INDEX.md` 经 `merge-base` 排除，未进入本分支 diff。
+白名单审计 diff（`merge-base..HEAD`）共 7 个文件，全部命中 `paths_write`：源码 5 个（`src/api/session/{facade,lib,reexport,session_test}.mbt` + `pkg.generated.mbti`，命中 `src/api/session/**`）与交付文档 2 个（`docs/tasks/M1-icr-api-session-v2-001/{checklist,report}.md`，命中任务书白名单的精确路径）。`main` 前进产生的 `src/eval/**`、`docs/tasks/M1-eval-001/**`、`INDEX.md` 经 `merge-base` 排除，未进入本分支 diff。
 
 ## 4 关键决策
 

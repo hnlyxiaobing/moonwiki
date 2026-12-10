@@ -110,7 +110,7 @@ async fn run_step(
   cmd_args : Array[String],
 ) -> Bool {
   let result = try {
-    @process.run(program, cmd_args, stdout=Collect, cwd=root)
+    @process.run(program, cmd_args, stdout=Collect, stderr=Collect, cwd=root)
   } catch {
     _ => {
       println("[FAIL] " + name + " (cannot spawn " + program + ")")
@@ -125,6 +125,12 @@ async fn run_step(
       _ => ""
     }
     print_tail("stdout", out)
+    let err = try {
+      result.stderr_text()
+    } catch {
+      _ => ""
+    }
+    print_tail("stderr", err)
     return false
   }
   println("[PASS] " + name)
@@ -233,6 +239,19 @@ async fn check_whitelist(root : String, task_id : String, base : String) -> Bool
     for v in violations {
       println("  - " + v)
     }
+    return false
+  }
+  // A task gate with an empty diff is a false positive: it means gate ran in
+  // the wrong checkout (e.g. the main worktree before merge) or the executor
+  // never committed. W3 finding: `gate --task` from the main checkout passed
+  // trivially with "0 changed files" while the task worktree had unformatted,
+  // uncommitted sources. Treat it as a hard failure.
+  if changed == 0 {
+    println(
+      "[FAIL] whitelist audit: no changed files vs " +
+      diff_base +
+      "; run gate from the task worktree after committing",
+    )
     return false
   }
   println(
@@ -345,20 +364,31 @@ async fn note_isolation(root : String) -> Unit {
 }
 
 ///|
-async fn note_dirty_tree(root : String) -> Unit {
+/// Enforce a clean working tree for task gates. The whitelist audit only sees
+/// committed diffs, so an uncommitted source file would silently escape it
+/// (W3 finding: executors twice reported "done" with only on-disk changes).
+/// Full-repo gates stay lenient: they only warn.
+async fn check_clean_tree(root : String, strict : Bool) -> Bool {
   let result = try {
-    @process.run("git", ["status", "--porcelain"], stdout=Collect, cwd=root)
+    @process.run("git", ["status", "--porcelain"], stdout=Collect, stderr=Collect, cwd=root)
   } catch {
-    _ => return
+    _ => return true
   }
   let stdout = try {
     result.stdout_text()
   } catch {
-    _ => return
+    _ => return true
   }
-  if stdout.trim().to_owned().length() > 0 {
+  let dirty = stdout.trim().to_owned().length() > 0
+  if dirty && strict {
+    println("[FAIL] clean tree: commit or revert before running gate --task")
+    print_tail("git status --porcelain", stdout)
+    return false
+  }
+  if dirty {
     println("[WARN] working tree is not clean; whitelist covers committed diff only")
   }
+  true
 }
 
 ///|
@@ -458,8 +488,11 @@ async fn main {
       @env.exit(2)
     }
   }
-  note_dirty_tree(root) |> ignore
   note_isolation(root) |> ignore
+  match task {
+    Some(_) => ()
+    None => check_clean_tree(root, false) |> ignore
+  }
   let steps : Array[StepResult] = []
   let mut failed = false
   if !failed {
@@ -486,6 +519,16 @@ async fn main {
     )
     steps.push(StepResult::{ name: "dependency audit", ok: ok })
     failed = !ok
+  }
+  if !failed {
+    match task {
+      Some(_) => {
+        let ok = check_clean_tree(root, true)
+        steps.push(StepResult::{ name: "clean tree", ok: ok })
+        failed = !ok
+      }
+      None => ()
+    }
   }
   if !failed {
     match task {

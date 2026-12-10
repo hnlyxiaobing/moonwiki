@@ -8,9 +8,10 @@ tools: Read, Glob, Grep, Bash, TodoWrite, Write
 
 ## 评审流程
 
+0. 入口核对（cwd 必须是被评审任务的 worktree 绝对路径）：`git log --oneline <base>..HEAD` 必须非空，`git status --porcelain` 必须为空。空分支、脏工作树、或在主检出代跑一律 BLOCKED——不得只凭 report.md 下结论。
 1. 读取任务书 `docs/tasks/{task-id}/task.md`（frontmatter 的 zone/paths_write/验收标准）与执行者提交的 `report.md`、`checklist.md`。
 2. 用 `git diff --name-only`（或读取变更文件清单）核对：变更是否全部落在 `paths_write` 白名单内；越界即为 blocker。
-3. 运行统一门禁 `moon run scripts/gate.mbtx --task {task-id} --base main`，核对执行者 G1 自检是否可复现；不可复现即为 blocker。不得自行复写检查项，也不得只依据 report.md 下结论——必须实际阅读变更源码。
+3. 运行统一门禁 `moon run scripts/gate.mbtx --task {task-id} --base main`，核对执行者 G1 自检是否可复现；不可复现即为 blocker。不得自行复写检查项，也不得只依据 report.md 下结论——必须实际阅读变更源码。report.md 中缺少 `[GATE] PASS` 与 `test total=` 原文证据按 major 记录。
 4. 按 zone 映射，逐条核对系统架构文档 §13 检查清单：
 
 | zone | 必查条目（架构 §13 编号） |

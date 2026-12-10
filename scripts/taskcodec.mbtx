@@ -751,7 +751,13 @@ fn render_dispatch_prompt(root_abs : String, spec : TaskSpec) -> String {
   out = out + "4. 按任务书 §2 职责边界实现，执行中逐项填写 checklist.md。\n"
   out = out + "5. 完成后执行任务书 §5 全部验收命令，如实填写 report.md（含偏差说明）。\n"
   out = out + "6. 交付后将分支交回主控；不自行合并、不更新任务状态、不调用真实模型 API 或外部网络\n"
-  out = out + "   （仅 L0/L1 离线测试，见 §4.2）。\n\n"
+  out = out + "   （仅 L0/L1 离线测试，见 §4.2）。\n"
+  out = out + "7. 交付封包（硬性）：每个里程碑立即 `git add -A && git commit`；交付前 `git status --porcelain` 必须为空。\n"
+  out = out + "   `gate --task` 对未提交改动直接判 FAIL，只写盘不 commit 的交付不予接收。\n"
+  out = out + "8. 提交后用 worktree 绝对路径亲自运行 `moon run scripts/gate.mbtx --task " + spec.id + " --base main`，\n"
+  out = out + "   仅当末行是 `[GATE] PASS` 才可交回；把 `[GATE] PASS` 与 `test total=` 原文写入 report.md。\n"
+  out = out + "   不得声称 gate 无法执行/不适用；失败就修复并重跑，修不了置 blocked 并贴原始报错。\n"
+  out = out + "9. 提交前先 `moon fmt <package>`；判据是 `moon fmt --check` 通过。\n\n"
   out = out + "本任务补充约束（只增不改）：\n"
   out = out + "- 你的 cwd 与全部命令工作目录：" + root_abs + "/.worktrees/" + spec.id + "\n"
   out = out + "- 文件读写一律用绝对路径，禁止在主检出改源码\n"
@@ -1470,6 +1476,10 @@ fn selftest() -> Int {
   ok = check(
     "prompt: supplements",
     prompt.contains(".worktrees/T-core-x-001") && prompt.contains("@x."),
+  ) && ok
+  ok = check(
+    "prompt: delivery protocol",
+    prompt.contains("git status --porcelain") && prompt.contains("[GATE] PASS"),
   ) && ok
   let review = render_review_prompt(a)
   ok = check(

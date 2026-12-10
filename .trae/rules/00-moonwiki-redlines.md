@@ -33,6 +33,9 @@ alwaysApply: true
 - 期望失败用 `Result`，不使用 panic；公共 API 变更需同步更新契约版本与 docs/tasks 追踪记录。
 - 不宣称未实测的质量、延迟、成本、内存或"优于业界平均"；无法验证的结论标注 `unverified`。
 - 门禁单点：`scripts/gate.mbtx` 是 G1 自检、G3 评审与 CI 的唯一门禁实现；不得各自复写检查。`moon check -d`（警告即错误）必须通过。
+- 门禁不得假阳性：`--task` 必须在任务 worktree 的绝对路径、提交之后运行；空 diff（跑错检出）或脏工作树一律 FAIL。主控必须在 worktree 亲自复跑，不得在主检出代跑（W3 实测：主检出代跑得 `0 changed files` 假 PASS）。
+- 子 Agent 报告不是证据：只写盘不 commit 视为未交付；交付前 `git status --porcelain` 必须为空。合并前主检出必须干净，禁止用 `git stash` 绕过。
+- 首次即格式化：提交前先 `moon fmt <package>`，判据是 `moon fmt --check` 通过；不得靠主控事后补 fmt 提交兜底。
 - 测试期望即契约：不得修改或删除既有测试断言以使实现通过；若认定规格错误，须评审者裁决并在 review.md 记录，隐瞒即为 blocker。
 - 噪声归零：行尾差异、`_build/`、隐式导入警告等无关输出第二次出现时必须根除根因，不得靠每次手工清理维持"干净"。
 - 性能与覆盖率结论只能来自 `moon bench` / `moon coverage analyze` 的实测输出，并注明机器与命令；基线见 `docs/tasks/M0-infra-audit-000/report.md`。

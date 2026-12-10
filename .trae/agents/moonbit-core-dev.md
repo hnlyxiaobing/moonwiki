@@ -29,3 +29,12 @@ disallowedTools: WebSearch, WebFetch
 - 源码 + 同包 L0 测试（公共函数全覆盖）随同一任务交付，不留"测试后补"。
 - `moon check` 零错误；无 TODO/占位实现（确需占位必须写入 report.md 偏差说明）。
 - 交付后将工作分支交回主控，不自行合并、不更新任务状态（状态由主控统一写入）。
+
+## 交付封包协议（硬性）
+
+- 每个里程碑立即 `git add -A && git commit`（cwd 为 worktree 绝对路径）；只写磁盘不 commit 视为未交付。
+- 交付前 `git status --porcelain` 必须为空——`gate --task` 对脏工作树直接判 FAIL。
+- 提交前 `moon fmt <package>`；判据是 `moon fmt --check` 通过。
+- 亲自在 worktree 内运行 `moon run scripts/gate.mbtx --task {task-id} --base main`，末行 `[GATE] PASS` 才交回；把该行与 `test total=` 原文写进 report.md。
+- 不得声称 gate “无法执行/不适用”；失败就修复并重跑，修不了置 blocked 并贴原始报错。
+- checklist.md 全勾选、report.md 无占位/TODO；缺项由 G3 退回重做。

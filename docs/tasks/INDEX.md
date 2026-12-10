@@ -31,6 +31,7 @@
 | core:document@v1 | M1-core-document-002 | 已冻结（merged @ 860f6e0，G3 R1 major 闭环） | 工具生成的 .mbti、L0 契约测试 118 项、引用/链接/frontmatter/Mermaid 校验 |
 | core:change@v1 | M1-core-change-001 | 已冻结（merged @ 2ec531a） | 工具生成的 .mbti、L0 契约测试 37 项、清单比较/影响传播/人工修改判定 |
 | platform:local@v1 | M1-platform-local-001 | 已冻结（merged @ 398389f） | 工具生成的 .mbti、L0 契约测试 83 项、路径安全/原子写/锁/journal/进程/HTTP 配置 |
+| core:reporting@v1 | M1-core-reporting-001 | 已冻结（merged @ f4852b2） | 工具生成的 .mbti、L0 契约测试 82 项、report.json 契约/覆盖率汇总/确定性序列化/manifest |
 
 ## W0 合并队列
 
@@ -142,7 +143,7 @@
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
 | M1-core-change-001 | 实现清单比较、影响传播与人工修改判定 | src/core/change | M | merged | 无 | core:model@v1, core:graph@v1 | core:change@v1 | moonbit-core-dev |
-| M1-core-reporting-001 | 实现 report.json 契约、覆盖率汇总与确定性序列化 | src/core/reporting | M | dispatched | 无 | core:model@v1 | core:reporting@v1 | moonbit-core-dev |
+| M1-core-reporting-001 | 实现 report.json 契约、覆盖率汇总与确定性序列化 | src/core/reporting | M | merged | 无 | core:model@v1 | core:reporting@v1 | moonbit-core-dev |
 | M1-platform-git-001 | 实现 GitAccess 本地/bare 快照、plumbing 与 diff/churn | src/platform/git | L | blocked | 无 | api:spi@v1（ICR 后升 v2）, core:model@v1 | platform:git@v1 | moonbit-platform-dev |
 | M1-platform-local-001 | 实现本地 FS 原子写、路径安全、进程/锁/journal 与 HTTP-TLS 配置 | src/platform/local | L | merged | 无 | none | platform:local@v1 | moonbit-platform-dev |
 | M1-contract-spi-002 | 开放 api:spi 五类 trait 以支持跨包适配器 | src/api/spi | S | dispatched | 无 | core:model@v1 | api:spi@v2 | moonbit-entry-dev |
@@ -157,6 +158,7 @@
 
 - `core:change@v1`：整包被删除时，仅通过 `depends_on_packages` 声明该包的页面不会进入 affected（G3 major，见该任务 review.md）；需补保守分支与 L0。
 - `platform:local@v1`：进程输出落盘不保护磁盘、无 timeout/kill；OS 跨进程锁仅有同进程双 handle 互斥证据；两者标 `unverified`，留 L2。
+- `core:reporting@v1`：裸 token 作 username、百分号编码 userinfo、`;` 分隔或百分号编码 query 键仍可能绕过凭据检测（G3 第 2 轮 minor）；需在后续硬化。
 - 状态口径：`active` 尚未被 taskcodec 接受，本波次以 `dispatched` 承载执行中状态；建议后续以独立脚本任务修正 codec。
 
 ## 任务治理硬化（P0/P1，2026-12-10，用户批准）

@@ -1,0 +1,314 @@
+// Coverage aggregation for `coverage.json` / `report.json`.
+//
+// The snapshot's eligible entries are the denominator. Callers inject which
+// eligible paths were analyzed and which were skipped (with a reason); this
+// package de-duplicates paths, never counts one path twice and aggregates skip
+// reasons in a stable order. Paths outside the eligible set are rejected
+// instead of being silently ignored, so the counts can never exceed the
+// denominator.
+
+///|
+/// One eligible path that was deliberately skipped during analysis.
+#derive(Eq, Debug)
+pub struct CoverageSkip {
+  path : @model.RepoPath
+  reason : String
+}
+
+///|
+/// Construct a validated skip record. The reason must be non-blank and free of
+/// control characters; the path itself was validated when it was parsed.
+pub fn CoverageSkip::make(
+  path : @model.RepoPath,
+  reason : String,
+) -> Result[CoverageSkip, ReportingError] {
+  match require_text(reason, "coverage.reason") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  Ok(CoverageSkip::{ path, reason, })
+}
+
+///|
+/// The skipped path.
+pub fn CoverageSkip::path(self : CoverageSkip) -> @model.RepoPath {
+  self.path
+}
+
+///|
+/// Why the path was skipped.
+pub fn CoverageSkip::reason(self : CoverageSkip) -> String {
+  self.reason
+}
+
+///|
+/// Caller-injected coverage observations.
+///
+/// `analyzed` lists eligible snapshot paths that were analyzed; `skipped` lists
+/// eligible snapshot paths that were deliberately skipped. Duplicates are
+/// collapsed during aggregation.
+#derive(Eq, Debug)
+pub struct CoverageInput {
+  analyzed : Array[@model.RepoPath]
+  skipped : Array[CoverageSkip]
+}
+
+///|
+/// Build a coverage input from caller-owned arrays. The arrays are copied; the
+/// caller's arrays are not mutated. Structural validation happens in
+/// `CoverageSummary::from_input`, which also sees the snapshot.
+pub fn CoverageInput::make(
+  analyzed : Array[@model.RepoPath],
+  skipped : Array[CoverageSkip],
+) -> CoverageInput {
+  CoverageInput::{ analyzed: analyzed.copy(), skipped: skipped.copy(), }
+}
+
+///|
+/// A coverage input with no analyzed and no skipped paths.
+pub fn CoverageInput::empty() -> CoverageInput {
+  CoverageInput::{ analyzed: [], skipped: [], }
+}
+
+///|
+/// The analyzed paths (as injected, possibly containing duplicates).
+pub fn CoverageInput::analyzed(
+  self : CoverageInput,
+) -> ArrayView[@model.RepoPath] {
+  self.analyzed.clamped_view()
+}
+
+///|
+/// The skipped records (as injected, possibly containing duplicates).
+pub fn CoverageInput::skipped(self : CoverageInput) -> ArrayView[CoverageSkip] {
+  self.skipped.clamped_view()
+}
+
+///|
+/// One skip reason and how many eligible paths carried it.
+#derive(Eq, Debug)
+pub struct ReasonCount {
+  reason : String
+  count : Int32
+}
+
+///|
+/// The skip reason text.
+pub fn ReasonCount::reason(self : ReasonCount) -> String {
+  self.reason
+}
+
+///|
+/// The number of distinct eligible paths skipped with this reason.
+pub fn ReasonCount::count(self : ReasonCount) -> Int32 {
+  self.count
+}
+
+///|
+/// The deterministic coverage summary.
+///
+/// Invariants enforced by `from_input`:
+/// - `eligible` is the number of eligible snapshot entries (the denominator);
+/// - every injected path exists in the snapshot and is eligible;
+/// - `analyzed` counts distinct analyzed paths;
+/// - `skipped` counts distinct skipped paths that were not analyzed (an
+///   analyzed path always wins, so no path is counted twice);
+/// - `uncovered = eligible - analyzed - skipped` and is never negative;
+/// - `analyzed_paths` and `skipped` are sorted by `RepoPath::compare`;
+/// - `skipped_reasons` is aggregated and sorted by reason text.
+#derive(Eq, Debug)
+pub struct CoverageSummary {
+  eligible : Int32
+  analyzed : Int32
+  skipped : Int32
+  uncovered : Int32
+  analyzed_paths : Array[@model.RepoPath]
+  skipped_entries : Array[CoverageSkip]
+  skipped_reasons : Array[ReasonCount]
+}
+
+///|
+/// Aggregate caller observations against the snapshot's eligible entries.
+///
+/// Unknown or ineligible paths and conflicting skip reasons are reported as
+/// `Err`; they are never guessed, clamped or silently dropped.
+pub fn CoverageSummary::from_input(
+  snapshot : @model.Snapshot,
+  input : CoverageInput,
+) -> Result[CoverageSummary, ReportingError] {
+  let mut eligible = 0
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      eligible = eligible + 1
+    }
+  }
+  let analyzed_sorted = input.analyzed.copy()
+  analyzed_sorted.sort_by(fn(a, b) { a.compare(b) })
+  let analyzed_paths : Array[@model.RepoPath] = []
+  for path in analyzed_sorted {
+    match snapshot.find_entry(path) {
+      None => return Err(UnknownCoveragePath(path.to_string()))
+      Some(entry) =>
+        if !entry.eligible() {
+          return Err(IneligibleCoveragePath(path.to_string()))
+        }
+    }
+    let last = analyzed_paths.length() - 1
+    if last < 0 || analyzed_paths[last] != path {
+      analyzed_paths.push(path)
+    }
+  }
+  let skipped_sorted = input.skipped.copy()
+  skipped_sorted.sort_by(fn(a, b) { compare_skips(a, b) })
+  let unique_skips : Array[CoverageSkip] = []
+  for skip in skipped_sorted {
+    match snapshot.find_entry(skip.path) {
+      None => return Err(UnknownCoveragePath(skip.path.to_string()))
+      Some(entry) =>
+        if !entry.eligible() {
+          return Err(IneligibleCoveragePath(skip.path.to_string()))
+        }
+    }
+    let last = unique_skips.length() - 1
+    if last >= 0 && unique_skips[last].path == skip.path {
+      if unique_skips[last].reason != skip.reason {
+        return Err(DuplicateSkipReason(skip.path.to_string()))
+      }
+      continue
+    }
+    unique_skips.push(skip)
+  }
+  let skipped_entries : Array[CoverageSkip] = []
+  for skip in unique_skips {
+    if !contains_path(analyzed_paths, skip.path) {
+      skipped_entries.push(skip)
+    }
+  }
+  let analyzed_count = analyzed_paths.length()
+  let skipped_count = skipped_entries.length()
+  let skipped_reasons = aggregate_reasons(skipped_entries)
+  Ok(CoverageSummary::{
+    eligible,
+    analyzed: analyzed_count,
+    skipped: skipped_count,
+    uncovered: eligible - analyzed_count - skipped_count,
+    analyzed_paths,
+    skipped_entries,
+    skipped_reasons,
+  })
+}
+
+///|
+/// The number of eligible snapshot entries (the coverage denominator).
+pub fn CoverageSummary::eligible(self : CoverageSummary) -> Int32 {
+  self.eligible
+}
+
+///|
+/// The number of distinct eligible paths that were analyzed.
+pub fn CoverageSummary::analyzed(self : CoverageSummary) -> Int32 {
+  self.analyzed
+}
+
+///|
+/// The number of distinct eligible paths that were skipped and not analyzed.
+pub fn CoverageSummary::skipped(self : CoverageSummary) -> Int32 {
+  self.skipped
+}
+
+///|
+/// The number of eligible paths that are neither analyzed nor skipped.
+pub fn CoverageSummary::uncovered(self : CoverageSummary) -> Int32 {
+  self.uncovered
+}
+
+///|
+/// Analyzed paths in `RepoPath::compare` order (duplicates removed).
+pub fn CoverageSummary::analyzed_paths(
+  self : CoverageSummary,
+) -> ArrayView[@model.RepoPath] {
+  self.analyzed_paths.clamped_view()
+}
+
+///|
+/// Skipped records in `RepoPath::compare` order (duplicates removed).
+pub fn CoverageSummary::skipped_entries(
+  self : CoverageSummary,
+) -> ArrayView[CoverageSkip] {
+  self.skipped_entries.clamped_view()
+}
+
+///|
+/// Aggregated skip reasons, sorted by reason text.
+pub fn CoverageSummary::skipped_reasons(
+  self : CoverageSummary,
+) -> ArrayView[ReasonCount] {
+  self.skipped_reasons.clamped_view()
+}
+
+///|
+/// Stable ordering of two skip records: path first, then reason text. Sorting
+/// the reason as a tie-breaker makes conflicting reasons adjacent regardless of
+/// the caller's order.
+fn compare_skips(a : CoverageSkip, b : CoverageSkip) -> Int32 {
+  let by_path = a.path.compare(b.path)
+  if by_path != 0 {
+    by_path
+  } else {
+    a.reason.lexical_compare(b.reason)
+  }
+}
+
+///|
+/// Whether the sorted path array contains `path`.
+fn contains_path(
+  paths : Array[@model.RepoPath],
+  path : @model.RepoPath,
+) -> Bool {
+  match paths.search_by(fn(candidate) { candidate == path }) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+/// Linear lookup of a reason in the insertion-order aggregation buffer. The
+/// buffer is small (one slot per distinct reason) and must not be sorted in
+/// place, because the counts array is indexed in parallel.
+fn find_reason(reasons : Array[String], reason : String) -> Int32? {
+  let mut index = 0
+  while index < reasons.length() {
+    if reasons[index] == reason {
+      return Some(index)
+    }
+    index = index + 1
+  }
+  None
+}
+
+///|
+/// Aggregate skip reasons into sorted `ReasonCount` entries.
+fn aggregate_reasons(skips : Array[CoverageSkip]) -> Array[ReasonCount] {
+  let reasons : Array[String] = []
+  let counts : Array[Int32] = []
+  for skip in skips {
+    match find_reason(reasons, skip.reason) {
+      Some(index) => counts[index] = counts[index] + 1
+      None => {
+        reasons.push(skip.reason)
+        counts.push(1)
+      }
+    }
+  }
+  let aggregated : Array[ReasonCount] = []
+  let mut index = 0
+  while index < reasons.length() {
+    aggregated.push(ReasonCount::{
+      reason: reasons[index],
+      count: counts[index],
+    })
+    index = index + 1
+  }
+  aggregated.sort_by(fn(a, b) { a.reason.lexical_compare(b.reason) })
+  aggregated
+}

@@ -2,58 +2,58 @@
 
 [![CI](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml/badge.svg)](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml)
 
-MoonWiki turns a Git repository into a set of structured, reviewable, and incrementally updatable Markdown wiki pages — with file-and-line citations that can be checked, not guessed.
+MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新的 Markdown Wiki 页面，并为关键结论附带可核查的文件与行号引用，而不是让模型自由编造出处。
 
-It is written in [MoonBit](https://www.moonbitlang.com/) and is designed as an offline-friendly command-line tool. The output lives in your filesystem, so it can be committed, reviewed, diffed in CI, and reused by editors and agents.
+项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **Project status (v0.1.0): early development.** The deterministic core packages and application use cases are implemented and covered by tests. The CLI entry point, public session API, and model provider adapters are still under construction, so the end-to-end `moonwiki generate` workflow is not available yet. This package is published early to make the contracts and architecture available for review.
+> **项目状态（v0.1.0）：早期开发中。** 确定性的 core 包与应用用例层已实现并有测试覆盖；CLI 入口、公共 Session API 与模型 Provider 适配器仍在建设中，因此端到端的 `moonwiki generate` 流程尚不可用。当前提前公开该包，便于评审契约与架构设计。
 
-## Why another wiki generator?
+## 为什么需要另一个 Wiki 生成器？
 
-Most AI documentation tools center on an online chat experience. MoonWiki targets a different problem: producing wiki pages that a team can **commit, review, and keep in sync with the code**.
+多数 AI 文档工具以在线问答体验为中心，而 MoonWiki 解决的是另一个问题：产出团队可以**提交、评审并持续与代码保持同步**的 Wiki 页面。
 
-- **Trustworthy citations** — the model returns `evidence_id` values only; MoonWiki maps them to real paths and line numbers and validates every reference before writing.
-- **Deterministic control plane** — page structure, navigation, scope, and budget are computed by deterministic code; only the page body is model-generated.
-- **Cost control** — every model or embedding attempt reserves a worst-case budget first and settles afterwards. A single repository has a hard cost ceiling.
-- **Incremental updates** — correctness is decided by manifest and content fingerprints, not by `git diff` alone. Human-edited pages are protected and reported.
-- **Safe by default** — repository configuration is treated as untrusted. Credentials are never written to URLs, logs, caches, or reports.
+- **可信引用** —— 模型只能返回 `evidence_id`，由 MoonWiki 映射为真实路径与行号，并在写入前校验每一条引用。
+- **确定性控制面** —— 页面结构、导航、范围与预算均由确定性代码计算，只有页面正文由模型生成。
+- **成本可控** —— 每次模型或 embedding 尝试都先按最坏情况预留预算，结束后再结算；单个仓库有硬性成本上限。
+- **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；人工修改过的页面会被保护并写入报告。
+- **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
-See [docs/product-spec.md](docs/product-spec.md) and [docs/system-architecture.md](docs/system-architecture.md) for the full product and architecture rationale.
+完整的产品与架构论证见 [docs/product-spec.md](docs/product-spec.md) 与 [docs/system-architecture.md](docs/system-architecture.md)。
 
-## Architecture at a glance
+## 架构一览
 
-MoonWiki is split into four dependency zones with one-way dependencies:
+MoonWiki 按依赖方向划分为四个区，依赖关系严格单向：
 
 ```
 src/
-├── core/          pure domain logic (no filesystem, network, clock, or randomness)
-│   ├── model      immutable repository snapshot and evidence value objects
-│   ├── inventory  deterministic file discovery and filtering
-│   ├── graph      package graph, dependency edges, entry points
-│   ├── retrieval  chunking, tokenization, BM25
-│   ├── document   page IR, Markdown rendering, link and Mermaid validation
-│   ├── change     snapshot comparison and impact propagation
-│   ├── context    evidence table and context packing
-│   ├── plan       deterministic page planning and scope shrinkage
-│   └── reporting  run reports, coverage summaries, deterministic JSON
-├── app/           orchestration only; uses core contracts and injected APIs
-│   ├── runner     DAG scheduling, budget ledger, cancellation, publish transaction
+├── core/          纯领域逻辑（不访问文件系统、网络、时钟或随机源）
+│   ├── model      不可变仓库快照与证据值对象
+│   ├── inventory  确定性文件发现与过滤
+│   ├── graph      包图、依赖边与入口识别
+│   ├── retrieval  分块、分词与 BM25
+│   ├── document   页面 IR、Markdown 渲染、链接与 Mermaid 校验
+│   ├── change     快照比较与影响传播
+│   ├── context    证据表与上下文打包
+│   ├── plan       确定性页面规划与范围收缩
+│   └── reporting  运行报告、覆盖率汇总与确定性 JSON
+├── app/           仅做编排；使用 core 契约与注入的 API
+│   ├── runner     DAG 调度、预算账本、取消传播与发布事务
 │   └── usecases   generate / update / validate / search / index / config / doctor
-├── api/           public SPI boundary (GitAccess, ModelProvider, ...)
-└── platform/      adapters for local filesystem and Git
+├── api/           公共 SPI 边界（GitAccess、ModelProvider 等）
+└── platform/      本地文件系统与 Git 适配器
 ```
 
-The dependency direction is enforced by `scripts/audit_deps.mbtx` and checked in CI:
+依赖方向由 `scripts/audit_deps.mbtx` 强制检查，并在 CI 中执行：
 
 ```
 core  ←  app  ←  api  ←  platform
 ```
 
-No package in `core/` may access files, the network, the environment, or the clock. Time and randomness are injected by the caller.
+`core/` 下的任何包都不得访问文件、网络、环境变量或时钟；时间与随机性由调用方注入。
 
-## Getting started
+## 快速开始
 
-Requirements: `moon` 0.1.20261207 or newer.
+环境要求：`moon` 0.1.20261207 或更新版本。
 
 ```bash
 git clone https://github.com/hnlyxiaobing/moonwiki
@@ -62,29 +62,29 @@ moon check
 moon test
 ```
 
-To use the package as a dependency (library packages only, API still unstable):
+作为依赖引入（目前仅包含库包，API 仍不稳定）：
 
 ```bash
 moon add hnlyxiaobing/moonwiki
 ```
 
-## Development
+## 开发
 
-The repository uses a single quality gate for local development and CI:
+仓库在本地开发和 CI 中使用统一的单一门禁：
 
 ```bash
 moon run scripts/gate.mbtx
 ```
 
-The gate runs, in order:
+门禁按顺序执行：
 
 1. `moon fmt --check`
-2. `moon check --deny-warn` (warnings are errors)
+2. `moon check --deny-warn`（警告即错误）
 3. `moon test`
-4. dependency-zone audit (`scripts/audit_deps.mbtx`)
-5. optional coverage ratchet
+4. 依赖区审计（`scripts/audit_deps.mbtx`）
+5. 可选的覆盖率棘轮
 
-Individual checks can also be run directly:
+也可以单独运行各项检查：
 
 ```bash
 moon fmt
@@ -94,28 +94,28 @@ moon test --target native
 moon bench
 ```
 
-Benchmarks live in [`benchmarks/`](benchmarks) and run with `moon bench`.
+基准测试位于 [`benchmarks/`](benchmarks)，通过 `moon bench` 运行。
 
-### Documentation
+### 文档
 
-- [Product specification](docs/product-spec.md)
-- [System architecture](docs/system-architecture.md)
-- [Development plan](docs/parallel-development-plan.md)
-- [Task index and delivery records](docs/tasks/INDEX.md)
+- [产品说明书](docs/product-spec.md)
+- [系统架构设计](docs/system-architecture.md)
+- [并行开发实现方案](docs/parallel-development-plan.md)
+- [任务索引与交付记录](docs/tasks/INDEX.md)
 
-## Roadmap
+## 路线图
 
-| Milestone | Scope | Status |
-|-----------|-------|--------|
-| M1 | Deterministic core contracts, app runner, use cases | Implemented and tested |
-| M2 | Public session API and CLI entry point | In progress |
-| M3 | Model provider adapters and end-to-end generation | Planned |
-| M4 | Evaluation harness and release hardening | Planned |
+| 里程碑 | 范围 | 状态 |
+|--------|------|------|
+| M1 | 确定性 core 契约、app runner、应用用例 | 已实现并通过测试 |
+| M2 | 公共 Session API 与 CLI 入口 | 进行中 |
+| M3 | 模型 Provider 适配器与端到端生成 | 计划中 |
+| M4 | 评测框架与发布加固 | 计划中 |
 
-## License
+## 许可证
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0，详见 [LICENSE](LICENSE)。
 
-## Contributing
+## 参与贡献
 
-Issues and pull requests are welcome. Before submitting a change, run `moon run scripts/gate.mbtx` and make sure the working tree is clean. Architectural red lines are listed in [.trae/rules/00-moonwiki-redlines.md](.trae/rules/00-moonwiki-redlines.md).
+欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。架构红线见 [.trae/rules/00-moonwiki-redlines.md](.trae/rules/00-moonwiki-redlines.md)。

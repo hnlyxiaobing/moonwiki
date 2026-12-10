@@ -1,7 +1,25 @@
 # M1-core-context-001 自检清单
 
-- [ ] 任务书 §5 全部验收命令已执行，退出码与用例数写入 report.md
-- [ ] `git diff --name-only` 与 paths_write 求差集为空
-- [ ] 公开 API 均有文档注释与 L0 用例
-- [ ] `.mbti` 与源码同一提交，删除行 0，未手工编辑
-- [ ] 无占位/TODO；偏差已在 report.md 声明
+- [x] 任务书 §5 全部验收命令已执行，退出码与用例数写入 report.md
+  - moon check -d: 退出 0，0 error 0 warning
+  - moon test src/core/context: 退出 0，33/33 passed 0 failed
+  - moon run scripts/audit_deps.mbtx --root .: 退出 0
+  - moon fmt src/core/context: 退出 0（gate fmt 检查触发后手工执行）
+- [x] `git diff --name-only` 与 paths_write 求差集为空
+  - 新增目录：src/core/context/**（paths_write 允许）
+  - 新增/更新：docs/tasks/M1-core-context-001/checklist.md、report.md（paths_write 允许）
+  - 未修改 moon.mod、docs/tasks/INDEX.md、.trae/**、其他任务文件
+- [x] 公开 API 均有文档注释与 L0 用例
+  - EvidenceItem.make/from_chunk/from_page_ir + 6 getter: 覆盖
+  - EvidenceTable.empty/make/filter_by_whitelist + 4 getter: 覆盖
+  - ContextPack.empty/make/with_defaults/from_selected + to_text + getter: 覆盖
+  - probe_item/probe_table: 覆盖（安全 + 危险 + 空表 + 危险 Mermaid）
+  - select + SelectorPolicy: 覆盖
+  - VersionedPrompt::v1/make + validate_prompt_version + compute_prompt_hash: 覆盖
+  - stable_hash/build_key_payload/build_evidence_payload: 覆盖
+  - EvidenceKind.to_string: 覆盖
+- [x] `.mbti` 与源码同一提交，删除行 0，未手工编辑
+  - 通过 `moon info src/core/context` 自动生成 `pkg.generated.mbti`
+  - 未手工编辑 .mbti 文件
+- [x] 无占位/TODO；偏差已在 report.md 声明
+  - 无 TODO 或占位实现

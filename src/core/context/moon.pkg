@@ -1,0 +1,15 @@
+// core/context: evidence table, context pack, versioned prompt (core:context@v1).
+//
+// Pure functions only. No filesystem, network, environment, clock or random
+// source is accessed here; time and randomness are injected by the caller.
+// Evidence ids are whitelisted by caller injection; this package never lets
+// the model fabricate paths, line numbers, raw HTML or restricted Mermaid
+// directives.
+import {
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/hashmap",
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/retrieval",
+  "moonwiki/moonwiki/src/core/document",
+  "moonwiki/moonwiki/src/core/reporting",
+}

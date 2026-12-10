@@ -67,7 +67,7 @@
 
 | # | 命令 | 结果 |
 |---|---|---|
-| 1 | `moon run scripts/gate.mbtx --task M1-platform-local-001 --base main` | `[GATE] PASS`，退出 0；whitelist：17 changed files 全部在 paths_write 内 |
+| 1 | `moon run scripts/gate.mbtx --task M1-platform-local-001 --base main` | `[GATE] PASS`，退出 0；whitelist：20 changed files 全部在 paths_write 内 |
 | 2 | `moon test src/platform/local -v` | 74 通过 / 0 失败（M1 时点 43）；`total=74 passed=74 failed=0` |
 | 3 | `moon check -d` | 退出 0 |
 | 4 | `moon info src/platform/local` | 生成 `src/platform/local/pkg.generated.mbti`；相对 M1 提交删除行 = 0（仅新增 68 行） |

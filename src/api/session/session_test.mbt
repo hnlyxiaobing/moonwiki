@@ -322,3 +322,110 @@ test "default assembly runs offline through platform:git" {
     msg="dry-run produces no pages through the default assembly",
   )
 }
+
+// ---------------------------------------------------------------------------
+// api:session@v2: DTO re-export wall + rebuild_index facade
+// ---------------------------------------------------------------------------
+
+///|
+/// Build IndexOptions for the rebuild_index facade tests (offline fake source).
+fn index_opts(run_id : String) -> @usecases.IndexOptions {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  @usecases.IndexOptions::{ run_id, source, inventory_policy: policy, }
+}
+
+///|
+test "re-exported DTOs are constructible and readable via @session.*" {
+  // The whole point of api:session@v2: a consumer names @session.* (not
+  // @usecases.*) to build options and read report/error fields, so it never
+  // has to import app. Construct + read through the aliases here to lock that
+  // contract (the throwaway only-@session spike is the stronger proof and is
+  // not committed).
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let opts = @session.GenerateOptions::default(
+    "r-dto", source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
+  )
+  assert_true(
+    opts.run_id == "r-dto",
+    msg="run_id readable on re-exported GenerateOptions",
+  )
+  assert_true(opts.model_name == "model-x", msg="model_name readable")
+  assert_true(!opts.dry_run, msg="default dry_run is false")
+  let idx = @session.IndexOptions::{
+    run_id: "r-idx",
+    source,
+    inventory_policy: policy,
+  }
+  assert_true(
+    idx.run_id == "r-idx",
+    msg="IndexOptions constructible + readable via the alias",
+  )
+  let err = @session.UseCaseError::Cancelled
+  assert_true(
+    err.kind() == "Cancelled",
+    msg="UseCaseError constructible + kind() via the alias",
+  )
+}
+
+///|
+test "rebuild_index facade rebuilds the chunk index over the snapshot" {
+  let (session, _model) = fake_session()
+  let report = must(
+    session.rebuild_index(index_opts("run-idx"), rc()),
+    "rebuild_index ok",
+  )
+  assert_true(report.run_id == "run-idx", msg="run_id passed through")
+  assert_true(
+    report.chunk_count > 0,
+    msg="facade built chunks from the snapshot",
+  )
+  assert_true(report.files_eligible > 0, msg="facade counted eligible files")
+  assert_true(!report.partial, msg="no skips on the default fake snapshot")
+}
+
+///|
+test "rebuild_index facade rejects an empty run_id with InvalidInput" {
+  let (session, _model) = fake_session()
+  match session.rebuild_index(index_opts(""), rc()) {
+    Err(@session.SessionError::UseCase(@usecases.UseCaseError::InvalidInput(_))) =>
+      ()
+    Ok(_) => abort("expected InvalidInput for an empty run_id")
+    Err(other) => abort("expected UseCase(InvalidInput), got " + other.kind())
+  }
+}
+
+///|
+test "rebuild_index facade rejects a closed session" {
+  let (session, _model) = fake_session()
+  session.close()
+  match session.rebuild_index(index_opts("run-closed-idx"), rc()) {
+    Err(@session.SessionError::Closed(_)) => ()
+    Ok(_) => abort("expected Closed on a closed session")
+    Err(other) => abort("expected Closed, got " + other.kind())
+  }
+}
+
+///|
+test "rebuild_index facade short-circuits a pre-cancelled run" {
+  let (session, model) = fake_session()
+  let token = @spi.FakeCancellationToken::make()
+  token.cancel()
+  let rc = @session.RunControl::make(@spi.RecordingProgressSink::make(), token)
+  match session.rebuild_index(index_opts("run-cancel-idx"), rc) {
+    Err(@session.SessionError::UseCase(@usecases.UseCaseError::Cancelled)) => ()
+    Ok(_) => abort("expected Cancelled on a pre-cancelled run")
+    Err(other) => abort("expected Cancelled, got " + other.kind())
+  }
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call when rebuild_index is pre-cancelled",
+  )
+}

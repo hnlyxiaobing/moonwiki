@@ -35,6 +35,7 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C :
 pub fn[G, M, E] Session::is_closed(Self[G, M, E]) -> Bool
 pub fn[G, M, E] Session::open(SessionConfig, G, M, E) -> Self[G, M, E]
 pub fn Session::open_default(String, String, String) -> Self[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::rebuild_index(Self[G, M, E], @usecases.IndexOptions, RunControl[P, C]) -> Result[@usecases.IndexReport, SessionError]
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::search(Self[G, M, E], @usecases.SearchOptions, RunControl[P, C]) -> Result[@usecases.SearchReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
@@ -56,5 +57,27 @@ pub fn SessionError::message(Self) -> String
 
 // Type aliases
 pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+
+pub using @usecases {type GenerateOptions}
+
+pub using @usecases {type GenerateReport}
+
+pub using @usecases {type IndexOptions}
+
+pub using @usecases {type IndexReport}
+
+pub using @usecases {type SearchOptions}
+
+pub using @usecases {type SearchReport}
+
+pub using @usecases {type UpdateOptions}
+
+pub using @usecases {type UpdateReport}
+
+pub using @usecases {type UseCaseError}
+
+pub using @usecases {type ValidateOptions}
+
+pub using @usecases {type ValidateReport}
 
 // Traits

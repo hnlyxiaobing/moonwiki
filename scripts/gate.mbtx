@@ -269,6 +269,39 @@ async fn check_coverage(root : String, max_uncovered : Int) -> Bool {
 }
 
 ///|
+/// Report whether this checkout is an isolated worktree or the shared one.
+/// Evidence for the A3 assumption (plan §3.3), not a pass/fail gate.
+async fn note_isolation(root : String) -> Unit {
+  let dir = try {
+    @process.run("git", ["rev-parse", "--git-dir"], stdout=Collect, cwd=root)
+  } catch {
+    _ => return
+  }
+  let common = try {
+    @process.run("git", ["rev-parse", "--git-common-dir"], stdout=Collect, cwd=root)
+  } catch {
+    _ => return
+  }
+  let a = try {
+    dir.stdout_text()
+  } catch {
+    _ => return
+  }
+  let b = try {
+    common.stdout_text()
+  } catch {
+    _ => return
+  }
+  let ta = a.trim().to_owned()
+  let tb = b.trim().to_owned()
+  if ta == tb {
+    println("[INFO] isolation: degraded (shared checkout `" + ta + "`, plan §3.3)")
+  } else {
+    println("[INFO] isolation: worktree (git-dir `" + ta + "`)")
+  }
+}
+
+///|
 async fn note_dirty_tree(root : String) -> Unit {
   let result = try {
     @process.run("git", ["status", "--porcelain"], stdout=Collect, cwd=root)
@@ -317,6 +350,7 @@ async fn main {
     }
   }
   note_dirty_tree(root) |> ignore
+  note_isolation(root) |> ignore
   if !run_step(root, "fmt --check", "moon", ["fmt", "--check"]) {
     @env.exit(1)
   }

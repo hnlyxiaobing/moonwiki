@@ -41,4 +41,4 @@
 - `moon check --deny-warn` 通过：118 条 `[0025] test_unqualified_package` 按编译器诊断位置机械限定 `@spi.`。
 - 基线：覆盖率 `105 uncovered lines / 12 files`；基准见 `docs/tasks/M0-infra-audit-000/report.md §12`（`RepoPath::compare` 75.72 ns、10k `find_entry` 79.78 µs、10k `Snapshot::make` 3.37 ms）。
 - 状态机简化为 `drafted → active → merged | blocked`；合并时 INDEX 更新并入 merge 提交；已合并任务分支全部清理。
-- 待办（W1 前）：worktree 隔离未落实（A3 仍为 degraded）。
+- W1 前置条件（A3）已解决：`scripts/worktree.mbtx` 提供 `.worktrees/<task-id>` 独立检出 + `task/<task-id>` 分支；`moon` 不发现点目录内包（实测 `moon tree` 3 包不变），worktree 内门禁与测试可独立运行；gate 打印 `[INFO] isolation: worktree|degraded` 作为证据。派发 W1 时必须以 worktree 绝对路径为 cwd。

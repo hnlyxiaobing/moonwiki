@@ -186,11 +186,16 @@ provides: core:graph@v1            # 本任务冻结交付的契约（ModuleGrap
 
 3. **白名单审计实现** [A2]：合并前 `git diff --name-only {integration}..{task-branch}` 与 `paths_write` 求差集，非空即拒绝。这是纯脚本可机械执行的检查，不依赖平台能力。
 
-### 3.3 进程级隔离：工作树
+### 3.3 进程级隔离：工作树（2026-12-10 实测落地）
 
-- 并行任务优先在 Trae 工作树中执行：每任务独立目录 + 独立分支，互不可见对方未合并改动 [P0][S5]。
-- 局限：官方文档标注工作树仅限本地 Code 模式任务 [P0][S5]。若某任务无法使用工作树 [A3]，降级协议：该任务串行执行，或严格限定其白名单与所有在途任务不相交后并行。
-- 工作树内 `moon build`/`moon test` 依赖环境是否随目录隔离需 M0 验证 [A3]。
+- 机制：`scripts/worktree.mbtx` 提供每任务独立检出与分支：
+  - `moon run scripts/worktree.mbtx add <task-id> [--base main]` → `<repo>/.worktrees/<task-id>` + 分支 `task/<task-id>`；
+  - `list`；`remove <task-id> [--delete-branch]`（合并后清理）。
+- 目录选择依据（实测）：`.worktrees` 为点目录，`moon tree --package` 在主模块中不发现它（dot-dir 被跳过），因此仓库内嵌套不会产生重复包；worktree 内 `moon check -d`、`moon test`、门禁均可独立运行，并与主检出共享同一对象库，分支可直接被主控合并。
+- 门禁兼容：worktree 内运行 `moon run scripts/gate.mbtx --task <id> --base main`；主控也可在主检出用 `--root .worktrees/<id>` 复跑同一门禁，无需切换目录。
+- 隔离状态可观测：gate 打印 `[INFO] isolation: worktree|degraded`（比较 `--git-dir` 与 `--git-common-dir`），作为 A3 的运行时证据。
+- 局限：每个 worktree 有独立 `_build`（磁盘与首次编译成本）；worktree 不隔离端口、锁文件与外部进程，L2 真实网络测试仍须串行。
+- 降级协议：若环境无法创建 worktree，该任务串行执行并在 report 标 `degraded`，不得声称已隔离。
 
 ### 3.4 依赖同步与接口变更请求（ICR）
 

@@ -206,6 +206,12 @@ git rev-parse --abbrev-ref HEAD -> task/M0-infra-audit-000
 
 `find_entry` 的 79.78 µs 证实其为 O(n) 线性扫描；W1 若引入有序二分或哈希索引，必须用本表同机复测证明改进。
 
-### 12.5 并行隔离状态（未解决，W1 前必须处理）
+### 12.5 并行隔离状态（2026-12-10 已提供机制）
 
-A3 仍为 degraded：当前执行环境与主工作树共用 `.git`，无独立 worktree。W0 串行不受影响，但 W1 并行前必须落实 worktree 隔离或改为串行，否则 `paths_write` 与合并队列失去进程级保障。
+A3 原始结论（共用 `.git`、无独立 worktree）不变，但已提供并实测隔离机制：
+
+- `scripts/worktree.mbtx`：`add/list/remove`，布局 `.worktrees/<task-id>` + 分支 `task/<task-id>`。
+- 实测 1：`.worktrees/probe` 存在时，主模块 `moon tree --package` 仍为 3 个包，未发现嵌套包（dot-dir 被跳过）。
+- 实测 2：worktree 内 `moon check -d`、`moon test`、`moon run scripts/gate.mbtx --task ... --base main` 全部通过，白名单审计正常。
+- 实测 3：gate 在主检出打印 `[INFO] isolation: degraded`，在 worktree 内打印 `[INFO] isolation: worktree`。
+- 结论：W1 并行任务以 worktree 为默认执行环境；未使用 worktree 时必须标 `degraded` 并串行。

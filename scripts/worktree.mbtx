@@ -1,0 +1,223 @@
+----
+import {
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/async/process" @process,
+}
+----
+
+// Per-task Git worktree manager for parallel development.
+//
+//   moon run scripts/worktree.mbtx add <task-id> [--base main]
+//   moon run scripts/worktree.mbtx list
+//   moon run scripts/worktree.mbtx remove <task-id> [--delete-branch]
+//
+// Layout: <repo>/.worktrees/<task-id> on branch task/<task-id>.
+// `.worktrees` is dot-prefixed so `moon` package discovery skips it, while the
+// worktree still shares one object store with the integration branch. This is
+// what upgrades isolation from "same directory, serial" (degraded) to
+// "independent checkout, same repo" — see docs/parallel-development-plan.md §3.3.
+
+///|
+fn usage() -> Unit {
+  println(
+    #|usage: moon run scripts/worktree.mbtx <command> [options]
+    #|
+    #|  add <task-id> [--base <ref>]   create .worktrees/<task-id> on task/<task-id>
+    #|  list                           list worktrees
+    #|  remove <task-id> [--delete-branch]
+    #|                                 remove the worktree (optionally its branch)
+  )
+}
+
+///|
+/// Task ids become both a directory name and a branch suffix, so only a
+/// conservative charset is accepted.
+fn valid_id(s : String) -> Bool {
+  if s.length() == 0 {
+    return false
+  }
+  for c in s {
+    let ok = (c >= 'a' && c <= 'z') ||
+      (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') ||
+      c == '-' ||
+      c == '_' ||
+      c == '.'
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+///|
+async fn git_out(root : String, args : Array[String]) -> Result[String, String] {
+  let result = try {
+    @process.run("git", args, stdout=Collect, cwd=root)
+  } catch {
+    _ => return Err("cannot spawn git")
+  }
+  if result.exit_code != 0 {
+    return Err("git exited " + result.exit_code.to_string())
+  }
+  let out = try {
+    result.stdout_text()
+  } catch {
+    _ => return Err("git output is not valid utf-8")
+  }
+  Ok(out)
+}
+
+///|
+async fn repo_root() -> String {
+  match git_out(".", ["rev-parse", "--show-toplevel"]) {
+    Ok(r) => r.trim().to_owned()
+    Err(e) => {
+      println("[FAIL] not inside a git repository: " + e)
+      ""
+    }
+  }
+}
+
+///|
+async fn cmd_add(root : String, task_id : String, base : String) -> Unit {
+  let path = root + "/.worktrees/" + task_id
+  let branch = "task/" + task_id
+  let result = try {
+    @process.run(
+      "git",
+      ["worktree", "add", path, "-b", branch, base],
+      cwd=root,
+    )
+  } catch {
+    _ => {
+      println("[FAIL] cannot spawn git worktree add")
+      @env.exit(1)
+    }
+  }
+  if result.exit_code != 0 {
+    println("[FAIL] git worktree add exited " + result.exit_code.to_string())
+    @env.exit(1)
+  }
+  println("[PASS] worktree created")
+  println("  path   : " + path)
+  println("  branch : " + branch + " (base " + base + ")")
+  println("  next   : run all task commands with cwd = the path above,")
+  println("           then `moon run scripts/gate.mbtx --task " + task_id + " --base " + base + "`")
+}
+
+///|
+async fn cmd_remove(root : String, task_id : String, delete_branch : Bool) -> Unit {
+  let path = root + "/.worktrees/" + task_id
+  let result = try {
+    @process.run("git", ["worktree", "remove", "--force", path], cwd=root)
+  } catch {
+    _ => {
+      println("[FAIL] cannot spawn git worktree remove")
+      @env.exit(1)
+    }
+  }
+  if result.exit_code != 0 {
+    println("[FAIL] git worktree remove exited " + result.exit_code.to_string())
+    @env.exit(1)
+  }
+  println("[PASS] worktree removed: " + path)
+  if delete_branch {
+    let branch = "task/" + task_id
+    let del = try {
+      @process.run("git", ["branch", "-D", branch], cwd=root)
+    } catch {
+      _ => {
+        println("[FAIL] cannot spawn git branch -D")
+        @env.exit(1)
+      }
+    }
+    if del.exit_code != 0 {
+      println("[FAIL] git branch -D exited " + del.exit_code.to_string())
+      @env.exit(1)
+    }
+    println("[PASS] branch deleted: " + branch)
+  }
+  println("  note: run `git worktree prune` after manual directory deletion")
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  if args.length() < 2 {
+    usage()
+    @env.exit(2)
+  }
+  let cmd = args[1]
+  let root = repo_root()
+  if root.length() == 0 {
+    @env.exit(2)
+  }
+  match cmd {
+    "list" => {
+      let result = try {
+        @process.run("git", ["worktree", "list"], cwd=root)
+      } catch {
+        _ => {
+          println("[FAIL] cannot spawn git worktree list")
+          @env.exit(1)
+        }
+      }
+      if result.exit_code != 0 {
+        println("[FAIL] git worktree list exited " + result.exit_code.to_string())
+        @env.exit(1)
+      }
+    }
+    "add" => {
+      if args.length() < 3 {
+        usage()
+        @env.exit(2)
+      }
+      let task_id = args[2]
+      if !valid_id(task_id) {
+        println("[FAIL] invalid task id: " + task_id)
+        @env.exit(2)
+      }
+      let mut base = "main"
+      let mut i = 3
+      while i < args.length() {
+        if args[i] == "--base" && i + 1 < args.length() {
+          base = args[i + 1]
+          i = i + 2
+        } else {
+          println("[FAIL] unknown argument: " + args[i])
+          @env.exit(2)
+        }
+      }
+      cmd_add(root, task_id, base)
+    }
+    "remove" => {
+      if args.length() < 3 {
+        usage()
+        @env.exit(2)
+      }
+      let task_id = args[2]
+      if !valid_id(task_id) {
+        println("[FAIL] invalid task id: " + task_id)
+        @env.exit(2)
+      }
+      let mut delete_branch = false
+      let mut i = 3
+      while i < args.length() {
+        if args[i] == "--delete-branch" {
+          delete_branch = true
+          i = i + 1
+        } else {
+          println("[FAIL] unknown argument: " + args[i])
+          @env.exit(2)
+        }
+      }
+      cmd_remove(root, task_id, delete_branch)
+    }
+    _ => {
+      println("[FAIL] unknown command: " + cmd)
+      usage()
+      @env.exit(2)
+    }
+  }
+}

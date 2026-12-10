@@ -24,6 +24,14 @@ globs: docs/tasks/**
 - 自动化脚本用 MoonBit 编写（`.mbtx`），与项目工具链一致。
 - 仓库卫生豁免：主控可直接修改 `.gitattributes`、`.gitignore`、`scripts/**`、`.github/workflows/**` 以修复门禁与噪声根因，改后需在 INDEX 记录；其余 `paths_write` 纪律不变。
 
+## 工作树隔离
+
+- 并行任务必须在独立 worktree 中执行：`moon run scripts/worktree.mbtx add <task-id>`，目录为 `<repo>/.worktrees/<task-id>`，分支 `task/<task-id>`。
+- 派发消息必须给出 worktree 绝对路径，并要求所有命令以该路径为 cwd；文件读写一律用绝对路径，禁止在主检出直接改源码。
+- 每个任务在 worktree 内先跑 `moon run scripts/gate.mbtx --task <task-id> --base main`，再交回主控；主控合并后执行 `remove <task-id> --delete-branch`。
+- 禁止在 `.worktrees/**` 内再创建 worktree；`.worktrees/` 已在 `.gitignore`。
+- 若无法创建 worktree，任务串行执行并在 report 标 `degraded`；gate 的 `[INFO] isolation:` 行是判定依据。
+
 ## 粒度与状态
 
 - 一个任务只写一个包；L 级任务必须拆分；跨包修改一律拆为串行契约任务。

@@ -24,7 +24,7 @@ paths_read:
   - docs/tasks/M0-contract-spi-000/report.md
 depends_on: []
 requires:
-  - api:spi@v1
+  - api:spi@v2
   - core:model@v1
 provides: platform:git@v1
 ---

@@ -57,4 +57,26 @@ pub fn SessionError::message(Self) -> String
 // Type aliases
 pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
 
+pub using @usecases {type GenerateOptions}
+
+pub using @usecases {type GenerateReport}
+
+pub using @usecases {type IndexOptions}
+
+pub using @usecases {type IndexReport}
+
+pub using @usecases {type SearchOptions}
+
+pub using @usecases {type SearchReport}
+
+pub using @usecases {type UpdateOptions}
+
+pub using @usecases {type UpdateReport}
+
+pub using @usecases {type UseCaseError}
+
+pub using @usecases {type ValidateOptions}
+
+pub using @usecases {type ValidateReport}
+
 // Traits

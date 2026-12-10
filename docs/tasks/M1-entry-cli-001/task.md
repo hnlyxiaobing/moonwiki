@@ -6,7 +6,7 @@ zone: entry
 package: src/cli
 subagent: moonbit-entry-dev
 size: L
-status: blocked
+status: drafted
 paths_write:
   - src/cli/**
   - docs/tasks/M1-entry-cli-001/task.md
@@ -25,7 +25,8 @@ paths_read:
   - docs/tasks/INDEX.md
 depends_on:
   - M1-entry-api-session-001
-requires: api:session@v1
+  - M1-icr-api-session-v2-001
+requires: api:session@v2
 provides: none
 ---
 

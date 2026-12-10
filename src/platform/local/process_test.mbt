@@ -56,6 +56,18 @@ fn noisy_command() -> String {
 
 ///|
 #cfg(platform="windows")
+fn noisy_stderr_command() -> String {
+  "for /L %i in (1,1,500) do @echo 0123456789 1>&2"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn noisy_stderr_command() -> String {
+  "i=0; while [ $i -lt 500 ]; do echo 0123456789 1>&2; i=$((i+1)); done"
+}
+
+///|
+#cfg(platform="windows")
 fn pwd_command() -> String {
   "cd"
 }
@@ -172,5 +184,39 @@ async test "process rejects a non-positive output limit" {
     ) {
     Ok(_) => fail("zero limit must be rejected")
     Err(e) => assert_true(e is @local.InvalidLimit(0), msg=e.message())
+  }
+}
+
+///|
+async test "process truncates stderr independently and flags it" {
+  let limit = 1024
+  let output = run_or_fail(
+    shell_program(),
+    shell_args(noisy_stderr_command()),
+    limit~,
+  )
+  assert_true(output.succeeded(), msg="noisy stderr command must exit 0")
+  assert_true(output.stderr_truncated, msg="stderr truncation must be flagged")
+  assert_true(
+    @utf8.encode(output.stderr).length() <= limit,
+    msg="captured stderr must respect the byte budget",
+  )
+  assert_false(output.stdout_truncated, msg="stdout must not be flagged")
+  assert_true(output.stderr.length() > 0)
+}
+
+///|
+async test "process reports an invalid working directory as a spawn error" {
+  let dir = temp_dir("moonwiki-proc-bad-cwd-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let missing = dir + "/does-not-exist"
+  match
+    @local.run_command(
+      shell_program(),
+      shell_args(echo_command("x")),
+      cwd=missing,
+    ) {
+    Ok(_) => fail("missing cwd must not succeed")
+    Err(e) => assert_true(e is @local.Spawn(_), msg=e.message())
   }
 }

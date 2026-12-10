@@ -32,26 +32,33 @@ pub fn LockError::message(self : LockError) -> String {
 ///|
 /// Owns the workspace write lock until [`WorkspaceLock::release`] is called.
 ///
-/// Callers must release the lock on every exit path (`defer`); releasing twice
-/// is a no-op, so a double release never reports an error.
+/// There is no module-level mutable state: mutual exclusion is provided solely
+/// by the OS advisory file lock (`try_lock(Exclusive)`) on an exclusively
+/// opened lock file. Two acquisitions conflict because they use two different
+/// file handles, whether they happen in one process or in two.
+///
+/// Lifecycle contract: the caller MUST release the lock on every exit path
+/// (`defer`). Releasing twice is a no-op. If release is skipped, the OS lock
+/// remains held until the handle is closed (process exit); this package keeps
+/// no in-memory registry that could mask or leak that state.
 pub struct WorkspaceLock {
   priv path : String
-  priv key : String
   priv file : @fs.File
   priv mut released : Bool
 }
 
 ///|
-/// Paths currently held by this process (canonicalized, case-folded).
-let lock_registry : Map[String, Unit] = Map([])
-
-///|
 /// Try to acquire the write lock for one workspace.
 ///
-/// Fails immediately with [`LockError::Busy`] when the lock is held; this
-/// function never waits and never retries. The parent directory of `path`
-/// must already exist. On success the returned value owns the OS file handle
-/// and the in-process registry entry.
+/// Fails immediately with [`LockError::Busy`] when another handle (in this or
+/// another process) holds the lock; this function never waits and never
+/// retries. The parent directory of `path` must already exist. On success the
+/// returned value owns the OS file handle and is the only thing that must be
+/// released.
+///
+/// Cross-process exclusion relies on the platform advisory file lock; it is
+/// exercised in-process at L0 (two independent handles) and the second-process
+/// path is tracked as `unverified` for L2 (see report.md).
 pub async fn WorkspaceLock::acquire(
   path : String,
 ) -> Result[WorkspaceLock, LockError] {
@@ -60,10 +67,6 @@ pub async fn WorkspaceLock::acquire(
   }
   if path.contains_code_unit(0) {
     return Err(Io("lock path contains a NUL byte"))
-  }
-  let key = lock_key(path)
-  if lock_registry.contains(key) {
-    return Err(Busy(path))
   }
   let file = @fs.open(
     path,
@@ -83,8 +86,7 @@ pub async fn WorkspaceLock::acquire(
     file.close()
     return Err(Busy(path))
   }
-  lock_registry.set(key, ())
-  Ok(WorkspaceLock::{ path, key, file, released: false, })
+  Ok(WorkspaceLock::{ path, file, released: false, })
 }
 
 ///|
@@ -95,7 +97,6 @@ pub fn WorkspaceLock::release(self : WorkspaceLock) -> Unit {
     return
   }
   self.released = true
-  lock_registry.remove(self.key)
   self.file.unlock()
   self.file.close()
 }
@@ -110,35 +111,4 @@ pub fn WorkspaceLock::path(self : WorkspaceLock) -> String {
 /// Whether this handle still holds the lock (false after `release`).
 pub fn WorkspaceLock::is_held(self : WorkspaceLock) -> Bool {
   !self.released
-}
-
-///|
-/// Canonical key for the in-process registry.
-///
-/// Backslashes are folded to `/`, duplicate separators and a trailing
-/// separator are dropped, and the result is lower-cased. Case folding is
-/// deliberately conservative: on case-sensitive filesystems it can only
-/// over-report "busy" for two paths that differ solely by case, which is safer
-/// than allowing two writers into the same tree.
-fn lock_key(path : String) -> String {
-  let unified = path.replace_all(old="\\", new="/")
-  let without_trailing = if unified.length() > 1 && unified.has_suffix("/") {
-    unified[:unified.length() - 1].to_owned()
-  } else {
-    unified
-  }
-  let mut out = ""
-  let mut last_was_separator = false
-  for c in without_trailing {
-    if c == '/' {
-      if last_was_separator {
-        continue
-      }
-      last_was_separator = true
-    } else {
-      last_was_separator = false
-    }
-    out = out + c.to_string()
-  }
-  out.to_lower()
 }

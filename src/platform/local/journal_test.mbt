@@ -1,8 +1,11 @@
 // Blackbox L0 tests for platform:local journal persistence.
 
 ///|
-async fn open_journal_or_fail(path : String) -> @local.Journal {
-  match @local.Journal::open(path) {
+async fn open_journal_or_fail(
+  path : String,
+  max_bytes~ : Int32 = 16777216,
+) -> @local.Journal {
+  match @local.Journal::open(path, max_bytes~) {
     Ok(journal) => journal
     Err(e) => fail("cannot open journal: " + e.message())
   }
@@ -134,14 +137,14 @@ async test "journal rejects an invalid record before writing anything" {
 }
 
 ///|
-async test "journal rejects an oversized file with an error" {
+async test "journal rejects an oversized file before reading it" {
   let dir = temp_dir("moonwiki-journal-budget-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/journal.log"
   @fs.write_text(path, "0\twrite\ta.md\n", create_mode=@fs.CreateNew)
   match @local.Journal::open(path, max_bytes=4) {
     Ok(_) => fail("oversized journal must be rejected")
-    Err(e) => assert_true(e is @local.Io(_), msg=e.message())
+    Err(e) => assert_true(e is @local.TooLarge(4, _), msg=e.message())
   }
 }
 
@@ -158,4 +161,81 @@ async test "journal entries accessor returns an independent copy" {
   let entries = journal.entries()
   entries.clear()
   inspect(journal.length(), content="1")
+}
+
+///|
+async test "journal rejects unescaped C0 payloads so every record round-trips" {
+  let dir = temp_dir("moonwiki-journal-c0-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/journal.log"
+  let journal = open_journal_or_fail(path)
+  match journal.append("write", "a.md") {
+    Ok(_) => ()
+    Err(e) => fail("append failed: " + e.message())
+  }
+  match journal.append("note", "bad\u{1}byte") {
+    Ok(_) => fail("C0 control byte must be rejected")
+    Err(e) => assert_true(e is @local.InvalidRecord(_), msg=e.message())
+  }
+  match journal.append("note", "vertical\u{0B}tab") {
+    Ok(_) => fail("VT control byte must be rejected")
+    Err(e) => assert_true(e is @local.InvalidRecord(_), msg=e.message())
+  }
+  // The previously acknowledged record is still readable.
+  let reloaded = open_journal_or_fail(path)
+  inspect(reloaded.length(), content="1")
+  inspect(reloaded.entries()[0].payload, content="a.md")
+}
+
+///|
+async test "journal append enforces the open-time byte budget" {
+  let dir = temp_dir("moonwiki-journal-append-budget-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/journal.log"
+  let journal = open_journal_or_fail(path, max_bytes=40)
+  match journal.append("write", "a.md") {
+    Ok(_) => ()
+    Err(e) => fail("append failed: " + e.message())
+  }
+  let mut long_payload = ""
+  for _ in 0..<40 {
+    long_payload = long_payload + "x"
+  }
+  match journal.append("write", long_payload) {
+    Ok(_) => fail("append above the byte budget must be rejected")
+    Err(e) => assert_true(e is @local.TooLarge(40, _), msg=e.message())
+  }
+  // The rejected record is not visible and the journal stays readable.
+  let reloaded = open_journal_or_fail(path, max_bytes=40)
+  inspect(reloaded.length(), content="1")
+}
+
+///|
+async test "journal rejects raw control characters in a stored line" {
+  let dir = temp_dir("moonwiki-journal-raw-control-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/journal.log"
+  @fs.write_text(path, "0\twrite\ta\u{1}.md\n", create_mode=@fs.CreateNew)
+  match @local.Journal::open(path) {
+    Ok(_) => fail("raw control character must be rejected")
+    Err(e) => assert_true(e is @local.Corrupt(_, 1), msg=e.message())
+  }
+}
+
+///|
+async test "journal rejects unknown and dangling escapes" {
+  let dir = temp_dir("moonwiki-journal-escape-errors-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let unknown = dir + "/unknown.log"
+  @fs.write_text(unknown, "0\twrite\ta\\q.md\n", create_mode=@fs.CreateNew)
+  match @local.Journal::open(unknown) {
+    Ok(_) => fail("unknown escape must be rejected")
+    Err(e) => assert_true(e is @local.Corrupt(_, 1), msg=e.message())
+  }
+  let dangling = dir + "/dangling.log"
+  @fs.write_text(dangling, "0\twrite\ta.md\\\n", create_mode=@fs.CreateNew)
+  match @local.Journal::open(dangling) {
+    Ok(_) => fail("dangling escape must be rejected")
+    Err(e) => assert_true(e is @local.Corrupt(_, 1), msg=e.message())
+  }
 }

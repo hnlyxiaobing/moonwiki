@@ -62,14 +62,22 @@ pub fn CommandOutput::succeeded(self : CommandOutput) -> Bool {
 /// Run one command and capture bounded `stdout`/`stderr`.
 ///
 /// - `cwd` defaults to the inherited working directory;
-/// - `output_limit_bytes` (default 1 MiB) caps each captured stream, both in
-///   memory and in what is returned; excess output is read and discarded;
+/// - `output_limit_bytes` (default 1 MiB) caps each captured stream **in
+///   memory and in the returned value**; excess output is not retained;
 /// - a non-zero exit code is a normal result, not an error: the caller decides
 ///   what it means;
 /// - only spawn/IO failures are `Err`.
 ///
+/// L0 resource-bound statement (`unverified` for L2): child output is spooled
+/// to per-run temporary files before the first N bytes are read back, so the
+/// byte limit protects process memory and returned data but **not** disk
+/// usage; a runaway child can still fill the temporary volume, and this layer
+/// implements no timeout/kill. Disk-exhaustion and kill semantics are tracked
+/// for L2 (report.md §5).
+///
 /// Every call uses its own temporary directory, removed before returning.
-/// This function never retries and never touches the network.
+/// This function never retries, never blocks on a shell prompt and never
+/// touches the network.
 pub async fn run_command(
   program : String,
   args : Array[String],

@@ -79,8 +79,12 @@ pub fn resolve_under(
 ///   no stray sibling is left behind.
 ///
 /// The parent directory must already exist; this function never creates it.
-/// A single writer per workspace is assumed (see `WorkspaceLock`), which is
-/// why the temporary name is fixed rather than randomized.
+///
+/// Concurrency contract: the temporary name is fixed (`<path>.moonwiki-tmp`),
+/// so the caller MUST hold the [`WorkspaceLock`] for the target tree. Two
+/// concurrent writers to the same target are not supported; use one lock
+/// holder per workspace. A stale temporary file left by a crash is simply
+/// truncated by the next write.
 pub async fn atomic_write_text(
   path : String,
   content : String,
@@ -183,11 +187,10 @@ async fn read_head(
     }
     return Ok((bytes, false, size))
   }
-  let take = if limit > 2147483647 { 2147483647 } else { limit }
   let bytes = try {
     let file = @fs.open(path, mode=@fs.ReadOnly, create_mode=@fs.OpenExisting)
     defer file.close()
-    file.read_exactly(take)
+    file.read_exactly(limit)
   } catch {
     err => return Err(Io(err.to_string()))
   }

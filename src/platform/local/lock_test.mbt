@@ -47,17 +47,37 @@ async test "workspace lock release is idempotent" {
 }
 
 ///|
-async test "workspace lock registry folds separators and case" {
-  let dir = temp_dir("moonwiki-lock-key-")
+async test "workspace lock mutual exclusion comes from the OS handle" {
+  // Two independent opens of the same lock file: with no in-process registry,
+  // this only passes when the OS advisory lock itself rejects the second
+  // handle. Cross-process exclusion uses the same OS primitive but is tracked
+  // as unverified at L0 (report.md §5).
+  let dir = temp_dir("moonwiki-lock-handles-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/workspace.lock"
-  let folded = path.replace_all(old="\\", new="/").to_lower()
   let lock = acquire_or_fail(path)
   defer lock.release()
-  match @local.WorkspaceLock::acquire(folded) {
-    Ok(_) => fail("aliased path must resolve to the same lock")
+  match @local.WorkspaceLock::acquire(path) {
+    Ok(_) => fail("second OS handle must be busy")
     Err(e) => assert_true(e is @local.Busy(_), msg=e.message())
   }
+}
+
+///|
+async test "workspace lock path and busy message are observable" {
+  let dir = temp_dir("moonwiki-lock-path-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/workspace.lock"
+  let lock = acquire_or_fail(path)
+  inspect(lock.path(), content=path)
+  match @local.WorkspaceLock::acquire(path) {
+    Ok(_) => fail("second acquisition must be busy")
+    Err(e) => {
+      assert_true(e is @local.Busy(_), msg=e.message())
+      assert_true(e.message().contains("already locked"), msg=e.message())
+    }
+  }
+  lock.release()
 }
 
 ///|

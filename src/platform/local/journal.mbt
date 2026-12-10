@@ -31,8 +31,10 @@ pub enum JournalError {
   Io(String)
   /// A line could not be parsed; carries the reason and 1-based line number.
   Corrupt(String, Int32)
-  /// A record rejected before it was written (empty kind, NUL, ...).
+  /// A record rejected before it was written (empty kind, NUL, control, ...).
   InvalidRecord(String)
+  /// The journal would exceed its byte budget; `(max_bytes, actual_bytes)`.
+  TooLarge(Int32, Int64)
 }
 
 ///|
@@ -43,17 +45,27 @@ pub fn JournalError::message(self : JournalError) -> String {
     Corrupt(reason, line) =>
       "corrupt journal at line " + line.to_string() + ": " + reason
     InvalidRecord(reason) => "invalid journal record: " + reason
+    TooLarge(max_bytes, actual_bytes) =>
+      "journal exceeds byte budget (" +
+      actual_bytes.to_string() +
+      " > " +
+      max_bytes.to_string() +
+      ")"
   }
 }
 
 ///|
 /// An open journal: the records already persisted plus the next sequence.
 ///
-/// The journal is not thread-safe; a single [`WorkspaceLock`] holder owns it.
+/// The journal is not thread-safe. `append` rewrites a fixed sibling temporary
+/// file `<path>.tmp`, so the caller MUST hold the [`WorkspaceLock`] for the
+/// target tree (single writer) and must not append from two places
+/// concurrently.
 pub struct Journal {
   priv path : String
   priv entries : Array[JournalRecord]
   priv mut next_seq : Int64
+  priv max_bytes : Int32
 }
 
 ///|
@@ -61,9 +73,12 @@ pub struct Journal {
 ///
 /// - a missing file yields an empty journal;
 /// - a leftover `<path>.tmp` from a crashed writer is removed first (recovery);
-/// - an oversized journal (`> max_bytes`) is rejected without decoding;
+/// - the file size is checked against `max_bytes` *before* reading, so an
+///   oversized journal is rejected without loading it;
 /// - every line must parse and sequence numbers must strictly increase; the
 ///   first violation is reported with its 1-based line number.
+///
+/// The budget is remembered and enforced again by [`Journal::append`].
 pub async fn Journal::open(
   path : String,
   max_bytes~ : Int32 = 16777216,
@@ -77,21 +92,20 @@ pub async fn Journal::open(
   remove_quietly(path + ".tmp")
   let exists = @fs.exists(path) catch { err => return Err(Io(err.to_string())) }
   if !exists {
-    return Ok(Journal::{ path, entries: [], next_seq: 0, })
+    return Ok(Journal::{ path, entries: [], next_seq: 0, max_bytes, })
+  }
+  let size = @fs.file_size(path) catch {
+    err => return Err(Io(err.to_string()))
+  }
+  if size > max_bytes.to_int64() {
+    return Err(TooLarge(max_bytes, size))
   }
   let text = @fs.read_text(path) catch {
     err => return Err(Io(err.to_string()))
   }
-  if @utf8.encode(text).length() > max_bytes {
-    return Err(
-      Io(
-        "journal exceeds byte budget (" +
-        @utf8.encode(text).length().to_string() +
-        " > " +
-        max_bytes.to_string() +
-        ")",
-      ),
-    )
+  let actual = @utf8.encode(text).length()
+  if actual > max_bytes {
+    return Err(TooLarge(max_bytes, actual.to_int64()))
   }
   let lines : Array[String] = []
   for part in text.split("\n") {
@@ -119,11 +133,21 @@ pub async fn Journal::open(
     entries.push(record)
     i = i + 1
   }
-  Ok(Journal::{ path, entries, next_seq: last_seq + 1, })
+  Ok(Journal::{ path, entries, next_seq: last_seq + 1, max_bytes, })
 }
 
 ///|
 /// Append one record and persist it atomically.
+///
+/// The record is rejected with [`JournalError::InvalidRecord`] when `kind` is
+/// empty, when either field contains NUL, or when `payload` contains a C0
+/// control character other than tab/newline/carriage-return (those are escaped
+/// on disk, so every record this API accepts can be read back by
+/// [`Journal::open`]).
+///
+/// The serialized journal is checked against the `max_bytes` budget captured
+/// by `open`; exceeding it returns [`JournalError::TooLarge`] and writes
+/// nothing.
 ///
 /// On success the record is returned and the in-memory view is updated. On
 /// failure the journal on disk and the in-memory view are unchanged and the
@@ -144,12 +168,24 @@ pub async fn Journal::append(
       return Err(InvalidRecord("kind must not contain control characters"))
     }
   }
+  for c in payload {
+    let code = c.to_int()
+    if code < 0x20 && code != 9 && code != 10 && code != 13 {
+      return Err(
+        InvalidRecord("payload must not contain unescaped control characters"),
+      )
+    }
+  }
   let record = JournalRecord::{ seq: self.next_seq, kind, payload, }
   let mut buffer = ""
   for entry in self.entries {
     buffer = buffer + serialize_record(entry)
   }
   buffer = buffer + serialize_record(record)
+  let size = @utf8.encode(buffer).length()
+  if size > self.max_bytes {
+    return Err(TooLarge(self.max_bytes, size.to_int64()))
+  }
   let tmp = self.path + ".tmp"
   @fs.write_text(tmp, buffer, create_mode=@fs.CreateOrTruncate, sync=@fs.Full) catch {
     err => {
@@ -249,7 +285,7 @@ fn parse_seq(text : String) -> Int64? {
     if digit < 0 || digit > 9 {
       return None
     }
-    if value > 922337203685477580 {
+    if value > 922337203685477580 || (value == 922337203685477580 && digit > 7) {
       return None
     }
     value = value * 10 + digit.to_int64()

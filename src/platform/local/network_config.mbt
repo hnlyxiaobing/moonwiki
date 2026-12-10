@@ -313,6 +313,11 @@ fn validate_http_url(url : String, is_base : Bool) -> Result[Unit, UrlIssue] {
   if is_base && tail.contains_char('#') {
     return Err(Bad("base URL must not carry a fragment"))
   }
+  if is_base && tail.contains_char('?') {
+    // Query strings frequently carry credentials; a base URL is a service
+    // endpoint, so reject queries outright and keep `describe` log-safe.
+    return Err(Bad("base URL must not carry a query string"))
+  }
   Ok(())
 }
 

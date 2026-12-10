@@ -151,6 +151,20 @@ test "platform config and cache environment variables win over defaults" {
 }
 
 ///|
+test "config environment values with NUL are rejected" {
+  let pair = config_env_pair()
+  match
+    @local.UserDirs::resolve_with(
+      None,
+      lookup([("HOME", "/home/alice"), (pair.0, "/cfg\u{0}dir")]),
+    ) {
+    Ok(_) => fail("NUL in config environment value must be rejected")
+    Err(error) =>
+      assert_true(error is @local.InvalidHome(_), msg=error.message())
+  }
+}
+
+///|
 test "resolve reads the process environment once without panicking" {
   match @local.UserDirs::resolve(None) {
     Ok(dirs) => assert_true(dirs.home().length() > 0)

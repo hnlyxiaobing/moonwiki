@@ -88,11 +88,19 @@ pub fn UserDirs::resolve_with(
     return Err(InvalidHome("home is empty after normalization"))
   }
   let config = match non_empty(lookup(config_env_key())) {
-    Some(value) => clean_dir(value)
+    Some(value) =>
+      match checked_dir(value, "config directory") {
+        Ok(clean) => clean
+        Err(error) => return Err(error)
+      }
     None => default_config_dir(normalized_home)
   }
   let cache = match non_empty(lookup(cache_env_key())) {
-    Some(value) => clean_dir(value)
+    Some(value) =>
+      match checked_dir(value, "cache directory") {
+        Ok(clean) => clean
+        Err(error) => return Err(error)
+      }
     None => default_cache_dir(normalized_home)
   }
   Ok(UserDirs::{ home: normalized_home, config, cache, })
@@ -139,6 +147,21 @@ fn clean_dir(path : String) -> String {
   } else {
     unified[:end].to_owned()
   }
+}
+
+///|
+/// Validate an environment-provided directory value (NUL / C0 control bytes
+/// are rejected) and normalize its separators.
+fn checked_dir(value : String, label : String) -> Result[String, HomeError] {
+  if value.contains_code_unit(0) {
+    return Err(InvalidHome(label + " contains a NUL byte"))
+  }
+  for c in value {
+    if c.to_int() < 0x20 {
+      return Err(InvalidHome(label + " contains a control character"))
+    }
+  }
+  Ok(clean_dir(value))
 }
 
 ///|

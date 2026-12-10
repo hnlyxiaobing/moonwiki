@@ -76,6 +76,17 @@ test "base URL with a fragment is rejected" {
 }
 
 ///|
+test "base URL with a query is rejected to keep describe log-safe" {
+  match @local.NetworkConfig::new("https://api.example.com/v1?api_key=s3cret") {
+    Ok(_) => fail("query strings may carry credentials and must be rejected")
+    Err(e) => {
+      assert_true(e is @local.InvalidBaseUrl(_), msg=e.message())
+      assert_false(e.message().contains("s3cret"), msg=e.message())
+    }
+  }
+}
+
+///|
 test "proxy URL is validated and stored" {
   let config = match
     config_or_fail("https://api.example.com").with_proxy(

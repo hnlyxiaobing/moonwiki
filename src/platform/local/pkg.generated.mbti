@@ -76,6 +76,7 @@ pub enum JournalError {
   Io(String)
   Corrupt(String, Int32)
   InvalidRecord(String)
+  TooLarge(Int32, Int64)
 }
 pub fn JournalError::message(Self) -> String
 

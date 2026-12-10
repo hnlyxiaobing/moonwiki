@@ -111,3 +111,13 @@ provides: platform:git@v1
 - 禁止削弱或删除任何既有测试断言。
 
 ## 7 执行记录（子 Agent 填写）
+
+- 2026-12-10 契约核对：`api:spi@v1`、`core:model@v1` 存在且 `.mbti` 与描述一致。
+- 2026-12-10 **blocked（ICR）**：`api/spi` 五个 trait 为 `pub trait`（跨包只读），
+  `pub impl @spi.GitAccess for GitCliAccess` 触发 `[4145] Cannot implement trait ... because it is readonly`。
+  最小两包复现确认；`pub(open) trait` 可解。未修改冻结契约，证据与请求见 report.md §1.1。
+- 2026-12-10 M1 提交 `5f08d97`：注入式 runner（脚本化 + native stub）、`prepare`/`manifest`/`read`、
+  policy 过滤与上限、取消传播、URL 脱敏；44 个 L0 用例，`moon check -d` 通过。trait impl 按 blocker 暂缺。
+- 2026-12-10 M2：`compare`/`churn` 解析与窗口校验、平台差异夹具；全部 54 个 L0 用例通过，
+  `.mbti` 相对 M1 删除行 0，`moon run scripts/gate.mbtx --task M1-platform-git-001 --base main` → `[GATE] PASS`。
+- 待 ICR 落地后：恢复 5 个 trait 转发 impl（不新增私有实现），补 trait 对象调用用例，即可解除 blocked。

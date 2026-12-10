@@ -19,6 +19,8 @@ pub struct GitCliAccess {
   prepared : Array[PreparedSnapshot]
   counter : Array[Int32]
 }
+pub fn GitCliAccess::churn(Self, @spi.SnapshotHandle, String) -> Result[@spi.ChurnData?, @spi.SpiError]
+pub fn GitCliAccess::compare(Self, @spi.SnapshotHandle, @spi.SnapshotHandle) -> Result[@spi.ChangeCandidates?, @spi.SpiError]
 pub fn GitCliAccess::make(GitRunner) -> Self
 pub fn GitCliAccess::manifest(Self, @spi.SnapshotHandle) -> Result[@spi.ManifestStream, @spi.SpiError]
 pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(Self, @spi.Source, @spi.InventoryPolicy, T) -> Result[@spi.SnapshotHandle, @spi.SpiError]

@@ -1,0 +1,166 @@
+// Context pack for core:context@v1.
+//
+// A ContextPack is the complete, single-page context that a model will
+// consume: a fixed system prompt, the selected evidence items in a
+// stable order, and style constraints. The pack is pure value -- no
+// timestamp, run id or other volatile state -- so equal inputs produce
+// equal packs.
+
+///|
+/// Default system prompt included in every ContextPack. Fixed fields only:
+/// no clock, no environment variables, no network configuration.
+///
+/// The prompt instructs the model to:
+/// - only cite evidence via evidence_id references;
+/// - not fabricate paths, line numbers or code;
+/// - keep Markdown fenced blocks intact.
+pub const DEFAULT_SYSTEM_PROMPT : String = "You are a deterministic evidence-grounded wiki generator.\n" +
+  "Rules:\n" +
+  "1. Cite evidence only via the `evidence_id` references provided.\n" +
+  "2. Never invent paths, line numbers, code fragments or external links.\n" +
+  "3. Keep Markdown fenced code blocks intact.\n" +
+  "4. Output language follows the style constraint below."
+
+///|
+/// Default style constraint: Chinese Markdown, code blocks preserved.
+pub const DEFAULT_STYLE_CONSTRAINT : String = "Output in Simplified Chinese, Markdown. Preserve fenced code blocks verbatim."
+
+///|
+/// A complete, single-page context handed to the model.
+///
+/// `system_prompt` is a fixed field set by the caller (defaults to
+/// `DEFAULT_SYSTEM_PROMPT`). `items` are the selected evidence items in a
+/// stable, sorted order. `style_constraint` describes the output format
+/// (defaults to `DEFAULT_STYLE_CONSTRAINT`). The pack carries no timestamp,
+/// run id or other volatile state.
+#derive(Eq, Debug)
+pub struct ContextPack {
+  page_id : String
+  system_prompt : String
+  items : Array[EvidenceItem]
+  style_constraint : String
+}
+
+///|
+/// Build a context pack from the caller-injected components.
+///
+/// `items` are copied and sorted by score descending with evidence_id
+/// ascending as a tie-breaker, so the pack is always in a stable order.
+pub fn ContextPack::make(
+  page_id : String,
+  system_prompt : String,
+  items : Array[EvidenceItem],
+  style_constraint : String,
+) -> ContextPack {
+  let sorted = items.copy()
+  sorted.sort_by(fn(a, b) {
+    if a.rrf_score > b.rrf_score {
+      -1
+    } else if a.rrf_score < b.rrf_score {
+      1
+    } else {
+      a.evidence_id.lexical_compare(b.evidence_id)
+    }
+  })
+  ContextPack::{ page_id, system_prompt, items: sorted, style_constraint, }
+}
+
+///|
+/// Build a context pack with the default system prompt and default style
+/// constraint. The caller still supplies the page_id and the selected
+/// evidence items.
+pub fn ContextPack::with_defaults(
+  page_id : String,
+  items : Array[EvidenceItem],
+) -> ContextPack {
+  ContextPack::make(
+    page_id,
+    DEFAULT_SYSTEM_PROMPT,
+    items,
+    DEFAULT_STYLE_CONSTRAINT,
+  )
+}
+
+///|
+/// Build a context pack from an empty evidence selection. The pack is still
+/// well-formed -- the model receives only the system prompt and style
+/// constraint, and the item list is empty.
+pub fn ContextPack::empty(page_id : String) -> ContextPack {
+  ContextPack::with_defaults(page_id, [])
+}
+
+///|
+/// Build a context pack from a previously-selected item list (no extra
+/// sorting applied, as the selector already produced a stable order).
+pub fn ContextPack::from_selected(
+  page_id : String,
+  system_prompt : String,
+  selected : Array[EvidenceItem],
+  style_constraint : String,
+) -> ContextPack {
+  ContextPack::{
+    page_id,
+    system_prompt,
+    items: selected.copy(),
+    style_constraint,
+  }
+}
+
+///|
+/// The page identifier this context pack is for.
+pub fn ContextPack::page_id(self : ContextPack) -> String {
+  self.page_id
+}
+
+///|
+/// The system prompt that will be sent to the model.
+pub fn ContextPack::system_prompt(self : ContextPack) -> String {
+  self.system_prompt
+}
+
+///|
+/// The style constraint for the model output.
+pub fn ContextPack::style_constraint(self : ContextPack) -> String {
+  self.style_constraint
+}
+
+///|
+/// The evidence items in stable order (a view, not a copy).
+pub fn ContextPack::items(self : ContextPack) -> ArrayView[EvidenceItem] {
+  self.items.clamped_view()
+}
+
+///|
+/// The number of evidence items in the pack.
+pub fn ContextPack::item_count(self : ContextPack) -> Int32 {
+  self.items.length()
+}
+
+///|
+/// Whether the pack carries no evidence items.
+pub fn ContextPack::is_empty(self : ContextPack) -> Bool {
+  self.items.length() == 0
+}
+
+///|
+/// Serialize the pack to a deterministic string suitable for logging or
+/// debugging. The format is `=== PAGE ===` followed by the fixed system
+/// prompt, style constraint and each evidence item on its own block.
+pub fn ContextPack::to_text(self : ContextPack) -> String {
+  let mut out = "=== PAGE: " + self.page_id + " ===\n"
+  out = out + "[system]\n" + self.system_prompt + "\n"
+  out = out + "[style]\n" + self.style_constraint + "\n"
+  out = out + "[evidence items]\n"
+  for item in self.items {
+    out = out +
+      "- " +
+      item.evidence_id +
+      " (score=" +
+      item.rrf_score.to_string() +
+      ", kind=" +
+      item.kind.to_string() +
+      ")\n"
+    out = out + item.text + "\n"
+  }
+  out
+}

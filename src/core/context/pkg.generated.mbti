@@ -1,0 +1,153 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/core/context"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/hashmap",
+  "moonwiki/moonwiki/src/core/document",
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/reporting",
+  "moonwiki/moonwiki/src/core/retrieval",
+}
+
+// Values
+pub const DEFAULT_PAGE_CHAR_BUDGET : Int32 = 8000
+
+pub const DEFAULT_STYLE_CONSTRAINT : String = "Output in Simplified Chinese, Markdown. Preserve fenced code blocks verbatim."
+
+pub const DEFAULT_SYSTEM_PROMPT : String = "You are a deterministic evidence-grounded wiki generator.\nRules:\n1. Cite evidence only via the `evidence_id` references provided.\n2. Never invent paths, line numbers, code fragments or external links.\n3. Keep Markdown fenced code blocks intact.\n4. Output language follows the style constraint below."
+
+pub const DEFAULT_TOP_K : Int32 = 10
+
+pub const EVIDENCE_SCHEMA_VERSION : Int32 = 1
+
+pub fn build_evidence_payload(Array[String]) -> String
+
+pub fn build_key_payload(Array[String]) -> String
+
+pub fn compute_prompt_hash(String, Array[String], Array[String]) -> String
+
+pub fn default_prompt_keys() -> Array[String]
+
+pub fn probe_item(EvidenceItem) -> Result[Unit, ContextError]
+
+pub fn probe_table(EvidenceTable) -> Result[Unit, ContextError]
+
+pub fn select(EvidenceTable, @hashmap.HashMap[String, (@model.RepoPath, Int32)], SelectorPolicy) -> Result[Array[EvidenceItem], ContextError]
+
+pub fn stable_hash(String) -> String
+
+pub fn validate_param_value(String, String) -> Result[Unit, ContextError]
+
+pub fn validate_prompt_version(String) -> Result[String, ContextError]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub enum ContextError {
+  MissingEvidenceId
+  EvidenceNotWhitelisted(String)
+  DangerousJavaScript(String)
+  DangerousScriptTag(String)
+  ForbiddenConfigPath(String)
+  RestrictedMermaid(String)
+  InvalidPromptVersion(String)
+  ForbiddenParameterValue(String)
+}
+pub fn ContextError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct ContextPack {
+  page_id : String
+  system_prompt : String
+  items : Array[EvidenceItem]
+  style_constraint : String
+}
+pub fn ContextPack::empty(String) -> Self
+pub fn ContextPack::from_selected(String, String, Array[EvidenceItem], String) -> Self
+pub fn ContextPack::is_empty(Self) -> Bool
+pub fn ContextPack::item_count(Self) -> Int32
+pub fn ContextPack::items(Self) -> ArrayView[EvidenceItem]
+pub fn ContextPack::make(String, String, Array[EvidenceItem], String) -> Self
+pub fn ContextPack::page_id(Self) -> String
+pub fn ContextPack::style_constraint(Self) -> String
+pub fn ContextPack::system_prompt(Self) -> String
+pub fn ContextPack::to_text(Self) -> String
+pub fn ContextPack::with_defaults(String, Array[EvidenceItem]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct EvidenceItem {
+  schema_version : Int32
+  evidence_id : String
+  kind : EvidenceKind
+  path : @model.RepoPath?
+  rrf_score : Double
+  text : String
+  metadata : Array[String]
+}
+pub fn EvidenceItem::evidence_id(Self) -> String
+pub fn EvidenceItem::from_chunk(@retrieval.Chunk, Double, String) -> Result[Self, ContextError]
+pub fn EvidenceItem::from_coverage_skip(@reporting.CoverageSkip, String) -> Result[Self, ContextError]
+pub fn EvidenceItem::from_coverage_summary(@reporting.CoverageSummary, String, String) -> Result[Self, ContextError]
+pub fn EvidenceItem::from_page_ir(String, String, @document.Confidence, String) -> Result[Self, ContextError]
+pub fn EvidenceItem::from_validation_summary(@reporting.ValidationSummary, String, String) -> Result[Self, ContextError]
+pub fn EvidenceItem::kind(Self) -> EvidenceKind
+pub fn EvidenceItem::make(String, EvidenceKind, @model.RepoPath?, Double, String, Array[String]) -> Result[Self, ContextError]
+pub fn EvidenceItem::metadata(Self) -> ArrayView[String]
+pub fn EvidenceItem::path(Self) -> @model.RepoPath?
+pub fn EvidenceItem::rrf_score(Self) -> Double
+pub fn EvidenceItem::schema_version(Self) -> Int32
+pub fn EvidenceItem::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EvidenceKind {
+  Chunk
+  PageIr
+  Coverage
+}
+pub fn EvidenceKind::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct EvidenceTable {
+  schema_version : Int32
+  page_id : String
+  items : Array[EvidenceItem]
+}
+pub fn EvidenceTable::empty(String) -> Self
+pub fn EvidenceTable::filter_by_whitelist(Self, @hashmap.HashMap[String, (@model.RepoPath, Int32)]) -> (Array[EvidenceItem], Array[String])
+pub fn EvidenceTable::is_empty(Self) -> Bool
+pub fn EvidenceTable::items(Self) -> ArrayView[EvidenceItem]
+pub fn EvidenceTable::length(Self) -> Int32
+pub fn EvidenceTable::make(String, Array[EvidenceItem]) -> Self
+pub fn EvidenceTable::page_id(Self) -> String
+pub fn EvidenceTable::schema_version(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct SelectorPolicy {
+  top_k : Int32
+  max_chars : Int32
+}
+pub fn SelectorPolicy::default() -> Self
+pub fn SelectorPolicy::make(Int32, Int32) -> Self
+pub fn SelectorPolicy::max_chars(Self) -> Int32
+pub fn SelectorPolicy::top_k(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct VersionedPrompt {
+  version : String
+  param_keys : Array[String]
+  evidence_ids : Array[String]
+  prompt_hash : String
+}
+pub fn VersionedPrompt::evidence_ids(Self) -> Array[String]
+pub fn VersionedPrompt::make(String, Array[String], Array[String]) -> Result[Self, ContextError]
+pub fn VersionedPrompt::param_keys(Self) -> Array[String]
+pub fn VersionedPrompt::prompt_hash(Self) -> String
+pub fn VersionedPrompt::v1(Array[String]) -> Result[Self, ContextError]
+pub fn VersionedPrompt::version(Self) -> String
+
+// Type aliases
+pub type EvidenceWhitelist = @hashmap.HashMap[String, (@model.RepoPath, Int32)]
+
+// Traits

@@ -1,0 +1,152 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moonwiki/moonwiki/src/app/usecases"
+
+import {
+  "moonbitlang/core/debug",
+  "moonwiki/moonwiki/src/api/spi",
+  "moonwiki/moonwiki/src/app/runner",
+  "moonwiki/moonwiki/src/core/change",
+  "moonwiki/moonwiki/src/core/context",
+  "moonwiki/moonwiki/src/core/document",
+  "moonwiki/moonwiki/src/core/graph",
+  "moonwiki/moonwiki/src/core/inventory",
+  "moonwiki/moonwiki/src/core/model",
+  "moonwiki/moonwiki/src/core/plan",
+  "moonwiki/moonwiki/src/core/reporting",
+  "moonwiki/moonwiki/src/core/retrieval",
+}
+
+// Values
+pub fn from_change(@change.ChangeError) -> UseCaseError
+
+pub fn from_context(@context.ContextError) -> UseCaseError
+
+pub fn from_document(@document.DocumentError) -> UseCaseError
+
+pub fn from_graph(@graph.GraphError) -> UseCaseError
+
+pub fn from_inventory(@inventory.InventoryError) -> UseCaseError
+
+pub fn from_model(@model.ModelError) -> UseCaseError
+
+pub fn from_reporting(@reporting.ReportingError) -> UseCaseError
+
+pub fn from_retrieval(@retrieval.RetrievalError) -> UseCaseError
+
+pub fn from_runner(@runner.RunnerError) -> UseCaseError
+
+pub fn from_spi(@spi.SpiError) -> UseCaseError
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] generate(Services[G, M, E, P], GenerateOptions, C) -> Result[GenerateReport, UseCaseError]
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] update(Services[G, M, E, P], UpdateOptions, C) -> Result[UpdateReport, UseCaseError]
+
+// Errors
+
+// Types and methods
+pub(all) struct GenerateOptions {
+  run_id : String
+  source : @spi.Source
+  inventory_policy : @spi.InventoryPolicy
+  model_name : String
+  provider : String
+  language : String
+  generated_at : String
+  dry_run : Bool
+  budget : @runner.BudgetCaps
+  scope : @plan.ScopePolicy
+  bytes_per_token : Double
+  price_per_1k : Double
+  source_link_mode : @document.SourceLinkMode
+  source_link_commit : String?
+  source_link_remote_base : String?
+}
+pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
+
+pub(all) struct GenerateReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  plan : @plan.PlanResult
+  pages : Array[GeneratedPage]
+  coverage : @reporting.CoverageSummary
+  report : @reporting.Report?
+  committed_tokens : Int64
+  committed_cost_cents : Int64
+  publish_phase : @runner.PublishPhase
+  partial : Bool
+  chunks_built : Int32
+  warnings : Array[String]
+}
+pub fn GenerateReport::accepted_count(Self) -> Int32
+pub fn GenerateReport::failed_count(Self) -> Int32
+
+#derive(@debug.Debug)
+pub(all) struct GeneratedPage {
+  page_id : String
+  package_root : String
+  markdown : String
+  fingerprint : String
+  validation_ok : Bool
+  success : Bool
+}
+
+pub struct Services[G, M, E, P] {
+  git : G
+  model : M
+  embedding : E
+  progress : P
+}
+pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
+
+pub(all) struct UpdateOptions {
+  base : GenerateOptions
+  previous_snapshot : @model.Snapshot
+  previous_pages : Array[@change.PageState]
+  previous_handle : @spi.SnapshotHandle?
+}
+pub fn UpdateOptions::make(GenerateOptions, @model.Snapshot, Array[@change.PageState]) -> Self
+pub fn UpdateOptions::with_previous_handle(Self, @spi.SnapshotHandle) -> Self
+
+pub(all) struct UpdateReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  previous_snapshot : @model.Snapshot
+  change_report : @change.ChangeReport
+  plan : @plan.PlanResult
+  regenerated : Array[GeneratedPage]
+  carried_forward : Int32
+  coverage : @reporting.CoverageSummary
+  report : @reporting.Report?
+  committed_tokens : Int64
+  committed_cost_cents : Int64
+  publish_phase : @runner.PublishPhase
+  partial : Bool
+  no_change : Bool
+  chunks_built : Int32
+  warnings : Array[String]
+}
+pub fn UpdateReport::regenerated_count(Self) -> Int32
+
+pub(all) enum UseCaseError {
+  InvalidInput(String)
+  Spi(@spi.SpiError)
+  Runner(@runner.RunnerError)
+  Inventory(@inventory.InventoryError)
+  Graph(@graph.GraphError)
+  Plan(String)
+  Retrieval(@retrieval.RetrievalError)
+  Context(@context.ContextError)
+  Document(@document.DocumentError)
+  Change(@change.ChangeError)
+  Reporting(@reporting.ReportingError)
+  Model(@model.ModelError)
+  Cancelled
+  BudgetExhausted(String)
+  ValidationFailed(String)
+}
+pub fn UseCaseError::kind(Self) -> String
+pub fn UseCaseError::message(Self) -> String
+
+// Type aliases
+
+// Traits

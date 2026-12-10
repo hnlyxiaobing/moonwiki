@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W2（4 任务 + ICR 全部 merged；覆盖率实测 486 uncovered lines，待用户裁决阈值） |
+| 当前波次 | W2（4 任务 + ICR 全部 merged；出口覆盖率阈值 500，gate PASS） |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -163,6 +163,10 @@
 - `core:reporting@v1`：裸 token 作 username、百分号编码 userinfo、`;` 分隔或百分号编码 query 键仍可能绕过凭据检测（G3 第 2 轮 minor）；需在后续硬化。
 - `platform:git@v1`：`read`/`compare`/`churn` 不响应取消（冻结 SPI 缺口，需 ICR 扩展 token）；POSIX stub、真实系统 git 全路径、远程 clone/fetch/鉴权标 `unverified`，留 L2。
 - 状态口径：`active` 尚未被 taskcodec 接受，本波次以 `dispatched` 承载执行中状态；建议后续以独立脚本任务修正 codec。
+
+### W2 出口门禁
+
+- `moon run scripts/gate.mbtx --coverage-max 500` → `[GATE] PASS`；`moon test` 754/754；`moon coverage analyze` 486 uncovered lines（阈值 500，用户裁决）。
 
 ## 任务治理硬化（P0/P1，2026-12-10，用户批准）
 

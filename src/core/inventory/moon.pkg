@@ -1,0 +1,8 @@
+// core/inventory: deterministic inventory policy, manifest assembly and
+// write-out path safety (core:inventory@v1).
+//
+// Pure functions only. No filesystem, network, environment, clock or random
+// source is accessed here; every input is passed explicitly by the caller.
+import {
+  "moonwiki/moonwiki/src/core/model",
+}

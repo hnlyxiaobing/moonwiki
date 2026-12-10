@@ -1,0 +1,20 @@
+# Normalize line endings so toolchain-generated files (`.mbti`) never show
+# spurious "modified" states on Windows with core.autocrlf=true.
+*.mbt   text eol=lf
+*.mbti  text eol=lf
+*.mbtx  text eol=lf
+*.mod   text eol=lf
+*.pkg   text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.md    text eol=lf
+*.toml  text eol=lf
+*.ps1   text eol=crlf
+
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary

@@ -6,10 +6,10 @@ on:
   pull_request:
     branches: [main]
 
-# L0/L1 offline baseline. No real model/embedding API calls, no credentials, no
-# provider network access are exercised here. The only network access is the
-# toolchain install step, which is confined to setting up `moon` and never
-# enters the local L0 audit path.
+# L0/L1 offline baseline. No real model/embedding API calls, no credentials and
+# no provider network access are exercised here. Network access is confined to
+# the toolchain install step (and the local `moon tree` call inside the
+# dependency audit); the gate itself never reaches a model provider.
 env:
   MOON_VERSION: "0.1.20261207"
 
@@ -24,17 +24,60 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install moon (pinned)
-        uses: moonbitlang/install@v0.1
-        with:
-          version: ${{ env.MOON_VERSION }}
+      # The MoonBit CLI is installed with the official install scripts. The
+      # previous workflow referenced `moonbitlang/install@v0.1`, which does not
+      # exist on GitHub, so every run failed before checkout ever started.
+      #
+      # The pinned version is attempted first for reproducibility, but the CDN
+      # does not guarantee serving every historical build; when the pinned
+      # install is unavailable we fall back to `latest` and emit a warning
+      # instead of failing the pipeline. The installed versions are always
+      # printed by the Verify step below.
+      - name: Install MoonBit CLI (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/moon-install.sh
+          if ! bash /tmp/moon-install.sh "${MOON_VERSION}"; then
+            echo "::warning::MoonBit ${MOON_VERSION} is unavailable on the CDN; installing latest"
+            bash /tmp/moon-install.sh latest
+          fi
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
-      - name: Verify pinned moon version
+      # Windows: append the install directory first so a successful installer
+      # that ends the step early still leaves the toolchain on PATH for later
+      # steps; a failed pinned install retries with `latest`.
+      - name: Install MoonBit CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MOONBIT_INSTALL_VERSION: ${{ env.MOON_VERSION }}
+        run: |
+          Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
+          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          try {
+            irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          } catch {
+            Write-Host "::warning::Pinned MoonBit install failed; retrying with latest"
+          }
+          $env:Path = "$env:USERPROFILE\.moon\bin;$env:Path"
+          if (-not (Get-Command moon -ErrorAction SilentlyContinue)) {
+            Write-Host "::warning::MoonBit ${env:MOON_VERSION} is unavailable on the CDN; installing latest"
+            $env:MOONBIT_INSTALL_VERSION = 'latest'
+            irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          }
+
+      - name: Verify installation
         shell: bash
         run: |
           set -euo pipefail
           moon version --all
-          moon version --all | grep -F "${MOON_VERSION}"
+          if moon version --all | grep -Fq "${MOON_VERSION}"; then
+            echo "Installed pinned toolchain ${MOON_VERSION}"
+          else
+            echo "::warning::Installed toolchain differs from the pinned ${MOON_VERSION} (see versions above); the gate still runs."
+          fi
 
       - name: Gate (fmt --check, check --deny-warn, test, dependency audit)
         shell: bash

@@ -6,11 +6,18 @@
 // turns parsed flags into those trusted settings and opens the Session used by
 // the real (non-test) command paths.
 //
-// Trust boundary (architecture §9.1): the repository `.moonwiki.toml` is never
-// consulted here. Provider / base URL / proxy / CA / token come only from
-// explicit CLI flags, and the credential itself is read from the environment by
-// the api assembly boundary (`--token-env` names the variable, never the value).
-// A credential therefore never enters argv, a URL, a log line or a report.
+// Trust boundary (architecture §9.1): the repository `.moonwiki.toml` is
+// loaded ONLY for its whitelisted safe preferences (language / output / scope /
+// narrowing include-exclude-limits) and is filtered by the app:usecases
+// trust-domain classifier: any provider / base URL / proxy / CA / credential /
+// pricing key is ignored with a warning and never used. Provider / base URL /
+// proxy / CA / token settings therefore come only from explicit CLI flags (or,
+// in future, a user-level trusted config), and the credential itself is read
+// from the environment by the api assembly boundary (`--token-env` names the
+// variable, never the value). A credential therefore never enters argv, a URL, a
+// log line or a report. The user-maintained price table
+// (`.moonwiki/pricing.toml`) is a separate trusted file used only for cost
+// accounting / `--max-cost`.
 //
 // A dry run needs no model: it opens the offline Session (recording fakes) and
 // keeps the existing no-write behavior, while still using the real git access
@@ -116,11 +123,154 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   remote
 }
 
+// ===========================================================================
+// Trusted project context resolution (task-7)
+//
+// The entry layer owns the I/O: it reads the repository config and the user
+// price table through the injected FileSystem, prints trust warnings, and
+// resolves the safe values into the flags (CLI-explicit values always win).
+// The pure trust-domain rules live in app:usecases / api:session.
+// ===========================================================================
+
+///|
+/// Report a pricing-table resolution problem (never a credential value).
+fn warn_pricing(io : Stdio, message : String) -> Unit {
+  io.err("warning: pricing: " + message)
+}
+
+///|
+/// Resolve the trusted generate context: repository-config safe values (CLI
+/// precedence), inventory narrowing clamp and the user price table price used
+/// for cost accounting / --max-cost.
+pub fn[FS : FileSystem] resolve_generate_trusted_flags(
+  f : GenerateFlags,
+  fs : FS,
+  io : Stdio,
+) -> GenerateFlags {
+  let cfg = load_project_config(fs)
+  report_project_config_warnings(cfg, io)
+  let mut out = apply_repo_config_to_generate_flags(f, cfg)
+  let load = load_pricing_table(fs, PRICING_CONFIG_PATH)
+  for warning in load.warnings {
+    warn_pricing(io, warning)
+  }
+  match load.table {
+    Some(table) =>
+      match @session.pricing_price_per_1k(table, out.model) {
+        Some(price) => {
+          out = { ..out, price_per_1k: Some(price), }
+          if out.max_cost != None || out.verbose {
+            let model = if out.model.length() == 0 {
+              "(none)"
+            } else {
+              out.model
+            }
+            io.err(
+              "pricing: using " +
+              @session.pricing_provenance(table) +
+              " model=" +
+              model,
+            )
+          }
+        }
+        None =>
+          if out.max_cost != None {
+            let model = if out.model.length() == 0 {
+              "(none)"
+            } else {
+              out.model
+            }
+            warn_pricing(
+              io,
+              "no price row for model " +
+              model +
+              " in " +
+              PRICING_CONFIG_PATH,
+            )
+          }
+      }
+    None => ()
+  }
+  let (max_files, max_bytes) = clamp_inventory_flags(
+    out.cfg_max_files, out.cfg_max_size_bytes, io,
+  )
+  {
+    ..out,
+    cfg_max_files: max_files,
+    cfg_max_size_bytes: max_bytes,
+  }
+}
+
+///|
+/// Resolve the trusted update context (same rules as generate; update has no
+/// output directory of its own).
+pub fn[FS : FileSystem] resolve_update_trusted_flags(
+  f : UpdateFlags,
+  fs : FS,
+  io : Stdio,
+) -> UpdateFlags {
+  let cfg = load_project_config(fs)
+  report_project_config_warnings(cfg, io)
+  let mut out = apply_repo_config_to_update_flags(f, cfg)
+  let load = load_pricing_table(fs, PRICING_CONFIG_PATH)
+  for warning in load.warnings {
+    warn_pricing(io, warning)
+  }
+  match load.table {
+    Some(table) =>
+      match @session.pricing_price_per_1k(table, out.model) {
+        Some(price) => {
+          out = { ..out, price_per_1k: Some(price), }
+          if out.max_cost != None || out.verbose {
+            let model = if out.model.length() == 0 {
+              "(none)"
+            } else {
+              out.model
+            }
+            io.err(
+              "pricing: using " +
+              @session.pricing_provenance(table) +
+              " model=" +
+              model,
+            )
+          }
+        }
+        None =>
+          if out.max_cost != None {
+            let model = if out.model.length() == 0 {
+              "(none)"
+            } else {
+              out.model
+            }
+            warn_pricing(
+              io,
+              "no price row for model " +
+              model +
+              " in " +
+              PRICING_CONFIG_PATH,
+            )
+          }
+      }
+    None => ()
+  }
+  let (max_files, max_bytes) = clamp_inventory_flags(
+    out.cfg_max_files, out.cfg_max_size_bytes, io,
+  )
+  {
+    ..out,
+    cfg_max_files: max_files,
+    cfg_max_size_bytes: max_bytes,
+  }
+}
+
 ///|
 /// The real `mw generate` path: assemble the Session and drive the persisting
 /// runner. A dry run uses the offline model (no network, no writes) but the
 /// real git access for the snapshot.
 pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
+  // Trusted project context first (task-7): repo config safe values with CLI
+  // precedence + trust warnings, then the user price table for --max-cost.
+  let f = resolve_generate_trusted_flags(f, real_file_system(), io)
   let root = match f.source {
     Some(s) => s
     None => {
@@ -202,6 +352,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
 /// Artifact materialization / incremental state (AC-4) is not part of this
 /// batch; the facade drives the use case exactly as before.
 pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
+  let f = resolve_update_trusted_flags(f, real_file_system(), io)
   let root = match f.source {
     Some(s) => s
     None => {

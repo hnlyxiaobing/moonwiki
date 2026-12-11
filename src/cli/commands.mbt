@@ -79,6 +79,13 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_cost: None,
     scope: None,
     source_links: None,
+    lang_set: false,
+    out_set: false,
+    cfg_include: [],
+    cfg_exclude: [],
+    cfg_max_files: 0,
+    cfg_max_size_bytes: 0,
+    price_per_1k: None,
   }
 }
 
@@ -116,6 +123,12 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_tokens: None,
     max_cost: None,
     scope: None,
+    lang_set: false,
+    cfg_include: [],
+    cfg_exclude: [],
+    cfg_max_files: 0,
+    cfg_max_size_bytes: 0,
+    price_per_1k: None,
   }
 }
 
@@ -207,9 +220,48 @@ fn build_source_spec(
 }
 
 ///|
+/// Default inventory policy (product-spec §6.5 defaults: 50 000 files, 1 GiB).
+/// Zero-model commands (index / search / validate) use the built-in defaults:
+/// the repository config may narrow them only for the generation commands, and
+/// the narrowing is applied through the generate flags (see below).
 fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
-  // product-spec 搂6.5 defaults: max_files 50000, max_size 1 GiB.
-  match @spi.InventoryPolicy::make([], [], 50000, 1_073_741_824) {
+  build_policy_value([], [], 50000, 1_073_741_824)
+}
+
+///|
+/// Inventory policy for a generate/update run: the trust-filtered, clamped
+/// repository-config narrowing is applied on top of the built-in defaults
+/// (architecture §9.1: a repository may narrow, never widen).
+fn build_generate_inventory_policy(
+  f : GenerateFlags,
+) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  let max_files = if f.cfg_max_files > 0 {
+    f.cfg_max_files
+  } else {
+    50000
+  }
+  // The frozen @spi.InventoryPolicy carries Int32 byte limits; the resolved
+  // value was already clamped to the built-in 1 GiB default, so it fits.
+  let max_bytes = if f.cfg_max_size_bytes > 0 {
+    f.cfg_max_size_bytes
+  } else {
+    1_073_741_824
+  }
+  build_policy_value(f.cfg_include, f.cfg_exclude, max_files, max_bytes)
+}
+
+///|
+/// Build an InventoryPolicy value and map its error into the CLI outcome.
+fn build_policy_value(
+  include_globs : Array[String],
+  exclude_globs : Array[String],
+  max_files : Int32,
+  max_size_bytes : Int32,
+) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  match
+    @spi.InventoryPolicy::make(
+      include_globs, exclude_globs, max_files, max_size_bytes,
+    ) {
     Ok(p) => Ok(p)
     Err(e) =>
       Err(
@@ -314,7 +366,7 @@ fn build_generate_options_for_source(
   generated_at : String,
   source : @spi.Source,
 ) -> Result[@session.GenerateOptions, CliOutcome] {
-  let policy = match build_inventory_policy() {
+  let policy = match build_generate_inventory_policy(f) {
     Ok(p) => p
     Err(c) => return Err(c)
   }
@@ -328,34 +380,53 @@ fn build_generate_options_for_source(
     generated_at,
   )
   let mut opts = @session.GenerateOptions::{ ..base, dry_run: f.dry_run, }
-  // --max-cost requires a user-level price table (product-spec 搂6.2/搂6.5):
-  // MoonWiki never ships prices, and M2 loads no trusted pricing config, so the
-  // cost cap is refused deterministically instead of silently ignored. The
-  // overflow-to-exit-5 path is therefore exercised through --max-tokens; the
-  // --max-cost overflow path stays unverified until a pricing loader lands.
-  if f.max_cost != None {
-    match f.max_cost {
-      Some(raw) =>
-        match parse_usd_cents(raw) {
-          Ok(_) => ()
-          Err(e) => return Err(ArgError("--max-cost " + e))
-        }
-      None => ()
-    }
-    return Err(
-      ArgError(
-        "--max-cost requires a user-level price table, which M2 does not load; use --max-tokens",
-      ),
-    )
-  }
+  // Hard caps (product-spec §6.2/§6.5/§10.2):
+  //   * --max-tokens is always available and does not depend on a price table;
+  //   * --max-cost requires a user-maintained price table. The table is loaded
+  //     by the assembly layer into the flags (f.price_per_1k); when it is absent
+  //     the cost cap is refused deterministically (exit 2) with an actionable
+  //     "run mw config pricing init" hint instead of being silently ignored.
+  let mut max_tokens : Int64 = 0L
+  let mut max_cost_cents : Int64 = 0L
+  let mut price_per_1k : Double = 0.0
   match f.max_tokens {
     Some(raw) =>
       match parse_int64(raw) {
-        Ok(tokens) => opts = @session.with_budget(opts, tokens, 0L)
+        Ok(tokens) => max_tokens = tokens
         Err(e) => return Err(ArgError("--max-tokens " + e))
       }
     None => ()
   }
+  match f.price_per_1k {
+    Some(price) => price_per_1k = price
+    None => ()
+  }
+  match f.max_cost {
+    Some(raw) =>
+      match parse_usd_cents(raw) {
+        Ok(cents) =>
+          if cents <= 0L {
+            return Err(ArgError("--max-cost must be a positive USD amount"))
+          } else {
+            match f.price_per_1k {
+              Some(_) => max_cost_cents = cents
+              None =>
+                return Err(
+                  ArgError(
+                    "--max-cost requires a user price table row for model '" +
+                    resolve_model(f.model) +
+                    "': run mw config pricing init, then mw config pricing set <model> <input_usd_per_million> <output_usd_per_million> (or use --max-tokens)",
+                  ),
+                )
+            }
+          }
+        Err(e) => return Err(ArgError("--max-cost " + e))
+      }
+    None => ()
+  }
+  opts = @session.with_cost_budget(
+    opts, max_tokens, max_cost_cents, price_per_1k,
+  );
   match f.scope {
     Some(spec) =>
       match @session.with_scope(opts, spec) {
@@ -631,6 +702,13 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: None,
+    lang_set: f.lang_set,
+    out_set: false,
+    cfg_include: f.cfg_include,
+    cfg_exclude: f.cfg_exclude,
+    cfg_max_files: f.cfg_max_files,
+    cfg_max_size_bytes: f.cfg_max_size_bytes,
+    price_per_1k: f.price_per_1k,
   }
 }
 
@@ -1350,61 +1428,122 @@ pub fn[FS : FileSystem] run_validate_defaulted(
 // ===========================================================================
 
 ///|
-/// Safe project-level config scaffold. Per the trust-domain redlines, the repo
-/// `.moonwiki.toml` must NEVER carry base_url / api_key_env / proxy / pricing;
-/// those live in user-level config or CLI flags. Only safe keys are written.
-const INIT_TOML : String = "# MoonWiki project config.\n" +
-  "# Safe project-level settings only. Never put base_url, api_key_env,\n" +
-  "# proxy or pricing here -- those belong in user-level config or CLI flags.\n" +
+/// Safe project-level config scaffold (product-spec §6.5 / §10.1).
+///
+/// Trust-domain redline (architecture §9.1): the repository `.moonwiki.toml`
+/// must NEVER carry base_url / api_key_env / proxy / CA / provider / model /
+/// pricing; those come from user-level trusted config or CLI flags. The template
+/// therefore contains safe preferences only and does NOT preselect an implicit
+/// default model (product-spec §10.1).
+const INIT_TOML : String = "# MoonWiki project config (repository-level safe preferences).\n" +
+  "#\n" +
+  "# Provider / model / base_url / api_key_env / proxy / ca_bundle / pricing are\n" +
+  "# NOT allowed here (trust domain): pass them as CLI flags (or a user-level\n" +
+  "# trusted config). Precedence: CLI flags > this file > built-in defaults.\n" +
   "\n" +
   "[project]\n" +
   "language = \"zh\"\n" +
   "output = \"wiki\"\n" +
+  "max_pages = \"auto\"\n" +
   "\n" +
   "[repository]\n" +
-  "# source = \"https://github.com/owner/repo\"\n" +
-  "subdir = \"\"\n" +
+  "# include = [\"src/**\"]                      # may only narrow the defaults\n" +
+  "# exclude = [\"vendor/**\", \"dist/**\"]        # may only narrow the defaults\n" +
+  "# max_files = 50000                          # may only narrow the built-in limit\n" +
+  "# max_size_mib = 1024                       # may only narrow the built-in limit\n" +
   "\n" +
   "[monorepo]\n" +
-  "# excludes = []\n" +
-  "# includes = []\n" +
+  "scope = \"auto\"\n" +
+  "allow_partial = false\n" +
+  "max_deep_packages = 8\n" +
   "\n" +
   "[quality]\n" +
-  "allow_partial = false\n" +
-  "max_pages = 0\n" +
-  "max_tokens = 0\n" +
-  "max_cost_cents = 0\n"
+  "require_citations = true\n" +
+  "require_mermaid_check = true\n" +
+  "coverage_warn_below = 0.9\n"
 
 ///|
-const PRICING_TOML : String = "# Model pricing overrides (cost accounting only).\n" +
-  "# Copy a provider block and adjust cents-per-1k tokens. Example:\n" +
-  "#   [[openai-compatible]]\n" +
-  "#   input_cents_per_1k = 0.15\n" +
-  "#   output_cents_per_1k = 0.60\n"
+/// Suggested ignore entries for the user-maintained / generated MoonWiki files.
+/// `mw init` writes this as `.moonwiki/.gitignore` AND prints it as a suggestion
+/// (it never edits an existing repository `.gitignore`).
+const INIT_GITIGNORE : String = "# MoonWiki user-maintained / generated files.\n" +
+  "# The price table is user-maintained: never commit prices or credentials.\n" +
+  "pricing.toml\n" +
+  "state.json\n" +
+  "index/\n" +
+  "*.tmp\n"
 
 ///|
-/// Scaffold a `.moonwiki.toml` and `.moonwiki/pricing.toml` in the cwd. All
-/// writes go through the injected FileSystem so L0 tests are deterministic.
+/// Scaffold `.moonwiki.toml`, `.moonwiki/pricing.toml` and
+/// `.moonwiki/.gitignore`. Idempotent: an existing file is never overwritten and
+/// the command reports the skip explicitly. All writes go through the injected
+/// FileSystem so L0 tests are deterministic.
 pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
   match fs.mkdir_p(".moonwiki") {
     Err(e) => return fs_fail(e, io)
     Ok(_) => ()
   }
-  match fs.write_file(".moonwiki.toml", INIT_TOML) {
-    Err(e) => return fs_fail(e, io)
-    Ok(_) => ()
+  let written : Array[String] = []
+  let skipped : Array[String] = []
+  let mut failure : CliOutcome? = None
+  // .moonwiki.toml
+  if fs.exists(PROJECT_CONFIG_PATH) {
+    skipped.push(PROJECT_CONFIG_PATH)
+  } else {
+    match fs.write_file(PROJECT_CONFIG_PATH, INIT_TOML) {
+      Err(e) => failure = Some(fs_error_to_outcome(e))
+      Ok(_) => written.push(PROJECT_CONFIG_PATH)
+    }
   }
-  match fs.write_file(".moonwiki/pricing.toml", PRICING_TOML) {
-    Err(e) => return fs_fail(e, io)
-    Ok(_) => ()
+  // .moonwiki/pricing.toml (user-maintained price table template, spec §6.5)
+  match failure {
+    Some(_) => ()
+    None =>
+      if fs.exists(PRICING_CONFIG_PATH) {
+        skipped.push(PRICING_CONFIG_PATH)
+      } else {
+        match fs.write_file(PRICING_CONFIG_PATH, pricing_template()) {
+          Err(e) => failure = Some(fs_error_to_outcome(e))
+          Ok(_) => written.push(PRICING_CONFIG_PATH)
+        }
+      }
+  }
+  // .moonwiki/.gitignore (suggestion, scoped to the tool directory)
+  match failure {
+    Some(_) => ()
+    None =>
+      if fs.exists(".moonwiki/.gitignore") {
+        skipped.push(".moonwiki/.gitignore")
+      } else {
+        match fs.write_file(".moonwiki/.gitignore", INIT_GITIGNORE) {
+          Err(e) => failure = Some(fs_error_to_outcome(e))
+          Ok(_) => written.push(".moonwiki/.gitignore")
+        }
+      }
+  }
+  match failure {
+    Some(c) => return report_cli_outcome(c, io)
+    None => ()
   }
   io.out("Initialized .moonwiki project config in the current directory.")
-  io.out("Wrote: .moonwiki.toml, .moonwiki/pricing.toml")
+  for path in written {
+    io.out("wrote: " + path)
+  }
+  for path in skipped {
+    io.out("skipped (already exists, not overwritten): " + path)
+  }
   io.out("")
   io.out(
-    "Safe defaults only. Add model credentials in your user-level config or",
+    "Safe defaults only; no implicit default model is preselected (product-spec 10.1).",
   )
-  io.out("via CLI flags -- never commit api keys, base_url or proxy settings.")
+  io.out(
+    "Add model credentials via CLI flags / a user-level trusted config -- never commit api keys.",
+  )
+  io.out("")
+  io.out("Suggested .gitignore entries (unless already tracked):")
+  io.out("  .moonwiki/pricing.toml")
+  io.out("  .moonwiki/state.json")
+  io.out("  .moonwiki/index/")
   Ok
 }
 
@@ -1577,13 +1716,14 @@ fn format_scalar(v : String) -> String {
 }
 
 ///|
-/// Rewrite `key = value` under `[section]`, inserting the section/key if
-/// absent. Lines are otherwise preserved verbatim.
+/// Rewrite `key = <raw toml value>` under `[section]`, inserting the section /
+/// key if absent. Lines are otherwise preserved verbatim. The caller formats the
+/// TOML value (scalar or inline array) so the writer stays syntax-agnostic.
 fn toml_set(
   text : String,
   section : String,
   key : String,
-  value : String,
+  raw_value : String,
 ) -> String {
   let lines = split_lines(text)
   let out_lines : Array[String] = []
@@ -1594,7 +1734,7 @@ fn toml_set(
     let line = trim(raw)
     if line.has_prefix("[") && line.has_suffix("]") {
       if cur == section && !found {
-        out_lines.push(key + " = " + format_scalar(value))
+        out_lines.push(key + " = " + raw_value)
         found = true
       }
       cur = trim(sub(line, 1, line.length() - 1))
@@ -1606,7 +1746,7 @@ fn toml_set(
       match find_eq(line) {
         Some(pos) =>
           if trim(sub(line, 0, pos)) == key {
-            out_lines.push(key + " = " + format_scalar(value))
+            out_lines.push(key + " = " + raw_value)
             found = true
           } else {
             out_lines.push(raw)
@@ -1622,9 +1762,73 @@ fn toml_set(
       out_lines.push("")
       out_lines.push("[" + section + "]")
     }
-    out_lines.push(key + " = " + format_scalar(value))
+    out_lines.push(key + " = " + raw_value)
   }
   join_lines(out_lines)
+}
+
+///|
+/// Format a comma-separated list as a TOML inline string array.
+fn format_toml_array(value : String) -> String {
+  let mut out = "["
+  let mut first = true
+  for part in value.split(",") {
+    let item = trim(part.to_owned())
+    if item.length() == 0 {
+      continue
+    }
+    if !first {
+      out = out + ", "
+    }
+    first = false
+    out = out + "\"" + item + "\""
+  }
+  out = out + "]"
+  out
+}
+
+///|
+/// True when the key is stored as a TOML inline array.
+fn config_is_array_key(key : String) -> Bool {
+  key == "repository.include" || key == "repository.exclude"
+}
+
+///|
+/// Display a stored TOML value: inline arrays are shown comma-joined, quoted
+/// scalars without their quotes.
+fn config_display_value(raw : String) -> String {
+  let n = raw.length()
+  if n >= 2 && raw.at(0) == '[' && raw.at(n - 1) == ']' {
+    let inner = sub(raw, 1, n - 1)
+    let mut out = ""
+    let mut first = true
+    for part in inner.split(",") {
+      let item = trim(part.to_owned())
+      if item.length() == 0 {
+        continue
+      }
+      let shown = strip_quotes_str(item)
+      if !first {
+        out = out + ","
+      }
+      first = false
+      out = out + shown
+    }
+    out
+  } else {
+    strip_quotes_str(raw)
+  }
+}
+
+///|
+/// Strip one matching pair of double quotes from an already trimmed string.
+fn strip_quotes_str(text : String) -> String {
+  let n = text.length()
+  if n >= 2 && text.at(0) == '"' && text.at(n - 1) == '"' {
+    sub(text, 1, n - 1)
+  } else {
+    text
+  }
 }
 
 ///|
@@ -1644,197 +1848,71 @@ fn[FS : FileSystem] write_config_text(
   fs.write_file(".moonwiki.toml", text)
 }
 
+// ===========================================================================
+// task-7 test/fake seam wrappers
+//
+// An executable package does not export its own trait impls to blackbox test
+// targets, so these concrete-FakeFileSystem wrappers live in package source
+// where the impl is in scope (same pattern as the existing *_fake runners).
+// ===========================================================================
+
 ///|
-/// `config list | get | set`. The repo `.moonwiki.toml` is the only file
-/// touched; forbidden trust-domain keys (base_url / api_key_env / proxy /
-/// pricing) are refused on write.
-pub fn[FS : FileSystem] run_config(
+pub fn run_config_pricing_fake(
   f : ConfigFlags,
-  fs : FS,
+  fs : FakeFileSystem,
   io : Stdio,
 ) -> CliOutcome {
-  let text = match read_config_text(fs) {
-    Ok(t) => t
-    Err(e) => return fs_fail(e, io)
-  }
-  match f.action {
-    "list" => {
-      let lang = match toml_get(text, "project", "language") {
-        Some(v) => v
-        None => "zh"
-      }
-      let out_dir = match toml_get(text, "project", "output") {
-        Some(v) => v
-        None => "wiki"
-      }
-      let partial = match toml_get(text, "quality", "allow_partial") {
-        Some(v) => v
-        None => "false"
-      }
-      if f.json {
-        io.out(
-          json_object([
-            ("kind", json_string("config")),
-            ("action", json_string("list")),
-            ("project.language", json_string(lang)),
-            ("project.output", json_string(out_dir)),
-            ("quality.allow_partial", json_string(partial)),
-          ]),
-        )
-      } else {
-        io.out("project.language = " + lang)
-        io.out("project.output = " + out_dir)
-        io.out("quality.allow_partial = " + partial)
-      }
-      Ok
-    }
-    "get" => {
-      let k = match f.key {
-        Some(s) => s
-        None => {
-          let c = ArgError("config get requires a key")
-          report_outcome(c, io)
-          return c
-        }
-      }
-      let (section, name) = match split_key(k) {
-        Some(pair) => pair
-        None => {
-          let c = ArgError("key must be section.key, e.g. project.language")
-          report_outcome(c, io)
-          return c
-        }
-      }
-      match toml_get(text, section, name) {
-        Some(v) => {
-          if f.json {
-            io.out(
-              json_object([
-                ("kind", json_string("config")),
-                ("action", json_string("get")),
-                ("key", json_string(k)),
-                ("value", json_string(v)),
-              ]),
-            )
-          } else {
-            io.out(v)
-          }
-          Ok
-        }
-        None => {
-          let c = ArgError("config key not found: " + k)
-          report_outcome(c, io)
-          c
-        }
-      }
-    }
-    "set" => {
-      let k = match f.key {
-        Some(s) => s
-        None => {
-          let c = ArgError("config set requires a key")
-          report_outcome(c, io)
-          return c
-        }
-      }
-      let v = match f.value {
-        Some(s) => s
-        None => {
-          let c = ArgError("config set requires a value")
-          report_outcome(c, io)
-          return c
-        }
-      }
-      let (section, name) = match split_key(k) {
-        Some(pair) => pair
-        None => {
-          let c = ArgError("key must be section.key, e.g. project.language")
-          report_outcome(c, io)
-          return c
-        }
-      }
-      // Trust-domain redline: never write these into repo config.
-      if name == "base_url" ||
-        name == "api_key_env" ||
-        name == "proxy" ||
-        name == "pricing" ||
-        section == "model" {
-        let c = ArgError(
-          "refusing to write " +
-          k +
-          " into repo config; set it in user-level config or CLI flags",
-        )
-        report_outcome(c, io)
-        return c
-      }
-      let new_text = toml_set(text, section, name, v)
-      match write_config_text(fs, new_text) {
-        Err(e) => return fs_fail(e, io)
-        Ok(_) => ()
-      }
-      if f.json {
-        io.out(
-          json_object([
-            ("kind", json_string("config")),
-            ("action", json_string("set")),
-            ("key", json_string(k)),
-            ("value", json_string(v)),
-          ]),
-        )
-      } else {
-        io.out("set " + k + " = " + v)
-      }
-      Ok
-    }
-    other => {
-      let c = ArgError("unknown config action: " + other)
-      report_outcome(c, io)
-      c
-    }
-  }
+  run_config_pricing(f, fs, io)
 }
 
-// ===========================================================================
-// doctor
-// ===========================================================================
+///|
+pub fn load_project_config_fake(fs : FakeFileSystem) -> RepoConfig {
+  load_project_config(fs)
+}
 
 ///|
-/// Offline environment checks: cwd is a git repo, and the conventional model
-/// credential env vars are present. The CLI cannot spawn git (cli must not
-/// import platform and the frozen contract exposes no process-spawn SPI), so
-/// doctor stays offline -- a documented deviation in report.md.
-pub fn[FS : FileSystem] run_doctor(
-  f : DoctorFlags,
-  fs : FS,
+pub fn load_pricing_table_fake(
+  fs : FakeFileSystem,
+  path : String,
+) -> PricingLoad {
+  load_pricing_table(fs, path)
+}
+
+///|
+/// Resolve the trusted generate context (repo config + price table) against the
+/// in-memory file system, for L0 assertions on the trust filtering.
+pub fn resolve_generate_trusted_flags_fake(
+  f : GenerateFlags,
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> GenerateFlags {
+  resolve_generate_trusted_flags(f, fs, io)
+}
+
+///|
+/// Resolve the trusted update context against the in-memory file system.
+pub fn resolve_update_trusted_flags_fake(
+  f : UpdateFlags,
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> UpdateFlags {
+  resolve_update_trusted_flags(f, fs, io)
+}
+
+///|
+/// Persisting generate runner with the trusted project context resolved from the
+/// in-memory file system first (the production assembly does the same against
+/// the real file system). Used by the pricing -> --max-cost -> exit 5 e2e test.
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+] run_generate_persist_with_context_fake(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : FakeFileSystem,
   io : Stdio,
 ) -> CliOutcome {
-  let git_repo = fs.exists(".git")
-  let github_token = @env.get_env_var("GITHUB_TOKEN") != None
-  let openai_key = @env.get_env_var("OPENAI_API_KEY") != None
-  let offline = true
-  if f.json {
-    io.out(
-      json_object([
-        ("kind", json_string("doctor")),
-        ("git_repo", json_bool(git_repo)),
-        ("github_token", json_bool(github_token)),
-        ("openai_api_key", json_bool(openai_key)),
-        ("offline", json_bool(offline)),
-      ]),
-    )
-  } else {
-    io.out("doctor: offline environment checks")
-    io.out("")
-    if git_repo {
-      io.out("git_repo: yes")
-    } else {
-      io.out("git_repo: no (run from inside a git repository)")
-    }
-    io.out("github_token: " + (if github_token { "set" } else { "missing" }))
-    io.out("openai_api_key: " + (if openai_key { "set" } else { "missing" }))
-    io.err(
-      "note: doctor runs offline; it cannot execute git or network checks (documented deviation).",
-    )
-  }
-  Ok
+  let resolved = resolve_generate_trusted_flags(f, fs, io)
+  run_generate_persist(resolved, session, fs, io, make_control())
 }

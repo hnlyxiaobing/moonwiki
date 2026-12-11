@@ -301,3 +301,245 @@ test "doctor surfaces drift and missing pages" {
   }
   assert_true(found_missing, msg="missing list contains the unknown package")
 }
+
+// ---------------------------------------------------------------------------
+// task-7: repository config trust-domain scan / value domain / narrowing
+// ---------------------------------------------------------------------------
+
+///|
+fn config_has(items : Array[String], value : String) -> Bool {
+  for item in items {
+    if item == value {
+      return true
+    }
+  }
+  false
+}
+
+///|
+test "scan_repo_config_keys honours safe keys and drops 5 trust-domain classes" {
+  // The five malicious classes from architecture §9.1 / §9.3:
+  //   1. base_url redirect   2. api_key_env (credential)   3. proxy
+  //   4. pricing     5. hiding a model/provider in a forbidden section; plus an
+  //   unknown key that a repository might try to smuggle in.
+  let keys : Array[String] = [
+    "project.language",
+    "model.base_url",
+    "model.api_key_env",
+    "network.proxy",
+    "project.pricing",
+    "model.provider",
+    "index.mode",
+    "repository.include",
+    "repository.exclude",
+  ]
+  let scan = @usecases.scan_repo_config_keys(keys)
+  assert_true(
+    config_has(scan.applied, "project.language"),
+    msg="safe key applied",
+  )
+  assert_true(
+    config_has(scan.applied, "repository.include"),
+    msg="narrowing key applied",
+  )
+  assert_true(
+    config_has(scan.applied, "repository.exclude"),
+    msg="narrowing key applied",
+  )
+  let forbidden : Array[String] = [
+    "model.base_url",
+    "model.api_key_env",
+    "network.proxy",
+    "project.pricing",
+    "model.provider",
+  ]
+  for key in forbidden {
+    assert_true(config_has(scan.ignored, key), msg="forbidden ignored: " + key)
+  }
+  assert_true(config_has(scan.ignored, "index.mode"), msg="unknown ignored")
+  assert_true(
+    scan.warnings.length() >= 6,
+    msg="every dropped key produces a warning",
+  )
+}
+
+///|
+test "classify_config_key separates safe / narrow / forbidden / unknown" {
+  assert_true(
+    @usecases.classify_config_key("project.language").kind == "safe",
+    msg="language safe",
+  )
+  assert_true(
+    @usecases.classify_config_key("repository.include").kind == "narrow",
+    msg="include narrow",
+  )
+  assert_true(
+    @usecases.classify_config_key("model.base_url").kind == "forbidden",
+    msg="model section forbidden",
+  )
+  assert_true(
+    @usecases.classify_config_key("project.api_key_env").kind == "forbidden",
+    msg="credential key forbidden",
+  )
+  assert_true(
+    @usecases.classify_config_key("pricing.models").kind == "forbidden",
+    msg="pricing section forbidden",
+  )
+  assert_true(
+    @usecases.classify_config_key("quality.unknown_thing").kind == "unknown",
+    msg="unknown key",
+  )
+}
+
+///|
+test "validate_config_value enforces safe value domains" {
+  // Accepted values.
+  let accepted : Array[(String, String)] = [
+    ("project.language", "en"),
+    ("project.output", "docs/wiki"),
+    ("project.max_pages", "auto"),
+    ("project.max_pages", "12"),
+    ("repository.include", "src/**,packages/a/**"),
+    ("repository.exclude", "vendor/**"),
+    ("repository.max_files", "1000"),
+    ("repository.max_size_mib", "512"),
+    ("monorepo.scope", "auto"),
+    ("monorepo.scope", "packages:packages/a"),
+    ("monorepo.allow_partial", "true"),
+    ("monorepo.max_deep_packages", "4"),
+    ("quality.require_citations", "true"),
+    ("quality.require_mermaid_check", "false"),
+    ("quality.coverage_warn_below", "0.85"),
+  ]
+  for (key, value) in accepted {
+    match @usecases.validate_config_value(key, value) {
+      Ok(_) => ()
+      Err(e) => abort("valid value rejected: " + key + "=" + value + ": " + e)
+    }
+  }
+  // Rejected values (untrusted repository could otherwise escape the envelope).
+  let rejected : Array[(String, String)] = [
+    ("project.language", ""),
+    ("project.output", "/absolute"),
+    ("project.output", "../escape"),
+    ("project.max_pages", "lots"),
+    ("repository.include", "../escape/**"),
+    ("repository.include", "/etc/**"),
+    ("repository.max_files", "abc"),
+    ("repository.max_size_mib", "-1"),
+    ("monorepo.scope", "everything"),
+    ("monorepo.allow_partial", "yes"),
+    ("quality.coverage_warn_below", "abc"),
+    ("quality.coverage_warn_below", "1.2.3"),
+  ]
+  for (key, value) in rejected {
+    match @usecases.validate_config_value(key, value) {
+      Err(_) => ()
+      Ok(_) => abort("invalid value accepted: " + key + "=" + value)
+    }
+  }
+}
+
+///|
+test "narrow_inventory_limits may narrow but never widen the envelope" {
+  let (files, bytes, warnings) = @usecases.narrow_inventory_limits(
+    1_000, 512L * 1_048_576L, 50_000, 1_073_741_824L,
+  )
+  assert_true(files == 1_000, msg="narrowed file limit kept")
+  assert_true(bytes == 512L * 1_048_576L, msg="narrowed byte limit kept")
+  assert_true(warnings.length() == 0, msg="no warning for narrowing")
+  let (wide_files, wide_bytes, wide_warnings) = @usecases.narrow_inventory_limits(
+    999_999, 2_147_483_648L, 50_000, 1_073_741_824L,
+  )
+  assert_true(wide_files == 50_000, msg="widening clamped to default files")
+  assert_true(
+    wide_bytes == 1_073_741_824L,
+    msg="widening clamped to default bytes",
+  )
+  assert_true(wide_warnings.length() == 2, msg="each clamp warns")
+  let (def_files, def_bytes, _w) = @usecases.narrow_inventory_limits(
+    0, 0L, 50_000, 1_073_741_824L,
+  )
+  assert_true(def_files == 50_000, msg="zero = default files")
+  assert_true(def_bytes == 1_073_741_824L, msg="zero = default bytes")
+}
+
+// ---------------------------------------------------------------------------
+// task-7: environment diagnosis (mw doctor)
+// ---------------------------------------------------------------------------
+
+///|
+fn diagnostic_input_ok() -> @usecases.DiagnosticInput {
+  @usecases.DiagnosticInput::{
+    git_repository: true,
+    project_config_present: true,
+    project_config_ok: true,
+    project_config_warnings: [],
+    project_config_ignored: [],
+    pricing_present: true,
+    pricing_models: ["model-x"],
+    pricing_updated_at: "1780000000000",
+    token_envs_present: ["OPENAI_API_KEY"],
+    token_envs_missing: ["GITHUB_TOKEN"],
+    workspace_writable: true,
+    platform: "posix",
+    cwd: "/work/repo",
+  }
+}
+
+///|
+test "diagnose_environment is clean on a healthy environment" {
+  let report = @usecases.diagnose_environment(diagnostic_input_ok())
+  assert_true(report.failures == 0, msg="no failures")
+  assert_true(report.warnings == 0, msg="no warnings")
+  assert_true(report.checks.length() >= 7, msg="all checks reported")
+  for check in report.checks {
+    assert_true(
+      check.status == "ok",
+      msg="check " + check.name + " should be ok, got " + check.status,
+    )
+  }
+}
+
+///|
+test "diagnose_environment fails without git or a writable workspace" {
+  let bad = @usecases.DiagnosticInput::{
+    git_repository: false,
+    project_config_present: false,
+    project_config_ok: true,
+    project_config_warnings: [],
+    project_config_ignored: [
+      "model.base_url", "network.proxy",
+    ],
+    pricing_present: false,
+    pricing_models: [],
+    pricing_updated_at: "",
+    token_envs_present: [],
+    token_envs_missing: ["OPENAI_API_KEY"],
+    workspace_writable: false,
+    platform: "",
+    cwd: ".",
+  }
+  let report = @usecases.diagnose_environment(bad)
+  assert_true(report.failures == 2, msg="two failures: git + workspace")
+  assert_true(report.warnings >= 5, msg="missing config/pricing/token warns")
+  let mut saw_trust_warning = false
+  for check in report.checks {
+    if check.name == "config_trust" && check.status == "warn" {
+      saw_trust_warning = true
+      assert_true(
+        check.message.contains("model.base_url"),
+        msg="trust warning names the ignored keys",
+      )
+    }
+    // Credential checks carry the variable NAME only, never a value.
+    if check.name == "credentials" {
+      assert_true(
+        check.message.contains("OPENAI_API_KEY") ||
+        check.message.contains("credential"),
+        msg="credentials check mentions the variable names",
+      )
+    }
+  }
+  assert_true(saw_trust_warning, msg="ignored trust keys surfaced as a warning")
+}

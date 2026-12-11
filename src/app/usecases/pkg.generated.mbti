@@ -17,7 +17,13 @@ import {
 }
 
 // Values
+pub fn classify_config_key(String) -> ConfigKeyFinding
+
+pub fn diagnose_environment(DiagnosticInput) -> DiagnosticReport
+
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] doctor(Services[G, M, E, P], DoctorOptions, C) -> Result[DoctorReport, UseCaseError]
+
+pub fn format_micro_usd(Int64) -> String
 
 pub fn from_change(@change.ChangeError) -> UseCaseError
 
@@ -41,7 +47,29 @@ pub fn from_spi(@spi.SpiError) -> UseCaseError
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] generate(Services[G, M, E, P], GenerateOptions, C) -> Result[GenerateReport, UseCaseError]
 
+pub fn make_model_price(String, Int64, Int64) -> Result[ModelPrice, String]
+
+pub fn make_pricing_table(String, String, Array[ModelPrice]) -> PricingTable
+
+pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
+
+pub fn parse_usd_micros(String) -> Result[Int64, String]
+
+pub fn price_per_1k_of_micro_usd_per_million(Int64) -> Double
+
+pub fn pricing_ceiling_micro_usd_per_million(PricingTable, String) -> Int64?
+
+pub fn pricing_find(PricingTable, String) -> ModelPrice?
+
+pub fn pricing_model_names(PricingTable) -> Array[String]
+
+pub fn pricing_price_per_1k(PricingTable, String) -> Double?
+
+pub fn pricing_provenance(PricingTable) -> String
+
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] rebuild_index(Services[G, M, E, P], IndexOptions, C) -> Result[IndexReport, UseCaseError]
+
+pub fn scan_repo_config_keys(Array[String]) -> ConfigScan
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] search(Services[G, M, E, P], SearchOptions, C) -> Result[SearchReport, UseCaseError]
 
@@ -51,9 +79,18 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(Serv
 
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_config(Services[G, M, E, P], ConfigOptions, C) -> Result[ConfigReport, UseCaseError]
 
+pub fn validate_config_value(String, String) -> Result[Unit, String]
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct ConfigKeyFinding {
+  key : String
+  kind : String
+  reason : String
+}
+
 pub(all) struct ConfigOptions {
   run_id : String
   repo_config : RepoConfigView
@@ -67,9 +104,45 @@ pub(all) struct ConfigReport {
   repo_ok : Bool
 }
 
+pub(all) struct ConfigScan {
+  findings : Array[ConfigKeyFinding]
+  applied : Array[String]
+  ignored : Array[String]
+  warnings : Array[String]
+}
+
 pub(all) struct ConfigViolation {
   key : String
   reason : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DiagnosticCheck {
+  name : String
+  status : String
+  message : String
+}
+
+pub(all) struct DiagnosticInput {
+  git_repository : Bool
+  project_config_present : Bool
+  project_config_ok : Bool
+  project_config_warnings : Array[String]
+  project_config_ignored : Array[String]
+  pricing_present : Bool
+  pricing_models : Array[String]
+  pricing_updated_at : String
+  token_envs_present : Array[String]
+  token_envs_missing : Array[String]
+  workspace_writable : Bool
+  platform : String
+  cwd : String
+}
+
+pub(all) struct DiagnosticReport {
+  checks : Array[DiagnosticCheck]
+  failures : Int32
+  warnings : Int32
 }
 
 pub(all) struct DoctorOptions {
@@ -151,12 +224,26 @@ pub(all) struct IndexReport {
   partial : Bool
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelPrice {
+  model : String
+  input_micro_usd_per_million : Int64
+  output_micro_usd_per_million : Int64
+}
+
 pub(all) struct PageValidationResult {
   page_id : String
   is_ok : Bool
   error_count : Int32
   warning_count : Int32
   unverified : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PricingTable {
+  source : String
+  updated_at : String
+  prices : Array[ModelPrice]
 }
 
 pub(all) struct RepoConfigView {

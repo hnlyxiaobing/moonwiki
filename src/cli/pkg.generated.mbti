@@ -4,12 +4,27 @@ package "hnlyxiaobing/moonwiki/src/cli"
 import {
   "hnlyxiaobing/moonwiki/src/api/session",
   "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/usecases",
 }
 
 // Values
+pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824
+
+pub const DEFAULT_MAX_FILES : Int32 = 50000
+
+pub const PRICING_CONFIG_PATH : String = ".moonwiki/pricing.toml"
+
+pub const PROJECT_CONFIG_PATH : String = ".moonwiki.toml"
+
+pub fn apply_repo_config_to_generate_flags(GenerateFlags, RepoConfig) -> GenerateFlags
+
+pub fn apply_repo_config_to_update_flags(UpdateFlags, RepoConfig) -> UpdateFlags
+
 pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.FakeCancellationToken], Array[String])
 
 pub fn capturing_stdio() -> (Stdio, Array[String], Array[String])
+
+pub fn clamp_inventory_flags(Int32, Int32, Stdio) -> (Int32, Int32)
 
 pub fn classify_generate_outcome(Bool, Array[String], Int32, Int32, Bool) -> CliOutcome
 
@@ -20,6 +35,8 @@ pub fn default_control() -> @session.RunControl[@spi.RecordingProgressSink, @spi
 pub fn dry_generate_flags(String) -> GenerateFlags
 
 pub fn dry_update_flags(String) -> UpdateFlags
+
+pub fn empty_repo_config() -> RepoConfig
 
 pub fn exit_code_of(CliOutcome) -> Int32
 
@@ -37,6 +54,14 @@ pub fn json_object(Array[(String, String)]) -> String
 
 pub fn json_string(String) -> String
 
+pub fn[FS : FileSystem] load_pricing_table(FS, String) -> PricingLoad
+
+pub fn load_pricing_table_fake(FakeFileSystem, String) -> PricingLoad
+
+pub fn[FS : FileSystem] load_project_config(FS) -> RepoConfig
+
+pub fn load_project_config_fake(FakeFileSystem) -> RepoConfig
+
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
 
 pub fn ndjson_of_event(@spi.RunEvent) -> String
@@ -44,6 +69,12 @@ pub fn ndjson_of_event(@spi.RunEvent) -> String
 pub fn no_source_generate_flags() -> GenerateFlags
 
 pub fn parse_args(Array[String]) -> Result[Command, String]
+
+pub fn parse_pricing_toml(String, String) -> PricingLoad
+
+pub fn parse_project_config(String) -> RepoConfig
+
+pub fn pricing_template() -> String
 
 pub fn print_usage(Stdio) -> Unit
 
@@ -67,9 +98,23 @@ pub fn recover_workspace_real(String, Stdio) -> CliOutcome
 
 pub fn redact_secret(String) -> String
 
+pub fn report_project_config_warnings(RepoConfig, Stdio) -> Unit
+
+pub fn[FS : FileSystem] resolve_generate_trusted_flags(GenerateFlags, FS, Stdio) -> GenerateFlags
+
+pub fn resolve_generate_trusted_flags_fake(GenerateFlags, FakeFileSystem, Stdio) -> GenerateFlags
+
+pub fn[FS : FileSystem] resolve_update_trusted_flags(UpdateFlags, FS, Stdio) -> UpdateFlags
+
+pub fn resolve_update_trusted_flags_fake(UpdateFlags, FakeFileSystem, Stdio) -> UpdateFlags
+
 pub fn[FS : FileSystem] run_config(ConfigFlags, FS, Stdio) -> CliOutcome
 
 pub fn run_config_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[FS : FileSystem] run_config_pricing(ConfigFlags, FS, Stdio) -> CliOutcome
+
+pub fn run_config_pricing_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[FS : FileSystem] run_doctor(DoctorFlags, FS, Stdio) -> CliOutcome
 
@@ -92,6 +137,8 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> (CliOutcome, Array[String])
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_real(GenerateFlags, @session.Session[G, M, E], RealFileSystem, Stdio, String) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_context_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 
@@ -137,6 +184,8 @@ pub fn search_finished_json(String, String, Int32, Int32, Bool) -> String
 
 pub fn validate_finished_json(String, Bool, Bool, Int32, Int32, Int32) -> String
 
+pub fn validate_pricing_model_name(String) -> Result[Unit, String]
+
 // Errors
 
 // Types and methods
@@ -169,6 +218,11 @@ pub struct ConfigFlags {
   value : String?
   json : Bool
   verbose : Bool
+  pricing_action : String
+  pricing_path : String
+  pricing_model : String?
+  pricing_input : String?
+  pricing_output : String?
 }
 
 pub struct DoctorFlags {
@@ -217,6 +271,13 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  lang_set : Bool
+  out_set : Bool
+  cfg_include : Array[String]
+  cfg_exclude : Array[String]
+  cfg_max_files : Int32
+  cfg_max_size_bytes : Int32
+  price_per_1k : Double?
 }
 
 pub struct IndexFlags {
@@ -234,6 +295,14 @@ pub struct JsonProgressSink {
 
 type NavEntry
 
+pub(all) struct PricingLoad {
+  present : Bool
+  table : @usecases.PricingTable?
+  warnings : Array[String]
+}
+
+type PricingRows
+
 pub(all) struct PublishReceipt {
   warnings : Array[String]
 }
@@ -243,6 +312,28 @@ pub(all) struct PublishRecoveryView {
 }
 
 pub struct RealFileSystem {
+}
+
+pub(all) struct RepoConfig {
+  present : Bool
+  valid : Bool
+  language : String?
+  output : String?
+  max_pages : String?
+  include_globs : Array[String]
+  exclude_globs : Array[String]
+  max_files : Int32
+  max_size_mib : Int32
+  scope : String?
+  allow_partial : Bool?
+  max_deep_packages : Int32?
+  require_citations : Bool?
+  require_mermaid_check : Bool?
+  coverage_warn_below : String?
+  applied_keys : Array[String]
+  ignored_keys : Array[String]
+  ignored_trust_keys : Array[String]
+  warnings : Array[String]
 }
 
 pub struct SearchFlags {
@@ -284,6 +375,12 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_cost : String?
   scope : String?
+  lang_set : Bool
+  cfg_include : Array[String]
+  cfg_exclude : Array[String]
+  cfg_max_files : Int32
+  cfg_max_size_bytes : Int32
+  price_per_1k : Double?
 }
 
 pub struct ValidateFlags {
@@ -306,4 +403,5 @@ pub trait FileSystem {
   fn mkdir_p(Self, String) -> Result[Unit, FsError]
   fn recover_publish(Self, String) -> Result[PublishRecoveryView, @session.SessionError]
   fn publish_artifacts(Self, String, String, Array[@session.PublishArtifact], String) -> Result[PublishReceipt, @session.SessionError]
+  fn read_workspace_state(Self, String) -> Result[@session.WorkspaceState?, @session.SessionError]
 }

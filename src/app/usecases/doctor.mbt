@@ -120,3 +120,193 @@ pub fn[
     warnings,
   })
 }
+
+// ===========================================================================
+// task-7: environment diagnosis for \`mw doctor\` (product-spec §6.1)
+//
+// The entry layer collects primitive facts (git worktree presence, parsed
+// project config scan, price-table summary, named credential env-var presence,
+// workspace writability probe, platform/cwd) and this pure function turns them
+// into ordered checks with actionable messages and a deterministic failure
+// count. No I/O, no environment read, no clock and no credential VALUE ever
+// enters this layer: token checks carry only the variable NAME.
+// ===========================================================================
+
+///|
+fn diagnostic_check(
+  name : String,
+  status : String,
+  message : String,
+) -> DiagnosticCheck {
+  DiagnosticCheck::{ name, status, message, }
+}
+
+///|
+fn diagnostic_join_comma(items : Array[String]) -> String {
+  let mut out = ""
+  let mut first = true
+  for item in items {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + item
+  }
+  out
+}
+
+///|
+/// Evaluate the environment diagnosis from primitive facts. Check order is fixed
+/// (git -> project config -> config trust -> pricing -> credentials -> workspace
+/// -> platform -> model config) so the output is deterministic for a given
+/// machine state.
+///
+/// Status semantics:
+///   * \`fail\` -> the environment cannot run a real generation (cli exit 2);
+///   * \`warn\` -> usable but incomplete (optional config / pricing / token absent);
+///   * \`ok\`   -> the check passed.
+pub fn diagnose_environment(input : DiagnosticInput) -> DiagnosticReport {
+  let checks : Array[DiagnosticCheck] = []
+  if input.git_repository {
+    checks.push(
+      diagnostic_check(
+        "git_repository", "ok", "inside a git repository (the entry zone cannot execute git; presence only)",
+      ),
+    )
+  } else {
+    checks.push(
+      diagnostic_check(
+        "git_repository", "fail", "not a git repository: run from the repository root (or pass a repository source to mw generate)",
+      ),
+    )
+  }
+  if input.project_config_present {
+    if input.project_config_ok {
+      checks.push(
+        diagnostic_check(
+          "project_config", "ok", ".moonwiki.toml parsed; only whitelisted safe preferences are honoured",
+        ),
+      )
+    } else {
+      checks.push(
+        diagnostic_check(
+          "project_config", "fail", ".moonwiki.toml has invalid values; fix them (mw config list shows the effective config)",
+        ),
+      )
+    }
+  } else {
+    checks.push(
+      diagnostic_check(
+        "project_config", "warn", "no .moonwiki.toml (optional; run mw init to scaffold a safe template)",
+      ),
+    )
+  }
+  if input.project_config_ignored.length() > 0 {
+    checks.push(
+      diagnostic_check(
+        "config_trust",
+        "warn",
+        "ignored " +
+        input.project_config_ignored.length().to_string() +
+        " untrusted repository config key(s) (values never read): " +
+        diagnostic_join_comma(input.project_config_ignored),
+      ),
+    )
+  } else {
+    checks.push(
+      diagnostic_check(
+        "config_trust", "ok", "no untrusted keys in the repository config (trust domain enforced)",
+      ),
+    )
+  }
+  if input.pricing_present {
+    if input.pricing_models.length() > 0 {
+      let updated = if input.pricing_updated_at.length() == 0 {
+        "unspecified"
+      } else {
+        input.pricing_updated_at
+      }
+      checks.push(
+        diagnostic_check(
+          "pricing",
+          "ok",
+          "pricing table loaded (models: " +
+          diagnostic_join_comma(input.pricing_models) +
+          "; updated_at: " +
+          updated +
+          ")",
+        ),
+      )
+    } else {
+      checks.push(
+        diagnostic_check(
+          "pricing", "warn", "pricing table has no model rows; add one with mw config pricing set <model> <input_usd_per_million> <output_usd_per_million>",
+        ),
+      )
+    }
+  } else {
+    checks.push(
+      diagnostic_check(
+        "pricing", "warn", "no .moonwiki/pricing.toml (needed only for --max-cost; run mw config pricing init)",
+      ),
+    )
+  }
+  if input.token_envs_present.length() > 0 {
+    checks.push(
+      diagnostic_check(
+        "credentials",
+        "ok",
+        "provider credential env var(s) present: " +
+        diagnostic_join_comma(input.token_envs_present) +
+        " (values are never read or printed)",
+      ),
+    )
+  } else {
+    checks.push(
+      diagnostic_check(
+        "credentials", "warn", "no known provider credential env var detected; name one with --token-env <ENV> for a real run",
+      ),
+    )
+  }
+  if input.workspace_writable {
+    checks.push(
+      diagnostic_check(
+        "workspace", "ok", "workspace is writable (tool directory probe succeeded)",
+      ),
+    )
+  } else {
+    checks.push(
+      diagnostic_check(
+        "workspace", "fail", "workspace is not writable: check permissions / free disk space and the current directory",
+      ),
+    )
+  }
+  if input.platform.length() > 0 {
+    checks.push(
+      diagnostic_check(
+        "platform",
+        "ok",
+        "platform=" + input.platform + " cwd=" + input.cwd,
+      ),
+    )
+  } else {
+    checks.push(
+      diagnostic_check("platform", "warn", "platform could not be determined"),
+    )
+  }
+  checks.push(
+    diagnostic_check(
+      "model_config", "ok", "model/provider are per-run flags (--model/--provider); no persisted user-level model config in M2 (documented deviation)",
+    ),
+  )
+  let mut failures = 0
+  let mut warnings = 0
+  for check in checks {
+    if check.status == "fail" {
+      failures = failures + 1
+    } else if check.status == "warn" {
+      warnings = warnings + 1
+    }
+  }
+  DiagnosticReport::{ checks, failures, warnings, }
+}

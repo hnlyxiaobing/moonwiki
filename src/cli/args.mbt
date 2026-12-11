@@ -54,6 +54,21 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  /// True when \`--lang\` appeared on the command line. The repository
+  /// \`.moonwiki.toml\` may supply a safe default language only when the CLI did
+  /// not (CLI > repo-config precedence, architecture §9.1).
+  lang_set : Bool
+  /// True when \`--out\` appeared on the command line (same precedence rule).
+  out_set : Bool
+  /// Resolved trust-filtered repository-config narrowing (empty = built-in
+  /// defaults). Filled by the cli assembly layer, never by the parser.
+  cfg_include : Array[String]
+  cfg_exclude : Array[String]
+  cfg_max_files : Int32
+  cfg_max_size_bytes : Int32
+  /// Resolved per-1k USD price from the user-maintained price table (None when
+  /// no table/model is configured). Filled by the cli assembly layer.
+  price_per_1k : Double?
 }
 
 ///|
@@ -82,6 +97,15 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_cost : String?
   scope : String?
+  /// True when `--lang` appeared on the command line (CLI > repo-config).
+  lang_set : Bool
+  /// Resolved trust-filtered repository-config narrowing (see GenerateFlags).
+  cfg_include : Array[String]
+  cfg_exclude : Array[String]
+  cfg_max_files : Int32
+  cfg_max_size_bytes : Int32
+  /// Resolved per-1k USD price from the user-maintained price table.
+  price_per_1k : Double?
 }
 
 ///|
@@ -124,13 +148,23 @@ pub struct IndexFlags {
 }
 
 ///|
-/// Flags for `config <action>`. action ∈ {list, get, set}.
+/// Flags for `config <action>`. action ∈ {list, get, set, pricing}.
 pub struct ConfigFlags {
   action : String
   key : String?
   value : String?
   json : Bool
   verbose : Bool
+  /// Sub-action for `config pricing <init|set|list>` (empty otherwise).
+  pricing_action : String
+  /// Optional explicit price-table path (default `.moonwiki/pricing.toml`).
+  pricing_path : String
+  /// `config pricing set` model id.
+  pricing_model : String?
+  /// `config pricing set` input price, USD per million tokens.
+  pricing_input : String?
+  /// `config pricing set` output price, USD per million tokens.
+  pricing_output : String?
 }
 
 ///|
@@ -237,7 +271,9 @@ fn parse_generate(
 ) -> Result[Command, String] {
   let mut source : String? = None
   let mut out = "wiki"
+  let mut out_set = false
   let mut lang = "zh"
+  let mut lang_set = false
   let mut dry_run = false
   let mut model = ""
   let mut provider = ""
@@ -275,13 +311,19 @@ fn parse_generate(
       }
     } else if a == "--out" {
       match take_value(argv, i, "--out") {
-        Ok(v) => out = v
+        Ok(v) => {
+          out = v
+          out_set = true
+        }
         Err(e) => return Err(e)
       }
       i = i + 1
     } else if a == "--lang" {
       match take_value(argv, i, "--lang") {
-        Ok(v) => lang = v
+        Ok(v) => {
+          lang = v
+          lang_set = true
+        }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -444,6 +486,13 @@ fn parse_generate(
     max_cost,
     scope,
     source_links,
+    lang_set,
+    out_set,
+    cfg_include: [],
+    cfg_exclude: [],
+    cfg_max_files: 0,
+    cfg_max_size_bytes: 0,
+    price_per_1k: None,
   }
   Ok(Generate(flags))
 }
@@ -458,6 +507,7 @@ fn parse_update(
   let mut source : String? = None
   let mut snapshot : String? = None
   let mut lang = "zh"
+  let mut lang_set = false
   let mut dry_run = false
   let mut model = ""
   let mut provider = ""
@@ -496,7 +546,10 @@ fn parse_update(
       i = i + 1
     } else if a == "--lang" {
       match take_value(argv, i, "--lang") {
-        Ok(v) => lang = v
+        Ok(v) => {
+          lang = v
+          lang_set = true
+        }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -632,6 +685,12 @@ fn parse_update(
     max_tokens,
     max_cost,
     scope,
+    lang_set,
+    cfg_include: [],
+    cfg_exclude: [],
+    cfg_max_files: 0,
+    cfg_max_size_bytes: 0,
+    price_per_1k: None,
   }
   Ok(Update(flags))
 }
@@ -834,9 +893,12 @@ fn parse_config(
 ) -> Result[Command, String] {
   let n = argv.length()
   if start >= n {
-    return Err("config requires an action: list | get | set")
+    return Err("config requires an action: list | get | set | pricing")
   }
   let action = argv[start]
+  if action == "pricing" {
+    return parse_config_pricing(argv, start + 1, json_in, verbose_in)
+  }
   if action != "list" && action != "get" && action != "set" {
     return Err("unknown config action: " + action)
   }
@@ -871,7 +933,92 @@ fn parse_config(
   if action == "set" && (key == None || value == None) {
     return Err("config set requires a key and a value")
   }
-  Ok(Config(ConfigFlags::{ action, key, value, json, verbose, }))
+  Ok(Config(ConfigFlags::{
+    action,
+    key,
+    value,
+    json,
+    verbose,
+    pricing_action: "",
+    pricing_path: ".moonwiki/pricing.toml",
+    pricing_model: None,
+    pricing_input: None,
+    pricing_output: None,
+  }))
+}
+
+///|
+/// Parse \`config pricing <init|set|list> [flags]\` (task-7).
+///
+/// \`set\` takes exactly three positionals: the model id, the input price and the
+/// output price in USD per million tokens (product-spec §6.5 schema). The price
+/// table path defaults to \`.moonwiki/pricing.toml\` and can be overridden with
+/// \`--pricing-path <path>\` for tests / non-default worktrees.
+fn parse_config_pricing(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let n = argv.length()
+  if start >= n {
+    return Err("config pricing requires a subcommand: init | set | list")
+  }
+  let sub = argv[start]
+  if sub != "init" && sub != "set" && sub != "list" {
+    return Err("unknown pricing subcommand: " + sub)
+  }
+  let positionals : Array[String] = []
+  let mut pricing_path = ".moonwiki/pricing.toml"
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let mut i = start + 1
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      positionals.push(a)
+    } else if a == "--pricing-path" {
+      match take_value(argv, i, "--pricing-path") {
+        Ok(v) => pricing_path = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for config pricing: " + a)
+    }
+    i = i + 1
+  }
+  let mut model : String? = None
+  let mut input : String? = None
+  let mut output : String? = None
+  if sub == "set" {
+    if positionals.length() != 3 {
+      return Err(
+        "config pricing set requires: <model> <input_usd_per_million> <output_usd_per_million>",
+      )
+    }
+    model = Some(positionals[0])
+    input = Some(positionals[1])
+    output = Some(positionals[2])
+  } else if positionals.length() != 0 {
+    return Err("config pricing " + sub + " takes no positional arguments")
+  }
+  Ok(Config(ConfigFlags::{
+    action: "pricing",
+    key: None,
+    value: None,
+    json,
+    verbose,
+    pricing_action: sub,
+    pricing_path,
+    pricing_model: model,
+    pricing_input: input,
+    pricing_output: output,
+  }))
 }
 
 ///|

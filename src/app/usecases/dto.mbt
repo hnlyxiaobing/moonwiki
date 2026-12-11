@@ -482,3 +482,104 @@ pub(all) struct DoctorReport {
   is_consistent : Bool
   warnings : Array[String]
 }
+
+// ===========================================================================
+// task-7: pricing-table / config-trust / environment-diagnosis DTOs
+//
+// These are additive M3 (task-7) contracts. They carry no behaviour: the pure
+// semantics live in pricing.mbt / config.mbt / doctor.mbt, and the entry layer
+// (cli) parses user input into them through the api:session re-export wall.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// pricing table (product-spec §6.5 / §10.2)
+// ---------------------------------------------------------------------------
+
+///|
+/// One user-maintained model price row, in integer micro-USD per million tokens
+/// (exact; no floating-point rounding in the trust/budget decision).
+#derive(Eq, Debug)
+pub(all) struct ModelPrice {
+  model : String
+  input_micro_usd_per_million : Int64
+  output_micro_usd_per_million : Int64
+}
+
+///|
+/// A parsed user-maintained price table. \`source\` and \`updated_at\` are
+/// provenance strings only (reported by the cli / doctor, never used for
+/// accounting); \`prices\` keeps the caller order.
+#derive(Eq, Debug)
+pub(all) struct PricingTable {
+  source : String
+  updated_at : String
+  prices : Array[ModelPrice]
+}
+
+// ---------------------------------------------------------------------------
+// repository-config trust scan
+// ---------------------------------------------------------------------------
+
+///|
+/// One classified repository-config key with a primitive \`kind\` spelling
+/// (\`"safe"\` / \`"narrow"\` / \`"forbidden"\` / \`"unknown"\`).
+#derive(Eq, Debug)
+pub(all) struct ConfigKeyFinding {
+  key : String
+  kind : String
+  reason : String
+}
+
+///|
+/// Result of scanning a repository config: honoured keys, dropped keys and
+/// actionable warnings. The scan never retains a dropped value.
+pub(all) struct ConfigScan {
+  findings : Array[ConfigKeyFinding]
+  applied : Array[String]
+  ignored : Array[String]
+  warnings : Array[String]
+}
+
+// ---------------------------------------------------------------------------
+// environment diagnosis (mw doctor, product-spec §6.1)
+// ---------------------------------------------------------------------------
+
+///|
+/// One environment check. \`status\` is a primitive spelling:
+/// \`"ok"\` / \`"warn"\` / \`"fail"\` (failures map to exit code 2 at the cli).
+#derive(Eq, Debug)
+pub(all) struct DiagnosticCheck {
+  name : String
+  status : String
+  message : String
+}
+
+///|
+/// Primitive environment facts collected at the entry boundary (no I/O or env
+/// read happens in this layer, and no credential VALUE is ever carried: only
+/// the presence of a named environment variable).
+pub(all) struct DiagnosticInput {
+  git_repository : Bool
+  project_config_present : Bool
+  project_config_ok : Bool
+  project_config_warnings : Array[String]
+  project_config_ignored : Array[String]
+  pricing_present : Bool
+  pricing_models : Array[String]
+  pricing_updated_at : String
+  token_envs_present : Array[String]
+  token_envs_missing : Array[String]
+  workspace_writable : Bool
+  platform : String
+  cwd : String
+}
+
+///|
+/// Result of the environment diagnosis: every check in deterministic order plus
+/// failure / warning counts (the cli maps \`failures > 0\` to exit code 2).
+pub(all) struct DiagnosticReport {
+  checks : Array[DiagnosticCheck]
+  failures : Int32
+  warnings : Int32
+}
+

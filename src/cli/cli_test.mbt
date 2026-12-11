@@ -900,3 +900,326 @@ test "validate --json emits run_finished with exit_status 6 on issues" {
     msg="is_ok false in json",
   )
 }
+
+// ===========================================================================
+// task-7: init idempotency / typed config refusal / doctor / price table wiring
+// ===========================================================================
+
+///|
+test "init is idempotent: existing files are never overwritten" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push((".moonwiki.toml", "# pre-existing user config\nlanguage = \"xx\"\n"))
+  let (io, out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_init_fake(fs, io)
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="init -> exit 0")
+  assert_true(
+    any_contains(out, "skipped (already exists, not overwritten): .moonwiki.toml"),
+    msg="existing config reported as skipped",
+  )
+  let mut preserved = false
+  for (path, content) in files {
+    if path == ".moonwiki.toml" {
+      preserved = content == "# pre-existing user config\nlanguage = \"xx\"\n"
+    }
+  }
+  assert_true(preserved, msg="existing .moonwiki.toml untouched")
+  // The other templates are still written, and the .gitignore suggestion is in.
+  let mut wrote_pricing = false
+  let mut wrote_gitignore = false
+  for (path, _content) in files {
+    if path == ".moonwiki/pricing.toml" {
+      wrote_pricing = true
+    }
+    if path == ".moonwiki/.gitignore" {
+      wrote_gitignore = true
+    }
+  }
+  assert_true(wrote_pricing, msg="pricing template written")
+  assert_true(wrote_gitignore, msg="gitignore suggestion written")
+}
+
+///|
+test "config set refuses every restricted trust-domain key (exit 2)" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push((".moonwiki.toml", "[project]\nlanguage = \"en\"\n"))
+  let restricted : Array[String] = [
+    "model.base_url",
+    "model.api_key_env",
+    "model.api_key",
+    "model.model",
+    "model.provider",
+    "network.proxy",
+    "network.no_proxy",
+    "network.ca_bundle",
+    "network.auth",
+    "project.pricing",
+    "pricing.models",
+    "project.token_env",
+  ]
+  for key in restricted {
+    let (io, _out, err) = @cli.capturing_stdio()
+    let outcome = @cli.run_config_fake(
+      must_config(["mw", "config", "set", key, "leaked-value"]),
+      fs,
+      io,
+    )
+    assert_true(
+      @cli.exit_code_of(outcome) == 2,
+      msg="restricted key -> exit 2: " + key,
+    )
+    assert_true(
+      any_contains(err, "refusing"),
+      msg="restricted key refusal names the trust domain: " + key,
+    )
+  }
+  // The file was never modified by a refused write.
+  for (path, content) in files {
+    if path == ".moonwiki.toml" {
+      assert_true(
+        content == "[project]\nlanguage = \"en\"\n",
+        msg="refused writes never touch the repository config",
+      )
+    }
+  }
+}
+
+///|
+test "config set rejects unknown keys and invalid safe values (exit 2)" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let unknown = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "quality.unknown", "1"]),
+    fs,
+    @cli.capturing_stdio().0,
+  )
+  assert_true(@cli.exit_code_of(unknown) == 2, msg="unknown key -> exit 2")
+  let (io, _out, err) = @cli.capturing_stdio()
+  let bad_value = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "project.output", "../escape"]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(bad_value) == 2, msg="bad value -> exit 2")
+  assert_true(
+    any_contains(err, "portable workspace-relative path"),
+    msg="actionable value error",
+  )
+}
+
+///|
+test "config set/get round-trips an inline array narrowing key" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let set = @cli.run_config_fake(
+    must_config([
+      "mw", "config", "set", "repository.exclude", "vendor/**,dist/**",
+    ]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(set) == 0, msg="array set -> exit 0")
+  let mut raw = ""
+  for (path, content) in files {
+    if path == ".moonwiki.toml" {
+      raw = content
+    }
+  }
+  assert_true(
+    str_contains(raw, "exclude = [\"vendor/**\", \"dist/**\"]"),
+    msg="inline array written",
+  )
+  let (io2, out2, _e2) = @cli.capturing_stdio()
+  let get = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "repository.exclude"]), fs, io2,
+  )
+  assert_true(@cli.exit_code_of(get) == 0, msg="array get -> exit 0")
+  assert_true(
+    out2.length() == 1 && out2[0] == "vendor/**,dist/**",
+    msg="array value displayed comma-joined",
+  )
+}
+
+///|
+test "doctor exits 0 in a git repository and 2 outside one" {
+  let (fs, _files, dirs) = @cli.fake_file_system()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let outside = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), fs, io)
+  assert_true(@cli.exit_code_of(outside) == 2, msg="no git repo -> exit 2")
+  assert_true(any_contains(err, "not a git repository"), msg="actionable git failure")
+  dirs.push(".git")
+  let (io2, out2, _e2) = @cli.capturing_stdio()
+  let inside = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), fs, io2)
+  assert_true(@cli.exit_code_of(inside) == 0, msg="git repo -> exit 0")
+  assert_true(any_contains(out2, "doctor: ok"), msg="doctor summary")
+  assert_true(any_contains(out2, "git_repo: yes"), msg="git check line")
+}
+
+// --- price table -> --max-cost hard cap (exit 5) ---------------------------
+
+///|
+fn budget_fixture_git() -> @spi.FakeGitAccess {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "README.md",
+      content: @encoding/utf8.encode("# Demo\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/a/package.json",
+      content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/a/src/a.ts",
+      content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/b/package.json",
+      content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/b/src/b.ts",
+      content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/c/package.json",
+      content: @encoding/utf8.encode("{\"name\":\"c\"}").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/c/src/c.ts",
+      content: @encoding/utf8.encode("export const c = 3;\n").to_array(),
+    },
+  ]
+  must_spi(@spi.FakeGitAccess::make(files, None, None), "budget fixture git")
+}
+
+///|
+fn budget_resp(index : Int32) -> @spi.ModelResponse {
+  let usage = must_spi(@spi.Usage::make(60_000, 40_000, 100_000), "usage")
+  @spi.ModelResponse::make(
+    "# Page " + index.to_string() + "\n\nbody",
+    @spi.FinishReason::Stop,
+    usage,
+    false,
+  )
+}
+
+///|
+fn budget_script(n : Int32) -> Array[@spi.ModelResponse] {
+  let script : Array[@spi.ModelResponse] = []
+  let mut i = 0
+  while i < n {
+    script.push(budget_resp(i))
+    i = i + 1
+  }
+  script
+}
+
+///|
+/// 10 USD per million tokens (both directions) => 0.01 USD per 1k tokens.
+/// One page's actual usage is 100k tokens => 100 cents; --max-cost 1.5 caps at
+/// 150 cents, so the second settled page already exceeds it and the third
+/// attempt is refused by the ledger (graceful stop, exit 5).
+fn budget_session() -> (
+  @session.Session[
+    @spi.FakeGitAccess,
+    @spi.RecordingModelProvider,
+    @spi.RecordingEmbeddingProvider,
+  ],
+  @spi.RecordingModelProvider,
+) {
+  let git = budget_fixture_git()
+  let model = @spi.RecordingModelProvider::make(model_caps(), budget_script(8))
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "en"),
+    git,
+    model,
+    embedding,
+  )
+  (session, model)
+}
+
+///|
+test "price table makes --max-cost a real hard cap (exit 5, pages preserved)" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(
+    (
+      ".moonwiki/pricing.toml",
+      "[models.\"model-x\"]\ninput_usd_per_million = 10\noutput_usd_per_million = 10\n",
+    ),
+  )
+  let (session, model) = budget_session()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = must_generate([
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.5",
+  ])
+  let outcome = @cli.run_generate_persist_with_context_fake(flags, session, fs, io)
+  let calls = model.recorded_count()
+  session.close()
+  assert_true(
+    @cli.exit_code_of(outcome) == 5,
+    msg="budget cap -> exit 5, got " + @cli.exit_code_of(outcome).to_string(),
+  )
+  assert_true(calls >= 1, msg="at least one model call succeeded")
+  assert_true(
+    any_contains(err, "budget exhausted"),
+    msg="graceful budget stop reports a warning",
+  )
+  assert_true(
+    any_contains(err, "pricing: using"),
+    msg="pricing provenance is reported",
+  )
+  let mut pages = 0
+  let mut report = false
+  for (path, _content) in files {
+    if path.has_prefix("wiki/") && path.has_suffix(".md") {
+      pages = pages + 1
+    }
+    if path == "wiki/report.json" {
+      report = true
+    }
+  }
+  assert_true(pages >= 1, msg="completed pages are preserved")
+  assert_true(report, msg="partial run still writes report.json")
+}
+
+///|
+test "--max-cost without a price table is refused (exit 2) with a hint" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (session, model) = budget_session()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = must_generate([
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.0",
+  ])
+  let outcome = @cli.run_generate_persist_with_context_fake(flags, session, fs, io)
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 2, msg="missing table -> exit 2")
+  assert_true(
+    any_contains(err, "mw config pricing init"),
+    msg="hint tells the user to init the price table",
+  )
+  assert_true(model.recorded_count() == 0, msg="no model call before validation")
+  assert_true(files.length() == 0, msg="no artifacts written on refusal")
+}
+
+///|
+test "--max-cost with a price table missing the model row is refused (exit 2)" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(
+    (
+      ".moonwiki/pricing.toml",
+      "[models.\"other-model\"]\ninput_usd_per_million = 1\noutput_usd_per_million = 1\n",
+    ),
+  )
+  let (session, model) = budget_session()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = must_generate([
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.0",
+  ])
+  let outcome = @cli.run_generate_persist_with_context_fake(flags, session, fs, io)
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 2, msg="model row missing -> exit 2")
+  assert_true(
+    any_contains(err, "mw config pricing set"),
+    msg="hint tells the user to add the model row",
+  )
+  assert_true(model.recorded_count() == 0, msg="no model call on refusal")
+}

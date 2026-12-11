@@ -736,7 +736,7 @@ flowchart LR
 
 - **M2 第一批次已完成**：平台适配器（同步 HTTP/TLS/代理/CA、远程 git、5 个 model provider、embedding）、app 重试与每尝试预算、api/cli 端到端 AC-1/2/3/5/6/7/10（离线）、L3 评测、发布事务与崩溃恢复接线。门禁 `moon run scripts/gate.mbtx` PASS，全仓 1338 测试通过。逐任务证据见 [m2-batch1-delivery.md](m2-batch1-delivery.md)。
 - **与规范的已知偏差**：§7.1 的 `.moonwiki/state.json` 尚未实现（发布事务 terminal marker 暂用 `report.json` / `index/manifest.json`，`state_relative` 参数已预留）；embedding/hybrid 索引按 SPEC-6 留在 v0.2（默认 BM25，`--embed` 显式拒绝）；`update` 增量与 AC-4 尚未实现。
-- **验证边界**：真实 provider / 私有仓 / 企业代理 / 自定义 CA 的网络端到端、macOS/Linux 实机、真实 kill / 断电 / 磁盘满 / 跨进程锁均为 `unverified`（开发期仅 L0/L1 离线证据与确定性故障注入）；不得据此宣称质量、延迟或成本达标。
+- **验证边界**：真实 provider / 私有仓 / 企业代理 / 自定义 CA 的网络端到端、真实 kill / 断电 / 磁盘满 / 跨进程锁均为 `unverified`（开发期仅 L0/L1 离线证据与确定性故障注入）。macOS/Linux 已由 CI 三平台执行 gate + native build 并通过（2026-12-11），但不得据此宣称质量、延迟或成本达标；真实网络与故障场景仍需 L2/L4 验收。
 - **运行时说明**：§4.3 提到的 `moonbitlang/core/async`（http/tls/fs/process）已用于 `platform/local` 的同步 HTTP 客户端，桥接方式为 `@async.run_async_main`（仅允许从同步上下文调用；单进程单 event loop）。
 
 ---

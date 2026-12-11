@@ -54,7 +54,7 @@
 ## 4. unverified（未实测，不得据此宣称质量/延迟/成本）
 
 - 全部真实 provider 网络调用（OpenAI-compatible / Anthropic / Gemini / Ollama / Azure / embedding）；真实私有仓 token 鉴权、真实企业代理与自定义 CA、AC-10 端到端。需用户显式授权与预算上限后执行 L2。
-- macOS / Linux 运行时构建与测试：本机只有 Windows 证据；CI 未在本批次执行验证。
+- macOS / Linux：CI（GitHub Actions）已在 ubuntu-latest / macos-latest / windows-latest 三平台执行 gate（fmt/check/test/依赖审计）与 native build 并全部通过（2026-12-11，run 48781633626）。仍为 `unverified` 的是本机未覆盖的真实网络、真实进程 kill / 断电持久性、真实磁盘满、跨进程锁等运行时故障场景（仅确定性注入证据）。
 - 真实进程 kill、断电持久性、真实磁盘满、跨进程锁：用确定性故障注入建模；无目录 fsync，断电元数据持久性未建模。
 - `--max-cost`：M2 无价格表加载器，按产品规格 §6.5 确定性退出 2（AC-5 用 `--max-tokens` 验证）。
 - embedding / hybrid 索引：按 SPEC-6 归 v0.2；`--embed` 显式确定性拒绝（退出 2），不产生虚假 hybrid 声明。
@@ -84,7 +84,7 @@
 | windows/ubuntu：git 真实远端测试 panic | CI runner 没有全局 git identity，`git tag -a` 报 "Committer identity unknown"；测试 helper 只给 commit 传了 `-c user.*` | 测试 fixture 的 annotated tag 命令显式传 `-c user.name/user.email` |
 | ubuntu：git/cli 临时目录 fixture abort | `TEMP/TMPDIR/TMP` 均未设置时回退到相对 `"."`，而 remote cache root 要求绝对路径 | 新增绝对路径校验 + 平台确定性回退（Windows `C:/Windows/Temp`、POSIX `/tmp`），git wbtest 与 cli publish 测试统一使用 |
 
-**最终状态**：CI run [48781319839](https://github.com/hnlyxiaobing/moonwiki/actions/runs/48781319839) **三平台全部通过**（Gate / Audit self-test / Native build 均 ✓）。已知非阻断提示：CDN 不提供历史版本 `0.1.20261207`，workflow 会告警并回退安装 `latest`（版本验证步骤打印实际版本）；`actions/checkout@v4` 有 Node.js 20 弃用提示。
+**最终状态**：CI run [48781633626](https://github.com/hnlyxiaobing/moonwiki/actions/runs/48781633626) **三平台全部通过**（ubuntu-latest / macos-latest / windows-latest 的 Gate / Audit self-test / Native build 均 ✓）。已知非阻断提示：CDN 不提供历史版本 `0.1.20261207`，workflow 会告警并回退安装 `latest`（版本验证步骤打印实际版本）；`actions/checkout@v4` 有 Node.js 20 弃用提示。
 
 ---
 

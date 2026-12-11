@@ -224,3 +224,43 @@ async fn txn_assert_no_leftovers(dir : String) -> Unit {
     )
   }
 }
+
+///|
+/// Stable label for one recovery outcome (test diagnostics only).
+fn txn_outcome_label(outcome : @local.RecoveryOutcome) -> String {
+  match outcome {
+    @local.Clean => "Clean"
+    @local.RolledBack => "RolledBack"
+    @local.Completed => "Completed"
+    @local.Restored => "Restored"
+    @local.FullRebuildRequired(reason) => "FullRebuildRequired(" + reason + ")"
+  }
+}
+
+///|
+/// Stable label for one injected transaction fault (test diagnostics only).
+///
+/// Shared by the crash-recovery and the write/rename failure matrices so a
+/// failed row always names the exact deterministic fault.
+fn txn_fault_label(fault : @local.TxnFault) -> String {
+  match fault {
+    @local.NoFault => "NoFault"
+    @local.FailStageWrite => "FailStageWrite"
+    @local.FailBackupWrite => "FailBackupWrite"
+    @local.FailJournalPrepared => "FailJournalPrepared"
+    @local.FailJournalCommitted => "FailJournalCommitted"
+    @local.FailApplyRename(index) =>
+      "FailApplyRename(" + index.to_string() + ")"
+    @local.FailStateRename => "FailStateRename"
+    @local.CrashDuringStaging => "CrashDuringStaging"
+    @local.CrashAfterStage(index) =>
+      "CrashAfterStage(" + index.to_string() + ")"
+    @local.CrashAfterPrepared => "CrashAfterPrepared"
+    @local.CrashAfterCommitted => "CrashAfterCommitted"
+    @local.CrashAfterApply(index) =>
+      "CrashAfterApply(" + index.to_string() + ")"
+    @local.CrashBeforeStateRename => "CrashBeforeStateRename"
+    @local.CrashBeforeDone => "CrashBeforeDone"
+    @local.CrashDuringCleanup => "CrashDuringCleanup"
+  }
+}

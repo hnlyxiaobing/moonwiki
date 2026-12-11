@@ -325,3 +325,123 @@ async test "the recovered state target is the last version the transaction verif
   txn_assert_content(dir + "/" + txn_state_relative, txn_state_content("v2"))
   txn_assert_no_leftovers(dir)
 }
+// ---------------------------------------------------------------------------
+// Task-6: injected write-failure / rename-failure matrix
+// ---------------------------------------------------------------------------
+//
+// Disk-full and permission failures are modelled through the deterministic
+// `TxnFault::Fail*` injection points (a real full disk or an ACL change is not
+// exercised on the shared host; that stays `unverified`). Rename failures use
+// the same mechanism. Every row asserts the same guarantee: no half file is
+// ever published, the previous generation stays complete, the workspace lock is
+// released, and the next recovery pass is a clean no-op -- state never advances
+// past an unverified artifact set.
+
+///|
+/// Stage one full generation and drive `commit` with an injected write/rename
+/// failure; the failure must be reported as an injected fault (never a success),
+/// release the workspace lock, and leave the previous generation intact.
+async fn fail_commit_workspace(
+  prefix : String,
+  fault : @local.TxnFault,
+) -> String {
+  let dir = temp_dir(prefix)
+  txn_seed_old(dir)
+  let tx = txn_begin_or_fail(dir, "run-fail", fault~)
+  txn_stage_generation(tx, "v2")
+  match tx.commit(txn_state_relative) {
+    Ok(_) => fail("injected failure must not commit: " + txn_fault_label(fault))
+    Err(e) =>
+      assert_true(
+        e is @local.InjectedFault(_),
+        msg=txn_fault_label(fault) + ": " + e.message(),
+      )
+  }
+  assert_false(
+    tx.is_active(),
+    msg="a failed commit releases the workspace lock: " + txn_fault_label(fault),
+  )
+  dir
+}
+
+///|
+async test "disk-full staging write leaves the previous generation and no torn file" {
+  let dir = temp_dir("moonwiki-fail-stage-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  txn_seed_old(dir)
+  let tx = txn_begin_or_fail(dir, "run-fail", fault=@local.FailStageWrite)
+  match tx.stage("wiki.md", txn_wiki_content("v2")) {
+    Ok(_) => fail("the staging write must fail")
+    Err(e) =>
+      assert_true(
+        e is @local.InjectedFault(_),
+        msg="stage fault: " + e.message(),
+      )
+  }
+  // The staging fault leaves the live transaction to the caller: aborting it
+  // must leave no staging/backup/journal and must not touch any target.
+  tx.abort()
+  txn_assert_old(dir)
+  txn_assert_no_leftovers(dir)
+  let report = txn_recover_or_fail(dir)
+  assert_true(
+    report.outcome == @local.RecoveryOutcome::Clean,
+    msg="after a staging failure the workspace needs no recovery",
+  )
+}
+
+///|
+async test "write/rename failure matrix never publishes a half generation" {
+  let faults : Array[@local.TxnFault] = [
+    @local.FailBackupWrite,
+    @local.FailJournalPrepared,
+    @local.FailJournalCommitted,
+    @local.FailApplyRename(0),
+    @local.FailApplyRename(1),
+    @local.FailApplyRename(2),
+    @local.FailStateRename,
+  ]
+  for fault in faults {
+    let dir = fail_commit_workspace("moonwiki-fail-commit-", fault)
+    // No target holds new generation content and the old generation is intact:
+    // no half file, no mixed old/new set.
+    txn_assert_old(dir)
+    txn_assert_no_leftovers(dir)
+    let report = txn_recover_or_fail(dir)
+    assert_true(
+      report.outcome == @local.RecoveryOutcome::Clean,
+      msg="failed transaction leaves nothing to recover: " +
+        txn_fault_label(fault) +
+        " -> " +
+        txn_outcome_label(report.outcome),
+    )
+    @fs.remove(dir, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+}
+
+///|
+async test "a rename failure that applies some artifacts rolls the whole set back" {
+  let dir = fail_commit_workspace(
+    "moonwiki-fail-rename-",
+    @local.FailApplyRename(1),
+  )
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  // The first artifact was already applied when the second rename failed; the
+  // rollback must restore it from the recovery backup so the state target is
+  // never advanced and the workspace is one complete generation again.
+  txn_assert_old(dir)
+  txn_assert_no_leftovers(dir)
+  // A later transaction starts cleanly on the rolled-back workspace.
+  let tx = txn_begin_or_fail(dir, "run-after-failure")
+  assert_true(
+    tx.recovery().outcome == @local.RecoveryOutcome::Clean,
+    msg="the rolled-back scene needs no recovery",
+  )
+  txn_stage_generation(tx, "v2")
+  let report = txn_commit_or_fail(tx, txn_state_relative)
+  inspect(report.run_id, content="run-after-failure")
+  txn_assert_new(dir, "v2")
+  txn_assert_no_leftovers(dir)
+}

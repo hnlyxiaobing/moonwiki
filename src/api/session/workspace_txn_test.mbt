@@ -647,3 +647,121 @@ async test "a full rebuild verdict carries the explicit state rebuild path" {
     msg="journal preserved for diagnosis",
   )
 }
+// ---------------------------------------------------------------------------
+// Task-6: concurrent writers / state isolation (architecture sections 7.2 / 9.3)
+// ---------------------------------------------------------------------------
+//
+// Two writers on the same workspace must never interleave: the second writer is
+// refused by the OS workspace lock (no waiting-and-stealing, no TTL expiry while
+// the first is alive), and `.moonwiki/state.json` only ever advances from one
+// complete generation to the next.
+
+///|
+/// Stage one full generation into an already-begun transaction.
+async fn wtxn_stage_all(tx : @local.WorkspaceTxn, version : String) -> Unit {
+  for relative in wtxn_targets() {
+    match tx.stage(relative, wtxn_content(relative, version)) {
+      Ok(_) => ()
+      Err(e) => fail("stage " + relative + " failed: " + e.message())
+    }
+  }
+}
+
+///|
+async test "a second writer is refused while the first publishes and never crosses its state" {
+  let dir = @fs.tmpdir(prefix="moonwiki-api-two-writers-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  wtxn_seed(dir, "v1")
+  let first = match @local.WorkspaceTxn::begin(dir, "run-writer-1") {
+    Ok(value) => value
+    Err(e) => fail("first writer begin failed: " + e.message())
+  }
+  wtxn_stage_all(first, "v2")
+  // A second raw transaction and the session-level publish entry both observe
+  // the live OS lock and are refused instead of interleaving writes.
+  match @local.WorkspaceTxn::begin(dir, "run-writer-2") {
+    Ok(second) => {
+      second.abort()
+      fail("a second live writer must be refused")
+    }
+    Err(e) => assert_true(e is @local.Locked(_), msg=e.message())
+  }
+  match
+    @session.commit_generation_artifacts_async(
+      dir,
+      "run-writer-3",
+      wtxn_artifacts("v3"),
+      wtxn_state_relative,
+    ) {
+    Ok(_) => fail("the session publish must be refused while a writer is live")
+    Err(e) => assert_true(e.message().contains("lock"), msg=e.message())
+  }
+  // The first writer is the only one allowed to advance the state.
+  match first.commit(wtxn_state_relative) {
+    Ok(_) => ()
+    Err(e) => fail("first writer commit failed: " + e.message())
+  }
+  wtxn_assert_generation(dir, "v2")
+  wtxn_assert_no_leftovers(dir)
+  // No interleaved state: the next writer starts from a clean recovery and
+  // publishes the following complete generation.
+  let after = match @local.WorkspaceTxn::begin(dir, "run-writer-4") {
+    Ok(value) => value
+    Err(e) => fail("next writer begin failed: " + e.message())
+  }
+  assert_true(
+    after.recovery().outcome == @local.RecoveryOutcome::Clean,
+    msg="the finished publish leaves no state to recover",
+  )
+  wtxn_stage_all(after, "v3")
+  match after.commit(wtxn_state_relative) {
+    Ok(_) => ()
+    Err(e) => fail("next writer commit failed: " + e.message())
+  }
+  wtxn_assert_generation(dir, "v3")
+  wtxn_assert_no_leftovers(dir)
+}
+
+///|
+async test "an active writer is never stolen by recovery retries or a TTL" {
+  let dir = @fs.tmpdir(prefix="moonwiki-api-no-steal-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  wtxn_seed(dir, "v1")
+  let writer = match @local.WorkspaceTxn::begin(dir, "run-hold") {
+    Ok(value) => value
+    Err(e) => fail("writer begin failed: " + e.message())
+  }
+  wtxn_stage_all(writer, "v2")
+  // Recovery (the session-level "next run" path) must never force-release a
+  // live writer: every attempt fails on the lock and the writer stays alive.
+  let mut attempt = 0
+  while attempt < 8 {
+    match @session.recover_workspace_async(dir) {
+      Ok(_) =>
+        fail(
+          "recovery must not steal an active writer (attempt " +
+          attempt.to_string() +
+          ")",
+        )
+      Err(e) => assert_true(e.message().contains("lock"), msg=e.message())
+    }
+    attempt = attempt + 1
+  }
+  assert_true(writer.is_active(), msg="the active writer still owns the lock")
+  // Only the owner releases; its commit is the single state advance.
+  match writer.commit(wtxn_state_relative) {
+    Ok(_) => ()
+    Err(e) => fail("writer commit failed: " + e.message())
+  }
+  wtxn_assert_generation(dir, "v2")
+  wtxn_assert_no_leftovers(dir)
+  // Once the owner released, the next recovery is a clean no-op.
+  let view = match @session.recover_workspace_async(dir) {
+    Ok(view) => view
+    Err(e) => fail("recovery after release failed: " + e.message())
+  }
+  assert_true(
+    view.outcome == @session.WorkspaceRecoveryOutcome::Clean,
+    msg="the released workspace needs no recovery",
+  )
+}

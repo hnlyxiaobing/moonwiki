@@ -101,3 +101,65 @@ async test "workspace lock reports a missing parent directory" {
     Err(e) => assert_true(e is @local.Io(_), msg=e.message())
   }
 }
+// ---------------------------------------------------------------------------
+// Task-6: no-TTL / concurrency matrix (architecture section 7.2 / 9.3)
+// ---------------------------------------------------------------------------
+//
+// The lock contract has no age, TTL or heartbeat: an active writer is never
+// stolen because a wall-clock threshold passed, and a stale lock file left by a
+// crashed process is not authoritative (the OS handle is). Cross-process
+// exclusion uses the same OS primitive but a real second process is left
+// `unverified` here (no real process kill is authorised for the offline gate).
+
+///|
+async test "a held workspace lock is never expired by time or by retries" {
+  let dir = temp_dir("moonwiki-lock-not-ttl-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/workspace.lock"
+  let lock = acquire_or_fail(path)
+  // Many fresh handles and event-loop turns: every attempt must see Busy. A
+  // TTL/age-based implementation would eventually let one through.
+  let mut attempt = 0
+  while attempt < 16 {
+    match @local.WorkspaceLock::acquire(path) {
+      Ok(second) => {
+        second.release()
+        fail("attempt " + attempt.to_string() + " must be busy")
+      }
+      Err(e) => assert_true(e is @local.Busy(_), msg=e.message())
+    }
+    attempt = attempt + 1
+  }
+  assert_true(lock.is_held(), msg="the owning writer still holds the lock")
+  lock.release()
+  let after = acquire_or_fail(path)
+  after.release()
+}
+
+///|
+async test "lock ownership comes from the OS handle, not the lock file content" {
+  let dir = temp_dir("moonwiki-lock-content-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/workspace.lock"
+  // A stale lock file with PID/age-looking content must not be interpreted as
+  // ownership (or as an expired lock): only the OS handle counts.
+  @fs.write_text(
+    path,
+    "pid=4242\nacquired_at=0\nttl_ms=1\n",
+    create_mode=@fs.CreateOrTruncate,
+  ) catch {
+    err => fail("cannot seed the stale lock file: " + err.to_string())
+  }
+  let lock = acquire_or_fail(path)
+  match @local.WorkspaceLock::acquire(path) {
+    Ok(second) => {
+      second.release()
+      fail("the seeded content must not free the held lock")
+    }
+    Err(e) => assert_true(e is @local.Busy(_), msg=e.message())
+  }
+  lock.release()
+  // The file content is irrelevant to the handle-based protocol.
+  let reacquired = acquire_or_fail(path)
+  reacquired.release()
+}

@@ -7,7 +7,7 @@
 | 状态 | 已批准并进入实施后段；`moonwiki-dev` 技能、DSH 任务板与 `AGENTS.md` 已落地；M2 第一批次已完成（见 §8 与 [m2-batch1-delivery.md](m2-batch1-delivery.md)）；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
 | 上游依据 | [system-architecture.md](system-architecture.md) v2.0、[product-spec.md](product-spec.md) v1.0 |
 | 被替代文档 | ~~[parallel-development-plan.md](parallel-development-plan.md)~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
-| 当前工程状态 | M0–M1（W0–W4）已合并；**M2 第一批次已完成**（2026-12-11，`moon run scripts/gate.mbtx` PASS，`moon test` 956 → 1338 passed）；`src/` 计 80,384 行 / 319 文件 / 23 个包（2026-12-11 时点快照，随 M3 推进更新）；真实网络 L2 与 M3 增量更新仍待推进 |
+| 当前工程状态 | M0–M1（W0–W4）已合并；**M2 第一批次已完成**（956 → 1338 tests）；**M3 主体批次已完成**（`aa379f4` → `67c1456`，23 提交 / 75 文件，`moon run scripts/gate.mbtx` PASS，`moon test` **1509 passed**，2026-12-11）；真实网络 L2 与 L3 真实 judge 校准已执行（证据见 [m2-l2-evidence.md](m2-l2-evidence.md) / [m2-l3-evidence.md](m2-l3-evidence.md)），真实故障/代理/CA/真实页面质量分仍 `unverified`；M3 余项见 [m3-delivery.md](m3-delivery.md) §7 |
 
 > 目标：**10 倍开发效率**。本文档不承诺未实测的增益数字；"10x" 是目标设定，正文给出的是「消除占比最大的非产品开销与串行瓶颈」的具体路径，效率提升必须以本机实测修正。
 > 本文只定义"怎样组织开发"，不改变 `system-architecture.md` 的任何技术结论；二者冲突时以架构文档为准。
@@ -189,7 +189,7 @@ flowchart LR
    - 批次 C：远程 git clone/fetch/askpass/进程监督；
    - 批次 D：runner 重试/预算/取消 + `is_idle` ICR 裁决 → CLI 端到端 AC-1/2/3/5/6/7/10、L3 评测、跨平台与崩溃恢复原语 → 恢复接线、根 manifest page id 修复。
    - 结果：15 个任务全部 completed，`moon run scripts/gate.mbtx` PASS，`moon test` 956 → **1338 passed**；详见 [m2-batch1-delivery.md](m2-batch1-delivery.md)。
-4. **M2 余项 / M3**：真实网络 L2 验收（需用户授权 + 预算上限）；`.moonwiki/state.json`、`update` 增量与 AC-4、变更/崩溃恢复矩阵（M3）。
+4. **M2 余项 / M3（已完成主体 + 真实验收，2026-12-11）**：真实网络 L2 与 L3 真实 judge 已执行（用户授权）；`.moonwiki/state.json` v1、`update` 增量与 AC-4、变更/恢复/故障矩阵已完成；剩余 unverified 与偏差见 [m3-delivery.md](m3-delivery.md)。
 
 
 ---

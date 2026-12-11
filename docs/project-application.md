@@ -11,7 +11,7 @@
 
 ## 项目简介
 
-MoonWiki 是一个用 MoonBit 编写的命令行工具：输入 Git 仓库地址或本地目录，输出一套结构清晰、引用可核查、可增量更新的 Markdown Wiki，并同时生成可供 IDE 与 Agent 使用的检索索引。它不做在线问答，而是把结果落到文件系统，使其可以提交、评审、diff 并接入 CI。目前确定性 core 契约、应用用例层、平台适配层与 M2 第一批次（真实 provider 适配器、HTTP/TLS、远程 git、重试与预算、CLI 端到端）已完成并通过 **1338 项测试**；真实 provider / 私有仓 / 企业代理与 CA 的网络端到端仍为 `unverified`（待显式授权后做 L2 验收），M3（增量更新与恢复矩阵）仍在推进。交付明细见 [M2 第一批次交付记录](m2-batch1-delivery.md)。
+MoonWiki 是一个用 MoonBit 编写的命令行工具：输入 Git 仓库地址或本地目录，输出一套结构清晰、引用可核查、可增量更新的 Markdown Wiki，并同时生成可供 IDE 与 Agent 使用的检索索引。它不做在线问答，而是把结果落到文件系统，使其可以提交、评审、diff 并接入 CI。目前确定性 core 契约、应用用例层、平台适配层、M2 第一批次（真实 provider 适配器、HTTP/TLS、远程 git、重试与预算、CLI 端到端）与 **M3 主体批次**（`.moonwiki/state.json` v1、`update` 增量与 AC-4、变更/恢复/故障矩阵、L4 安全门禁、config/pricing/doctor、AC-8 发布构建）已完成，门禁 `moon run scripts/gate.mbtx` PASS、**1509 项测试**；真实网络 L2（公开/私有 GitHub + Ark 模型）与 L3 真实 judge 校准已执行并留下证据（[L2](m2-l2-evidence.md) / [L3](m2-l3-evidence.md)），但真实故障场景、企业代理/CA、MoonWiki 真实页面质量分等仍为 `unverified`（不得据此宣称）。交付明细见 [M2 第一批次交付记录](m2-batch1-delivery.md) 与 [M3 交付记录](m3-delivery.md)。
 
 ## 项目方向与通用性说明
 

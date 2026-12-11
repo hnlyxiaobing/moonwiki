@@ -1,0 +1,36 @@
+// platform/model_gemini: Google Gemini native `generateContent` adapter
+// (api:spi@v2 `ModelProvider`).
+//
+// Scope: protocol mapping and error classification only. The adapter never
+// writes prompts, never retries, never degrades and never calls a real network
+// from a test. It reuses the frozen shared synchronous HTTP client and
+// provider-failure encoding from `platform/local`:
+//   * exactly one `POST {base_url}/v1beta/models/{model}:generateContent`;
+//   * the API key travels only in the in-memory `x-goog-api-key` header, never
+//     in a URL or query string (architecture §9.2);
+//   * request path: `contents` (user -> "user", assistant -> "model") and
+//     `systemInstruction` (all System messages, joined by a blank line);
+//     `generationConfig.temperature` / `maxOutputTokens` when present and
+//     `generationConfig.responseMimeType = "application/json"` when a schema is
+//     present (the schema text itself is not forwarded to Gemini);
+//   * response: `candidates[0].content.parts[].text` concatenated,
+//     `finishReason` mapped and `usageMetadata` mapped (absent/partial ->
+//     `usage_estimated = true`);
+//   * non-2xx -> `SpiError::Provider(encode_provider_failure(...))` with the
+//     `classify_status` class, except that a 403 whose Google error envelope
+//     mentions a quota/rate-limit condition is treated as
+//     `retryable_rate_limit` (Google reports exhausted quota as 403
+//     RESOURCE_EXHAUSTED rather than 429).
+//
+// `revision` and `language` are SPI-side bookkeeping only and are never sent on
+// the wire. Tool messages are rejected explicitly: native `generateContent`
+// tool declarations are out of scope for this adapter, so nothing is silently
+// degraded.
+//
+// The adapter must not depend on app/cli/api-root/eval; the only local
+// dependencies are the frozen SPI and the platform HTTP client.
+import {
+  "moonbitlang/core/json",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}

@@ -1,0 +1,31 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/platform/model_gemini"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct GeminiConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
+}
+
+pub struct GeminiProvider {
+  // private fields
+}
+pub fn GeminiProvider::capabilities(Self) -> @spi.ModelCapabilities
+pub fn[T : @spi.CancellationToken] GeminiProvider::complete(Self, @spi.ModelRequest, T) -> Result[@spi.ModelResponse, @spi.SpiError]
+pub fn GeminiProvider::new(GeminiConfig) -> Result[Self, @spi.SpiError]
+pub impl @spi.ModelProvider for GeminiProvider
+
+// Type aliases
+
+// Traits

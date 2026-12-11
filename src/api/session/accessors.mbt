@@ -475,7 +475,7 @@ pub type IncrementalUpdateReport = @usecases.IncrementalUpdateReport
 /// must not import platform/local) can detect manual page edits:
 /// `disk digest != last_generated_hash`.
 pub fn page_content_digest(markdown : String) -> String {
-  @usecases.page_content_digest(markdown)
+  @local.content_digest(markdown)
 }
 
 ///|

@@ -1784,7 +1784,7 @@ pub fn generate_workspace_state(
       @runner.StatePageStatus::Failed
     }
     let content_hash = if page.success {
-      Some(@usecases.page_content_digest(page.markdown))
+      Some(@local.content_digest(page.markdown))
     } else {
       None
     }
@@ -2086,12 +2086,31 @@ pub fn workspace_state_from_update(
       None => None
     }
   }
+  // A regenerated page's content digest must follow the schema-v1 digest
+  // definition (platform/local), so the api layer recomputes it from the exact
+  // markdown the publish will write. A preserved page has no new body: its
+  // recorded hashes (already in that format) carry forward unchanged.
+  let regenerated_bodies : Array[(String, String)] = []
+  for page in report.regenerated {
+    if page.success {
+      regenerated_bodies.push((page.page_id, page.markdown))
+    }
+  }
   let pages : Array[WorkspaceStatePage] = []
   for outcome in report.page_outcomes {
     let status = match
       @runner.StatePageStatus::from_token(outcome.status_token) {
       Ok(status) => status
       Err(message) => return Err(InvalidField(message))
+    }
+    let mut last_generated_hash = outcome.last_generated_hash
+    let mut observed_hash = outcome.observed_hash
+    for (page_id, markdown) in regenerated_bodies {
+      if page_id == outcome.page_id {
+        let digest = @local.content_digest(markdown)
+        last_generated_hash = Some(digest)
+        observed_hash = Some(digest)
+      }
     }
     let deps : Array[WorkspaceStateDependency] = []
     for (path, hash) in outcome.deps {
@@ -2101,8 +2120,8 @@ pub fn workspace_state_from_update(
       page_id: outcome.page_id,
       status,
       source_commit: outcome.source_commit,
-      last_generated_hash: outcome.last_generated_hash,
-      observed_hash: outcome.observed_hash,
+      last_generated_hash,
+      observed_hash,
       generation_fingerprint: outcome.generation_fingerprint,
       pending_regeneration: status.needs_regeneration(),
       deps,

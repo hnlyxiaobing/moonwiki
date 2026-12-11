@@ -57,8 +57,6 @@ pub fn make_pricing_table(String, String, Array[ModelPrice]) -> PricingTable
 
 pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
 
-pub fn page_content_digest(String) -> String
-
 pub fn page_dependency_files(@model.Snapshot, String) -> Array[(@model.RepoPath, String)]
 
 pub fn page_generation_fingerprint(String, String, String, String, String, String, Array[(String, String)]) -> String

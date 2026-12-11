@@ -13,6 +13,10 @@ pub fn check_case_insensitive_collisions(Array[String]) -> Result[Unit, Inventor
 
 pub fn check_path_safety(String) -> Result[Unit, InventoryError]
 
+pub fn check_structural_path_safety(String) -> Result[Unit, InventoryError]
+
+pub fn check_write_path_plan(Array[String]) -> Result[Unit, InventoryError]
+
 pub fn is_windows_reserved_name(String) -> Bool
 
 pub fn matches_glob(String, String) -> Bool

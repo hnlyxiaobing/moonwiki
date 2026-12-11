@@ -1,0 +1,184 @@
+// CLI-level security gate tests (task-1, architecture §9.3 / product-spec §12).
+//
+//   * `mw validate` rejects malicious model output (raw HTML, forged citation,
+//     restricted Mermaid) with exit 6 and writes no files;
+//   * a traversal `--out` is rejected by the real write-out layer (durable
+//     publish transaction) and escapes nothing;
+//   * a NUL-bearing model page is rejected by the write-out layer, so bad
+//     provider content never reaches disk.
+//
+// All fixtures are offline: scripted @spi fakes, in-memory FakeFileSystem for
+// validate, and a fixed system temp directory for the real publish path (no
+// network, no real model, no clock).
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+///|
+fn sec_cli_temp_is_absolute(path : String) -> Bool {
+  if path.has_prefix("/") {
+    true
+  } else {
+    path.length() >= 3 &&
+    path.at(1) == ':' &&
+    (path.at(2) == '/' || path.at(2) == '\\')
+  }
+}
+
+///|
+#cfg(platform="windows")
+fn sec_cli_temp_fallback() -> String {
+  "C:/Windows/Temp"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn sec_cli_temp_fallback() -> String {
+  "/tmp"
+}
+
+///|
+/// A deterministic temp directory for the real-publish security cases.
+fn sec_cli_temp_root(name : String) -> String {
+  let candidates = ["TEMP", "TMPDIR", "TMP"]
+  let mut base = ""
+  for candidate in candidates {
+    match @env.get_env_var(candidate) {
+      Some(value) => if sec_cli_temp_is_absolute(value) { base = value }
+      None => ()
+    }
+    if base.length() > 0 {
+      break
+    }
+  }
+  if base.length() == 0 {
+    base = sec_cli_temp_fallback()
+  }
+  base + "/" + name
+}
+
+///|
+fn sec_cli_parent(path : String) -> String {
+  let mut cut = -1
+  let mut i = 0
+  while i < path.length() {
+    if path.at(i) == '/' {
+      cut = i
+    }
+    i = i + 1
+  }
+  if cut <= 0 {
+    path
+  } else {
+    path[:cut].to_owned()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. validate rejects malicious model output (exit 6, no writes)
+// ---------------------------------------------------------------------------
+
+///|
+test "cli validate rejects raw HTML, forged citation and restricted Mermaid" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(
+    ("wiki/html.md", "# HTML\n\nbefore <script>alert(1)</script> after\n"),
+  )
+  files.push(
+    ("wiki/bad-chart.md", "# Bad chart\n\n```mermaid\npie\n  \"a\": 1\n```\n"),
+  )
+  files.push(
+    ("wiki/forged.md", "# Forged\n\nSee [secret](does-not-exist.md).\n"),
+  )
+  let seeded = files.length()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_validate_flags(["mw", "validate", ".", "--out", "wiki"])
+  let outcome = @cli.run_validate_fake(flags, fs, session, io)
+  assert_true(
+    @cli.exit_code_of(outcome) == 6,
+    msg="malicious wiki maps to exit 6, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "mermaid"),
+    msg="restricted Mermaid is reported on stderr",
+  )
+  assert_true(files.length() == seeded, msg="validate performs no writes")
+  session.close()
+}
+
+// ---------------------------------------------------------------------------
+// 2. Traversal --out is rejected by the real write-out layer
+// ---------------------------------------------------------------------------
+
+///|
+test "cli generate rejects a traversal --out and escapes nothing" {
+  let root = sec_cli_temp_root("moonwiki-task1-cli-traversal")
+  let fs = @cli.real_file_system()
+  assert_true(
+    @cli.real_fs_mkdir_p(fs, root),
+    msg="cannot prepare the temp workspace",
+  )
+  let session = ac_session()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "../moonwiki-task1-escape", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
+  assert_true(
+    @cli.exit_code_of(outcome) == 2,
+    msg="traversal target maps to exit 2, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  let escape_target = sec_cli_parent(root) + "/moonwiki-task1-escape"
+  assert_false(
+    @cli.real_fs_exists(fs, escape_target),
+    msg="no file may be written outside the workspace: " + escape_target,
+  )
+  session.close()
+}
+
+// ---------------------------------------------------------------------------
+// 3. NUL-bearing provider content is rejected by the write-out layer
+// ---------------------------------------------------------------------------
+
+///|
+test "cli generate never persists NUL-bearing model content" {
+  let root = sec_cli_temp_root("moonwiki-task1-cli-nul")
+  let fs = @cli.real_file_system()
+  assert_true(
+    @cli.real_fs_mkdir_p(fs, root),
+    msg="cannot prepare the temp workspace",
+  )
+  let script : Array[@spi.ModelResponse] = []
+  let mut i = 0
+  while i < 8 {
+    script.push(ac_resp("# Page\n\nok\u{0}bad\n", 100, 50))
+    i = i + 1
+  }
+  let model = @spi.RecordingModelProvider::make(ac_caps(), script)
+  let session = ac_session_with(model)
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
+  assert_true(
+    @cli.exit_code_of(outcome) == 2,
+    msg="NUL content is rejected as invalid publish input, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    @cli.real_fs_list_dir(fs, root + "/wiki").length() == 0,
+    msg="no page artifacts were written",
+  )
+  session.close()
+}

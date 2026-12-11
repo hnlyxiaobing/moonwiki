@@ -48,6 +48,7 @@ pub fn is_windows_reserved_name(segment : String) -> Bool {
   let upper = base.to_upper()
   match upper {
     "CON" | "PRN" | "AUX" | "NUL" => true
+    "CONIN$" | "CONOUT$" => true
     "COM1"
     | "COM2"
     | "COM3"
@@ -57,6 +58,7 @@ pub fn is_windows_reserved_name(segment : String) -> Bool {
     | "COM7"
     | "COM8"
     | "COM9" => true
+    "COM\u{00B9}" | "COM\u{00B2}" | "COM\u{00B3}" => true
     "LPT1"
     | "LPT2"
     | "LPT3"
@@ -66,6 +68,7 @@ pub fn is_windows_reserved_name(segment : String) -> Bool {
     | "LPT7"
     | "LPT8"
     | "LPT9" => true
+    "LPT\u{00B9}" | "LPT\u{00B2}" | "LPT\u{00B3}" => true
     _ => false
   }
 }
@@ -131,4 +134,102 @@ fn compare_code_units(a : String, b : String) -> Int32 {
   } else {
     0
   }
+}
+
+// ---------------------------------------------------------------------------
+// Plan-level output-path gate (architecture §9.3: 计划与写出双重拒绝)
+// ---------------------------------------------------------------------------
+
+///|
+/// Defense-in-depth structural check for a raw candidate output path.
+///
+/// `RepoPath::parse` is the primary structural gate for repository paths, but
+/// output paths are callers' strings and must not rely on that upstream step.
+/// This function rejects, with a deterministic diagnostic:
+/// - empty paths, NUL bytes and control characters;
+/// - absolute POSIX paths and Windows drive-letter prefixes (UNC paths fail the
+///   backslash / leading-slash checks too);
+/// - backslashes (only `/` is a portable separator here);
+/// - empty segments and `.` / `..` traversal segments.
+///
+/// It is pure: no filesystem, clock or locale is consulted.
+pub fn check_structural_path_safety(
+  path : String,
+) -> Result[Unit, InventoryError] {
+  if path.length() == 0 {
+    return Err(InvalidPath(path, "path must not be empty"))
+  }
+  let n = path.length()
+  let mut i = 0
+  while i < n {
+    let code = path.at(i).to_int()
+    if code == 0 {
+      return Err(InvalidPath(path, "path must not contain a NUL byte"))
+    }
+    if code < 32 || code == 127 {
+      return Err(InvalidPath(path, "path must not contain a control character"))
+    }
+    // Portable-write parity with platform:local's normalizer: characters that
+    // are illegal on at least one supported filesystem are rejected at plan
+    // time as well (the write-out layer re-checks them).
+    if code == 60 ||
+      code == 62 ||
+      code == 34 ||
+      code == 124 ||
+      code == 63 ||
+      code == 42 {
+      return Err(InvalidPath(path, "path contains a non-portable character"))
+    }
+    i = i + 1
+  }
+  if path.has_prefix("/") {
+    return Err(InvalidPath(path, "path must be relative, not absolute"))
+  }
+  if n >= 2 && path.at(1).to_int() == 58 {
+    let c0 = path.at(0).to_int()
+    if (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) {
+      return Err(
+        InvalidPath(path, "path must not carry a Windows drive letter"),
+      )
+    }
+  }
+  if path.contains_char('\\') {
+    return Err(InvalidPath(path, "path must use forward slashes only"))
+  }
+  for seg in path.split("/") {
+    if seg.length() == 0 {
+      return Err(InvalidPath(path, "path must not contain an empty segment"))
+    }
+    if seg.equal_to_string(".") {
+      return Err(InvalidPath(path, "path must not contain a '.' segment"))
+    }
+    if seg.equal_to_string("..") {
+      return Err(InvalidPath(path, "path must not contain a '..' segment"))
+    }
+  }
+  Ok(())
+}
+
+///|
+/// The single plan-level gate for a list of planned output paths: structural
+/// safety, target-filesystem hazards and case-insensitive collisions, all
+/// rejected before any file is written.
+///
+/// This is the pure "计划" half of architecture §9.3's double rejection; the
+/// write-out half is `platform:local`'s portable path normalizer enforced by
+/// the publish transaction.
+pub fn check_write_path_plan(
+  paths : Array[String],
+) -> Result[Unit, InventoryError] {
+  for path in paths {
+    match check_structural_path_safety(path) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+    match check_path_safety(path) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+  }
+  check_case_insensitive_collisions(paths)
 }

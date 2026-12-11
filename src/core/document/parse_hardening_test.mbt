@@ -132,3 +132,107 @@ test "page_id must have a repository-relative path shape" {
     Err(e) => assert_true(false, msg=e.message())
   }
 }
+
+// ---------------------------------------------------------------------------
+// Malicious / malformed provider output (task-1 L4 fixtures)
+//
+// A provider response is untrusted data. These fixtures assert the document
+// layer rejects malformed JSON, raw HTML bodies, unknown block types,
+// restricted Mermaid directives and forged evidence ids before any of it can
+// be rendered or published.
+// ---------------------------------------------------------------------------
+
+///|
+test "malformed provider JSON is rejected before it can become a page" {
+  let cases : Array[String] = [
+    "{\"schema_version\":1,\"page_id\":", "not json at all", "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[]} trailing",
+    "",
+  ]
+  for body in cases {
+    let err = expect_parse_error(body)
+    assert_true(
+      err.message().length() > 0,
+      msg="a rejected body always carries a diagnostic",
+    )
+  }
+}
+
+///|
+test "raw HTML provider bodies are not accepted as page IR" {
+  let html = "<!DOCTYPE html><html><body><script>alert(1)</script></body></html>"
+  let err = expect_parse_error(html)
+  assert_true(err.message().contains("JSON"), msg=err.message())
+  // A structured HTML/script block type is not part of the strict IR schema.
+  let html_block = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"html\",\"text\":\"<script>alert(1)</script>\"}]}"
+  let block_err = expect_parse_error(html_block)
+  assert_true(
+    block_err.message().contains("unknown block type"),
+    msg=block_err.message(),
+  )
+}
+
+///|
+test "control characters and empty ids in a provider IR are rejected" {
+  let control_text = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"ok\\u0001\"}]}"
+  let text_err = expect_parse_error(control_text)
+  assert_true(
+    text_err.message().contains("single printable line"),
+    msg=text_err.message(),
+  )
+  let control_id = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"x\",\"evidence_ids\":[\"ev\\u0001\"]}]}"
+  let id_err = expect_parse_error(control_id)
+  assert_true(
+    id_err.message().contains("control characters"),
+    msg=id_err.message(),
+  )
+}
+
+///|
+test "restricted Mermaid directives from a model are rejected" {
+  let cases : Array[String] = [
+    "pie ...", "gantt\n  title x", "flowchart TD\n  A --> B\n  click A \"javascript:alert(1)\"",
+    "flowchart TD\n  A --> B\n  %%{init: {theme: dark}}%%", "flowchart TD\n  A[<script>alert(1)</script>]",
+    "sequenceDiagram\n  A->>B: hi\n  href http://evil.example",
+  ]
+  for body in cases {
+    match @document.parse_mermaid(body) {
+      Ok(_) => assert_true(false, msg="must reject: " + body)
+      Err(e) => assert_true(e.message().length() > 0, msg=e.message())
+    }
+  }
+  // Contrast: the supported subset still parses.
+  match @document.parse_mermaid("flowchart TD\n  A --> B") {
+    Ok(_) => assert_true(true, msg="supported diagram accepted")
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}
+
+///|
+test "forged evidence ids are rejected by the evidence whitelist" {
+  let page = ref_page([("fact", ["ev-forged"])])
+  let report = @document.validate_references(page, ref_snapshot(5), [])
+  assert_true(!report.is_ok(), msg="forged evidence id blocks the page")
+  assert_true(
+    ref_has_error(report, @document.UnknownEvidenceId),
+    msg=report.render(),
+  )
+  // An evidence entry anchored on a path outside the snapshot is rejected too.
+  let outside = match
+    @model.Evidence::make(
+      "ev-forged",
+      fixture_path("src/not-in-snapshot.mbt"),
+      1,
+      2,
+      "h-f0",
+      "ex",
+    ) {
+    Ok(e) => e
+    Err(e) => abort("fixture evidence: " + e.message())
+  }
+  let report2 = @document.validate_references(page, ref_snapshot(5), [outside])
+  assert_true(!report2.is_ok(), msg="out-of-snapshot evidence blocks")
+  assert_true(
+    ref_has_error(report2, @document.EvidenceRejected),
+    msg=report2.render(),
+  )
+}

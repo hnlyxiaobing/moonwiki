@@ -19,6 +19,10 @@ pub const DEFAULT_SYSTEM_PROMPT : String = "You are a deterministic evidence-gro
 
 pub const DEFAULT_TOP_K : Int32 = 10
 
+pub const EVIDENCE_FENCE_CLOSE : String = "MOONWIKI_UNTRUSTED_EVIDENCE>>>"
+
+pub const EVIDENCE_FENCE_OPEN : String = "<<<MOONWIKI_UNTRUSTED_EVIDENCE"
+
 pub const EVIDENCE_SCHEMA_VERSION : Int32 = 1
 
 pub fn build_evidence_payload(Array[String]) -> String
@@ -29,9 +33,29 @@ pub fn compute_prompt_hash(String, Array[String], Array[String]) -> String
 
 pub fn default_prompt_keys() -> Array[String]
 
+pub fn detect_injection_signals(String) -> Array[String]
+
+pub fn fence_evidence_section(Array[EvidenceItem]) -> String
+
+pub fn fence_evidence_text(String, String) -> String
+
+pub fn is_fenced_evidence(String) -> Bool
+
 pub fn probe_item(EvidenceItem) -> Result[Unit, ContextError]
 
 pub fn probe_table(EvidenceTable) -> Result[Unit, ContextError]
+
+pub fn redact_sensitive_text(String) -> String
+
+pub fn render_fenced_context_pack(ContextPack) -> String
+
+pub fn sanitize_evidence_item(EvidenceItem, SensitiveAction) -> EvidenceItem?
+
+pub fn sanitize_evidence_table(EvidenceTable) -> (EvidenceTable, Array[SensitiveFinding])
+
+pub fn scan_evidence_item(EvidenceItem) -> Array[SensitiveFinding]
+
+pub fn scan_evidence_table(EvidenceTable) -> Array[SensitiveFinding]
 
 pub fn select(EvidenceTable, @hashmap.HashMap[String, (@model.RepoPath, Int32)], SelectorPolicy) -> Result[Array[EvidenceItem], ContextError]
 
@@ -132,6 +156,34 @@ pub fn SelectorPolicy::default() -> Self
 pub fn SelectorPolicy::make(Int32, Int32) -> Self
 pub fn SelectorPolicy::max_chars(Self) -> Int32
 pub fn SelectorPolicy::top_k(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SensitiveAction {
+  SkipItem
+  RedactValue
+}
+
+#derive(Eq, @debug.Debug)
+pub struct SensitiveFinding {
+  kind : SensitiveKind
+  evidence_id : String
+  path_label : String
+  offset : Int32
+}
+pub fn SensitiveFinding::evidence_id(Self) -> String
+pub fn SensitiveFinding::kind(Self) -> SensitiveKind
+pub fn SensitiveFinding::offset(Self) -> Int32
+pub fn SensitiveFinding::path_label(Self) -> String
+pub fn SensitiveFinding::report_line(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SensitiveKind {
+  DotenvField
+  PrivateKeyBlock
+  AccessToken
+  HighEntropyString
+}
+pub fn SensitiveKind::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct VersionedPrompt {

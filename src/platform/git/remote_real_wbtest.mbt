@@ -250,7 +250,22 @@ fn WRepo::push_branch(self : WRepo, branch : String) -> Unit {
 
 ///|
 fn WRepo::add_annotated_tag(self : WRepo, name : String) -> Unit {
-  wgit_ok(["-C", self.work, "tag", "-a", "-m", "release", name])
+  // Annotated tags create a tag object and therefore need a committer
+  // identity. CI runners have no global git identity, so pass it explicitly
+  // instead of relying on the developer machine's configuration.
+  wgit_ok([
+    "-C",
+    self.work,
+    "-c",
+    "user.name=mw",
+    "-c",
+    "user.email=mw@example.com",
+    "tag",
+    "-a",
+    "-m",
+    "release",
+    name,
+  ])
   wgit_ok(["-C", self.work, "push", "--quiet", "--tags", self.remote, "main"])
 }
 

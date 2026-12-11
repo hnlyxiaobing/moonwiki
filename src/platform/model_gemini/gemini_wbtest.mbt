@@ -40,17 +40,17 @@ fn gemini_test_config(
   api_key : String?,
   default_model : String?,
 ) -> GeminiConfig raise {
-  GeminiConfig::{
-    network: gemini_test_network(base_url),
+  GeminiConfig::make(
+    gemini_test_network(base_url),
     api_key,
     default_model,
-    capabilities: gemini_test_capabilities(),
-  }
+    gemini_test_capabilities(),
+  )
 }
 
 ///|
 fn gemini_test_provider(
-  transport : (@local.HttpRequest) -> Result[
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ],
@@ -73,8 +73,11 @@ fn gemini_test_provider(
 fn gemini_fixed_transport(
   requests : Array[@local.HttpRequest],
   response : Result[@local.HttpResponse, @local.HttpError],
-) -> (@local.HttpRequest) -> Result[@local.HttpResponse, @local.HttpError] {
-  fn(request) {
+) -> (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+  @local.HttpResponse,
+  @local.HttpError,
+] {
+  fn(_network, request, _is_cancelled) {
     requests.push(request)
     response
   }
@@ -358,18 +361,18 @@ test "new accepts a safe default model and reports no error" {
 
 ///|
 test "capabilities come from trusted configuration, not hard-coded values" {
-  let config = GeminiConfig::{
-    network: gemini_test_network("https://generativelanguage.googleapis.com"),
-    api_key: Some("test-api-key"),
-    default_model: None,
-    capabilities: @spi.ModelCapabilities::{
+  let config = GeminiConfig::make(
+    gemini_test_network("https://generativelanguage.googleapis.com"),
+    Some("test-api-key"),
+    None,
+    @spi.ModelCapabilities::{
       max_input_tokens: 111,
       max_output_tokens: 222,
       context_window: 333,
       supports_tools: false,
       supports_structured_output: true,
     },
-  }
+  )
   match GeminiProvider::new(config) {
     Ok(provider) => {
       inspect(provider.capabilities().max_input_tokens, content="111")
@@ -926,9 +929,24 @@ test "cancellation is observed before the exchange" {
 test "cancellation during the exchange discards the response" {
   let token = @spi.FakeCancellationToken::make()
   let requests : Array[@local.HttpRequest] = []
-  let provider = gemini_test_provider(fn(request) {
+  let mut probe_seen = false
+  let provider = gemini_test_provider(fn(network, request, is_cancelled) {
     requests.push(request)
-    token.cancel()
+    // The unified seam must receive the trusted network configuration.
+    if network.base_url() != "https://generativelanguage.googleapis.com" {
+      abort("the transport must receive the configured NetworkConfig")
+    }
+    match is_cancelled {
+      Some(predicate) => {
+        probe_seen = true
+        // The probe is bound to the live token: cancelling now makes it true.
+        token.cancel()
+        if !predicate() {
+          abort("the transport cancellation probe must observe the live token")
+        }
+      }
+      None => abort("the adapter must pass a cancellation probe")
+    }
     Ok(gemini_json_response(200, gemini_success_body()))
   })
   match
@@ -941,6 +959,7 @@ test "cancellation during the exchange discards the response" {
     Err(other) => fail("unexpected error: " + other.message())
   }
   inspect(requests.length(), content="1")
+  inspect(probe_seen, content="true")
 }
 
 // ---------------------------------------------------------------------------

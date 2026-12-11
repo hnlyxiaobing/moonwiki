@@ -11,12 +11,10 @@ import {
 // Errors
 
 // Types and methods
-pub(all) struct GeminiConfig {
-  network : @local.NetworkConfig
-  api_key : String?
-  default_model : String?
-  capabilities : @spi.ModelCapabilities
+pub struct GeminiConfig {
+  // private fields
 }
+pub fn GeminiConfig::make(@local.NetworkConfig, String?, String?, @spi.ModelCapabilities) -> Self
 
 pub struct GeminiProvider {
   // private fields

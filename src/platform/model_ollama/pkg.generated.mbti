@@ -11,11 +11,6 @@ import {
 // Errors
 
 // Types and methods
-pub(all) enum OllamaAuth {
-  NoAuth
-  Bearer(String)
-}
-
 pub struct OllamaConfig {
   // private fields
 }
@@ -24,7 +19,7 @@ pub fn OllamaConfig::capabilities(Self) -> @spi.ModelCapabilities
 pub fn OllamaConfig::default_model(Self) -> String?
 pub fn OllamaConfig::describe(Self) -> String
 pub fn OllamaConfig::new(@local.NetworkConfig, @spi.ModelCapabilities) -> Self
-pub fn OllamaConfig::with_auth(Self, OllamaAuth) -> Self
+pub fn OllamaConfig::with_bearer_token(Self, String) -> Self
 pub fn OllamaConfig::with_default_model(Self, String) -> Self
 
 pub struct OllamaProvider {

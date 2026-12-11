@@ -211,8 +211,8 @@ test "a successful exchange is attempted exactly once" {
 
 ///|
 test "bearer auth is injected in memory and never leaks" {
-  let config = test_config("http://127.0.0.1:11434").with_auth(
-    OllamaAuth::Bearer("test-secret-token"),
+  let config = test_config("http://127.0.0.1:11434").with_bearer_token(
+    "test-secret-token",
   )
   let fake = FakeTransport::responding(ok_response(chat_body("ok")))
   let provider = provider_with(config, fake)
@@ -267,8 +267,8 @@ test "the default auth mode sends no Authorization header" {
 
 ///|
 test "a failing exchange with bearer auth never echoes the token" {
-  let config = test_config("http://127.0.0.1:11434").with_auth(
-    OllamaAuth::Bearer("test-secret-token"),
+  let config = test_config("http://127.0.0.1:11434").with_bearer_token(
+    "test-secret-token",
   )
   let fake = FakeTransport::failing(
     @local.HttpError::Transport("connection refused"),

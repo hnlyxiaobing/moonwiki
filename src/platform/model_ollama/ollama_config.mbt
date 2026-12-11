@@ -4,48 +4,39 @@
 // Trust boundary (architecture 9.1): the `NetworkConfig` is built by the API
 // assembly root from user-level trusted configuration; this package only
 // consumes it. The bearer token is a memory-only secret.
-
-///|
-/// How the Ollama endpoint is authenticated.
-///
-/// `NoAuth` is the default: a fully offline local Ollama daemon needs no
-/// credentials and no `Authorization` header is sent. `Bearer` injects
-/// `Authorization: Bearer <token>` in memory for an internal gateway; the token
-/// never appears in a URL, an error string, cache key or log line.
-///
-/// The enum intentionally does not derive `Debug` so a token cannot leak
-/// through a debug print of the configuration.
-pub(all) enum OllamaAuth {
-  /// No credentials (the local, offline Ollama default).
-  NoAuth
-  /// A memory-only bearer token for an internal gateway.
-  Bearer(String)
-}
+//
+// Credential surface: the token has no public type and no public accessor. It
+// is stored in a private field, injected with [`OllamaConfig::with_bearer_token`]
+// and is only ever read inside this package to build the single in-memory
+// `Authorization` header. [`OllamaConfig::auth_mode`] reports the mode name
+// (`"none"` / `"bearer"`) without the value.
 
 ///|
 /// Immutable configuration for [`OllamaProvider`].
 ///
 /// Construct with [`OllamaConfig::new`] (network endpoint plus declared
-/// capabilities) and refine with [`OllamaConfig::with_auth`] /
+/// capabilities) and refine with [`OllamaConfig::with_bearer_token`] /
 /// [`OllamaConfig::with_default_model`].
 ///
 /// Declared capabilities come from trusted configuration (an operator may set a
 /// smaller context window on a local model); this adapter never hardcodes a
 /// model name, context window or price.
 ///
-/// The type intentionally does not derive `Debug`: it carries the auth mode.
-/// Use [`OllamaConfig::describe`] for a log-safe one-line diagnostic.
+/// The type intentionally does not derive `Debug`: it carries a memory-only
+/// credential. Use [`OllamaConfig::describe`] for a log-safe one-line
+/// diagnostic.
 pub struct OllamaConfig {
   priv network : @local.NetworkConfig
-  priv auth : OllamaAuth
+  priv bearer_token : String?
   priv default_model : String?
   priv capabilities : @spi.ModelCapabilities
 }
 
 ///|
-/// Build a configuration for `network` with `NoAuth` and no default model.
+/// Build an unauthenticated configuration for `network` with no default model.
 ///
-/// `network.base_url()` names the Ollama server root (for example
+/// This is the local, offline Ollama default: no `Authorization` header is
+/// sent. `network.base_url()` names the Ollama server root (for example
 /// `http://127.0.0.1:11434`) or a gateway path prefix (for example
 /// `https://gateway.internal/ollama`). Trailing slashes are ignored; the chat
 /// endpoint is `{base_url}/api/chat` (see [`OllamaProvider::new`]).
@@ -55,20 +46,25 @@ pub fn OllamaConfig::new(
 ) -> OllamaConfig {
   OllamaConfig::{
     network,
-    auth: OllamaAuth::NoAuth,
+    bearer_token: None,
     default_model: None,
     capabilities,
   }
 }
 
 ///|
-/// Replace the auth mode. `NoAuth` sends no credentials; `Bearer` injects a
-/// memory-only `Authorization` header (never the URL or a log line).
-pub fn OllamaConfig::with_auth(
+/// Inject a memory-only bearer token for an internal gateway.
+///
+/// The token is copied into a private field and only ever placed into the
+/// in-memory `Authorization: Bearer <token>` header; it never appears in a URL,
+/// an error string, a cache key, `describe()` output or derived `Debug` (the
+/// type does not derive it). An empty or control-character token is rejected by
+/// [`OllamaProvider::new`], never here.
+pub fn OllamaConfig::with_bearer_token(
   self : OllamaConfig,
-  auth : OllamaAuth,
+  token : String,
 ) -> OllamaConfig {
-  { ..self, auth, }
+  { ..self, bearer_token: Some(token), }
 }
 
 ///|
@@ -89,9 +85,9 @@ pub fn OllamaConfig::with_default_model(
 /// The auth mode name (`"none"` or `"bearer"`) without the credential value,
 /// for log-safe diagnostics and tests.
 pub fn OllamaConfig::auth_mode(self : OllamaConfig) -> String {
-  match self.auth {
-    OllamaAuth::NoAuth => "none"
-    OllamaAuth::Bearer(_) => "bearer"
+  match self.bearer_token {
+    None => "none"
+    Some(_) => "bearer"
   }
 }
 
@@ -123,9 +119,10 @@ fn OllamaConfig::network(self : OllamaConfig) -> @local.NetworkConfig {
 }
 
 ///|
-/// The configured auth mode (package-internal: the token stays in memory).
-fn OllamaConfig::auth(self : OllamaConfig) -> OllamaAuth {
-  self.auth
+/// The configured bearer token, if any (package-internal: the token stays in
+/// memory and is only used to build the request header).
+fn OllamaConfig::bearer_token(self : OllamaConfig) -> String? {
+  self.bearer_token
 }
 
 ///|

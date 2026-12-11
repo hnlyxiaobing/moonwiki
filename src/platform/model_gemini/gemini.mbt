@@ -38,12 +38,31 @@ const MAX_MODEL_NAME_LENGTH : Int32 = 200
 /// * `capabilities` is declared by trusted configuration. The adapter never
 ///   infers or hard-codes model names, limits or prices.
 ///
-/// This type intentionally does not derive `Debug`: it carries a credential.
-pub(all) struct GeminiConfig {
-  network : @local.NetworkConfig
-  api_key : String?
-  default_model : String?
-  capabilities : @spi.ModelCapabilities
+/// Every field is private: there is no public accessor for the credential and
+/// the type intentionally does not derive `Debug`, so a key can never be read
+/// or rendered from outside this package. Inspect `capabilities` through
+/// [`GeminiProvider::capabilities`]; everything else is consumed internally.
+pub struct GeminiConfig {
+  priv network : @local.NetworkConfig
+  priv api_key : String?
+  priv default_model : String?
+  priv capabilities : @spi.ModelCapabilities
+}
+
+///|
+/// Build a configuration from trusted values.
+///
+/// `api_key` is `None` when the caller wants no `x-goog-api-key` header, but
+/// [`GeminiProvider::new`] still rejects a missing/unusable key because the
+/// Gemini `generateContent` endpoint always needs one. There are no public
+/// accessors: the credential stays inside the package.
+pub fn GeminiConfig::make(
+  network : @local.NetworkConfig,
+  api_key : String?,
+  default_model : String?,
+  capabilities : @spi.ModelCapabilities,
+) -> GeminiConfig {
+  GeminiConfig::{ network, api_key, default_model, capabilities, }
 }
 
 ///|
@@ -53,9 +72,14 @@ pub(all) struct GeminiConfig {
 /// constructor wires it to [`@local.send_http`]; whitebox tests inject a fake
 /// transport so no socket or async event loop is ever involved. It is not part
 /// of the public API.
+///
+/// The seam signature is the shared provider transport shape
+/// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
+/// configuration is passed on every call and the cancellation probe is handed
+/// to `send_http` so an in-flight exchange can be cancelled.
 pub struct GeminiProvider {
   priv config : GeminiConfig
-  priv transport : (@local.HttpRequest) -> Result[
+  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]
@@ -71,13 +95,15 @@ pub struct GeminiProvider {
 pub fn GeminiProvider::new(
   config : GeminiConfig,
 ) -> Result[GeminiProvider, @spi.SpiError] {
-  let network = config.network
-  // Exactly one exchange; `send_http` itself never retries. The fixed
-  // transport seam has no cancellation probe, so a cancellation that lands
-  // while the exchange is in flight is observed right after it returns and
-  // discards the response (see `complete`).
-  GeminiProvider::new_with_transport(config, fn(request) {
-    @local.send_http(network, request, None)
+  // Exactly one exchange; `send_http` itself never retries. The cancellation
+  // probe is forwarded so a cancellation that lands while the exchange is in
+  // flight cancels it (and is also re-checked after the transport returns).
+  GeminiProvider::new_with_transport(config, fn(
+    network : @local.NetworkConfig,
+    request : @local.HttpRequest,
+    is_cancelled : (() -> Bool)?,
+  ) {
+    @local.send_http(network, request, is_cancelled)
   })
 }
 
@@ -87,7 +113,7 @@ pub fn GeminiProvider::new(
 /// fake transport; it is not part of the public API.
 fn GeminiProvider::new_with_transport(
   config : GeminiConfig,
-  transport : (@local.HttpRequest) -> Result[
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ],
@@ -163,9 +189,11 @@ pub impl @spi.ModelProvider for GeminiProvider with fn capabilities(
 /// Perform exactly one Gemini `generateContent` exchange.
 ///
 /// Cancellation is observed before the attempt (no request is sent when the
-/// token is already cancelled) and again immediately after the transport
-/// returns (an in-flight cancellation discards the response and reports
-/// [`@spi.Cancelled`]). Failures use the frozen encoding:
+/// token is already cancelled), forwarded to the transport as a polled
+/// predicate (so the synchronous HTTP client can cancel the exchange in
+/// flight), and re-checked when the transport returns (an in-flight
+/// cancellation discards the response and reports [`@spi.Cancelled`]). Failures
+/// use the frozen encoding:
 ///
 /// * a cancelled token / `HttpError::Cancelled` -> `SpiError::Cancelled`;
 /// * any other transport error -> `SpiError::Provider(provider_message)`;
@@ -201,11 +229,18 @@ pub fn[T : @spi.CancellationToken] GeminiProvider::complete(
     Ok(http_request) => http_request
     Err(error) => return Err(@spi.Provider(error.provider_message()))
   }
-  let response = match (self.transport)(http_request) {
+  let response = match
+    (self.transport)(
+      self.config.network,
+      http_request,
+      Some(fn() -> Bool { cancel.is_cancelled() }),
+    ) {
     Ok(response) => response
     Err(@local.Cancelled) => return Err(@spi.Cancelled)
     Err(error) => return Err(@spi.Provider(error.provider_message()))
   }
+  // Defence in depth: a fake transport (or a client that stops polling) may
+  // return a response for an already-cancelled token; never surface it.
   if cancel.is_cancelled() {
     return Err(@spi.Cancelled)
   }

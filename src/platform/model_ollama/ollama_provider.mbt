@@ -90,9 +90,9 @@ fn OllamaProvider::new_with_transport(
   }
   let chat_url = chat_endpoint(config.network().base_url())
   let headers : Array[(String, String)] = [("content-type", "application/json")]
-  match config.auth() {
-    OllamaAuth::NoAuth => ()
-    OllamaAuth::Bearer(token) => {
+  match config.bearer_token() {
+    None => ()
+    Some(token) => {
       if token.length() == 0 {
         return Err(
           @spi.SpiError::InvalidArgument("ollama bearer token is empty"),

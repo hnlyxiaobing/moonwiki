@@ -35,9 +35,7 @@ test "chat endpoint trims trailing slashes and appends /api/chat" {
 
 ///|
 test "provider construction rejects an empty bearer token" {
-  let config = test_config("http://127.0.0.1:11434").with_auth(
-    OllamaAuth::Bearer(""),
-  )
+  let config = test_config("http://127.0.0.1:11434").with_bearer_token("")
   match OllamaProvider::new(config) {
     Ok(_) => abort("expected an invalid-argument failure")
     Err(@spi.SpiError::InvalidArgument(message)) => {
@@ -61,8 +59,8 @@ test "provider construction rejects an empty default model" {
 
 ///|
 test "provider construction rejects a bearer token with a control character" {
-  let config = test_config("http://127.0.0.1:11434").with_auth(
-    OllamaAuth::Bearer("bad\ntoken"),
+  let config = test_config("http://127.0.0.1:11434").with_bearer_token(
+    "bad\ntoken",
   )
   match OllamaProvider::new(config) {
     Ok(_) => abort("expected a fatal-config provider failure")

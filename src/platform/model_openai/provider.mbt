@@ -17,12 +17,12 @@
 /// The OpenAI-compatible chat provider.
 ///
 /// Holds trusted configuration plus a private, in-memory transport seam. The
-/// seam is a pair of functions rather than a fifth SPI Port: it exists so
-/// whitebox tests can substitute an in-memory fake for the network and must not
-/// be made public.
+/// seam is a plain function rather than a fifth SPI Port: it exists so whitebox
+/// tests can substitute an in-memory fake for the network and must not be made
+/// public.
 pub struct OpenAiProvider {
   priv config : OpenAiConfig
-  priv transport : (@local.HttpRequest, (() -> Bool)?) -> Result[
+  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]
@@ -35,9 +35,14 @@ pub struct OpenAiProvider {
 /// `@local.send_http`; whitebox tests pass a fake so the protocol mapping can be
 /// exercised without sockets (the MoonBit runtime owns one event loop per
 /// process, so a synchronous adapter must not drive an in-process server).
+///
+/// The seam signature is the shared provider transport shape
+/// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
+/// configuration is passed on every call so the fake and the production client
+/// see the same arguments and no configuration is captured implicitly.
 fn OpenAiProvider::make_with_transport(
   config : OpenAiConfig,
-  transport : (@local.HttpRequest, (() -> Bool)?) -> Result[
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ],
@@ -86,9 +91,9 @@ pub fn OpenAiProvider::new(
       @spi.InvalidArgument("declared model capabilities must be non-negative"),
     )
   }
-  let network = config.network
   Ok(
     OpenAiProvider::make_with_transport(config, fn(
+      network : @local.NetworkConfig,
       request : @local.HttpRequest,
       is_cancelled : (() -> Bool)?,
     ) -> Result[@local.HttpResponse, @local.HttpError] {
@@ -133,7 +138,11 @@ pub fn[T : @spi.CancellationToken] OpenAiProvider::complete(
     Err(error) => return Err(provider_failure(error))
   }
   let response = match
-    (self.transport)(http_request, Some(fn() -> Bool { cancel.is_cancelled() })) {
+    (self.transport)(
+      self.config.network,
+      http_request,
+      Some(fn() -> Bool { cancel.is_cancelled() }),
+    ) {
     Ok(response) => response
     Err(error) => return Err(provider_failure(error))
   }

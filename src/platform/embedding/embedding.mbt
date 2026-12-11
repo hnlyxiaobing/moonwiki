@@ -50,9 +50,14 @@ priv struct RawVector {
 /// [`@local.send_http`] exactly once per call; whitebox tests inject a fake
 /// returning `HttpResponse::make(...)` / `Err(HttpError::...)`. The seam is
 /// deliberately private so it can never widen the public SPI surface.
+///
+/// The seam signature is the shared provider transport shape
+/// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
+/// configuration is passed on every call and the cancellation probe reaches
+/// `send_http` so the exchange can be cancelled in flight.
 pub struct EmbeddingProviderImpl {
   priv config : EmbeddingConfig
-  priv transport : (@local.HttpRequest, () -> Bool) -> Result[
+  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]
@@ -67,9 +72,12 @@ pub struct EmbeddingProviderImpl {
 pub fn EmbeddingProviderImpl::new(
   config : EmbeddingConfig,
 ) -> Result[EmbeddingProviderImpl, @spi.SpiError] {
-  let network = config.network()
-  EmbeddingProviderImpl::new_with_transport(config, fn(request, is_cancelled) {
-    @local.send_http(network, request, Some(is_cancelled))
+  EmbeddingProviderImpl::new_with_transport(config, fn(
+    network : @local.NetworkConfig,
+    request : @local.HttpRequest,
+    is_cancelled : (() -> Bool)?,
+  ) {
+    @local.send_http(network, request, is_cancelled)
   })
 }
 
@@ -81,7 +89,7 @@ pub fn EmbeddingProviderImpl::new(
 /// intentionally not public and does not appear in the generated `.mbti`.
 fn EmbeddingProviderImpl::new_with_transport(
   config : EmbeddingConfig,
-  transport : (@local.HttpRequest, () -> Bool) -> Result[
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ],
@@ -181,7 +189,11 @@ fn[T : @spi.CancellationToken] embed_batch(
     return Err(@spi.Cancelled)
   }
   let response = match
-    (provider.transport)(request, fn() { cancel.is_cancelled() }) {
+    (provider.transport)(
+      config.network(),
+      request,
+      Some(fn() -> Bool { cancel.is_cancelled() }),
+    ) {
     Ok(response) => response
     Err(error) => return Err(map_http_error(error))
   }

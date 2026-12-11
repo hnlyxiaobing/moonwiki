@@ -56,6 +56,7 @@ fn provider_with_response(
   response : @local.HttpResponse,
 ) -> OpenAiProvider {
   OpenAiProvider::make_with_transport(config, fn(
+    _network : @local.NetworkConfig,
     request : @local.HttpRequest,
     _is_cancelled : (() -> Bool)?,
   ) -> Result[@local.HttpResponse, @local.HttpError] {
@@ -71,6 +72,7 @@ fn provider_with_error(
   error : @local.HttpError,
 ) -> OpenAiProvider {
   OpenAiProvider::make_with_transport(config, fn(
+    _network : @local.NetworkConfig,
     request : @local.HttpRequest,
     _is_cancelled : (() -> Bool)?,
   ) -> Result[@local.HttpResponse, @local.HttpError] {
@@ -936,10 +938,15 @@ test "in-flight cancellation predicate is wired to the live token" {
   let provider = OpenAiProvider::make_with_transport(
     test_config(test_base_url()),
     fn(
+      network : @local.NetworkConfig,
       request : @local.HttpRequest,
       is_cancelled : (() -> Bool)?,
     ) -> Result[@local.HttpResponse, @local.HttpError] {
       seen.push(request)
+      // The unified seam receives the trusted network configuration explicitly.
+      if network.base_url() != test_base_url() {
+        abort("the transport must receive the configured NetworkConfig")
+      }
       // Simulate the caller cancelling while the exchange is in flight.
       token.cancel()
       match is_cancelled {

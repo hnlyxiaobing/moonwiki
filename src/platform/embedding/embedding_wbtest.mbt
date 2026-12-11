@@ -116,6 +116,7 @@ fn fake_provider(
   let requests : Array[@local.HttpRequest] = []
   let provider = match
     EmbeddingProviderImpl::new_with_transport(config, fn(
+      _network,
       request,
       _is_cancelled,
     ) {
@@ -827,6 +828,47 @@ test "a pre-cancelled token returns Cancelled without an HTTP exchange" {
   )
   expect_cancelled(result)
   assert_true(requests.length() == 0, msg="cancelled before send")
+}
+
+///|
+test "the transport receives the network config and a live cancellation probe" {
+  let token = @spi.FakeCancellationToken::make()
+  let mut probe_seen = false
+  let provider = match
+    EmbeddingProviderImpl::new_with_transport(trusted_config(), fn(
+      network,
+      _request,
+      is_cancelled,
+    ) {
+      // The unified seam must receive the trusted network configuration.
+      if network.base_url() != "http://127.0.0.1:9/v1" {
+        abort("the transport must receive the configured NetworkConfig")
+      }
+      match is_cancelled {
+        Some(predicate) => {
+          probe_seen = true
+          // The probe is bound to the live token: cancelling now makes it true.
+          token.cancel()
+          if !predicate() {
+            abort(
+              "the transport cancellation probe must observe the live token",
+            )
+          }
+        }
+        None => abort("the adapter must pass a cancellation probe")
+      }
+      ok_response("{\"data\":[{\"index\":0,\"embedding\":[0.5]}]}")
+    }) {
+    Ok(provider) => provider
+    Err(error) => abort("provider: " + error.message())
+  }
+  let result = @spi.EmbeddingProvider::embed(
+    provider,
+    make_batch(["a"], None),
+    token,
+  )
+  expect_cancelled(result)
+  assert_true(probe_seen, msg="the transport must receive a cancellation probe")
 }
 
 // ---------------------------------------------------------------------------

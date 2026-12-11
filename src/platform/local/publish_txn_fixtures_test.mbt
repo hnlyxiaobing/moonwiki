@@ -10,7 +10,9 @@ let txn_state_relative : String = ".moonwiki/state.json"
 ///|
 /// One committed generation of files: state + wiki page + report + manifest.
 fn txn_state_content(version : String) -> String {
-  "{\"schema_version\":1,\"generation\":\"" + version + "\",\"complete\":true}\n"
+  "{\"schema_version\":1,\"generation\":\"" +
+  version +
+  "\",\"complete\":true}\n"
 }
 
 ///|
@@ -31,12 +33,7 @@ fn txn_page_content(version : String) -> String {
 ///|
 /// All relative targets of one generation, in the order the fixture stages them.
 fn txn_targets() -> Array[String] {
-  [
-    txn_state_relative,
-    "wiki.md",
-    "report.json",
-    "wiki/page.md",
-  ]
+  [txn_state_relative, "wiki.md", "report.json", "wiki/page.md"]
 }
 
 ///|
@@ -140,9 +137,7 @@ async fn txn_recover_or_fail(dir : String) -> @local.RecoveryReport {
 
 ///|
 async fn txn_read_opt(path : String) -> String? {
-  let raw = @fs.read_binary(path) catch {
-    _ => return None
-  }
+  let raw = @fs.read_binary(path) catch { _ => return None }
   Some(@utf8.decode_lossy(raw))
 }
 
@@ -155,7 +150,10 @@ fn txn_txn_dir(dir : String) -> String {
 async fn txn_assert_content(path : String, expected : String) -> Unit {
   match txn_read_opt(path) {
     Some(text) =>
-      assert_true(text == expected, msg="content mismatch at " + path + ": " + text)
+      assert_true(
+        text == expected,
+        msg="content mismatch at " + path + ": " + text,
+      )
     None => fail("missing file: " + path)
   }
 }
@@ -209,7 +207,10 @@ async fn txn_assert_new(dir : String, version : String) -> Unit {
 /// Assert that no staging/backup/journal leftovers remain and no torn temp file
 /// is visible anywhere under the published targets.
 async fn txn_assert_no_leftovers(dir : String) -> Unit {
-  assert_false(@fs.exists(txn_txn_dir(dir) + "/staging"), msg="staging left over")
+  assert_false(
+    @fs.exists(txn_txn_dir(dir) + "/staging"),
+    msg="staging left over",
+  )
   assert_false(@fs.exists(txn_txn_dir(dir) + "/backup"), msg="backup left over")
   assert_false(@fs.exists(txn_journal_path(dir)), msg="journal left over")
   assert_false(

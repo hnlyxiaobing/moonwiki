@@ -78,10 +78,7 @@ fn env_lookup_fallback(env : Map[String, String], key : String) -> String? {
 ///|
 /// POSIX variable names are case-sensitive: no fallback.
 #cfg(not(platform="windows"))
-fn env_lookup_fallback(
-  _env : Map[String, String],
-  _key : String,
-) -> String? {
+fn env_lookup_fallback(_env : Map[String, String], _key : String) -> String? {
   None
 }
 

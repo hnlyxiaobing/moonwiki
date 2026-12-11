@@ -10,10 +10,7 @@
 // advance state before the artifacts, or leave staging behind.
 
 ///|
-async fn crash_workspace(
-  prefix : String,
-  fault : @local.TxnFault,
-) -> String {
+async fn crash_workspace(prefix : String, fault : @local.TxnFault) -> String {
   let dir = temp_dir(prefix)
   txn_seed_old(dir)
   let tx = txn_begin_or_fail(dir, "run-2", fault~)
@@ -73,7 +70,10 @@ async test "crash after two artifacts were staged rolls the staging tree back" {
 
 ///|
 async test "crash after the prepared journal record rolls back before commit" {
-  let dir = crash_workspace("moonwiki-crash-prepared-", @local.CrashAfterPrepared)
+  let dir = crash_workspace(
+    "moonwiki-crash-prepared-",
+    @local.CrashAfterPrepared,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   assert_true(@fs.exists(txn_journal_path(dir)), msg="journal written")
   txn_assert_old(dir)
@@ -88,7 +88,10 @@ async test "crash after the prepared journal record rolls back before commit" {
 
 ///|
 async test "crash after committed is rolled forward to the new version" {
-  let dir = crash_workspace("moonwiki-crash-committed-", @local.CrashAfterCommitted)
+  let dir = crash_workspace(
+    "moonwiki-crash-committed-",
+    @local.CrashAfterCommitted,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   // The durability point was recorded but nothing was applied yet.
   txn_assert_old(dir)
@@ -105,7 +108,10 @@ async test "crash after committed is rolled forward to the new version" {
 
 ///|
 async test "crash after a partial apply is rolled forward" {
-  let dir = crash_workspace("moonwiki-crash-partial-", @local.CrashAfterApply(1))
+  let dir = crash_workspace(
+    "moonwiki-crash-partial-",
+    @local.CrashAfterApply(1),
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let report = txn_recover_or_fail(dir)
   assert_true(
@@ -118,7 +124,10 @@ async test "crash after a partial apply is rolled forward" {
 
 ///|
 async test "manifest/report applied but state not written recovers consistently" {
-  let dir = crash_workspace("moonwiki-crash-state-", @local.CrashBeforeStateRename)
+  let dir = crash_workspace(
+    "moonwiki-crash-state-",
+    @local.CrashBeforeStateRename,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   // Before recovery: wiki/report are new, state is still the old one.
   txn_assert_content(dir + "/wiki.md", txn_wiki_content("v2"))
@@ -155,7 +164,10 @@ async test "crash before the done record is verified and completed" {
 
 ///|
 async test "crash during cleanup only removes leftovers" {
-  let dir = crash_workspace("moonwiki-crash-cleanup-", @local.CrashDuringCleanup)
+  let dir = crash_workspace(
+    "moonwiki-crash-cleanup-",
+    @local.CrashDuringCleanup,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   txn_assert_new(dir, "v2")
   let report = txn_recover_or_fail(dir)
@@ -169,7 +181,10 @@ async test "crash during cleanup only removes leftovers" {
 
 ///|
 async test "an unrecoverable committed set restores the previous version" {
-  let dir = crash_workspace("moonwiki-crash-restore-", @local.CrashBeforeStateRename)
+  let dir = crash_workspace(
+    "moonwiki-crash-restore-",
+    @local.CrashBeforeStateRename,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   // The staged state file is gone, so the commit cannot be completed; the
   // recovery backups still hold the previous version of every applied artifact.
@@ -187,7 +202,10 @@ async test "an unrecoverable committed set restores the previous version" {
 
 ///|
 async test "inconsistent committed state reports FullRebuildRequired and preserves evidence" {
-  let dir = crash_workspace("moonwiki-crash-rebuild-", @local.CrashBeforeStateRename)
+  let dir = crash_workspace(
+    "moonwiki-crash-rebuild-",
+    @local.CrashBeforeStateRename,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   @fs.remove(txn_staging_path(dir, txn_state_relative), allow_missing=true) catch {
     err => fail("cannot remove staged state: " + err.to_string())
@@ -227,7 +245,10 @@ async test "a new transaction auto-recovers an interrupted committed transaction
 
 ///|
 async test "state never advances before the artifacts on a mid-commit rollback" {
-  let dir = crash_workspace("moonwiki-crash-rollback-", @local.CrashBeforeStateRename)
+  let dir = crash_workspace(
+    "moonwiki-crash-rollback-",
+    @local.CrashBeforeStateRename,
+  )
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   // Force the rollback path by removing the staged state, then tamper with the
   // first applied artifact so it no longer holds the digest the transaction

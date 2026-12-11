@@ -266,7 +266,13 @@ fn encode_prepared(
       Some(digest) => digest
       None => "-"
     }
-    out = out + "\n" + target.relative + "\t" + target.digest + "\t" + previous_digest
+    out = out +
+      "\n" +
+      target.relative +
+      "\t" +
+      target.digest +
+      "\t" +
+      previous_digest
     index = index + 1
   }
   out
@@ -317,13 +323,11 @@ fn decode_prepared(
     } else {
       return Err(CorruptJournal("target record has an invalid previous digest"))
     }
-    targets.push(
-      TxnTarget::{
-        relative: fields[0],
-        digest: fields[1],
-        previous_digest: previous,
-      },
-    )
+    targets.push(TxnTarget::{
+      relative: fields[0],
+      digest: fields[1],
+      previous_digest: previous,
+    })
     index = index + 1
   }
   if targets.length() != expected_count {
@@ -390,9 +394,11 @@ pub async fn WorkspaceTxn::begin(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  let lock = match WorkspaceLock::acquire(join_path(txn_dir, "workspace.lock")) {
+  let lock = match
+    WorkspaceLock::acquire(join_path(txn_dir, "workspace.lock")) {
     Ok(lock) => lock
-    Err(Busy(path)) => return Err(Locked("workspace is already locked: " + path))
+    Err(Busy(path)) =>
+      return Err(Locked("workspace is already locked: " + path))
     Err(Io(detail)) => return Err(Locked(detail))
   }
   let recovery_report = match recover_locked(root_clean, txn_dir) {
@@ -420,20 +426,18 @@ pub async fn WorkspaceTxn::begin(
       return Err(e)
     }
   }
-  Ok(
-    WorkspaceTxn::{
-      root: root_clean,
-      run_id,
-      staging_dir,
-      backup_dir,
-      journal_path: join_path(txn_dir, "journal.log"),
-      lock,
-      targets: [],
-      fault,
-      active: true,
-      recovery_report,
-    },
-  )
+  Ok(WorkspaceTxn::{
+    root: root_clean,
+    run_id,
+    staging_dir,
+    backup_dir,
+    journal_path: join_path(txn_dir, "journal.log"),
+    lock,
+    targets: [],
+    fault,
+    active: true,
+    recovery_report,
+  })
 }
 
 ///|
@@ -531,13 +535,11 @@ pub async fn WorkspaceTxn::stage(
       return Err(Io(e.message()))
     }
   }
-  self.targets.push(
-    TxnTarget::{
-      relative: normalized,
-      digest: content_digest(content),
-      previous_digest: None,
-    },
-  )
+  self.targets.push(TxnTarget::{
+    relative: normalized,
+    digest: content_digest(content),
+    previous_digest: None,
+  })
   match self.fault {
     CrashAfterStage(at) if at == self.targets.length() - 1 => {
       crash(self)
@@ -656,7 +658,8 @@ pub async fn WorkspaceTxn::commit(
     release(self)
     return Err(InjectedFault("journal prepared record (simulated disk full)"))
   }
-  match journal.append("prepared", encode_prepared(self.run_id, ordered, previous)) {
+  match
+    journal.append("prepared", encode_prepared(self.run_id, ordered, previous)) {
     Ok(_) => ()
     Err(e) => {
       ignore(self.cleanup())
@@ -692,11 +695,17 @@ pub async fn WorkspaceTxn::commit(
     let is_state = target.relative == state_normalized
     match self.fault {
       FailApplyRename(fail_index) if fail_index == index =>
-        return self
-          .rollback_after_apply_failure(ordered, previous, InjectedFault("target rename"))
+        return self.rollback_after_apply_failure(
+          ordered,
+          previous,
+          InjectedFault("target rename"),
+        )
       FailStateRename if is_state =>
-        return self
-          .rollback_after_apply_failure(ordered, previous, InjectedFault("state rename"))
+        return self.rollback_after_apply_failure(
+          ordered,
+          previous,
+          InjectedFault("state rename"),
+        )
       CrashBeforeStateRename if is_state => {
         crash(self)
         return Err(SimulatedCrash("crash before the state rename"))
@@ -710,10 +719,12 @@ pub async fn WorkspaceTxn::commit(
       Err(e) => return self.rollback_after_apply_failure(ordered, previous, e)
     }
     @fs.rename(staging_path, target_path, replace=true) catch {
-      err => {
-        return self
-          .rollback_after_apply_failure(ordered, previous, Io(err.to_string()))
-      }
+      err =>
+        return self.rollback_after_apply_failure(
+          ordered,
+          previous,
+          Io(err.to_string()),
+        )
     }
     match self.fault {
       CrashAfterApply(at) if at == index => {
@@ -731,12 +742,11 @@ pub async fn WorkspaceTxn::commit(
       Err(e) => return self.rollback_after_apply_failure(ordered, previous, e)
     }
     if actual != target.digest {
-      return self
-        .rollback_after_apply_failure(
-          ordered,
-          previous,
-          HashMismatch(target.relative),
-        )
+      return self.rollback_after_apply_failure(
+        ordered,
+        previous,
+        HashMismatch(target.relative),
+      )
     }
   }
   if self.fault is CrashBeforeDone {
@@ -762,14 +772,12 @@ pub async fn WorkspaceTxn::commit(
     CommitOutcome::CleanupDeferred
   }
   release(self)
-  Ok(
-    CommitReport::{
-      outcome,
-      run_id: self.run_id,
-      target_count: ordered.length(),
-      state_relative: state_normalized,
-    },
-  )
+  Ok(CommitReport::{
+    outcome,
+    run_id: self.run_id,
+    target_count: ordered.length(),
+    state_relative: state_normalized,
+  })
 }
 
 ///|
@@ -809,9 +817,11 @@ pub async fn recover_root(root : String) -> Result[RecoveryReport, TxnError] {
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  let lock = match WorkspaceLock::acquire(join_path(txn_dir, "workspace.lock")) {
+  let lock = match
+    WorkspaceLock::acquire(join_path(txn_dir, "workspace.lock")) {
     Ok(lock) => lock
-    Err(Busy(path)) => return Err(Locked("workspace is already locked: " + path))
+    Err(Busy(path)) =>
+      return Err(Locked("workspace is already locked: " + path))
     Err(Io(detail)) => return Err(Locked(detail))
   }
   let result = recover_locked(root_clean, txn_dir)
@@ -871,7 +881,8 @@ async fn WorkspaceTxn::rollback_after_apply_failure(
   previous : Array[String?],
   cause : TxnError,
 ) -> Result[CommitReport, TxnError] {
-  match restore_previous_targets(self.root, self.backup_dir, ordered, previous) {
+  match
+    restore_previous_targets(self.root, self.backup_dir, ordered, previous) {
     Ok(None) => {
       ignore(self.cleanup())
       release(self)
@@ -915,7 +926,7 @@ async fn recover_locked(
     ignore(remove_tree(backup_dir))
     ignore(remove_file(journal_path + ".tmp"))
     let outcome = if staged || backed_up { RolledBack } else { Clean }
-    return Ok(RecoveryReport::{ outcome, run_id: "", target_count: 0 })
+    return Ok(RecoveryReport::{ outcome, run_id: "", target_count: 0, })
   }
   let journal = match Journal::open(journal_path) {
     Ok(journal) => journal
@@ -935,13 +946,11 @@ async fn recover_locked(
     ignore(remove_tree(backup_dir))
     ignore(remove_file(journal_path))
     ignore(remove_file(journal_path + ".tmp"))
-    return Ok(
-      RecoveryReport::{
-        outcome: RecoveryOutcome::Completed,
-        run_id: last.payload,
-        target_count: 0,
-      },
-    )
+    return Ok(RecoveryReport::{
+      outcome: RecoveryOutcome::Completed,
+      run_id: last.payload,
+      target_count: 0,
+    })
   }
   if last.kind == "committed" {
     let run_id = last.payload
@@ -963,12 +972,7 @@ async fn recover_locked(
       return Err(CorruptJournal("prepared/committed run id mismatch"))
     }
     return roll_forward(
-      root,
-      staging_dir,
-      backup_dir,
-      journal_path,
-      run_id,
-      targets,
+      root, staging_dir, backup_dir, journal_path, run_id, targets,
     )
   }
   if last.kind == "prepared" || last.kind == "begin" {
@@ -988,7 +992,7 @@ async fn finish_rolled_back(
   ignore(remove_tree(backup_dir))
   ignore(remove_file(journal_path))
   ignore(remove_file(journal_path + ".tmp"))
-  Ok(RecoveryReport::{ outcome: RolledBack, run_id: "", target_count: 0 })
+  Ok(RecoveryReport::{ outcome: RolledBack, run_id: "", target_count: 0, })
 }
 
 ///|
@@ -1015,13 +1019,11 @@ async fn roll_forward(
       ignore(remove_tree(backup_dir))
       ignore(remove_file(journal_path))
       ignore(remove_file(journal_path + ".tmp"))
-      Ok(
-        RecoveryReport::{
-          outcome: RecoveryOutcome::Completed,
-          run_id,
-          target_count: targets.length(),
-        },
-      )
+      Ok(RecoveryReport::{
+        outcome: RecoveryOutcome::Completed,
+        run_id,
+        target_count: targets.length(),
+      })
     }
     Ok(Some(reason)) => {
       let previous : Array[String?] = []
@@ -1034,30 +1036,26 @@ async fn roll_forward(
           ignore(remove_tree(backup_dir))
           ignore(remove_file(journal_path))
           ignore(remove_file(journal_path + ".tmp"))
-          Ok(
-            RecoveryReport::{
-              outcome: Restored,
-              run_id,
-              target_count: targets.length(),
-            },
-          )
+          Ok(RecoveryReport::{
+            outcome: Restored,
+            run_id,
+            target_count: targets.length(),
+          })
         }
         Ok(Some(restore_reason)) =>
-          Ok(
-            RecoveryReport::{
-              outcome: RecoveryOutcome::FullRebuildRequired(reason + "; " + restore_reason),
-              run_id,
-              target_count: targets.length(),
-            },
-          )
+          Ok(RecoveryReport::{
+            outcome: RecoveryOutcome::FullRebuildRequired(
+              reason + "; " + restore_reason,
+            ),
+            run_id,
+            target_count: targets.length(),
+          })
         Err(e) =>
-          Ok(
-            RecoveryReport::{
-              outcome: RecoveryOutcome::FullRebuildRequired(e.message()),
-              run_id,
-              target_count: targets.length(),
-            },
-          )
+          Ok(RecoveryReport::{
+            outcome: RecoveryOutcome::FullRebuildRequired(e.message()),
+            run_id,
+            target_count: targets.length(),
+          })
       }
     }
     Err(e) => Err(e)
@@ -1080,10 +1078,7 @@ async fn try_complete_targets(
       Err(e) => return Err(e)
     }
     match current {
-      Some(digest) =>
-        if digest == target.digest {
-          continue
-        }
+      Some(digest) => if digest == target.digest { continue }
       None => ()
     }
     let staging_path = join_path(staging_dir, target.relative)
@@ -1105,7 +1100,8 @@ async fn try_complete_targets(
     ignore(staged_digest)
     match make_parent_dir(target_path) {
       Ok(_) => ()
-      Err(_) => return Ok(Some("cannot create target parent: " + target.relative))
+      Err(_) =>
+        return Ok(Some("cannot create target parent: " + target.relative))
     }
     @fs.rename(staging_path, target_path, replace=true) catch {
       _ => return Ok(Some("cannot apply target: " + target.relative))
@@ -1117,7 +1113,9 @@ async fn try_complete_targets(
     match applied {
       Some(digest) =>
         if digest != target.digest {
-          return Ok(Some("applied target digest mismatch for: " + target.relative))
+          return Ok(
+            Some("applied target digest mismatch for: " + target.relative),
+          )
         }
       None => return Ok(Some("applied target is missing: " + target.relative))
     }
@@ -1154,23 +1152,19 @@ async fn restore_previous_targets(
             if digest == previous_digest {
               done = true
             } else {
-              done = match restore_one_target(
-                target_path,
-                backup_dir,
-                target,
-                previous_digest,
-              ) {
+              done = match
+                restore_one_target(
+                  target_path, backup_dir, target, previous_digest,
+                ) {
                 Ok(restored) => restored
                 Err(e) => return Err(e)
               }
             }
           None =>
-            done = match restore_one_target(
-              target_path,
-              backup_dir,
-              target,
-              previous_digest,
-            ) {
+            done = match
+              restore_one_target(
+                target_path, backup_dir, target, previous_digest,
+              ) {
               Ok(restored) => restored
               Err(e) => return Err(e)
             }
@@ -1202,7 +1196,9 @@ async fn restore_previous_targets(
         }
     }
     if !done {
-      return Ok(Some("cannot restore the previous version for: " + target.relative))
+      return Ok(
+        Some("cannot restore the previous version for: " + target.relative),
+      )
     }
     index = index + 1
   }
@@ -1223,10 +1219,7 @@ async fn restore_one_target(
     Err(e) => return Err(e)
   }
   match backup {
-    Some(digest) =>
-      if digest != previous_digest {
-        return Ok(false)
-      }
+    Some(digest) => if digest != previous_digest { return Ok(false) }
     None => return Ok(false)
   }
   let bytes = match read_file_bytes(backup_path) {
@@ -1330,9 +1323,7 @@ fn same_path_impl(left : String, right : String) -> Bool {
 ///|
 /// Read a target's bytes, rejecting symlinks and directories.
 async fn read_target_bytes(path : String) -> Result[Bytes?, TxnError] {
-  let exists = @fs.exists(path) catch {
-    err => return Err(Io(err.to_string()))
-  }
+  let exists = @fs.exists(path) catch { err => return Err(Io(err.to_string())) }
   if !exists {
     return Ok(None)
   }
@@ -1355,9 +1346,7 @@ async fn read_target_bytes(path : String) -> Result[Bytes?, TxnError] {
 ///|
 /// Digest of a file, or `None` when it does not exist.
 async fn target_digest_or_absent(path : String) -> Result[String?, TxnError] {
-  let exists = @fs.exists(path) catch {
-    err => return Err(Io(err.to_string()))
-  }
+  let exists = @fs.exists(path) catch { err => return Err(Io(err.to_string())) }
   if !exists {
     return Ok(None)
   }
@@ -1397,12 +1386,7 @@ async fn write_bytes_synced(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  @fs.write_binary(
-    path,
-    bytes,
-    create_mode=@fs.CreateOrTruncate,
-    sync=@fs.Full,
-  ) catch {
+  @fs.write_binary(path, bytes, create_mode=@fs.CreateOrTruncate, sync=@fs.Full) catch {
     err => return Err(Io(err.to_string()))
   }
   Ok(())

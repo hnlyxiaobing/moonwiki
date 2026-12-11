@@ -10,7 +10,10 @@ test "content_digest is deterministic and 16 lowercase hex digits" {
     let code = c.to_int()
     let is_digit = code >= 48 && code <= 57
     let is_lower_hex = code >= 97 && code <= 102
-    assert_true(is_digit || is_lower_hex, msg="non-lowercase-hex digit: " + first)
+    assert_true(
+      is_digit || is_lower_hex,
+      msg="non-lowercase-hex digit: " + first,
+    )
   }
 }
 

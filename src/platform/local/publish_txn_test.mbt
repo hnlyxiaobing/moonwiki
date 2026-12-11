@@ -31,7 +31,10 @@ async test "publish transaction creates a workspace that does not exist yet" {
   txn_stage_or_fail(tx, "wiki.md", txn_wiki_content("v2"))
   let report = txn_commit_or_fail(tx, txn_state_relative)
   inspect(report.target_count, content="2")
-  txn_assert_content(workspace + "/" + txn_state_relative, txn_state_content("v2"))
+  txn_assert_content(
+    workspace + "/" + txn_state_relative,
+    txn_state_content("v2"),
+  )
   txn_assert_content(workspace + "/wiki.md", txn_wiki_content("v2"))
   txn_assert_no_leftovers(workspace)
 }
@@ -138,7 +141,10 @@ async test "abort discards staged work and leaves the previous version intact" {
 // ---------------------------------------------------------------------------
 
 ///|
-async fn txn_assert_stage_failure_keeps_old(dir : String, fault : @local.TxnFault) -> Unit {
+async fn txn_assert_stage_failure_keeps_old(
+  dir : String,
+  fault : @local.TxnFault,
+) -> Unit {
   let tx = txn_begin_or_fail(dir, "run-2", fault~)
   match tx.stage(txn_state_relative, txn_state_content("v2")) {
     Ok(_) => fail("injected stage failure must fail")
@@ -175,10 +181,7 @@ async test "simulated disk-full while writing recovery backups keeps the old ver
   let dir = temp_dir("moonwiki-txn-fail-backup-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   txn_seed_old(dir)
-  let error = txn_assert_commit_failure_keeps_old(
-    dir,
-    @local.FailBackupWrite,
-  )
+  let error = txn_assert_commit_failure_keeps_old(dir, @local.FailBackupWrite)
   assert_true(error is @local.InjectedFault(_), msg=error.message())
 }
 
@@ -272,7 +275,10 @@ async test "an existing directory target is rejected without touching it" {
   txn_stage_generation(tx, "v2")
   let error = txn_commit_error(tx, txn_state_relative)
   assert_true(error is @local.UnsafeTarget(_), msg=error.message())
-  assert_true(@fs.exists(dir + "/wiki.md"), msg="conflicting directory untouched")
+  assert_true(
+    @fs.exists(dir + "/wiki.md"),
+    msg="conflicting directory untouched",
+  )
   txn_assert_no_leftovers(dir)
 }
 
@@ -295,7 +301,10 @@ async test "a symlink/reparse point on the target path is not followed" {
   txn_stage_or_fail(tx, txn_state_relative, txn_state_content("v2"))
   let error = txn_commit_error(tx, txn_state_relative)
   assert_true(error is @local.UnsafeTarget(_), msg=error.message())
-  assert_false(@fs.exists(outside + "/page.md"), msg="link target must not be written")
+  assert_false(
+    @fs.exists(outside + "/page.md"),
+    msg="link target must not be written",
+  )
 }
 
 // ---------------------------------------------------------------------------

@@ -38,8 +38,7 @@ test "environment lookup matches Windows variable names case-insensitively" {
       msg="HOME must resolve a mixed-case Home entry on Windows",
     )
     assert_true(
-      env_lookup(env, "APPDATA") ==
-      Some("C:/Users/example/AppData/Roaming"),
+      env_lookup(env, "APPDATA") == Some("C:/Users/example/AppData/Roaming"),
       msg="APPDATA must resolve a mixed-case AppData entry on Windows",
     )
   } else {
@@ -52,10 +51,7 @@ test "environment lookup matches Windows variable names case-insensitively" {
 
 ///|
 test "environment lookup prefers the exact key when both cases exist" {
-  let env : Map[String, String] = Map([
-    ("HOME", "exact"),
-    ("home", "lower"),
-  ])
+  let env : Map[String, String] = Map([("HOME", "exact"), ("home", "lower")])
   assert_true(
     env_lookup(env, "HOME") == Some("exact"),
     msg="exact match wins over the case-insensitive fallback",

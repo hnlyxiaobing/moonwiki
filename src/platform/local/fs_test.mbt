@@ -154,7 +154,10 @@ async test "atomic write persists LF bytes verbatim on every platform" {
   let expected = @utf8.encode(content)
   let mut index = 0
   while index < expected.length() {
-    assert_true(raw[index] == expected[index], msg="byte mismatch at " + index.to_string())
+    assert_true(
+      raw[index] == expected[index],
+      msg="byte mismatch at " + index.to_string(),
+    )
     index = index + 1
   }
   let text = @utf8.decode_lossy(raw)

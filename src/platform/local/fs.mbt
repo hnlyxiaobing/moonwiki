@@ -107,7 +107,12 @@ pub async fn atomic_write_bytes(
     }
   }
   let tmp = path + ".moonwiki-tmp"
-  @fs.write_binary(tmp, content, create_mode=@fs.CreateOrTruncate, sync=@fs.Full) catch {
+  @fs.write_binary(
+    tmp,
+    content,
+    create_mode=@fs.CreateOrTruncate,
+    sync=@fs.Full,
+  ) catch {
     err => {
       remove_quietly(tmp)
       return Err(Io(err.to_string()))

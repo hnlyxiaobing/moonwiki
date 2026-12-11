@@ -14,9 +14,19 @@ pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], Strin
 
 pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
 
+pub fn config_key_kind(String) -> String
+
+pub fn config_key_reason(String) -> String
+
+pub fn diagnose_environment(@usecases.DiagnosticInput) -> @usecases.DiagnosticReport
+
 pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
 
+pub fn format_micro_usd(Int64) -> String
+
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
+
+pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub fn index_snapshot_commit(@usecases.IndexReport) -> String?
 
@@ -26,15 +36,41 @@ pub fn make_git_access(@spi.Source, RemoteSettings) -> Result[@git.GitCliAccess,
 
 pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
 
+pub fn make_model_price(String, Int64, Int64) -> Result[@usecases.ModelPrice, String]
+
 pub fn make_offline_embedding() -> @spi.RecordingEmbeddingProvider
 
 pub fn make_offline_model() -> @spi.RecordingModelProvider
+
+pub fn make_pricing_table(String, String, Array[@usecases.ModelPrice]) -> @usecases.PricingTable
 
 pub fn mask_secret(String) -> String
 
 pub fn mermaid_fence_errors(String) -> Array[String]
 
+pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
+
+pub fn parse_usd_micros(String) -> Result[Int64, String]
+
+pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateError]
+
+pub fn parse_workspace_state_checked(String, String) -> Result[WorkspaceState, WorkspaceStateError]
+
 pub fn plan_page_ids(@usecases.GenerateReport) -> Array[String]
+
+pub fn price_per_1k_of_micro_usd_per_million(Int64) -> Double
+
+pub fn pricing_find(@usecases.PricingTable, String) -> @usecases.ModelPrice?
+
+pub fn pricing_model_names(@usecases.PricingTable) -> Array[String]
+
+pub fn pricing_price_per_1k(@usecases.PricingTable, String) -> Double?
+
+pub fn pricing_provenance(@usecases.PricingTable) -> String
+
+pub fn read_workspace_state(String) -> Result[WorkspaceState?, SessionError]
+
+pub async fn read_workspace_state_async(String) -> Result[WorkspaceState?, SessionError]
 
 pub fn recover_workspace(String) -> Result[WorkspaceRecovery, SessionError]
 
@@ -42,11 +78,29 @@ pub async fn recover_workspace_async(String) -> Result[WorkspaceRecovery, Sessio
 
 pub fn report_json(@usecases.GenerateReport) -> String?
 
+pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
+
+pub fn validate_config_value(String, String) -> Result[Unit, String]
+
 pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.GenerateOptions
+
+pub fn with_cost_budget(@usecases.GenerateOptions, Int64, Int64, Double) -> @usecases.GenerateOptions
 
 pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
 pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
+
+pub fn workspace_state_error_health(WorkspaceStateError) -> @runner.StateHealth
+
+pub fn workspace_state_error_to_session(WorkspaceStateError) -> SessionError
+
+pub let workspace_state_index_schema : Int32
+
+pub let workspace_state_prompt_version : String
+
+pub let workspace_state_relative : String
+
+pub let workspace_state_schema_version : Int32
 
 // Errors
 
@@ -200,8 +254,57 @@ pub(all) enum WorkspaceRecoveryOutcome {
 }
 pub fn WorkspaceRecoveryOutcome::label(Self) -> String
 
+pub(all) struct WorkspaceState {
+  schema_version : Int32
+  commit : String?
+  snapshot_id : String
+  last_complete_commit : String?
+  complete : Bool
+  plan_hash : String
+  generation_policy_hash : String
+  prompt_version : String
+  index_schema : Int32
+  pages : Array[WorkspaceStatePage]
+}
+pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage]) -> Result[Self, WorkspaceStateError]
+pub fn WorkspaceState::to_json(Self) -> String
+
+pub(all) struct WorkspaceStateDependency {
+  path : String
+  hash : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WorkspaceStateError {
+  InvalidJson(String)
+  MissingSchemaVersion
+  FutureSchemaVersion(Int32)
+  InvalidSchemaVersion(Int32)
+  InvalidField(String)
+  HashMismatch(String)
+}
+pub fn WorkspaceStateError::message(Self) -> String
+
+pub(all) struct WorkspaceStatePage {
+  page_id : String
+  status : @runner.StatePageStatus
+  source_commit : String?
+  last_generated_hash : String?
+  observed_hash : String?
+  generation_fingerprint : String?
+  pending_regeneration : Bool
+  deps : Array[WorkspaceStateDependency]
+  summary_hash : String?
+}
+
 // Type aliases
+pub using @usecases {type ConfigScan}
+
 pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
+
+pub using @usecases {type DiagnosticInput}
+
+pub using @usecases {type DiagnosticReport}
 
 pub using @usecases {type GenerateOptions}
 
@@ -212,6 +315,10 @@ pub using @usecases {type IndexOptions}
 pub using @usecases {type IndexReport}
 
 pub using @runner {type JournalMilestone}
+
+pub using @usecases {type ModelPrice}
+
+pub using @usecases {type PricingTable}
 
 pub using @runner {type RecoveryAction}
 

@@ -200,3 +200,44 @@ test "recovery decision table is deterministic" {
   let second = @runner.plan_recovery(case)
   assert_true(first == second, msg="same evidence must yield the same action")
 }
+
+// ---------------------------------------------------------------------------
+// Full-rebuild guidance (architecture sections 7.1 / 7.2)
+// ---------------------------------------------------------------------------
+
+///|
+test "full-rebuild advice carries the reason and the explicit rebuild path" {
+  let advice = @runner.full_rebuild_state_advice("targets match neither digest")
+  assert_true(
+    advice.contains("full rebuild required"),
+    msg="advice names the recovery condition: " + advice,
+  )
+  assert_true(advice.contains("targets match neither digest"), msg=advice)
+  assert_true(advice.contains(".moonwiki/state.json"), msg=advice)
+  assert_true(
+    advice.contains("left untouched"),
+    msg="the preserved scene is not silently deleted: " + advice,
+  )
+}
+
+///|
+test "full-rebuild advice is only produced for the full-rebuild action" {
+  // The advice complements the pure decision table: recovery only demands a
+  // full rebuild when the evidence is inconsistent or cannot be completed or
+  // restored, so that branch is the only one that needs the state guidance.
+  let rebuild = @runner.plan_recovery(
+    evidence(@runner.Committed, 4, 2, 0, 0, 0),
+  )
+  match rebuild {
+    @runner.FullRebuild(reason) => {
+      let advice = @runner.full_rebuild_state_advice(reason)
+      assert_true(advice.contains("full rebuild required"), msg=advice)
+    }
+    other => fail("expected FullRebuild, got: " + action_label(other))
+  }
+  let discard = @runner.plan_recovery(evidence(@runner.Prepared, 4, 0, 4, 0, 0))
+  match discard {
+    @runner.DiscardUncommitted => ()
+    other => fail("expected DiscardUncommitted, got: " + action_label(other))
+  }
+}

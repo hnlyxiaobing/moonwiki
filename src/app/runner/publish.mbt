@@ -269,3 +269,196 @@ pub fn PublishTransaction::partial_publish(
   self.log.push("partial_publish reason=" + reason)
   Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Workspace state policy (architecture section 7.1)
+// ---------------------------------------------------------------------------
+//
+// `.moonwiki/state.json` is the durable incremental baseline. The api layer
+// owns its schema (canonical JSON, versioning), the platform layer owns the
+// atomic persistence, and this package owns the *pure policy* that decides what
+// the state may claim:
+//
+//   * which per-page disposition a finished run may record;
+//   * whether a run is allowed to claim `complete=true`;
+//   * whether an existing state file may be used as the baseline or must be
+//     rebuilt explicitly (never silently overwritten).
+//
+// The on-wire tokens are kept here as literals so app/runner and the api
+// serializer can be checked independently against the same contract (the same
+// technique as the publish-journal milestone tokens in recovery.mbt).
+
+///|
+/// The workspace-relative location of the generation state file.
+///
+/// Kept as a literal on purpose: the api/platform layers already know this
+/// cross-package contract (architecture section 7.1 / product-spec section
+/// 5.2), and pinning it here lets their tests assert the same value without
+/// importing each other.
+pub let state_file_relative : String = ".moonwiki/state.json"
+
+///|
+/// How one page's provenance is recorded in `.moonwiki/state.json`.
+///
+/// Only outcomes a finished run can actually observe are modelled: a page is
+/// generated, its generation failed (no artifact published), or it was planned
+/// but never attempted (cancellation). Manual-edit preservation is an
+/// incremental-update concern and is deliberately not implied here.
+#derive(Eq, Debug)
+pub(all) enum StatePageStatus {
+  /// The page was generated and published in this run.
+  Generated
+  /// The page was planned but generation failed; no page artifact was
+  /// published and the next run must try again.
+  Failed
+  /// The page was planned but never attempted (cancellation); the next run
+  /// must generate it.
+  Pending
+}
+
+///|
+/// The on-wire `status` token for the page disposition.
+pub fn StatePageStatus::token(self : StatePageStatus) -> String {
+  match self {
+    Generated => "generated"
+    Failed => "failed"
+    Pending => "pending"
+  }
+}
+
+///|
+/// Parse an on-wire `status` token.
+///
+/// Unknown tokens are rejected instead of being guessed at: a state file that
+/// this build cannot interpret must be reported (and rebuilt explicitly), never
+/// silently reinterpreted.
+pub fn StatePageStatus::from_token(
+  token : String,
+) -> Result[StatePageStatus, String] {
+  if token == "generated" {
+    Ok(Generated)
+  } else if token == "failed" {
+    Ok(Failed)
+  } else if token == "pending" {
+    Ok(Pending)
+  } else {
+    Err("unknown workspace state page status: " + token)
+  }
+}
+
+///|
+/// Whether the recorded page still needs a run before the workspace is
+/// complete.
+pub fn StatePageStatus::needs_regeneration(self : StatePageStatus) -> Bool {
+  match self {
+    Generated => false
+    Failed | Pending => true
+  }
+}
+
+///|
+/// Whether one finished generate run produced a *complete* workspace.
+///
+/// `complete=true` in state.json promises that the recorded `commit` describes
+/// every page (architecture section 7.1). A run may only claim it when every
+/// included page was accepted, nothing was partial and the publish transaction
+/// actually reached its state-commit phase; otherwise per-page provenance is
+/// the only fact. `planned_included == 0` is never "complete".
+pub fn generation_is_complete(
+  planned_included : Int32,
+  accepted_pages : Int32,
+  partial : Bool,
+  state_committed : Bool,
+) -> Bool {
+  state_committed &&
+  !partial &&
+  planned_included > 0 &&
+  accepted_pages == planned_included
+}
+
+// ---------------------------------------------------------------------------
+// Existing-state gate (architecture sections 7.1 / 7.2 / 9.3)
+// ---------------------------------------------------------------------------
+
+///|
+/// What the caller observed about the persisted `.moonwiki/state.json`.
+///
+/// This is the observation half of the decision table: the api layer maps its
+/// schema parser to one of these cases, and the pure policy below decides
+/// whether the run may continue. The taxonomy is deliberately small and stable
+/// so a corrupt or future-major state can never be silently rewritten.
+#derive(Eq, Debug)
+pub(all) enum StateHealth {
+  /// No state file: a fresh workspace (the next publish creates it).
+  Missing
+  /// A complete schema-v1 state that may be used as the incremental baseline.
+  Usable
+  /// The file is not valid JSON.
+  CorruptJson(String)
+  /// The JSON is well-formed but violates the state schema.
+  InvalidState(String)
+  /// The JSON object has no `schema_version` field.
+  MissingSchemaVersion
+  /// The schema major is newer than this build understands.
+  FutureSchemaVersion(Int32)
+  /// The on-disk bytes do not match the digest the caller expected.
+  HashMismatch(String)
+}
+
+///|
+/// What a run may do with the observed state.
+#derive(Eq, Debug)
+pub(all) enum StateGate {
+  /// Continue: a fresh workspace or a usable baseline.
+  Proceed
+  /// Stop and report the explicit rebuild path; never silently overwrite.
+  RebuildRequired(String)
+}
+
+///|
+/// Decide whether a run may proceed with the existing workspace state.
+///
+/// The decision is deterministic and total: a missing or usable state proceeds,
+/// and every unusable state stops the run with an actionable reason. A corrupt
+/// state is never "repaired" in place -- the caller reports the rebuild path and
+/// leaves the file untouched for diagnosis.
+pub fn plan_state_gate(health : StateHealth) -> StateGate {
+  match health {
+    Missing | Usable => Proceed
+    CorruptJson(detail) =>
+      RebuildRequired("the workspace state is not valid JSON: " + detail)
+    InvalidState(detail) =>
+      RebuildRequired(
+        "the workspace state violates the state schema: " + detail,
+      )
+    MissingSchemaVersion =>
+      RebuildRequired("the workspace state has no schema_version field")
+    FutureSchemaVersion(version) =>
+      RebuildRequired(
+        "the workspace state uses schema version " +
+        version.to_string() +
+        ", which is newer than this build supports (1)",
+      )
+    HashMismatch(detail) =>
+      RebuildRequired(
+        "the workspace state does not match its committed content digest: " +
+        detail,
+      )
+  }
+}
+
+///|
+/// The explicit rebuild path for an unusable state file.
+///
+/// The user is told exactly what to remove so the next complete generate
+/// recreates the state atomically as its final publish step. Nothing is deleted
+/// or rewritten by the tool on its own: the corrupt file stays available for
+/// diagnosis.
+pub fn state_rebuild_guidance(reason : String) -> String {
+  "workspace state cannot be used (" +
+  reason +
+  "); rebuild it explicitly: remove '" +
+  state_file_relative +
+  "' and run a complete generate so the publish transaction recreates it as its final step " +
+  "(the existing file was left untouched for diagnosis)"
+}

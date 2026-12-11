@@ -559,3 +559,91 @@ async test "commit auto-recovers an interrupted publish before staging" {
   wtxn_assert_generation(dir, "v3")
   wtxn_assert_no_leftovers(dir)
 }
+
+// ---------------------------------------------------------------------------
+// Workspace state integrity across crash recovery (architecture 7.1 / 7.2)
+// ---------------------------------------------------------------------------
+
+///|
+async test "a tampered state target after a committed crash restores the previous generation" {
+  let dir = @fs.tmpdir(prefix="moonwiki-api-state-tamper-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  wtxn_seed(dir, "v1")
+  wtxn_run_fault(dir, @local.CrashBeforeDone)
+  // An external actor rewrites the terminal state marker after the crash.
+  @fs.write_text(
+    dir + "/" + wtxn_state_relative,
+    "{\"schema_version\":1,\"tampered\":true}\n",
+    create_mode=@fs.CreateOrTruncate,
+  ) catch {
+    err => fail("cannot tamper with the state target: " + err.to_string())
+  }
+  let view = match @session.recover_workspace_async(dir) {
+    Ok(view) => view
+    Err(e) => fail("recovery failed: " + e.message())
+  }
+  assert_true(
+    view.outcome == @session.WorkspaceRecoveryOutcome::Restored,
+    msg="a tampered state target is rolled back to the previous generation",
+  )
+  // The plan (full rebuild) and the executed restore differ on purpose; the
+  // view reports that divergence as a warning instead of hiding it.
+  assert_true(
+    wtxn_has_warning(view, "differs"),
+    msg="the divergence between plan and executed outcome is surfaced",
+  )
+  // State never advanced: the whole workspace is back at v1.
+  wtxn_assert_generation(dir, "v1")
+  wtxn_assert_no_leftovers(dir)
+}
+
+///|
+async test "a full rebuild verdict carries the explicit state rebuild path" {
+  let dir = @fs.tmpdir(prefix="moonwiki-api-state-rebuild-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  wtxn_seed(dir, "v1")
+  wtxn_run_fault(dir, @local.CrashBeforeStateRename)
+  // Make completion impossible (staged state gone) and rollback impossible for
+  // an applied artifact (its recovery backup is gone), so the only consistent
+  // verdict is a full rebuild.
+  @fs.remove(
+    dir + "/.moonwiki/txn/staging/" + wtxn_state_relative,
+    allow_missing=true,
+  ) catch {
+    err => fail("cannot remove staged state: " + err.to_string())
+  }
+  @fs.remove(dir + "/.moonwiki/txn/backup/wiki.md", allow_missing=true) catch {
+    err => fail("cannot remove recovery backup: " + err.to_string())
+  }
+  let view = match @session.recover_workspace_async(dir) {
+    Ok(view) => view
+    Err(e) => fail("recovery failed: " + e.message())
+  }
+  match view.outcome {
+    @session.WorkspaceRecoveryOutcome::FullRebuildRequired(_) =>
+      assert_true(
+        wtxn_has_warning(view, "full rebuild required"),
+        msg="the warning names the full rebuild",
+      )
+    other =>
+      fail(
+        "expected FullRebuildRequired, got " +
+        other.label() +
+        " warnings=" +
+        view.warnings.map(fn(line) { line }).join(" | "),
+      )
+  }
+  assert_true(
+    wtxn_has_warning(view, ".moonwiki/state.json"),
+    msg="the warning carries the state rebuild path",
+  )
+  assert_true(
+    wtxn_has_warning(view, "left untouched"),
+    msg="the preserved scene is not silently deleted",
+  )
+  // The scene is preserved for diagnosis.
+  assert_true(
+    @fs.exists(dir + "/.moonwiki/txn/journal.log"),
+    msg="journal preserved for diagnosis",
+  )
+}

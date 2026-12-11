@@ -182,3 +182,27 @@ pub fn plan_recovery(evidence : RecoveryEvidence) -> RecoveryAction {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Full-rebuild guidance (architecture sections 7.1 / 7.2)
+// ---------------------------------------------------------------------------
+
+///|
+/// The explicit, user-facing advice for a recovery pass that cannot establish a
+/// consistent version.
+///
+/// When recovery reports [`RecoveryAction::FullRebuild`] the preserved journal
+/// scene cannot be completed or restored, so the persisted
+/// `.moonwiki/state.json` must not be trusted as an incremental baseline
+/// either. The api entry surfaces this advice on the same warning/error path as
+/// the recovery outcome, and the cli re-uses it verbatim -- the wording (and the
+/// rebuild step it names) is policy, so it lives here rather than being
+/// re-invented by each caller.
+pub fn full_rebuild_state_advice(reason : String) -> String {
+  "full rebuild required (" +
+  reason +
+  "); " +
+  state_rebuild_guidance(
+    "recovery could not establish a consistent workspace version",
+  )
+}

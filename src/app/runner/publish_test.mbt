@@ -240,3 +240,145 @@ test "PublishTransaction full happy path log is ordered" {
     msg="happy path ends at StateCommitted",
   )
 }
+
+// ---------------------------------------------------------------------------
+// Workspace state policy (architecture section 7.1)
+// ---------------------------------------------------------------------------
+
+///|
+test "workspace state constants and page-status tokens are stable" {
+  inspect(@runner.state_file_relative, content=".moonwiki/state.json")
+  inspect(@runner.StatePageStatus::Generated.token(), content="generated")
+  inspect(@runner.StatePageStatus::Failed.token(), content="failed")
+  inspect(@runner.StatePageStatus::Pending.token(), content="pending")
+}
+
+///|
+test "page-status tokens round-trip and unknown tokens are rejected" {
+  for
+    status in [
+      @runner.StatePageStatus::Generated,
+      @runner.StatePageStatus::Failed,
+      @runner.StatePageStatus::Pending,
+    ] {
+    match @runner.StatePageStatus::from_token(status.token()) {
+      Ok(parsed) =>
+        assert_true(parsed == status, msg="round-trip " + status.token())
+      Err(e) => fail("token must parse: " + e)
+    }
+  }
+  for token in ["", "Generated", "unknown", "preserved"] {
+    match @runner.StatePageStatus::from_token(token) {
+      Ok(_) => fail("unknown page-status token must be rejected: " + token)
+      Err(message) => assert_true(message.contains("status"), msg=message)
+    }
+  }
+}
+
+///|
+test "only a generated page is considered complete" {
+  assert_false(
+    @runner.StatePageStatus::Generated.needs_regeneration(),
+    msg="a generated page does not need regeneration",
+  )
+  assert_true(
+    @runner.StatePageStatus::Failed.needs_regeneration(),
+    msg="a failed page needs regeneration",
+  )
+  assert_true(
+    @runner.StatePageStatus::Pending.needs_regeneration(),
+    msg="a pending page needs regeneration",
+  )
+}
+
+///|
+test "generation_is_complete requires every included page and a state commit" {
+  assert_true(
+    @runner.generation_is_complete(3, 3, false, true),
+    msg="all pages generated, not partial, state committed",
+  )
+  // Any failed page (partial) keeps the state incomplete.
+  assert_false(
+    @runner.generation_is_complete(3, 2, true, true),
+    msg="a partial run is never complete",
+  )
+  // A run that never reached the state commit is never complete.
+  assert_false(
+    @runner.generation_is_complete(3, 3, false, false),
+    msg="an uncommitted publish is never complete",
+  )
+  // Nothing planned is never "complete".
+  assert_false(
+    @runner.generation_is_complete(0, 0, false, true),
+    msg="an empty plan is never complete",
+  )
+  // Accepted pages beyond the plan are a caller bug: still not complete.
+  assert_false(
+    @runner.generation_is_complete(2, 3, false, true),
+    msg="counting mismatch is not complete",
+  )
+}
+
+///|
+fn gate_label(gate : @runner.StateGate) -> String {
+  match gate {
+    @runner.Proceed => "Proceed"
+    @runner.RebuildRequired(reason) => "RebuildRequired(" + reason + ")"
+  }
+}
+
+///|
+test "a missing or usable workspace state proceeds" {
+  for health in [@runner.StateHealth::Missing, @runner.StateHealth::Usable] {
+    match @runner.plan_state_gate(health) {
+      @runner.Proceed => ()
+      other => fail("expected Proceed, got: " + gate_label(other))
+    }
+  }
+}
+
+///|
+test "every corrupted workspace state stops the run with a rebuild path" {
+  let cases : Array[@runner.StateHealth] = [
+    @runner.StateHealth::CorruptJson("unexpected end of input"),
+    @runner.StateHealth::InvalidState("complete=true with a pending page"),
+    @runner.StateHealth::MissingSchemaVersion,
+    @runner.StateHealth::FutureSchemaVersion(2),
+    @runner.StateHealth::HashMismatch("expected 0123, found 4567"),
+  ]
+  for health in cases {
+    match @runner.plan_state_gate(health) {
+      @runner.RebuildRequired(reason) =>
+        assert_true(reason.length() > 0, msg="rebuild reason is actionable")
+      other => fail("expected RebuildRequired, got: " + gate_label(other))
+    }
+  }
+}
+
+///|
+test "state rebuild guidance names the file and the explicit rebuild step" {
+  let advice = @runner.state_rebuild_guidance("not valid JSON")
+  assert_true(advice.contains(".moonwiki/state.json"), msg=advice)
+  assert_true(advice.contains("rebuild"), msg=advice)
+  assert_true(advice.contains("remove"), msg=advice)
+  assert_true(
+    advice.contains("left untouched"),
+    msg="the corrupt file is preserved for diagnosis: " + advice,
+  )
+  // The policy is deterministic: the same observation yields the same wording.
+  assert_true(
+    @runner.state_rebuild_guidance("not valid JSON") == advice,
+    msg="guidance is deterministic",
+  )
+}
+
+///|
+test "future schema versions are named in the rebuild reason" {
+  match @runner.plan_state_gate(@runner.StateHealth::FutureSchemaVersion(7)) {
+    @runner.RebuildRequired(reason) => {
+      assert_true(reason.contains("7"), msg=reason)
+      assert_true(reason.contains("newer"), msg=reason)
+    }
+    other => fail("expected RebuildRequired, got: " + gate_label(other))
+  }
+}

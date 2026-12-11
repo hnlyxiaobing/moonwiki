@@ -43,14 +43,20 @@
 // HTTP client: the async functions are the implementation, the synchronous ones
 // are what the synchronous cli `main` calls.
 //
-// M2 scope note: no `.moonwiki/state.json` is persisted yet (architecture
-// section 7.1 state lands with the incremental-update work). The publish
-// transaction therefore takes an explicit `state_relative` *terminal marker*
+// The publish transaction takes an explicit `state_relative` *terminal marker*
 // from the caller -- the artifact that must become visible only after every
-// other artifact. The cli uses the run report (`report.json`) for a wiki
-// publish and the index `manifest.json` for an index publish (the same
-// "manifest is the commit marker" rule architecture section 7.2 gives the
-// index). Once state.json exists, callers pass it here unchanged.
+// other artifact.
+//
+//   * A complete generate publish passes `.moonwiki/state.json`
+//     (architecture section 7.1): the schema-v1 state is the run's terminal
+//     record, applied after every page, navigation, report and index artifact.
+//     The state target is additionally guarded before staging: an existing
+//     state file that cannot be identified (valid JSON object with a supported
+//     schema major) is a configuration error, never silently overwritten.
+//   * An index rebuild passes the index `manifest.json`: architecture section
+//     7.2 makes the manifest the index commit marker, and index rebuild must
+//     not advance the page-generation state (`state.json` is not written or
+//     touched).
 
 // ---------------------------------------------------------------------------
 // Layout constants (mirrors platform/local/publish_txn.mbt)
@@ -567,7 +573,7 @@ fn recovery_warnings(
         run_suffix,
       )
     FullRebuildRequired(reason) =>
-      out.push("publish recovery requires a full rebuild: " + reason)
+      out.push(@runner.full_rebuild_state_advice(reason))
   }
   out
 }
@@ -760,6 +766,17 @@ pub async fn commit_generation_artifacts_async(
       return Err(
         InvalidInput("invalid publish state target: " + state_relative),
       )
+  }
+  // A generate publish carries the schema-v1 state as its terminal marker: the
+  // existing state file must be identifiable *before* the transaction stages
+  // anything, otherwise a corrupt or future-major state would be silently
+  // overwritten. An index publish keeps its manifest marker and never touches
+  // the page-generation state.
+  if marker == @local.workspace_state_relative {
+    match state_target_gate(root) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
   }
   let txn = match @local.WorkspaceTxn::begin(root, run_id) {
     Ok(value) => value

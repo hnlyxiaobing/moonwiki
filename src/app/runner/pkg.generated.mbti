@@ -10,6 +10,10 @@ import {
 }
 
 // Values
+pub fn full_rebuild_state_advice(String) -> String
+
+pub fn generation_is_complete(Int32, Int32, Bool, Bool) -> Bool
+
 pub let journal_token_committed : String
 
 pub let journal_token_done : String
@@ -26,7 +30,13 @@ pub fn parse_provider_retry_after_ms(String) -> Int64
 
 pub fn plan_recovery(RecoveryEvidence) -> RecoveryAction
 
+pub fn plan_state_gate(StateHealth) -> StateGate
+
 pub fn snapshot_has_source(@model.Snapshot) -> Bool
+
+pub let state_file_relative : String
+
+pub fn state_rebuild_guidance(String) -> String
 
 // Errors
 
@@ -248,6 +258,33 @@ pub fn SchedulerEventFeed::emit(Self, String) -> Unit
 pub fn SchedulerEventFeed::events(Self) -> ArrayView[String]
 pub fn SchedulerEventFeed::make(Int32) -> Result[Self, RunnerError]
 pub fn SchedulerEventFeed::size(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StateGate {
+  Proceed
+  RebuildRequired(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StateHealth {
+  Missing
+  Usable
+  CorruptJson(String)
+  InvalidState(String)
+  MissingSchemaVersion
+  FutureSchemaVersion(Int32)
+  HashMismatch(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StatePageStatus {
+  Generated
+  Failed
+  Pending
+}
+pub fn StatePageStatus::from_token(String) -> Result[Self, String]
+pub fn StatePageStatus::needs_regeneration(Self) -> Bool
+pub fn StatePageStatus::token(Self) -> String
 
 pub struct WorkspaceWriteLock {
   held : Array[Bool]

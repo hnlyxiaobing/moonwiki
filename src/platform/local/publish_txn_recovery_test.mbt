@@ -272,3 +272,56 @@ async test "state never advances before the artifacts on a mid-commit rollback" 
   txn_assert_old(dir)
   txn_assert_no_leftovers(dir)
 }
+
+// ---------------------------------------------------------------------------
+// State target integrity (architecture sections 7.1 / 7.2)
+// ---------------------------------------------------------------------------
+
+///|
+async test "a tampered state target after a committed crash is restored (hash mismatch)" {
+  let dir = crash_workspace(
+    "moonwiki-crash-state-tamper-",
+    @local.CrashBeforeDone,
+  )
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  // Every target (including the new state) was applied; an external actor then
+  // rewrites the state file so it matches neither the committed nor the
+  // previous digest. The transaction must not accept it: the previous version
+  // is restored from the recovery backup.
+  @fs.write_text(
+    dir + "/" + txn_state_relative,
+    "{\"schema_version\":1,\"tampered\":true}\n",
+    create_mode=@fs.CreateOrTruncate,
+  ) catch {
+    err => fail("cannot tamper with the state target: " + err.to_string())
+  }
+  let report = txn_recover_or_fail(dir)
+  assert_true(
+    report.outcome == @local.RecoveryOutcome::Restored,
+    msg="a tampered state target is rolled back to the previous version",
+  )
+  // The whole workspace is back at generation 1: state never advances past an
+  // unverified artifact set.
+  txn_assert_old(dir)
+  txn_assert_no_leftovers(dir)
+}
+
+///|
+async test "the recovered state target is the last version the transaction verified" {
+  let dir = crash_workspace(
+    "moonwiki-crash-state-last-",
+    @local.CrashBeforeStateRename,
+  )
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  // Before recovery the artifacts are already the new generation but the state
+  // is still the old one, which is exactly the no-half-published-state rule.
+  txn_assert_content(dir + "/wiki.md", txn_wiki_content("v2"))
+  txn_assert_content(dir + "/" + txn_state_relative, txn_state_content("v1"))
+  let report = txn_recover_or_fail(dir)
+  assert_true(
+    report.outcome == @local.RecoveryOutcome::Completed,
+    msg="recovery completes the committed transaction",
+  )
+  txn_assert_content(dir + "/" + txn_state_relative, txn_state_content("v2"))
+  txn_assert_no_leftovers(dir)
+}

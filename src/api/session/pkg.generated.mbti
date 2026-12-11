@@ -8,11 +8,106 @@ import {
 }
 
 // Values
+pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
+
+pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
+
+pub fn index_snapshot_commit(@usecases.IndexReport) -> String?
+
+pub fn[G, M, E] inject_real_sleeper(Session[G, M, E]) -> Session[G, M, E]
+
+pub fn make_git_access(@spi.Source, RemoteSettings) -> Result[@git.GitCliAccess, SessionError]
+
 pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
+
+pub fn make_offline_embedding() -> @spi.RecordingEmbeddingProvider
+
+pub fn make_offline_model() -> @spi.RecordingModelProvider
+
+pub fn mask_secret(String) -> String
+
+pub fn mermaid_fence_errors(String) -> Array[String]
+
+pub fn plan_page_ids(@usecases.GenerateReport) -> Array[String]
+
+pub fn report_json(@usecases.GenerateReport) -> String?
+
+pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.GenerateOptions
+
+pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
+
+pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
 
 // Errors
 
 // Types and methods
+pub(all) struct IndexExport {
+  run_id : String
+  chunk_count : Int32
+  files_indexed : Int32
+  files_eligible : Int32
+  partial : Bool
+  chunks_jsonl : String
+  manifest_json : String
+}
+
+pub struct ModelDispatcher {
+  // private fields
+}
+pub fn ModelDispatcher::capabilities(Self) -> @spi.ModelCapabilities
+pub fn ModelDispatcher::describe(Self) -> String
+pub fn ModelDispatcher::has_api_key(Self) -> Bool
+pub fn ModelDispatcher::make(ProviderSettings) -> Result[Self, SessionError]
+pub fn ModelDispatcher::model(Self) -> String
+pub fn ModelDispatcher::provider_name(Self) -> String
+pub impl @spi.ModelProvider for ModelDispatcher
+
+pub(all) struct NetworkSettings {
+  base_url : String
+  proxy : String?
+  no_proxy : String?
+  ca_bundle : String?
+  timeout_ms : Int32
+}
+pub fn NetworkSettings::make(String) -> Self
+pub fn NetworkSettings::with_ca_bundle(Self, String) -> Self
+pub fn NetworkSettings::with_no_proxy(Self, String) -> Self
+pub fn NetworkSettings::with_proxy(Self, String) -> Self
+pub fn NetworkSettings::with_timeout_ms(Self, Int32) -> Self
+
+pub(all) enum ProviderKind {
+  OpenAiCompatible
+  Anthropic
+  Gemini
+  Ollama
+  Azure
+}
+pub fn ProviderKind::parse(String) -> Result[Self, String]
+pub fn ProviderKind::to_string(Self) -> String
+
+pub struct ProviderSettings {
+  // private fields
+}
+pub fn ProviderSettings::make(ProviderKind, String, NetworkSettings) -> Self
+pub fn ProviderSettings::with_azure(Self, String, String?) -> Self
+pub fn ProviderSettings::with_capabilities(Self, @spi.ModelCapabilities) -> Self
+pub fn ProviderSettings::with_token_env(Self, String) -> Self
+
+pub(all) struct RemoteSettings {
+  proxy : String?
+  no_proxy : String?
+  ca_bundle : String?
+  token_env : String?
+  username : String?
+  command_timeout_ms : Int32
+}
+pub fn RemoteSettings::none() -> Self
+pub fn RemoteSettings::with_ca_bundle(Self, String) -> Self
+pub fn RemoteSettings::with_no_proxy(Self, String) -> Self
+pub fn RemoteSettings::with_proxy(Self, String) -> Self
+pub fn RemoteSettings::with_token_env(Self, String) -> Self
+pub fn RemoteSettings::with_username(Self, String) -> Self
+
 pub(all) struct RunControl[P, C] {
   progress : P
   cancel : C
@@ -28,9 +123,11 @@ pub struct Session[G, M, E] {
   embedding : E
   closed : Array[Bool]
   run_token : Array[@spi.FakeCancellationToken?]
+  sleeper : Array[(Int64) -> Unit]
 }
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::export_index(Self[G, M, E], @usecases.IndexOptions, RunControl[P, C]) -> Result[IndexExport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::generate(Self[G, M, E], @usecases.GenerateOptions, RunControl[P, C]) -> Result[@usecases.GenerateReport, SessionError]
 pub fn[G, M, E] Session::is_closed(Self[G, M, E]) -> Bool
 pub fn[G, M, E] Session::open(SessionConfig, G, M, E) -> Self[G, M, E]
@@ -39,13 +136,17 @@ pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationTok
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::search(Self[G, M, E], @usecases.SearchOptions, RunControl[P, C]) -> Result[@usecases.SearchReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
+pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 
 pub(all) struct SessionConfig {
   model_name : String
   provider : String
   language : String
+  base_url : String?
+  token_env : String?
 }
 pub fn SessionConfig::make(String, String, String) -> Self
+pub fn SessionConfig::with_network(Self, String?, String?) -> Self
 
 pub(all) enum SessionError {
   Closed(String)

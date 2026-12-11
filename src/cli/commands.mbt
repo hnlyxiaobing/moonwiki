@@ -56,10 +56,24 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     dry_run: true,
     model: "model-x",
     provider: "provider-x",
+    token_env: "",
+    base_url: "",
+    proxy: "",
+    no_proxy: false,
+    ca_bundle: "",
+    api_version: "",
+    deployment: "",
     json: false,
     verbose: false,
     allow_partial: false,
+    force: false,
+    single_file: false,
+    embed: false,
+    index_dir: ".moonwiki/index",
     subdir: "",
+    branch: "",
+    tag: "",
+    commit_ref: "",
     max_pages: None,
     max_tokens: None,
     max_cost: None,
@@ -84,10 +98,24 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     dry_run: true,
     model: "model-x",
     provider: "provider-x",
+    token_env: "",
+    base_url: "",
+    proxy: "",
+    no_proxy: false,
+    ca_bundle: "",
+    api_version: "",
+    deployment: "",
     json: false,
     verbose: false,
     allow_partial: false,
+    force: false,
     subdir: "",
+    branch: "",
+    tag: "",
+    commit_ref: "",
+    max_tokens: None,
+    max_cost: None,
+    scope: None,
   }
 }
 
@@ -125,12 +153,43 @@ fn is_remote(root : String) -> Bool {
 }
 
 ///|
+/// `Some(value)` for a non-empty flag value, `None` otherwise.
+fn non_empty(value : String) -> String? {
+  if value.length() == 0 {
+    None
+  } else {
+    Some(value)
+  }
+}
+
+///|
 fn build_source(
   root : String,
   subdir : String,
 ) -> Result[@spi.Source, CliOutcome] {
+  build_source_spec(root, subdir, "", "", "")
+}
+
+///|
+/// Build the `Source` value object, applying the `--branch` / `--tag` /
+/// `--commit` selectors to a remote source. A local directory ignores those
+/// selectors (the worktree is the snapshot; the git adapter resolves it).
+fn build_source_spec(
+  root : String,
+  subdir : String,
+  branch : String,
+  tag : String,
+  commit_ref : String,
+) -> Result[@spi.Source, CliOutcome] {
   if is_remote(root) {
-    match @spi.Source::make_git(root, None, None, None, subdir) {
+    match
+      @spi.Source::make_git(
+        root,
+        non_empty(branch),
+        non_empty(tag),
+        non_empty(commit_ref),
+        subdir,
+      ) {
       Ok(s) => Ok(s)
       Err(e) =>
         Err(
@@ -163,11 +222,9 @@ fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
 
 ///|
 fn resolve_model(flag : String) -> String {
-  if flag.length() > 0 {
-    flag
-  } else {
-    "gpt-4o-mini"
-  }
+  // No implicit default model (product-spec §10.1): an absent --model stays
+  // empty and is rejected only when a real model call is about to be made.
+  flag
 }
 
 ///|
@@ -180,6 +237,56 @@ fn resolve_provider(flag : String) -> String {
 }
 
 ///|
+/// Parse a decimal Int64 (no sign); Err on empty / non-digit.
+fn parse_int64(s : String) -> Result[Int64, String] {
+  if s.length() == 0 {
+    return Err("expected an integer")
+  }
+  let mut n : Int64 = 0L
+  for c in s {
+    if c < '0' || c > '9' {
+      return Err("expected an integer, got " + s)
+    }
+    n = n * 10L + (c.to_int() - '0'.to_int()).to_int64()
+  }
+  Ok(n)
+}
+
+///|
+/// Parse a non-negative USD amount into integer cents (`3.5` -> 350).
+fn parse_usd_cents(s : String) -> Result[Int64, String] {
+  if s.length() == 0 {
+    return Err("expected a USD amount")
+  }
+  let mut whole : Int64 = 0L
+  let mut frac : Int64 = 0L
+  let mut frac_digits = 0
+  let mut seen_dot = false
+  for c in s {
+    if c == '.' && !seen_dot {
+      seen_dot = true
+    } else if c >= '0' && c <= '9' {
+      if seen_dot {
+        if frac_digits < 2 {
+          frac = frac * 10L + (c.to_int() - '0'.to_int()).to_int64()
+          frac_digits = frac_digits + 1
+        }
+      } else {
+        whole = whole * 10L + (c.to_int() - '0'.to_int()).to_int64()
+      }
+    } else {
+      return Err("expected a USD amount, got " + s)
+    }
+  }
+  let cents = if frac_digits == 1 {
+    whole * 100L + frac * 10L
+  } else {
+    whole * 100L + frac
+  }
+  Ok(cents)
+}
+
+///|
 fn build_generate_options(
   f : GenerateFlags,
   run_id : String,
@@ -189,10 +296,24 @@ fn build_generate_options(
     Some(s) => s
     None => return Err(ArgError("generate requires a source argument"))
   }
-  let source = match build_source(root, f.subdir) {
+  let source = match
+    build_source_spec(root, f.subdir, f.branch, f.tag, f.commit_ref) {
     Ok(s) => s
     Err(c) => return Err(c)
   }
+  build_generate_options_for_source(f, run_id, generated_at, source)
+}
+
+///|
+/// Apply the M2 budget / scope / source-link flags on top of the base options.
+/// The primitive flag strings are converted by the api boundary, never here
+/// (the cli must not construct app/core policy values itself).
+fn build_generate_options_for_source(
+  f : GenerateFlags,
+  run_id : String,
+  generated_at : String,
+  source : @spi.Source,
+) -> Result[@session.GenerateOptions, CliOutcome] {
   let policy = match build_inventory_policy() {
     Ok(p) => p
     Err(c) => return Err(c)
@@ -206,7 +327,52 @@ fn build_generate_options(
     f.lang,
     generated_at,
   )
-  Ok(@session.GenerateOptions::{ ..base, dry_run: f.dry_run, })
+  let mut opts = @session.GenerateOptions::{ ..base, dry_run: f.dry_run, }
+  // --max-cost requires a user-level price table (product-spec §6.2/§6.5):
+  // MoonWiki never ships prices, and M2 loads no trusted pricing config, so the
+  // cost cap is refused deterministically instead of silently ignored. The
+  // overflow-to-exit-5 path is therefore exercised through --max-tokens; the
+  // --max-cost overflow path stays unverified until a pricing loader lands.
+  if f.max_cost != None {
+    match f.max_cost {
+      Some(raw) =>
+        match parse_usd_cents(raw) {
+          Ok(_) => ()
+          Err(e) => return Err(ArgError("--max-cost " + e))
+        }
+      None => ()
+    }
+    return Err(
+      ArgError(
+        "--max-cost requires a user-level price table, which M2 does not load; use --max-tokens",
+      ),
+    )
+  }
+  match f.max_tokens {
+    Some(raw) =>
+      match parse_int64(raw) {
+        Ok(tokens) => opts = @session.with_budget(opts, tokens, 0L)
+        Err(e) => return Err(ArgError("--max-tokens " + e))
+      }
+    None => ()
+  }
+  match f.scope {
+    Some(spec) =>
+      match @session.with_scope(opts, spec) {
+        Ok(o) => opts = o
+        Err(e) => return Err(SessionFailed(e))
+      }
+    None => ()
+  }
+  match f.source_links {
+    Some(spec) =>
+      match @session.with_source_links(opts, spec, None, None) {
+        Ok(o) => opts = o
+        Err(e) => return Err(SessionFailed(e))
+      }
+    None => ()
+  }
+  Ok(opts)
 }
 
 ///|
@@ -264,6 +430,7 @@ fn report_outcome(c : CliOutcome, io : Stdio) -> Unit {
   match c {
     ArgError(msg) => io.err("error: " + msg)
     SessionFailed(e) => io.err("error: " + e.message())
+    Internal(msg) => io.err("error: internal: " + msg)
     _ => ()
   }
 }
@@ -441,14 +608,28 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     dry_run: f.dry_run,
     model: f.model,
     provider: f.provider,
+    token_env: f.token_env,
+    base_url: f.base_url,
+    proxy: f.proxy,
+    no_proxy: f.no_proxy,
+    ca_bundle: f.ca_bundle,
+    api_version: f.api_version,
+    deployment: f.deployment,
     json: f.json,
     verbose: f.verbose,
     allow_partial: f.allow_partial,
+    force: f.force,
+    single_file: false,
+    embed: false,
+    index_dir: ".moonwiki/index",
     subdir: f.subdir,
+    branch: f.branch,
+    tag: f.tag,
+    commit_ref: f.commit_ref,
     max_pages: None,
-    max_tokens: None,
-    max_cost: None,
-    scope: None,
+    max_tokens: f.max_tokens,
+    max_cost: f.max_cost,
+    scope: f.scope,
     source_links: None,
   }
 }
@@ -466,56 +647,17 @@ fn[G, M, E] close_session(session : @session.Session[G, M, E]) -> Unit {
 }
 
 ///|
-fn require_source(flag : String?, io : Stdio) -> String? {
-  match flag {
-    Some(s) => Some(s)
-    None => {
-      io.err("error: command requires a source argument")
-      None
-    }
-  }
-}
-
-///|
 pub fn run_generate_defaulted(f : GenerateFlags, io : Stdio) -> Int32 {
-  match require_source(f.source, io) {
-    None => exit_code_of(ArgError("missing source"))
-    Some(_) => {
-      let session = @session.Session::open_default(
-        "gpt-4o-mini",
-        "openai-compatible",
-        f.lang,
-      )
-      let outcome = if f.json {
-        run_generate(f, session, io, make_json_control(io.out))
-      } else {
-        run_generate(f, session, io, make_control())
-      }
-      close_session(session)
-      exit_code_of(outcome)
-    }
-  }
+  // Real assembly path (task-10): trusted provider/git settings from flags,
+  // planning + generation + artifact persistence.
+  run_generate_cli(f, io)
 }
 
 ///|
 pub fn run_update_defaulted(f : UpdateFlags, io : Stdio) -> Int32 {
-  match require_source(f.source, io) {
-    None => exit_code_of(ArgError("missing source"))
-    Some(_) => {
-      let session = @session.Session::open_default(
-        "gpt-4o-mini",
-        "openai-compatible",
-        f.lang,
-      )
-      let outcome = if f.json {
-        run_update(f, session, io, make_json_control(io.out))
-      } else {
-        run_update(f, session, io, make_control())
-      }
-      close_session(session)
-      exit_code_of(outcome)
-    }
-  }
+  // Real assembly path (task-10): incremental artifact materialization (AC-4)
+  // is out of this batch's scope, but the provider/git wiring is real.
+  run_update_cli(f, io)
 }
 
 ///|
@@ -659,6 +801,45 @@ pub fn[G : @spi.GitAccess, M, E] run_validate_fake(
 }
 
 ///|
+/// Test-only entry point for the persisting generate runner: an executable
+/// package does not export its `FileSystem` impl to blackbox tests, so the
+/// wrapper lives here (where the impl is in scope) and takes `FakeFileSystem`
+/// concretely with the default progress control (offline, deterministic).
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_generate_persist(f, session, fs, io, make_control())
+}
+
+///|
+/// Test-only entry point for the persisting generate runner with the `--json`
+/// progress sink captured (NDJSON events + the terminal `run_finished` line).
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> (CliOutcome, Array[String]) {
+  let (rc, lines) = capturing_json_control()
+  (run_generate_persist(f, session, fs, io, rc), lines)
+}
+
+///|
+/// Test-only entry point for the persisting `index rebuild` runner (same reason
+/// as `run_generate_persist_fake`).
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(
+  f : IndexFlags,
+  session : @session.Session[G, M, E],
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_rebuild_index_persist(f, session, fs, io, make_control())
+}
+
+///|
 pub fn run_init_fake(fs : FakeFileSystem, io : Stdio) -> CliOutcome {
   run_init(fs, io)
 }
@@ -794,16 +975,9 @@ pub fn[
 
 ///|
 pub fn run_rebuild_index_defaulted(f : IndexFlags, io : Stdio) -> Int32 {
-  let session = @session.Session::open_default(
-    "gpt-4o-mini", "openai-compatible", "zh",
-  )
-  let outcome = if f.json {
-    run_rebuild_index(f, session, io, make_json_control(io.out))
-  } else {
-    run_rebuild_index(f, session, io, make_control())
-  }
-  close_session(session)
-  exit_code_of(outcome)
+  // Real assembly path (task-10): writes `.moonwiki/index/chunks.jsonl` +
+  // `manifest.json` (AC-6). Zero model calls.
+  run_rebuild_index_cli(f, io)
 }
 
 // ===========================================================================
@@ -949,7 +1123,7 @@ pub fn[
     }
   }
   // Rebuild a snapshot so source-line / reference checks can run (zero model).
-  let snap = match
+  let index_report = match
     session.rebuild_index(
       @session.IndexOptions::{
         run_id: "validate-snapshot",
@@ -958,12 +1132,16 @@ pub fn[
       },
       rc,
     ) {
-    Ok(r) => r.snapshot
+    Ok(r) => r
     Err(e) => {
       io.err("error: " + e.message())
       return SessionFailed(e)
     }
   }
+  let snap = index_report.snapshot
+  // Source-link allowlist: every eligible path in the same snapshot. A link
+  // outside it is a forged/model-created citation and blocks (exit 6).
+  let allowed = @session.eligible_paths_of_index(index_report)
   // Read wiki pages from the output directory (entry-zone I/O via the fs trait).
   let names = match fs.list_dir(f.out) {
     Ok(ns) => ns
@@ -978,10 +1156,23 @@ pub fn[
   let page_pairs : Array[(String, String)] = []
   for name in names {
     if name.has_suffix(".md") {
+      // Intra-wiki navigation links (SUMMARY.md -> page files) are legitimate
+      // allowed targets alongside the source evidence paths.
+      allowed.push(name)
       match fs.read_file(f.out + "/" + name) {
         Ok(content) => page_pairs.push((name, content))
         Err(_) => io.err("warning: skipped unreadable page " + name)
       }
+    }
+  }
+  // Product-spec §8.3: the frozen validate use case checks links/references but
+  // not Mermaid, so the entry layer validates every mermaid fence itself. A
+  // rejected chart blocks the wiki (exit 6), matching AC-7.
+  let mermaid_errors : Array[String] = []
+  for pair in page_pairs {
+    let errors = @session.mermaid_fence_errors(pair.1)
+    for error in errors {
+      mermaid_errors.push(pair.0 + ": " + error)
     }
   }
   let opts = @session.ValidateOptions::{
@@ -991,16 +1182,20 @@ pub fn[
     }),
     snapshot: Some(snap),
     evidence: [],
-    allowed_paths: [],
+    allowed_paths: allowed,
   }
   match session.validate(opts, rc) {
     Ok(report) => {
-      let outcome = classify_validate_outcome(report.is_ok)
+      let mermaid_ok = mermaid_errors.length() == 0
+      let outcome = classify_validate_outcome(report.is_ok && mermaid_ok)
       let mut error_pages : Int32 = 0
       for pr in report.page_results {
         if !pr.is_ok {
           error_pages = error_pages + 1
         }
+      }
+      for error in mermaid_errors {
+        io.err("error: mermaid: " + error)
       }
       if f.json {
         io.out(

@@ -18,11 +18,12 @@ pub enum Command {
 }
 
 ///|
-/// Flags for `generate` (product-spec §6.2). Fields that the frozen
-/// api:session@v2 contract cannot apply from primitives (budget / scope /
-/// source-links -- their value types live in core/app and expose no primitive
-/// setters) are parsed for forward compatibility but stay at
-/// GenerateOptions defaults; this is a documented deviation in report.md.
+/// Flags for `generate` (product-spec §6.2).
+///
+/// M2 (task-10) adds the provider / transport / budget / output flags. The
+/// budget, scope and source-link *string* values are validated and converted to
+/// core policy values at the api boundary (`@session.GenerateOptions::with_*`),
+/// never in this parser: arg parsing is lexical only.
 pub struct GenerateFlags {
   source : String?
   out : String
@@ -30,10 +31,24 @@ pub struct GenerateFlags {
   dry_run : Bool
   model : String
   provider : String
+  token_env : String
+  base_url : String
+  proxy : String
+  no_proxy : Bool
+  ca_bundle : String
+  api_version : String
+  deployment : String
   json : Bool
   verbose : Bool
   allow_partial : Bool
+  force : Bool
+  single_file : Bool
+  embed : Bool
+  index_dir : String
   subdir : String
+  branch : String
+  tag : String
+  commit_ref : String
   max_pages : String?
   max_tokens : String?
   max_cost : String?
@@ -49,10 +64,24 @@ pub struct UpdateFlags {
   dry_run : Bool
   model : String
   provider : String
+  token_env : String
+  base_url : String
+  proxy : String
+  no_proxy : Bool
+  ca_bundle : String
+  api_version : String
+  deployment : String
   json : Bool
   verbose : Bool
   allow_partial : Bool
+  force : Bool
   subdir : String
+  branch : String
+  tag : String
+  commit_ref : String
+  max_tokens : String?
+  max_cost : String?
+  scope : String?
 }
 
 ///|
@@ -87,6 +116,11 @@ pub struct IndexFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  /// `--embed` requests a vector index; M2 rejects it as a v0.2 feature. It is
+  /// parsed (not silently ignored) so the rejection is deterministic.
+  embed : Bool
+  /// `--index <dir>` output directory (default `.moonwiki/index`).
+  index_dir : String
 }
 
 ///|
@@ -207,8 +241,22 @@ fn parse_generate(
   let mut dry_run = false
   let mut model = ""
   let mut provider = ""
+  let mut token_env = ""
+  let mut base_url = ""
+  let mut proxy = ""
+  let mut no_proxy = false
+  let mut ca_bundle = ""
+  let mut api_version = ""
+  let mut deployment = ""
   let mut allow_partial = false
+  let mut force = false
+  let mut single_file = false
+  let mut embed = false
+  let mut index_dir = ".moonwiki/index"
   let mut subdir = ""
+  let mut branch = ""
+  let mut tag = ""
+  let mut commit_ref = ""
   let mut max_pages : String? = None
   let mut max_tokens : String? = None
   let mut max_cost : String? = None
@@ -249,9 +297,69 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--token-env" {
+      match take_value(argv, i, "--token-env") {
+        Ok(v) => token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--base-url" {
+      match take_value(argv, i, "--base-url") {
+        Ok(v) => base_url = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--proxy" {
+      match take_value(argv, i, "--proxy") {
+        Ok(v) => proxy = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--ca-bundle" {
+      match take_value(argv, i, "--ca-bundle") {
+        Ok(v) => ca_bundle = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--api-version" {
+      match take_value(argv, i, "--api-version") {
+        Ok(v) => api_version = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--deployment" {
+      match take_value(argv, i, "--deployment") {
+        Ok(v) => deployment = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--index" {
+      match take_value(argv, i, "--index") {
+        Ok(v) => index_dir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--subdir" {
       match take_value(argv, i, "--subdir") {
         Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--branch" {
+      match take_value(argv, i, "--branch") {
+        Ok(v) => branch = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--tag" {
+      match take_value(argv, i, "--tag") {
+        Ok(v) => tag = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--commit" {
+      match take_value(argv, i, "--commit") {
+        Ok(v) => commit_ref = v
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -289,6 +397,14 @@ fn parse_generate(
       dry_run = true
     } else if a == "--allow-partial" {
       allow_partial = true
+    } else if a == "--force" {
+      force = true
+    } else if a == "--single-file" {
+      single_file = true
+    } else if a == "--embed" {
+      embed = true
+    } else if a == "--no-proxy" {
+      no_proxy = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -305,10 +421,24 @@ fn parse_generate(
     dry_run,
     model,
     provider,
+    token_env,
+    base_url,
+    proxy,
+    no_proxy,
+    ca_bundle,
+    api_version,
+    deployment,
     json,
     verbose,
     allow_partial,
+    force,
+    single_file,
+    embed,
+    index_dir,
     subdir,
+    branch,
+    tag,
+    commit_ref,
     max_pages,
     max_tokens,
     max_cost,
@@ -331,8 +461,22 @@ fn parse_update(
   let mut dry_run = false
   let mut model = ""
   let mut provider = ""
+  let mut token_env = ""
+  let mut base_url = ""
+  let mut proxy = ""
+  let mut no_proxy = false
+  let mut ca_bundle = ""
+  let mut api_version = ""
+  let mut deployment = ""
   let mut allow_partial = false
+  let mut force = false
   let mut subdir = ""
+  let mut branch = ""
+  let mut tag = ""
+  let mut commit_ref = ""
+  let mut max_tokens : String? = None
+  let mut max_cost : String? = None
+  let mut scope : String? = None
   let mut json = json_in
   let mut verbose = verbose_in
   let n = argv.length()
@@ -368,9 +512,81 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--token-env" {
+      match take_value(argv, i, "--token-env") {
+        Ok(v) => token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--base-url" {
+      match take_value(argv, i, "--base-url") {
+        Ok(v) => base_url = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--proxy" {
+      match take_value(argv, i, "--proxy") {
+        Ok(v) => proxy = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--ca-bundle" {
+      match take_value(argv, i, "--ca-bundle") {
+        Ok(v) => ca_bundle = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--api-version" {
+      match take_value(argv, i, "--api-version") {
+        Ok(v) => api_version = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--deployment" {
+      match take_value(argv, i, "--deployment") {
+        Ok(v) => deployment = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--subdir" {
       match take_value(argv, i, "--subdir") {
         Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--branch" {
+      match take_value(argv, i, "--branch") {
+        Ok(v) => branch = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--tag" {
+      match take_value(argv, i, "--tag") {
+        Ok(v) => tag = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--commit" {
+      match take_value(argv, i, "--commit") {
+        Ok(v) => commit_ref = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--max-tokens" {
+      match take_value(argv, i, "--max-tokens") {
+        Ok(v) => max_tokens = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--max-cost" {
+      match take_value(argv, i, "--max-cost") {
+        Ok(v) => max_cost = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--scope" {
+      match take_value(argv, i, "--scope") {
+        Ok(v) => scope = Some(v)
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -378,6 +594,10 @@ fn parse_update(
       dry_run = true
     } else if a == "--allow-partial" {
       allow_partial = true
+    } else if a == "--force" {
+      force = true
+    } else if a == "--no-proxy" {
+      no_proxy = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -394,10 +614,24 @@ fn parse_update(
     dry_run,
     model,
     provider,
+    token_env,
+    base_url,
+    proxy,
+    no_proxy,
+    ca_bundle,
+    api_version,
+    deployment,
     json,
     verbose,
     allow_partial,
+    force,
     subdir,
+    branch,
+    tag,
+    commit_ref,
+    max_tokens,
+    max_cost,
+    scope,
   }
   Ok(Update(flags))
 }
@@ -553,6 +787,8 @@ fn parse_index(
   }
   let mut source : String? = None
   let mut subdir = ""
+  let mut index_dir = ".moonwiki/index"
+  let mut embed = false
   let mut json = json_in
   let mut verbose = verbose_in
   let mut i = start + 1
@@ -569,6 +805,14 @@ fn parse_index(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--index" {
+      match take_value(argv, i, "--index") {
+        Ok(v) => index_dir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--embed" {
+      embed = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -578,7 +822,7 @@ fn parse_index(
     }
     i = i + 1
   }
-  Ok(Index(IndexFlags::{ source, json, verbose, subdir, }))
+  Ok(Index(IndexFlags::{ source, json, verbose, subdir, embed, index_dir, }))
 }
 
 ///|

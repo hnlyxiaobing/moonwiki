@@ -37,11 +37,9 @@ pub fn[
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  let services = @usecases.Services::make(
-    self.git,
-    self.model,
-    self.embedding,
-    rc.progress,
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
   )
   let result = @usecases.generate(services, options, run_token)
   reg.dispose()
@@ -76,11 +74,9 @@ pub fn[
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  let services = @usecases.Services::make(
-    self.git,
-    self.model,
-    self.embedding,
-    rc.progress,
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
   )
   let result = @usecases.update(services, options, run_token)
   reg.dispose()
@@ -110,11 +106,9 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::vali
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  let services = @usecases.Services::make(
-    self.git,
-    self.model,
-    self.embedding,
-    rc.progress,
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
   )
   let result = @usecases.validate(services, options, run_token)
   reg.dispose()
@@ -149,11 +143,9 @@ pub fn[
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  let services = @usecases.Services::make(
-    self.git,
-    self.model,
-    self.embedding,
-    rc.progress,
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
   )
   let result = @usecases.search(services, options, run_token)
   reg.dispose()
@@ -189,11 +181,9 @@ pub fn[
   let run_token = @spi.FakeCancellationToken::make()
   self.run_token[0] = Some(run_token)
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  let services = @usecases.Services::make(
-    self.git,
-    self.model,
-    self.embedding,
-    rc.progress,
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
   )
   let result = @usecases.rebuild_index(services, options, run_token)
   reg.dispose()

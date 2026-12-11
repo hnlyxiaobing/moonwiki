@@ -1,0 +1,320 @@
+// Entry-layer assembly: build the real `Session` from cli flags (task-10).
+//
+// `cli` may only consume `api:session` + `api:spi`; the concrete model adapter
+// types and the trusted network/git configuration live behind the api factories
+// (`@session.ModelDispatcher`, `@session.make_git_access`, ...). This module
+// turns parsed flags into those trusted settings and opens the Session used by
+// the real (non-test) command paths.
+//
+// Trust boundary (architecture §9.1): the repository `.moonwiki.toml` is never
+// consulted here. Provider / base URL / proxy / CA / token come only from
+// explicit CLI flags, and the credential itself is read from the environment by
+// the api assembly boundary (`--token-env` names the variable, never the value).
+// A credential therefore never enters argv, a URL, a log line or a report.
+//
+// A dry run needs no model: it opens the offline Session (recording fakes) and
+// keeps the existing no-write behavior, while still using the real git access
+// for the snapshot (a remote source may still be cloned, which is expected).
+
+///|
+/// Build trusted provider settings from the generate/update flags.
+fn model_settings_of_flags(
+  provider_flag : String,
+  model : String,
+  token_env : String,
+  base_url_flag : String,
+  proxy : String,
+  no_proxy : Bool,
+  ca_bundle : String,
+  api_version : String,
+  deployment : String,
+) -> Result[@session.ProviderSettings, CliOutcome] {
+  let provider = resolve_provider(provider_flag)
+  let kind = match @session.ProviderKind::parse(provider) {
+    Ok(k) => k
+    Err(msg) => return Err(ArgError(msg))
+  }
+  // Product-spec §10.1: no implicit default model. M2 loads no user-level model
+  // config, so a real run must name the model explicitly.
+  if model.length() == 0 {
+    return Err(
+      ArgError("--model is required for a real run (no built-in default model)"),
+    )
+  }
+  let base_url = if base_url_flag.length() > 0 {
+    base_url_flag
+  } else if provider == "ollama" {
+    // Local Ollama's conventional loopback endpoint; not a model or price
+    // default and overridable with --base-url.
+    "http://127.0.0.1:11434"
+  } else {
+    return Err(ArgError("--base-url is required for provider " + provider))
+  }
+  let mut network = @session.NetworkSettings::make(base_url)
+  // `--no-proxy` means "this run disables the proxy": ignore the configured
+  // proxy value entirely (the platform transport does not read HTTP_PROXY).
+  if !no_proxy && proxy.length() > 0 {
+    network = network.with_proxy(proxy)
+  }
+  if ca_bundle.length() > 0 {
+    network = network.with_ca_bundle(ca_bundle)
+  }
+  let mut settings = @session.ProviderSettings::make(kind, model, network)
+  if token_env.length() > 0 {
+    settings = settings.with_token_env(token_env)
+  }
+  if provider == "azure" {
+    if api_version.length() == 0 {
+      return Err(ArgError("--api-version is required for provider azure"))
+    }
+    settings = settings.with_azure(api_version, non_empty(deployment))
+  }
+  Ok(settings)
+}
+
+///|
+/// Build the concrete model provider from the generate flags (model, provider,
+/// transport, credential env). Adapter construction performs no network I/O.
+pub fn model_of_generate_flags(
+  f : GenerateFlags,
+) -> Result[@session.ModelDispatcher, CliOutcome] {
+  let settings = match
+    model_settings_of_flags(
+      f.provider,
+      f.model,
+      f.token_env,
+      f.base_url,
+      f.proxy,
+      f.no_proxy,
+      f.ca_bundle,
+      f.api_version,
+      f.deployment,
+    ) {
+    Ok(s) => s
+    Err(c) => return Err(c)
+  }
+  match @session.ModelDispatcher::make(settings) {
+    Ok(m) => Ok(m)
+    Err(e) => Err(SessionFailed(e))
+  }
+}
+
+///|
+/// Build the trusted remote-git settings from the flags. The same `--proxy` /
+/// `--ca-bundle` / `--token-env` values are reused for the source transport.
+fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
+  let mut remote = @session.RemoteSettings::none()
+  if !f.no_proxy && f.proxy.length() > 0 {
+    remote = remote.with_proxy(f.proxy)
+  }
+  if f.ca_bundle.length() > 0 {
+    remote = remote.with_ca_bundle(f.ca_bundle)
+  }
+  if f.token_env.length() > 0 {
+    remote = remote.with_token_env(f.token_env)
+  }
+  remote
+}
+
+///|
+/// The real `mw generate` path: assemble the Session and drive the persisting
+/// runner. A dry run uses the offline model (no network, no writes) but the
+/// real git access for the snapshot.
+pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
+  let root = match f.source {
+    Some(s) => s
+    None => {
+      let c = ArgError("generate requires a source argument")
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
+  let source = match
+    build_source_spec(root, f.subdir, f.branch, f.tag, f.commit_ref) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
+  let git_access = match
+    @session.make_git_access(source, remote_settings_of_flags(f)) {
+    Ok(g) => g
+    Err(e) => {
+      io.err("error: " + e.message())
+      return exit_code_of_session_error(e)
+    }
+  }
+  let config = @session.SessionConfig::make(
+    resolve_model(f.model),
+    resolve_provider(f.provider),
+    f.lang,
+  ).with_network(non_empty(f.base_url), non_empty(f.token_env))
+  if f.dry_run {
+    let session = @session.Session::open(
+      config,
+      git_access,
+      @session.make_offline_model(),
+      @session.make_offline_embedding(),
+    )
+    let outcome = if f.json {
+      run_generate(f, session, io, make_json_control(io.out))
+    } else {
+      run_generate(f, session, io, make_control())
+    }
+    close_session(session)
+    exit_code_of(outcome)
+  } else {
+    let model = match model_of_generate_flags(f) {
+      Ok(m) => m
+      Err(c) => {
+        report_outcome(c, io)
+        return exit_code_of(c)
+      }
+    }
+    let session = @session.Session::open(
+      config,
+      git_access,
+      model,
+      @session.make_offline_embedding(),
+    )
+    // Real assembly root: provider-retry backoff uses platform:local's blocking
+    // sleep (app/** never reads a clock or blocks).
+    let session = @session.inject_real_sleeper(session)
+    let outcome = if f.json {
+      run_generate_persist(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_json_control(io.out),
+      )
+    } else {
+      run_generate_persist(f, session, real_file_system(), io, make_control())
+    }
+    close_session(session)
+    exit_code_of(outcome)
+  }
+}
+
+///|
+/// The real `mw update` path: assemble the Session and drive the update facade.
+/// Artifact materialization / incremental state (AC-4) is not part of this
+/// batch; the facade drives the use case exactly as before.
+pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
+  let root = match f.source {
+    Some(s) => s
+    None => {
+      let c = ArgError("update requires a source argument")
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
+  let source = match
+    build_source_spec(root, f.subdir, f.branch, f.tag, f.commit_ref) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
+  let git_access = match
+    @session.make_git_access(
+      source,
+      remote_settings_of_flags(generate_flags_of_update(f)),
+    ) {
+    Ok(g) => g
+    Err(e) => {
+      io.err("error: " + e.message())
+      return exit_code_of_session_error(e)
+    }
+  }
+  let config = @session.SessionConfig::make(
+    resolve_model(f.model),
+    resolve_provider(f.provider),
+    f.lang,
+  ).with_network(non_empty(f.base_url), non_empty(f.token_env))
+  if f.dry_run {
+    let session = @session.Session::open(
+      config,
+      git_access,
+      @session.make_offline_model(),
+      @session.make_offline_embedding(),
+    )
+    let outcome = if f.json {
+      run_update(f, session, io, make_json_control(io.out))
+    } else {
+      run_update(f, session, io, make_control())
+    }
+    close_session(session)
+    exit_code_of(outcome)
+  } else {
+    let model = match model_of_generate_flags(generate_flags_of_update(f)) {
+      Ok(m) => m
+      Err(c) => {
+        report_outcome(c, io)
+        return exit_code_of(c)
+      }
+    }
+    let session = @session.Session::open(
+      config,
+      git_access,
+      model,
+      @session.make_offline_embedding(),
+    )
+    let session = @session.inject_real_sleeper(session)
+    let outcome = if f.json {
+      run_update(f, session, io, make_json_control(io.out))
+    } else {
+      run_update(f, session, io, make_control())
+    }
+    close_session(session)
+    exit_code_of(outcome)
+  }
+}
+
+///|
+/// The real `mw index rebuild` path: assemble a model-free Session and write
+/// the BM25 index artifacts (`chunks.jsonl` + `manifest.json`).
+pub fn run_rebuild_index_cli(f : IndexFlags, io : Stdio) -> Int32 {
+  let source = match source_of(f.source, f.subdir) {
+    Ok(s) => s
+    Err(c) => {
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
+  let git_access = match
+    @session.make_git_access(source, @session.RemoteSettings::none()) {
+    Ok(g) => g
+    Err(e) => {
+      io.err("error: " + e.message())
+      return exit_code_of_session_error(e)
+    }
+  }
+  let session = @session.Session::open(
+    @session.SessionConfig::make("", "openai-compatible", "zh"),
+    git_access,
+    @session.make_offline_model(),
+    @session.make_offline_embedding(),
+  )
+  let outcome = if f.json {
+    run_rebuild_index_persist(
+      f,
+      session,
+      real_file_system(),
+      io,
+      make_json_control(io.out),
+    )
+  } else {
+    run_rebuild_index_persist(
+      f,
+      session,
+      real_file_system(),
+      io,
+      make_control(),
+    )
+  }
+  close_session(session)
+  exit_code_of(outcome)
+}

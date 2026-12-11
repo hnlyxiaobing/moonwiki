@@ -37,6 +37,8 @@ pub fn json_object(Array[(String, String)]) -> String
 
 pub fn json_string(String) -> String
 
+pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
+
 pub fn ndjson_of_event(@spi.RunEvent) -> String
 
 pub fn no_source_generate_flags() -> GenerateFlags
@@ -51,6 +53,8 @@ pub fn real_file_system() -> RealFileSystem
 
 pub fn real_stdio() -> Stdio
 
+pub fn redact_secret(String) -> String
+
 pub fn[FS : FileSystem] run_config(ConfigFlags, FS, Stdio) -> CliOutcome
 
 pub fn run_config_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
@@ -61,9 +65,17 @@ pub fn run_doctor_fake(DoctorFlags, FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_generate(GenerateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
+pub fn run_generate_cli(GenerateFlags, Stdio) -> Int32
+
 pub fn run_generate_defaulted(GenerateFlags, Stdio) -> Int32
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(GenerateFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_generate_persist(GenerateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> (CliOutcome, Array[String])
 
 pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 
@@ -71,9 +83,15 @@ pub fn run_init_fake(FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_rebuild_index(IndexFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
+pub fn run_rebuild_index_cli(IndexFlags, Stdio) -> Int32
+
 pub fn run_rebuild_index_defaulted(IndexFlags, Stdio) -> Int32
 
 pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_json_capture(IndexFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_rebuild_index_persist(IndexFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(IndexFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_search(SearchFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
@@ -82,6 +100,8 @@ pub fn run_search_defaulted(SearchFlags, Stdio) -> Int32
 pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(SearchFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_update(UpdateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn run_update_cli(UpdateFlags, Stdio) -> Int32
 
 pub fn run_update_defaulted(UpdateFlags, Stdio) -> Int32
 
@@ -107,6 +127,7 @@ pub enum CliOutcome {
   BudgetPartial
   ValidationIssues
   SessionFailed(@session.SessionError)
+  Internal(String)
 }
 
 pub enum Command {
@@ -153,10 +174,24 @@ pub struct GenerateFlags {
   dry_run : Bool
   model : String
   provider : String
+  token_env : String
+  base_url : String
+  proxy : String
+  no_proxy : Bool
+  ca_bundle : String
+  api_version : String
+  deployment : String
   json : Bool
   verbose : Bool
   allow_partial : Bool
+  force : Bool
+  single_file : Bool
+  embed : Bool
+  index_dir : String
   subdir : String
+  branch : String
+  tag : String
+  commit_ref : String
   max_pages : String?
   max_tokens : String?
   max_cost : String?
@@ -169,11 +204,15 @@ pub struct IndexFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  embed : Bool
+  index_dir : String
 }
 
 pub struct JsonProgressSink {
   out : (String) -> Unit
 }
+
+type NavEntry
 
 pub struct RealFileSystem {
 }
@@ -199,10 +238,24 @@ pub struct UpdateFlags {
   dry_run : Bool
   model : String
   provider : String
+  token_env : String
+  base_url : String
+  proxy : String
+  no_proxy : Bool
+  ca_bundle : String
+  api_version : String
+  deployment : String
   json : Bool
   verbose : Bool
   allow_partial : Bool
+  force : Bool
   subdir : String
+  branch : String
+  tag : String
+  commit_ref : String
+  max_tokens : String?
+  max_cost : String?
+  scope : String?
 }
 
 pub struct ValidateFlags {

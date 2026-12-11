@@ -22,6 +22,9 @@ pub enum CliOutcome {
   ValidationIssues
   /// The Session facade returned an error; mapped by `exit_code_of_session_error`.
   SessionFailed(@session.SessionError)
+  /// An entry-layer (cli-owned) failure, e.g. an artifact could not be written.
+  /// This is an internal error (exit 8), never a domain condition.
+  Internal(String)
 }
 
 ///|
@@ -36,6 +39,7 @@ pub fn exit_code_of(o : CliOutcome) -> Int32 {
     BudgetPartial => 5
     ValidationIssues => 6
     SessionFailed(e) => exit_code_of_session_error(e)
+    Internal(_) => 8
   }
 }
 

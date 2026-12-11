@@ -1,26 +1,41 @@
-// api/session: default assembly root + public Session facade (api:session@v1).
+// api/session: default assembly root + public Session facade (api:session@v2).
 //
 // api is the single default assembly root (architecture §4.3 / §5.4): this
 // package owns the `Session` runtime lifecycle, exposes a sync facade that
 // reuses the Session runtime across calls, and wires platform:git (GitAccess)
-// + platform:local (path safety) + the spi fakes into a concrete default
-// Session. It depends only on app/usecases, api/spi and platform/*; the
+// + platform:local (path safety) + the real model adapters (task-10) into a
+// concrete Session. It depends only on app + core + api/spi + platform/*; the
 // dependency audit forbids it from importing cli or eval.
 //
-// Explicit imports follow the frozen requires contract:
-//   - app:usecases@v1   — generate / update / validate / search facades + DTOs
-//   - api:spi@v2        — GitAccess / ModelProvider / EmbeddingProvider /
-//     ProgressSink / CancellationToken + the offline fakes
-//   - platform:git@v1   — GitCliAccess (GitAccess over the system git binary)
-//   - platform:local@v1 — path safety helpers used at the assembly boundary
+// M2 (task-10) additive imports:
+//   - app:runner                  — BudgetCaps value for cli budget flags
+//   - core/{model,plan,document,retrieval,inventory,reporting}
+//                                 — entry-zone accessors / index export /
+//                                   budget+scope+link policy / mermaid check
+//   - platform/model_* + platform/embedding
+//                                 — the five concrete provider adapters behind
+//                                   the package-private dispatch enum
+//   - moonbitlang/core/env        — the ONLY credential env read (assembly
+//                                   boundary, `--token-env`); never repo config
+//   - moonbitlang/core/encoding/utf8
+//                                 — lossy decode of retrieved file bytes
 import {
   "hnlyxiaobing/moonwiki/src/app/usecases",
+  "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/plan",
+  "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
+  "hnlyxiaobing/moonwiki/src/core/inventory",
+  "hnlyxiaobing/moonwiki/src/core/reporting",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "hnlyxiaobing/moonwiki/src/platform/local",
-}
-
-// env is only used by the offline default-assembly L0 test (current_dir).
-import {
+  "hnlyxiaobing/moonwiki/src/platform/model_openai",
+  "hnlyxiaobing/moonwiki/src/platform/model_anthropic",
+  "hnlyxiaobing/moonwiki/src/platform/model_gemini",
+  "hnlyxiaobing/moonwiki/src/platform/model_ollama",
+  "hnlyxiaobing/moonwiki/src/platform/model_azure",
   "moonbitlang/core/env",
-} for "test"
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+}

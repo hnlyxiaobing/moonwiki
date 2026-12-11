@@ -15,10 +15,20 @@
 /// The default model / provider / language configuration a Session is opened
 /// with. Facades take per-call options that can override these; the stored
 /// config is the assembly-time default.
+///
+/// Additive M2 extension (task-10): the trusted provider endpoint and the
+/// credential *environment variable name* are recorded here so diagnostics and
+/// the library caller can see the assembly-time choices without reading the
+/// environment again. Neither field is a credential value: `token_env` holds a
+/// variable NAME, and `base_url` is validated when the provider is built. Both
+/// default to `None`, so the existing three-argument `SessionConfig::make` and
+/// every existing caller are unchanged.
 pub(all) struct SessionConfig {
   model_name : String
   provider : String
   language : String
+  base_url : String?
+  token_env : String?
 }
 
 ///|
@@ -27,7 +37,27 @@ pub fn SessionConfig::make(
   provider : String,
   language : String,
 ) -> SessionConfig {
-  SessionConfig::{ model_name, provider, language, }
+  SessionConfig::{
+    model_name,
+    provider,
+    language,
+    base_url: None,
+    token_env: None,
+  }
+}
+
+///|
+/// Record the trusted assembly choices additively (additive task-10 builder).
+///
+/// `base_url` is the trusted provider endpoint (or `None` for the offline
+/// default assembly); `token_env` is the NAME of the credential environment
+/// variable (or `None`). The credential value itself is never stored here.
+pub fn SessionConfig::with_network(
+  self : SessionConfig,
+  base_url : String?,
+  token_env : String?,
+) -> SessionConfig {
+  { ..self, base_url, token_env, }
 }
 
 ///|
@@ -41,6 +71,11 @@ pub struct Session[G, M, E] {
   embedding : E
   closed : Array[Bool]
   run_token : Array[@spi.FakeCancellationToken?]
+  // Injected provider-retry backoff sleeper (additive, task-10). Defaults to a
+  // no-op so offline L0 tests stay instant; the real assembly root installs
+  // `platform/local`'s blocking sleep via `Session::with_sleeper`. Array cell so
+  // the update survives MoonBit's by-value `self` passing, like `closed`.
+  sleeper : Array[(Int64) -> Unit]
 }
 
 ///|
@@ -59,7 +94,23 @@ pub fn[G, M, E] Session::open(
     embedding,
     closed: [false],
     run_token: [None],
+    sleeper: [fn(_delay_ms : Int64) { () }],
   }
+}
+
+///|
+/// Install the provider-retry backoff sleeper used by every facade run.
+///
+/// Additive (task-10): the default from `Session::open` is a no-op so offline
+/// L0 tests are instant and deterministic; the real assembly root injects
+/// `platform/local`'s blocking sleep. The sleeper only performs the delay the
+/// pure `app:runner@v1` retry policy already computed — it decides nothing.
+pub fn[G, M, E] Session::with_sleeper(
+  self : Session[G, M, E],
+  sleeper : (Int64) -> Unit,
+) -> Session[G, M, E] {
+  self.sleeper[0] = sleeper
+  self
 }
 
 ///|

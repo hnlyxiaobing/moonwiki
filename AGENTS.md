@@ -36,6 +36,12 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `docs/` | 设计文档 + `tasks/`（历史冻结任务归档，只读） |
 | `.dsh/skills/` | DSH 项目技能（`moonwiki-dev`） |
 
-## M2 任务板状态
+## 当前状态（2026-12-11）
 
-当前 DSH 任务板已建 M2 骨架（见 `team_task_list`）：8 个 provider/platform 并行任务（task-1..8，已就绪）→ app-wiring（task-9，前置 task-1..6）→ cli-e2e / eval-rubric / cross-platform（task-10..12）。新任务按依赖就绪度派发。
+- **M2 第一批次已完成**：15 个共享任务（原 12 任务 + 凭据/Port 硬化、恢复接线、根 manifest page id 修复）全部 `completed`，自基线 `7663f15` 起 16 个提交、118 个文件；`moon run scripts/gate.mbtx` PASS，`moon test` **1338 passed**。
+- 已落地：同步 HTTP/TLS/代理/CA 客户端（工具链内置 `moonbitlang/core/async/http`）+ 跨包错误分类编码；5 个 model provider + embedding 适配器（私有 transport seam、凭据面归零、飞行中取消）；远程 git（askpass/代理/CA/进程监督）；`RetryPolicy` + 每尝试预算 + `is_idle` ICR 裁决；CLI 真实 provider 组装与 AC-1/2/3/5/6/7/10 离线端到端；L3 rubric/断言支持度评测；持久化发布事务与崩溃恢复接线；根 manifest 仓库可生成。
+- 冻结契约：`api:spi@v2` 未改；`api:session@v2` 仅 additive；`docs/tasks/**` 只读。
+- **未验证（unverified）**：真实 provider/私有仓/企业代理/CA 网络端到端、macOS/Linux 实跑、真实 kill/断电/磁盘满/跨进程锁、`--max-cost` 价格表（M2 无 loader）、embedding/hybrid（SPEC-6 归 v0.2）。完整清单与已知偏差见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
+- **下一步**：L2 真实网络验收（需用户授权 + 预算上限）→ M3（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵）。
+- 工程坑位（新会话必读）：`moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <scope> && git commit --only -- <scope>`，禁 `git add -A` 与历史改写；CI 安装用官方 `cli.moonbitlang.com` 脚本（原 `moonbitlang/install` action 不存在）。
+

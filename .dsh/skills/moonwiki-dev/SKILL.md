@@ -5,15 +5,14 @@ description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使�
 
 # MoonWiki 开发规则（DSH 项目技能）
 
-本技能浓缩 MoonWiki 项目的开发红线与门禁，供所有 subagent 在实现或评审 src/** 时按需加载。**技术结论的最高权威是 [docs/system-architecture.md](docs/system-architecture.md) v2.0 与 [docs/product-spec.md](docs/product-spec.md) v1.0**，本技能只保证不遗漏关键约束，不替代完整阅读。
+本技能浓缩 MoonWiki 项目的开发红线与门禁，供所有 subagent 在实现或评审 src/** 时按需加载。**技术结论的最高权威是 [docs/system-architecture.md](docs/system-architecture.md) v2.0 与 [docs/product-spec.md](docs/product-spec.md) v1.0**，本技能只保证不遗漏关键约束，不替代完整阅读。当前实现状态与已知偏差见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
 
 ## 依赖区方向（编译期机械校验，audit_deps 把关）
 
 - `core/**`：纯函数与数据契约区（model、inventory、graph、plan、retrieval、context、document、change、reporting）。**不得** import `app`、`api`、`cli`、`platform`；**不得**访问文件系统、网络、环境变量、时钟（时间与随机性由参数注入）。同输入必须同输出；确定性哈希不含时间戳/run ID/事件顺序/估算费用。期望失败用 `Result`，不用 panic/abort。公共类型与函数必须有文档注释。
-- `app/**`：用例编排（usecases）+ DAG/并发/预算/取消/事件/发布事务（runner）。只依赖 `core` 与 api 注入的 SPI；**不得** import `platform` 具体实现或 `cli`。调度按 PageSpec DAG，默认模型并发 4；不用无界任务/队列。provider 不自重试，重试归 app/runner。
-- `platform/**`：适配器区（local 的 fs/process/http/锁/journal、git、model_*、embedding）。只实现 api 声明的 SPI，不含业务规则；**不得** import `app`/`cli`。provider 适配器不自行重试、不绕过预算与事件。
+- `app/**`：用例编排（usecases）+ DAG/并发/预算/取消/事件/发布事务/重试策略（runner）。只依赖 `core` 与 api 注入的 SPI；**不得** import `platform` 具体实现或 `cli`。provider 不自重试，重试归 app/runner（每次尝试独立 reserve→settle）。
+- `platform/**`：适配器区（local 的 fs/process/http/锁/journal/发布事务、git、model_*、embedding）。只实现 api 声明的 SPI，不含业务规则；**不得** import `app`/`cli`。provider 适配器不自行重试、不绕过预算与事件；私有 transport seam 不得进入公共 `.mbti`（第 5 类 Port 红线），凭据不得有公共字段/accessor。
 - `cli/**` 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 `cli`。`api` 是唯一默认组装根；`eval` 不被产品二进制依赖（CI 检查依赖闭包）。
-- 依赖闭包由 `scripts/audit_deps.mbtx` 机械判定；改动依赖方向必须跑它。
 
 ## 信任域与安全（架构 §9.1）
 
@@ -24,21 +23,23 @@ description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使�
 
 ## 预算与状态
 
-- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留；每次尝试都计入同一仓库预算。
+- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留；每次尝试都计入同一仓库预算。重试必须是"每次尝试一次 reserve/settle"，禁止一次预留内重试。
 - 增量正确性以 manifest/fingerprint 为最终依据，**不得**用 git diff 或 commit 判断替代。
-- 提交顺序：所有产物写完并校验后 state 最后提交；不得让 state 早于产物承认混合状态。
+- 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。
 
 ## 交付门禁（每任务硬性）
 
-1. 每个里程碑立即 `git add -A && git commit`；只写磁盘不 commit 视为未交付。
+1. 每个里程碑立即提交；共享工作区用 `git add <scope>` + `git commit --only -- <scope>`（**禁 `git add -A`**，并行 agent 的暂存文件会被串包；禁 rebase/amend/reset 改写他人提交）。只写磁盘不 commit 视为未交付。提交后 `git show --name-only --format="" HEAD` 核对写域。
 2. 交付前 `git status --porcelain` 必须为空（提交前工作树须干净；gate 对脏工作树仅 WARN 不 FAIL，但仍要求交付前干净）。
-3. 提交前先 `moon fmt <package>`，判据是 `moon fmt --check` 通过。
+3. 提交前先 `moon fmt`（**项目级、不带路径参数**），判据是项目级 `moon fmt --check` 通过；scoped `moon fmt <package>` 的行宽判定与项目级不同，会漏过收口门禁。
 4. 必须通过 `moon check`（含 `--deny-warn`，警告即错误）与全仓 `moon test`。
 5. 依赖方向过 `scripts/audit_deps.mbtx`；可选覆盖率棘轮：uncovered 行数超 `--coverage-max N` 绝对上限即 FAIL。
-6. 不得修改或删除既有测试断言/夹具期望以"让实现通过"；若认定规格错误，须评审者裁决并记录，隐瞒即 blocker。
+6. 不得修改或删除既有测试断言/夹具期望以"让实现通过"；若认定规格错误，须评审者裁决并记录，隐瞒即 blocker。已裁决的 ICR 需在测试注释中引用来源。
 7. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
 8. 不宣称未实测的质量/延迟/成本/内存/优于业界平均；无法验证的结论标注 `unverified`。
-9. **开发期禁止调用真实模型 API 或外部网络**；只用 L0/L1 离线测试与 Recording/Replay 假实现（provider 真实连接归 M2 集成验收，串行执行）。
+9. **开发期禁止调用真实模型 API 或外部网络**；只用 L0/L1 离线测试与 Recording/Replay 假实现（provider 真实连接归 L2 验收，需用户显式授权 + 预算上限）。
+10. 测试中的同步 provider/HTTP 调用**只能**在普通 `test`/普通 `fn` 中执行；**不得**在 `async test` 或任何 async 上下文里调用同步桥接（单进程单 event loop，嵌套会 fail-fast 崩溃）。in-process loopback 服务器不能与同步桥接共存；adapter 测试用包内私有 transport seam 注入 fake。
+11. CI（`.github/workflows/ci.yml`）用官方 `cli.moonbitlang.com` 安装脚本安装工具链；不要再引用不存在的 `moonbitlang/install` action。
 
 ## 交叉评审清单（评审者用，作者与评审者强制分离）
 

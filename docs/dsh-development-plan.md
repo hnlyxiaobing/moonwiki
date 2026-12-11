@@ -4,10 +4,10 @@
 |---|---|
 | 文档版本 | v1.0（已批准，实施中） |
 | 日期 | 2026-12-11 |
-| 状态 | 已批准，实施中；`moonwiki-dev` 技能、DSH M2 任务板与 `AGENTS.md` 已落地；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
+| 状态 | 已批准并进入实施后段；`moonwiki-dev` 技能、DSH 任务板与 `AGENTS.md` 已落地；M2 第一批次已完成（见 §8 与 [m2-batch1-delivery.md](m2-batch1-delivery.md)）；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
 | 上游依据 | [system-architecture.md](system-architecture.md) v2.0、[product-spec.md](product-spec.md) v1.0 |
 | 被替代文档 | ~~[parallel-development-plan.md](parallel-development-plan.md)~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
-| 当前工程状态 | M0–M1（W0–W4）已合并（956 测试全通过）；M2（可信生成）进行中；`src/` 计 44,238 行 / 203 文件 / 17 个公开接口包（截至 2026-12-11 时点快照，随 M2 推进更新） |
+| 当前工程状态 | M0–M1（W0–W4）已合并；**M2 第一批次已完成**（2026-12-11，`moon run scripts/gate.mbtx` PASS，`moon test` 956 → 1338 passed）；`src/` 计 80,384 行 / 319 文件 / 23 个包（2026-12-11 时点快照，随 M3 推进更新）；真实网络 L2 与 M3 增量更新仍待推进 |
 
 > 目标：**10 倍开发效率**。本文档不承诺未实测的增益数字；"10x" 是目标设定，正文给出的是「消除占比最大的非产品开销与串行瓶颈」的具体路径，效率提升必须以本机实测修正。
 > 本文只定义"怎样组织开发"，不改变 `system-architecture.md` 的任何技术结论；二者冲突时以架构文档为准。
@@ -175,15 +175,22 @@ flowchart LR
 
 ---
 
-## 8. 迁移路径（从当前 M1 完成态 → M2）
+## 8. 迁移路径（M1 完成态 → M2 第一批次，已完成）
 
 当前真实关键路径是 **M2：把 `moonwiki generate` 端到端跑通**（真实 provider 适配 + HTTP/TLS + 重试 + 全链路 wiring）。`evidence 表 / PageIR / DAG / 预算 / 发布事务` 的核心已在 M1 落了不少，剩余的是"集成 + 验证"型工作——并行度天然偏低，恰是"低簿记、快速迭代"最能兑现效率之处。
 
-建议迁移分三步：
+迁移分四步，前三步已全部落地：
 
 1. **方案确认**（已完成）：用户逐项确认 §6 变更清单；废弃文档/脚本/配置已清理（见 §6）。
 2. **骨架落地**（已完成）：`moonwiki-dev` 技能落盘 + DSH 任务板（M2 目标 + 任务 + 依赖）+ `AGENTS.md`；`gate` 已切换为纯全量门禁。
-3. **并行推进 M2**：以 DSH 原生模式派发真实 provider 适配器、重试、wiring；L2 串行验证。
+3. **并行推进 M2 第一批次**（已完成，2026-12-11）：按 DSH 原生批次派发 ——
+   - 批次 A（串行）：`platform/local` 同步 HTTP/TLS/代理/CA 客户端 + 跨包错误分类钩子；
+   - 批次 B（并行）：5 个 model provider + embedding 适配器（另含凭据面/Port 硬化）；
+   - 批次 C：远程 git clone/fetch/askpass/进程监督；
+   - 批次 D：runner 重试/预算/取消 + `is_idle` ICR 裁决 → CLI 端到端 AC-1/2/3/5/6/7/10、L3 评测、跨平台与崩溃恢复原语 → 恢复接线、根 manifest page id 修复。
+   - 结果：15 个任务全部 completed，`moon run scripts/gate.mbtx` PASS，`moon test` 956 → **1338 passed**；详见 [m2-batch1-delivery.md](m2-batch1-delivery.md)。
+4. **M2 余项 / M3**：真实网络 L2 验收（需用户授权 + 预算上限）；`.moonwiki/state.json`、`update` 增量与 AC-4、变更/崩溃恢复矩阵（M3）。
+
 
 ---
 
@@ -192,9 +199,9 @@ flowchart LR
 | 编号 | 问题 | 处置 |
 |---|---|---|
 | H1 | ~~`moonwiki-dev` 技能在 DSH 中的确切定义/落盘方式~~ **已确认** | 见 §10；路径 `<git根>/.dsh/skills/moonwiki-dev/SKILL.md` |
-| H2 | 共享文件系统下并行写同一 `.mbti` 是否会产生非确定性再生成 | 实施首个 M2 批次实测；若冲突，收窄 `write_scopes` 到"契约任务串行再生 `.mbti`" |
+| H2 | ~~共享文件系统下并行写同一 `.mbti` 是否会产生非确定性再生成~~ **已实测** | 批次 B 的 6 个并行 agent 分别再生各自包的 `.mbti`：无内容冲突；真实问题出现在**共享 git index**（一次提交误带他包暂存文件，推送前由当事 agent 修正）。处置：统一 `git add <scope>` + `git commit --only -- <scope>`，禁 `git add -A`，提交后 `git show --name-only` 复核 |
 | H3 | "覆盖率绝对阈值"在跨机器工具链差异下的稳定性（`--coverage-max N` 的 N 是绝对 uncovered 行数，覆盖率工具升级会整体平移该值） | 以「当前本机实测 uncovered 行数」定 N；跨机差异在 CI 上显式标注，不宣称跨机可比 |
-| H4 | 无 worktree 后，主控如何机械判定"子 agent 写域越界" | 依赖 `write_scopes` 约定 + `git diff` 复核；必要时保留一个纯读的差分审计替代 `gate --task` |
+| H4 | ~~无 worktree 后，主控如何机械判定"子 agent 写域越界"~~ **已验证** | 每个提交用 `git show --name-only --format="" <sha>` 逐项核对写域；批次收口由主控跑全仓 gate 并检查 `git diff --name-only <baseline>..HEAD` 是否越界。实测有效；另发现 scoped `moon fmt` 与项目级行宽判定不同，已把「提交前项目级 `moon fmt --check`」写入任务书与技能 |
 
 ## 10. DSH 技能系统实测确认（2026-12-11，`dsh-doc` + 安装包源码核实）
 

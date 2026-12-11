@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：早期开发中。** M1（确定性底座）已完成并通过 956 项测试：core 契约、app runner/用例、公共 Session API、CLI 入口与离线 eval 均已落地。M2（可信生成）进行中——CLI 已支持离线 dry-run，但真实模型 Provider 适配器与真实 provider 的端到端 `mw generate` 尚不可用；当前提前公开该包，便于评审契约与架构设计。
+> **项目状态（v0.1.0）：M2 第一批次已完成。** M1（确定性底座）与 M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）已落地并通过 **1338 项测试**（`moon run scripts/gate.mbtx` 全绿）。真实 provider / 私有仓 / 企业代理与 CA 的网络端到端仍为 `unverified`（开发期只做 L0/L1 离线证据），需显式授权后做 L2 验收；细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -22,7 +22,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 ## 架构一览
 
-MoonWiki 按依赖方向划分为四个区，依赖关系严格单向：
+MoonWiki 按依赖方向划分为三个依赖区（`core` → `app` → `platform`/入口），依赖关系严格单向：
 
 ```
 src/
@@ -37,10 +37,18 @@ src/
 │   ├── plan       确定性页面规划与范围收缩
 │   └── reporting  运行报告、覆盖率汇总与确定性 JSON
 ├── app/           仅做编排；使用 core 契约与注入的 API
-│   ├── runner     DAG 调度、预算账本、取消传播与发布事务
+│   ├── runner     DAG 调度、预算账本、取消传播、重试策略与恢复决策
 │   └── usecases   generate / update / validate / search / index / config / doctor
-├── api/           公共 SPI 边界（GitAccess、ModelProvider 等）
-└── platform/      本地文件系统与 Git 适配器
+├── api/           唯一默认组装根 + 公共 SPI 边界（GitAccess、ModelProvider、EmbeddingProvider、RunControl）
+│   ├── spi        冻结的 SPI 契约与离线假实现（Recording/Replay）
+│   └── session    公共 Session 门面、可信组装、事务化发布与恢复入口
+├── platform/      平台适配器（只实现 api 声明的 SPI，不 import app/cli）
+│   ├── local      FS、进程、HTTP/TLS/代理/CA、锁、journal、发布事务
+│   ├── git        本地/bare 快照、plumbing、远程 clone/fetch/askpass
+│   ├── model_*    openai / anthropic / gemini / ollama / azure
+│   └── embedding  OpenAI-compatible embeddings（v0.2 可选）
+├── cli/           参数、退出码、NDJSON、产物物化（只调用 api）
+└── eval/          离线评测二进制（不被产品二进制依赖）
 ```
 
 依赖方向由 `scripts/audit_deps.mbtx` 强制检查，并在 CI 中执行：
@@ -78,7 +86,7 @@ moon run scripts/gate.mbtx
 
 门禁按顺序执行：
 
-1. `moon fmt --check`
+1. `moon fmt --check`（**必须项目级、不带路径参数**；scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口检查）
 2. `moon check --deny-warn`（警告即错误）
 3. `moon test`
 4. 依赖区审计（`scripts/audit_deps.mbtx`）
@@ -101,6 +109,7 @@ moon bench
 - [产品说明书](docs/product-spec.md)
 - [系统架构设计](docs/system-architecture.md)
 - [DSH 化开发方案](docs/dsh-development-plan.md)
+- [M2 第一批次交付记录](docs/m2-batch1-delivery.md)
 - [任务索引与交付记录](docs/tasks/INDEX.md)（历史冻结任务归档，只读）
 
 ## 路线图
@@ -109,8 +118,8 @@ moon bench
 |--------|------|------|
 | M0 | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike | 已完成 |
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
-| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 进行中（见 DSH 任务板） |
-| M3 | 可持续更新：manifest 比较、人工保护、pending、发布事务 | 计划中 |
+| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成（1338 测试全通过；真实网络 L2 `unverified`，见交付记录） |
+| M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 计划中 |
 | M4 | v0.1 发布候选：评测、签名校验、干净安装 | 计划中 |
 
 ## 许可证

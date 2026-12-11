@@ -66,10 +66,20 @@ fn norm(p : String) -> String {
   t
 }
 
+// Like `norm`, but keeps a leading POSIX "/" so the result can still be used as
+// an absolute filesystem path (Windows drive paths are unaffected).
+fn abs_norm(p : String) -> String {
+  let normalized = norm(p)
+  if p.has_prefix("/") {
+    "/" + normalized
+  } else {
+    normalized
+  }
+}
+
 // Strip a leading "src/" segment (the module source root). Returns the logical
 // package path used for zone classification, e.g. "src/core/model" -> "core/model".
-fn strip_src(rel : String) -> String {
-  if rel.has_prefix("src/") {
+fn strip_src(rel : String) -> String {  if rel.has_prefix("src/") {
     rel[4:].to_owned()
   } else if rel == "src" {
     ""
@@ -325,7 +335,7 @@ async fn collect_src_pkgs(root : String) -> Result[Array[FoundPkg], String] {
       fn(dir, names) {
         for name in names {
           if name == "moon.pkg" {
-            let abs = norm(dir) + "/" + name
+            let abs = abs_norm(dir) + "/" + name
             let rel = rel_from_path(root, abs)
             if rel.has_prefix("src/") {
               found.push(FoundPkg::{ abs: abs, rel: rel })
@@ -405,7 +415,7 @@ async fn load_via_tree(root : String) -> Result[Array[Node], String] {
       cwd=root,
     )
   } catch {
-    _ => return Err("cannot spawn moon tree")
+    err => return Err("cannot spawn moon tree: " + err.to_string())
   }
   if result.exit_code != 0 {
     return Err("moon tree exited " + result.exit_code.to_string())
@@ -609,7 +619,10 @@ fn testdata_base() -> String {
     Some(d) => d
     None => "."
   }
-  norm(cwd) + "/scripts/testdata/audit_deps"
+  // `norm` strips leading separators because it classifies repo-relative
+  // package paths; use `abs_norm` here so an absolute POSIX cwd keeps its
+  // leading "/" and the fixtures are actually found.
+  abs_norm(cwd) + "/scripts/testdata/audit_deps"
 }
 
 async fn self_test() -> Int {

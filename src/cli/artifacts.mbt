@@ -9,14 +9,18 @@
 //   * `wiki.md` single-file output (`--single-file`) with a table of contents,
 //     every accepted page body and therefore every citation + Mermaid fence;
 //   * `report.json` exactly as `core:reporting` serialized it;
+//   * `.moonwiki/state.json` -- the schema-v1 workspace state (task-2), the
+//     terminal marker of a generation publish (architecture section 7.1): every
+//     page/navigation/report/index artifact is applied before it, so a reader
+//     never sees a state that acknowledges files which are not there yet;
 //   * `.moonwiki/index/chunks.jsonl` + `manifest.json` from the BM25 export.
 //
 // The resulting `@session.PublishArtifact` group is handed to the `FileSystem`
 // publish seam: the production implementation publishes it through
 // `@session.commit_generation_artifacts` (staging -> prepared -> committed ->
 // apply, terminal marker last), the in-memory fake writes it directly. One
-// single group is used for the whole run, so the wiki artifacts and the BM25
-// index are committed or rolled back together.
+// single group is used for the whole run, so the wiki artifacts, the state
+// marker and the BM25 index are committed or rolled back together.
 //
 // No business rule lives here: ordering comes from the plan (never from DAG
 // completion order), page identity comes from the generated page, and the
@@ -166,10 +170,13 @@ fn render_single_file(entries : Array[NavEntry]) -> String {
 ///
 /// `report.json` is the exact `core:reporting` blob (a dry run has no report
 /// and writes nothing; the caller skips this function for dry runs anyway).
+/// `state_json` is the canonical workspace state the caller built from the same
+/// report; it is appended last because it is the publish terminal marker.
 fn generate_artifacts(
   out_dir : String,
   single_file : Bool,
   report : @session.GenerateReport,
+  state_json : String,
 ) -> Array[@session.PublishArtifact] {
   let (artifacts, entries) = artifact_pages(out_dir, report)
   artifacts.push(@session.PublishArtifact::{
@@ -190,31 +197,25 @@ fn generate_artifacts(
       })
     None => ()
   }
+  // The schema-v1 workspace state is the terminal marker (architecture section
+  // 7.1): the durable transaction applies it after every other artifact.
+  artifacts.push(@session.PublishArtifact::{
+    relative: @session.workspace_state_relative,
+    content: state_json,
+  })
   artifacts
 }
 
 ///|
-/// The terminal marker of a generate publish: the run report when it exists
-/// (it acknowledges the whole run), otherwise the last artifact of the group.
+/// The terminal marker of a generate publish: `.moonwiki/state.json`
+/// (architecture section 7.1).
 ///
-/// M2 does not persist the architecture §7.1 `.moonwiki/state.json` yet; the
-/// report is the run's terminal record, and the durable transaction applies it
-/// after every page/navigation/index artifact.
-fn generate_publish_marker(
-  out_dir : String,
-  artifacts : Array[@session.PublishArtifact],
-) -> String {
-  let report_path = out_dir + "/report.json"
-  for artifact in artifacts {
-    if artifact.relative == report_path {
-      return report_path
-    }
-  }
-  if artifacts.length() == 0 {
-    "report.json"
-  } else {
-    artifacts[artifacts.length() - 1].relative
-  }
+/// The state is the run's durable record and acknowledges every page,
+/// navigation, report and index artifact; the publish transaction always applies
+/// it last. `report.json` and the index `manifest.json` are still produced as
+/// ordinary artifacts.
+fn generate_publish_marker() -> String {
+  @session.workspace_state_relative
 }
 
 ///|

@@ -7,9 +7,12 @@
 //   * recover an interrupted publish transaction of the workspace BEFORE any
 //     artifact is written (warnings surfaced on stderr, exit-code mapping
 //     unchanged);
-//   * build the wiki pages, navigation, single-file output, `report.json` and
-//     the BM25 index (`chunks.jsonl` + `manifest.json`, AC-6) as one artifact
-//     group;
+//   * read and validate the previous `.moonwiki/state.json` before any work
+//     (a corrupt state stops the command with the explicit rebuild path and is
+//     never silently overwritten);
+//   * build the wiki pages, navigation, single-file output, `report.json`, the
+//     schema-v1 workspace state `.moonwiki/state.json` (task-2) and the BM25
+//     index (`chunks.jsonl` + `manifest.json`, AC-6) as one artifact group;
 //   * publish that group transactionally through the `FileSystem` seam, so the
 //     production path uses the durable transaction (terminal marker last, no
 //     half files, crash-recoverable) while the offline `FakeFileSystem` path
@@ -90,6 +93,28 @@ fn[FS : FileSystem] recover_workspace_seam(
     Err(e) => {
       io.err("error: " + e.message())
       Err(SessionFailed(e))
+    }
+  }
+}
+
+///|
+/// Read the persisted workspace state before a run writes anything.
+///
+/// A corrupt/unreadable state is a configuration error carrying the explicit
+/// rebuild path: the command stops before spending any model budget and never
+/// silently overwrites the file (the api read entry owns the decision and the
+/// wording). `None` means a fresh workspace.
+fn[FS : FileSystem] read_previous_state_seam(
+  fs : FS,
+  root : String,
+  io : Stdio,
+) -> Result[@session.WorkspaceState?, CliOutcome] {
+  match fs.read_workspace_state(root) {
+    Ok(state) => Ok(state)
+    Err(e) => {
+      let outcome = SessionFailed(e)
+      report_outcome(outcome, io)
+      Err(outcome)
     }
   }
 }
@@ -196,10 +221,18 @@ pub fn[
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
-  // A dry run promises "no writes": it neither publishes nor repairs.
+  // A dry run promises "no writes": it neither publishes nor repairs, and it
+  // has no use for the previous state baseline.
+  let mut previous_state : @session.WorkspaceState? = None
   if !f.dry_run {
     match recover_workspace_seam(fs, workspace_root, io) {
       Ok(_) => ()
+      Err(c) => return c
+    }
+    // Read the baseline before spending budget: a corrupt state stops here with
+    // the explicit rebuild path instead of being silently overwritten later.
+    match read_previous_state_seam(fs, workspace_root, io) {
+      Ok(state) => previous_state = state
       Err(c) => return c
     }
   }
@@ -242,30 +275,64 @@ pub fn[
       }
       let mut artifact_failure : CliOutcome? = None
       if !f.dry_run {
-        let artifacts = generate_artifacts(f.out, f.single_file, report)
-        let marker = generate_publish_marker(f.out, artifacts)
-        // BM25 index side product (AC-6). A failure to export is surfaced as a
-        // warning; the generate outcome is not silently upgraded to success.
-        let index_options = @session.IndexOptions::{
-          run_id,
-          source,
-          inventory_policy,
-        }
-        match session.export_index(index_options, rc) {
-          Ok(exported) => {
-            let index_artifacts_group = index_artifacts(f.index_dir, exported)
-            for artifact in index_artifacts_group {
-              artifacts.push(artifact)
+        // Build the schema-v1 workspace state from the same report the artifacts
+        // come from. A builder failure is internal (the report is a frozen
+        // contract) and must stop the publish instead of writing a state that
+        // cannot be justified.
+        match
+          @session.generate_workspace_state(
+            report,
+            opts.model_name,
+            opts.provider,
+            opts.language,
+            previous_state,
+          ) {
+          Ok(state) => {
+            let artifacts = generate_artifacts(
+              f.out,
+              f.single_file,
+              report,
+              state.to_json(),
+            )
+            // The state is the publish terminal marker (architecture 7.1).
+            let marker = generate_publish_marker()
+            // BM25 index side product (AC-6). A failure to export is surfaced as
+            // a warning; the generate outcome is not silently upgraded to
+            // success.
+            let index_options = @session.IndexOptions::{
+              run_id,
+              source,
+              inventory_policy,
+            }
+            match session.export_index(index_options, rc) {
+              Ok(exported) => {
+                let index_artifacts_group = index_artifacts(
+                  f.index_dir,
+                  exported,
+                )
+                for artifact in index_artifacts_group {
+                  artifacts.push(artifact)
+                }
+              }
+              Err(e) =>
+                io.err("warning: BM25 index export failed: " + e.message())
+            }
+            match
+              publish_artifacts_seam(
+                fs, workspace_root, run_id, artifacts, marker, io,
+              ) {
+              Ok(_) => ()
+              Err(c) => artifact_failure = Some(c)
             }
           }
-          Err(e) => io.err("warning: BM25 index export failed: " + e.message())
-        }
-        match
-          publish_artifacts_seam(
-            fs, workspace_root, run_id, artifacts, marker, io,
-          ) {
-          Ok(_) => ()
-          Err(c) => artifact_failure = Some(c)
+          Err(e) => {
+            let failure = Internal(
+              "cannot build the workspace state from the run report: " +
+              e.message(),
+            )
+            report_outcome(failure, io)
+            artifact_failure = Some(failure)
+          }
         }
       }
       emit_generate_output(f, report, outcome, io)

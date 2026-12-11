@@ -368,3 +368,235 @@ test "the update path's recovery seam succeeds on a clean workspace" {
     msg="workspace lock file created by the recovery entry",
   )
 }
+
+// ---------------------------------------------------------------------------
+// Workspace state publish (task-2)
+// ---------------------------------------------------------------------------
+
+///|
+/// A minimal canonical-shaped schema-v1 state document (test fixture only).
+fn pub_min_state_json() -> String {
+  "{\"schema_version\":1,\"commit\":null,\"snapshot_id\":\"snap-1\"," +
+  "\"last_complete_commit\":null,\"complete\":false," +
+  "\"plan_hash\":\"plan-1\",\"generation_policy_hash\":\"policy-1\"," +
+  "\"prompt_version\":\"page-json@1\",\"index_schema\":1,\"pages\":{}}"
+}
+
+///|
+test "the offline generate publish writes a readable schema-v1 state as its marker" {
+  let session = pub_session(ac_fixture_git())
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
+  assert_true(
+    @cli.exit_code_of(outcome) == 0,
+    msg="generate exits 0, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  let state_text = match ac_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None =>
+      abort(
+        "the generate publish must materialize .moonwiki/state.json; written=" +
+        ac_dump(files.map(fn(pair) { pair.0 })),
+      )
+  }
+  let state = match @session.parse_workspace_state(state_text) {
+    Ok(state) => state
+    Err(e) => abort("the published state must decode: " + e.message())
+  }
+  assert_true(
+    state.complete,
+    msg="a full fake generate claims complete=true: " + state_text,
+  )
+  assert_true(state.pages.length() > 0, msg="every generated page is recorded")
+  // report.json is still produced as an ordinary artifact (only the terminal
+  // marker moved to the state).
+  assert_true(
+    ac_has_file(files, "wiki/report.json"),
+    msg="report.json produced",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/manifest.json"),
+    msg="index manifest produced",
+  )
+  session.close()
+}
+
+///|
+test "real generate publishes a canonical state file alongside the report and index" {
+  let root = pub_temp_root("moonwiki-task2-state-publish")
+  let fs = @cli.real_file_system()
+  let session = pub_session(ac_fixture_git())
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
+  assert_true(
+    @cli.exit_code_of(outcome) == 0,
+    msg="generate exits 0, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  let state_path = root + "/.moonwiki/state.json"
+  assert_true(
+    @cli.real_fs_exists(fs, state_path),
+    msg=".moonwiki/state.json published",
+  )
+  let state_text = match @cli.real_fs_read(fs, state_path) {
+    Some(text) => text
+    None => abort("the published state is unreadable")
+  }
+  assert_true(
+    ac_str_contains(state_text, "\"schema_version\":1"),
+    msg="state declares schema v1: " + state_text,
+  )
+  assert_true(
+    ac_str_contains(state_text, "\"complete\":true"),
+    msg="a full real generate claims complete=true",
+  )
+  // The published bytes are the canonical rendering: read+render is stable.
+  let state = match @session.read_workspace_state(root) {
+    Ok(Some(state)) => state
+    Ok(None) => abort("read_workspace_state reported a fresh workspace")
+    Err(e) => abort("read_workspace_state failed: " + e.message())
+  }
+  assert_true(
+    state.to_json() == state_text,
+    msg="the on-disk state is the canonical form",
+  )
+  // report.json and the index manifest are still produced.
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/wiki/report.json"),
+    msg="report.json still produced",
+  )
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/index/manifest.json"),
+    msg="index manifest still produced",
+  )
+  // The publish transaction cleaned up after itself (no torn state, no journal).
+  assert_false(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/txn/journal.log"),
+    msg="no publish journal left behind",
+  )
+  assert_false(
+    @cli.real_fs_exists(fs, state_path + ".moonwiki-tmp"),
+    msg="no torn temporary file next to the state",
+  )
+  session.close()
+}
+
+///|
+test "a corrupt state stops generate before any artifact write and names the rebuild path" {
+  let root = pub_temp_root("moonwiki-task2-state-corrupt")
+  let fs = @cli.real_file_system()
+  assert_true(
+    @cli.real_fs_mkdir_p(fs, root + "/.moonwiki"),
+    msg="create the workspace state directory",
+  )
+  assert_true(
+    @cli.real_fs_write(fs, root + "/.moonwiki/state.json", "{ not json"),
+    msg="seed a corrupt state",
+  )
+  let session = pub_session(ac_fixture_git())
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
+  assert_true(
+    @cli.exit_code_of(outcome) == 2,
+    msg="a corrupt state is a configuration error (exit 2), got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "rebuild"),
+    msg="the error names the rebuild path: " + ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, ".moonwiki/state.json"),
+    msg="the error names the state file: " + ac_dump(err),
+  )
+  // Nothing was published and the corrupt file is preserved for diagnosis.
+  match @cli.real_fs_read(fs, root + "/.moonwiki/state.json") {
+    Some(text) =>
+      assert_true(text == "{ not json", msg="corrupt state preserved untouched")
+    None => abort("the corrupt state file disappeared")
+  }
+  assert_false(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/txn/staging"),
+    msg="the corrupt state stopped the command before any transaction staging",
+  )
+  // The documented rebuild path: replace/remove the corrupt state, regenerate.
+  assert_true(
+    @cli.real_fs_write(fs, root + "/.moonwiki/state.json", pub_min_state_json()),
+    msg="replace the corrupt state with a readable one",
+  )
+  let (io2, _out2, err2) = @cli.capturing_stdio()
+  let outcome2 = @cli.run_generate_persist_real(flags, session, fs, io2, root)
+  assert_true(
+    @cli.exit_code_of(outcome2) == 0,
+    msg="regenerate after the explicit rebuild exits 0, got " +
+      @cli.exit_code_of(outcome2).to_string() +
+      " err=" +
+      ac_dump(err2),
+  )
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/state.json"),
+    msg="regenerate publishes a fresh state",
+  )
+  session.close()
+}
+
+///|
+test "index rebuild keeps the manifest marker and never rewrites the page state" {
+  let root = pub_temp_root("moonwiki-task2-state-index")
+  let fs = @cli.real_file_system()
+  assert_true(
+    @cli.real_fs_mkdir_p(fs, root + "/.moonwiki"),
+    msg="create the workspace state directory",
+  )
+  // A future-major state would block a generate publish; an index rebuild only
+  // refreshes the retrieval index (architecture section 6.3) and must leave the
+  // page-generation state untouched.
+  let future = "{\"schema_version\":99}"
+  assert_true(
+    @cli.real_fs_write(fs, root + "/.moonwiki/state.json", future),
+    msg="seed a future-major state",
+  )
+  let session = pub_session(ac_fixture_git())
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_index_flags(["mw", "index", "rebuild", "."])
+  let outcome = @cli.run_rebuild_index_persist_real(
+    flags, session, fs, io, root,
+  )
+  assert_true(
+    @cli.exit_code_of(outcome) == 0,
+    msg="index rebuild exits 0, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/index/manifest.json"),
+    msg="index manifest is the index commit marker",
+  )
+  match @cli.real_fs_read(fs, root + "/.moonwiki/state.json") {
+    Some(text) =>
+      assert_true(
+        text == future,
+        msg="index rebuild must not touch the page-generation state",
+      )
+    None => abort("index rebuild removed the page-generation state")
+  }
+  session.close()
+}

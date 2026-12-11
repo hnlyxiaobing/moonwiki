@@ -192,6 +192,14 @@ pub trait FileSystem {
     Array[@session.PublishArtifact],
     String,
   ) -> Result[PublishReceipt, @session.SessionError]
+  /// Read and validate the persisted `.moonwiki/state.json` of `root` before a
+  /// run publishes over it (task-2). `Ok(None)` means a fresh workspace; an
+  /// unusable existing state is an explicit session error carrying the rebuild
+  /// path, so the entry layer never silently overwrites it.
+  fn read_workspace_state(Self, String) -> Result[
+    @session.WorkspaceState?,
+    @session.SessionError,
+  ]
 }
 
 ///|
@@ -285,6 +293,21 @@ impl FileSystem for RealFileSystem with fn publish_artifacts(
     Ok(report) => Ok(PublishReceipt::{ warnings: report.warnings(), })
     Err(e) => Err(e)
   }
+}
+
+///|
+/// Read the persisted workspace state through the api read entry.
+///
+/// The api entry maps a corrupt/unreadable state to an explicit
+/// `InvalidInput` error with the rebuild path (never a silent rewrite); the cli
+/// surfaces exactly that error so the entry layer adds no second copy of the
+/// policy.
+impl FileSystem for RealFileSystem with fn read_workspace_state(
+  self : RealFileSystem,
+  root : String,
+) -> Result[@session.WorkspaceState?, @session.SessionError] {
+  let _ = self
+  @session.read_workspace_state(root)
 }
 
 ///|
@@ -509,4 +532,27 @@ impl FileSystem for FakeFileSystem with fn publish_artifacts(
     }
   }
   Ok(PublishReceipt::{ warnings: [], })
+}
+
+///|
+/// The offline fake reads the state it published into its own in-memory table
+/// (the fake workspace is rooted at the artifact-relative paths, so `root` is
+/// not prefixed). The parse/validation itself is the production api decoder:
+/// the fake only replaces the file-system access, never the schema rule.
+impl FileSystem for FakeFileSystem with fn read_workspace_state(
+  self : FakeFileSystem,
+  root : String,
+) -> Result[@session.WorkspaceState?, @session.SessionError] {
+  let _ = root
+  match FileSystem::read_file(self, @session.workspace_state_relative) {
+    Ok(content) =>
+      match @session.parse_workspace_state(content) {
+        Ok(state) => Ok(Some(state))
+        Err(e) => Err(@session.workspace_state_error_to_session(e))
+      }
+    Err(NotFound) => Ok(None)
+    // The in-memory fake never produces an IO/InvalidPath error on a read of a
+    // non-existent entry; keep the seam total and conservative anyway.
+    Err(_) => Ok(None)
+  }
 }

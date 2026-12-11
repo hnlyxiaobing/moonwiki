@@ -252,7 +252,7 @@ fn int_of_string(text : String) -> Int32? {
     if c < '0' || c > '9' {
       return None
     }
-    if value > 1000 {
+    if value > 3600000 {
       return None
     }
     value = value * 10 + (c.to_int() - '0'.to_int())

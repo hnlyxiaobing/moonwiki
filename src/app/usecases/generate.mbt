@@ -489,6 +489,13 @@ fn build_context_pack_checked(
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
   for chunk in chunks {
+    // Real repositories contain blank-line-only chunks whose text is empty.
+    // `EvidenceItem` requires non-empty text, and such a chunk carries no
+    // evidence for the model, so it is skipped here (both the item and its
+    // whitelist pair) instead of failing the whole run.
+    if chunk.text().length() == 0 {
+      continue
+    }
     let item_r = @context.EvidenceItem::from_chunk(chunk, 0.0, chunk.id())
     match item_r {
       Ok(it) => items.push(it)

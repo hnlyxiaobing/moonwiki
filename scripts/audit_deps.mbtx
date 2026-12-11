@@ -256,8 +256,7 @@ fn skip_dir(dir : String) -> Bool {
     d == name || d.has_suffix("/" + name)
   }
   is_skip(d, "_build") || is_skip(d, ".git") || is_skip(d, ".moon") ||
-    is_skip(d, "target") || is_skip(d, "node_modules") || is_skip(d, ".mooncakes") ||
-    is_skip(d, ".trae")
+    is_skip(d, "target") || is_skip(d, "node_modules") || is_skip(d, ".mooncakes")
 }
 
 fn rel_from_path(root : String, abs : String) -> String {

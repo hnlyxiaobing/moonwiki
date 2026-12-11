@@ -2,9 +2,6 @@
 target/
 _build/
 
-# Per-task worktrees (see scripts/worktree.mbtx)
-.worktrees/
-
 # Mooncakes registry modules
 .mooncakes/
 

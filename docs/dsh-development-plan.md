@@ -4,7 +4,7 @@
 |---|---|
 | 文档版本 | v1.0（设计稿，待实施） |
 | 日期 | 2026-12-11 |
-| 状态 | 已批准，实施中；`moonwiki-dev` 技能、DSH M2 任务板与 `AGENTS.md` 已落地，废弃文档已清理 |
+| 状态 | 已批准，实施中；`moonwiki-dev` 技能、DSH M2 任务板与 `AGENTS.md` 已落地；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为回归棘轮） |
 | 上游依据 | [system-architecture.md](system-architecture.md) v2.0、[product-spec.md](product-spec.md) v1.0 |
 | 被替代文档 | ~~[parallel-development-plan.md](parallel-development-plan.md)~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
 | 当前工程状态 | M0–M1（W0–W4）已合并（956 测试全通过）；M2（可信生成）进行中；`src/` 计 44,238 行 / 203 文件 / 17 包 |
@@ -134,27 +134,27 @@ flowchart LR
 
 ---
 
-## 6. 配置变更清单（待用户逐项确认后执行）
+## 6. 配置变更清单（已完成）
 
-### 6.1 建议删除 / 退役
+### 6.1 已删除 / 退役
 
 | 目标 | 替代 |
 |---|---|
-| `.trae/`（5 agents + 6 rules） | DSH `skill` + 单一项目技能 `moonwiki-dev` |
-| `scripts/taskcodec.mbtx`（45 KB） | `team_task_*` 任务板 |
-| `scripts/worktree.mbtx` | 共享文件系统 + `write_scopes`（用户已裁决完全移除） |
-| `docs/tasks/` 每任务 task.yaml | team_task description |
-| `docs/tasks/INDEX.md` 手工看板 | `team_task_list` 动态板（可选留一份 git 快照） |
-| checklist.md + report.md 双文件 | gate 输出即证据 |
+| ~~`.trae/`（5 agents + 6 rules）~~ | DSH `skill` + 单一项目技能 `moonwiki-dev` | ✅ 已删除（2026-12-11） |
+| ~~`scripts/taskcodec.mbtx`（45 KB）~~ | `team_task_*` 任务板 | ✅ 已删除（2026-12-11） |
+| ~~`scripts/worktree.mbtx`~~ | 共享文件系统 + `write_scopes`（用户已裁决完全移除） | ✅ 已删除（2026-12-11） |
+| `docs/tasks/` 每任务 task.yaml | team_task description | 保留冻结归档，不追改 |
+| `docs/tasks/INDEX.md` 手工看板 | `team_task_list` 动态板 | 保留冻结归档，不追改 |
+| checklist.md + report.md 双文件 | gate 输出即证据 | 保留冻结归档，不追改 |
 
-### 6.2 建议保留 / 改造
+### 6.2 保留 / 已改造
 
-| 目标 | 处置 |
-|---|---|
-| `scripts/gate.mbtx` | 保留为唯一门禁；去掉 `--task` 的 worktree/白名单 diff 逻辑，改纯「全量 fmt/check/test/审计/覆盖率回归棘轮」 |
-| `scripts/audit_deps.mbtx` | 保留（依赖方向是真实机器不变量），可并入 gate |
-| `docs/system-architecture.md`、`docs/product-spec.md` | 保留为技术真源（技能引用，不再当 rules 逐条注入） |
-| ~~`docs/parallel-development-plan.md`~~ | 已删除，由本文档取代 |
+| 目标 | 处置 | 状态 |
+|---|---|---|
+| `scripts/gate.mbtx` | 保留为唯一门禁；去掉 `--task` 的 worktree/白名单 diff 逻辑，改纯「全量 fmt/check/test/审计/覆盖率回归棘轮」 | ✅ 已简化（2026-12-11） |
+| `scripts/audit_deps.mbtx` | 保留（依赖方向是真实机器不变量），可并入 gate | ✅ 已清理 `.trae` 死条目 |
+| `docs/system-architecture.md`、`docs/product-spec.md` | 保留为技术真源（技能引用，不再当 rules 逐条注入） | 保留 |
+| ~~`docs/parallel-development-plan.md`~~ | 已删除，由本文档取代 | ✅ 已删除（2026-12-11） |
 
 ### 6.3 建议新增
 
@@ -181,8 +181,8 @@ flowchart LR
 
 建议迁移分三步：
 
-1. **方案确认**（当前）：用户逐项确认 §6 变更清单。
-2. **骨架落地**：确认 `moonwiki-dev` 技能落盘方式 → 建 DSH 任务板（M2 目标 + 任务 + 依赖）→ 写 `AGENTS.md`；`gate` 切换为回归棘轮。
+1. **方案确认**（已完成）：用户逐项确认 §6 变更清单；废弃文档/脚本/配置已清理（见 §6）。
+2. **骨架落地**（已完成）：`moonwiki-dev` 技能落盘 + DSH 任务板（M2 目标 + 任务 + 依赖）+ `AGENTS.md`；`gate` 已切换为回归棘轮。
 3. **并行推进 M2**：以 DSH 原生模式派发真实 provider 适配器、重试、wiring；L2 串行验证。
 
 ---

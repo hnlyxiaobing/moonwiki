@@ -1,12 +1,19 @@
-// Persisting command runners for `mw generate` / `mw index rebuild` (task-10).
+// Persisting command runners for `mw generate` / `mw index rebuild` (task-10,
+// wired through the durable publish transaction by task-14).
 //
 // `run_generate` in commands.mbt drives the Session facade only (kept unchanged
 // for the existing L0 tests). These `*_persist` runners add the entry-layer
 // obligations on top:
-//   * materialize the wiki pages, navigation, single-file output and
-//     `report.json` through the injectable `FileSystem` seam;
-//   * export the BM25 index (`chunks.jsonl` + `manifest.json`) after a
-//     successful generate (AC-6);
+//   * recover an interrupted publish transaction of the workspace BEFORE any
+//     artifact is written (warnings surfaced on stderr, exit-code mapping
+//     unchanged);
+//   * build the wiki pages, navigation, single-file output, `report.json` and
+//     the BM25 index (`chunks.jsonl` + `manifest.json`, AC-6) as one artifact
+//     group;
+//   * publish that group transactionally through the `FileSystem` seam, so the
+//     production path uses the durable transaction (terminal marker last, no
+//     half files, crash-recoverable) while the offline `FakeFileSystem` path
+//     stays byte-identical and deterministic;
 //   * keep the run outcome (exit code) classification exactly as before.
 //
 // The e2e tests inject a `Session` over a scripted `GitAccess` / recording model
@@ -55,12 +62,83 @@ fn emit_generate_output(
   print_warnings(report.warnings, io)
 }
 
+// ---------------------------------------------------------------------------
+// Recovery / publish seams (task-14)
+// ---------------------------------------------------------------------------
+
+///|
+/// Recover an interrupted publish of `root` before any artifact write.
+///
+/// The api recovery entry acquires the workspace lock (an active writer makes
+/// this fail instead of interleaving), inspects the journal and executes the
+/// shared recovery policy. Recovered-situation and full-rebuild diagnostics are
+/// warnings on stderr; a failure to recover stops the command (it is not safe
+/// to publish into an unknown state) and keeps the existing exit-code mapping
+/// (`SessionFailed` -> the `SessionError` table).
+fn[FS : FileSystem] recover_workspace_seam(
+  fs : FS,
+  root : String,
+  io : Stdio,
+) -> Result[Unit, CliOutcome] {
+  match fs.recover_publish(root) {
+    Ok(view) => {
+      for warning in view.warnings {
+        io.err("warning: " + warning)
+      }
+      Ok(())
+    }
+    Err(e) => {
+      io.err("error: " + e.message())
+      Err(SessionFailed(e))
+    }
+  }
+}
+
+///|
+/// Publish one artifact group through the durable transaction.
+///
+/// A deferred cleanup or an automatic pre-publish recovery is surfaced as a
+/// warning; a publish failure is reported on stderr and maps through the
+/// existing `SessionFailed` exit-code table (internal, exit 8).
+fn[FS : FileSystem] publish_artifacts_seam(
+  fs : FS,
+  root : String,
+  run_id : String,
+  artifacts : Array[@session.PublishArtifact],
+  state_relative : String,
+  io : Stdio,
+) -> Result[Unit, CliOutcome] {
+  // Defensive entry-layer invariant: a publish group is built by the artifact
+  // materializer and always contains the terminal marker. Publishing nothing
+  // would silently claim success, so it is an internal error (exit 8) instead.
+  if artifacts.length() == 0 {
+    let outcome = Internal("no artifacts to publish")
+    report_outcome(outcome, io)
+    return Err(outcome)
+  }
+  match fs.publish_artifacts(root, run_id, artifacts, state_relative) {
+    Ok(receipt) => {
+      for warning in receipt.warnings {
+        io.err("warning: " + warning)
+      }
+      Ok(())
+    }
+    Err(e) => {
+      let outcome = SessionFailed(e)
+      report_outcome(outcome, io)
+      Err(outcome)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// generate
+// ---------------------------------------------------------------------------
+
 ///|
 /// Drive `generate` and materialize its artifacts (wiki pages, `SUMMARY.md`,
-/// optional `wiki.md`, `report.json`, BM25 index files).
-///
-/// A dry run keeps the previous behavior: plan/summary only, no writes, no
-/// model call, no index export.
+/// optional `wiki.md`, `report.json`, BM25 index files) in the current working
+/// directory, which is the workspace root.
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -74,6 +152,29 @@ pub fn[
   fs : FS,
   io : Stdio,
   rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  run_generate_persist_at(f, session, fs, io, rc, ".")
+}
+
+///|
+/// [`run_generate_persist`] with an explicit workspace root (the directory the
+/// artifact-relative paths and the publish transaction are resolved against).
+/// The production cli uses the current working directory; tests use a
+/// temporary directory so the real durable transaction can be exercised offline.
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_generate_persist_at(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+  workspace_root : String,
 ) -> CliOutcome {
   // SPEC-6 ruling: M2 ships BM25 only. `--embed` is rejected deterministically
   // (exit 2) instead of silently producing a bm25 index under a vector flag.
@@ -95,6 +196,13 @@ pub fn[
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
+  // A dry run promises "no writes": it neither publishes nor repairs.
+  if !f.dry_run {
+    match recover_workspace_seam(fs, workspace_root, io) {
+      Ok(_) => ()
+      Err(c) => return c
+    }
+  }
   match session.generate(opts, rc) {
     Ok(report) => {
       let mut accepted : Int32 = 0
@@ -111,7 +219,7 @@ pub fn[
         f.allow_partial,
       )
       // A real (non-dry) run where every planned page failed on the model is an
-      // unretryable model failure (product-spec §6.4 exit 7), not a "successful
+      // unretryable model failure (product-spec 搂6.4 exit 7), not a "successful
       // partial" run: the frozen use case keeps failed pages as placeholders to
       // preserve finished work, so the entry layer maps the all-failed case.
       // Only an otherwise-Ok outcome is upgraded; scope/budget outcomes keep
@@ -134,13 +242,8 @@ pub fn[
       }
       let mut artifact_failure : CliOutcome? = None
       if !f.dry_run {
-        match write_generate_artifacts(fs, f.out, f.single_file, report) {
-          Ok(_) => ()
-          Err(c) => {
-            report_outcome(c, io)
-            artifact_failure = Some(c)
-          }
-        }
+        let artifacts = generate_artifacts(f.out, f.single_file, report)
+        let marker = generate_publish_marker(f.out, artifacts)
         // BM25 index side product (AC-6). A failure to export is surfaced as a
         // warning; the generate outcome is not silently upgraded to success.
         let index_options = @session.IndexOptions::{
@@ -149,18 +252,20 @@ pub fn[
           inventory_policy,
         }
         match session.export_index(index_options, rc) {
-          Ok(exported) =>
-            match write_index_artifacts(fs, f.index_dir, exported) {
-              Ok(_) => ()
-              Err(c) => {
-                report_outcome(c, io)
-                match artifact_failure {
-                  None => artifact_failure = Some(c)
-                  Some(_) => ()
-                }
-              }
+          Ok(exported) => {
+            let index_artifacts_group = index_artifacts(f.index_dir, exported)
+            for artifact in index_artifacts_group {
+              artifacts.push(artifact)
             }
+          }
           Err(e) => io.err("warning: BM25 index export failed: " + e.message())
+        }
+        match
+          publish_artifacts_seam(
+            fs, workspace_root, run_id, artifacts, marker, io,
+          ) {
+          Ok(_) => ()
+          Err(c) => artifact_failure = Some(c)
         }
       }
       emit_generate_output(f, report, outcome, io)
@@ -175,6 +280,10 @@ pub fn[
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// index rebuild
+// ---------------------------------------------------------------------------
 
 ///|
 /// Drive `index rebuild` and materialize `.moonwiki/index/{chunks.jsonl,
@@ -192,6 +301,27 @@ pub fn[
   fs : FS,
   io : Stdio,
   rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  run_rebuild_index_persist_at(f, session, fs, io, rc, ".")
+}
+
+///|
+/// [`run_rebuild_index_persist`] with an explicit workspace root (same seam as
+/// [`run_generate_persist_at`]).
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_rebuild_index_persist_at(
+  f : IndexFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+  workspace_root : String,
 ) -> CliOutcome {
   if f.embed {
     let c = ArgError(
@@ -219,14 +349,24 @@ pub fn[
     source,
     inventory_policy: policy,
   }
+  match recover_workspace_seam(fs, workspace_root, io) {
+    Ok(_) => ()
+    Err(c) => return c
+  }
   match session.export_index(options, rc) {
     Ok(exported) => {
-      match write_index_artifacts(fs, f.index_dir, exported) {
+      let artifacts = index_artifacts(f.index_dir, exported)
+      match
+        publish_artifacts_seam(
+          fs,
+          workspace_root,
+          exported.run_id,
+          artifacts,
+          index_publish_marker(f.index_dir),
+          io,
+        ) {
         Ok(_) => ()
-        Err(c) => {
-          report_outcome(c, io)
-          return c
-        }
+        Err(c) => return c
       }
       if f.json {
         io.out(

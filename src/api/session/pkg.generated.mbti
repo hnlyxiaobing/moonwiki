@@ -3,11 +3,17 @@ package "hnlyxiaobing/moonwiki/src/api/session"
 
 import {
   "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/platform/git",
+  "moonbitlang/core/debug",
 }
 
 // Values
+pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
+
+pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
+
 pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
 
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
@@ -30,6 +36,10 @@ pub fn mermaid_fence_errors(String) -> Array[String]
 
 pub fn plan_page_ids(@usecases.GenerateReport) -> Array[String]
 
+pub fn recover_workspace(String) -> Result[WorkspaceRecovery, SessionError]
+
+pub async fn recover_workspace_async(String) -> Result[WorkspaceRecovery, SessionError]
+
 pub fn report_json(@usecases.GenerateReport) -> String?
 
 pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.GenerateOptions
@@ -41,6 +51,15 @@ pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) ->
 // Errors
 
 // Types and methods
+pub(all) struct GenerationPublishReport {
+  run_id : String
+  target_count : Int32
+  state_relative : String
+  cleanup_deferred : Bool
+  recovered : WorkspaceRecoveryOutcome
+}
+pub fn GenerationPublishReport::warnings(Self) -> Array[String]
+
 pub(all) struct IndexExport {
   run_id : String
   chunk_count : Int32
@@ -92,6 +111,11 @@ pub fn ProviderSettings::make(ProviderKind, String, NetworkSettings) -> Self
 pub fn ProviderSettings::with_azure(Self, String, String?) -> Self
 pub fn ProviderSettings::with_capabilities(Self, @spi.ModelCapabilities) -> Self
 pub fn ProviderSettings::with_token_env(Self, String) -> Self
+
+pub(all) struct PublishArtifact {
+  relative : String
+  content : String
+}
 
 pub(all) struct RemoteSettings {
   proxy : String?
@@ -156,6 +180,26 @@ pub(all) enum SessionError {
 pub fn SessionError::kind(Self) -> String
 pub fn SessionError::message(Self) -> String
 
+pub(all) struct WorkspaceRecovery {
+  milestone : @runner.JournalMilestone
+  evidence : @runner.RecoveryEvidence
+  action : @runner.RecoveryAction
+  outcome : WorkspaceRecoveryOutcome
+  run_id : String
+  target_count : Int32
+  warnings : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WorkspaceRecoveryOutcome {
+  Clean
+  RolledBack
+  Completed
+  Restored
+  FullRebuildRequired(String)
+}
+pub fn WorkspaceRecoveryOutcome::label(Self) -> String
+
 // Type aliases
 pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider, @spi.RecordingEmbeddingProvider]
 
@@ -166,6 +210,12 @@ pub using @usecases {type GenerateReport}
 pub using @usecases {type IndexOptions}
 
 pub using @usecases {type IndexReport}
+
+pub using @runner {type JournalMilestone}
+
+pub using @runner {type RecoveryAction}
+
+pub using @runner {type RecoveryEvidence}
 
 pub using @usecases {type SearchOptions}
 

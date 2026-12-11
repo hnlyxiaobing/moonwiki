@@ -51,7 +51,19 @@ pub fn print_version(Stdio) -> Unit
 
 pub fn real_file_system() -> RealFileSystem
 
+pub fn real_fs_exists(RealFileSystem, String) -> Bool
+
+pub fn real_fs_list_dir(RealFileSystem, String) -> Array[String]
+
+pub fn real_fs_mkdir_p(RealFileSystem, String) -> Bool
+
+pub fn real_fs_read(RealFileSystem, String) -> String?
+
+pub fn real_fs_write(RealFileSystem, String, String) -> Bool
+
 pub fn real_stdio() -> Stdio
+
+pub fn recover_workspace_real(String, Stdio) -> CliOutcome
 
 pub fn redact_secret(String) -> String
 
@@ -73,9 +85,13 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_generate_persist(GenerateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_generate_persist_at(GenerateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String) -> CliOutcome
+
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> (CliOutcome, Array[String])
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_real(GenerateFlags, @session.Session[G, M, E], RealFileSystem, Stdio, String) -> CliOutcome
 
 pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 
@@ -91,7 +107,11 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_json_capture(IndexFlags, @ses
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_rebuild_index_persist(IndexFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
 
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_rebuild_index_persist_at(IndexFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String) -> CliOutcome
+
 pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(IndexFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_real(IndexFlags, @session.Session[G, M, E], RealFileSystem, Stdio, String) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_search(SearchFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
@@ -214,6 +234,14 @@ pub struct JsonProgressSink {
 
 type NavEntry
 
+pub(all) struct PublishReceipt {
+  warnings : Array[String]
+}
+
+pub(all) struct PublishRecoveryView {
+  warnings : Array[String]
+}
+
 pub struct RealFileSystem {
 }
 
@@ -276,4 +304,6 @@ pub trait FileSystem {
   fn list_dir(Self, String) -> Result[Array[String], FsError]
   fn exists(Self, String) -> Bool
   fn mkdir_p(Self, String) -> Result[Unit, FsError]
+  fn recover_publish(Self, String) -> Result[PublishRecoveryView, @session.SessionError]
+  fn publish_artifacts(Self, String, String, Array[@session.PublishArtifact], String) -> Result[PublishReceipt, @session.SessionError]
 }

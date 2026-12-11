@@ -208,7 +208,7 @@ fn build_source_spec(
 
 ///|
 fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
-  // product-spec §6.5 defaults: max_files 50000, max_size 1 GiB.
+  // product-spec 搂6.5 defaults: max_files 50000, max_size 1 GiB.
   match @spi.InventoryPolicy::make([], [], 50000, 1_073_741_824) {
     Ok(p) => Ok(p)
     Err(e) =>
@@ -222,7 +222,7 @@ fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
 
 ///|
 fn resolve_model(flag : String) -> String {
-  // No implicit default model (product-spec §10.1): an absent --model stays
+  // No implicit default model (product-spec 搂10.1): an absent --model stays
   // empty and is rejected only when a real model call is about to be made.
   flag
 }
@@ -328,7 +328,7 @@ fn build_generate_options_for_source(
     generated_at,
   )
   let mut opts = @session.GenerateOptions::{ ..base, dry_run: f.dry_run, }
-  // --max-cost requires a user-level price table (product-spec §6.2/§6.5):
+  // --max-cost requires a user-level price table (product-spec 搂6.2/搂6.5):
   // MoonWiki never ships prices, and M2 loads no trusted pricing config, so the
   // cost cap is refused deterministically instead of silently ignored. The
   // overflow-to-exit-5 path is therefore exercised through --max-tokens; the
@@ -697,7 +697,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --verbose           verbose diagnostics (stderr)")
   io.err("")
   io.err(
-    "EXIT CODES (product-spec §6.4): 0 ok | 2 arg/config | 3 repo access |",
+    "EXIT CODES (product-spec 搂6.4): 0 ok | 2 arg/config | 3 repo access |",
   )
   io.err(
     "  4 scope contracted | 5 budget cap | 6 validation | 7 model | 8 internal",
@@ -839,6 +839,103 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(
   run_rebuild_index_persist(f, session, fs, io, make_control())
 }
 
+// ===========================================================================
+// Test-only durable-publish entry points (task-14)
+//
+// Blackbox tests cannot call the package's `FileSystem` impls, so the real
+// durable-transaction path is exposed through concrete-`RealFileSystem`
+// wrappers; the workspace root is explicit so a test can point the transaction
+// at a temporary directory instead of the repository.
+// ===========================================================================
+
+///|
+/// Test-only: the real `index rebuild` runner against a workspace root.
+pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_real(
+  f : IndexFlags,
+  session : @session.Session[G, M, E],
+  fs : RealFileSystem,
+  io : Stdio,
+  workspace_root : String,
+) -> CliOutcome {
+  run_rebuild_index_persist_at(
+    f,
+    session,
+    fs,
+    io,
+    make_control(),
+    workspace_root,
+  )
+}
+
+///|
+/// Test-only: the real `generate` runner against a workspace root.
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_real(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : RealFileSystem,
+  io : Stdio,
+  workspace_root : String,
+) -> CliOutcome {
+  run_generate_persist_at(f, session, fs, io, make_control(), workspace_root)
+}
+
+///|
+/// Test-only: run the pre-write workspace recovery through the real seam
+/// (the same call `generate` / `index rebuild` / `update` make).
+pub fn recover_workspace_real(root : String, io : Stdio) -> CliOutcome {
+  match recover_workspace_seam(real_file_system(), root, io) {
+    Ok(_) => Ok
+    Err(c) => c
+  }
+}
+
+///|
+/// Test-only: create a directory through the real file system.
+pub fn real_fs_mkdir_p(fs : RealFileSystem, path : String) -> Bool {
+  match FileSystem::mkdir_p(fs, path) {
+    Ok(_) => true
+    Err(_) => false
+  }
+}
+
+///|
+/// Test-only: write a file through the real file system.
+pub fn real_fs_write(
+  fs : RealFileSystem,
+  path : String,
+  content : String,
+) -> Bool {
+  match FileSystem::write_file(fs, path, content) {
+    Ok(_) => true
+    Err(_) => false
+  }
+}
+
+///|
+/// Test-only: whether a path exists through the real file system.
+pub fn real_fs_exists(fs : RealFileSystem, path : String) -> Bool {
+  FileSystem::exists(fs, path)
+}
+
+///|
+/// Test-only: read a file through the real file system (`None` when missing or
+/// unreadable).
+pub fn real_fs_read(fs : RealFileSystem, path : String) -> String? {
+  match FileSystem::read_file(fs, path) {
+    Ok(content) => Some(content)
+    Err(_) => None
+  }
+}
+
+///|
+/// Test-only: list a directory through the real file system (empty on failure).
+pub fn real_fs_list_dir(fs : RealFileSystem, path : String) -> Array[String] {
+  match FileSystem::list_dir(fs, path) {
+    Ok(names) => names
+    Err(_) => []
+  }
+}
+
 ///|
 pub fn run_init_fake(fs : FakeFileSystem, io : Stdio) -> CliOutcome {
   run_init(fs, io)
@@ -907,7 +1004,7 @@ fn fs_fail(e : FsError, io : Stdio) -> CliOutcome {
 
 ///|
 /// Drive `index rebuild` against an injected session + control. Zero model,
-/// zero network (architecture §6.3).
+/// zero network (architecture 搂6.3).
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -1165,7 +1262,7 @@ pub fn[
       }
     }
   }
-  // Product-spec §8.3: the frozen validate use case checks links/references but
+  // Product-spec 搂8.3: the frozen validate use case checks links/references but
   // not Mermaid, so the entry layer validates every mermaid fence itself. A
   // rejected chart blocks the wiki (exit 6), matching AC-7.
   let mermaid_errors : Array[String] = []

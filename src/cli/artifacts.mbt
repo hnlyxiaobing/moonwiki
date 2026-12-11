@@ -1,8 +1,9 @@
-// Artifact materialization for `mw generate` / `mw index rebuild` (task-10).
+// Artifact materialization for `mw generate` / `mw index rebuild` (task-10,
+// routed through the durable publish transaction by task-14).
 //
 // The frozen `app:usecases` contract returns page bodies + report DTOs and does
-// no I/O by design, so the entry layer owns the filesystem writes. This module
-// only *presents* what the pipeline produced:
+// no I/O by design, so the entry layer owns the artifact contents. This module
+// only *builds* what the pipeline produced -- it performs no I/O itself:
 //   * one Markdown file per accepted page (plan order, deterministic names);
 //   * `SUMMARY.md` navigation over the accepted pages in plan order;
 //   * `wiki.md` single-file output (`--single-file`) with a table of contents,
@@ -10,10 +11,16 @@
 //   * `report.json` exactly as `core:reporting` serialized it;
 //   * `.moonwiki/index/chunks.jsonl` + `manifest.json` from the BM25 export.
 //
+// The resulting `@session.PublishArtifact` group is handed to the `FileSystem`
+// publish seam: the production implementation publishes it through
+// `@session.commit_generation_artifacts` (staging -> prepared -> committed ->
+// apply, terminal marker last), the in-memory fake writes it directly. One
+// single group is used for the whole run, so the wiki artifacts and the BM25
+// index are committed or rolled back together.
+//
 // No business rule lives here: ordering comes from the plan (never from DAG
 // completion order), page identity comes from the generated page, and the
-// report blob is written verbatim. All writes go through the injectable
-// `FileSystem` seam so the e2e tests stay offline and deterministic.
+// report blob is written verbatim.
 
 ///|
 /// One accepted page in navigation order.
@@ -21,41 +28,6 @@ struct NavEntry {
   title : String
   file : String
   markdown : String
-}
-
-///|
-/// Map an entry-layer fs error to the internal exit code (8): a failed artifact
-/// write means the run could not publish its output, which is not a user
-/// argument problem.
-fn artifact_io_error(e : FsError) -> CliOutcome {
-  match e {
-    NotFound => Internal("artifact path not found")
-    IoError => Internal("artifact io error")
-    InvalidPath => Internal("invalid artifact path")
-  }
-}
-
-///|
-fn[FS : FileSystem] write_artifact(
-  fs : FS,
-  path : String,
-  content : String,
-) -> Result[Unit, CliOutcome] {
-  match fs.write_file(path, content) {
-    Ok(_) => Ok(())
-    Err(e) => Err(artifact_io_error(e))
-  }
-}
-
-///|
-fn[FS : FileSystem] ensure_artifact_dir(
-  fs : FS,
-  path : String,
-) -> Result[Unit, CliOutcome] {
-  match fs.mkdir_p(path) {
-    Ok(_) => Ok(())
-    Err(e) => Err(artifact_io_error(e))
-  }
 }
 
 ///|
@@ -81,10 +53,10 @@ fn page_title(markdown : String, page_id : String) -> String {
 ///|
 /// Deterministic, portable file slug for a plan page id.
 ///
-/// The repository root becomes `overview`; path separators, dots and other
-/// non-alphanumeric characters collapse into single dashes. The name is stable
-/// for the same plan and contains no path separators, so a page file can never
-/// escape the output directory.
+/// The repository root page id becomes `overview`; path separators, dots and
+/// other non-alphanumeric characters collapse into single dashes. The name is
+/// stable for the same plan and contains no path separators, so a page file can
+/// never escape the output directory.
 fn page_slug(page_id : String) -> String {
   if page_id.length() == 0 {
     return "overview"
@@ -124,16 +96,16 @@ fn page_ordinal(index : Int32) -> String {
 }
 
 ///|
-/// Collect the accepted pages in plan order, writing one file each.
+/// Collect the accepted pages in plan order, one artifact per page file.
 ///
 /// `--force` is accepted for forward compatibility; generation always writes
 /// its own output directory, and manual-edit preservation only applies to
 /// `update` (out of scope for this batch).
-fn[FS : FileSystem] write_pages(
-  fs : FS,
+fn artifact_pages(
   out_dir : String,
   report : @session.GenerateReport,
-) -> Result[Array[NavEntry], CliOutcome] {
+) -> (Array[@session.PublishArtifact], Array[NavEntry]) {
+  let artifacts : Array[@session.PublishArtifact] = []
   let entries : Array[NavEntry] = []
   let order = @session.plan_page_ids(report)
   for page_id in order {
@@ -146,10 +118,10 @@ fn[FS : FileSystem] write_pages(
           page_slug(page_id) +
           ".md"
         let path = out_dir + "/" + file
-        match write_artifact(fs, path, page.markdown) {
-          Ok(_) => ()
-          Err(c) => return Err(c)
-        }
+        artifacts.push(@session.PublishArtifact::{
+          relative: path,
+          content: page.markdown,
+        })
         entries.push(NavEntry::{
           title: page_title(page.markdown, page_id),
           file,
@@ -158,7 +130,7 @@ fn[FS : FileSystem] write_pages(
       }
     }
   }
-  Ok(entries)
+  (artifacts, entries)
 }
 
 ///|
@@ -190,65 +162,82 @@ fn render_single_file(entries : Array[NavEntry]) -> String {
 }
 
 ///|
-/// Write the generate artifacts into `out_dir`.
+/// Build the generate artifact group for one run.
 ///
-/// `report.json` is the exact `core:reporting` blob; a dry run has no report
-/// and writes nothing (the caller skips this function for dry runs anyway).
-fn[FS : FileSystem] write_generate_artifacts(
-  fs : FS,
+/// `report.json` is the exact `core:reporting` blob (a dry run has no report
+/// and writes nothing; the caller skips this function for dry runs anyway).
+fn generate_artifacts(
   out_dir : String,
   single_file : Bool,
   report : @session.GenerateReport,
-) -> Result[Unit, CliOutcome] {
-  match ensure_artifact_dir(fs, out_dir) {
-    Ok(_) => ()
-    Err(c) => return Err(c)
-  }
-  let entries = match write_pages(fs, out_dir, report) {
-    Ok(e) => e
-    Err(c) => return Err(c)
-  }
-  match write_artifact(fs, out_dir + "/SUMMARY.md", render_summary(entries)) {
-    Ok(_) => ()
-    Err(c) => return Err(c)
-  }
+) -> Array[@session.PublishArtifact] {
+  let (artifacts, entries) = artifact_pages(out_dir, report)
+  artifacts.push(@session.PublishArtifact::{
+    relative: out_dir + "/SUMMARY.md",
+    content: render_summary(entries),
+  })
   if single_file {
-    match
-      write_artifact(fs, out_dir + "/wiki.md", render_single_file(entries)) {
-      Ok(_) => ()
-      Err(c) => return Err(c)
-    }
+    artifacts.push(@session.PublishArtifact::{
+      relative: out_dir + "/wiki.md",
+      content: render_single_file(entries),
+    })
   }
   match @session.report_json(report) {
     Some(json) =>
-      match write_artifact(fs, out_dir + "/report.json", json) {
-        Ok(_) => ()
-        Err(c) => return Err(c)
-      }
+      artifacts.push(@session.PublishArtifact::{
+        relative: out_dir + "/report.json",
+        content: json,
+      })
     None => ()
   }
-  Ok(())
+  artifacts
 }
 
 ///|
-/// Write the BM25 index artifacts (`chunks.jsonl` + `manifest.json`).
-fn[FS : FileSystem] write_index_artifacts(
-  fs : FS,
+/// The terminal marker of a generate publish: the run report when it exists
+/// (it acknowledges the whole run), otherwise the last artifact of the group.
+///
+/// M2 does not persist the architecture §7.1 `.moonwiki/state.json` yet; the
+/// report is the run's terminal record, and the durable transaction applies it
+/// after every page/navigation/index artifact.
+fn generate_publish_marker(
+  out_dir : String,
+  artifacts : Array[@session.PublishArtifact],
+) -> String {
+  let report_path = out_dir + "/report.json"
+  for artifact in artifacts {
+    if artifact.relative == report_path {
+      return report_path
+    }
+  }
+  if artifacts.length() == 0 {
+    "report.json"
+  } else {
+    artifacts[artifacts.length() - 1].relative
+  }
+}
+
+///|
+/// Build the BM25 index artifact group (`chunks.jsonl` + `manifest.json`).
+fn index_artifacts(
   index_dir : String,
   exported : @session.IndexExport,
-) -> Result[Unit, CliOutcome] {
-  match ensure_artifact_dir(fs, index_dir) {
-    Ok(_) => ()
-    Err(c) => return Err(c)
-  }
-  match write_artifact(fs, index_dir + "/chunks.jsonl", exported.chunks_jsonl) {
-    Ok(_) => ()
-    Err(c) => return Err(c)
-  }
-  match
-    write_artifact(fs, index_dir + "/manifest.json", exported.manifest_json) {
-    Ok(_) => ()
-    Err(c) => return Err(c)
-  }
-  Ok(())
+) -> Array[@session.PublishArtifact] {
+  [
+    @session.PublishArtifact::{
+      relative: index_dir + "/chunks.jsonl",
+      content: exported.chunks_jsonl,
+    },
+    @session.PublishArtifact::{
+      relative: index_dir + "/manifest.json",
+      content: exported.manifest_json,
+    },
+  ]
+}
+
+///|
+/// The terminal marker of an index publish: `manifest.json` is the index commit
+/// marker (architecture §7.2), so it is applied after `chunks.jsonl`.
+fn index_publish_marker(index_dir : String) -> String {
+  index_dir + "/manifest.json"
 }

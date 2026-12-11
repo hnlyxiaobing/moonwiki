@@ -234,6 +234,19 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
     resolve_provider(f.provider),
     f.lang,
   ).with_network(non_empty(f.base_url), non_empty(f.token_env))
+  // Recover an interrupted publish before this run touches the workspace
+  // (task-14). `update` materializes no artifacts yet (documented deviation),
+  // but it must not read/mutate a workspace whose previous publish crashed
+  // half-way: the api entry completes or rolls that transaction back under the
+  // workspace lock and refuses while another writer is active. Recovered
+  // situations are warnings on stderr; a recovery failure keeps the existing
+  // `SessionFailed` exit-code mapping. A dry run keeps its "no writes" contract.
+  if !f.dry_run {
+    match recover_workspace_seam(real_file_system(), ".", io) {
+      Ok(_) => ()
+      Err(c) => return exit_code_of(c)
+    }
+  }
   if f.dry_run {
     let session = @session.Session::open(
       config,

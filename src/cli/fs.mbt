@@ -144,15 +144,54 @@ fn decode_names_frame(frame : Bytes) -> Result[Array[String], FsError] {
 // ---------------------------------------------------------------------------
 
 ///|
+/// Entry-layer view of the pre-write workspace recovery (task-14).
+///
+/// The api recovery entry returns a session-level view whose evidence/action
+/// fields name `app:runner` types; the cli must not import app, so this seam
+/// only forwards the diagnostics the entry layer needs to surface.
+pub(all) struct PublishRecoveryView {
+  /// Human-readable recovery diagnostics (empty for a clean workspace).
+  warnings : Array[String]
+}
+
+///|
+/// Entry-layer receipt of one transactional artifact publish (task-14).
+pub(all) struct PublishReceipt {
+  /// Human-readable publish diagnostics (deferred cleanup, auto-recovery).
+  warnings : Array[String]
+}
+
+///|
 /// The file-system boundary used by the local CLI commands (init / config /
-/// validate / doctor). Declared as a plain `pub trait` because both impls live
-/// in this package; tests inject the fake, main injects the real one.
+/// validate / doctor) and by the durable artifact publish. Declared as a plain
+/// `pub trait` because both impls live in this package; tests inject the fake,
+/// main injects the real one.
 pub trait FileSystem {
   fn read_file(Self, String) -> Result[String, FsError]
   fn write_file(Self, String, String) -> Result[Unit, FsError]
   fn list_dir(Self, String) -> Result[Array[String], FsError]
   fn exists(Self, String) -> Bool
   fn mkdir_p(Self, String) -> Result[Unit, FsError]
+  /// Recover an interrupted publish transaction of `root` before writing any
+  /// artifact (task-14). The real implementation goes through the api recovery
+  /// entry (workspace lock, journal inspection, shared recovery policy); the
+  /// in-memory fake is a deterministic no-op so offline tests never touch disk.
+  fn recover_publish(Self, String) -> Result[
+    PublishRecoveryView,
+    @session.SessionError,
+  ]
+  /// Publish a group of artifacts transactionally; `state_relative` is the
+  /// terminal marker applied after every other artifact (task-14). The real
+  /// implementation goes through the api durable transaction (staging ->
+  /// prepared -> committed -> apply -> done); the in-memory fake writes the
+  /// files directly so the offline e2e tests stay deterministic.
+  fn publish_artifacts(
+    Self,
+    String,
+    String,
+    Array[@session.PublishArtifact],
+    String,
+  ) -> Result[PublishReceipt, @session.SessionError]
 }
 
 ///|
@@ -216,6 +255,36 @@ impl FileSystem for RealFileSystem with fn mkdir_p(
   let _ = self
   let b = @encoding/utf8.encode(path)
   status_to_error(mw_cli_fs_mkdir_p(b, b.length()))
+}
+
+///|
+impl FileSystem for RealFileSystem with fn recover_publish(
+  self : RealFileSystem,
+  root : String,
+) -> Result[PublishRecoveryView, @session.SessionError] {
+  let _ = self
+  match @session.recover_workspace(root) {
+    Ok(view) => Ok(PublishRecoveryView::{ warnings: view.warnings, })
+    Err(e) => Err(e)
+  }
+}
+
+///|
+impl FileSystem for RealFileSystem with fn publish_artifacts(
+  self : RealFileSystem,
+  root : String,
+  run_id : String,
+  artifacts : Array[@session.PublishArtifact],
+  state_relative : String,
+) -> Result[PublishReceipt, @session.SessionError] {
+  let _ = self
+  match
+    @session.commit_generation_artifacts(
+      root, run_id, artifacts, state_relative,
+    ) {
+    Ok(report) => Ok(PublishReceipt::{ warnings: report.warnings(), })
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -363,4 +432,81 @@ impl FileSystem for FakeFileSystem with fn list_dir(
     }
   }
   Ok(names)
+}
+
+// ---------------------------------------------------------------------------
+// Transactional publish seam for the in-memory fake (task-14)
+// ---------------------------------------------------------------------------
+
+///|
+/// The parent directory of a forward-slash relative path (`None` for a
+/// top-level file).
+fn parent_relative(path : String) -> String? {
+  let mut last_separator = -1
+  let mut index = 0
+  while index < path.length() {
+    if path.at(index) == '/' {
+      last_separator = index
+    }
+    index = index + 1
+  }
+  if last_separator <= 0 {
+    None
+  } else {
+    Some(path[:last_separator].to_owned())
+  }
+}
+
+///|
+/// The in-memory fake cannot fail a publish in practice (it never touches real
+/// disk); this keeps the seam total without inventing a filesystem error
+/// taxonomy for test-only code.
+fn fake_publish_error() -> @session.SessionError {
+  @session.SessionError::InvalidInput("in-memory file system publish failed")
+}
+
+///|
+/// The offline fake performs no recovery work: the tests must stay
+/// deterministic and must not inspect or repair the developer machine's real
+/// workspace. Recovery integration is covered by the api-level tests and by the
+/// cli test that drives the real seam over a temporary directory.
+impl FileSystem for FakeFileSystem with fn recover_publish(
+  self : FakeFileSystem,
+  root : String,
+) -> Result[PublishRecoveryView, @session.SessionError] {
+  let _ = self
+  let _ = root
+  Ok(PublishRecoveryView::{ warnings: [], })
+}
+
+///|
+/// The offline fake writes the artifacts into its in-memory file table in the
+/// caller's order (which puts the terminal marker last), so the existing
+/// end-to-end assertions on written files stay byte-identical while the
+/// production path goes through the durable transaction.
+impl FileSystem for FakeFileSystem with fn publish_artifacts(
+  self : FakeFileSystem,
+  root : String,
+  run_id : String,
+  artifacts : Array[@session.PublishArtifact],
+  state_relative : String,
+) -> Result[PublishReceipt, @session.SessionError] {
+  let _ = root
+  let _ = run_id
+  let _ = state_relative
+  for artifact in artifacts {
+    match parent_relative(artifact.relative) {
+      Some(parent) =>
+        match FileSystem::mkdir_p(self, parent) {
+          Ok(_) => ()
+          Err(_) => return Err(fake_publish_error())
+        }
+      None => ()
+    }
+    match FileSystem::write_file(self, artifact.relative, artifact.content) {
+      Ok(_) => ()
+      Err(_) => return Err(fake_publish_error())
+    }
+  }
+  Ok(PublishReceipt::{ warnings: [], })
 }

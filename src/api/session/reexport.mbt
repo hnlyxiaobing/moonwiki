@@ -64,3 +64,22 @@ pub type IndexReport = @usecases.IndexReport
 /// by `SessionError::UseCase` so downstream code can match on it and call
 /// `kind()` / `message()` for exit-code mapping without importing app.
 pub type UseCaseError = @usecases.UseCaseError
+
+// --- Crash-recovery policy vocabulary (app:runner@v1, additive task-14) ----
+
+///|
+/// The durable publish journal milestone (re-exported from app:runner@v1) so a
+/// caller of the recovery entry can inspect the observed journal state without
+/// importing app.
+pub type JournalMilestone = @runner.JournalMilestone
+
+///|
+/// The verified recovery evidence (re-exported from app:runner@v1): what the
+/// assembly root observed before recovery drove the policy decision.
+pub type RecoveryEvidence = @runner.RecoveryEvidence
+
+///|
+/// The pure recovery policy action (re-exported from app:runner@v1): discard an
+/// uncommitted transaction, complete a committed one, restore the previous
+/// version, or require a full rebuild.
+pub type RecoveryAction = @runner.RecoveryAction

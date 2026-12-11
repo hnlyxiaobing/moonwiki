@@ -38,4 +38,12 @@ import {
   "hnlyxiaobing/moonwiki/src/platform/model_azure",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  // Durable publish wiring (additive, task-14):
+  //   - core/async + core/async/fs — the synchronous cli `main` reaches the
+  //     async `WorkspaceTxn`/`recover_root` through `@async.run_async_main`
+  //     (the same bridge `platform:local` uses), and the recovery entry
+  //     observes the publish journal / verifies target digests through the
+  //     public `@local.Journal` + `@local.content_digest_bytes` surface.
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
 }

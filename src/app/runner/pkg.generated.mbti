@@ -12,7 +12,7 @@ import {
 // Values
 pub fn full_rebuild_state_advice(String) -> String
 
-pub fn generation_is_complete(Int32, Int32, Bool, Bool) -> Bool
+pub fn generation_is_complete(Int32, Int32, Bool, Bool, Bool) -> Bool
 
 pub let journal_token_committed : String
 

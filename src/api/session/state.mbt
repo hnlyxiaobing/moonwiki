@@ -1787,10 +1787,15 @@ pub fn generate_workspace_state(
   let included = report.plan.included_count()
   let accepted = report.accepted_count()
   let state_committed = report.publish_phase is @runner.StateCommitted
+  let plan_full = match report.plan.outcome() {
+    @plan.PlanOutcome::Full => true
+    @plan.PlanOutcome::Partial(_) => false
+  }
   let complete = @runner.generation_is_complete(
     included,
     accepted,
     report.partial,
+    plan_full,
     state_committed,
   )
   let commit = report.snapshot.commit()

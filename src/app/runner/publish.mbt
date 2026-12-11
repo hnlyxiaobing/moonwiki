@@ -360,18 +360,21 @@ pub fn StatePageStatus::needs_regeneration(self : StatePageStatus) -> Bool {
 /// Whether one finished generate run produced a *complete* workspace.
 ///
 /// `complete=true` in state.json promises that the recorded `commit` describes
-/// every page (architecture section 7.1). A run may only claim it when every
-/// included page was accepted, nothing was partial and the publish transaction
-/// actually reached its state-commit phase; otherwise per-page provenance is
-/// the only fact. `planned_included == 0` is never "complete".
+/// every planned page (architecture section 7.1). A run may only claim it when
+/// every included page was accepted, nothing was partial, the plan was not
+/// shrunk by the budget (`plan_full`), and the publish transaction actually
+/// reached its state-commit phase; otherwise per-page provenance is the only
+/// fact. `planned_included == 0` is never "complete".
 pub fn generation_is_complete(
   planned_included : Int32,
   accepted_pages : Int32,
   partial : Bool,
+  plan_full : Bool,
   state_committed : Bool,
 ) -> Bool {
   state_committed &&
   !partial &&
+  plan_full &&
   planned_included > 0 &&
   accepted_pages == planned_included
 }

@@ -294,27 +294,32 @@ test "only a generated page is considered complete" {
 ///|
 test "generation_is_complete requires every included page and a state commit" {
   assert_true(
-    @runner.generation_is_complete(3, 3, false, true),
-    msg="all pages generated, not partial, state committed",
+    @runner.generation_is_complete(3, 3, false, true, true),
+    msg="all pages generated, full plan, not partial, state committed",
   )
   // Any failed page (partial) keeps the state incomplete.
   assert_false(
-    @runner.generation_is_complete(3, 2, true, true),
+    @runner.generation_is_complete(3, 2, true, true, true),
     msg="a partial run is never complete",
+  )
+  // A budget-shrunk plan is never a complete workspace.
+  assert_false(
+    @runner.generation_is_complete(2, 2, false, false, true),
+    msg="a shrunk plan is never complete",
   )
   // A run that never reached the state commit is never complete.
   assert_false(
-    @runner.generation_is_complete(3, 3, false, false),
+    @runner.generation_is_complete(3, 3, false, true, false),
     msg="an uncommitted publish is never complete",
   )
   // Nothing planned is never "complete".
   assert_false(
-    @runner.generation_is_complete(0, 0, false, true),
+    @runner.generation_is_complete(0, 0, false, true, true),
     msg="an empty plan is never complete",
   )
   // Accepted pages beyond the plan are a caller bug: still not complete.
   assert_false(
-    @runner.generation_is_complete(2, 3, false, true),
+    @runner.generation_is_complete(2, 3, false, true, true),
     msg="counting mismatch is not complete",
   )
 }

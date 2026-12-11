@@ -13,6 +13,15 @@ struct Args {
   replay_file : String?
   runs : Int32
   help : Bool
+  /// Manual L3 live-judge mode: constructs a REAL provider. Never used by the
+  /// offline fixtures, the L0 tests or CI; requires explicit flags.
+  live : Bool
+  provider : String
+  model : String
+  base_url : String
+  /// Environment variable NAME that holds the credential (never the value).
+  token_env : String
+  timeout_ms : Int32
 }
 
 ///|
@@ -54,6 +63,22 @@ fn print_usage() -> Unit {
     "  --runs N            judge repetitions per page for --mode rubric (default: 3)",
   )
   eprintln(
+    "  --live              manual L3 only: judge with a REAL provider (offline tests/CI never use it)",
+  )
+  eprintln(
+    "  --provider NAME     live provider kind (default: openai-compatible)",
+  )
+  eprintln("  --model NAME        live judge model (required with --live)")
+  eprintln(
+    "  --base-url URL      live provider base URL (required with --live)",
+  )
+  eprintln(
+    "  --token-env NAME    env var NAME holding the credential (never the value)",
+  )
+  eprintln(
+    "  --timeout-ms N      live request timeout in ms (default: platform 30 s)",
+  )
+  eprintln(
     "  --json              emit machine-parseable output (always on for reports)",
   )
   eprintln("  --help              show this help and exit 0")
@@ -82,6 +107,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut replay_file : String? = None
   let mut runs = default_rubric_runs()
   let mut help = false
+  let mut live = false
+  let mut provider = "openai-compatible"
+  let mut model = ""
+  let mut base_url = ""
+  let mut token_env = ""
+  let mut timeout_ms = 0
   let n = argv.length()
   let mut i : Int32 = 1 // skip argv[0] (program path)
   while i < n {
@@ -121,6 +152,44 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
         return Err("--runs must be in [1, 100]")
       }
       i = i + 1
+    } else if a == "--live" {
+      live = true
+    } else if a == "--provider" {
+      if i + 1 >= n {
+        return Err("--provider requires a value")
+      }
+      provider = argv[i + 1]
+      i = i + 1
+    } else if a == "--model" {
+      if i + 1 >= n {
+        return Err("--model requires a value")
+      }
+      model = argv[i + 1]
+      i = i + 1
+    } else if a == "--base-url" {
+      if i + 1 >= n {
+        return Err("--base-url requires a value")
+      }
+      base_url = argv[i + 1]
+      i = i + 1
+    } else if a == "--token-env" {
+      if i + 1 >= n {
+        return Err("--token-env requires a value")
+      }
+      token_env = argv[i + 1]
+      i = i + 1
+    } else if a == "--timeout-ms" {
+      if i + 1 >= n {
+        return Err("--timeout-ms requires a value")
+      }
+      timeout_ms = match int_of_string(argv[i + 1]) {
+        Some(value) => value
+        None => return Err("--timeout-ms requires an integer")
+      }
+      if timeout_ms < 1 || timeout_ms > 3600000 {
+        return Err("--timeout-ms must be in [1, 3600000]")
+      }
+      i = i + 1
     } else {
       return Err("unknown argument: " + a)
     }
@@ -140,12 +209,35 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       None => return Err("--mode replay requires --replay-file")
     }
   }
+  if live {
+    if mode != "rubric" && mode != "support" {
+      return Err("--live is only supported with --mode rubric|support")
+    }
+    if model.length() == 0 {
+      return Err("--live requires --model")
+    }
+    if base_url.length() == 0 {
+      return Err("--live requires --base-url")
+    }
+  }
   let resolved_fixture = if fixture.length() == 0 {
     default_fixture_for_mode(mode)
   } else {
     fixture
   }
-  Ok(Args::{ mode, fixture: resolved_fixture, replay_file, runs, help, })
+  Ok(Args::{
+    mode,
+    fixture: resolved_fixture,
+    replay_file,
+    runs,
+    help,
+    live,
+    provider,
+    model,
+    base_url,
+    token_env,
+    timeout_ms,
+  })
 }
 
 ///|
@@ -225,36 +317,146 @@ async fn main {
       Err(e) => fail(e)
     }
   } else if args.mode == "rubric" {
-    let config = default_rubric_judge_config()
     let fixture = match rubric_fixture(args.fixture) {
       Ok(value) => value
       Err(e) => fail_judge(e)
     }
-    let provider = @spi.RecordingModelProvider::make(
-      model_caps(),
-      rubric_fixture_script(fixture, args.runs),
-    )
-    match
-      run_rubric_with_provider(
-        fixture,
-        builtin_rubric(),
-        config,
-        args.runs,
-        provider,
-        JudgeCache::make(),
-      ) {
-      Ok(report) => println(report.to_json())
-      Err(e) => fail_judge(e)
+    if args.live {
+      let config = match
+        live_judge_config(args.model, rubric_prompt_version()) {
+        Ok(value) => value
+        Err(message) => fail_judge(InvalidConfig(message))
+      }
+      let provider = match live_provider(args) {
+        Ok(value) => value
+        Err(message) => fail_judge(InvalidConfig(message))
+      }
+      match
+        run_rubric_with_provider(
+          fixture,
+          builtin_rubric(),
+          config,
+          args.runs,
+          provider,
+          JudgeCache::make(),
+        ) {
+        Ok(report) => println(measured_rubric_report(report, args).to_json())
+        Err(e) => fail_judge(e)
+      }
+    } else {
+      let config = default_rubric_judge_config()
+      let provider = @spi.RecordingModelProvider::make(
+        model_caps(),
+        rubric_fixture_script(fixture, args.runs),
+      )
+      match
+        run_rubric_with_provider(
+          fixture,
+          builtin_rubric(),
+          config,
+          args.runs,
+          provider,
+          JudgeCache::make(),
+        ) {
+        Ok(report) => println(report.to_json())
+        Err(e) => fail_judge(e)
+      }
     }
   } else if args.mode == "support" {
-    match assess_support(args.fixture) {
-      Ok(report) => println(report.to_json())
-      Err(e) => fail_judge(e)
+    if args.live {
+      let fixture = match support_fixture(args.fixture) {
+        Ok(value) => value
+        Err(e) => fail_judge(e)
+      }
+      let config_r = live_judge_config(args.model, support_prompt_version())
+      let config = match config_r {
+        Ok(value) => value
+        Err(message) => fail_judge(InvalidConfig(message))
+      }
+      let provider = match live_provider(args) {
+        Ok(value) => value
+        Err(message) => fail_judge(InvalidConfig(message))
+      }
+      match run_support_with_provider(fixture, config, provider) {
+        Ok(report) => println(measured_support_report(report, args).to_json())
+        Err(e) => fail_judge(e)
+      }
+    } else {
+      match assess_support(args.fixture) {
+        Ok(report) => println(report.to_json())
+        Err(e) => fail_judge(e)
+      }
     }
   } else {
     match assess_localization(args.fixture) {
       Ok(report) => println(report.to_json())
       Err(e) => fail_judge(e)
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Manual L3 live-judge plumbing (never used by offline fixtures / tests / CI)
+// ---------------------------------------------------------------------------
+
+///|
+/// Build the judge config for a real provider model. `revision` is a fixed
+/// `live` marker so the fingerprint cannot collide with offline recordings.
+fn live_judge_config(
+  model : String,
+  prompt_version : String,
+) -> Result[JudgeConfig, String] {
+  match JudgeConfig::make(model, "live", 0.0, prompt_version) {
+    Ok(config) => Ok(config)
+    Err(e) => Err(e.message())
+  }
+}
+
+///|
+/// Build the real model provider from explicit CLI flags. The credential is
+/// read by the api assembly from the environment variable NAMED by
+/// `--token-env`; no value ever enters argv, a URL or a report.
+fn live_provider(args : Args) -> Result[@session.ModelDispatcher, String] {
+  let kind = match @session.ProviderKind::parse(args.provider) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  let mut network = @session.NetworkSettings::make(args.base_url)
+  if args.timeout_ms > 0 {
+    network = network.with_timeout_ms(args.timeout_ms)
+  }
+  let mut settings = @session.ProviderSettings::make(kind, args.model, network)
+  if args.token_env.length() > 0 {
+    settings = settings.with_token_env(args.token_env)
+  }
+  match @session.ModelDispatcher::make(settings) {
+    Ok(value) => Ok(value)
+    Err(e) => Err(e.message())
+  }
+}
+
+///|
+/// Relabel a live-measured rubric report: the offline-calibration status must
+/// never be claimed for a real measurement (and vice versa).
+fn measured_rubric_report(report : RubricReport, args : Args) -> RubricReport {
+  RubricReport::{
+    ..report,
+    status: "measured_live",
+    notes: report.notes +
+    ["live judge: provider=" + args.provider + " model=" + args.model],
+  }
+}
+
+///|
+/// Relabel a live-measured assertion-support report.
+fn measured_support_report(
+  report : SupportReport,
+  args : Args,
+) -> SupportReport {
+  SupportReport::{
+    ..report,
+    status: "measured_live",
+    notes: report.notes +
+    ["live judge: provider=" + args.provider + " model=" + args.model],
   }
 }

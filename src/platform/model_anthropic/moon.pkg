@@ -1,0 +1,23 @@
+// platform/model_anthropic: Anthropic Messages API adapter for the frozen
+// `api:spi@v2` ModelProvider boundary (platform:model_anthropic).
+//
+// Zone rules (architecture 4.1 / 4.2): a platform adapter only implements the
+// SPI declared by `api/spi`; it must not import `app`, `cli`, the root `api` or
+// `eval`, and it never retries a failed call (retry/budget policy belongs to
+// `app/runner`). All HTTP goes through `platform/local`'s single-attempt
+// synchronous `send_http`; no HTTP/TLS/retry logic is re-implemented here.
+//
+// Trust boundary: the base URL, proxy, CA bundle, timeout and the API key come
+// only from user-level trusted configuration held in memory. The repository
+// file `.moonwiki.toml` must never be able to set them. The API key is never
+// placed in a URL, argv, a log line or an error string.
+//
+// The public surface is exactly: `AnthropicConfig`, `AnthropicProvider::new`
+// and `impl ModelProvider for AnthropicProvider`. The fake-transport seam used
+// by the offline L0 suite is private (a private field plus a private
+// constructor) so it cannot widen the SPI.
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+  "moonbitlang/core/json",
+}

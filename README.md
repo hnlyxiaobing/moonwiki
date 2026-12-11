@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：早期开发中。** M1（确定性底座）已完成并通过 956 项测试：core 契约、app runner/用例、公共 Session API、CLI 入口与离线 eval 均已落地。M2（可信生成）进行中——真实模型 Provider 适配器与端到端 `moonwiki generate` 尚不可用，当前提前公开该包，便于评审契约与架构设计。
+> **项目状态（v0.1.0）：早期开发中。** M1（确定性底座）已完成并通过 956 项测试：core 契约、app runner/用例、公共 Session API、CLI 入口与离线 eval 均已落地。M2（可信生成）进行中——CLI 已支持离线 dry-run，但真实模型 Provider 适配器与真实 provider 的端到端 `mw generate` 尚不可用；当前提前公开该包，便于评审契约与架构设计。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -101,7 +101,7 @@ moon bench
 - [产品说明书](docs/product-spec.md)
 - [系统架构设计](docs/system-architecture.md)
 - [DSH 化开发方案](docs/dsh-development-plan.md)
-- [任务索引与交付记录](docs/tasks/INDEX.md)（历史 trae 任务归档）
+- [任务索引与交付记录](docs/tasks/INDEX.md)（历史冻结任务归档，只读）
 
 ## 路线图
 

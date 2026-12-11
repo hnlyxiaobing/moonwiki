@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.0（设计稿，待实施） |
+| 文档版本 | v1.0（已批准，实施中） |
 | 日期 | 2026-12-11 |
-| 状态 | 已批准，实施中；`moonwiki-dev` 技能、DSH M2 任务板与 `AGENTS.md` 已落地；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为回归棘轮） |
+| 状态 | 已批准，实施中；`moonwiki-dev` 技能、DSH M2 任务板与 `AGENTS.md` 已落地；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
 | 上游依据 | [system-architecture.md](system-architecture.md) v2.0、[product-spec.md](product-spec.md) v1.0 |
 | 被替代文档 | ~~[parallel-development-plan.md](parallel-development-plan.md)~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
-| 当前工程状态 | M0–M1（W0–W4）已合并（956 测试全通过）；M2（可信生成）进行中；`src/` 计 44,238 行 / 203 文件 / 17 包 |
+| 当前工程状态 | M0–M1（W0–W4）已合并（956 测试全通过）；M2（可信生成）进行中；`src/` 计 44,238 行 / 203 文件 / 17 个公开接口包（截至 2026-12-11 时点快照，随 M2 推进更新） |
 
 > 目标：**10 倍开发效率**。本文档不承诺未实测的增益数字；"10x" 是目标设定，正文给出的是「消除占比最大的非产品开销与串行瓶颈」的具体路径，效率提升必须以本机实测修正。
 > 本文只定义"怎样组织开发"，不改变 `system-architecture.md` 的任何技术结论；二者冲突时以架构文档为准。
@@ -90,7 +90,7 @@ trae 方案在两处损耗上都重度超配。三个来自仓库现状的可量
 
 ### 5.1 三条原则
 
-1. **机器检查替代人工纪律**：依赖方向、fmt/check/test、覆盖率退化，全部由 `gate` + `audit_deps` 机械判定；"子 agent 报告不可信"的正确解法是让机器当裁判，而非主控重跑一遍。
+1. **机器检查替代人工纪律**：依赖方向、fmt/check/test、覆盖率，全部由 `gate` + `audit_deps` 机械判定；"子 agent 报告不可信"的正确解法是让机器当裁判，而非主控重跑一遍。
 2. **契约先行、一任务一包、写域不相交**：保留 trae 的隔离洞察，用 `write_scopes`（一包）实现，不用 worktree。
 3. **编排走 DSH 原生、知识走 skill、真源留在架构文档**：流程不写代码。
 
@@ -114,7 +114,7 @@ flowchart LR
   G --> BOARD[team_task 任务板 + blocked_by 依赖]
   BOARD --> DISPATCH[主控按依赖就绪度 fan-out]
   DISPATCH --> SUB[subagent 并行实现, 各写一包]
-  SUB --> GATE[gate: fmt/check/test/审计/覆盖率回归]
+  SUB --> GATE[gate: fmt/check/test/审计/覆盖率(绝对阈值)]
   GATE --> REV[独立 subagent 异步 review.md]
   REV --> DONE[主控收口, 推进依赖解锁]
   DONE -->|无退化| NEXT[下一波次]
@@ -123,7 +123,7 @@ flowchart LR
 
 ### 5.5 门禁与退出条件（自动化）
 
-- 覆盖率从「每波次人工裁决阈值」改为**回归棘轮**：相对上次基线**不退化即 PASS，退化即 FAIL**，无人 advisory。
+- 覆盖率从「每波次人工裁决阈值」改为**绝对 uncovered 上限棘轮**：`--coverage-max N`，uncovered 行数超 N 即 FAIL，无人 advisory。
 - 依赖方向（`audit_deps`）与 `gate` 的 fmt/check/test 是共享文件系统下并行写不坏的唯一机械防线，**一个都不能省**。
 
 ### 5.6 并发与写域
@@ -151,14 +151,14 @@ flowchart LR
 
 | 目标 | 处置 | 状态 |
 |---|---|---|
-| `scripts/gate.mbtx` | 保留为唯一门禁；去掉 `--task` 的 worktree/白名单 diff 逻辑，改纯「全量 fmt/check/test/审计/覆盖率回归棘轮」 | ✅ 已简化（2026-12-11） |
+| `scripts/gate.mbtx` | 保留为唯一门禁；去掉 `--task` 的 worktree/白名单 diff 逻辑，改纯「全量 fmt/check/test/审计 + 覆盖率绝对阈值（`--coverage-max N`）」 | ✅ 已简化（2026-12-11） |
 | `scripts/audit_deps.mbtx` | 保留（依赖方向是真实机器不变量），可并入 gate | ✅ 已清理 `.trae` 死条目 |
 | `docs/system-architecture.md`、`docs/product-spec.md` | 保留为技术真源（技能引用，不再当 rules 逐条注入） | 保留 |
 | ~~`docs/parallel-development-plan.md`~~ | 已删除，由本文档取代 | ✅ 已删除（2026-12-11） |
 
-### 6.3 建议新增
+### 6.3 已落地 / 已新增
 
-1. `moonwiki-dev` 项目技能（四个 zone 红线 + 评审清单 + 交付门禁）。**落盘位置与格式已确认**（见 §10「DSH 技能系统实测确认」）：项目技能放 `<git根>/.dsh/skills/moonwiki-dev/SKILL.md`。
+1. `moonwiki-dev` 项目技能（依赖方向红线 + 评审清单 + 交付门禁），已落盘于 `<git根>/.dsh/skills/moonwiki-dev/SKILL.md`（见 §10「DSH 技能系统实测确认」）。
 2. `docs/dsh-development-plan.md`（即本文档）。
 3. 用 `team_task` 建 M2 任务板骨架 + `blocked_by` 依赖。
 4. （可选）`AGENTS.md` 作为所有 subagent 的速读入口。
@@ -171,7 +171,7 @@ flowchart LR
 
 1. **写域纪律**：一任务一包（`write_scopes`），`moon.mod` 与共享 surface 单写者；包级 `.mbti` 只由该包任务再生。
 2. **git 仍是安全网**：单分支、高频提交；`gate` 失败即回滚，保留可回退历史。
-3. **机器裁判不缺席**：`audit_deps` + `gate` 的依赖方向 / 覆盖率回归检查不可省——这是共享文件系统下并行写坏的唯一机械防线。
+3. **机器裁判不缺席**：`audit_deps` + `gate` 的依赖方向 / 覆盖率棘轮检查不可省——这是共享文件系统下并行写坏的唯一机械防线。
 
 ---
 
@@ -182,7 +182,7 @@ flowchart LR
 建议迁移分三步：
 
 1. **方案确认**（已完成）：用户逐项确认 §6 变更清单；废弃文档/脚本/配置已清理（见 §6）。
-2. **骨架落地**（已完成）：`moonwiki-dev` 技能落盘 + DSH 任务板（M2 目标 + 任务 + 依赖）+ `AGENTS.md`；`gate` 已切换为回归棘轮。
+2. **骨架落地**（已完成）：`moonwiki-dev` 技能落盘 + DSH 任务板（M2 目标 + 任务 + 依赖）+ `AGENTS.md`；`gate` 已切换为纯全量门禁。
 3. **并行推进 M2**：以 DSH 原生模式派发真实 provider 适配器、重试、wiring；L2 串行验证。
 
 ---
@@ -193,7 +193,7 @@ flowchart LR
 |---|---|---|
 | H1 | ~~`moonwiki-dev` 技能在 DSH 中的确切定义/落盘方式~~ **已确认** | 见 §10；路径 `<git根>/.dsh/skills/moonwiki-dev/SKILL.md` |
 | H2 | 共享文件系统下并行写同一 `.mbti` 是否会产生非确定性再生成 | 实施首个 M2 波次实测；若冲突，收窄 `write_scopes` 到"契约任务串行再生 `.mbti`" |
-| H3 | "覆盖率回归棘轮"在跨机器工具链差异下的稳定性（沿袭 W1 的"321 为本次本机值"风险） | 以「上一合并提交记录的基线」为准，跨机差异在棘轮中显式标注 |
+| H3 | "覆盖率绝对阈值"在跨机器工具链差异下的稳定性（`--coverage-max N` 的 N 是绝对 uncovered 行数，覆盖率工具升级会整体平移该值） | 以「当前本机实测 uncovered 行数」定 N；跨机差异在 CI 上显式标注，不宣称跨机可比 |
 | H4 | 无 worktree 后，主控如何机械判定"子 agent 写域越界" | 依赖 `write_scopes` 约定 + `git diff` 复核；必要时保留一个纯读的差分审计替代 `gate --task` |
 
 ## 10. DSH 技能系统实测确认（2026-12-11，`dsh-doc` + 安装包源码核实）

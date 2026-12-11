@@ -10,7 +10,7 @@
 | 核心输出 | 可提交、可更新、可验证的 Markdown Wiki + 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> 名称状态：MoonWiki 已确认可用；CLI 命令名使用 `moonwiki`。Mooncakes 包名在发布前做最后一次重名复核。
+> 名称状态：MoonWiki 已确认可用；CLI 命令名使用 `mw`。Mooncakes 包名在发布前做最后一次重名复核。
 
 ---
 
@@ -133,7 +133,7 @@
 
 ### US-4 增量更新
 
-作为仓库维护者，我在代码提交后运行 `moonwiki update`，只希望重新生成受影响的页面，并保留我手工改过的页面。
+作为仓库维护者，我在代码提交后运行 `mw update`，只希望重新生成受影响的页面，并保留我手工改过的页面。
 
 **验收**：无代码变化时 0 次模型调用；小于 5% 变更时更新时间 ≤2 分钟；人工修改页面默认不被覆盖，并在报告中标记“需复核”。
 
@@ -147,13 +147,13 @@
 
 作为 IDE 插件开发者，我希望 MoonWiki 生成稳定格式的检索索引，使插件可以按关键词或语义检索代码片段。
 
-**验收**：索引包含 chunk 内容、文件路径、起止行、标题路径、内容哈希；支持 `moonwiki search` 自检。
+**验收**：索引包含 chunk 内容、文件路径、起止行、标题路径、内容哈希；支持 `mw search` 自检。
 
 ### US-7 VS Code 内生成与更新
 
 作为 VS Code 用户，我希望在命令面板执行“MoonWiki: Generate Wiki”和“MoonWiki: Update Wiki”，并在输出面板看到进度与报告。
 
-**验收**：插件调用本地 `moonwiki` 二进制；支持选择仓库、语言、输出目录；失败时展示可读错误。
+**验收**：插件调用本地 `mw` 二进制；支持选择仓库、语言、输出目录；失败时展示可读错误。
 
 ---
 
@@ -221,7 +221,7 @@ wiki/
 
 **提交建议（默认）**：
 
-- `wiki/` 与 `.moonwiki/state.json` **默认建议提交**；产品文档、Quick Start 和 `moonwiki init` 的提示都按“提交”引导。
+- `wiki/` 与 `.moonwiki/state.json` **默认建议提交**；产品文档、Quick Start 和 `mw init` 的提示都按“提交”引导。
 - CLI **不自动执行** `git add` / `git commit`，提交动作始终由用户或 CI 控制。
 - `.moonwiki/cache/` 不提交。
 - `.moonwiki/index/` 可选提交，便于 CI/其他机器复用；体积过大时可只提交 `manifest.json`。
@@ -402,15 +402,15 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者。
 
 | 命令 | 作用 |
 |---|---|
-| `moonwiki init` | 初始化配置、价格表模板与 `.gitignore` 建议 |
-| `moonwiki generate <source>` | 生成 Wiki |
-| `moonwiki update [path]` | 增量更新已有 Wiki |
-| `moonwiki validate [path]` | 校验引用、链接、Mermaid、frontmatter |
-| `moonwiki search <query>` | 查询本地检索索引，自检/给其他工具调用 |
-| `moonwiki index rebuild [path]` | 仅重建索引，不调用生成模型 |
-| `moonwiki config get/set/list` | 管理配置 |
-| `moonwiki doctor` | 检查 git、模型、Token、磁盘、平台 |
-| `moonwiki version` | 版本信息 |
+| `mw init` | 初始化配置、价格表模板与 `.gitignore` 建议 |
+| `mw generate <source>` | 生成 Wiki |
+| `mw update [path]` | 增量更新已有 Wiki |
+| `mw validate [path]` | 校验引用、链接、Mermaid、frontmatter |
+| `mw search <query>` | 查询本地检索索引，自检/给其他工具调用 |
+| `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
+| `mw config get/set/list` | 管理配置 |
+| `mw doctor` | 检查 git、模型、Token、磁盘、平台 |
+| `mw version` | 版本信息 |
 
 ### 6.2 `generate` 关键参数
 
@@ -451,45 +451,45 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者。
 
 ```bash
 # 首次使用：生成配置与价格表模板
-moonwiki init
+mw init
 
 # 公开仓库，默认中文，多页输出
-moonwiki generate https://github.com/owner/repo
+mw generate https://github.com/owner/repo
 
 # 私有仓库，Token 从环境变量读取
-GITHUB_TOKEN=*** moonwiki generate https://github.com/org/private-repo
+GITHUB_TOKEN=*** mw generate https://github.com/org/private-repo
 
 # Monorepo：自动选包，非交互环境允许部分覆盖
-moonwiki generate https://gitlab.com/org/mono --scope auto --allow-partial
+mw generate https://gitlab.com/org/mono --scope auto --allow-partial
 
 # 只生成指定包，输出英文，限制 12 页
-moonwiki generate https://gitlab.com/org/mono --scope packages:"packages/api/**" \
+mw generate https://gitlab.com/org/mono --scope packages:"packages/api/**" \
   --lang en --max-pages 12
 
 # 先看页面计划与成本，不调用生成模型
-moonwiki generate https://github.com/owner/repo --dry-run
+mw generate https://github.com/owner/repo --dry-run
 
 # 生成单文件，并额外生成向量索引
-moonwiki generate . --single-file --embed
+mw generate . --single-file --embed
 
 # 代码变更后增量更新
-moonwiki update
+mw update
 
 # 校验引用、链接与 Mermaid
-moonwiki validate
+mw validate
 
 # 企业代理 + 自定义 CA
 HTTPS_PROXY=http://proxy.corp:8080 \
-moonwiki generate https://github.com/org/repo --ca-bundle ./corp-root-ca.pem
+mw generate https://github.com/org/repo --ca-bundle ./corp-root-ca.pem
 
 # 内网离线模型网关（OpenAI 兼容）
-moonwiki generate https://gitlab.corp/team/repo \
+mw generate https://gitlab.corp/team/repo \
   --provider openai-compatible \
   --base-url http://llm-gateway.corp/v1 \
   --model internal-doc-model
 
 # 自检检索索引
-moonwiki search "请求如何进入 handler"
+mw search "请求如何进入 handler"
 ```
 
 ### 6.4 退出码
@@ -563,7 +563,7 @@ output_usd_per_million = 0.0
 ```
 
 - 未配置价格表时：`report.json` 仍输出 token，但不输出美元金额。
-- 未配置价格表却传了 `--max-cost`：退出码 2，并提示先运行 `moonwiki config pricing init`，或改用 `--max-tokens`。
+- 未配置价格表却传了 `--max-cost`：退出码 2，并提示先运行 `mw config pricing init`，或改用 `--max-tokens`。
 - MoonWiki 不内置、不保证任何模型价格；价格变化由使用者自行维护。
 
 ### 6.6 分发与安装
@@ -772,7 +772,7 @@ sources:
 | AC-3 | 单文件模式 | `wiki.md` 包含目录、全部页面、引用、Mermaid |
 | AC-4 | 增量更新 | 无变更 0 次模型调用；人工修改页面不被覆盖并标记 |
 | AC-5 | 成本上限 | 超限时优雅停止，保留已完成页面，退出码 5 |
-| AC-6 | 检索索引 | `chunks.jsonl` 字段完整；`moonwiki search` 可命中 |
+| AC-6 | 检索索引 | `chunks.jsonl` 字段完整；`mw search` 可命中 |
 | AC-7 | 质量校验 | 伪造引用/坏 Mermaid 被 `validate` 拦截 |
 | AC-8 | 跨平台 | Windows/macOS/Linux 均可运行，路径与换行正确处理 |
 | AC-9 | VS Code 插件 | 命令面板可生成/更新/打开 Wiki，错误可见 |
@@ -795,7 +795,7 @@ sources:
 
 **模型预设（由使用者维护）**：
 
-- `moonwiki init` 会询问 provider 与 model，并写入 `.moonwiki.toml`；**不预置隐式默认模型**。
+- `mw init` 会询问 provider 与 model，并写入 `.moonwiki.toml`；**不预置隐式默认模型**。
 - 提供 `fast`、`balanced`、`quality`、`local` 四个模板，仅作为建议映射；模板中的模型名由用户确认后写入配置。
 - `--model` 始终可以覆盖配置。
 - 模型可用性、上下文窗口、定价由使用者负责；MoonWiki 不保证某个型号长期存在。
@@ -812,7 +812,7 @@ sources:
 - 达到上限的 80% 告警，100% 停止。
 - 停止时保留已完成页面，写 `report.json`，退出码 5。
 - embedding 单独计量；缓存命中不重复计费。
-- 价格表由使用者维护：`moonwiki config pricing init` 生成模板，`moonwiki config pricing set` 修改。
+- 价格表由使用者维护：`mw config pricing init` 生成模板，`mw config pricing set` 修改。
 - MoonWiki 不内置价格数据，也不对价格准确性负责；报告中会注明价格表来源与更新时间。
 
 ### 10.3 隐私
@@ -896,7 +896,7 @@ sources:
 
 - 任意 OpenAI 兼容 `base_url` 均可作为离线网关：Ollama、vLLM、LiteLLM、企业内部网关。
 - 配置 `api_key_env` 读取内网密钥；支持无鉴权网关（显式配置 `auth = "none"`）。
-- `moonwiki doctor` 检查：网关可达性、鉴权、模型是否存在、最小请求是否成功。
+- `mw doctor` 检查：网关可达性、鉴权、模型是否存在、最小请求是否成功。
 - 不发送遥测；除用户配置的仓库与模型地址外，不发起其他网络请求。
 - 生成之外的 `validate`、`search`、BM25 索引可完全离线运行。
 
@@ -1001,7 +1001,7 @@ CLI 参数 > 环境变量 > .moonwiki.toml > 系统默认
 
 已决策：
 
-- 名称与 CLI 名可用，采用 MoonWiki / `moonwiki`。
+- 名称与 CLI 名可用，采用 MoonWiki / `mw`。
 - 模型与价格表由使用者维护；不内置隐式默认模型与价格。
 - `wiki/` 默认建议提交；CLI 不自动执行 git commit。
 - VS Code Marketplace publisher 暂时搁置，插件功能设计不受影响。
@@ -1060,7 +1060,7 @@ CLI 参数 > 环境变量 > .moonwiki.toml > 系统默认
 | 质量目标 | 10 万行 ≥70 分 | 高于 deepwiki-open（50）与官方 DeepWiki（64），略高于 CodeWiki（69） |
 | 成本 | 不内置价格；`--max-cost` 需用户价格表，另提供 `--max-tokens` | 模型价格变化快，避免错误估算 |
 | 私有仓库 | 支持 | 团队场景必需；Token 只从环境变量/钥匙串读取 |
-| 名称 | MoonWiki / `moonwiki` | 已确认可用；发布前复核 Mooncakes 包名 |
+| 名称 | MoonWiki / `mw` | 已确认可用；发布前复核 Mooncakes 包名 |
 | 提交策略 | `wiki/` 默认建议提交，CLI 不自动 commit | 保持用户对版本控制的控制权 |
 | Monorepo | 范围收缩 + 显式排除 + 100% 包可见性 | 控制成本，同时避免静默遗漏 |
 | 库 API | 提供，`moon add` 嵌入 | CLI 复用同一套库能力 |

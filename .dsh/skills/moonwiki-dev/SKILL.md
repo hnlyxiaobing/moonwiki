@@ -1,6 +1,6 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使用。浓缩四个依赖区（core/app/platform/entry）红线、信任域与安全、预算与状态、交付门禁与交叉评审清单。任何新增/修改/评审 src/** 或 scripts/** 的任务都先加载本技能。技术真源是 docs/system-architecture.md v2.0；本技能与之冲突时以架构文档为准。
+description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使用。浓缩依赖方向（core/app/platform 与入口 cli/api/eval）红线、信任域与安全、预算与状态、交付门禁与交叉评审清单。任何新增/修改/评审 src/** 或 scripts/** 的任务都先加载本技能。技术真源是 docs/system-architecture.md v2.0；本技能与之冲突时以架构文档为准。
 ---
 
 # MoonWiki 开发规则（DSH 项目技能）
@@ -31,10 +31,10 @@ description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使�
 ## 交付门禁（每任务硬性）
 
 1. 每个里程碑立即 `git add -A && git commit`；只写磁盘不 commit 视为未交付。
-2. 交付前 `git status --porcelain` 必须为空（门禁对脏工作树直接 FAIL）。
+2. 交付前 `git status --porcelain` 必须为空（提交前工作树须干净；gate 对脏工作树仅 WARN 不 FAIL，但仍要求交付前干净）。
 3. 提交前先 `moon fmt <package>`，判据是 `moon fmt --check` 通过。
-4. 必须通过 `moon check`（含 `--deny-warn`，警告即错误）与相关包 `moon test`。
-5. 依赖方向过 `scripts/audit_deps.mbtx`；覆盖率不得低于上次基线（回归棘轮）。
+4. 必须通过 `moon check`（含 `--deny-warn`，警告即错误）与全仓 `moon test`。
+5. 依赖方向过 `scripts/audit_deps.mbtx`；可选覆盖率棘轮：uncovered 行数超 `--coverage-max N` 绝对上限即 FAIL。
 6. 不得修改或删除既有测试断言/夹具期望以"让实现通过"；若认定规格错误，须评审者裁决并记录，隐瞒即 blocker。
 7. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
 8. 不宣称未实测的质量/延迟/成本/内存/优于业界平均；无法验证的结论标注 `unverified`。

@@ -45,7 +45,44 @@ pub fn UserDirs::resolve(
   home_override : String?,
 ) -> Result[UserDirs, HomeError] {
   let env = @env.get_env_vars()
-  UserDirs::resolve_with(home_override, fn(key) { env.get(key) })
+  UserDirs::resolve_with(home_override, fn(key) { env_lookup(env, key) })
+}
+
+///|
+/// Look one variable up in a snapshot taken by `@env.get_env_vars()`.
+///
+/// The snapshot is a case-sensitive map, while Windows environment variable
+/// names are case-insensitive; a process started by a shell that changed the
+/// case (for example `Home`) would otherwise be missed. Exact matching is tried
+/// first; on Windows only, a case-insensitive fallback follows. POSIX keeps
+/// exact matching because variable names are case-sensitive there.
+fn env_lookup(env : Map[String, String], key : String) -> String? {
+  match env.get(key) {
+    Some(value) => Some(value)
+    None => env_lookup_fallback(env, key)
+  }
+}
+
+///|
+/// Case-insensitive environment lookup on Windows.
+#cfg(platform="windows")
+fn env_lookup_fallback(env : Map[String, String], key : String) -> String? {
+  for pair in env.iter() {
+    if pair.0.equal_ignore_ascii_case(key) {
+      return Some(pair.1)
+    }
+  }
+  None
+}
+
+///|
+/// POSIX variable names are case-sensitive: no fallback.
+#cfg(not(platform="windows"))
+fn env_lookup_fallback(
+  _env : Map[String, String],
+  _key : String,
+) -> String? {
+  None
 }
 
 ///|

@@ -239,3 +239,22 @@ async test "journal rejects unknown and dangling escapes" {
     Err(e) => assert_true(e is @local.Corrupt(_, 1), msg=e.message())
   }
 }
+
+///|
+async test "journal normalizes CRLF line endings on read" {
+  let dir = temp_dir("moonwiki-journal-crlf-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/journal.log"
+  // A Windows checkout/editor may have converted the journal to CRLF; the
+  // records must still parse instead of being reported as corrupt.
+  @fs.write_text(
+    path,
+    "0\twrite\ta.md\r\n1\tcommit\tstate.json\r\n",
+    create_mode=@fs.CreateNew,
+  )
+  let reloaded = open_journal_or_fail(path)
+  inspect(reloaded.length(), content="2")
+  inspect(reloaded.entries()[0].kind, content="write")
+  inspect(reloaded.entries()[0].payload, content="a.md")
+  inspect(reloaded.entries()[1].payload, content="state.json")
+}

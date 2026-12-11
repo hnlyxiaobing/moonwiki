@@ -100,12 +100,13 @@ pub async fn Journal::open(
   if size > max_bytes.to_int64() {
     return Err(TooLarge(max_bytes, size))
   }
-  let text = @fs.read_text(path) catch {
-    err => return Err(Io(err.to_string()))
-  }
-  let actual = @utf8.encode(text).length()
-  if actual > max_bytes {
-    return Err(TooLarge(max_bytes, actual.to_int64()))
+  // Normalize CRLF to LF on read: the writer always emits LF, but a file that
+  // travelled through a Windows checkout/editor may carry CRLF, and the record
+  // parser treats raw control characters in fields as corruption.
+  let text = match read_text_normalized(path, max_bytes) {
+    Ok(t) => t
+    Err(TooLarge(_, budget, actual)) => return Err(TooLarge(budget, actual))
+    Err(err) => return Err(Io(err.message()))
   }
   let lines : Array[String] = []
   for part in text.split("\n") {

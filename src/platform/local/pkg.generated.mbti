@@ -6,11 +6,19 @@ import {
 }
 
 // Values
+pub async fn atomic_write_bytes(String, Bytes, overwrite? : Bool) -> Result[Unit, FsError]
+
 pub async fn atomic_write_text(String, String, overwrite? : Bool) -> Result[Unit, FsError]
 
 pub fn classify_status(Int32) -> RetryClass
 
+pub fn content_digest(String) -> String
+
+pub fn content_digest_bytes(Bytes) -> String
+
 pub fn encode_provider_failure(RetryClass, Int32, Int32, String) -> String
+
+pub fn is_lf_only(String) -> Bool
 
 pub fn is_reserved_name(String) -> Bool
 
@@ -18,9 +26,15 @@ pub fn is_safe_relative(String) -> Bool
 
 pub fn normalize(String) -> Result[String, PathError]
 
+pub fn normalize_newlines(String) -> String
+
 pub async fn read_text_bounded(String, Int32) -> Result[String, FsError]
 
 pub async fn read_text_head(String, Int32) -> Result[(String, Bool), FsError]
+
+pub async fn read_text_normalized(String, Int32) -> Result[String, FsError]
+
+pub async fn recover_root(String) -> Result[RecoveryReport, TxnError]
 
 pub fn resolve_under(String, String) -> Result[String, PathError]
 
@@ -42,6 +56,19 @@ pub struct CommandOutput {
   stderr_truncated : Bool
 }
 pub fn CommandOutput::succeeded(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommitOutcome {
+  Completed
+  CleanupDeferred
+}
+
+pub(all) struct CommitReport {
+  outcome : CommitOutcome
+  run_id : String
+  target_count : Int32
+  state_relative : String
+}
 
 #derive(Eq, @debug.Debug)
 pub enum FsError {
@@ -188,6 +215,21 @@ pub enum ProcessError {
 pub fn ProcessError::message(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) enum RecoveryOutcome {
+  Clean
+  RolledBack
+  Completed
+  Restored
+  FullRebuildRequired(String)
+}
+
+pub(all) struct RecoveryReport {
+  outcome : RecoveryOutcome
+  run_id : String
+  target_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum RetryClass {
   RetryableRateLimit
   RetryableServer
@@ -201,6 +243,47 @@ pub(all) enum RetryClass {
 }
 pub fn RetryClass::is_retryable(Self) -> Bool
 pub fn RetryClass::token(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub enum TxnError {
+  Io(String)
+  Locked(String)
+  InvalidRunId(String)
+  InvalidTarget(String)
+  DuplicateTarget(String)
+  InvalidContent(String)
+  MissingStateTarget(String)
+  UnsafeTarget(String)
+  CorruptJournal(String)
+  HashMismatch(String)
+  FullRebuildRequired(String)
+  Closed(String)
+  InjectedFault(String)
+  SimulatedCrash(String)
+}
+pub fn TxnError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TxnFault {
+  NoFault
+  FailStageWrite
+  FailBackupWrite
+  FailJournalPrepared
+  FailJournalCommitted
+  FailApplyRename(Int32)
+  FailStateRename
+  CrashDuringStaging
+  CrashAfterStage(Int32)
+  CrashAfterPrepared
+  CrashAfterCommitted
+  CrashAfterApply(Int32)
+  CrashBeforeStateRename
+  CrashBeforeDone
+  CrashDuringCleanup
+}
+pub fn TxnFault::all() -> Array[Self]
+
+type TxnTarget
 
 #derive(Eq, @debug.Debug)
 type UrlIssue
@@ -221,6 +304,19 @@ pub async fn WorkspaceLock::acquire(String) -> Result[Self, LockError]
 pub fn WorkspaceLock::is_held(Self) -> Bool
 pub fn WorkspaceLock::path(Self) -> String
 pub fn WorkspaceLock::release(Self) -> Unit
+
+pub struct WorkspaceTxn {
+  // private fields
+}
+pub async fn WorkspaceTxn::abort(Self) -> Unit
+pub async fn WorkspaceTxn::begin(String, String, fault? : TxnFault) -> Result[Self, TxnError]
+pub async fn WorkspaceTxn::commit(Self, String) -> Result[CommitReport, TxnError]
+pub fn WorkspaceTxn::is_active(Self) -> Bool
+pub fn WorkspaceTxn::recovery(Self) -> RecoveryReport
+pub fn WorkspaceTxn::run_id(Self) -> String
+pub async fn WorkspaceTxn::stage(Self, String, String) -> Result[Unit, TxnError]
+pub fn WorkspaceTxn::staged_targets(Self) -> Array[String]
+pub fn WorkspaceTxn::target_count(Self) -> Int32
 
 // Type aliases
 

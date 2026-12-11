@@ -66,6 +66,67 @@ pub fn resolve_under(
 }
 
 ///|
+/// Write `content` bytes to `path` atomically.
+///
+/// The content is first written to the sibling temporary file
+/// `<path>.moonwiki-tmp` with `sync = Full`, then renamed onto `path`:
+///
+/// - `overwrite = false` (default) fails with [`FsError::AlreadyExists`] when
+///   the target already exists, leaving the original untouched;
+/// - `overwrite = true` atomically replaces the target (explicit overwrite
+///   semantics; the old content is gone once the rename succeeds);
+/// - on any failure the temporary file is removed, so no partial target and
+///   no stray sibling is left behind.
+///
+/// The bytes are written verbatim on every platform (no newline translation),
+/// which is what lets the artifact writers guarantee the LF/UTF-8 contract.
+/// The parent directory must already exist; this function never creates it.
+///
+/// Concurrency contract: the temporary name is fixed (`<path>.moonwiki-tmp`),
+/// so the caller MUST hold the [`WorkspaceLock`] for the target tree. Two
+/// concurrent writers to the same target are not supported; use one lock
+/// holder per workspace. A stale temporary file left by a crash is simply
+/// truncated by the next write.
+pub async fn atomic_write_bytes(
+  path : String,
+  content : Bytes,
+  overwrite~ : Bool = false,
+) -> Result[Unit, FsError] {
+  if path.length() == 0 {
+    return Err(NotSafePath("target path is empty"))
+  }
+  if path.contains_code_unit(0) {
+    return Err(NotSafePath("target path contains a NUL byte"))
+  }
+  if !overwrite {
+    let exists = @fs.exists(path) catch {
+      err => return Err(Io(err.to_string()))
+    }
+    if exists {
+      return Err(AlreadyExists(path))
+    }
+  }
+  let tmp = path + ".moonwiki-tmp"
+  @fs.write_binary(tmp, content, create_mode=@fs.CreateOrTruncate, sync=@fs.Full) catch {
+    err => {
+      remove_quietly(tmp)
+      return Err(Io(err.to_string()))
+    }
+  }
+  @fs.rename(tmp, path, replace=overwrite) catch {
+    err => {
+      remove_quietly(tmp)
+      let exists = @fs.exists(path) catch { _ => false }
+      if !overwrite && exists {
+        return Err(AlreadyExists(path))
+      }
+      return Err(Io(err.to_string()))
+    }
+  }
+  Ok(())
+}
+
+///|
 /// Write `content` to `path` atomically.
 ///
 /// The content is first written to the sibling temporary file
@@ -90,38 +151,7 @@ pub async fn atomic_write_text(
   content : String,
   overwrite~ : Bool = false,
 ) -> Result[Unit, FsError] {
-  if path.length() == 0 {
-    return Err(NotSafePath("target path is empty"))
-  }
-  if path.contains_code_unit(0) {
-    return Err(NotSafePath("target path contains a NUL byte"))
-  }
-  if !overwrite {
-    let exists = @fs.exists(path) catch {
-      err => return Err(Io(err.to_string()))
-    }
-    if exists {
-      return Err(AlreadyExists(path))
-    }
-  }
-  let tmp = path + ".moonwiki-tmp"
-  @fs.write_text(tmp, content, create_mode=@fs.CreateOrTruncate, sync=@fs.Full) catch {
-    err => {
-      remove_quietly(tmp)
-      return Err(Io(err.to_string()))
-    }
-  }
-  @fs.rename(tmp, path, replace=overwrite) catch {
-    err => {
-      remove_quietly(tmp)
-      let exists = @fs.exists(path) catch { _ => false }
-      if !overwrite && exists {
-        return Err(AlreadyExists(path))
-      }
-      return Err(Io(err.to_string()))
-    }
-  }
-  Ok(())
+  atomic_write_bytes(path, @utf8.encode(content), overwrite~)
 }
 
 ///|

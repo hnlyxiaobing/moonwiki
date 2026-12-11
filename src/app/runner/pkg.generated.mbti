@@ -10,11 +10,21 @@ import {
 }
 
 // Values
+pub let journal_token_committed : String
+
+pub let journal_token_done : String
+
+pub let journal_token_prepared : String
+
+pub fn milestone_of_record_kind(String) -> Result[JournalMilestone?, String]
+
 pub fn node_id_for_path(@graph.PackagePath) -> NodeId
 
 pub fn parse_provider_failure(String) -> RetryClass
 
 pub fn parse_provider_retry_after_ms(String) -> Int64
+
+pub fn plan_recovery(RecoveryEvidence) -> RecoveryAction
 
 pub fn snapshot_has_source(@model.Snapshot) -> Bool
 
@@ -79,6 +89,14 @@ pub fn DAGNode::mark_cancelled(Self) -> Unit
 pub fn DAGNode::payload(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) enum JournalMilestone {
+  NoJournal
+  Prepared
+  Committed
+  Done
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct NodeId {
   id : String
 }
@@ -115,6 +133,25 @@ pub fn PublishTransaction::partial_publish(Self, String) -> Result[Unit, RunnerE
 pub fn PublishTransaction::phase(Self) -> PublishPhase
 pub fn PublishTransaction::run_id(Self) -> String
 pub fn PublishTransaction::start(String, BudgetLedger) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RecoveryAction {
+  DiscardUncommitted
+  CompleteCommit
+  RestorePrevious
+  FullRebuild(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RecoveryEvidence {
+  milestone : JournalMilestone
+  expected_targets : Int32
+  applied_targets : Int32
+  completable_targets : Int32
+  restorable_applied_targets : Int32
+  unknown_targets : Int32
+}
+pub fn RecoveryEvidence::is_consistent(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Reserve {

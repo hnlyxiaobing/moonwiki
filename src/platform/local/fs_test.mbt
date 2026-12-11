@@ -137,3 +137,50 @@ test "resolve_under rejects traversal and absolute targets" {
     Err(e) => assert_true(e is @local.AbsolutePath, msg=e.message())
   }
 }
+
+///|
+async test "atomic write persists LF bytes verbatim on every platform" {
+  let dir = temp_dir("moonwiki-fs-lf-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/page.md"
+  let content = "title: 中文\n\nbody line\n"
+  match @local.atomic_write_text(path, content) {
+    Ok(_) => ()
+    Err(e) => fail("unexpected error: " + e.message())
+  }
+  let raw = @fs.read_binary(path)
+  inspect(raw.length(), content=@utf8.encode(content).length().to_string())
+  // No newline translation: the on-disk bytes are exactly the UTF-8 bytes.
+  let expected = @utf8.encode(content)
+  let mut index = 0
+  while index < expected.length() {
+    assert_true(raw[index] == expected[index], msg="byte mismatch at " + index.to_string())
+    index = index + 1
+  }
+  let text = @utf8.decode_lossy(raw)
+  assert_true(@local.is_lf_only(text), msg="generated artifact must be LF-only")
+}
+
+///|
+async test "atomic_write_bytes replaces and refuses overwrite like the text variant" {
+  let dir = temp_dir("moonwiki-fs-bytes-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let path = dir + "/state.json"
+  let first = @utf8.encode("{\"v\":1}")
+  let second = @utf8.encode("{\"v\":2}")
+  match @local.atomic_write_bytes(path, first) {
+    Ok(_) => ()
+    Err(e) => fail("unexpected error: " + e.message())
+  }
+  inspect(@utf8.decode_lossy(@fs.read_binary(path)), content="{\"v\":1}")
+  match @local.atomic_write_bytes(path, second) {
+    Ok(_) => fail("overwrite must be rejected without explicit consent")
+    Err(e) => assert_true(e is @local.AlreadyExists(_), msg=e.message())
+  }
+  match @local.atomic_write_bytes(path, second, overwrite=true) {
+    Ok(_) => ()
+    Err(e) => fail("unexpected error: " + e.message())
+  }
+  inspect(@utf8.decode_lossy(@fs.read_binary(path)), content="{\"v\":2}")
+  assert_false(@fs.exists(path + ".moonwiki-tmp"))
+}

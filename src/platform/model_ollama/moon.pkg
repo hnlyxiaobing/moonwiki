@@ -1,0 +1,24 @@
+// platform/model_ollama: Ollama `/api/chat` adapter for the frozen `api:spi`
+// `ModelProvider` boundary (platform zone, architecture 4.1 / 5.4).
+//
+// Scope and red lines:
+//   * one synchronous `complete` call = at most one HTTP exchange. The adapter
+//     never retries, never falls back to another model and never rewrites the
+//     prompt: retry decisions belong to `app/runner`.
+//   * the exchange is delegated to `platform/local`'s `send_http` (through a
+//     package-private transport seam so L0 tests stay offline). This package
+//     never owns an HTTP client, a clock, a global event loop or mutable
+//     module-level state.
+//   * a bearer token is a memory-only secret: it is injected into one request
+//     header and never appears in the URL, an error string, `describe` output
+//     or derived `Debug` (none of the public types derive `Debug`).
+//   * `base_url`, proxy, CA bundle and timeout come only from an already
+//     validated, trusted `NetworkConfig`; declared capabilities come from
+//     trusted configuration, never from a hardcoded model name or price.
+//
+// It implements an `api:spi` Port only and does not import app/cli/root-api/eval.
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+  "moonbitlang/core/json",
+}

@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/platform/model_ollama"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) enum OllamaAuth {
+  NoAuth
+  Bearer(String)
+}
+
+pub struct OllamaConfig {
+  // private fields
+}
+pub fn OllamaConfig::auth_mode(Self) -> String
+pub fn OllamaConfig::capabilities(Self) -> @spi.ModelCapabilities
+pub fn OllamaConfig::default_model(Self) -> String?
+pub fn OllamaConfig::describe(Self) -> String
+pub fn OllamaConfig::new(@local.NetworkConfig, @spi.ModelCapabilities) -> Self
+pub fn OllamaConfig::with_auth(Self, OllamaAuth) -> Self
+pub fn OllamaConfig::with_default_model(Self, String) -> Self
+
+pub struct OllamaProvider {
+  // private fields
+}
+pub fn OllamaProvider::capabilities(Self) -> @spi.ModelCapabilities
+pub fn[T : @spi.CancellationToken] OllamaProvider::complete(Self, @spi.ModelRequest, T) -> Result[@spi.ModelResponse, @spi.SpiError]
+pub fn OllamaProvider::describe(Self) -> String
+pub fn OllamaProvider::new(OllamaConfig) -> Result[Self, @spi.SpiError]
+pub impl @spi.ModelProvider for OllamaProvider
+
+// Type aliases
+
+// Traits

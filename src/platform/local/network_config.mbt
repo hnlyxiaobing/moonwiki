@@ -1,10 +1,12 @@
 // platform/local: HTTP/TLS client configuration (no handshake here).
 //
-// This module only *validates and holds* the network configuration for a
-// future HTTP client. It never connects, never performs a TLS handshake and
-// never reads a credential value from the environment. Secrets are only
-// accepted through in-memory setters and are excluded from `describe`/errors,
-// so they cannot leak into logs, argv or cache keys.
+// This module only *validates and holds* the network configuration; the
+// synchronous HTTP client that consumes it lives in `http.mbt` (`send_http`
+// reads the timeout, proxy and CA bundle from here). This file never connects,
+// never performs a TLS handshake and never reads a credential value from the
+// environment. Secrets are only accepted through in-memory setters and are
+// excluded from `describe`/errors, so they cannot leak into logs, argv or cache
+// keys.
 //
 // Trust boundary (architecture §4.1, product spec §13): `base_url`, proxy, CA
 // bundle and the API-key *environment variable name* come from user-level
@@ -59,6 +61,7 @@ pub struct NetworkConfig {
   priv ca_bundle : String?
   priv timeout_ms : Int32
   priv api_key_env : String?
+  priv proxy_username : String?
   priv proxy_password : String?
 }
 
@@ -81,6 +84,7 @@ pub fn NetworkConfig::new(
     ca_bundle: None,
     timeout_ms: 30000,
     api_key_env: None,
+    proxy_username: None,
     proxy_password: None,
   })
 }
@@ -141,6 +145,19 @@ pub fn NetworkConfig::with_api_key_env(
 }
 
 ///|
+/// Supply the proxy user name in memory (never from the URL).
+///
+/// Additive M2 extension: the proxy password alone cannot authenticate against
+/// an enterprise proxy that requires `user:password`. The value is memory-only
+/// and deliberately absent from `describe` and every error.
+pub fn NetworkConfig::with_proxy_username(
+  self : NetworkConfig,
+  username : String,
+) -> NetworkConfig {
+  { ..self, proxy_username: Some(username), }
+}
+
+///|
 /// Supply the proxy password in memory (never from the URL).
 ///
 /// The value is returned by [`NetworkConfig::proxy_password`] for the HTTP
@@ -180,6 +197,24 @@ pub fn NetworkConfig::timeout_ms(self : NetworkConfig) -> Int32 {
 /// The configured API-key environment variable name, if any.
 pub fn NetworkConfig::api_key_env(self : NetworkConfig) -> String? {
   self.api_key_env
+}
+
+///|
+/// The in-memory proxy user name for authentication.
+///
+/// This value is only used to build the proxy Basic-auth header; it is never
+/// logged and never used in a cache key.
+pub fn NetworkConfig::proxy_username(self : NetworkConfig) -> String? {
+  self.proxy_username
+}
+
+///|
+/// Whether an in-memory proxy user name is configured.
+pub fn NetworkConfig::has_proxy_username(self : NetworkConfig) -> Bool {
+  match self.proxy_username {
+    Some(_) => true
+    None => false
+  }
 }
 
 ///|

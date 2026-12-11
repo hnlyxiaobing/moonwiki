@@ -2,15 +2,20 @@
 //
 // Scope (architecture §4.1 / §4.2): filesystem atomic writes, process
 // execution, workspace locking, journal persistence, user directory
-// resolution and HTTP/TLS client configuration.
+// resolution and the synchronous HTTP/TLS client.
 //
 // These are implementation details of the platform zone, NOT public Ports:
 // the package must not be re-exported as a stable SPI, and it must not import
 // `app`, `cli`, the root `api` or `eval`.
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/os_error",
   "moonbitlang/core/async/process",
+  "moonbitlang/core/async/tls",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
 }
@@ -20,3 +25,13 @@ import {
   "moonbitlang/core/async/fs",
   "moonbitlang/core/encoding/utf8",
 } for "test"
+
+// Loopback fixtures for the synchronous client live in whitebox tests: they
+// need the private async core (server and client share one event loop) and
+// must not widen the public surface of this package.
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
+} for "wbtest"

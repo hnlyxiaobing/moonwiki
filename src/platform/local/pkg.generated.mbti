@@ -8,6 +8,10 @@ import {
 // Values
 pub async fn atomic_write_text(String, String, overwrite? : Bool) -> Result[Unit, FsError]
 
+pub fn classify_status(Int32) -> RetryClass
+
+pub fn encode_provider_failure(RetryClass, Int32, Int32, String) -> String
+
 pub fn is_reserved_name(String) -> Bool
 
 pub fn is_safe_relative(String) -> Bool
@@ -21,6 +25,10 @@ pub async fn read_text_head(String, Int32) -> Result[(String, Bool), FsError]
 pub fn resolve_under(String, String) -> Result[String, PathError]
 
 pub async fn run_command(String, Array[String], cwd? : String, output_limit_bytes? : Int32) -> Result[CommandOutput, ProcessError]
+
+pub fn send_http(NetworkConfig, HttpRequest, (() -> Bool)?) -> Result[HttpResponse, HttpError]
+
+pub fn sleep_blocking(Int32) -> Unit
 
 // Errors
 
@@ -62,6 +70,48 @@ pub enum HttpConfigError {
 }
 pub fn HttpConfigError::message(Self) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) enum HttpError {
+  Timeout(Int32)
+  Transport(String)
+  Tls(String)
+  Protocol(String)
+  InvalidConfig(String)
+  Cancelled
+  BodyRead(String)
+}
+pub fn HttpError::message(Self) -> String
+pub fn HttpError::provider_message(Self) -> String
+pub fn HttpError::retry_class(Self) -> RetryClass
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HttpMethod {
+  Get
+  Post
+}
+
+pub struct HttpRequest {
+  // private fields
+}
+pub fn HttpRequest::body(Self) -> String?
+pub fn HttpRequest::describe(Self) -> String
+pub fn HttpRequest::headers(Self) -> ArrayView[(String, String)]
+pub fn HttpRequest::http_method(Self) -> HttpMethod
+pub fn HttpRequest::make(HttpMethod, String, headers? : Array[(String, String)], body? : String) -> Result[Self, HttpError]
+pub fn HttpRequest::url(Self) -> String
+
+pub struct HttpResponse {
+  // private fields
+}
+pub fn HttpResponse::body(Self) -> String
+pub fn HttpResponse::describe(Self) -> String
+pub fn HttpResponse::header(Self, String) -> String?
+pub fn HttpResponse::headers(Self) -> ArrayView[(String, String)]
+pub fn HttpResponse::is_success(Self) -> Bool
+pub fn HttpResponse::make(Int32, Array[(String, String)], String) -> Self
+pub fn HttpResponse::retry_after_ms(Self) -> Int32
+pub fn HttpResponse::status(Self) -> Int32
+
 pub struct Journal {
   // private fields
 }
@@ -102,14 +152,17 @@ pub fn NetworkConfig::base_url(Self) -> String
 pub fn NetworkConfig::ca_bundle(Self) -> String?
 pub fn NetworkConfig::describe(Self) -> String
 pub fn NetworkConfig::has_proxy_password(Self) -> Bool
+pub fn NetworkConfig::has_proxy_username(Self) -> Bool
 pub fn NetworkConfig::new(String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::proxy(Self) -> String?
 pub fn NetworkConfig::proxy_password(Self) -> String?
+pub fn NetworkConfig::proxy_username(Self) -> String?
 pub fn NetworkConfig::timeout_ms(Self) -> Int32
 pub fn NetworkConfig::with_api_key_env(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_ca_bundle(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy_password(Self, String) -> Self
+pub fn NetworkConfig::with_proxy_username(Self, String) -> Self
 pub fn NetworkConfig::with_timeout_ms(Self, Int32) -> Result[Self, HttpConfigError]
 
 #derive(Eq, @debug.Debug)
@@ -133,6 +186,21 @@ pub enum ProcessError {
   InvalidLimit(Int32)
 }
 pub fn ProcessError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RetryClass {
+  RetryableRateLimit
+  RetryableServer
+  RetryableTimeout
+  FatalAuth
+  FatalRequest
+  FatalConfig
+  FatalProtocol
+  FatalTransport
+  FatalUnknown
+}
+pub fn RetryClass::is_retryable(Self) -> Bool
+pub fn RetryClass::token(Self) -> String
 
 #derive(Eq, @debug.Debug)
 type UrlIssue

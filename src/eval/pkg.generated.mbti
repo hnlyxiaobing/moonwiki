@@ -12,15 +12,35 @@ pub fn assess() -> Result[EvalReport, EvalError]
 
 pub fn assess_fixture(String) -> Result[EvalReport, EvalError]
 
+pub fn assess_localization(String) -> Result[LocalizationReport, JudgeError]
+
+pub fn assess_localization_page(String, SupportPage) -> LocalizationReport
+
 pub fn assess_record() -> Result[EvalReport, EvalError]
 
 pub fn assess_replay(Array[RecordedExchange]) -> Result[EvalReport, EvalError]
+
+pub fn assess_rubric(String) -> Result[RubricReport, JudgeError]
+
+pub fn assess_rubric_cached(String, JudgeConfig, Int32, JudgeCache) -> Result[RubricReport, JudgeError]
+
+pub fn assess_support(String) -> Result[SupportReport, JudgeError]
+
+pub fn build_judge_replay(Array[@spi.ModelRequest], Array[@spi.ModelResponse]) -> @spi.ReplayModelProvider
 
 pub fn build_replay_from_exchanges(Array[RecordedExchange]) -> @spi.ReplayModelProvider
 
 pub fn build_replay_model(Array[@spi.ModelRequest], Array[@spi.ModelResponse]) -> @spi.ReplayModelProvider
 
+pub fn builtin_rubric() -> Rubric
+
 pub fn builtin_script() -> Array[@spi.ModelResponse]
+
+pub fn default_rubric_judge_config() -> JudgeConfig
+
+pub fn default_rubric_runs() -> Int32
+
+pub fn default_support_judge_config() -> JudgeConfig
 
 pub fn emb_caps() -> @spi.EmbeddingCapabilities
 
@@ -34,18 +54,73 @@ pub fn make_git() -> Result[@spi.FakeGitAccess, EvalError]
 
 pub fn make_options(String) -> Result[@usecases.GenerateOptions, EvalError]
 
+pub fn median_of(Array[Double]) -> Double?
+
 pub fn model_caps() -> @spi.ModelCapabilities
 
 pub fn parse_recording(String) -> Result[Array[RecordedExchange], EvalError]
+
+pub fn parse_rubric_judge_output(Rubric, String) -> Result[Array[DimensionGrade], String]
+
+pub fn parse_support_judge_output(String) -> Result[(Array[(String, SupportVerdict)], Array[String]), String]
+
+pub fn parse_support_verdict(String) -> SupportVerdict?
+
+pub fn population_variance(Array[Double]) -> Double?
+
+pub fn rubric_fixture(String) -> Result[RubricFixture, JudgeError]
+
+pub fn rubric_fixture_script(RubricFixture, Int32) -> Array[@spi.ModelResponse]
+
+pub fn rubric_judge_fingerprint(JudgeConfig, Rubric) -> String
+
+pub fn rubric_prompt_version() -> String
+
+pub fn rubric_score(Rubric, Array[DimensionGrade]) -> Result[Double, JudgeError]
+
+pub fn rubric_scoring_rule() -> String
+
+pub fn rubric_system_prompt(Rubric) -> String
+
+pub fn rubric_user_prompt(Rubric, String, String) -> String
 
 pub fn run_recording(Array[@spi.ModelResponse], @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
 
 pub fn run_replay(@spi.ReplayModelProvider, @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
 
+pub fn[M : @spi.ModelProvider] run_rubric_with_provider(RubricFixture, Rubric, JudgeConfig, Int32, M, JudgeCache) -> Result[RubricReport, JudgeError]
+
+pub fn[M : @spi.ModelProvider] run_support_with_provider(SupportFixture, JudgeConfig, M) -> Result[SupportReport, JudgeError]
+
+pub fn scripted_model_response(String) -> @spi.ModelResponse
+
+pub fn support_fixture(String) -> Result[SupportFixture, JudgeError]
+
+pub fn support_fixture_script(SupportFixture) -> Array[@spi.ModelResponse]
+
+pub fn support_judge_fingerprint(JudgeConfig) -> String
+
+pub fn support_prompt_version() -> String
+
+pub fn support_system_prompt() -> String
+
+pub fn support_user_prompt(SupportPage) -> String
+
 // Errors
 
 // Types and methods
 type Args
+
+pub(all) struct Assertion {
+  id : String
+  text : String
+  evidence_ids : Array[String]
+}
+
+pub(all) struct DimensionGrade {
+  id : String
+  grade : Int32
+}
 
 pub(all) enum EvalError {
   InvalidFixture(String)
@@ -74,6 +149,96 @@ pub(all) struct EvalReport {
 }
 pub fn EvalReport::to_json(Self) -> String
 
+pub(all) struct EvidenceSpan {
+  evidence_id : String
+  path : String
+  snapshot_id : String
+  start_line : Int32
+  end_line : Int32
+  excerpt : String
+}
+
+pub struct JudgeCache {
+  entries : Array[JudgeCacheEntry]
+  mut last_fingerprint : String?
+  invalidations : Array[String]
+}
+pub fn JudgeCache::entry_count(Self) -> Int32
+pub fn JudgeCache::invalidation_count(Self) -> Int32
+pub fn JudgeCache::make() -> Self
+
+type JudgeCacheEntry
+
+pub(all) struct JudgeConfig {
+  model : String
+  revision : String
+  temperature : Double
+  prompt_version : String
+}
+pub fn JudgeConfig::make(String, String, Double, String) -> Result[Self, JudgeError]
+
+pub(all) enum JudgeError {
+  InvalidConfig(String)
+  InvalidRubric(String)
+  InvalidFixture(String)
+  InvalidJudgeOutput(String)
+  ReplayFailed(String)
+  ScriptExhausted(String)
+  ProviderFailed(String)
+}
+pub fn JudgeError::kind(Self) -> String
+pub fn JudgeError::message(Self) -> String
+pub fn JudgeError::to_json(Self) -> String
+
+pub(all) struct LocalizationReferenceReport {
+  assertion_id : String
+  evidence_id : String
+  path : String?
+  verdict : LocalizationVerdict
+}
+
+pub(all) struct LocalizationReport {
+  fixture : String
+  page_id : String
+  snapshot_id : String
+  reference_count : Int32
+  valid_count : Int32
+  invalid_count : Int32
+  localization_rate : Double?
+  references : Array[LocalizationReferenceReport]
+  passed : Bool
+  status : String
+  notes : Array[String]
+  failures : Array[String]
+}
+pub fn LocalizationReport::to_json(Self) -> String
+
+pub(all) enum LocalizationVerdict {
+  Valid
+  EmptyEvidenceId
+  UnknownEvidenceId
+  PathNotInSnapshot
+  SnapshotMismatch
+  LineOutOfRange
+}
+pub fn LocalizationVerdict::is_valid(Self) -> Bool
+pub fn LocalizationVerdict::to_string(Self) -> String
+
+pub(all) struct ManualSample {
+  assertion_id : String
+  reviewer : String
+  verdict : String?
+}
+
+pub(all) struct ManualSampleReport {
+  assertion_id : String
+  sampled : Bool
+  reviewed : Bool
+  reviewer : String
+  verdict : String?
+  matches_judge : Bool?
+}
+
 pub(all) struct RecordedExchange {
   key : String
   response : @spi.ModelResponse
@@ -81,6 +246,85 @@ pub(all) struct RecordedExchange {
 
 #derive(Eq, @json.FromJson, @json.ToJson)
 type RecordingEntry
+
+pub(all) struct Rubric {
+  id : String
+  version : String
+  dimensions : Array[RubricDimension]
+  min_grade : Int32
+  max_grade : Int32
+}
+pub fn Rubric::dimension(Self, String) -> RubricDimension?
+pub fn Rubric::weight_total(Self) -> Int32
+
+pub(all) struct RubricDimension {
+  id : String
+  label : String
+  weight : Int32
+}
+
+pub(all) struct RubricDimensionReport {
+  id : String
+  weight : Int32
+  median_grade : Double?
+  score : Double?
+}
+
+pub(all) struct RubricFixture {
+  name : String
+  pages : Array[RubricFixturePage]
+  expected_aggregate : Double?
+}
+
+pub(all) struct RubricFixturePage {
+  page_id : String
+  markdown : String
+  outputs_by_run : Array[String]
+  expected_score : Double?
+  expected_variance : Double?
+}
+
+pub(all) struct RubricPageReport {
+  page_id : String
+  scored : Bool
+  run_scores : Array[Double?]
+  score : Double?
+  variance : Double?
+  samples : Int32
+  unscored : Int32
+  expected_score : Double?
+  expected_variance : Double?
+  matches_expected : Bool
+  dimensions : Array[RubricDimensionReport]
+  reasons : Array[String]
+}
+
+pub(all) struct RubricReport {
+  fixture : String
+  rubric_id : String
+  rubric_version : String
+  judge : JudgeConfig
+  judge_fingerprint : String
+  runs : Int32
+  page_count : Int32
+  scoring_rule : String
+  pages : Array[RubricPageReport]
+  aggregate_run_scores : Array[Double?]
+  aggregate_score : Double?
+  aggregate_variance : Double?
+  expected_aggregate_score : Double?
+  aggregate_matches_expected : Bool
+  unscored_pages : Int32
+  cache_hits : Int32
+  cache_misses : Int32
+  cache_invalidations : Array[String]
+  passed : Bool
+  status : String
+  baseline_status : String
+  notes : Array[String]
+  failures : Array[String]
+}
+pub fn RubricReport::to_json(Self) -> String
 
 pub(all) struct RunOutcome {
   report : @usecases.GenerateReport
@@ -90,6 +334,71 @@ pub(all) struct RunOutcome {
   tokens_output : Int32
   tokens_total : Int32
 }
+
+pub(all) struct SnapshotFile {
+  path : String
+  line_count : Int32
+}
+
+pub(all) struct SupportAssertionReport {
+  id : String
+  verdict : String
+  support_score : Double?
+  evidence_ids : Array[String]
+  unscored_reason : String?
+}
+
+pub(all) struct SupportFixture {
+  name : String
+  page : SupportPage
+  judge_output : String
+  expected_support_rate : Double?
+}
+
+pub(all) struct SupportPage {
+  page_id : String
+  markdown : String
+  snapshot_id : String
+  snapshot_files : Array[SnapshotFile]
+  evidence : Array[EvidenceSpan]
+  assertions : Array[Assertion]
+  manual_samples : Array[ManualSample]
+}
+
+pub(all) struct SupportReport {
+  fixture : String
+  page_id : String
+  judge : JudgeConfig
+  judge_fingerprint : String
+  runs : Int32
+  assertions : Array[SupportAssertionReport]
+  judged : Int32
+  supported : Int32
+  partial : Int32
+  unsupported : Int32
+  unscored : Int32
+  support_rate : Double?
+  expected_support_rate : Double?
+  matches_expected : Bool
+  manual_samples : Array[ManualSampleReport]
+  manual_sampled : Int32
+  manual_reviewed : Int32
+  manual_agreements : Int32
+  manual_disagreements : Int32
+  passed : Bool
+  status : String
+  notes : Array[String]
+  failures : Array[String]
+}
+pub fn SupportReport::to_json(Self) -> String
+
+pub(all) enum SupportVerdict {
+  Supported
+  Partial
+  Unsupported
+}
+pub fn SupportVerdict::score(Self) -> Double
+pub fn SupportVerdict::to_string(Self) -> String
 
 // Type aliases
 

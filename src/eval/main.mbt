@@ -11,34 +11,47 @@ struct Args {
   mode : String
   fixture : String
   replay_file : String?
+  runs : Int32
   help : Bool
 }
 
 ///|
 fn print_usage() -> Unit {
-  eprintln("moonwiki-eval: offline Recording/Replay evaluator")
+  eprintln("moonwiki-eval: offline Recording/Replay and L3 evaluator")
   eprintln("")
   eprintln("USAGE:")
   eprintln(
-    "  moonwiki-eval [--mode run|record|replay] [--fixture NAME] [--replay-file PATH] [--json]",
+    "  moonwiki-eval [--mode run|record|replay|rubric|support|localization] [--fixture NAME] [--replay-file PATH] [--runs N] [--json]",
   )
   eprintln("  moonwiki-eval --help")
   eprintln("")
   eprintln("MODES:")
   eprintln(
-    "  run     (default) assess an offline fixture: record + replay + determinism",
+    "  run           (default) assess an offline fixture: record + replay + determinism",
   )
   eprintln(
-    "  record  run the fixture and print the recording JSON array to stdout",
+    "  record        run the fixture and print the recording JSON array to stdout",
   )
   eprintln(
-    "  replay  load --replay-file and verify every pipeline request hits it",
+    "  replay        load --replay-file and verify every pipeline request hits it",
+  )
+  eprintln(
+    "  rubric        L3 fixed-rubric judge report (offline calibration fixture)",
+  )
+  eprintln(
+    "  support       L3 assertion-support report (offline calibration fixture)",
+  )
+  eprintln(
+    "  localization  reference-localization report (offline calibration fixture)",
   )
   eprintln("")
   eprintln("OPTIONS:")
-  eprintln("  --fixture NAME      fixture name (default: default)")
+  eprintln("  --fixture NAME      fixture name (default depends on mode)")
   eprintln(
     "  --replay-file PATH  recording JSON to replay (required for --mode replay)",
+  )
+  eprintln(
+    "  --runs N            judge repetitions per page for --mode rubric (default: 3)",
   )
   eprintln(
     "  --json              emit machine-parseable output (always on for reports)",
@@ -47,12 +60,27 @@ fn print_usage() -> Unit {
 }
 
 ///|
+/// The builtin default fixture name for a mode (used when --fixture is absent).
+fn default_fixture_for_mode(mode : String) -> String {
+  if mode == "rubric" {
+    "rubric-calibration"
+  } else if mode == "support" {
+    "support-full"
+  } else if mode == "localization" {
+    "support-full"
+  } else {
+    "default"
+  }
+}
+
+///|
 fn parse_args(argv : Array[String]) -> Result[Args, String] {
   // Accumulate into local mutable bindings; MoonBit struct fields are immutable
   // by default, so we build the Args record at the end.
   let mut mode = "run"
-  let mut fixture = "default"
+  let mut fixture = ""
   let mut replay_file : String? = None
+  let mut runs = default_rubric_runs()
   let mut help = false
   let n = argv.length()
   let mut i : Int32 = 1 // skip argv[0] (program path)
@@ -81,12 +109,29 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       }
       replay_file = Some(argv[i + 1])
       i = i + 1
+    } else if a == "--runs" {
+      if i + 1 >= n {
+        return Err("--runs requires a value")
+      }
+      runs = match int_of_string(argv[i + 1]) {
+        Some(value) => value
+        None => return Err("--runs requires an integer")
+      }
+      if runs < 1 || runs > 100 {
+        return Err("--runs must be in [1, 100]")
+      }
+      i = i + 1
     } else {
       return Err("unknown argument: " + a)
     }
     i = i + 1
   }
-  if mode != "run" && mode != "record" && mode != "replay" {
+  if mode != "run" &&
+    mode != "record" &&
+    mode != "replay" &&
+    mode != "rubric" &&
+    mode != "support" &&
+    mode != "localization" {
     return Err("unknown mode: " + mode)
   }
   if mode == "replay" {
@@ -95,7 +140,32 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       None => return Err("--mode replay requires --replay-file")
     }
   }
-  Ok(Args::{ mode, fixture, replay_file, help, })
+  let resolved_fixture = if fixture.length() == 0 {
+    default_fixture_for_mode(mode)
+  } else {
+    fixture
+  }
+  Ok(Args::{ mode, fixture: resolved_fixture, replay_file, runs, help, })
+}
+
+///|
+/// Parse a non-negative decimal integer without relying on any environment or
+/// locale state. Used only for the `--runs` CLI option.
+fn int_of_string(text : String) -> Int32? {
+  if text.length() == 0 {
+    return None
+  }
+  let mut value = 0
+  for c in text {
+    if c < '0' || c > '9' {
+      return None
+    }
+    if value > 1000 {
+      return None
+    }
+    value = value * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some(value)
 }
 
 // Print the machine-parseable error object to stderr and exit non-zero. Generic
@@ -103,6 +173,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
 
 ///|
 fn[T] fail(e : EvalError) -> T {
+  eprintln(e.to_json())
+  @env.exit(1)
+}
+
+///|
+fn[T] fail_judge(e : JudgeError) -> T {
   eprintln(e.to_json())
   @env.exit(1)
 }
@@ -132,8 +208,7 @@ async fn main {
       Ok(exchanges) => println(exchanges_to_json(exchanges))
       Err(e) => fail(e)
     }
-  } else {
-    // replay
+  } else if args.mode == "replay" {
     let path : String = match args.replay_file {
       Some(p) => p
       None => fail(RecordingFile("--mode replay requires --replay-file"))
@@ -148,6 +223,38 @@ async fn main {
     match assess_replay(exchanges) {
       Ok(report) => println(report.to_json())
       Err(e) => fail(e)
+    }
+  } else if args.mode == "rubric" {
+    let config = default_rubric_judge_config()
+    let fixture = match rubric_fixture(args.fixture) {
+      Ok(value) => value
+      Err(e) => fail_judge(e)
+    }
+    let provider = @spi.RecordingModelProvider::make(
+      model_caps(),
+      rubric_fixture_script(fixture, args.runs),
+    )
+    match
+      run_rubric_with_provider(
+        fixture,
+        builtin_rubric(),
+        config,
+        args.runs,
+        provider,
+        JudgeCache::make(),
+      ) {
+      Ok(report) => println(report.to_json())
+      Err(e) => fail_judge(e)
+    }
+  } else if args.mode == "support" {
+    match assess_support(args.fixture) {
+      Ok(report) => println(report.to_json())
+      Err(e) => fail_judge(e)
+    }
+  } else {
+    match assess_localization(args.fixture) {
+      Ok(report) => println(report.to_json())
+      Err(e) => fail_judge(e)
     }
   }
 }

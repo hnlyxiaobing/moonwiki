@@ -17,6 +17,8 @@ import {
 }
 
 // Values
+pub fn canonical_page_id(String) -> String
+
 pub fn classify_config_key(String) -> ConfigKeyFinding
 
 pub fn diagnose_environment(DiagnosticInput) -> DiagnosticReport
@@ -47,13 +49,29 @@ pub fn from_spi(@spi.SpiError) -> UseCaseError
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] generate(Services[G, M, E, P], GenerateOptions, C) -> Result[GenerateReport, UseCaseError]
 
+pub fn generation_policy_hash(String, String, String) -> String
+
 pub fn make_model_price(String, Int64, Int64) -> Result[ModelPrice, String]
 
 pub fn make_pricing_table(String, String, Array[ModelPrice]) -> PricingTable
 
 pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
 
+pub fn page_content_digest(String) -> String
+
+pub fn page_dependency_files(@model.Snapshot, String) -> Array[(@model.RepoPath, String)]
+
+pub fn page_generation_fingerprint(String, String, String, String, String, String, Array[(String, String)]) -> String
+
+pub let page_index_schema_version : Int32
+
+pub fn page_kind_token(@plan.PageKind) -> String
+
+pub let page_protocol_version : String
+
 pub fn parse_usd_micros(String) -> Result[Int64, String]
+
+pub fn plan_structural_hash(@plan.PlanResult) -> String
 
 pub fn price_per_1k_of_micro_usd_per_million(Int64) -> Double
 
@@ -74,6 +92,8 @@ pub fn scan_repo_config_keys(Array[String]) -> ConfigScan
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] search(Services[G, M, E, P], SearchOptions, C) -> Result[SearchReport, UseCaseError]
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] update(Services[G, M, E, P], UpdateOptions, C) -> Result[UpdateReport, UseCaseError]
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] update_incremental(Services[G, M, E, P], IncrementalUpdateOptions, C) -> Result[IncrementalUpdateReport, UseCaseError]
 
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(Services[G, M, E, P], ValidateOptions, C) -> Result[ValidateReport, UseCaseError]
 
@@ -209,6 +229,50 @@ pub(all) struct GeneratedPage {
   success : Bool
 }
 
+pub(all) struct IncrementalPageProvenance {
+  page_id : String
+  deps : Array[(String, String)]
+  last_generated_hash : String?
+  current_content_hash : String?
+  generation_fingerprint : String?
+  status_token : String
+  source_commit : String?
+}
+pub fn IncrementalPageProvenance::make(String, Array[(String, String)], String?, String?, String?, String, String?) -> Self
+
+pub(all) struct IncrementalUpdateOptions {
+  base : GenerateOptions
+  previous_pages : Array[IncrementalPageProvenance]
+  previous_plan_hash : String?
+  previous_complete : Bool
+  force : Bool
+}
+pub fn IncrementalUpdateOptions::make(GenerateOptions, Array[IncrementalPageProvenance], String?, Bool, Bool) -> Self
+
+pub(all) struct IncrementalUpdateReport {
+  run_id : String
+  snapshot : @model.Snapshot
+  plan : @plan.PlanResult
+  included : Array[String]
+  regenerated : Array[GeneratedPage]
+  preserved : Array[String]
+  manual_preserved : Array[String]
+  failed : Array[String]
+  orphans : Array[String]
+  page_outcomes : Array[UpdatePageOutcome]
+  change_report : @change.ChangeReport
+  coverage : @reporting.CoverageSummary
+  report : @reporting.Report?
+  committed_tokens : Int64
+  committed_cost_cents : Int64
+  publish_phase : @runner.PublishPhase
+  partial : Bool
+  no_change : Bool
+  chunks_built : Int32
+  warnings : Array[String]
+}
+pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
+
 pub(all) struct IndexOptions {
   run_id : String
   source : @spi.Source
@@ -294,6 +358,16 @@ pub(all) struct UpdateOptions {
 }
 pub fn UpdateOptions::make(GenerateOptions, @model.Snapshot, Array[@change.PageState]) -> Self
 pub fn UpdateOptions::with_previous_handle(Self, @spi.SnapshotHandle) -> Self
+
+pub(all) struct UpdatePageOutcome {
+  page_id : String
+  status_token : String
+  last_generated_hash : String?
+  observed_hash : String?
+  generation_fingerprint : String?
+  deps : Array[(String, String)]
+  source_commit : String?
+}
 
 pub(all) struct UpdateReport {
   run_id : String

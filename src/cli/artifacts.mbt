@@ -242,3 +242,64 @@ fn index_artifacts(
 fn index_publish_marker(index_dir : String) -> String {
   index_dir + "/manifest.json"
 }
+
+// ---------------------------------------------------------------------------
+// Incremental update artifacts (task-5)
+// ---------------------------------------------------------------------------
+
+///|
+/// Build the page + navigation artifact group of one incremental update.
+///
+/// Pages follow the report's plan order (`report.included`): a regenerated page
+/// carries its new body, a preserved (or manual-edit-preserved) page reuses the
+/// body already published on disk. A page with no body (failed regeneration and
+/// no previous artifact) is not published and stays out of the navigation, so
+/// `SUMMARY.md` never links a missing page (architecture section 6.1, partial
+/// publication). `report.json`, the BM25 index and the schema-v1 state are
+/// appended by the caller (the state is the terminal marker, applied last).
+fn update_artifacts(
+  out_dir : String,
+  report : @session.IncrementalUpdateReport,
+  preserved_markdown : Array[(String, String)],
+) -> Array[@session.PublishArtifact] {
+  let artifacts : Array[@session.PublishArtifact] = []
+  let entries : Array[NavEntry] = []
+  for page_id in report.included {
+    let mut body : String? = None
+    for page in report.regenerated {
+      if page.success && page.page_id == page_id {
+        body = Some(page.markdown)
+      }
+    }
+    if body == None {
+      for (id, markdown) in preserved_markdown {
+        if id == page_id {
+          body = Some(markdown)
+        }
+      }
+    }
+    match body {
+      None => ()
+      Some(markdown) => {
+        let file = page_ordinal(entries.length()) +
+          "-" +
+          page_slug(page_id) +
+          ".md"
+        artifacts.push(@session.PublishArtifact::{
+          relative: out_dir + "/" + file,
+          content: markdown,
+        })
+        entries.push(NavEntry::{
+          title: page_title(markdown, page_id),
+          file,
+          markdown,
+        })
+      }
+    }
+  }
+  artifacts.push(@session.PublishArtifact::{
+    relative: out_dir + "/SUMMARY.md",
+    content: render_summary(entries),
+  })
+  artifacts
+}

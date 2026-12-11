@@ -467,3 +467,352 @@ pub fn[
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// update (incremental, AC-4)
+// ---------------------------------------------------------------------------
+
+///|
+/// One published wiki page candidate found in the output directory.
+///
+/// The incremental path locates an already-published page by its deterministic
+/// slug suffix (the ordinal prefix depends on the current plan order), so a page
+/// whose order shifted is still recognised. An ambiguous match (two files with
+/// the same slug suffix) yields no candidate: the page is then regenerated
+/// instead of guessing which file is the real artifact.
+fn[FS : FileSystem] published_page_index(
+  fs : FS,
+  out_dir : String,
+) -> Array[(String, String)] {
+  let names = match FileSystem::list_dir(fs, out_dir) {
+    Ok(names) => names
+    Err(_) => []
+  }
+  let out : Array[(String, String)] = []
+  for name in names {
+    out.push((name, out_dir + "/" + name))
+  }
+  out
+}
+
+///|
+/// The unique published file path of one page, or None when it is missing or
+/// ambiguous.
+fn published_page_path(
+  index : Array[(String, String)],
+  page_id : String,
+) -> String? {
+  let suffix = "-" + page_slug(page_id) + ".md"
+  let matches : Array[String] = []
+  for (name, path) in index {
+    if name.has_suffix(suffix) {
+      matches.push(path)
+    }
+  }
+  if matches.length() == 1 {
+    Some(matches[0])
+  } else {
+    None
+  }
+}
+
+///|
+/// The content digest of the page artifact currently on disk (manual-edit
+/// detection base). None when the artifact is missing or ambiguous.
+fn[FS : FileSystem] published_page_hash(
+  fs : FS,
+  index : Array[(String, String)],
+  page_id : String,
+) -> String? {
+  match published_page_path(index, page_id) {
+    None => None
+    Some(path) =>
+      match FileSystem::read_file(fs, path) {
+        Ok(content) => Some(@session.page_content_digest(content))
+        Err(_) => None
+      }
+  }
+}
+
+///|
+/// The body of the page artifact currently on disk. None when missing.
+fn[FS : FileSystem] published_page_body(
+  fs : FS,
+  index : Array[(String, String)],
+  page_id : String,
+) -> String? {
+  match published_page_path(index, page_id) {
+    None => None
+    Some(path) =>
+      match FileSystem::read_file(fs, path) {
+        Ok(content) => Some(content)
+        Err(_) => None
+      }
+  }
+}
+
+///|
+/// Print the human summary of one incremental update run.
+fn print_incremental_update_summary(
+  report : @session.IncrementalUpdateReport,
+  io : Stdio,
+) -> Unit {
+  io.out("run_id: " + report.run_id)
+  io.out("no_change: " + report.no_change.to_string())
+  io.out("regenerated: " + report.regenerated_count().to_string())
+  io.out("preserved: " + report.preserved.length().to_string())
+  io.out("needs_review: " + report.manual_preserved.length().to_string())
+  io.out("orphans: " + report.orphans.length().to_string())
+  io.out("chunks_built: " + report.chunks_built.to_string())
+  io.out("partial: " + report.partial.to_string())
+  if report.committed_tokens > 0L {
+    io.out(
+      "tokens: " +
+      report.committed_tokens.to_string() +
+      " cost_cents: " +
+      report.committed_cost_cents.to_string(),
+    )
+  }
+  for page_id in report.manual_preserved {
+    io.err(
+      "warning: manual edit preserved, review required: " +
+      page_id +
+      " (use --force to overwrite)",
+    )
+  }
+  for orphan in report.orphans {
+    io.err("warning: page no longer planned (file left untouched): " + orphan)
+  }
+  print_warnings(report.warnings, io)
+}
+
+///|
+/// Drive `update` with the incremental, state-v1 driven engine and materialize
+/// its artifacts through the durable publish transaction (state last).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_update_persist(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  run_update_persist_at(f, session, fs, io, rc, ".")
+}
+
+///|
+/// [`run_update_persist`] with an explicit workspace root (the directory the
+/// artifact-relative paths, the state file and the publish transaction are
+/// resolved against). The production cli uses the current working directory;
+/// tests use a temporary directory.
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_update_persist_at(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+  workspace_root : String,
+) -> CliOutcome {
+  let base = match
+    build_generate_options(
+      generate_flags_of_update(f),
+      "moonwiki-cli",
+      "1970-01-01T00:00:00Z",
+    ) {
+    Ok(o) => o
+    Err(c) => {
+      report_outcome(c, io)
+      return c
+    }
+  }
+  // A dry run promises "no writes": it keeps the historical zero-write,
+  // zero-model behaviour and never reads/advances the state.
+  if f.dry_run {
+    return run_update(f, session, io, rc)
+  }
+  let out_dir = "wiki"
+  match recover_workspace_seam(fs, workspace_root, io) {
+    Ok(_) => ()
+    Err(c) => return c
+  }
+  // A corrupt / future-major state stops here with the explicit rebuild path
+  // (exit 2) and is never silently overwritten.
+  let previous_state = match read_previous_state_seam(fs, workspace_root, io) {
+    Ok(state) => state
+    Err(c) => return c
+  }
+  match previous_state {
+    None =>
+      io.err(
+        "warning: no workspace state under " +
+        workspace_root +
+        "; performing a full rebuild (every planned page is generated)",
+      )
+    Some(_) => ()
+  }
+  let published = published_page_index(fs, out_dir)
+  // The manual-edit base is the artifact currently on disk, so it must be read
+  // before the run (the run may overwrite it).
+  let current_hashes : Array[(String, String?)] = []
+  match previous_state {
+    Some(state) =>
+      for page in state.pages {
+        current_hashes.push(
+          (page.page_id, published_page_hash(fs, published, page.page_id)),
+        )
+      }
+    None => ()
+  }
+  let opts = match previous_state {
+    Some(state) =>
+      @session.incremental_update_options(base, state, current_hashes, f.force)
+    None => @session.fresh_incremental_update_options(base, f.force)
+  }
+  match session.update_incremental(opts, rc) {
+    Err(e) => {
+      io.err("error: " + e.message())
+      SessionFailed(e)
+    }
+    Ok(report) => {
+      // 1. Next workspace state (schema v1) from the run's provenance.
+      let state = match
+        @session.workspace_state_from_update(
+          report,
+          previous_state,
+          base.model_name,
+          base.provider,
+          base.language,
+        ) {
+        Ok(state) => state
+        Err(e) => {
+          let failure = Internal(
+            "cannot build the workspace state from the update report: " +
+            e.message(),
+          )
+          report_outcome(failure, io)
+          return failure
+        }
+      }
+      // 2. Page + navigation artifacts: regenerated pages carry the new body,
+      //    preserved pages reuse the body already on disk.
+      let preserved_ids : Array[String] = []
+      for page_id in report.preserved {
+        preserved_ids.push(page_id)
+      }
+      for page_id in report.manual_preserved {
+        preserved_ids.push(page_id)
+      }
+      let preserved_bodies : Array[(String, String)] = []
+      for page_id in preserved_ids {
+        match published_page_body(fs, published, page_id) {
+          Some(body) => preserved_bodies.push((page_id, body))
+          None =>
+            io.err(
+              "warning: preserved page artifact is missing on disk: " + page_id,
+            )
+        }
+      }
+      let artifacts = update_artifacts(out_dir, report, preserved_bodies)
+      // 3. report.json (the update statistics).
+      match @session.incremental_report_json(report) {
+        Some(json) =>
+          artifacts.push(@session.PublishArtifact::{
+            relative: out_dir + "/report.json",
+            content: json,
+          })
+        None => ()
+      }
+      // 4. BM25 index side product (zero model calls).
+      let index_options = @session.IndexOptions::{
+        run_id: base.run_id,
+        source: base.source,
+        inventory_policy: base.inventory_policy,
+      }
+      match session.export_index(index_options, rc) {
+        Ok(exported) =>
+          for artifact in index_artifacts(".moonwiki/index", exported) {
+            artifacts.push(artifact)
+          }
+        Err(e) => io.err("warning: BM25 index export failed: " + e.message())
+      }
+      // 5. The schema-v1 state is the terminal marker (applied last).
+      artifacts.push(@session.PublishArtifact::{
+        relative: @session.workspace_state_relative,
+        content: state.to_json(),
+      })
+      match
+        publish_artifacts_seam(
+          fs,
+          workspace_root,
+          base.run_id,
+          artifacts,
+          @session.workspace_state_relative,
+          io,
+        ) {
+        Ok(_) => ()
+        Err(c) => return c
+      }
+      // 6. Outcome classification + terminal output.
+      let mut outcome = classify_generate_outcome(
+        report.partial,
+        report.warnings,
+        report.plan.pages.length(),
+        report.plan.included_count,
+        f.allow_partial,
+      )
+      // Every attempted regeneration failed: an unretryable model failure
+      // (product-spec section 6.4), not a silent "partial success".
+      if report.failed.length() > 0 &&
+        report.regenerated_count() == 0 &&
+        report.manual_preserved.length() == 0 {
+        let detail = if report.warnings.length() > 0 {
+          report.warnings[0]
+        } else {
+          "all model attempts failed"
+        }
+        outcome = SessionFailed(
+          @session.SessionError::UseCase(
+            @session.UseCaseError::Spi(@spi.SpiError::Provider(detail)),
+          ),
+        )
+      }
+      if f.json {
+        let accepted = report.preserved.length() +
+          report.manual_preserved.length() +
+          report.regenerated_count()
+        io.out(
+          generate_finished_json(
+            report.run_id,
+            "update",
+            exit_code_of(outcome),
+            accepted,
+            report.failed.length(),
+            report.chunks_built,
+            report.partial,
+            report.committed_tokens,
+            report.committed_cost_cents,
+            report.plan.pages.length(),
+            report.plan.included_count,
+            report.warnings,
+          ),
+        )
+      } else {
+        print_incremental_update_summary(report, io)
+      }
+      outcome
+    }
+  }
+}

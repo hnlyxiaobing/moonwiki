@@ -383,3 +383,19 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Path containment (shared by page-scoped evidence and page dependencies)
+// ---------------------------------------------------------------------------
+
+///|
+/// Whether a repository-relative path belongs to one package root.
+///
+/// The repository root (`""`) contains every file; otherwise a path belongs to
+/// the root when it is the root itself or sits below `root + "/"`. This is the
+/// same containment rule core:plan uses for token estimates and core:change uses
+/// for package mapping, so the page-scoped evidence, the recorded page
+/// dependencies and the plan estimates all agree.
+fn path_under_root(path : String, root : String) -> Bool {
+  root.length() == 0 || path == root || path.has_prefix(root + "/")
+}

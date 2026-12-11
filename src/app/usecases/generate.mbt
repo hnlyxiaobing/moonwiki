@@ -407,7 +407,11 @@ pub fn[
 /// deterministic id `overview`; every non-root package keeps its existing
 /// package-root string unchanged, so existing page ids and golden output do
 /// not move.
-fn canonical_page_id(package_root : String) -> String {
+///
+/// Public (task-5) so api/session can build `.moonwiki/state.json` page ids and
+/// the incremental update can match persisted page ids with the current plan
+/// using exactly one rule.
+pub fn canonical_page_id(package_root : String) -> String {
   if package_root.length() == 0 {
     "overview"
   } else {
@@ -486,9 +490,32 @@ fn build_evidence(
 fn build_context_pack_checked(
   chunks : Array[@retrieval.Chunk],
 ) -> Result[(@context.ContextPack, Array[String]), UseCaseError] {
+  build_context_pack_checked_for(chunks, "", "global")
+}
+
+///|
+/// Build a ContextPack restricted to the chunks under one package root.
+///
+/// This is the incremental-update evidence scope (task-5): a page about package
+/// P is regenerated from P's own evidence, which is exactly the dependency set
+/// the workspace state records for that page. The empty root means "the whole
+/// snapshot" (the repository-root page), so a root-manifest repository keeps the
+/// pre-existing global behaviour.
+///
+/// Sensitivity scanning and selection are the same as the shared pack (the
+/// pre-send scan of product-spec section 10.3 must never be bypassed by the
+/// incremental path); only the candidate chunk set is narrowed.
+fn build_context_pack_checked_for(
+  chunks : Array[@retrieval.Chunk],
+  package_root : String,
+  page_id : String,
+) -> Result[(@context.ContextPack, Array[String]), UseCaseError] {
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
   for chunk in chunks {
+    if !path_under_root(chunk.path(), package_root) {
+      continue
+    }
     // Real repositories contain blank-line-only chunks whose text is empty.
     // `EvidenceItem` requires non-empty text, and such a chunk carries no
     // evidence for the model, so it is skipped here (both the item and its
@@ -507,7 +534,7 @@ fn build_context_pack_checked(
       Err(e) => return Err(from_model(e))
     }
   }
-  let table = @context.EvidenceTable::make("global", items)
+  let table = @context.EvidenceTable::make(page_id, items)
   // Drop/redact secrets before this evidence can reach a model request.
   let (clean_table, findings) = @context.sanitize_evidence_table(table)
   let warnings : Array[String] = []
@@ -527,7 +554,7 @@ fn build_context_pack_checked(
   Ok(
     (
       @context.ContextPack::from_selected(
-        "global",
+        page_id,
         @context.DEFAULT_SYSTEM_PROMPT,
         selected,
         @context.DEFAULT_STYLE_CONSTRAINT,

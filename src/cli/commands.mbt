@@ -732,8 +732,8 @@ pub fn run_generate_defaulted(f : GenerateFlags, io : Stdio) -> Int32 {
 
 ///|
 pub fn run_update_defaulted(f : UpdateFlags, io : Stdio) -> Int32 {
-  // Real assembly path (task-10): incremental artifact materialization (AC-4)
-  // is out of this batch's scope, but the provider/git wiring is real.
+  // Real assembly path: the state-v1 driven incremental update with
+  // transactional artifact materialization (AC-4, task-5).
   run_update_cli(f, io)
 }
 
@@ -903,6 +903,32 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_
 ) -> (CliOutcome, Array[String]) {
   let (rc, lines) = capturing_json_control()
   (run_generate_persist(f, session, fs, io, rc), lines)
+}
+
+///|
+/// Test-only entry point for the incremental update persist runner (same reason
+/// as `run_generate_persist_fake`): blackbox tests cannot name the package's
+/// `FileSystem` impl.
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_fake(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  fs : FakeFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_update_persist(f, session, fs, io, make_control())
+}
+
+///|
+/// Test-only: the incremental update persist runner against a real workspace
+/// root, through the durable publish transaction.
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_real(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  fs : RealFileSystem,
+  io : Stdio,
+  workspace_root : String,
+) -> CliOutcome {
+  run_update_persist_at(f, session, fs, io, make_control(), workspace_root)
 }
 
 ///|

@@ -454,3 +454,46 @@ pub fn with_cost_budget(
     price_per_1k,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Task-5: incremental update re-exports + page content digest
+// ---------------------------------------------------------------------------
+
+///|
+/// Inputs for the incremental update use case (additive task-5).
+pub type IncrementalUpdateOptions = @usecases.IncrementalUpdateOptions
+
+///|
+/// Result of an incremental update (additive task-5).
+pub type IncrementalUpdateReport = @usecases.IncrementalUpdateReport
+
+///|
+/// Deterministic content digest of one published page body.
+///
+/// This is exactly the digest `.moonwiki/state.json` records as
+/// `last_generated_hash` / `observed_hash`, exposed so the cli entry (which
+/// must not import platform/local) can detect manual page edits:
+/// `disk digest != last_generated_hash`.
+pub fn page_content_digest(markdown : String) -> String {
+  @usecases.page_content_digest(markdown)
+}
+
+///|
+/// Build incremental-update options for a fresh workspace (no usable state): the
+/// next run is a full rebuild, every planned page is new.
+pub fn fresh_incremental_update_options(
+  base : @usecases.GenerateOptions,
+  force : Bool,
+) -> @usecases.IncrementalUpdateOptions {
+  @usecases.IncrementalUpdateOptions::make(base, [], None, false, force)
+}
+
+///|
+/// The contract `report.json` blob of an incremental update (None only if the
+/// use case produced no rendered report, which a real run never does).
+pub fn incremental_report_json(report : IncrementalUpdateReport) -> String? {
+  match report.report {
+    Some(rendered) => Some(rendered.to_json())
+    None => None
+  }
+}

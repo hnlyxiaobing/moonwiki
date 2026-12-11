@@ -356,9 +356,11 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
 }
 
 ///|
-/// The real `mw update` path: assemble the Session and drive the update facade.
-/// Artifact materialization / incremental state (AC-4) is not part of this
-/// batch; the facade drives the use case exactly as before.
+/// The real `mw update` path: assemble the Session and drive the incremental,
+/// state-v1 based update runner (AC-4). The runner reads the persisted
+/// workspace state, regenerates only the invalidated pages and publishes the
+/// whole artifact group transactionally (state last). A dry run keeps the
+/// historical zero-write, zero-model behaviour.
 pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
   let f = resolve_update_trusted_flags(f, real_file_system(), io)
   let root = match f.source {
@@ -394,12 +396,11 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
     f.lang,
   ).with_network(non_empty(f.base_url), non_empty(f.token_env))
   // Recover an interrupted publish before this run touches the workspace
-  // (task-14). `update` materializes no artifacts yet (documented deviation),
-  // but it must not read/mutate a workspace whose previous publish crashed
-  // half-way: the api entry completes or rolls that transaction back under the
-  // workspace lock and refuses while another writer is active. Recovered
-  // situations are warnings on stderr; a recovery failure keeps the existing
-  // `SessionFailed` exit-code mapping. A dry run keeps its "no writes" contract.
+  // (task-14). Snapshot recovery happens before the Session is opened so an
+  // unsafe workspace is refused before any provider work; the persist runner
+  // repeats the (idempotent) recovery under the workspace lock before it
+  // stages the incremental artifact group. A dry run keeps its "no writes"
+  // contract.
   if !f.dry_run {
     match recover_workspace_seam(real_file_system(), ".", io) {
       Ok(_) => ()
@@ -435,10 +436,27 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
       @session.make_offline_embedding(),
     )
     let session = @session.inject_real_sleeper(session)
+    // Task-5: real incremental update — read the state v1 baseline, regenerate
+    // only the invalidated pages and publish the whole artifact group through
+    // the durable transaction (state last).
     let outcome = if f.json {
-      run_update(f, session, io, make_json_control(io.out))
+      run_update_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_json_control(io.out),
+        ".",
+      )
     } else {
-      run_update(f, session, io, make_control())
+      run_update_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_control(),
+        ".",
+      )
     }
     close_session(session)
     exit_code_of(outcome)

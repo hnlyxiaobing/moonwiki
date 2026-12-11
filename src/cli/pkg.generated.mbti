@@ -172,6 +172,14 @@ pub fn run_update_cli(UpdateFlags, Stdio) -> Int32
 
 pub fn run_update_defaulted(UpdateFlags, Stdio) -> Int32
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_update_persist(UpdateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_update_persist_at(UpdateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_fake(UpdateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_real(UpdateFlags, @session.Session[G, M, E], RealFileSystem, Stdio, String) -> CliOutcome
+
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_validate(ValidateFlags, FS, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
 pub fn[FS : FileSystem] run_validate_defaulted(ValidateFlags, FS, Stdio) -> Int32

@@ -24,9 +24,15 @@ pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
 
 pub fn format_micro_usd(Int64) -> String
 
+pub fn fresh_incremental_update_options(@usecases.GenerateOptions, Bool) -> @usecases.IncrementalUpdateOptions
+
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
 
 pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?) -> Result[WorkspaceState, WorkspaceStateError]
+
+pub fn incremental_report_json(@usecases.IncrementalUpdateReport) -> String?
+
+pub fn incremental_update_options(@usecases.GenerateOptions, WorkspaceState, Array[(String, String?)], Bool) -> @usecases.IncrementalUpdateOptions
 
 pub fn index_snapshot_commit(@usecases.IndexReport) -> String?
 
@@ -49,6 +55,8 @@ pub fn mask_secret(String) -> String
 pub fn mermaid_fence_errors(String) -> Array[String]
 
 pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
+
+pub fn page_content_digest(String) -> String
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
@@ -90,9 +98,13 @@ pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.Generat
 
 pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
 
+pub fn workspace_previous_pages(WorkspaceState, Array[(String, String?)]) -> Array[@usecases.IncrementalPageProvenance]
+
 pub fn workspace_state_error_health(WorkspaceStateError) -> @runner.StateHealth
 
 pub fn workspace_state_error_to_session(WorkspaceStateError) -> SessionError
+
+pub fn workspace_state_from_update(@usecases.IncrementalUpdateReport, WorkspaceState?, String, String, String) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub let workspace_state_index_schema : Int32
 
@@ -213,6 +225,7 @@ pub fn Session::open_default(String, String, String) -> Self[@git.GitCliAccess, 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::rebuild_index(Self[G, M, E], @usecases.IndexOptions, RunControl[P, C]) -> Result[@usecases.IndexReport, SessionError]
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::search(Self[G, M, E], @usecases.SearchOptions, RunControl[P, C]) -> Result[@usecases.SearchReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update_incremental(Self[G, M, E], @usecases.IncrementalUpdateOptions, RunControl[P, C]) -> Result[@usecases.IncrementalUpdateReport, SessionError]
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
 pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 
@@ -309,6 +322,10 @@ pub using @usecases {type DiagnosticReport}
 pub using @usecases {type GenerateOptions}
 
 pub using @usecases {type GenerateReport}
+
+pub using @usecases {type IncrementalUpdateOptions}
+
+pub using @usecases {type IncrementalUpdateReport}
 
 pub using @usecases {type IndexOptions}
 

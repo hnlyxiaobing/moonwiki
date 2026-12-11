@@ -193,3 +193,41 @@ pub fn[
     Err(e) => Err(UseCase(e))
   }
 }
+
+///|
+/// Run an incremental update driven by persisted workspace-state provenance
+/// (additive task-5). Only pages whose recorded dependency hashes or generation
+/// fingerprint changed are regenerated; every other page is carried forward
+/// untouched. Manual edits are preserved unless `options.force` is set.
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] Session::update_incremental(
+  self : Session[G, M, E],
+  options : @usecases.IncrementalUpdateOptions,
+  rc : RunControl[P, C],
+) -> Result[@usecases.IncrementalUpdateReport, SessionError] {
+  if self.is_closed() {
+    return Err(Closed("session is closed"))
+  }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
+  let run_token = @spi.FakeCancellationToken::make()
+  self.run_token[0] = Some(run_token)
+  let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
+  let services = @usecases.Services::with_sleeper(
+    @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
+    self.sleeper[0],
+  )
+  let result = @usecases.update_incremental(services, options, run_token)
+  reg.dispose()
+  self.run_token[0] = None
+  match result {
+    Ok(r) => Ok(r)
+    Err(e) => Err(UseCase(e))
+  }
+}

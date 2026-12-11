@@ -50,11 +50,11 @@ pub let workspace_state_schema_version : Int32 = 1
 /// (architecture section 5.2 / 7.1). It is part of the generation-policy hash
 /// so a protocol change invalidates the recorded provenance without touching
 /// the state schema major.
-pub let workspace_state_prompt_version : String = "page-json@1"
+pub let workspace_state_prompt_version : String = @usecases.page_protocol_version
 
 ///|
 /// The index schema version recorded in state (product-spec section 8.4).
-pub let workspace_state_index_schema : Int32 = 1
+pub let workspace_state_index_schema : Int32 = @usecases.page_index_schema_version
 
 ///|
 /// Maximum JSON container nesting accepted by the state reader.
@@ -1688,73 +1688,42 @@ fn state_version_gate(text : String) -> Result[Unit, WorkspaceStateError] {
 // ---------------------------------------------------------------------------
 
 ///|
-/// One page kind's stable label for the plan projection.
-fn state_plan_kind_label(kind : @plan.PageKind) -> String {
-  match kind {
-    @plan.PageKind::Architecture => "Architecture"
-    @plan.PageKind::Entry => "Entry"
-    @plan.PageKind::CorePackage => "CorePackage"
-    @plan.PageKind::DependencyPackage => "DependencyPackage"
-    @plan.PageKind::ReferencedPackage => "ReferencedPackage"
-  }
-}
-
-///|
 /// Deterministic projection of the plan result for plan_hash.
 ///
-/// The frozen PlanResult exposes no hash of its own, so the state records a
-/// stable hash of the plan's structural identity: every candidate page in plan
-/// order with its kind, estimates, inclusion and reasons, plus the outcome. No
-/// timestamp, run id or event order feeds the projection.
+/// The single implementation lives in app:usecases (task-5) so the increment
+/// driver and this state builder can never compute two different plan hashes.
 fn state_plan_projection(report : GenerateReport) -> String {
-  let mut out = "moonwiki-plan@1"
-  let outcome_label = match report.plan.outcome() {
-    @plan.PlanOutcome::Full => "full"
-    @plan.PlanOutcome::Partial(reason) => "partial:" + reason
-  }
-  out = out + "\n" + outcome_label
-  for page in report.plan.pages() {
-    let excluded = match page.exclude_reason() {
-      Some(reason) => reason
-      None => ""
-    }
-    out = out + "\u{1F}"
-    out = out + page.package_root().to_string()
-    out = out + "\u{1E}" + state_plan_kind_label(page.page_kind())
-    out = out + "\u{1E}" + page.priority().to_string()
-    out = out + "\u{1E}" + page.token_estimate().to_string()
-    out = out + "\u{1E}" + page.cost_estimate_cents().to_string()
-    out = out + "\u{1E}" + (if page.included() { "1" } else { "0" })
-    out = out + "\u{1E}" + page.include_reason()
-    out = out + "\u{1E}" + excluded
-  }
-  out
+  @usecases.plan_structural_hash(report.plan)
 }
 
 ///|
 /// Deterministic projection of the generation policy identity.
 ///
-/// The frozen GenerateReport does not carry the model/provider/language, so the
-/// caller (the entry layer, which owns the options) supplies them. The provider
-/// revision and semantic-tool versions are not exposed by the frozen contracts;
-/// when they become available they are an additive *value* change under the same
-/// schema major (the hash changes, the schema does not).
+/// Model / provider / language changes are not "same generation fingerprint"
+/// (architecture section 6.2 rule 9). The projection and its hash live in
+/// app:usecases next to the per-page fingerprint so both always agree.
 fn state_policy_projection(
   model_name : String,
   provider : String,
   language : String,
 ) -> String {
-  "moonwiki-generation-policy@1" +
-  "\n" +
-  workspace_state_prompt_version +
-  "\n" +
-  workspace_state_index_schema.to_string() +
-  "\n" +
-  model_name +
-  "\n" +
-  provider +
-  "\n" +
-  language
+  @usecases.generation_policy_hash(model_name, provider, language)
+}
+
+///|
+/// Find the plan page for one package root (projection helper for the state
+/// builder: a page kind / include reason belongs to the page spec, not to the
+/// generated body).
+fn state_find_plan_page(
+  plan : @plan.PlanResult,
+  package_root : String,
+) -> @plan.PagePlan? {
+  for page in plan.pages() {
+    if page.package_root().to_string() == package_root {
+      return Some(page)
+    }
+  }
+  None
 }
 
 ///|
@@ -1815,12 +1784,54 @@ pub fn generate_workspace_state(
       @runner.StatePageStatus::Failed
     }
     let content_hash = if page.success {
-      Some(@local.content_digest(page.markdown))
+      Some(@usecases.page_content_digest(page.markdown))
     } else {
       None
     }
-    let fingerprint = if state_clean_token(page.fingerprint) {
-      Some(page.fingerprint)
+    // Task-5: record the real page dependencies (the eligible files of the
+    // page package root, with the content hashes the generation saw) and the
+    // generation-input fingerprint, so a later update can detect exactly which
+    // pages are stale instead of guessing from git diff. A failed page
+    // published no artifact, so it records no dependency claim.
+    let state_deps : Array[WorkspaceStateDependency] = []
+    let prim_deps : Array[(String, String)] = []
+    let mut kind_token = ""
+    let mut include_reason = ""
+    if page.success {
+      let plan_page = state_find_plan_page(report.plan, page.package_root)
+      match plan_page {
+        Some(plan_page_value) => {
+          kind_token = @usecases.page_kind_token(plan_page_value.page_kind())
+          include_reason = plan_page_value.include_reason()
+        }
+        None => ()
+      }
+      let deps = @usecases.page_dependency_files(
+        report.snapshot,
+        page.package_root,
+      )
+      for (path, hash) in deps {
+        let path_text = path.to_string()
+        state_deps.push(WorkspaceStateDependency::{ path: path_text, hash, })
+        prim_deps.push((path_text, hash))
+      }
+      // The canonical state order for dependency paths is the state module's
+      // string order (the validator and the writer must agree); the snapshot
+      // order is RepoPath order, which can differ for equal-length ties.
+      state_deps.sort_by(fn(a, b) { a.path.compare(b.path) })
+    }
+    let fingerprint = if page.success {
+      Some(
+        @usecases.page_generation_fingerprint(
+          model_name,
+          provider,
+          language,
+          page.page_id,
+          kind_token,
+          include_reason,
+          prim_deps,
+        ),
+      )
     } else {
       None
     }
@@ -1834,13 +1845,13 @@ pub fn generate_workspace_state(
       },
       last_generated_hash: content_hash,
       observed_hash: content_hash,
-      generation_fingerprint: if page.success {
-        fingerprint
-      } else {
-        None
-      },
+      generation_fingerprint: fingerprint,
       pending_regeneration: status.needs_regeneration(),
-      deps: [],
+      deps: if page.success {
+        state_deps
+      } else {
+        []
+      },
       summary_hash: None,
     })
   }
@@ -1854,10 +1865,8 @@ pub fn generate_workspace_state(
     report.snapshot.snapshot_id(),
     last_complete_commit,
     complete,
-    @local.content_digest(state_plan_projection(report)),
-    @local.content_digest(
-      state_policy_projection(model_name, provider, language),
-    ),
+    state_plan_projection(report),
+    state_policy_projection(model_name, provider, language),
     workspace_state_prompt_version,
     workspace_state_index_schema,
     pages,
@@ -1953,4 +1962,163 @@ async fn state_target_gate(root : String) -> Result[Unit, SessionError] {
         Err(e) => Err(workspace_state_error_to_session(e))
       }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Task-5: incremental update <-> workspace state v1 bridge
+// ---------------------------------------------------------------------------
+
+///|
+/// Build the incremental-update provenance list from a persisted state.
+///
+/// `current_hashes` maps a page id to the content digest of the page artifact
+/// currently on disk (the manual-edit detection base). A page with no on-disk
+/// artifact passes `None`: it is not "preserved" and the incremental update
+/// regenerates it. The api layer reads no disk here; the cli entry owns the I/O.
+pub fn workspace_previous_pages(
+  state : WorkspaceState,
+  current_hashes : Array[(String, String?)],
+) -> Array[@usecases.IncrementalPageProvenance] {
+  let out : Array[@usecases.IncrementalPageProvenance] = []
+  for page in state.pages {
+    let mut observed : String? = None
+    for (page_id, hash) in current_hashes {
+      if page_id == page.page_id {
+        observed = hash
+      }
+    }
+    let deps : Array[(String, String)] = []
+    for dep in page.deps {
+      deps.push((dep.path, dep.hash))
+    }
+    out.push(
+      @usecases.IncrementalPageProvenance::make(
+        page.page_id,
+        deps,
+        page.last_generated_hash,
+        observed,
+        page.generation_fingerprint,
+        page.status.token(),
+        page.source_commit,
+      ),
+    )
+  }
+  out
+}
+
+///|
+/// Build the incremental-update options from the persisted state and the
+/// on-disk page hashes. `force` is the `--force` flag (overwrite manual edits).
+pub fn incremental_update_options(
+  base : @usecases.GenerateOptions,
+  state : WorkspaceState,
+  current_hashes : Array[(String, String?)],
+  force : Bool,
+) -> @usecases.IncrementalUpdateOptions {
+  @usecases.IncrementalUpdateOptions::make(
+    base,
+    workspace_previous_pages(state, current_hashes),
+    Some(state.plan_hash),
+    state.complete,
+    force,
+  )
+}
+
+///|
+/// Build the next workspace state from one finished incremental update.
+///
+/// Mapping rules (documented so the state never makes an unjustified claim):
+///   * `no_change` reuses the previous document verbatim (nothing moved; the
+///     canonical bytes stay identical so a no-change run does not dirty the
+///     committed workspace);
+///   * otherwise `complete` follows the shared app:runner policy over the
+///     current plan, the outcomes recorded by the incremental driver and the
+///     publish phase the use case reached;
+///   * page status is the driver's recorded disposition: generated /
+///     failed / pending (a preserved page is `generated` with its old
+///     provenance, a manual-edit-preserved page is `pending`);
+///   * orphans are simply absent from the new document (their files are never
+///     deleted by the tool);
+///   * dependency lists and the generation fingerprint are the driver's
+///     manifest/fingerprint authority, never re-derived here.
+pub fn workspace_state_from_update(
+  report : @usecases.IncrementalUpdateReport,
+  previous : WorkspaceState?,
+  model_name : String,
+  provider : String,
+  language : String,
+) -> Result[WorkspaceState, WorkspaceStateError] {
+  if report.no_change {
+    match previous {
+      Some(previous_state) => return Ok(previous_state)
+      None =>
+        return Err(
+          InvalidField(
+            "an incremental no-change run requires a previous workspace state",
+          ),
+        )
+    }
+  }
+  let plan_full = match report.plan.outcome() {
+    @plan.PlanOutcome::Full => true
+    @plan.PlanOutcome::Partial(_) => false
+  }
+  let state_committed = report.publish_phase is @runner.StateCommitted
+  let mut accepted : Int32 = 0
+  for outcome in report.page_outcomes {
+    if outcome.status_token == "generated" {
+      accepted = accepted + 1
+    }
+  }
+  let complete = @runner.generation_is_complete(
+    report.plan.included_count(),
+    accepted,
+    report.partial,
+    plan_full,
+    state_committed,
+  )
+  let commit = report.snapshot.commit()
+  let last_complete_commit = if complete {
+    commit
+  } else {
+    match previous {
+      Some(previous_state) => previous_state.last_complete_commit
+      None => None
+    }
+  }
+  let pages : Array[WorkspaceStatePage] = []
+  for outcome in report.page_outcomes {
+    let status = match
+      @runner.StatePageStatus::from_token(outcome.status_token) {
+      Ok(status) => status
+      Err(message) => return Err(InvalidField(message))
+    }
+    let deps : Array[WorkspaceStateDependency] = []
+    for (path, hash) in outcome.deps {
+      deps.push(WorkspaceStateDependency::{ path, hash, })
+    }
+    pages.push(WorkspaceStatePage::{
+      page_id: outcome.page_id,
+      status,
+      source_commit: outcome.source_commit,
+      last_generated_hash: outcome.last_generated_hash,
+      observed_hash: outcome.observed_hash,
+      generation_fingerprint: outcome.generation_fingerprint,
+      pending_regeneration: status.needs_regeneration(),
+      deps,
+      summary_hash: None,
+    })
+  }
+  WorkspaceState::make(
+    workspace_state_schema_version,
+    commit,
+    report.snapshot.snapshot_id(),
+    last_complete_commit,
+    complete,
+    @usecases.plan_structural_hash(report.plan),
+    @usecases.generation_policy_hash(model_name, provider, language),
+    workspace_state_prompt_version,
+    workspace_state_index_schema,
+    pages,
+  )
 }

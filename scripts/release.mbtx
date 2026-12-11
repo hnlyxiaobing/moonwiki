@@ -1,0 +1,1453 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+}
+----
+
+// MoonWiki release build and clean-environment verification (AC-8; product-spec
+// 6.6; architecture 10 M4 gate: checksums + clean-environment install).
+//
+// Everything that decides what is built, packaged, checksummed and verified
+// lives here; the outer shell only launches this script. Platform tools are
+// used for the pieces that are already native everywhere on the supported
+// platforms (tar for archives, certutil/sha256sum/shasum for SHA-256); no
+// model provider, network or credential is ever touched by this script.
+//
+// Subcommands (run from the module root):
+//   moon run scripts/release.mbtx -- build [--os OS] [--arch ARCH] [--dist DIR]
+//   moon run scripts/release.mbtx -- verify --archive <path> [--sha256sums <path>] [--keep-temp]
+//   moon run scripts/release.mbtx -- checksums --dist DIR [--expect N]
+//   moon run scripts/release.mbtx -- all [--dist DIR]
+//   moon run scripts/release.mbtx -- version
+//   moon run scripts/release.mbtx -- self-test
+//
+// OS names: windows / macos / linux. Architectures: x86_64 / arm64.
+// Release archives are mw-<version>-<os>-<arch>.zip on Windows and
+// mw-<version>-<os>-<arch>.tar.gz elsewhere; the staged executable inside the
+// archive is mw.exe (Windows) or mw (macOS/Linux). The MoonBit package is named
+// cli, so the compiler emits cli[.exe]; packaging renames it to the product
+// name mw without touching src/. SHA256SUMS lists the archives using the
+// standard "hash  filename" format so sha256sum -c works on POSIX.
+
+// --- errors ----------------------------------------------------------------
+
+///|
+/// Every expected failure of this script. main() turns it into "[FAIL] ..." on
+/// stdout plus exit code 1; the script never panics for an expected condition.
+suberror ReleaseError {
+  ReleaseError(String)
+}
+
+// --- small text helpers ----------------------------------------------------
+
+///|
+fn tail_lines(text : String, max_lines : Int32) -> String {
+  let lines : Array[StringView] = text.split("\n").collect()
+  let n = lines.length()
+  let start = if n > max_lines { n - max_lines } else { 0 }
+  let mut out = ""
+  for j in start..<n {
+    if out.length() > 0 {
+      out = out + " | "
+    }
+    out = out + lines[j].trim().to_owned()
+  }
+  out
+}
+
+///|
+/// Parse a non-negative decimal integer. Returns -1 when the text is empty or
+/// contains a non-digit (callers treat the negative sentinel as an error).
+fn parse_int32(s : String) -> Int32 {
+  if s.length() == 0 {
+    return -1
+  }
+  let mut acc : Int32 = 0
+  for c in s {
+    let d = c.to_int() - '0'.to_int()
+    if d < 0 || d > 9 {
+      return -1
+    }
+    acc = acc * 10 + d.to_int()
+  }
+  acc
+}
+
+///|
+fn is_hex_digit(c : Char) -> Bool {
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+///|
+/// True for exactly 64 hex characters (a SHA-256 digest).
+fn is_hex64(s : String) -> Bool {
+  if s.length() != 64 {
+    return false
+  }
+  for c in s {
+    if !is_hex_digit(c) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn normalize_os(raw : String) -> String raise ReleaseError {
+  let v = raw.trim().to_owned().to_lower()
+  if v == "windows" || v == "win" || v == "win32" || v == "win64" {
+    "windows"
+  } else if v == "macos" || v == "mac" || v == "darwin" || v == "osx" {
+    "macos"
+  } else if v == "linux" || v == "gnu" {
+    "linux"
+  } else {
+    raise ReleaseError(
+      "unsupported --os '" + raw + "' (expected windows, macos or linux)",
+    )
+  }
+}
+
+///|
+fn normalize_arch(raw : String) -> String raise ReleaseError {
+  let v = raw.trim().to_owned().to_lower()
+  if v == "x86_64" || v == "x64" || v == "amd64" || v == "x86-64" {
+    "x86_64"
+  } else if v == "arm64" || v == "aarch64" || v == "arm64e" {
+    "arm64"
+  } else {
+    raise ReleaseError(
+      "unsupported --arch '" + raw + "' (expected x86_64 or arm64)",
+    )
+  }
+}
+
+///|
+fn is_windows(os : String) -> Bool {
+  os == "windows"
+}
+
+///|
+fn path_sep(os : String) -> String {
+  if is_windows(os) {
+    "\\"
+  } else {
+    "/"
+  }
+}
+
+///|
+/// Join two path fragments with the target OS separator.
+fn join_path(os : String, a : String, b : String) -> String {
+  if a.length() == 0 {
+    return b
+  }
+  if b.length() == 0 {
+    return a
+  }
+  let sep = path_sep(os)
+  let base = if a.has_suffix(sep) { a } else { a + sep }
+  base + b
+}
+
+///|
+fn basename(path : String) -> String {
+  let mut last = -1
+  for i, c in path.iter2() {
+    if c == '/' || c == '\\' {
+      last = i
+    }
+  }
+  path[last + 1:].to_owned()
+}
+
+///|
+fn dirname(path : String) -> String {
+  let mut last = -1
+  for i, c in path.iter2() {
+    if c == '/' || c == '\\' {
+      last = i
+    }
+  }
+  if last < 0 {
+    return "."
+  }
+  if last == 0 {
+    return path[:1].to_owned()
+  }
+  path[:last].to_owned()
+}
+
+///|
+fn binary_name(os : String) -> String {
+  if is_windows(os) {
+    "mw.exe"
+  } else {
+    "mw"
+  }
+}
+
+///|
+fn archive_name(version : String, os : String, arch : String) -> String {
+  if is_windows(os) {
+    "mw-" + version + "-" + os + "-" + arch + ".zip"
+  } else {
+    "mw-" + version + "-" + os + "-" + arch + ".tar.gz"
+  }
+}
+
+///|
+/// Extract the module version from moon.mod text (single source of truth: the
+/// version printed by "mw version" must equal this value).
+fn release_version_from_mod(text : String) -> String raise ReleaseError {
+  for line in text.split("\n") {
+    let l = line.trim().to_owned()
+    if l.has_prefix("version") {
+      match l.split_once("=") {
+        Some((_, rest)) => {
+          let value = rest.trim()
+          match value.strip_prefix("\"") {
+            Some(after) =>
+              match after.strip_suffix("\"") {
+                Some(v) =>
+                  if v.length() > 0 && !v.contains("\"") {
+                    return v.to_owned()
+                  }
+                None => ()
+              }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  raise ReleaseError("moon.mod has no 'version = x.y.z' line")
+}
+
+///|
+fn checksum_line(hash : String, name : String) -> String {
+  hash.to_lower() + "  " + name
+}
+
+///|
+/// Parse a SHA256SUMS body into (digest, filename) pairs. Blank lines and lines
+/// that are not "<64 hex>  <name>" are rejected so a corrupt checksum file can
+/// never silently verify nothing.
+fn parse_checksums(text : String) -> Array[(String, String)] {
+  let entries : Array[(String, String)] = []
+  for line in text.split("\n") {
+    let l = line.trim().to_owned()
+    if l.length() == 0 {
+      continue
+    }
+    match l.split_once(" ") {
+      Some((head, rest)) => {
+        let digest = head.trim().to_owned().to_lower()
+        let name = rest.trim().to_owned()
+        if is_hex64(digest) && name.length() > 0 {
+          entries.push((digest, name))
+        }
+      }
+      None => ()
+    }
+  }
+  entries
+}
+
+///|
+fn json_string_field(obj : Map[String, @json.Json], key : String) -> String? {
+  match obj.get(key) {
+    Some(@json.Json::String(value)) => Some(value)
+    _ => None
+  }
+}
+
+///|
+fn json_int_field(obj : Map[String, @json.Json], key : String) -> Int32? {
+  match obj.get(key) {
+    Some(@json.Json::Number(value, ..)) => Some(value.to_int())
+    _ => None
+  }
+}
+
+///|
+fn parse_json_line(line : String) -> @json.Json? {
+  let parsed = @json.parse(line) catch { _ => return None }
+  Some(parsed)
+}
+
+///|
+/// Pick the native executable artifact path out of moon build --output-json
+/// stdout. MoonBit prints one JSON object per line; the artifact message names
+/// the package, backend and absolute path. Nothing is guessed from filenames.
+fn artifact_path_from_build(stdout : String) -> String? {
+  for line in stdout.split("\n") {
+    let l = line.trim().to_owned()
+    if l.length() == 0 || !l.has_prefix("{") {
+      continue
+    }
+    match parse_json_line(l) {
+      Some(@json.Json::Object(obj)) =>
+        match json_string_field(obj, "$message_type") {
+          Some(kind) =>
+            if kind == "artifact" {
+              match json_string_field(obj, "package") {
+                Some(pkg) =>
+                  if pkg.has_suffix("/src/cli") {
+                    match json_string_field(obj, "target_backend") {
+                      Some(backend) =>
+                        if backend == "native" {
+                          match json_string_field(obj, "path") {
+                            Some(path) => return Some(path)
+                            None => ()
+                          }
+                        }
+                      None => ()
+                    }
+                  }
+                None => ()
+              }
+            }
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  None
+}
+
+///|
+/// Read the terminal run_finished NDJSON event of mw generate --dry-run --json:
+/// returns (exit_status, plan_total). The plan total proves the local fixture
+/// was actually analyzed instead of the run failing early.
+fn run_finished_status(stdout : String) -> (Int32, Int32) raise ReleaseError {
+  for line in stdout.split("\n") {
+    let l = line.trim().to_owned()
+    if l.length() == 0 || !l.has_prefix("{") {
+      continue
+    }
+    match parse_json_line(l) {
+      Some(@json.Json::Object(obj)) =>
+        match json_string_field(obj, "kind") {
+          Some(kind) =>
+            if kind == "run_finished" {
+              let exit_status = match json_int_field(obj, "exit_status") {
+                Some(v) => v
+                None =>
+                  raise ReleaseError("run_finished event has no exit_status")
+              }
+              let plan_total = match json_int_field(obj, "plan_total") {
+                Some(v) => v
+                None => 0
+              }
+              return (exit_status, plan_total)
+            }
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  raise ReleaseError("mw generate --dry-run printed no run_finished event")
+}
+
+///|
+fn byte_is_hex(value : Int32) -> Bool {
+  (value >= 48 && value <= 57) ||
+  (value >= 65 && value <= 70) ||
+  (value >= 97 && value <= 102)
+}
+
+///|
+/// Build a lowercase hex string from 64 verified hex byte values.
+fn hex_values_to_string(values : Array[Int32]) -> String {
+  let digits = "0123456789abcdef"
+  let mut out = ""
+  for v in values {
+    let index = if v >= 97 { v - 87 } else if v >= 65 { v - 55 } else { v - 48 }
+    out = out + digits[index:index + 1].to_owned()
+  }
+  out
+}
+
+///|
+/// Find a SHA-256 digest in raw tool output bytes. Working on bytes avoids
+/// depending on the console code page: certutil prints localized text around
+/// the digest, which is not valid UTF-8 on non-English Windows. Handles
+/// certutil (digest on its own line, possibly space separated and upper case),
+/// sha256sum ("<hash>  <file>") and shasum -a 256 (same shape).
+fn extract_hex64_bytes(data : Bytes) -> String? {
+  let n = data.length()
+  let mut i = 0
+  while i < n {
+    let cleaned : Array[Int32] = []
+    while i < n {
+      let value = data[i].to_int()
+      if value == 10 {
+        break
+      }
+      if value != 32 && value != 9 && value != 13 {
+        cleaned.push(value)
+      }
+      i = i + 1
+    }
+    // Advance past the newline (or the end of the buffer).
+    i = i + 1
+    let mut is_digest = cleaned.length() >= 64
+    if is_digest {
+      for j in 0..<64 {
+        if !byte_is_hex(cleaned[j]) {
+          is_digest = false
+          break
+        }
+      }
+    }
+    if is_digest {
+      let values : Array[Int32] = []
+      for j in 0..<64 {
+        values.push(cleaned[j])
+      }
+      return Some(hex_values_to_string(values))
+    }
+  }
+  None
+}
+
+///|
+fn extract_hex64(text : String) -> String? {
+  extract_hex64_bytes(@utf8.encode(text))
+}
+
+// --- process helpers -------------------------------------------------------
+
+///|
+fn process_text(result : @process.ProcessResult, use_stdout : Bool) -> String {
+  let text = try {
+    if use_stdout {
+      result.stdout_text()
+    } else {
+      result.stderr_text()
+    }
+  } catch {
+    _ => ""
+  }
+  text
+}
+
+///|
+async fn run_process(
+  program : String,
+  cmd_args : Array[String],
+  cwd : String?,
+) -> @process.ProcessResult {
+  try {
+    match cwd {
+      Some(dir) =>
+        @process.run(program, cmd_args, stdout=Collect, stderr=Collect, cwd=dir)
+      None => @process.run(program, cmd_args, stdout=Collect, stderr=Collect)
+    }
+  } catch {
+    _ =>
+      raise ReleaseError(
+        "cannot run " + program + " (not installed or not on PATH?)",
+      )
+  }
+}
+
+///|
+async fn run_ok(
+  program : String,
+  cmd_args : Array[String],
+  cwd : String?,
+  label : String,
+) -> String {
+  let result = run_process(program, cmd_args, cwd)
+  if result.exit_code != 0 {
+    raise ReleaseError(
+      label +
+      " failed with exit code " +
+      result.exit_code.to_string() +
+      ": " +
+      tail_lines(process_text(result, false), 8),
+    )
+  }
+  process_text(result, true)
+}
+
+// --- filesystem helpers ----------------------------------------------------
+
+///|
+async fn fs_exists(path : String) -> Bool {
+  @fs.exists(path) catch {
+    _ => false
+  }
+}
+
+///|
+async fn ensure_dir(path : String) -> Unit {
+  @fs.mkdir(path, recursive=true, allow_existing=true) catch {
+    _ => ()
+  }
+  if !fs_exists(path) {
+    raise ReleaseError("cannot create directory " + path)
+  }
+}
+
+///|
+async fn write_text_file(path : String, text : String) -> Unit {
+  @fs.write_text(path, text) catch {
+    _ => ()
+  }
+  if !fs_exists(path) {
+    raise ReleaseError("cannot write file " + path)
+  }
+}
+
+///|
+async fn read_text_file(path : String) -> String {
+  if !fs_exists(path) {
+    raise ReleaseError("missing file " + path)
+  }
+  @fs.read_text(path)
+}
+
+///|
+async fn copy_file(src : String, dest : String) -> Unit {
+  if !fs_exists(src) {
+    raise ReleaseError("missing build artifact " + src)
+  }
+  let data = @fs.read_binary(src)
+  @fs.write_binary(dest, data.exact_view())
+  if !fs_exists(dest) {
+    raise ReleaseError("cannot copy " + src + " to " + dest)
+  }
+}
+
+// --- hashing ---------------------------------------------------------------
+
+///|
+/// Best-effort single hash command: returns the digest, or an empty string when
+/// the tool is missing, fails, or prints no digest.
+async fn try_sha256_command(
+  program : String,
+  cmd_args : Array[String],
+) -> String {
+  let result = run_process(program, cmd_args, None) catch { _ => return "" }
+  if result.exit_code != 0 {
+    return ""
+  }
+  match extract_hex64_bytes(result.stdout_binary()) {
+    Some(digest) => digest
+    None => ""
+  }
+}
+
+///|
+/// SHA-256 of a file using the platform tool (certutil on Windows,
+/// sha256sum/shasum on POSIX). The digest is cross-checkable by users with the
+/// same tools, so the release script never has to re-implement SHA-256.
+async fn sha256_file(os : String, path : String) -> String {
+  if !fs_exists(path) {
+    raise ReleaseError("missing file for checksum: " + path)
+  }
+  if is_windows(os) {
+    let result = run_process("certutil", ["-hashfile", path, "SHA256"], None)
+    if result.exit_code != 0 {
+      raise ReleaseError(
+        "certutil -hashfile failed for " +
+        path +
+        ": " +
+        tail_lines(process_text(result, false), 6),
+      )
+    }
+    match extract_hex64_bytes(result.stdout_binary()) {
+      Some(digest) => digest
+      None =>
+        raise ReleaseError("no SHA-256 digest in certutil output for " + path)
+    }
+  } else {
+    let via_sha256sum = try_sha256_command("sha256sum", [path])
+    if via_sha256sum.length() > 0 {
+      return via_sha256sum
+    }
+    let via_shasum = try_sha256_command("shasum", ["-a", "256", path])
+    if via_shasum.length() > 0 {
+      return via_shasum
+    }
+    raise ReleaseError(
+      "cannot compute SHA-256 for " +
+      path +
+      " (needs sha256sum or shasum on PATH)",
+    )
+  }
+}
+
+///|
+/// Write dist/SHA256SUMS for the given archive names (sorted for determinism)
+/// and return the file body.
+async fn write_checksums(
+  os : String,
+  dist : String,
+  names : Array[String],
+) -> String {
+  names.sort()
+  let mut content = ""
+  for name in names {
+    let digest = sha256_file(os, join_path(os, dist, name))
+    content = content + checksum_line(digest, name) + "\n"
+  }
+  write_text_file(join_path(os, dist, "SHA256SUMS"), content)
+  content
+}
+
+///|
+/// Recompute every digest listed in a SHA256SUMS file. Fails on the first
+/// mismatch or missing file; returns the number of verified entries.
+async fn verify_checksums(
+  os : String,
+  dist : String,
+  sums_path : String,
+) -> Int32 {
+  let text = read_text_file(sums_path)
+  let entries = parse_checksums(text)
+  if entries.length() == 0 {
+    raise ReleaseError("no usable checksum entries in " + sums_path)
+  }
+  let mut verified : Int32 = 0
+  for entry in entries {
+    let (expected, name) = entry
+    let actual = sha256_file(os, join_path(os, dist, name))
+    if actual != expected {
+      raise ReleaseError(
+        "SHA-256 mismatch for " +
+        name +
+        ": SHA256SUMS has " +
+        expected +
+        ", recomputed " +
+        actual,
+      )
+    }
+    verified = verified + 1
+  }
+  verified
+}
+
+// --- archives --------------------------------------------------------------
+
+///|
+/// Create the release archive for a staged executable. tar (bsdtar on Windows
+/// 10+ and macOS, GNU tar on Linux) is used because it is present on every
+/// supported platform and keeps the archive content to exactly one file.
+async fn create_archive(
+  os : String,
+  dist : String,
+  version : String,
+  arch : String,
+) -> String {
+  let name = archive_name(version, os, arch)
+  let archive = join_path(os, dist, name)
+  if fs_exists(archive) {
+    @fs.remove(archive, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  let bin = binary_name(os)
+  let tar_args = if is_windows(os) {
+    ["-a", "-cf", archive, "-C", dist, bin]
+  } else {
+    ["-czf", archive, "-C", dist, bin]
+  }
+  let _ = run_ok("tar", tar_args, None, "tar create " + name)
+  if !fs_exists(archive) {
+    raise ReleaseError("tar did not create " + archive)
+  }
+  archive
+}
+
+///|
+async fn extract_archive(os : String, archive : String, dest : String) -> Unit {
+  ensure_dir(dest)
+  let tar_args = if is_windows(os) {
+    ["-xf", archive, "-C", dest]
+  } else {
+    ["-xzf", archive, "-C", dest]
+  }
+  let _ = run_ok("tar", tar_args, None, "tar extract " + basename(archive))
+}
+
+// --- target detection ------------------------------------------------------
+
+///|
+async fn detect_host_os() -> String {
+  match @env.get_env_var("OS") {
+    Some(value) => if value.to_lower().contains("windows") { return "windows" }
+    None => ()
+  }
+  let uname = run_process("uname", ["-s"], None) catch {
+    _ =>
+      raise ReleaseError(
+        "cannot detect the host OS; pass --os windows|macos|linux",
+      )
+  }
+  if uname.exit_code != 0 {
+    raise ReleaseError(
+      "cannot detect the host OS; pass --os windows|macos|linux",
+    )
+  }
+  let name = process_text(uname, true).trim().to_owned().to_lower()
+  if name.contains("darwin") {
+    "macos"
+  } else if name.contains("linux") {
+    "linux"
+  } else {
+    raise ReleaseError(
+      "unsupported host OS from uname -s: " + name + "; pass --os",
+    )
+  }
+}
+
+///|
+async fn detect_host_arch(os : String) -> String {
+  if is_windows(os) {
+    match @env.get_env_var("PROCESSOR_ARCHITECTURE") {
+      Some(value) => normalize_arch(value)
+      None =>
+        raise ReleaseError(
+          "cannot detect the host architecture; pass --arch x86_64|arm64",
+        )
+    }
+  } else {
+    let uname = run_process("uname", ["-m"], None) catch {
+      _ =>
+        raise ReleaseError(
+          "cannot detect the host architecture; pass --arch x86_64|arm64",
+        )
+    }
+    if uname.exit_code != 0 {
+      raise ReleaseError(
+        "cannot detect the host architecture; pass --arch x86_64|arm64",
+      )
+    }
+    normalize_arch(process_text(uname, true))
+  }
+}
+
+///|
+/// Resolve and cross-check the (os, arch) label for a native build. The label
+/// must match the host because this script builds native artifacts; it does not
+/// cross-compile. This also guards a CI matrix that mislabels a runner.
+async fn resolve_build_target(
+  explicit_os : String,
+  explicit_arch : String,
+) -> (String, String) {
+  let host_os = detect_host_os()
+  let host_arch = detect_host_arch(host_os)
+  let os = if explicit_os.length() == 0 {
+    host_os
+  } else {
+    normalize_os(explicit_os)
+  }
+  let arch = if explicit_arch.length() == 0 {
+    host_arch
+  } else {
+    normalize_arch(explicit_arch)
+  }
+  if os != host_os {
+    raise ReleaseError(
+      "refusing to label a " +
+      host_os +
+      " binary as " +
+      os +
+      " (this script builds native artifacts, it does not cross-compile)",
+    )
+  }
+  if arch != host_arch {
+    raise ReleaseError(
+      "refusing to label a " +
+      host_arch +
+      " binary as " +
+      arch +
+      " (this script builds native artifacts, it does not cross-compile)",
+    )
+  }
+  (os, arch)
+}
+
+///|
+async fn resolve_os(explicit_os : String) -> String {
+  if explicit_os.length() == 0 {
+    detect_host_os()
+  } else {
+    normalize_os(explicit_os)
+  }
+}
+
+// --- build -----------------------------------------------------------------
+
+///|
+async fn read_version() -> String {
+  let text = read_text_file("moon.mod")
+  release_version_from_mod(text)
+}
+
+///|
+async fn build_native_cli() -> String {
+  println(
+    "  running: moon build --target native --release --output-json src/cli",
+  )
+  let stdout = run_ok(
+    "moon",
+    ["build", "--target", "native", "--release", "--output-json", "src/cli"],
+    None,
+    "moon build --target native --release",
+  )
+  match artifact_path_from_build(stdout) {
+    Some(path) => path
+    None =>
+      raise ReleaseError(
+        "moon build produced no native executable artifact for src/cli",
+      )
+  }
+}
+
+///|
+async fn check_binary_version(bin : String, version : String) -> String {
+  let stdout = run_ok(bin, ["version"], None, basename(bin) + " version")
+  let got = stdout.trim().to_owned()
+  let want = "moonwiki " + version
+  if got != want {
+    raise ReleaseError(
+      "version mismatch: " +
+      basename(bin) +
+      " version printed '" +
+      got +
+      "', expected '" +
+      want +
+      "'",
+    )
+  }
+  got
+}
+
+// --- local offline fixture -------------------------------------------------
+
+///|
+/// Create a minimal local git repository for the offline dry-run check. The
+/// fixture mirrors the deterministic page plan: two package roots, so a working
+/// planner reports plan_total = 2.
+async fn make_fixture(os : String, dir : String) -> Unit {
+  ensure_dir(join_path(os, dir, "packages/a/src"))
+  ensure_dir(join_path(os, dir, "packages/b/src"))
+  write_text_file(
+    join_path(os, dir, "README.md"),
+    "# Offline release fixture\n\nA minimal repository used by release verification.\n",
+  )
+  write_text_file(
+    join_path(os, dir, "packages/a/package.json"),
+    "{\"name\":\"a\"}\n",
+  )
+  write_text_file(
+    join_path(os, dir, "packages/a/src/a.ts"),
+    "export function a() { return 1; }\n",
+  )
+  write_text_file(
+    join_path(os, dir, "packages/b/package.json"),
+    "{\"name\":\"b\"}\n",
+  )
+  write_text_file(
+    join_path(os, dir, "packages/b/src/b.ts"),
+    "export function b() { return 2; }\n",
+  )
+  let _ = run_ok("git", ["init", "-q", dir], None, "git init")
+  let _ = run_ok(
+    "git",
+    [
+      "-C", dir, "-c", "user.name=MoonWiki Release Fixture", "-c", "user.email=release-fixture@example.invalid",
+      "add", "-A",
+    ],
+    None,
+    "git add",
+  )
+  let _ = run_ok(
+    "git",
+    [
+      "-C", dir, "-c", "user.name=MoonWiki Release Fixture", "-c", "user.email=release-fixture@example.invalid",
+      "commit", "-q", "-m", "fixture",
+    ],
+    None,
+    "git commit",
+  )
+}
+
+///|
+async fn check_dry_run(bin : String, fixture : String, work : String) -> Unit {
+  println(
+    "  running: " + basename(bin) + " generate --dry-run --json <fixture>",
+  )
+  let stdout = run_ok(
+    bin,
+    ["generate", "--dry-run", "--json", fixture],
+    Some(work),
+    basename(bin) + " generate --dry-run",
+  )
+  let (exit_status, plan_total) = run_finished_status(stdout)
+  if exit_status != 0 {
+    raise ReleaseError(
+      "dry-run finished with exit_status=" + exit_status.to_string(),
+    )
+  }
+  if plan_total < 1 {
+    raise ReleaseError("dry-run planned no pages; the fixture was not analyzed")
+  }
+  println(
+    "  dry-run: exit_status=" +
+    exit_status.to_string() +
+    " plan_total=" +
+    plan_total.to_string(),
+  )
+  // A dry run must not write into the analyzed worktree.
+  let status = run_ok(
+    "git",
+    ["-C", fixture, "status", "--porcelain"],
+    None,
+    "git status",
+  )
+  if status.trim().to_owned().length() > 0 {
+    raise ReleaseError(
+      "dry-run wrote into the fixture worktree: " + tail_lines(status, 6),
+    )
+  }
+}
+
+// --- subcommands -----------------------------------------------------------
+
+///|
+async fn cmd_build(
+  explicit_os : String,
+  explicit_arch : String,
+  dist : String,
+) -> Unit {
+  let (os, arch) = resolve_build_target(explicit_os, explicit_arch)
+  let version = read_version()
+  println("[release] building MoonWiki " + version + " for " + os + "-" + arch)
+  let built = build_native_cli()
+  println("  native executable: " + built)
+  ensure_dir(dist)
+  let bin = binary_name(os)
+  let staged = join_path(os, dist, bin)
+  if fs_exists(staged) {
+    @fs.remove(staged, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  copy_file(built, staged)
+  println("  staged executable: " + staged)
+  let printed = check_binary_version(staged, version)
+  println("  version check: " + printed)
+  let archive = create_archive(os, dist, version, arch)
+  println("  archive: " + archive)
+  let content = write_checksums(os, dist, [archive_name(version, os, arch)])
+  println("  " + content.trim().to_owned())
+  println("  checksum file: " + join_path(os, dist, "SHA256SUMS"))
+  println("[PASS] build " + basename(archive))
+}
+
+///|
+async fn cmd_verify(
+  explicit_os : String,
+  archive : String,
+  sums : String,
+  keep_temp : Bool,
+) -> Unit {
+  if archive.length() == 0 {
+    raise ReleaseError("verify requires --archive <path>")
+  }
+  let os = resolve_os(explicit_os)
+  let version = read_version()
+  if !fs_exists(archive) {
+    raise ReleaseError("missing archive " + archive)
+  }
+  let archive_dir = dirname(archive)
+  let sums_path = if sums.length() == 0 {
+    join_path(os, archive_dir, "SHA256SUMS")
+  } else {
+    sums
+  }
+  println(
+    "[release] verifying " + basename(archive) + " (MoonWiki " + version + ")",
+  )
+  let verified = verify_checksums(os, archive_dir, sums_path)
+  println(
+    "  checksum: " +
+    verified.to_string() +
+    " entr(y/ies) verified against " +
+    sums_path,
+  )
+  let temp = @fs.tmpdir(prefix="mw-release-verify-")
+  let extract_dir = join_path(os, temp, "extract")
+  extract_archive(os, archive, extract_dir)
+  let bin = join_path(os, extract_dir, binary_name(os))
+  if !fs_exists(bin) {
+    raise ReleaseError("archive does not contain " + binary_name(os))
+  }
+  let entries = @fs.readdir(extract_dir, sort=true)
+  let expected = binary_name(os)
+  if entries.length() != 1 || entries[0] != expected {
+    let mut found = ""
+    for name in entries {
+      found = found + " " + name
+    }
+    raise ReleaseError(
+      "release archive must contain exactly one file (" +
+      expected +
+      "), found:" +
+      found,
+    )
+  }
+  println("  extracted: " + bin)
+  let printed = check_binary_version(bin, version)
+  println("  extracted version: " + printed)
+  let fixture = join_path(os, temp, "fixture")
+  make_fixture(os, fixture)
+  let work = join_path(os, temp, "work")
+  ensure_dir(work)
+  check_dry_run(bin, fixture, work)
+  println("[PASS] verify " + basename(archive))
+  if keep_temp {
+    println("  kept temporary directory: " + temp)
+  } else {
+    @fs.remove(temp, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+}
+
+///|
+async fn list_archives(dist : String) -> Array[String] {
+  if !fs_exists(dist) {
+    raise ReleaseError("dist directory not found: " + dist)
+  }
+  let names : Array[String] = []
+  let entries = @fs.readdir(dist, sort=true)
+  for name in entries {
+    if name.has_suffix(".zip") || name.has_suffix(".tar.gz") {
+      names.push(name)
+    }
+  }
+  names
+}
+
+///|
+async fn cmd_checksums(
+  explicit_os : String,
+  dist : String,
+  expect : Int32,
+) -> Unit {
+  let os = resolve_os(explicit_os)
+  let names = list_archives(dist)
+  if names.length() == 0 {
+    raise ReleaseError("no release archives (*.zip, *.tar.gz) under " + dist)
+  }
+  if expect > 0 && names.length() != expect {
+    raise ReleaseError(
+      "expected " +
+      expect.to_string() +
+      " release archives, found " +
+      names.length().to_string(),
+    )
+  }
+  let content = write_checksums(os, dist, names)
+  let verified = verify_checksums(os, dist, join_path(os, dist, "SHA256SUMS"))
+  println(content.trim().to_owned())
+  println(
+    "[PASS] checksums (" +
+    names.length().to_string() +
+    " archives, " +
+    verified.to_string() +
+    " digests re-verified)",
+  )
+}
+
+// --- self-test -------------------------------------------------------------
+
+///|
+fn st_expect(counters : Array[Int32], cond : Bool, label : String) -> Unit {
+  if cond {
+    counters[0] = counters[0] + 1
+  } else {
+    counters[1] = counters[1] + 1
+    println("  [FAIL] self-test: " + label)
+  }
+}
+
+///|
+fn version_of(text : String) -> String {
+  release_version_from_mod(text) catch {
+    _ => "<error>"
+  }
+}
+
+///|
+fn cmd_self_test() -> Unit raise ReleaseError {
+  let counters : Array[Int32] = [0, 0]
+  st_expect(
+    counters,
+    version_of("name = \"x\"\nversion = \"1.2.3\"\n") == "1.2.3",
+    "release_version_from_mod reads the version",
+  )
+  st_expect(
+    counters,
+    version_of("version = \"0.0.1\"\n") == "0.0.1",
+    "release_version_from_mod handles a leading line",
+  )
+  st_expect(
+    counters,
+    version_of("name = \"x\"\n") == "<error>",
+    "release_version_from_mod rejects a missing version",
+  )
+  st_expect(
+    counters,
+    binary_name("windows") == "mw.exe",
+    "binary_name is mw.exe on Windows",
+  )
+  st_expect(
+    counters,
+    binary_name("linux") == "mw" && binary_name("macos") == "mw",
+    "binary_name is mw on POSIX",
+  )
+  st_expect(
+    counters,
+    archive_name("0.1.0", "windows", "x86_64") == "mw-0.1.0-windows-x86_64.zip",
+    "Windows archive name",
+  )
+  st_expect(
+    counters,
+    archive_name("0.1.0", "macos", "arm64") == "mw-0.1.0-macos-arm64.tar.gz",
+    "macOS arm64 archive name",
+  )
+  st_expect(
+    counters,
+    archive_name("0.1.0", "macos", "x86_64") == "mw-0.1.0-macos-x86_64.tar.gz",
+    "macOS x86_64 archive name",
+  )
+  st_expect(
+    counters,
+    archive_name("0.1.0", "linux", "x86_64") == "mw-0.1.0-linux-x86_64.tar.gz",
+    "Linux archive name",
+  )
+  st_expect(
+    counters,
+    join_path("windows", "dist", "mw.exe") == "dist\\mw.exe",
+    "join_path uses backslashes on Windows",
+  )
+  st_expect(
+    counters,
+    join_path("linux", "dist", "mw") == "dist/mw",
+    "join_path uses slashes on POSIX",
+  )
+  st_expect(
+    counters,
+    join_path("linux", "", "mw") == "mw",
+    "join_path ignores an empty base",
+  )
+  st_expect(
+    counters,
+    join_path("windows", "dist", "") == "dist",
+    "join_path ignores an empty leaf",
+  )
+  st_expect(
+    counters,
+    basename("C:\\out\\mw.exe") == "mw.exe" && basename("out/mw") == "mw",
+    "basename handles both separators",
+  )
+  st_expect(
+    counters,
+    dirname("C:\\out\\mw.exe") == "C:\\out" && dirname("out/mw") == "out",
+    "dirname handles both separators",
+  )
+  st_expect(
+    counters,
+    dirname("mw.exe") == ".",
+    "dirname of a bare file name is .",
+  )
+  st_expect(
+    counters,
+    is_hex64("1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff"),
+    "is_hex64 accepts a 64 character digest",
+  )
+  st_expect(
+    counters,
+    !is_hex64("1efd05c3") &&
+    !is_hex64(
+      "zefd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff",
+    ),
+    "is_hex64 rejects short and non-hex digests",
+  )
+  st_expect(
+    counters,
+    checksum_line("AB", "mw-0.1.0-linux-x86_64.tar.gz") ==
+    "ab  mw-0.1.0-linux-x86_64.tar.gz",
+    "checksum_line lowercases and uses two spaces",
+  )
+  let sample = "1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff  mw-0.1.0-linux-x86_64.tar.gz\n"
+  let parsed = parse_checksums(sample)
+  st_expect(
+    counters,
+    parsed.length() == 1 &&
+    parsed[0].0 ==
+    "1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff" &&
+    parsed[0].1 == "mw-0.1.0-linux-x86_64.tar.gz",
+    "parse_checksums round-trips a digest line",
+  )
+  st_expect(
+    counters,
+    parse_checksums("\nnot a checksum line\n").length() == 0,
+    "parse_checksums rejects non-checksum lines",
+  )
+  let artifact_line = "{\"$message_type\":\"artifact\",\"package\":\"hnlyxiaobing/moonwiki/src/cli\",\"target_backend\":\"native\",\"path\":\"C:/work/_build/native/release/build/src/cli/cli.exe\"}"
+  st_expect(
+    counters,
+    artifact_path_from_build("warning: something\n" + artifact_line + "\n") ==
+    Some("C:/work/_build/native/release/build/src/cli/cli.exe"),
+    "artifact_path_from_build extracts the native path",
+  )
+  st_expect(
+    counters,
+    artifact_path_from_build(
+      "{\"$message_type\":\"artifact\",\"package\":\"hnlyxiaobing/moonwiki/src/eval\",\"target_backend\":\"native\",\"path\":\"C:/x/eval.exe\"}",
+    ) ==
+    None,
+    "artifact_path_from_build ignores other packages",
+  )
+  let finished_line = "{\"kind\":\"run_finished\",\"run_id\":\"moonwiki-cli\",\"command\":\"generate\",\"exit_status\":0,\"pages_accepted\":0,\"plan_total\":2,\"plan_included\":2,\"warnings\":[]}"
+  let finished_input = "{\"kind\":\"generate.start\"}\n" + finished_line + "\n"
+  let finished_ok = try {
+    let (exit_status, plan_total) = run_finished_status(finished_input)
+    exit_status == 0 && plan_total == 2
+  } catch {
+    _ => false
+  }
+  st_expect(
+    counters, finished_ok, "run_finished_status reads exit_status and plan_total",
+  )
+  let missing_finished = try {
+    let _ = run_finished_status("{\"kind\":\"generate.start\"}\n")
+    false
+  } catch {
+    _ => true
+  }
+  st_expect(
+    counters, missing_finished, "run_finished_status fails without a run_finished event",
+  )
+  st_expect(
+    counters,
+    extract_hex64(
+      "SHA256 hash of file:\n1EFD05C3D5593033BD1720F47C978D07E0BE0381036F04E80655541F14C344FF\nCertUtil: -hashfile completed\n",
+    ) ==
+    Some("1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff"),
+    "extract_hex64 reads certutil output",
+  )
+  st_expect(
+    counters,
+    extract_hex64(
+      "1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff  dist/mw.tar.gz\n",
+    ) ==
+    Some("1efd05c3d5593033bd1720f47c978d07e0be0381036f04e80655541f14c344ff"),
+    "extract_hex64 reads sha256sum output",
+  )
+  let darwin = try normalize_os("Darwin") == "macos" catch {
+    _ => false
+  }
+  st_expect(counters, darwin, "normalize_os maps Darwin")
+  let windows_nt = try {
+    let _ = normalize_os("Windows_NT")
+    false
+  } catch {
+    _ => true
+  }
+  st_expect(counters, windows_nt, "normalize_os rejects unknown names")
+  let amd64 = try normalize_arch("AMD64") == "x86_64" catch {
+    _ => false
+  }
+  st_expect(counters, amd64, "normalize_arch maps AMD64")
+  let aarch64 = try normalize_arch("aarch64") == "arm64" catch {
+    _ => false
+  }
+  st_expect(counters, aarch64, "normalize_arch maps aarch64")
+  st_expect(counters, parse_int32("42") == 42, "parse_int32 accepts digits")
+  st_expect(counters, parse_int32("4x") < 0, "parse_int32 rejects non-digits")
+  if counters[1] > 0 {
+    raise ReleaseError(
+      counters[1].to_string() + " self-test assertion(s) failed",
+    )
+  } else if counters[0] == 0 {
+    raise ReleaseError("self-test ran no assertions")
+  } else {
+    println("[PASS] self-test (" + counters[0].to_string() + " assertions)")
+  }
+}
+
+// --- CLI -------------------------------------------------------------------
+
+///|
+fn print_usage() -> Unit {
+  println("MoonWiki release build and clean-environment verification")
+  println("")
+  println("USAGE (run from the module root):")
+  println("  moon run scripts/release.mbtx -- <command> [flags]")
+  println("")
+  println("COMMANDS:")
+  println("  build [--os OS] [--arch ARCH] [--dist DIR]")
+  println(
+    "        native release build for the current platform, staged as mw/mw.exe,",
+  )
+  println("        archived (zip on Windows, tar.gz elsewhere) and checksummed")
+  println("  verify --archive <path> [--sha256sums <path>] [--keep-temp]")
+  println(
+    "        verify SHA256SUMS, extract to a temp dir, run mw version and an",
+  )
+  println("        offline mw generate --dry-run against a local git fixture")
+  println("  checksums --dist DIR [--expect N]")
+  println(
+    "        regenerate dist/SHA256SUMS over every release archive and re-verify",
+  )
+  println("  all [--dist DIR]")
+  println("        build followed by verify")
+  println("  version")
+  println("        print the module version read from moon.mod")
+  println("  self-test")
+  println("        run the script's pure-function assertions (no tools needed)")
+  println("")
+  println("OS: windows | macos | linux; ARCH: x86_64 | arm64.")
+  println("Default dist: _build/release/dist (already git-ignored).")
+}
+
+///|
+async fn cmd_all(
+  explicit_os : String,
+  explicit_arch : String,
+  dist : String,
+) -> Unit {
+  let (os, arch) = resolve_build_target(explicit_os, explicit_arch)
+  cmd_build(os, arch, dist)
+  let version = read_version()
+  let archive = join_path(os, dist, archive_name(version, os, arch))
+  cmd_verify(os, archive, "", false)
+}
+
+///|
+struct ReleaseOptions {
+  dist : String
+  os : String
+  arch : String
+  archive : String
+  sha256sums : String
+  expect : Int32
+  keep_temp : Bool
+}
+
+///|
+fn parse_options(argv : Array[String]) -> ReleaseOptions raise ReleaseError {
+  let mut dist = "_build/release/dist"
+  let mut os = ""
+  let mut arch = ""
+  let mut archive = ""
+  let mut sha256sums = ""
+  let mut expect : Int32 = 0
+  let mut keep_temp = false
+  let mut i = 2
+  while i < argv.length() {
+    let a = argv[i]
+    if a == "--dist" && i + 1 < argv.length() {
+      dist = argv[i + 1]
+      i = i + 2
+    } else if a == "--os" && i + 1 < argv.length() {
+      os = argv[i + 1]
+      i = i + 2
+    } else if a == "--arch" && i + 1 < argv.length() {
+      arch = argv[i + 1]
+      i = i + 2
+    } else if a == "--archive" && i + 1 < argv.length() {
+      archive = argv[i + 1]
+      i = i + 2
+    } else if a == "--sha256sums" && i + 1 < argv.length() {
+      sha256sums = argv[i + 1]
+      i = i + 2
+    } else if a == "--expect" && i + 1 < argv.length() {
+      let value = parse_int32(argv[i + 1])
+      if value < 0 {
+        raise ReleaseError("--expect expects a non-negative integer")
+      }
+      expect = value
+      i = i + 2
+    } else if a == "--keep-temp" {
+      keep_temp = true
+      i = i + 1
+    } else if a == "--help" || a == "-h" {
+      print_usage()
+      raise ReleaseError("help requested")
+    } else {
+      raise ReleaseError("unknown or incomplete argument: " + a)
+    }
+  }
+  ReleaseOptions::{ dist, os, arch, archive, sha256sums, expect, keep_temp, }
+}
+
+///|
+async fn dispatch(argv : Array[String]) -> Unit {
+  if argv.length() < 2 {
+    print_usage()
+    raise ReleaseError("missing command")
+  }
+  let command = argv[1]
+  if command == "help" || command == "--help" || command == "-h" {
+    print_usage()
+    return
+  }
+  if command == "version" {
+    let version = read_version()
+    println(version)
+    return
+  }
+  if command == "self-test" {
+    cmd_self_test()
+    return
+  }
+  let opts = parse_options(argv)
+  if command == "build" {
+    cmd_build(opts.os, opts.arch, opts.dist)
+  } else if command == "verify" {
+    cmd_verify(opts.os, opts.archive, opts.sha256sums, opts.keep_temp)
+  } else if command == "checksums" {
+    cmd_checksums(opts.os, opts.dist, opts.expect)
+  } else if command == "all" {
+    cmd_all(opts.os, opts.arch, opts.dist)
+  } else {
+    raise ReleaseError("unknown command '" + command + "' (try help)")
+  }
+}
+
+///|
+async fn main {
+  let argv = @env.args()
+  let succeeded = try {
+    dispatch(argv)
+    true
+  } catch {
+    ReleaseError(message) => {
+      println("[FAIL] " + message)
+      false
+    }
+    _ => {
+      println("[FAIL] release script hit an unexpected error")
+      false
+    }
+  }
+  if !succeeded {
+    @env.exit(1)
+  }
+}

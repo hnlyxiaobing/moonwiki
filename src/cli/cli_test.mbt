@@ -1233,3 +1233,23 @@ test "--max-cost with a price table missing the model row is refused (exit 2)" {
   )
   assert_true(model.recorded_count() == 0, msg="no model call on refusal")
 }
+
+///|
+test "parse: --timeout-ms is carried for generate and update" {
+  match
+    @cli.parse_args(["mw", "generate", "/tmp/repo", "--timeout-ms", "120000"]) {
+    Ok(@cli.Command::Generate(f)) =>
+      assert_true(f.timeout_ms == Some("120000"), msg="generate timeout parsed")
+    _ => abort("expected Generate")
+  }
+  match
+    @cli.parse_args(["mw", "update", "/tmp/repo", "--timeout-ms", "90000"]) {
+    Ok(@cli.Command::Update(f)) =>
+      assert_true(f.timeout_ms == Some("90000"), msg="update timeout parsed")
+    _ => abort("expected Update")
+  }
+  match @cli.parse_args(["mw", "generate", "/tmp/repo", "--timeout-ms"]) {
+    Err(_) => ()
+    _ => abort("expected Err when --timeout-ms lacks a value")
+  }
+}

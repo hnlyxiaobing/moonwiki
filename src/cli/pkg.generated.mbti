@@ -253,6 +253,7 @@ pub struct GenerateFlags {
   proxy : String
   no_proxy : Bool
   ca_bundle : String
+  timeout_ms : String?
   api_version : String
   deployment : String
   json : Bool
@@ -362,6 +363,7 @@ pub struct UpdateFlags {
   proxy : String
   no_proxy : Bool
   ca_bundle : String
+  timeout_ms : String?
   api_version : String
   deployment : String
   json : Bool

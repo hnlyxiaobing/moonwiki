@@ -36,6 +36,8 @@ pub struct GenerateFlags {
   proxy : String
   no_proxy : Bool
   ca_bundle : String
+  /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
+  timeout_ms : String?
   api_version : String
   deployment : String
   json : Bool
@@ -84,6 +86,8 @@ pub struct UpdateFlags {
   proxy : String
   no_proxy : Bool
   ca_bundle : String
+  /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
+  timeout_ms : String?
   api_version : String
   deployment : String
   json : Bool
@@ -282,6 +286,7 @@ fn parse_generate(
   let mut proxy = ""
   let mut no_proxy = false
   let mut ca_bundle = ""
+  let mut timeout_ms : String? = None
   let mut api_version = ""
   let mut deployment = ""
   let mut allow_partial = false
@@ -360,6 +365,12 @@ fn parse_generate(
     } else if a == "--ca-bundle" {
       match take_value(argv, i, "--ca-bundle") {
         Ok(v) => ca_bundle = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--timeout-ms" {
+      match take_value(argv, i, "--timeout-ms") {
+        Ok(v) => timeout_ms = Some(v)
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -468,6 +479,7 @@ fn parse_generate(
     proxy,
     no_proxy,
     ca_bundle,
+    timeout_ms,
     api_version,
     deployment,
     json,
@@ -516,6 +528,7 @@ fn parse_update(
   let mut proxy = ""
   let mut no_proxy = false
   let mut ca_bundle = ""
+  let mut timeout_ms : String? = None
   let mut api_version = ""
   let mut deployment = ""
   let mut allow_partial = false
@@ -586,6 +599,12 @@ fn parse_update(
     } else if a == "--ca-bundle" {
       match take_value(argv, i, "--ca-bundle") {
         Ok(v) => ca_bundle = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--timeout-ms" {
+      match take_value(argv, i, "--timeout-ms") {
+        Ok(v) => timeout_ms = Some(v)
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -672,6 +691,7 @@ fn parse_update(
     proxy,
     no_proxy,
     ca_bundle,
+    timeout_ms,
     api_version,
     deployment,
     json,

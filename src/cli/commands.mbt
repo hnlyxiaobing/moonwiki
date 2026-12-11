@@ -61,6 +61,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     proxy: "",
     no_proxy: false,
     ca_bundle: "",
+    timeout_ms: None,
     api_version: "",
     deployment: "",
     json: false,
@@ -110,6 +111,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     proxy: "",
     no_proxy: false,
     ca_bundle: "",
+    timeout_ms: None,
     api_version: "",
     deployment: "",
     json: false,
@@ -680,6 +682,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     proxy: f.proxy,
     no_proxy: f.no_proxy,
     ca_bundle: f.ca_bundle,
+    timeout_ms: f.timeout_ms,
     api_version: f.api_version,
     deployment: f.deployment,
     json: f.json,
@@ -769,6 +772,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --model, --provider override model/provider")
   io.err("  --json              machine-parseable NDJSON output (stdout)")
   io.err("  --verbose           verbose diagnostics (stderr)")
+  io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
   io.err("")
   io.err(
     "EXIT CODES (product-spec 搂6.4): 0 ok | 2 arg/config | 3 repo access |",

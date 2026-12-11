@@ -33,6 +33,7 @@ fn model_settings_of_flags(
   proxy : String,
   no_proxy : Bool,
   ca_bundle : String,
+  timeout_ms_flag : String,
   api_version : String,
   deployment : String,
 ) -> Result[@session.ProviderSettings, CliOutcome] {
@@ -66,6 +67,19 @@ fn model_settings_of_flags(
   if ca_bundle.length() > 0 {
     network = network.with_ca_bundle(ca_bundle)
   }
+  // `--timeout-ms` overrides the platform default (30s) for long generations;
+  // the value is range-validated by the platform transport config.
+  if timeout_ms_flag.length() > 0 {
+    match parse_int32(timeout_ms_flag) {
+      Ok(ms) =>
+        if ms <= 0 {
+          return Err(ArgError("--timeout-ms must be a positive integer"))
+        } else {
+          network = network.with_timeout_ms(ms)
+        }
+      Err(e) => return Err(ArgError("--timeout-ms " + e))
+    }
+  }
   let mut settings = @session.ProviderSettings::make(kind, model, network)
   if token_env.length() > 0 {
     settings = settings.with_token_env(token_env)
@@ -94,6 +108,10 @@ pub fn model_of_generate_flags(
       f.proxy,
       f.no_proxy,
       f.ca_bundle,
+      match f.timeout_ms {
+        Some(v) => v
+        None => ""
+      },
       f.api_version,
       f.deployment,
     ) {

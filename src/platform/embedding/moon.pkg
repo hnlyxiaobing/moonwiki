@@ -1,0 +1,13 @@
+// platform/embedding: OpenAI-compatible `/embeddings` adapter
+// (platform:embedding@v1).
+//
+// Implements only the frozen `api:spi` EmbeddingProvider boundary. All network
+// I/O and failure classification come from `platform/local` (`send_http`,
+// `classify_status`, `encode_provider_failure`); this package must not import
+// app/cli/root-api/eval, never retries, never silently degrades to BM25 and
+// never claims hybrid retrieval. Degradation is decided by the app layer.
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+  "moonbitlang/core/json",
+}

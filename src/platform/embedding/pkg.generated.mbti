@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/platform/embedding"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct EmbeddingConfig {
+  // private fields
+}
+pub fn EmbeddingConfig::capabilities(Self) -> @spi.EmbeddingCapabilities
+pub fn EmbeddingConfig::default_model(Self) -> String?
+pub fn EmbeddingConfig::network(Self) -> @local.NetworkConfig
+pub fn EmbeddingConfig::new(@local.NetworkConfig) -> Self
+pub fn EmbeddingConfig::supports_dimensions(Self) -> Bool
+pub fn EmbeddingConfig::with_api_key(Self, String) -> Self
+pub fn EmbeddingConfig::with_capabilities(Self, @spi.EmbeddingCapabilities) -> Self
+pub fn EmbeddingConfig::with_default_model(Self, String) -> Self
+pub fn EmbeddingConfig::with_dimensions_support(Self, Bool) -> Self
+
+pub struct EmbeddingProviderImpl {
+  // private fields
+}
+pub fn EmbeddingProviderImpl::new(EmbeddingConfig) -> Result[Self, @spi.SpiError]
+pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl
+
+// Type aliases
+
+// Traits

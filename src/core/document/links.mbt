@@ -399,6 +399,30 @@ pub fn LinkResolver::resolve(
 }
 
 ///|
+/// Replace fenced code blocks with blank lines before rendered-Markdown
+/// validation. Fenced code is literal text, not markup: a Rust snippet such as
+/// `Vec<T>` or a code sample containing `![..]`/`](..)` must not be reported as
+/// raw HTML / an image / a model-created link. Line structure is preserved so
+/// issue locations stay meaningful.
+fn blank_fenced_code(markdown : String) -> String {
+  let mut out = ""
+  let mut in_fence = false
+  for line in markdown.split("\n") {
+    let trimmed = line.trim()
+    let is_fence = trimmed.has_prefix("```") || trimmed.has_prefix("~~~")
+    if is_fence {
+      in_fence = !in_fence
+      out = out + "\n"
+    } else if in_fence {
+      out = out + "\n"
+    } else {
+      out = out + line.to_owned() + "\n"
+    }
+  }
+  out
+}
+
+///|
 /// Validate every link in a rendered Markdown fragment against an allowlist.
 ///
 /// Blocking errors (`UnsafeLink`):
@@ -415,13 +439,16 @@ pub fn LinkResolver::resolve(
 ///
 /// Issues are appended deterministically (HTML/image first, then links in scan
 /// order), so validating the same fragment twice yields an `Eq` report.
+
+///|
 pub fn validate_markdown_links(
   markdown : String,
   allowed_hrefs : Array[String],
 ) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
-  let has_html_tag = has_raw_html(markdown)
-  let has_image = markdown.contains("![")
+  let renderable = blank_fenced_code(markdown)
+  let has_html_tag = has_raw_html(renderable)
+  let has_image = renderable.contains("![")
   if has_html_tag {
     errors.push(
       ValidationIssue::make(
@@ -440,18 +467,18 @@ pub fn validate_markdown_links(
       ),
     )
   }
-  let n = markdown.length()
+  let n = renderable.length()
   let mut cursor = 0
   let mut link_index = 0
   while cursor < n {
-    let code = markdown.at(cursor).to_int()
-    if code == 93 && cursor + 1 < n && markdown.at(cursor + 1).to_int() == 40 {
+    let code = renderable.at(cursor).to_int()
+    if code == 93 && cursor + 1 < n && renderable.at(cursor + 1).to_int() == 40 {
       // '](' starts a link target.
       let target_start = cursor + 2
       let mut close = -1
       let mut j = target_start
       while j < n {
-        let cj = markdown.at(j).to_int()
+        let cj = renderable.at(j).to_int()
         if cj == 41 {
           // ')'
           close = j
@@ -474,7 +501,7 @@ pub fn validate_markdown_links(
         )
         cursor = j + 1
       } else {
-        let target = markdown[target_start:close].to_owned()
+        let target = renderable[target_start:close].to_owned()
         match check_link_target(target) {
           Err(e) =>
             errors.push(

@@ -287,3 +287,18 @@ test "markdown link validation is deterministic" {
   assert_true(first.render() == second.render(), msg="same render")
   assert_true(!first.is_ok(), msg="images and raw HTML are blocking")
 }
+
+///|
+test "fenced code blocks are not treated as markup" {
+  let markdown = "# T\n\n```rust\nlet v: Vec<T> = vec![1];\nlet s = ![a](x);\nlet l = [a](y);\n```\n\nDone."
+  let report = @document.validate_markdown_links(markdown, [])
+  assert_true(report.is_ok(), msg=report.render())
+}
+
+///|
+test "raw HTML outside a fenced code block is still rejected" {
+  let markdown = "# T\n\n```rust\nlet v: Vec<T> = vec![1];\n```\n\n<script>alert(1)</script>"
+  let report = @document.validate_markdown_links(markdown, [])
+  assert_true(link_has_unsafe(report), msg=report.render())
+  assert_true(report.render().contains("raw HTML"), msg=report.render())
+}

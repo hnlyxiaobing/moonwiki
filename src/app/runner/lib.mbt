@@ -6,6 +6,8 @@
 //   * dag.mbt           -> NodeId, DAGNode, DAG
 //   * scheduler.mbt     -> SchedStep, Scheduler, SchedulerEventFeed, WorkspaceWriteLock
 //   * publish.mbt       -> PublishPhase, PublishTransaction
+//   * retry.mbt         -> RetryClass, RetryPolicy, parse_provider_failure,
+//                          parse_provider_retry_after_ms
 //
 // MoonBit exposes every `pub` item cross-package automatically; this file
 // exists so downstream code can `import "hnlyxiaobing/moonwiki/src/app/runner"`

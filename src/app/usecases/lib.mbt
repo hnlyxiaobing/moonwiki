@@ -3,6 +3,9 @@
 // Every public symbol lives in its dedicated module file:
 //   * error.mbt     -> UseCaseError (+ from_* conversions)
 //   * dto.mbt       -> Services, GenerateOptions / GenerateReport, shared DTOs
+//   * pipeline.mbt  -> shared internal pipeline primitives (snapshot/graph/
+//                      retrieval/model-attempt budget discipline)
+//   * retry.mbt     -> provider retry classification + per-attempt retry loop
 //   * generate.mbt  -> generate use case (cold-start / full pipeline)
 //   * update.mbt    -> update use case (manifest / fingerprint incremental)
 //   * validate.mbt  -> validate use case (zero network / zero model)

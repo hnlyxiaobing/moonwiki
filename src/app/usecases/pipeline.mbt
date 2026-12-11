@@ -335,9 +335,17 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index_tracke
 /// invoke the provider, then settle with actuals. On provider error or
 /// cancellation the reserve is cancelled so the ledger never leaks.
 ///
-/// Returns the model response on success. On failure the caller decides
-/// whether to retry or fail the page — retry policy is the caller's job so
-/// each retry is a fresh reserve/settle (every attempt counts, §8.1).
+/// Returns the model response on success. Retry orchestration lives in
+/// `retry.mbt` (`model_attempt_with_retry`), which calls this function once per
+/// attempt with a unique reserve id: every attempt is a fresh
+/// reserve/settle cycle and is charged to the same repository budget (§8.1).
+///
+/// Embedding/SPEC-6 note: M2 ships BM25 only. This layer adds no embedding call
+/// path (the `E` type parameter on `Services` stays unconstrained and
+/// `rebuild_index` never calls a model). Any future embedding attempt wired by
+/// v0.2 must follow the same reserve -> settle/cancel rule, and an embedding
+/// failure must degrade to `index_mode=bm25` with a non-zero warning - the
+/// hybrid mode must never be claimed without vectors.
 fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
   model : M,
   request : @spi.ModelRequest,

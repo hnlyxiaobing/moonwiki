@@ -30,6 +30,9 @@ pub(all) enum RunnerError {
   /// from legitimate usage; used for assertions whose violation must
   /// stop the run).
   Internal(String)
+  /// A policy value (currently `RetryPolicy`) failed validation, e.g.
+  /// `max_attempts < 1` or `base_delay_ms > max_delay_ms`.
+  InvalidPolicy(String)
 }
 
 ///|
@@ -45,6 +48,7 @@ pub fn RunnerError::kind(self : RunnerError) -> String {
     PublishError(_) => "PublishError"
     Spi(_) => "Spi"
     Internal(_) => "Internal"
+    InvalidPolicy(_) => "InvalidPolicy"
   }
 }
 
@@ -60,6 +64,7 @@ pub fn RunnerError::message(self : RunnerError) -> String {
     PublishError(m) => m
     Spi(m) => m
     Internal(m) => m
+    InvalidPolicy(m) => m
   }
 }
 

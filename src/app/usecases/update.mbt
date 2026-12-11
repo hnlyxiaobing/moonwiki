@@ -12,6 +12,9 @@
 // Budget discipline (§8.1) and cancellation propagation are identical to
 // `generate`: every regenerated page reserves worst-case budget before the
 // model call and settles actuals (or cancels the reserve on error / cancel).
+// Provider retries are driven by `retry.mbt` outside the reservation, so every
+// attempt is its own reserve -> settle/cancel cycle (retries are charged to the
+// same repository budget).
 
 // ---------------------------------------------------------------------------
 // Public entry point
@@ -193,7 +196,9 @@ pub fn[
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
   let mut cancelled_run = false
-  let mut seq = 1
+  // Shared run-event sequence counter (see generate.mbt for the rationale).
+  let seq : Array[Int32] = [1]
+  let retry_policy = @runner.RetryPolicy::default()
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
       scheduler.dag().cancel_all()
@@ -229,19 +234,25 @@ pub fn[
         carried = carried + 1
         continue
       }
-      let reserve_id = base.run_id + ":" + node_id.id()
+      // Reserve ids are unique per *attempt* (the retry helper appends
+      // `:attempt-<n>` and issues a fresh reserve/settle per attempt).
+      let reserve_id_base = base.run_id + ":" + node_id.id()
       let request = match build_model_request(base, page_plan, ctx_pack) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
-      let attempt = model_attempt(
-        services.model,
-        request,
+      let attempt = model_attempt_with_retry(
+        services,
+        retry_policy,
         ledger,
-        reserve_id,
+        request,
+        reserve_id_base,
         page_plan.token_estimate(),
         page_plan.cost_estimate_cents(),
         base.price_per_1k,
+        base.run_id,
+        root_str,
+        seq,
         cancel,
       )
       match attempt {
@@ -254,7 +265,7 @@ pub fn[
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           regenerated.push(failed_page(page_plan, "budget exhausted"))
-          seq = seq + 1
+          seq[0] = seq[0] + 1
           continue
         }
         Err(e) => {
@@ -262,7 +273,7 @@ pub fn[
           let msg = e.message()
           warnings.push(root_str + ": " + msg)
           regenerated.push(failed_page(page_plan, msg))
-          seq = seq + 1
+          seq[0] = seq[0] + 1
           continue
         }
         Ok(resp) => {
@@ -290,9 +301,9 @@ pub fn[
           }
           emit_progress(
             services.progress,
-            run_event("update.page.done", base.run_id, seq, root_str),
+            run_event("update.page.done", base.run_id, seq[0], root_str),
           )
-          seq = seq + 1
+          seq[0] = seq[0] + 1
         }
       }
     }
@@ -310,6 +321,12 @@ pub fn[
   // 12. Publish (state last). Only advance the transaction when at least one
   //     page was regenerated successfully — emit_artifacts rejects an empty
   //     artifact set, and state must never commit an empty run.
+  //
+  //     The *real* spending ledger is handed to the transaction: per the
+  //     [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决, `is_idle`
+  //     means "no pending reserves", so settled spend no longer blocks
+  //     StateCommitted. The no-in-flight-budget guard (`pending_count() == 0`)
+  //     is preserved and commit_state re-checks it.
   let mut publish_phase = @runner.PublishPhase::Idle
   let success_count = regenerated.length() - failed_count
   if success_count == 0 {
@@ -317,10 +334,7 @@ pub fn[
       warnings.push("update: no pages regenerated; publish skipped")
     }
   } else {
-    let publish_ledger = @runner.BudgetLedger::make(
-      @runner.BudgetCaps::unlimited(),
-    )
-    let publish = @runner.PublishTransaction::start(base.run_id, publish_ledger)
+    let publish = @runner.PublishTransaction::start(base.run_id, ledger)
     for p in regenerated {
       if p.success {
         match publish.add_artifact(p.page_id) {

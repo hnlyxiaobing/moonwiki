@@ -170,11 +170,16 @@ pub fn BudgetLedger::pending_count(self : BudgetLedger) -> Int32 {
 }
 
 ///|
-/// True when there are no live reserves and committed totals are zero.
+/// True when there are no live (pending) reserves.
+///
+/// [ICR] app:runner@v1 `BudgetLedger::is_idle` 契约过严裁决：旧实现额外要求
+/// `committed_tokens == 0 && committed_cost_cents == 0`，与契约文档「无 pending
+/// 预留」不符，导致任何真实结算过花费（committed > 0）的运行在 publish
+/// `commit_state` 被误判为「账本不空闲」而失败。裁决后的语义只检查
+/// `pending_count() == 0`：committed 花费是已结算的历史事实，不代表账本仍在
+/// 使用中。状态提交前「不得有在途预算」的守卫因此仍然成立。
 pub fn BudgetLedger::is_idle(self : BudgetLedger) -> Bool {
-  self.reserves.length() == 0 &&
-  self.committed_tokens[0] == 0 &&
-  self.committed_cost_cents[0] == 0
+  self.reserves.length() == 0
 }
 
 ///|

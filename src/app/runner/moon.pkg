@@ -24,6 +24,8 @@
 //   - core:model@v1      — @model.Snapshot / @model.FileEntry used by
 //     scheduler_test fixtures (same BlackboxTest resolution constraint)
 //   - api:spi@v2         — RunEvent / SpiError used by error module
+//   - moonbitlang/core/encoding/utf8 — deterministic UTF-8 byte folding for
+//     the retry-jitter hash in retry.mbt (no clock / RNG)
 //
 // Later phases (M2+) will add core:change@v1, core:reporting@v1 and
 // core:context@v1 when the scheduler wires them into actual page-generation
@@ -34,4 +36,5 @@ import {
   "hnlyxiaobing/moonwiki/src/core/graph",
   "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/api/spi",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
 }

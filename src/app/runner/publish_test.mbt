@@ -160,6 +160,30 @@ test "PublishTransaction commit_state rejects when budget not idle" {
 }
 
 ///|
+test "PublishTransaction commit_state allows settled spend (ICR fix)" {
+  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决的回归：一次真实
+  // 结算（committed > 0）后账本没有 pending 预留，state 必须能提交。
+  let caps = @runner.BudgetCaps::unlimited()
+  let ledger = @runner.BudgetLedger::make(caps)
+  let _ = ledger.reserve("spent", 100, 10)
+  let _ = ledger.settle("spent", 80, 7)
+  assert_true(ledger.is_idle(), msg="no pending reserves after settle")
+  assert_true(ledger.committed_tokens() == 80L, msg="spend was booked")
+  let tx = @runner.PublishTransaction::start("run-tx-spent", ledger)
+  let _ = tx.add_artifact("page:a.md")
+  let _ = tx.emit_artifacts()
+  let _ = tx.bind_manifest_and_report("h1", "r1")
+  match tx.commit_state() {
+    Ok(_) => ()
+    Err(e) => abort("settled spend must not block state commit: " + e.message())
+  }
+  assert_true(
+    tx.phase() == @runner.StateCommitted,
+    msg="settled spend still reaches StateCommitted",
+  )
+}
+
+///|
 test "PublishTransaction partial_publish from Idle cleans up" {
   let tx = new_transaction_for_test()
   match tx.partial_publish("aborted") {

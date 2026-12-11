@@ -18,29 +18,76 @@
 // ---------------------------------------------------------------------------
 
 ///|
-/// The four injected public SPI implementations for one use-case run.
+/// The four injected public SPI implementations for one use-case run, plus the
+/// injected backoff sleeper used by the provider retry loop.
 ///
 /// Generic over the concrete provider types so the use-case layer stays
 /// provider-agnostic: api/session passes platform adapters, L0 tests pass
 /// the spi Recording/Replay fakes. Fields are package-private; callers
 /// construct with `Services::make` and pass the value to a use-case function.
+///
+/// The `sleeper` field is an injection seam, not a new public port: `app/**`
+/// must never read a clock or block, so provider-retry backoff is delegated to
+/// the caller-injected delay function (`Services::with_sleeper`). The default
+/// from `Services::make` is a no-op, which keeps offline L0 tests instant and
+/// deterministic; the real assembly root (task-10) injects
+/// `platform/local`'s blocking sleep.
 pub struct Services[G, M, E, P] {
   git : G
   model : M
   embedding : E
   progress : P
+  sleeper : (Int64) -> Unit
 }
 
 ///|
 /// Build a Services bundle from the four SPI implementations. Unconstrained:
 /// it is a pure data constructor. Trait bounds live on the use-case callers.
+/// The retry sleeper defaults to a no-op (instant, test-safe); replace it with
+/// `Services::with_sleeper` when a real blocking sleep is wanted.
 pub fn[G, M, E, P] Services::make(
   git : G,
   model : M,
   embedding : E,
   progress : P,
 ) -> Services[G, M, E, P] {
-  Services::{ git, model, embedding, progress, }
+  Services::{
+    git,
+    model,
+    embedding,
+    progress,
+    sleeper: fn(_delay_ms : Int64) { () },
+  }
+}
+
+///|
+/// Attach the injected backoff sleeper used between provider retry attempts.
+///
+/// Additive: the four-argument `Services::make` still works (no-op sleeper), so
+/// existing callers and assertions are unchanged. The sleeper receives the
+/// delay in milliseconds; it must not decide anything (the retry policy is pure
+/// and already computed the delay).
+pub fn[G, M, E, P] Services::with_sleeper(
+  self : Services[G, M, E, P],
+  sleeper : (Int64) -> Unit,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper,
+  }
+}
+
+///|
+/// Sleep for `delay_ms` through the injected sleeper. The use-case layer never
+/// reads a clock; with the default no-op sleeper this is a pure no-op.
+pub fn[G, M, E, P] Services::sleep(
+  self : Services[G, M, E, P],
+  delay_ms : Int64,
+) -> Unit {
+  (self.sleeper)(delay_ms)
 }
 
 // ---------------------------------------------------------------------------

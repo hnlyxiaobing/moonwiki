@@ -10,8 +10,13 @@
 //
 // Budget discipline (§8.1): every model attempt reserves worst-case
 // tokens/cost before the call and settles actuals (or cancels the reserve on
-// error / cancellation). The PublishTransaction.commit_state guard only runs
-// when the ledger is idle, so state can never observe in-flight budget.
+// error / cancellation). Retries are driven by `retry.mbt` outside the
+// reservation, so each attempt (including retries) is an independent
+// reserve -> complete -> settle/cancel cycle and is charged to the same
+// repository budget. The PublishTransaction.commit_state guard only runs when
+// the ledger has no pending reserves, so state can never observe in-flight
+// budget; settled spend does not block the commit (ICR app:runner@v1 is_idle
+// ruling).
 //
 // Incremental correctness is decided by the canonical Snapshot produced by
 // inventory.build_manifest (manifest / fingerprint), never by git diff or
@@ -175,7 +180,10 @@ pub fn[
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
   let mut cancelled_run = false
-  let mut seq = 1
+  // Shared run-event sequence counter (mutable holder: MoonBit passes scalars
+  // by value and the retry loop emits terminal/retry events from a helper).
+  let seq : Array[Int32] = [1]
+  let retry_policy = @runner.RetryPolicy::default()
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
       scheduler.dag().cancel_all()
@@ -202,20 +210,26 @@ pub fn[
           continue
         }
       }
-      let reserve_id = options.run_id + ":" + node_id.id()
+      // Reserve ids stay unique per *attempt* (`:attempt-<n>` appended by the
+      // retry helper): every attempt is its own reserve -> settle/cancel cycle.
+      let reserve_id_base = options.run_id + ":" + node_id.id()
       let req_r = build_model_request(options, page_plan, ctx_pack)
       let request = match req_r {
         Ok(r) => r
         Err(e) => return Err(e)
       }
-      let attempt = model_attempt(
-        services.model,
-        request,
+      let attempt = model_attempt_with_retry(
+        services,
+        retry_policy,
         ledger,
-        reserve_id,
+        request,
+        reserve_id_base,
         page_plan.token_estimate(),
         page_plan.cost_estimate_cents(),
         options.price_per_1k,
+        options.run_id,
+        page_plan.package_root().to_string(),
+        seq,
         cancel,
       )
       match attempt {
@@ -228,17 +242,18 @@ pub fn[
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           pages.push(failed_page(page_plan, "budget exhausted"))
-          seq = seq + 1
+          seq[0] = seq[0] + 1
           continue
         }
         Err(e) => {
-          // Provider / model error: cancel the page subtree, record a
-          // placeholder, keep going (partial run, §6.1).
+          // Provider / model error (non-retryable or retries exhausted):
+          // cancel the page subtree, record a placeholder, keep going
+          // (partial run, §6.1).
           let _ = scheduler.dag().cancel_node(node_id)
           let msg = e.message()
           warnings.push(page_plan.package_root().to_string() + ": " + msg)
           pages.push(failed_page(page_plan, msg))
-          seq = seq + 1
+          seq[0] = seq[0] + 1
           continue
         }
         Ok(resp) => {
@@ -266,9 +281,9 @@ pub fn[
           }
           emit_progress(
             services.progress,
-            run_event("page.done", options.run_id, seq, node_id.id()),
+            run_event("page.done", options.run_id, seq[0], node_id.id()),
           )
-          seq = seq + 1
+          seq[0] = seq[0] + 1
         }
       }
     }
@@ -286,23 +301,12 @@ pub fn[
 
   // 9. Publish transaction: artifacts -> manifest+report -> state (last).
   //
-  // The spending ledger (`ledger`) enforces reserve/settle discipline and
-  // feeds the report's committed totals. The publish commit guard checks
-  // `BudgetLedger::is_idle()`, which in the frozen runner currently requires
-  // committed totals to be zero — too strict for a run that settled real
-  // spend (its own docstring says "all reserves settled or cancelled", i.e.
-  // no *pending* reserves). To honor the state-last invariant (§7.2) without
-  // modifying the frozen runner, we guard on pending reserves ourselves and
-  // hand the publish transaction a structurally-idle ledger, so a clean run
-  // reaches StateCommitted. The runner is_idle over-strictness is tracked as
-  // an ICR item (see report.md).
-  let publish_ledger = @runner.BudgetLedger::make(
-    @runner.BudgetCaps::unlimited(),
-  )
-  let publish = @runner.PublishTransaction::start(
-    options.run_id,
-    publish_ledger,
-  )
+  // The *real* spending ledger (`ledger`) is handed to the publish transaction.
+  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决 fixes `is_idle` to
+  // mean "no pending reserves", so a run that settled real spend can still
+  // reach StateCommitted while the no-in-flight-budget guard is preserved
+  // (`commit_state` re-checks `is_idle`, i.e. `pending_count() == 0`).
+  let publish = @runner.PublishTransaction::start(options.run_id, ledger)
   for p in pages {
     if p.success {
       match publish.add_artifact(p.page_id) {
@@ -321,9 +325,8 @@ pub fn[
     Err(e) => return Err(from_runner(e))
     Ok(_) => ()
   }
-  // State commit is last. Enforce the no-in-flight-budget guard explicitly
-  // (pending reserves must be zero) before advancing; the publish transaction
-  // carries an idle ledger so commit_state succeeds for a clean run.
+  // State commit is last. In-flight budget (any pending reserve) blocks the
+  // commit; settled spend does not (ICR fix).
   if ledger.pending_count() != 0 {
     let _ = publish.partial_publish("budget reserves pending at commit")
     warnings.push("publish: partial (pending reserves)")

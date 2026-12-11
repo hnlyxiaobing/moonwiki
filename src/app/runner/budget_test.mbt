@@ -93,7 +93,9 @@ test "BudgetLedger settle commits actuals and drops reserve" {
   assert_true(ledger.pending_count() == 0, msg="reserve gone")
   assert_true(ledger.committed_tokens() == 80, msg="actual tokens committed")
   assert_true(ledger.committed_cost_cents() == 40, msg="actual cost committed")
-  assert_true(!ledger.is_idle(), msg="not idle after commits exist")
+  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决：is_idle 只表示
+  // 「无 pending 预留」，已结算花费不使其非空闲（否则真实结算后 publish 失败）。
+  assert_true(ledger.is_idle(), msg="committed spend does not keep ledger busy")
 }
 
 ///|
@@ -185,10 +187,23 @@ test "BudgetLedger multiple reserves count correctly" {
 }
 
 ///|
-test "BudgetLedger is_idle returns false when committed exist" {
+test "BudgetLedger is_idle only tracks pending reserves (ICR fix)" {
+  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决：旧实现要求
+  // committed_tokens/committed_cost_cents 都为 0，与契约文档「无 pending
+  // 预留」不符，导致结算过真实花费的运行 publish 失败。修复后：committed
+  // 花费不是「在途预算」，只有 pending 预留使账本非空闲。
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
   let _ = ledger.reserve("a", 10, 0)
+  assert_true(!ledger.is_idle(), msg="pending reserve keeps ledger busy")
   let _ = ledger.settle("a", 8, 0)
-  assert_true(!ledger.is_idle(), msg="committed tokens make ledger non-idle")
+  assert_true(ledger.committed_tokens() == 8L, msg="actuals still accounted")
+  assert_true(
+    ledger.is_idle(),
+    msg="settled spend is idle: no pending reserves",
+  )
+  // A new in-flight reserve makes the ledger busy again even though committed
+  // totals are non-zero: the guard still protects the state-last commit.
+  let _ = ledger.reserve("b", 5, 0)
+  assert_true(!ledger.is_idle(), msg="pending reserve after settle is busy")
 }

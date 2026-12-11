@@ -12,6 +12,10 @@ import {
 // Values
 pub fn node_id_for_path(@graph.PackagePath) -> NodeId
 
+pub fn parse_provider_failure(String) -> RetryClass
+
+pub fn parse_provider_retry_after_ms(String) -> Int64
+
 pub fn snapshot_has_source(@model.Snapshot) -> Bool
 
 // Errors
@@ -124,6 +128,37 @@ pub fn Reserve::make(String, Int64, Int64) -> Self
 pub fn Reserve::tokens(Self) -> Int64
 
 #derive(Eq, @debug.Debug)
+pub(all) enum RetryClass {
+  RetryableRateLimit
+  RetryableServer
+  RetryableTimeout
+  FatalAuth
+  FatalRequest
+  FatalConfig
+  FatalProtocol
+  FatalTransport
+  FatalUnknown
+}
+pub fn RetryClass::from_token(String) -> Self
+pub fn RetryClass::is_retryable(Self) -> Bool
+pub fn RetryClass::token(Self) -> String
+
+pub struct RetryPolicy {
+  max_attempts : Int32
+  base_delay_ms : Int64
+  max_delay_ms : Int64
+  jitter_bound_ms : Int64
+}
+pub fn RetryPolicy::base_delay_ms(Self) -> Int64
+pub fn RetryPolicy::default() -> Self
+pub fn RetryPolicy::delay_ms(Self, Int32, Int64, String) -> Int64
+pub fn RetryPolicy::jitter_bound_ms(Self) -> Int64
+pub fn RetryPolicy::make(Int32, Int64, Int64, Int64) -> Result[Self, RunnerError]
+pub fn RetryPolicy::max_attempts(Self) -> Int32
+pub fn RetryPolicy::max_delay_ms(Self) -> Int64
+pub fn RetryPolicy::should_retry(Self, RetryClass) -> Bool
+
+#derive(Eq, @debug.Debug)
 pub(all) enum RunnerError {
   BudgetExceeded(String)
   ReserveNotFound(String)
@@ -133,6 +168,7 @@ pub(all) enum RunnerError {
   PublishError(String)
   Spi(String)
   Internal(String)
+  InvalidPolicy(String)
 }
 pub fn RunnerError::from_spi(@spi.SpiError) -> Self
 pub fn RunnerError::kind(Self) -> String

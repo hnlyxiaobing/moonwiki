@@ -193,8 +193,11 @@ pub struct Services[G, M, E, P] {
   model : M
   embedding : E
   progress : P
+  sleeper : (Int64) -> Unit
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
+pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
+pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]
 
 pub(all) struct UpdateOptions {
   base : GenerateOptions

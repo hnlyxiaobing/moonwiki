@@ -67,46 +67,23 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_conf
 /// The fixed safe-key whitelist honoured from a repository config. The spelling
 /// is the full dotted TOML key.
 let safe_config_keys : Array[String] = [
-  "project.language",
-  "project.output",
-  "project.max_pages",
-  "monorepo.scope",
-  "monorepo.allow_partial",
-  "monorepo.max_deep_packages",
-  "quality.require_citations",
-  "quality.require_mermaid_check",
+  "project.language", "project.output", "project.max_pages", "monorepo.scope", "monorepo.allow_partial",
+  "monorepo.max_deep_packages", "quality.require_citations", "quality.require_mermaid_check",
   "quality.coverage_warn_below",
 ]
 
 ///|
 /// Keys honoured only when they narrow the built-in safety envelope.
 let narrowing_config_keys : Array[String] = [
-  "repository.include",
-  "repository.exclude",
-  "repository.max_files",
-  "repository.max_size_mib",
+  "repository.include", "repository.exclude", "repository.max_files", "repository.max_size_mib",
 ]
 
 ///|
 /// Key names that are always forbidden in a repository config, in any section.
 let forbidden_config_key_names : Array[String] = [
-  "base_url",
-  "api_key_env",
-  "api_key",
-  "token_env",
-  "proxy",
-  "no_proxy",
-  "ca_bundle",
-  "auth",
-  "pricing",
-  "model",
-  "models",
-  "provider",
-  "endpoint",
-  "headers",
-  "timeout_ms",
-  "insecure",
-  "verify_tls",
+  "base_url", "api_key_env", "api_key", "token_env", "proxy", "no_proxy", "ca_bundle",
+  "auth", "pricing", "model", "models", "provider", "endpoint", "headers", "timeout_ms",
+  "insecure", "verify_tls",
 ]
 
 ///|
@@ -183,7 +160,11 @@ pub fn classify_config_key(key : String) -> ConfigKeyFinding {
     }
   }
   if config_key_in(safe_config_keys, key) {
-    return ConfigKeyFinding::{ key, kind: "safe", reason: "safe project preference" }
+    return ConfigKeyFinding::{
+      key,
+      kind: "safe",
+      reason: "safe project preference",
+    }
   }
   if config_key_in(narrowing_config_keys, key) {
     return ConfigKeyFinding::{
@@ -192,7 +173,11 @@ pub fn classify_config_key(key : String) -> ConfigKeyFinding {
       reason: "honoured only when it narrows the built-in safety envelope",
     }
   }
-  ConfigKeyFinding::{ key, kind: "unknown", reason: "unknown/unsupported key ignored" }
+  ConfigKeyFinding::{
+    key,
+    kind: "unknown",
+    reason: "unknown/unsupported key ignored",
+  }
 }
 
 ///|
@@ -295,7 +280,10 @@ fn config_safe_array_entry(entry : String) -> Bool {
 /// comma-joined); only values that pass this domain check reach the trusted
 /// settings. Every rejection is a \`Result\` (never a panic), and the message is
 /// actionable.
-pub fn validate_config_value(key : String, value : String) -> Result[Unit, String] {
+pub fn validate_config_value(
+  key : String,
+  value : String,
+) -> Result[Unit, String] {
   let trimmed = value.trim().to_owned()
   if key == "project.language" {
     if trimmed.length() == 0 || trimmed.length() > 16 {
@@ -332,7 +320,8 @@ pub fn validate_config_value(key : String, value : String) -> Result[Unit, Strin
     }
     return Ok(())
   }
-  if key == "repository.max_files" || key == "repository.max_size_mib" ||
+  if key == "repository.max_files" ||
+    key == "repository.max_size_mib" ||
     key == "monorepo.max_deep_packages" {
     if config_digits_only(trimmed) {
       return Ok(())
@@ -415,4 +404,3 @@ pub fn narrow_inventory_limits(
   }
   (files, bytes, warnings)
 }
-

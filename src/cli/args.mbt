@@ -933,18 +933,20 @@ fn parse_config(
   if action == "set" && (key == None || value == None) {
     return Err("config set requires a key and a value")
   }
-  Ok(Config(ConfigFlags::{
-    action,
-    key,
-    value,
-    json,
-    verbose,
-    pricing_action: "",
-    pricing_path: ".moonwiki/pricing.toml",
-    pricing_model: None,
-    pricing_input: None,
-    pricing_output: None,
-  }))
+  Ok(
+    Config(ConfigFlags::{
+      action,
+      key,
+      value,
+      json,
+      verbose,
+      pricing_action: "",
+      pricing_path: ".moonwiki/pricing.toml",
+      pricing_model: None,
+      pricing_input: None,
+      pricing_output: None,
+    }),
+  )
 }
 
 ///|
@@ -1007,18 +1009,20 @@ fn parse_config_pricing(
   } else if positionals.length() != 0 {
     return Err("config pricing " + sub + " takes no positional arguments")
   }
-  Ok(Config(ConfigFlags::{
-    action: "pricing",
-    key: None,
-    value: None,
-    json,
-    verbose,
-    pricing_action: sub,
-    pricing_path,
-    pricing_model: model,
-    pricing_input: input,
-    pricing_output: output,
-  }))
+  Ok(
+    Config(ConfigFlags::{
+      action: "pricing",
+      key: None,
+      value: None,
+      json,
+      verbose,
+      pricing_action: sub,
+      pricing_path,
+      pricing_model: model,
+      pricing_input: input,
+      pricing_output: output,
+    }),
+  )
 }
 
 ///|

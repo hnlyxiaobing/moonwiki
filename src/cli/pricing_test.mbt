@@ -107,7 +107,10 @@ test "pricing template uses the product-spec usd_per_million schema" {
     str_contains(template, "output_usd_per_million"),
     msg="output schema key",
   )
-  assert_true(str_contains(template, "[models."), msg="models section documented")
+  assert_true(
+    str_contains(template, "[models."),
+    msg="models section documented",
+  )
   assert_true(str_contains(template, "updated_at"), msg="provenance documented")
   assert_true(
     !str_contains(template, "cents_per_1k"),
@@ -120,7 +123,9 @@ test "config pricing init scaffolds the table and is idempotent" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, out, _err) = @cli.capturing_stdio()
   let outcome = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "init"]), fs, io,
+    must_config(["mw", "config", "pricing", "init"]),
+    fs,
+    io,
   )
   assert_true(@cli.exit_code_of(outcome) == 0, msg="init -> exit 0")
   let mut found = false
@@ -136,11 +141,16 @@ test "config pricing init scaffolds the table and is idempotent" {
     str_contains(content, "input_usd_per_million"),
     msg="template carries the spec schema",
   )
-  assert_true(any_contains(out, "initialized user price table"), msg="init stdout")
+  assert_true(
+    any_contains(out, "initialized user price table"),
+    msg="init stdout",
+  )
   // Second init never overwrites and says so explicitly.
   let (io2, out2, _err2) = @cli.capturing_stdio()
   let second = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "init"]), fs, io2,
+    must_config(["mw", "config", "pricing", "init"]),
+    fs,
+    io2,
   )
   assert_true(@cli.exit_code_of(second) == 0, msg="idempotent init -> exit 0")
   assert_true(
@@ -161,14 +171,14 @@ test "config pricing set writes, replaces and keeps the table usable" {
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, _out, _err) = @cli.capturing_stdio()
   let _ = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "init"]), fs, io,
+    must_config(["mw", "config", "pricing", "init"]),
+    fs,
+    io,
   )
   // Add a new model.
   let (io1, out1, _e1) = @cli.capturing_stdio()
   let set1 = @cli.run_config_pricing_fake(
-    must_config([
-      "mw", "config", "pricing", "set", "model-a", "0.15", "0.60",
-    ]),
+    must_config(["mw", "config", "pricing", "set", "model-a", "0.15", "0.60"]),
     fs,
     io1,
   )
@@ -185,7 +195,9 @@ test "config pricing set writes, replaces and keeps the table usable" {
   // Replace the same model: exactly one row remains.
   let (io2, _out2, _e2) = @cli.capturing_stdio()
   let set2 = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "set", "model-a", "1", "2"]), fs, io2,
+    must_config(["mw", "config", "pricing", "set", "model-a", "1", "2"]),
+    fs,
+    io2,
   )
   assert_true(@cli.exit_code_of(set2) == 0, msg="replace -> exit 0")
   let load2 = @cli.load_pricing_table_fake(fs, ".moonwiki/pricing.toml")
@@ -207,7 +219,9 @@ test "config pricing set writes, replaces and keeps the table usable" {
   )
   let (io4, out4, _e4) = @cli.capturing_stdio()
   let list = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "list"]), fs, io4,
+    must_config(["mw", "config", "pricing", "list"]),
+    fs,
+    io4,
   )
   assert_true(@cli.exit_code_of(list) == 0, msg="list -> exit 0")
   assert_true(any_contains(out4, "model-a"), msg="list names model-a")
@@ -225,10 +239,16 @@ test "config pricing set refuses invalid prices / model names (exit 2)" {
   let cases : Array[Array[String]] = [
     ["mw", "config", "pricing", "set", "m", "abc", "1"],
     ["mw", "config", "pricing", "set", "m", "1", "abc"],
-    ["mw", "config", "pricing", "set", "m", "-1", "1"],
     ["mw", "config", "pricing", "set", "bad\"name", "1", "1"],
     ["mw", "config", "pricing", "set", "m", "1.1234567", "1"],
+    ["mw", "config", "pricing", "set", "m", "1e3", "1"],
   ]
+  // A negative amount starts with '-' and is a lexical arg error (exit 2) at
+  // the parser, so it can never reach the price parser.
+  match @cli.parse_args(["mw", "config", "pricing", "set", "m", "-1", "1"]) {
+    Err(_) => ()
+    Ok(_) => abort("negative price is a lexical arg error")
+  }
   for args in cases {
     let (io, _out, _err) = @cli.capturing_stdio()
     let outcome = @cli.run_config_pricing_fake(must_config(args), fs, io)
@@ -253,7 +273,9 @@ test "config pricing list without a table is an actionable error (exit 2)" {
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let outcome = @cli.run_config_pricing_fake(
-    must_config(["mw", "config", "pricing", "list"]), fs, io,
+    must_config(["mw", "config", "pricing", "list"]),
+    fs,
+    io,
   )
   assert_true(@cli.exit_code_of(outcome) == 2, msg="absent table -> exit 2")
   assert_true(
@@ -263,7 +285,9 @@ test "config pricing list without a table is an actionable error (exit 2)" {
   // run_config dispatches the pricing action the same way.
   let (io2, _out2, _err2) = @cli.capturing_stdio()
   let via_config = @cli.run_config_fake(
-    must_config(["mw", "config", "pricing", "list"]), fs, io2,
+    must_config(["mw", "config", "pricing", "list"]),
+    fs,
+    io2,
   )
   assert_true(@cli.exit_code_of(via_config) == 2, msg="run_config dispatch")
 }
@@ -273,8 +297,7 @@ test "config pricing init supports an explicit --pricing-path" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, _err) = @cli.capturing_stdio()
   let flags = must_config([
-    "mw", "config", "pricing", "init", "--pricing-path",
-    ".moonwiki/custom-pricing.toml",
+    "mw", "config", "pricing", "init", "--pricing-path", ".moonwiki/custom-pricing.toml",
   ])
   let outcome = @cli.run_config_pricing_fake(flags, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="custom path init")

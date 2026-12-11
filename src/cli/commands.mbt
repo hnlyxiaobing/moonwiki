@@ -235,11 +235,7 @@ fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
 fn build_generate_inventory_policy(
   f : GenerateFlags,
 ) -> Result[@spi.InventoryPolicy, CliOutcome] {
-  let max_files = if f.cfg_max_files > 0 {
-    f.cfg_max_files
-  } else {
-    50000
-  }
+  let max_files = if f.cfg_max_files > 0 { f.cfg_max_files } else { 50000 }
   // The frozen @spi.InventoryPolicy carries Int32 byte limits; the resolved
   // value was already clamped to the built-in 1 GiB default, so it fits.
   let max_bytes = if f.cfg_max_size_bytes > 0 {
@@ -426,7 +422,7 @@ fn build_generate_options_for_source(
   }
   opts = @session.with_cost_budget(
     opts, max_tokens, max_cost_cents, price_per_1k,
-  );
+  )
   match f.scope {
     Some(spec) =>
       match @session.with_scope(opts, spec) {
@@ -1903,11 +1899,7 @@ pub fn resolve_update_trusted_flags_fake(
 /// Persisting generate runner with the trusted project context resolved from the
 /// in-memory file system first (the production assembly does the same against
 /// the real file system). Used by the pricing -> --max-cost -> exit 5 e2e test.
-pub fn[
-  G : @spi.GitAccess,
-  M : @spi.ModelProvider,
-  E,
-] run_generate_persist_with_context_fake(
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_context_fake(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
   fs : FakeFileSystem,

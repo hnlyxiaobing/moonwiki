@@ -81,7 +81,11 @@ test "make_model_price validates the model id and non-negative prices" {
 }
 
 ///|
-fn pricing_row(model : String, input : Int64, output : Int64) -> @usecases.ModelPrice {
+fn pricing_row(
+  model : String,
+  input : Int64,
+  output : Int64,
+) -> @usecases.ModelPrice {
   match @usecases.make_model_price(model, input, output) {
     Ok(p) => p
     Err(e) => abort("row: " + e)
@@ -124,7 +128,10 @@ test "pricing lookup uses the conservative ceiling and refuses ambiguity" {
   }
   match @usecases.pricing_price_per_1k(table, "in-only") {
     Some(p) =>
-      assert_true(p > 0.0299 && p < 0.0301, msg="input-only ceiling 0.03 USD/1k")
+      assert_true(
+        p > 0.0299 && p < 0.0301,
+        msg="input-only ceiling 0.03 USD/1k",
+      )
     None => abort("in-only price missing")
   }
   // No implicit default model; absent model is None.
@@ -134,11 +141,10 @@ test "pricing lookup uses the conservative ceiling and refuses ambiguity" {
     msg="absent model",
   )
   // Duplicate rows make the lookup ambiguous -> None (never a guessed price).
-  let dup = @usecases.make_pricing_table(
-    "p",
-    "",
-    [pricing_row("m", 1L, 1L), pricing_row("m", 2L, 2L)],
-  )
+  let dup = @usecases.make_pricing_table("p", "", [
+    pricing_row("m", 1L, 1L),
+    pricing_row("m", 2L, 2L),
+  ])
   assert_true(@usecases.pricing_find(dup, "m") == None, msg="duplicate -> None")
   assert_true(
     @usecases.pricing_price_per_1k(dup, "m") == None,

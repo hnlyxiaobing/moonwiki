@@ -146,17 +146,18 @@ fn pc_find_eq(line : String) -> Int32? {
 /// The payload of a double-quoted TOML basic string (minimal unescape of
 /// backslash-quote and backslash-backslash).
 fn pc_unquote(text : String) -> String {
-  let n = text.length()
+  // Iterate by Char (not String::at, which yields a UInt16 code unit whose
+  // to_string renders the decimal code point instead of the glyph).
   let mut out = ""
-  let mut i = 0
-  while i < n {
-    let code = text.at(i).to_int()
-    if code == 92 && i + 1 < n {
-      out = out + text.at(i + 1).to_string()
-      i = i + 2
+  let mut escaped = false
+  for c in text {
+    if escaped {
+      out = out + c.to_string()
+      escaped = false
+    } else if c.to_int() == 92 {
+      escaped = true
     } else {
-      out = out + text.at(i).to_string()
-      i = i + 1
+      out = out + c.to_string()
     }
   }
   out
@@ -204,7 +205,7 @@ fn pc_array_items(text : String) -> Array[String] {
 fn pc_strip_quotes(text : String) -> String {
   let n = text.length()
   if n >= 2 && text.at(0).to_int() == 34 && text.at(n - 1).to_int() == 34 {
-    pc_unquote(text)
+    pc_unquote(text[1:n - 1].to_owned())
   } else {
     text
   }
@@ -296,7 +297,9 @@ fn pc_apply_value(
     match pc_parse_int32(value) {
       Some(v) => out = { ..out, max_size_mib: v, }
       None => {
-        out.warnings.push("invalid repository.max_size_mib (expected an integer)")
+        out.warnings.push(
+          "invalid repository.max_size_mib (expected an integer)",
+        )
         return (out, false)
       }
     }
@@ -351,7 +354,7 @@ fn pc_apply_value(
 /// echoed (a mis-parsed line could otherwise leak a credential value into a
 /// log). Forbidden keys are reported by KEY only.
 pub fn parse_project_config(text : String) -> RepoConfig {
-  let base = { ..empty_repo_config(), present: true }
+  let base = { ..empty_repo_config(), present: true, }
   // Array fields are reference values: pushing to `warnings` mutates the array
   // shared with the final config value, so immutable struct fields stay final.
   let warnings = base.warnings
@@ -403,11 +406,7 @@ pub fn parse_project_config(text : String) -> RepoConfig {
       )
       continue
     }
-    let full = if section.length() == 0 {
-      key
-    } else {
-      section + "." + key
-    }
+    let full = if section.length() == 0 { key } else { section + "." + key }
     keys.push(full)
     values.push(pc_value(line[pos + 1:].to_owned()))
   }
@@ -425,7 +424,7 @@ pub fn parse_project_config(text : String) -> RepoConfig {
   }
   let mut out = {
     ..base,
-    warnings: warnings,
+    warnings,
     ignored_keys: scan.ignored,
     applied_keys: scan.applied,
     ignored_trust_keys: ignored_trust,
@@ -634,7 +633,10 @@ pub fn clamp_inventory_flags(
     return (DEFAULT_MAX_FILES, 1_073_741_824)
   }
   let (clamped_files, clamped_bytes, warnings) = @session.narrow_inventory_limits(
-    files, bytes.to_int64(), DEFAULT_MAX_FILES, DEFAULT_MAX_BYTES,
+    files,
+    bytes.to_int64(),
+    DEFAULT_MAX_FILES,
+    DEFAULT_MAX_BYTES,
   )
   for warning in warnings {
     io.err("warning: config: " + warning)
@@ -655,19 +657,10 @@ pub fn clamp_inventory_flags(
 /// The settable/getable safe repository-config keys, in display order
 /// (product-spec §6.5 safe subset; trust-domain restricted keys are never here).
 let config_key_order : Array[String] = [
-  "project.language",
-  "project.output",
-  "project.max_pages",
-  "repository.include",
-  "repository.exclude",
-  "repository.max_files",
-  "repository.max_size_mib",
-  "monorepo.scope",
-  "monorepo.allow_partial",
-  "monorepo.max_deep_packages",
-  "quality.require_citations",
-  "quality.require_mermaid_check",
-  "quality.coverage_warn_below",
+  "project.language", "project.output", "project.max_pages", "repository.include",
+  "repository.exclude", "repository.max_files", "repository.max_size_mib", "monorepo.scope",
+  "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
+  "quality.require_mermaid_check", "quality.coverage_warn_below",
 ]
 
 ///|
@@ -955,24 +948,15 @@ pub fn[FS : FileSystem] run_config(
 /// Credential environment variables doctor checks for PRESENCE only. The value
 /// is never read into this function, stored, or printed.
 let doctor_token_envs : Array[String] = [
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "AZURE_OPENAI_API_KEY",
-  "GITHUB_TOKEN",
-  "MOONWIKI_TOKEN",
+  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_OPENAI_API_KEY",
+  "GITHUB_TOKEN", "MOONWIKI_TOKEN",
 ]
 
 ///|
 /// Detect the platform from the conventional environment (entry zone only).
 fn doctor_platform() -> String {
   match @env.get_env_var("OS") {
-    Some(os) =>
-      if os == "Windows_NT" {
-        "windows"
-      } else {
-        "posix"
-      }
+    Some(os) => if os == "Windows_NT" { "windows" } else { "posix" }
     None => "posix"
   }
 }
@@ -1059,13 +1043,13 @@ pub fn[FS : FileSystem] run_doctor(
     project_config_warnings: cfg.warnings,
     project_config_ignored: cfg.ignored_trust_keys,
     pricing_present: pricing.present,
-    pricing_models: pricing_models,
-    pricing_updated_at: pricing_updated_at,
+    pricing_models,
+    pricing_updated_at,
     token_envs_present: token_present,
     token_envs_missing: token_missing,
-    workspace_writable: workspace_writable,
+    workspace_writable,
     platform: doctor_platform(),
-    cwd: cwd,
+    cwd,
   }
   let report = @session.diagnose_environment(input)
   let github_token = has_string(token_present, "GITHUB_TOKEN")
@@ -1099,14 +1083,17 @@ pub fn[FS : FileSystem] run_doctor(
     io.out("github_token: " + (if github_token { "set" } else { "missing" }))
     io.out("openai_api_key: " + (if openai_key { "set" } else { "missing" }))
     for check in report.checks {
-      if check.name != "git_repository" {
-        if check.status == "ok" {
-          io.out(check.name + ": ok (" + check.message + ")")
-        } else if check.status == "warn" {
-          io.out(check.name + ": warn (" + check.message + ")")
-        } else {
-          io.err(check.name + ": FAIL (" + check.message + ")")
-        }
+      // The git repository presence already has its compatibility line above
+      // when it passes; a failure is printed with its actionable message.
+      if check.name == "git_repository" && check.status == "ok" {
+        continue
+      }
+      if check.status == "ok" {
+        io.out(check.name + ": ok (" + check.message + ")")
+      } else if check.status == "warn" {
+        io.out(check.name + ": warn (" + check.message + ")")
+      } else {
+        io.err(check.name + ": FAIL (" + check.message + ")")
       }
     }
   }

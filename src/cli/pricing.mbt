@@ -36,8 +36,10 @@ pub(all) struct PricingLoad {
 pub fn pricing_template() -> String {
   let mut out = "# MoonWiki user-maintained price table (product-spec §6.5).\n"
   out = out + "#\n"
-  out = out + "# KEEP THIS FILE OUT OF VERSION CONTROL: it is user-maintained, not part of\n"
-  out = out + "# the repository. MoonWiki ships no prices and does not guarantee accuracy.\n"
+  out = out +
+    "# KEEP THIS FILE OUT OF VERSION CONTROL: it is user-maintained, not part of\n"
+  out = out +
+    "# the repository. MoonWiki ships no prices and does not guarantee accuracy.\n"
   out = out + "#\n"
   out = out + "# One block per model; prices are USD per one million tokens:\n"
   out = out + "#   [models.\"<model-name>\"]\n"
@@ -45,7 +47,8 @@ pub fn pricing_template() -> String {
   out = out + "#   output_usd_per_million = 0.60\n"
   out = out + "#\n"
   out = out + "# Add/update a model with:\n"
-  out = out + "#   mw config pricing set <model> <input_usd_per_million> <output_usd_per_million>\n"
+  out = out +
+    "#   mw config pricing set <model> <input_usd_per_million> <output_usd_per_million>\n"
   out = out + "\n"
   out = out + "updated_at = \"\"\n"
   out
@@ -97,7 +100,7 @@ struct PricingRows {
 
 ///|
 fn pricing_rows_new() -> PricingRows {
-  PricingRows::{ updated_at: "", names: [], inputs: [], outputs: [] }
+  PricingRows::{ updated_at: "", names: [], inputs: [], outputs: [], }
 }
 
 ///|
@@ -119,7 +122,8 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
     if line.length() == 0 {
       continue
     }
-    let header = line.length() >= 2 && line.at(0) == '[' &&
+    let header = line.length() >= 2 &&
+      line.at(0) == '[' &&
       line.at(line.length() - 1) == ']'
     if header {
       match pricing_section_model(line) {
@@ -155,7 +159,7 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
     let key = pc_strip_quotes(raw_key)
     let value = pc_value(line[pos + 1:].to_owned())
     match section_model {
-      None => {
+      None =>
         if key == "updated_at" {
           updated_at = value
         } else if key == "schema" || key == "version" {
@@ -163,7 +167,6 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
         } else {
           warnings.push("unknown pricing key ignored: " + key)
         }
-      }
       Some(model) => {
         if row_index < 0 || row_index >= rows.names.length() {
           continue
@@ -221,7 +224,7 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
     i = i + 1
   }
   let done = PricingRows::{
-    updated_at: updated_at,
+    updated_at,
     names: complete_names,
     inputs: complete_inputs,
     outputs: complete_outputs,
@@ -239,9 +242,7 @@ fn pricing_table_of(
   let mut i = 0
   while i < rows.names.length() {
     match
-      @session.make_model_price(
-        rows.names[i], rows.inputs[i], rows.outputs[i],
-      ) {
+      @session.make_model_price(rows.names[i], rows.inputs[i], rows.outputs[i]) {
       Ok(price) => prices.push(price)
       Err(_) => ()
     }
@@ -273,7 +274,7 @@ pub fn parse_pricing_toml(path : String, text : String) -> PricingLoad {
     }
     i = i + 1
   }
-  PricingLoad::{ present: true, table: Some(table), warnings }
+  PricingLoad::{ present: true, table: Some(table), warnings, }
 }
 
 ///|
@@ -285,7 +286,7 @@ pub fn[FS : FileSystem] load_pricing_table(
 ) -> PricingLoad {
   match fs.read_file(path) {
     Ok(text) => parse_pricing_toml(path, text)
-    Err(NotFound) => PricingLoad::{ present: false, table: None, warnings: [] }
+    Err(NotFound) => PricingLoad::{ present: false, table: None, warnings: [], }
     Err(_) =>
       PricingLoad::{
         present: true,
@@ -406,11 +407,19 @@ fn[FS : FileSystem] pricing_set(
   }
   let input_raw = match f.pricing_input {
     Some(v) => v
-    None => return report_cli_outcome(ArgError("config pricing set requires an input price"), io)
+    None =>
+      return report_cli_outcome(
+        ArgError("config pricing set requires an input price"),
+        io,
+      )
   }
   let output_raw = match f.pricing_output {
     Some(v) => v
-    None => return report_cli_outcome(ArgError("config pricing set requires an output price"), io)
+    None =>
+      return report_cli_outcome(
+        ArgError("config pricing set requires an output price"),
+        io,
+      )
   }
   let input_micros = match @session.parse_usd_micros(input_raw) {
     Ok(m) => m
@@ -447,7 +456,7 @@ fn[FS : FileSystem] pricing_set(
       }
     None => ()
   }
-  let rendered = render_pricing_table({ ..next_rows, updated_at: updated_at, })
+  let rendered = render_pricing_table({ ..next_rows, updated_at, })
   match fs.write_file(f.pricing_path, rendered) {
     Err(e) => return fs_fail(e, io)
     Ok(_) => ()
@@ -527,12 +536,7 @@ fn pricing_upsert_rows(
     inputs.push(input_micros)
     outputs.push(output_micros)
   }
-  PricingRows::{
-    updated_at: rows.updated_at,
-    names,
-    inputs,
-    outputs,
-  }
+  PricingRows::{ updated_at: rows.updated_at, names, inputs, outputs, }
 }
 
 ///|
@@ -575,11 +579,15 @@ fn[FS : FileSystem] pricing_list(
               ("model", json_string(row.model)),
               (
                 "input_usd_per_million",
-                json_string(@session.format_micro_usd(row.input_micro_usd_per_million)),
+                json_string(
+                  @session.format_micro_usd(row.input_micro_usd_per_million),
+                ),
               ),
               (
                 "output_usd_per_million",
-                json_string(@session.format_micro_usd(row.output_micro_usd_per_million)),
+                json_string(
+                  @session.format_micro_usd(row.output_micro_usd_per_million),
+                ),
               ),
             ]),
           )

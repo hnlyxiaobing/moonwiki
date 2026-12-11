@@ -323,15 +323,8 @@ test "scan_repo_config_keys honours safe keys and drops 5 trust-domain classes" 
   //   4. pricing     5. hiding a model/provider in a forbidden section; plus an
   //   unknown key that a repository might try to smuggle in.
   let keys : Array[String] = [
-    "project.language",
-    "model.base_url",
-    "model.api_key_env",
-    "network.proxy",
-    "project.pricing",
-    "model.provider",
-    "index.mode",
-    "repository.include",
-    "repository.exclude",
+    "project.language", "model.base_url", "model.api_key_env", "network.proxy", "project.pricing",
+    "model.provider", "index.mode", "repository.include", "repository.exclude",
   ]
   let scan = @usecases.scan_repo_config_keys(keys)
   assert_true(
@@ -347,11 +340,7 @@ test "scan_repo_config_keys honours safe keys and drops 5 trust-domain classes" 
     msg="narrowing key applied",
   )
   let forbidden : Array[String] = [
-    "model.base_url",
-    "model.api_key_env",
-    "network.proxy",
-    "project.pricing",
-    "model.provider",
+    "model.base_url", "model.api_key_env", "network.proxy", "project.pricing", "model.provider",
   ]
   for key in forbidden {
     assert_true(config_has(scan.ignored, key), msg="forbidden ignored: " + key)
@@ -443,7 +432,10 @@ test "validate_config_value enforces safe value domains" {
 ///|
 test "narrow_inventory_limits may narrow but never widen the envelope" {
   let (files, bytes, warnings) = @usecases.narrow_inventory_limits(
-    1_000, 512L * 1_048_576L, 50_000, 1_073_741_824L,
+    1_000,
+    512L * 1_048_576L,
+    50_000,
+    1_073_741_824L,
   )
   assert_true(files == 1_000, msg="narrowed file limit kept")
   assert_true(bytes == 512L * 1_048_576L, msg="narrowed byte limit kept")
@@ -508,9 +500,7 @@ test "diagnose_environment fails without git or a writable workspace" {
     project_config_present: false,
     project_config_ok: true,
     project_config_warnings: [],
-    project_config_ignored: [
-      "model.base_url", "network.proxy",
-    ],
+    project_config_ignored: ["model.base_url", "network.proxy"],
     pricing_present: false,
     pricing_models: [],
     pricing_updated_at: "",

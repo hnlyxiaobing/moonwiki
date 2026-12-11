@@ -582,4 +582,3 @@ pub(all) struct DiagnosticReport {
   failures : Int32
   warnings : Int32
 }
-

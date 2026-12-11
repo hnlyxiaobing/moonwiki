@@ -325,10 +325,7 @@ pub fn narrow_inventory_limits(
   default_bytes : Int64,
 ) -> (Int32, Int64, Array[String]) {
   @usecases.narrow_inventory_limits(
-    requested_files,
-    requested_bytes,
-    default_files,
-    default_bytes,
+    requested_files, requested_bytes, default_files, default_bytes,
   )
 }
 
@@ -353,9 +350,7 @@ pub fn make_model_price(
   output_micro_usd_per_million : Int64,
 ) -> Result[ModelPrice, String] {
   @usecases.make_model_price(
-    model,
-    input_micro_usd_per_million,
-    output_micro_usd_per_million,
+    model, input_micro_usd_per_million, output_micro_usd_per_million,
   )
 }
 
@@ -380,10 +375,7 @@ pub fn pricing_find(table : PricingTable, model : String) -> ModelPrice? {
 /// Conservative per-1k USD price for the budget DTO (see the app:usecases
 /// pricing module: the ceiling of input/output is used because the frozen
 /// generate DTO carries one price).
-pub fn pricing_price_per_1k(
-  table : PricingTable,
-  model : String,
-) -> Double? {
+pub fn pricing_price_per_1k(table : PricingTable, model : String) -> Double? {
   @usecases.pricing_price_per_1k(table, model)
 }
 
@@ -462,4 +454,3 @@ pub fn with_cost_budget(
     price_per_1k,
   }
 }
-

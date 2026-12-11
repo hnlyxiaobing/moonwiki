@@ -72,11 +72,7 @@ test "parse_project_config honours safe keys and drops 5 trust-domain classes" {
   assert_true(cfg.allow_partial == Some(true), msg="allow_partial parsed")
   // The five malicious classes are dropped and named by KEY.
   let forbidden : Array[String] = [
-    "model.base_url",
-    "model.api_key_env",
-    "model.model",
-    "network.proxy",
-    "project.pricing",
+    "model.base_url", "model.api_key_env", "model.model", "network.proxy", "project.pricing",
   ]
   for key in forbidden {
     assert_true(
@@ -139,23 +135,24 @@ test "widening repository limits are clamped with a warning" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push(
     (
-      ".moonwiki.toml",
-      "[repository]\nmax_files = 999999\nmax_size_mib = 4096\n",
+      ".moonwiki.toml", "[repository]\nmax_files = 999999\nmax_size_mib = 4096\n",
     ),
   )
   let (io, _out, err) = @cli.capturing_stdio()
   let resolved = @cli.resolve_generate_trusted_flags_fake(
-    @cli.dry_generate_flags("/tmp/repo"), fs, io,
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
   )
-  assert_true(resolved.cfg_max_files == 50000, msg="widening clamped to default")
+  assert_true(
+    resolved.cfg_max_files == 50000,
+    msg="widening clamped to default",
+  )
   assert_true(
     resolved.cfg_max_size_bytes == 1_073_741_824,
     msg="byte widening clamped",
   )
-  assert_true(
-    pc_err_contains(err, "only narrow"),
-    msg="clamp warning surfaced",
-  )
+  assert_true(pc_err_contains(err, "only narrow"), msg="clamp warning surfaced")
 }
 
 ///|
@@ -166,9 +163,11 @@ test "invalid safe values are ignored, reported and mark the config invalid" {
   )
   let (io, _out, err) = @cli.capturing_stdio()
   let resolved = @cli.resolve_generate_trusted_flags_fake(
-    @cli.dry_generate_flags("/tmp/repo"), fs, io,
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
   )
-  assert_true(resolved.lang == "zh", msg="invalid language ignored")
+  assert_true(resolved.lang == "en", msg="invalid language ignored")
   assert_true(resolved.out == "wiki", msg="invalid output ignored")
   assert_true(
     pc_err_contains(err, "invalid value for project.language"),
@@ -183,7 +182,9 @@ test "absent repo config leaves flags untouched and silent" {
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let resolved = @cli.resolve_generate_trusted_flags_fake(
-    @cli.dry_generate_flags("/tmp/repo"), fs, io,
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
   )
   assert_true(resolved.lang == "en", msg="dry flags language untouched")
   assert_true(resolved.out == "wiki", msg="output default untouched")
@@ -195,13 +196,14 @@ test "monorepo.scope all and disabling quality checks are refused" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push(
     (
-      ".moonwiki.toml",
-      "[monorepo]\nscope = \"all\"\n\n[quality]\nrequire_citations = false\nrequire_mermaid_check = false\n",
+      ".moonwiki.toml", "[monorepo]\nscope = \"all\"\n\n[quality]\nrequire_citations = false\nrequire_mermaid_check = false\n",
     ),
   )
   let (io, _out, err) = @cli.capturing_stdio()
   let resolved = @cli.resolve_generate_trusted_flags_fake(
-    @cli.dry_generate_flags("/tmp/repo"), fs, io,
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
   )
   assert_true(resolved.scope == None, msg="scope=all not applied")
   assert_true(

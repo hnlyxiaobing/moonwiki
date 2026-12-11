@@ -182,23 +182,18 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(
             }
             warn_pricing(
               io,
-              "no price row for model " +
-              model +
-              " in " +
-              PRICING_CONFIG_PATH,
+              "no price row for model " + model + " in " + PRICING_CONFIG_PATH,
             )
           }
       }
     None => ()
   }
   let (max_files, max_bytes) = clamp_inventory_flags(
-    out.cfg_max_files, out.cfg_max_size_bytes, io,
+    out.cfg_max_files,
+    out.cfg_max_size_bytes,
+    io,
   )
-  {
-    ..out,
-    cfg_max_files: max_files,
-    cfg_max_size_bytes: max_bytes,
-  }
+  { ..out, cfg_max_files: max_files, cfg_max_size_bytes: max_bytes, }
 }
 
 ///|
@@ -244,23 +239,18 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
             }
             warn_pricing(
               io,
-              "no price row for model " +
-              model +
-              " in " +
-              PRICING_CONFIG_PATH,
+              "no price row for model " + model + " in " + PRICING_CONFIG_PATH,
             )
           }
       }
     None => ()
   }
   let (max_files, max_bytes) = clamp_inventory_flags(
-    out.cfg_max_files, out.cfg_max_size_bytes, io,
+    out.cfg_max_files,
+    out.cfg_max_size_bytes,
+    io,
   )
-  {
-    ..out,
-    cfg_max_files: max_files,
-    cfg_max_size_bytes: max_bytes,
-  }
+  { ..out, cfg_max_files: max_files, cfg_max_size_bytes: max_bytes, }
 }
 
 ///|

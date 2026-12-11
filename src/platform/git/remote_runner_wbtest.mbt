@@ -184,20 +184,48 @@ fn wscripted(steps : Array[WStep]) -> (GitRunner, Array[String]) {
 }
 
 ///|
-/// Temp base directory from the environment (no clock, no randomness).
-fn wtemp_base() -> String {
-  match @env.get_env_var("TEMP") {
-    Some(value) => value
-    None =>
-      match @env.get_env_var("TMPDIR") {
-        Some(value) => value
-        None =>
-          match @env.get_env_var("TMP") {
-            Some(value) => value
-            None => "."
-          }
-      }
+/// Whether `path` is absolute on the current platform (POSIX `/...` or a
+/// Windows drive path such as `C:/...`).
+fn wtemp_is_absolute(path : String) -> Bool {
+  if path.has_prefix("/") {
+    true
+  } else {
+    path.length() >= 3 &&
+    path.at(1) == ':' &&
+    (path.at(2) == '/' || path.at(2) == '\\')
   }
+}
+
+///|
+/// Deterministic platform temp directory used when the environment provides no
+/// usable `TEMP`/`TMPDIR`/`TMP`.
+#cfg(platform="windows")
+fn wtemp_platform_fallback() -> String {
+  "C:/Windows/Temp"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn wtemp_platform_fallback() -> String {
+  "/tmp"
+}
+
+///|
+/// Temp base directory from the environment (no clock, no randomness).
+///
+/// CI runners do not always export `TEMP`/`TMPDIR`/`TMP` (the GitHub ubuntu
+/// image only guarantees `/tmp`), and the remote cache root must be an absolute
+/// path, so a missing or relative environment value falls back to the
+/// deterministic platform temp directory instead of `"."`.
+fn wtemp_base() -> String {
+  let candidates = ["TEMP", "TMPDIR", "TMP"]
+  for name in candidates {
+    match @env.get_env_var(name) {
+      Some(value) => if wtemp_is_absolute(value) { return value }
+      None => ()
+    }
+  }
+  wtemp_platform_fallback()
 }
 
 ///|

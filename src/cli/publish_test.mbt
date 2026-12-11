@@ -13,19 +13,52 @@
 // ---------------------------------------------------------------------------
 
 ///|
+/// Whether `path` is absolute on the current platform (POSIX `/...` or a
+/// Windows drive path such as `C:/...`).
+fn pub_temp_is_absolute(path : String) -> Bool {
+  if path.has_prefix("/") {
+    true
+  } else {
+    path.length() >= 3 &&
+    path.at(1) == ':' &&
+    (path.at(2) == '/' || path.at(2) == '\\')
+  }
+}
+
+///|
+#cfg(platform="windows")
+fn pub_temp_fallback() -> String {
+  "C:/Windows/Temp"
+}
+
+///|
+#cfg(not(platform="windows"))
+fn pub_temp_fallback() -> String {
+  "/tmp"
+}
+
+///|
 /// A temporary directory path for the real-file-system publish tests.
 ///
 /// Uses the platform temp directory (the only environment read here) with a
 /// fixed directory name, so repeated runs exercise recovery of the previous
-/// run's leftovers instead of accumulating directories.
+/// run's leftovers instead of accumulating directories. CI runners do not
+/// always export `TEMP`/`TMPDIR`/`TMP`, so a missing or relative value falls
+/// back to the deterministic platform temp directory instead of `"."`.
 fn pub_temp_root(name : String) -> String {
-  let base = match @env.get_env_var("TEMP") {
-    Some(value) => value
-    None =>
-      match @env.get_env_var("TMP") {
-        Some(value) => value
-        None => "."
-      }
+  let candidates = ["TEMP", "TMPDIR", "TMP"]
+  let mut base = ""
+  for candidate in candidates {
+    match @env.get_env_var(candidate) {
+      Some(value) => if pub_temp_is_absolute(value) { base = value }
+      None => ()
+    }
+    if base.length() > 0 {
+      break
+    }
+  }
+  if base.length() == 0 {
+    base = pub_temp_fallback()
   }
   base + "/" + name
 }

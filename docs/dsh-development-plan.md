@@ -38,7 +38,7 @@ trae 方案在两处损耗上都重度超配。三个来自仓库现状的可量
 |---|---|---|
 | 编排脚本体积 vs 产品代码 | `scripts/*.mbtx` 合计约 82 KB（`taskcodec.mbtx`≈45 KB、`gate.mbtx`≈14 KB、`audit_deps.mbtx`≈18 KB、`worktree.mbtx`≈6 KB），而 `src/` 产品代码 44,238 行 | 任务治理引擎≈产品体量 |
 | 非产品提交占比 | `parallel-development-plan.md` §3.5 自记：「W0 实测 21 个提交仅 4 个承载产品代码」 | 约 80% 提交是簿记 |
-| 每波次人工阻塞 | 覆盖率阈值 321→500→600→1050，每次波次由「用户裁决」 | 每波次一次人为决策点 |
+| 每批次人工阻塞 | 覆盖率阈值 321→500→600→1050，每次批次由「用户裁决」 | 每批次一次人为决策点 |
 
 结论：把上述三处开销消掉，同等工程量下墙钟时间可大幅压缩；这不等价于"并行度 ×N"，而是"计划性并行 + 近零簿记 + 机器裁判 + 单点瓶颈消除"。
 
@@ -67,7 +67,7 @@ trae 方案在两处损耗上都重度超配。三个来自仓库现状的可量
 | `taskcodec.mbtx` 45 KB 任务书编解码器 | 无任务板 | 流程引擎≈产品体量 |
 | worktree 隔离 + merge-base diff + 白名单差集 + 干净树 dance | 无共享文件系统，只能 git worktree | 磁盘/首编译成本 + 大量 git 纪律 |
 | 单主控串行 DAG + 派发 + 合并 + INDEX + 评审调度 | 无调度 API | 单点上下文过载 + 串行瓶颈 |
-| 每波次人工裁决覆盖率阈值 | 无自动化回归基线 | 每波次一次人为阻塞 |
+| 每批次人工裁决覆盖率阈值 | 无自动化回归基线 | 每批次一次人为阻塞 |
 | §5.2.1 派发/评审提示词模板当"编排" | 无调度器 | 迂回、脆弱、无法版本演进 |
 
 ---
@@ -117,13 +117,13 @@ flowchart LR
   SUB --> GATE[gate: fmt/check/test/审计/覆盖率(绝对阈值)]
   GATE --> REV[独立 subagent 异步 review.md]
   REV --> DONE[主控收口, 推进依赖解锁]
-  DONE -->|无退化| NEXT[下一波次]
+  DONE -->|无退化| NEXT[下一批次]
   GATE -->|退化| FIX[定位到包回退重做]
 ```
 
 ### 5.5 门禁与退出条件（自动化）
 
-- 覆盖率从「每波次人工裁决阈值」改为**绝对 uncovered 上限棘轮**：`--coverage-max N`，uncovered 行数超 N 即 FAIL，无人 advisory。
+- 覆盖率从「每批次人工裁决阈值」改为**绝对 uncovered 上限棘轮**：`--coverage-max N`，uncovered 行数超 N 即 FAIL，无人 advisory。
 - 依赖方向（`audit_deps`）与 `gate` 的 fmt/check/test 是共享文件系统下并行写不坏的唯一机械防线，**一个都不能省**。
 
 ### 5.6 并发与写域
@@ -192,7 +192,7 @@ flowchart LR
 | 编号 | 问题 | 处置 |
 |---|---|---|
 | H1 | ~~`moonwiki-dev` 技能在 DSH 中的确切定义/落盘方式~~ **已确认** | 见 §10；路径 `<git根>/.dsh/skills/moonwiki-dev/SKILL.md` |
-| H2 | 共享文件系统下并行写同一 `.mbti` 是否会产生非确定性再生成 | 实施首个 M2 波次实测；若冲突，收窄 `write_scopes` 到"契约任务串行再生 `.mbti`" |
+| H2 | 共享文件系统下并行写同一 `.mbti` 是否会产生非确定性再生成 | 实施首个 M2 批次实测；若冲突，收窄 `write_scopes` 到"契约任务串行再生 `.mbti`" |
 | H3 | "覆盖率绝对阈值"在跨机器工具链差异下的稳定性（`--coverage-max N` 的 N 是绝对 uncovered 行数，覆盖率工具升级会整体平移该值） | 以「当前本机实测 uncovered 行数」定 N；跨机差异在 CI 上显式标注，不宣称跨机可比 |
 | H4 | 无 worktree 后，主控如何机械判定"子 agent 写域越界" | 依赖 `write_scopes` 约定 + `git diff` 复核；必要时保留一个纯读的差分审计替代 `gate --task` |
 

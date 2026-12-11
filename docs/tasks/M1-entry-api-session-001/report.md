@@ -61,7 +61,7 @@ gate 末行原文：`[GATE] PASS`。
 ## 5 偏差声明
 
 1. **platform:local 接入范围**：任务书表述默认组装把 platform:local（FS/进程/HTTP/锁/journal）与 platform:git 接到 spi 端口。实际 platform:git 自带 native stub 实现子进程（不依赖 platform:local 的 process 模块），且 app:usecases 当前不做磁盘持久化（无 FS/lock/journal 消费方）。故本任务在 `make_local_source` 处把 platform:local 的路径安全校验接到 spi `Source` 端口（真实、可测），FS/锁/journal 的持久化接入留待状态/输出持久化引入时（届时 usecases 会产生消费方），不属占位实现，仅为 M1 范围裁剪。
-2. **close 取消在途工作的跨线程断言**：机制已实现（`close` 触发共享的在途 run token，usecases 在检查点观测取消并返回）。L0 覆盖了 pre-cancel 传播、已关闭拒绝、双 Session 独立；但“另一线程 close 中断运行中调用”的真并发断言依赖线程原语，而当前代码库未使用任何线程/async 原语（架构明确本波次为同步门面），故该跨线程路径留待 eval/并发 harness（M2）以可复现方式验证，未在此宣称已实测。
+2. **close 取消在途工作的跨线程断言**：机制已实现（`close` 触发共享的在途 run token，usecases 在检查点观测取消并返回）。L0 覆盖了 pre-cancel 传播、已关闭拒绝、双 Session 独立；但“另一线程 close 中断运行中调用”的真并发断言依赖线程原语，而当前代码库未使用任何线程/async 原语（架构明确本批次为同步门面），故该跨线程路径留待 eval/并发 harness（M2）以可复现方式验证，未在此宣称已实测。
 3. **门面签名与架构 §5.4 示意形状的差异**：§5.4 形状为示意（“精确签名以 .mbti 为准”）。实际四个门面均接收 `RunControl`（含 validate/search，以支持取消与进度），`Session::open` 接收 config + 三个 provider（progress 随 RunControl 每次传入）而非 `open(config, services)`。冻结契约以本包 `pkg.generated.mbti` 为准。
 
 无 TODO / 无占位实现；未改 moon.mod、INDEX.md、其他包、.trae/**、scripts/**；未联网、未调真实模型；未削弱或删除既有测试断言。

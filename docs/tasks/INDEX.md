@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 当前阶段 | M1 |
-| 当前波次 | W4 已完成（5 任务全 merged；出口覆盖率阈值 1050，用户裁决；实测 1010 uncovered / 97 files，test 956）；暂停，待 W5 派发 |
+| 当前批次 | W4 已完成（5 任务全 merged；出口覆盖率阈值 1050，用户裁决；实测 1010 uncovered / 97 files，test 956）；暂停，待 W5 派发 |
 | 更新日期 | 2026-12-10 |
 | 唯一写者 | 主控 Agent |
 | 状态口径 | `drafted` → `active` → `merged`；异常为 `blocked` |
@@ -101,7 +101,7 @@
 
 批次 2 处置结果：retrieval-001 的 3 项 minor（`end_line` 交叉校验、fenced code、ASCII 折叠口径）已在 retrieval-002 落实；document-001 的 4 项 minor 已在 document-002 落实（heading 块路径受 payload 类型限制仍为已声明偏差）。document-002 第 1 轮 major（裸 `>` 误判 raw HTML）与 userinfo 凭据项已修复，第 2 轮 G3 PASS；剩余 minor 见各任务 review.md。
 
-## W1 波次报告（2026-12-10）
+## W1 批次报告（2026-12-10）
 
 ### DoD 核对
 
@@ -133,7 +133,7 @@
 
 ### 未实测 / unverified
 
-- A1「3–4 并行安全」仍为 unverified；本波次实测批次 1 四并行、批次 2 两并行均完成，但仅为本次本机证据，不构成并发上限保证。
+- A1「3–4 并行安全」仍为 unverified；本批次实测中，批次 1 四并行、批次 2 两并行均完成，但仅为本次本机证据，不构成并发上限保证。
 - L2 真实 provider、真实网络、企业代理/CA、CI 远端未执行（并行期仅 L0/L1 离线）。
 - 跨平台（三平台构建/路径/锁/rename）未实测；覆盖率数值来自当前 Windows 工具链（moon 0.1.20261207）。
 - 覆盖率阈值 321 为本次实测值，其他机器可能因工具链差异而不同。
@@ -146,7 +146,7 @@
 
 ## W2 任务（M1 并行批次 2）
 
-状态口径：`drafted → dispatched → merged | blocked`。taskcodec 当前仅接受 `dispatched`，尚不接受 `active`，本波次以 `dispatched` 承载执行中状态；该偏差在波次报告中声明。
+状态口径：`drafted → dispatched → merged | blocked`。taskcodec 当前仅接受 `dispatched`，尚不接受 `active`，本批次以 `dispatched` 承载执行中状态；该偏差在批次报告中声明。
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
@@ -168,7 +168,7 @@
 - `platform:local@v1`：进程输出落盘不保护磁盘、无 timeout/kill；OS 跨进程锁仅有同进程双 handle 互斥证据；两者标 `unverified`，留 L2。
 - `core:reporting@v1`：裸 token 作 username、百分号编码 userinfo、`;` 分隔或百分号编码 query 键仍可能绕过凭据检测（G3 第 2 轮 minor）；需在后续硬化。
 - `platform:git@v1`：`read`/`compare`/`churn` 不响应取消（冻结 SPI 缺口，需 ICR 扩展 token）；POSIX stub、真实系统 git 全路径、远程 clone/fetch/鉴权标 `unverified`，留 L2。
-- 状态口径：`active` 尚未被 taskcodec 接受，本波次以 `dispatched` 承载执行中状态；建议后续以独立脚本任务修正 codec。
+- 状态口径：`active` 尚未被 taskcodec 接受，本批次以 `dispatched` 承载执行中状态；建议后续以独立脚本任务修正 codec。
 
 ### W2 出口门禁
 
@@ -217,7 +217,7 @@
 
 ## W3 任务（M1 并行批次 3）
 
-状态口径：`drafted → dispatched → merged | blocked`。本波次同样以 `dispatched` 承载执行中状态（taskcodec 仍不接受 `active`）。
+状态口径：`drafted → dispatched → merged | blocked`。本批次同样以 `dispatched` 承载执行中状态（taskcodec 仍不接受 `active`）。
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
@@ -248,7 +248,7 @@
 
 - `app:runner@v1`：G3 记录 6 项 minor——`NodeId::make` catch-all 错误静默兜底、`NodeId::make_unchecked` 对外暴露、`DAGNode.is_cancelled` 语义双重、`SchedulerEventFeed::emit` 返回 Unit（关键事件 sink 失败不可观测）、`BudgetLedger` 经 Array 引用共享未注释、report.md 偏差声明不准确。详见 `docs/tasks/M1-app-runner-001/review.md`。
 - `core:plan@v1` / `core:context@v1` 的剩余 minor 见各任务 review.md。
-- 执行者漏跑 `moon fmt`，由主控补提 `fix(app/runner): moon fmt`（`4e6f069`）后 gate 转绿；执行者声称“gate/audit_deps 未执行”已由主控亲测推翻（两项均 PASS）。该偏差按“子 agent 报告不可信、主控必复核”处理，已在本波次沉淀。
+- 执行者漏跑 `moon fmt`，由主控补提 `fix(app/runner): moon fmt`（`4e6f069`）后 gate 转绿；执行者声称“gate/audit_deps 未执行”已由主控亲测推翻（两项均 PASS）。该偏差按“子 agent 报告不可信、主控必复核”处理，已在本批次沉淀。
 
 ### W3 未实测 / unverified
 
@@ -257,9 +257,9 @@
 - runner 发布事务三阶段的真实进程崩溃恢复未实测；`reserve → settle` 的并发争用在单进程夹具下验证，跨进程未验证。
 - 远程 git（clone/fetch/鉴权）、子进程全环境净化仍为 `unverified`（承自 W2）。
 
-## W4 任务（M1 入口组装波次）
+## W4 任务（M1 入口组装批次）
 
-状态口径：`drafted → dispatched → merged | blocked`。本波次真实并行度 1→1→2：usecases（app 层）→ session（api 组装根，依赖 usecases）→ {cli, eval} 并行（均依赖 session），对应架构 §4.1 编译器可见依赖序。cli 核对契约时发现 api:session@v1 不可合规消费（DTO 未重导出 + 缺 rebuild_index 门面），按 ICR 流程新增 M1-icr-api-session-v2-001 升 v2 后重派 cli。taskcodec `queue` 已证明：usecases → session → icr(session v2) → cli → eval。
+状态口径：`drafted → dispatched → merged | blocked`。本批次真实并行度 1→1→2：usecases（app 层）→ session（api 组装根，依赖 usecases）→ {cli, eval} 并行（均依赖 session），对应架构 §4.1 编译器可见依赖序。cli 核对契约时发现 api:session@v1 不可合规消费（DTO 未重导出 + 缺 rebuild_index 门面），按 ICR 流程新增 M1-icr-api-session-v2-001 升 v2 后重派 cli。taskcodec `queue` 已证明：usecases → session → icr(session v2) → cli → eval。
 
 | task_id | 标题 | 包 | size | 状态 | 依赖 | requires | provides | 子 Agent |
 |---|---|---|---|---|---|---|---|---|
@@ -272,8 +272,8 @@
 ### W4 已知风险（合并后跟踪，均不阻塞）
 
 - `app:usecases@v1` G3 记录 2 项 major：(1) `generate.mbt` 全失败时缺 `success_count==0` 守卫，空集被 publish 拒绝导致提前 return、丢失 partial 报告且无 L0；(2) ICR 绕行向 PublishTransaction 注入结构上空闲账本绕过预算守卫，待 `app:runner@v1` `is_idle` 修复后移除双账本与手工 `pending_count()` 守卫。1 项 minor 见该任务 review.md。
-- `[ICR] app:runner@v1` `BudgetLedger::is_idle()` 契约过严：实现要求 `committed_tokens==0 && committed_cost_cents==0`，而文档描述为无 pending 预留；导致结算了真实模型花费的运行 publish 失败。usecases 区内绕行未改 runner；待后续 runner 修复任务裁决（仅检查 `pending_count()==0`）。本波次不连真实模型，L0 不受影响。
-- `M1-eval-001` G3 记录 1 项 major（本波次豁免）：`src/eval` 直 `import app/usecases`，根因是 `Session` 公共签名引用 `@usecases.*` DTO 而 session 未重导出；`audit_deps` Eval 分支返回 None 故门禁合规。该分层债务的解锁条件 `M1-icr-api-session-v2-001` 已 merged @ 422b323（升 v2 重导出 DTO），v2 打通后 eval/cli 现均可改为仅 import `@session`，但该清理不属 W4 范围，留作后续小任务跟踪。4 项 minor 见该任务 review.md；其中 report.md 原声称"两次请求共享同一指纹、指纹不含消息体"与二进制实测不符（实测 `key0_eq_key1=False`、指纹含 system/user），已在 G2 合并时据实更正，断言与实现未动。
+- `[ICR] app:runner@v1` `BudgetLedger::is_idle()` 契约过严：实现要求 `committed_tokens==0 && committed_cost_cents==0`，而文档描述为无 pending 预留；导致结算了真实模型花费的运行 publish 失败。usecases 区内绕行未改 runner；待后续 runner 修复任务裁决（仅检查 `pending_count()==0`）。本批次不连真实模型，L0 不受影响。
+- `M1-eval-001` G3 记录 1 项 major（本批次豁免）：`src/eval` 直 `import app/usecases`，根因是 `Session` 公共签名引用 `@usecases.*` DTO 而 session 未重导出；`audit_deps` Eval 分支返回 None 故门禁合规。该分层债务的解锁条件 `M1-icr-api-session-v2-001` 已 merged @ 422b323（升 v2 重导出 DTO），v2 打通后 eval/cli 现均可改为仅 import `@session`，但该清理不属 W4 范围，留作后续小任务跟踪。4 项 minor 见该任务 review.md；其中 report.md 原声称"两次请求共享同一指纹、指纹不含消息体"与二进制实测不符（实测 `key0_eq_key1=False`、指纹含 system/user），已在 G2 合并时据实更正，断言与实现未动。
 
 ### W4 出口门禁
 
@@ -296,7 +296,7 @@
 
 ### W4 未实测 / unverified
 
-- 真实 model / embedding provider 连接、真实网络、企业代理与 CA 链未执行（W4 仅 L0 离线；provider 适配归 M2，本波次不派发、不声称覆盖）。
+- 真实 model / embedding provider 连接、真实网络、企业代理与 CA 链未执行（W4 仅 L0 离线；provider 适配归 M2，本批次不派发、不声称覆盖）。
 - 跨平台（三平台构建、路径/锁/rename 语义）未实测；覆盖率数值来自当前 Windows 工具链。
 - 崩溃恢复（runner 发布事务三阶段真实进程崩溃）、`reserve → settle` 跨进程争用未实测（承自 W3）。
 - 远程 git（clone/fetch/鉴权）、子进程全环境净化仍为 `unverified`（承自 W2）。

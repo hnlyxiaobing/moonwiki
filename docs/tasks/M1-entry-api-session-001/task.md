@@ -44,7 +44,7 @@ provides: api:session@v1
 - 做：
   - `Session` 类型与生命周期：`open(config, services)` 构造（注入 services，或默认组装 platform:local + platform:git + spi fakes）；`close` 幂等；已关闭 Session 拒绝启动新操作。
   - generate/update/validate/search 门面：复用 `app:usecases@v1`，注入 RunControl（取消令牌 + 进度 sink，不暴露实验异步运行时类型，架构 §5.4）。
-  - 默认组装根：把 `platform:local@v1`（FS/进程/HTTP/锁/journal）与 `platform:git@v1`（GitAccess 实现）接到 spi 端口；缺省 provider 用 spi 假实现（本波次不连真实网络，provider 适配器归 M2）。
+  - 默认组装根：把 `platform:local@v1`（FS/进程/HTTP/锁/journal）与 `platform:git@v1`（GitAccess 实现）接到 spi 端口；缺省 provider 用 spi 假实现（本批次不连真实网络，provider 适配器归 M2）。
   - 无全局单例、无隐式网络、无环境后门；所有路径显式传入。
   - L0：Session 生命周期（open/close 幂等、已关闭拒绝操作）、两个 Session 并发互不干扰、默认组装可运行、门面透传 usecases。
 - 不做：

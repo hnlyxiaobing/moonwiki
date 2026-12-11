@@ -177,7 +177,7 @@ git rev-parse --abbrev-ref HEAD -> task/M0-infra-audit-000
 ### 12.1 门禁单点化
 
 - 新增 `scripts/gate.mbtx`，顺序执行：`moon fmt --check` → `moon check -d`（警告即错误）→ `moon test` → `moon run scripts/audit_deps.mbtx --root .` → 白名单差集审计（`git diff --name-only <base>..HEAD` 对照 `paths_write`，支持精确路径与 `dir/**`）。
-- 覆盖率棘轮：`--coverage-max <N>`，默认关闭，供波次出口使用。
+- 覆盖率棘轮：`--coverage-max <N>`，默认关闭，供批次出口使用。
 - CI 改为调用同一脚本，删除重复的独立 check/test 步骤。
 
 ### 12.2 噪声根因修复（实测）
@@ -192,7 +192,7 @@ git rev-parse --abbrev-ref HEAD -> task/M0-infra-audit-000
 
 - 结果：`Total: 105 uncovered line(s) in 12 file(s)`（2026-12-10，Windows，moon 0.1.20261207）。
 - 未覆盖集中在 `src/api/spi` 的 trait 委派转发与少量访问器；core/model 未出现在未覆盖清单。
-- 棘轮初值：`--coverage-max 105`；W1 每波次只允许持平或下降，新增代码须自带测试。
+- 棘轮初值：`--coverage-max 105`；W1 每批次只允许持平或下降，新增代码须自带测试。
 
 ### 12.4 基准基线（`moon bench -p benchmarks --release`）
 

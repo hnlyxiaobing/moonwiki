@@ -32,7 +32,7 @@ provides: none
 
 ## 1 目标与背景
 
-按架构 §4.2/§8.4，`src/eval` 是独立二进制（runner/replay/judge/report），不被产品二进制依赖（CI 检查 CLI 依赖闭包不含 eval）。评测只通过公共 Session 注入 Recording/Replay Provider 与事件 sink，或在进程外捕获 CLI `--json`；生产代码不读取评测专用环境变量，也不提供通用指标插件面（架构 §8.4）。本波次（M1）交付离线评测骨架：能用 Recording/Replay 驱动 Session 跑固定夹具并产出报告，支撑 L1 确定性验证；重量级 rubric judge 与断言支持度归 L3/M4。
+按架构 §4.2/§8.4，`src/eval` 是独立二进制（runner/replay/judge/report），不被产品二进制依赖（CI 检查 CLI 依赖闭包不含 eval）。评测只通过公共 Session 注入 Recording/Replay Provider 与事件 sink，或在进程外捕获 CLI `--json`；生产代码不读取评测专用环境变量，也不提供通用指标插件面（架构 §8.4）。本批次（M1）交付离线评测骨架：能用 Recording/Replay 驱动 Session 跑固定夹具并产出报告，支撑 L1 确定性验证；重量级 rubric judge 与断言支持度归 L3/M4。
 
 ## 2 职责边界
 

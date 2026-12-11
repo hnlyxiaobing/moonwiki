@@ -32,8 +32,8 @@
 | 级别 | 文件:行 | 问题描述 | 违反的架构条目 | 建议 |
 |---|---|---|---|---|
 | minor | `src/api/session/assembly.mbt:15` / `pkg.generated.mbti:37,58` | 公共 surface（`DefaultSession` 别名 + `Session::open_default` 返回类型）显式命名具体 provider：`@git.GitCliAccess`、`@spi.RecordingModelProvider`、`@spi.RecordingEmbeddingProvider`。这是“api 为唯一默认组装根”（架构 §4.3）的固有结果，且只耦合稳定 v1/v2 冻结包；未泄漏实验异步运行时（`RunControl` 泛型化）或第 5 类 Port。 | 红线探针 #4 / §13-8 | 维持现状，属设计内耦合；后续若 spi/git 升 major 需同步评估 `api:session` 契约版本。 |
-| minor | `report.md` §5.1（偏差 1） | `platform:local` 仅在 `make_local_source` 路径安全边界接入（`assembly.mbt:67-85` 用 `@local.normalize`），FS/锁/journal/process/http 未接。经核实 `api:spi@v2` 未定义 FileSystem/Journal/Lock/Process/Http 端口，物理上无可接端口；usecases 当前亦无持久化消费方。非占位，为被上游冻结契约强制的 M1 范围裁剪。 | 任务书 §2「做」 | 接受为已声明偏差；在引入持久化的波次补接并更新追踪矩阵。 |
-| minor | `report.md` §5.2（偏差 2） | `close` 取消在途机制已实现（`session.mbt:75-84` 取消共享 run_token；`facade.mbt` 入口短路 + `on_cancel` 链接），但「另一线程 close 中断运行中调用」真并发断言留待 M2 harness。架构本波次明确为同步门面，代码库无线程原语。 | 架构 §4.1 P1 | 接受；M2 并发 harness 补复现断言，本波次不宣称已实测跨线程。 |
+| minor | `report.md` §5.1（偏差 1） | `platform:local` 仅在 `make_local_source` 路径安全边界接入（`assembly.mbt:67-85` 用 `@local.normalize`），FS/锁/journal/process/http 未接。经核实 `api:spi@v2` 未定义 FileSystem/Journal/Lock/Process/Http 端口，物理上无可接端口；usecases 当前亦无持久化消费方。非占位，为被上游冻结契约强制的 M1 范围裁剪。 | 任务书 §2「做」 | 接受为已声明偏差；在引入持久化的批次补接并更新追踪矩阵。 |
+| minor | `report.md` §5.2（偏差 2） | `close` 取消在途机制已实现（`session.mbt:75-84` 取消共享 run_token；`facade.mbt` 入口短路 + `on_cancel` 链接），但「另一线程 close 中断运行中调用」真并发断言留待 M2 harness。架构本批次明确为同步门面，代码库无线程原语。 | 架构 §4.1 P1 | 接受；M2 并发 harness 补复现断言，本批次不宣称已实测跨线程。 |
 | minor | `report.md` §5.3（偏差 3） | 门面签名与 §5.4 示意形状有差异（四门面均收 `RunControl`；`open` 收 config + 三 provider）。架构 §5.4 明示「精确签名以 `.mbti` 为准」，示意非规范；冻结契约以 `pkg.generated.mbti` 为准。 | 架构 §5.4 | 不构成契约违反；cli/eval 以 `.mbti` 实例化。 |
 
 ## 七项红线探针结论

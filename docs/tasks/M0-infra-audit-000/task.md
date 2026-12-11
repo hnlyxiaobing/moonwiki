@@ -32,7 +32,7 @@ provides: infra:toolchain@v1
 
 建立整个模块可编译、可测试、可审计的最小基线，为后续契约任务提供 `infra:toolchain@v1`。对应架构 §4.1、§4.2、§8.4、§10，以及并行方案 §3.2、§4.3、§5.7。
 
-当前工作区没有 `moon.mod`、`src/**` 和 CI。经用户于 2026-12-09 裁决，W0 执行顺序由原来的 model → spi → infra 调整为 **infra → model → spi**；本任务是通用“禁改 `moon.mod`”规则的唯一例外，也是本波次唯一允许写 `moon.mod`、`scripts/**` 和 `.github/workflows/**` 的任务。
+当前工作区没有 `moon.mod`、`src/**` 和 CI。经用户于 2026-12-09 裁决，W0 执行顺序由原来的 model → spi → infra 调整为 **infra → model → spi**；本任务是通用“禁改 `moon.mod`”规则的唯一例外，也是本批次唯一允许写 `moon.mod`、`scripts/**` 和 `.github/workflows/**` 的任务。
 
 本机已实测：`moon 0.1.20261207 (454d7df 2026-12-07)`、`moonc v1.0.0-rc2+ca74ebe6d (2026-12-04)`、`moonrun 0.1.20261207`。CI 必须固定并核对同一 `moon` 版本，不得把“已安装”误记为“版本一致”。
 

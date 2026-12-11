@@ -9,6 +9,9 @@ _build/
 # Trae screenshots
 .screenshots/
 
+# Trae local project skill copies (canonical skill lives in .dsh/skills/)
+.trae/
+
 # OS artifacts
 .DS_Store
 Thumbs.db

@@ -276,7 +276,7 @@ fn[T] fail_judge(e : JudgeError) -> T {
 }
 
 ///|
-async fn main {
+fn main {
   let argv = @env.args()
   let args = match parse_args(argv) {
     Ok(a) => a
@@ -305,8 +305,9 @@ async fn main {
       Some(p) => p
       None => fail(RecordingFile("--mode replay requires --replay-file"))
     }
-    let text = @fs.read_text(path) catch {
-      _ => fail(RecordingFile("cannot read recording file: " + path))
+    let text = match read_text_sync(path) {
+      Ok(value) => value
+      Err(message) => fail(RecordingFile(message))
     }
     let exchanges = match parse_recording(text) {
       Ok(x) => x

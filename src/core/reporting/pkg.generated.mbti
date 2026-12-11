@@ -117,6 +117,15 @@ pub fn PhaseTiming::millis(Self) -> Int64
 pub fn PhaseTiming::phase(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct PricingProvenance {
+  source : String
+  updated_at : String
+}
+pub fn PricingProvenance::make(String, String) -> Result[Self, ReportingError]
+pub fn PricingProvenance::source(Self) -> String
+pub fn PricingProvenance::updated_at(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub struct ReasonCount {
   reason : String
   count : Int32
@@ -144,6 +153,7 @@ pub fn Report::model(Self) -> String
 pub fn Report::pages(Self) -> PageReport
 pub fn Report::partial(Self) -> Bool
 pub fn Report::phases(Self) -> ArrayView[PhaseTiming]
+pub fn Report::pricing(Self) -> PricingProvenance?
 pub fn Report::provider(Self) -> String
 pub fn Report::report_hash(Self) -> String
 pub fn Report::run_id(Self) -> String
@@ -172,8 +182,10 @@ pub struct ReportInput {
   errors : Array[String]
   cost_capped : Bool
   partial : Bool
+  pricing : PricingProvenance?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
+pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
 
 #derive(Eq, @debug.Debug)
 pub enum ReportingError {

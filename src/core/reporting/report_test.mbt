@@ -449,3 +449,99 @@ test "usage rejects negative totals" {
       )
   }
 }
+
+// ---------------------------------------------------------------------------
+// Task-14: additive price-table provenance (product-spec §10.2)
+// ---------------------------------------------------------------------------
+
+///|
+fn priced_provenance() -> @reporting.PricingProvenance {
+  match
+    @reporting.PricingProvenance::make(
+      ".moonwiki/pricing.toml", "1780000000000",
+    ) {
+    Ok(value) => value
+    Err(e) => abort("fixture: provenance rejected: " + e.message())
+  }
+}
+
+///|
+test "price-table provenance is additive and appended after the v1 keys" {
+  let provenance = priced_provenance()
+  assert_eq(provenance.source(), ".moonwiki/pricing.toml")
+  assert_eq(provenance.updated_at(), "1780000000000")
+  let report = report_of(base_input().with_pricing(provenance))
+  match report.pricing() {
+    Some(value) => {
+      assert_eq(value.source(), ".moonwiki/pricing.toml")
+      assert_eq(value.updated_at(), "1780000000000")
+    }
+    None => abort("fixture: attached provenance was dropped")
+  }
+  let json = report.to_json()
+  assert_true(
+    json.contains(
+      "\"pricing\":{\"source\":\".moonwiki/pricing.toml\",\"updated_at\":\"1780000000000\"}",
+    ),
+    msg="pricing provenance serialized: " + json,
+  )
+  // Additive: every pre-existing key keeps its place; pricing is appended last.
+  let partial_position = index_of(json, ",\"partial\":")
+  let pricing_position = index_of(json, ",\"pricing\":")
+  assert_true(partial_position >= 0, msg="existing partial key present")
+  assert_true(
+    pricing_position > partial_position,
+    msg="pricing appended after the schema-v1 members",
+  )
+}
+
+///|
+test "report without a price table serializes an explicit null provenance" {
+  let report = base_report()
+  match report.pricing() {
+    None => ()
+    Some(_) => abort("fixture: the base report must not claim a price table")
+  }
+  assert_true(
+    report.to_json().contains("\"pricing\":null"),
+    msg="absent provenance is an explicit null, never a fabricated source",
+  )
+}
+
+///|
+test "price-table provenance changes JSON but not the report hash" {
+  let plain = base_report()
+  let priced = report_of(base_input().with_pricing(priced_provenance()))
+  assert_true(
+    plain.to_json() != priced.to_json(),
+    msg="provenance is serialized",
+  )
+  assert_eq(
+    plain.report_hash(),
+    priced.report_hash(),
+    msg="configuration provenance is excluded from the report identity hash",
+  )
+}
+
+///|
+test "price-table provenance rejects blank sources and control characters" {
+  match @reporting.PricingProvenance::make(" ", "") {
+    Ok(_) => abort("fixture: blank source must be rejected")
+    Err(e) => assert_eq(e.message(), "field must not be empty: pricing.source")
+  }
+  match
+    @reporting.PricingProvenance::make(".moonwiki/pricing.toml", "bad\nvalue") {
+    Ok(_) => abort("fixture: control characters must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "field contains control characters: pricing.updated_at",
+      )
+  }
+  // The update time may be empty (a user never set it) but the source may not.
+  match @reporting.PricingProvenance::make(".moonwiki/pricing.toml", "") {
+    Ok(_) => ()
+    Err(e) =>
+      abort("fixture: empty updated_at must be accepted: " + e.message())
+  }
+}

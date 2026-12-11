@@ -175,6 +175,8 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     scope: o.scope,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
+    pricing_source: None,
+    pricing_updated_at: None,
     source_link_mode: o.source_link_mode,
     source_link_commit: o.source_link_commit,
     source_link_remote_base: o.source_link_remote_base,

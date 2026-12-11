@@ -157,6 +157,42 @@ fn[FS : FileSystem] publish_artifacts_seam(
 }
 
 // ---------------------------------------------------------------------------
+// Report provenance seam (product-spec §10.2)
+// ---------------------------------------------------------------------------
+
+///|
+/// Attach the user price-table provenance the assembly layer already used to
+/// resolve `price_per_1k`, so `report.json` names the table and its update
+/// time (product-spec §10.2: "报告中会注明价格表来源与更新时间").
+///
+/// The table is read again through the injected FileSystem because the report
+/// contract is assembled in app:usecases (which performs no I/O) and the
+/// resolved flags carry only the numeric price. The rule mirrors the assembly
+/// layer exactly: provenance is recorded only when a price row for the run's
+/// model exists, because a table without that row never prices the run and must
+/// not be claimed in the report. Read warnings are not re-printed here (the
+/// assembly layer already reported them once).
+fn[FS : FileSystem] with_pricing_provenance(
+  fs : FS,
+  options : @session.GenerateOptions,
+) -> @session.GenerateOptions {
+  let load = load_pricing_table(fs, PRICING_CONFIG_PATH)
+  match load.table {
+    None => options
+    Some(table) =>
+      match @session.pricing_price_per_1k(table, options.model_name) {
+        None => options
+        Some(_) =>
+          @session.GenerateOptions::{
+            ..options,
+            pricing_source: Some(table.source),
+            pricing_updated_at: Some(table.updated_at),
+          }
+      }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // generate
 // ---------------------------------------------------------------------------
 
@@ -218,6 +254,10 @@ pub fn[
       return c
     }
   }
+  // Product-spec §10.2: `report.json` names the price table that priced the
+  // run. A dry run performs no model call and writes nothing, so it skips the
+  // extra trusted read.
+  let opts = if f.dry_run { opts } else { with_pricing_provenance(fs, opts) }
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
@@ -639,10 +679,14 @@ pub fn[
     }
   }
   // A dry run promises "no writes": it keeps the historical zero-write,
-  // zero-model behaviour and never reads/advances the state.
+  // zero-model behaviour and never reads/advances the state. It therefore also
+  // skips the trusted price-table read used for report provenance.
   if f.dry_run {
     return run_update(f, session, io, rc)
   }
+  // Product-spec §10.2: the incremental update report names the price table
+  // that priced it (same seam as generate).
+  let base = with_pricing_provenance(fs, base)
   let out_dir = "wiki"
   match recover_workspace_seam(fs, workspace_root, io) {
     Ok(_) => ()

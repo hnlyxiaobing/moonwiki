@@ -111,6 +111,13 @@ pub(all) struct GenerateOptions {
   scope : @plan.ScopePolicy
   bytes_per_token : Double
   price_per_1k : Double
+  /// User-maintained price-table path that produced `price_per_1k`
+  /// (product-spec §10.2: the report must name the table and its update time).
+  /// `None` when no price row was applied, so `report.json` says
+  /// `"pricing":null` instead of claiming a source it never used.
+  pricing_source : String?
+  /// The price table's own `updated_at` provenance value (may be empty).
+  pricing_updated_at : String?
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?
@@ -141,6 +148,8 @@ pub fn GenerateOptions::default(
     scope: @plan.ScopePolicy::Auto,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
+    pricing_source: None,
+    pricing_updated_at: None,
     source_link_mode: @document.SourceLinkMode::Relative,
     source_link_commit: None,
     source_link_remote_base: None,

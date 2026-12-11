@@ -386,6 +386,17 @@ pub fn[
     publish_phase = publish.phase()
   }
 
+  // Budget protection (product-spec §10.2): same deterministic 80%-of-cap
+  // warning as generate; the report keeps warnings as a sorted set.
+  for
+    warning in budget_threshold_warnings(
+      base.budget,
+      ledger.committed_tokens(),
+      ledger.committed_cost_cents(),
+    ) {
+    warnings.push(warning)
+  }
+
   // 13. Reporting.
   let report = match
     build_update_report(
@@ -513,6 +524,12 @@ fn build_update_report(
     ) {
     Ok(i) => i
     Err(e) => return Err(from_reporting(e))
+  }
+  // Additive schema-v1 field (product-spec §10.2): the price table that priced
+  // this update (shared helper with generate, same semantics).
+  let report_input = match attach_pricing_provenance(report_input, base) {
+    Ok(value) => value
+    Err(e) => return Err(e)
   }
   // `plan_result` is unused here but kept explicit for call-site clarity; the
   // report is derived from the run outcome, not the raw plan.
@@ -1740,6 +1757,17 @@ pub fn[
     publish_phase = publish.phase()
   }
 
+  // Budget protection (product-spec §10.2): same deterministic 80%-of-cap
+  // warning as generate; the report keeps warnings as a sorted set.
+  for
+    warning in budget_threshold_warnings(
+      base.budget,
+      ledger.committed_tokens(),
+      ledger.committed_cost_cents(),
+    ) {
+    warnings.push(warning)
+  }
+
   // 9. Reporting.
   let report = match
     build_incremental_report(
@@ -1867,6 +1895,12 @@ fn build_incremental_report(
     ) {
     Ok(i) => i
     Err(e) => return Err(from_reporting(e))
+  }
+  // Additive schema-v1 field (product-spec §10.2): the price table that priced
+  // this update (shared helper with generate, same semantics).
+  let report_input = match attach_pricing_provenance(report_input, base) {
+    Ok(value) => value
+    Err(e) => return Err(e)
   }
   let _ = change_report
   let _ = plan_result

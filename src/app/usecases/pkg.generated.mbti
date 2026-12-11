@@ -194,6 +194,8 @@ pub(all) struct GenerateOptions {
   scope : @plan.ScopePolicy
   bytes_per_token : Double
   price_per_1k : Double
+  pricing_source : String?
+  pricing_updated_at : String?
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?

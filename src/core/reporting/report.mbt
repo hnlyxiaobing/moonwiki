@@ -10,8 +10,8 @@
 // - every array is sorted by a documented stable key before serialization;
 // - field order in the JSON is fixed;
 // - `report_hash` covers only semantic fields: timestamps, the run id, phase
-//   timings and estimated cost are excluded, and warnings/errors are sorted so
-//   event order cannot change the hash.
+//   timings, estimated cost and the price-table provenance are excluded, and
+//   warnings/errors are sorted so event order cannot change the hash.
 
 ///|
 /// The `report.json` schema version emitted by this package.
@@ -114,6 +114,59 @@ pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
 }
 
 ///|
+/// Provenance of the user-maintained price table that priced the run
+/// (product-spec §10.2: "报告中会注明价格表来源与更新时间").
+///
+/// MoonWiki ships no prices and does not guarantee their accuracy, so a report
+/// must say **which** price table (and which revision of it) produced the
+/// estimated cost. This is additive to `report.json` schema v1: existing
+/// consumers ignore the extra object, and a run without an applicable price
+/// row serializes `"pricing":null` instead of inventing a source.
+///
+/// `source` is the user-maintained table path (for example
+/// `.moonwiki/pricing.toml`); `updated_at` is the table's own provenance
+/// value, which may be empty when the user never set it. The package performs
+/// no I/O and reads no clock: both strings come from the caller.
+#derive(Eq, Debug)
+pub struct PricingProvenance {
+  source : String
+  updated_at : String
+}
+
+///|
+/// Construct validated price-table provenance.
+///
+/// The source path must be non-blank text; the update timestamp may be empty
+/// but must not contain control characters (it is serialized as a JSON string,
+/// never as free-form terminal output).
+pub fn PricingProvenance::make(
+  source : String,
+  updated_at : String,
+) -> Result[PricingProvenance, ReportingError] {
+  match require_text(source, "pricing.source") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match require_optional_line(updated_at, "pricing.updated_at") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  Ok(PricingProvenance::{ source, updated_at, })
+}
+
+///|
+/// The user-maintained price-table path this run was priced with.
+pub fn PricingProvenance::source(self : PricingProvenance) -> String {
+  self.source
+}
+
+///|
+/// The price table's own `updated_at` provenance value (may be empty).
+pub fn PricingProvenance::updated_at(self : PricingProvenance) -> String {
+  self.updated_at
+}
+
+///|
 /// Planned pages and their actual outcome.
 ///
 /// Each list is sorted, duplicate-free and must not contain blank page ids.
@@ -206,11 +259,19 @@ pub struct ReportInput {
   errors : Array[String]
   cost_capped : Bool
   partial : Bool
+  /// Price-table provenance, attached additively with [with_pricing]. It stays
+  /// `None` (serialized as `"pricing":null`) when the run used no price row.
+  pricing : PricingProvenance?
 }
 
 ///|
 /// Construct a validated report input. Lists are copied and normalized; the
 /// caller's arrays are not mutated.
+///
+/// The price-table provenance is intentionally not a parameter: adding a
+/// positional argument would break every existing caller. Attach it with
+/// [ReportInput::with_pricing] instead (product-spec §10.2, schema v1 additive
+/// field).
 pub fn ReportInput::make(
   tool_version : String,
   model : String,
@@ -272,7 +333,20 @@ pub fn ReportInput::make(
     errors: normalize_messages(errors),
     cost_capped,
     partial,
+    pricing: None,
   })
+}
+
+///|
+/// Attach the user price-table provenance that priced this run
+/// (product-spec §10.2). Additive and pure: the returned value is a copy with
+/// the provenance set, so every existing `ReportInput::make` caller keeps its
+/// behaviour byte-for-byte except for the extra `"pricing"` JSON member.
+pub fn ReportInput::with_pricing(
+  self : ReportInput,
+  provenance : PricingProvenance,
+) -> ReportInput {
+  { ..self, pricing: Some(provenance), }
 }
 
 ///|
@@ -399,6 +473,15 @@ pub fn Report::coverage(self : Report) -> CoverageSummary {
 }
 
 ///|
+/// The user price-table provenance that priced the run, or `None` when no
+/// price row was applied (product-spec §10.2). Serialized as `"pricing"` and
+/// excluded from `report_hash` (configuration provenance, like
+/// `generated_at`).
+pub fn Report::pricing(self : Report) -> PricingProvenance? {
+  self.input.pricing
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -464,14 +547,21 @@ pub fn Report::to_json(self : Report) -> String {
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
   out = out + ",\"partial\":" + input.partial.to_string()
+  // Additive schema-v1 member (product-spec §8.4: new fields never break old
+  // consumers). It is appended last so every pre-existing key keeps its offset
+  // order.
+  out = out + ",\"pricing\":" + pricing_json(input.pricing)
   out + "}"
 }
 
 ///|
 /// The canonical payload hashed into `report_hash`.
 ///
-/// Deliberately omitted: `generated_at`, `run_id`, `phases` (timings) and
-/// `estimated_cost_micros`.
+/// Deliberately omitted: `generated_at`, `run_id`, `phases` (timings),
+/// `estimated_cost_micros` and the `pricing` provenance. The price-table
+/// source/update time describes configuration, not generated content: the same
+/// page set priced by a newer table is still the same report identity, exactly
+/// like a retimestamped run.
 fn hash_payload(
   input : ReportInput,
   snapshot : @model.Snapshot,
@@ -544,6 +634,23 @@ fn usage_json(usage : Usage) -> String {
   ",\"estimated_cost_micros\":" +
   usage.estimated_cost_micros.to_string() +
   "}"
+}
+
+///|
+/// Serialize the price-table provenance object. Absent provenance is an
+/// explicit `null` (never a fabricated source) and the member is always
+/// present, so a consumer can distinguish "no price table applied" from an
+/// older report that predates the member.
+fn pricing_json(provenance : PricingProvenance?) -> String {
+  match provenance {
+    None => "null"
+    Some(value) =>
+      "{\"source\":" +
+      json_string(value.source) +
+      ",\"updated_at\":" +
+      json_string(value.updated_at) +
+      "}"
+  }
 }
 
 ///|

@@ -365,7 +365,22 @@ pub fn[
     }
   }
 
-  // 10. Reporting.
+  // 10. Budget protection (product-spec §10.2: warn at 80% of a hard cap).
+  //
+  // The check uses settled usage only, so it is deterministic (no clock, no
+  // event order) and a run that never reaches a threshold never warns. Adding
+  // the warning to `warnings` makes it part of `report.json` (the report
+  // treats warnings as a sorted set) and the cli prints it on stderr.
+  for
+    warning in budget_threshold_warnings(
+      options.budget,
+      ledger.committed_tokens(),
+      ledger.committed_cost_cents(),
+    ) {
+    warnings.push(warning)
+  }
+
+  // 11. Reporting.
   let report_r = build_report(
     options, snapshot, plan_result, pages, coverage, ledger, warnings, total_input,
     total_output, partial, cost_capped,
@@ -806,6 +821,79 @@ fn build_coverage(
 }
 
 ///|
+/// True when `used` reached the 80% warning threshold of `cap`
+/// (product-spec §10.2: "达到上限的 80% 告警，100% 停止").
+///
+/// Integer-only on purpose: the threshold is `ceil(cap * 4 / 5)`, computed as
+/// `cap - cap / 5` so no multiplication can overflow for large caps. A
+/// non-positive cap means "no cap" and never warns.
+fn budget_threshold_reached(used : Int64, cap : Int64) -> Bool {
+  cap > 0L && used >= cap - cap / 5L
+}
+
+///|
+/// Deterministic 80%-of-cap warnings for one run (product-spec §10.2).
+///
+/// One warning per configured hard cap that reached its 80% threshold; the
+/// text carries the settled usage and the cap so the warning is actionable and
+/// stable (it never depends on timestamps, run ids or event order). The
+/// `budget warning:` prefix is deliberately distinct from the existing
+/// `budget exhausted` prefix, which the cli maps to exit code 5.
+fn budget_threshold_warnings(
+  caps : @runner.BudgetCaps,
+  committed_tokens : Int64,
+  committed_cost_cents : Int64,
+) -> Array[String] {
+  let out : Array[String] = []
+  if budget_threshold_reached(committed_tokens, caps.max_tokens()) {
+    out.push(
+      "budget warning: token usage " +
+      committed_tokens.to_string() +
+      " of " +
+      caps.max_tokens().to_string() +
+      " reached 80% of --max-tokens",
+    )
+  }
+  if budget_threshold_reached(committed_cost_cents, caps.max_cost_cents()) {
+    out.push(
+      "budget warning: cost " +
+      committed_cost_cents.to_string() +
+      " cents of " +
+      caps.max_cost_cents().to_string() +
+      " cents reached 80% of --max-cost",
+    )
+  }
+  out
+}
+
+///|
+/// Attach the user price-table provenance to a reporting input, additively
+/// (product-spec §10.2). Shared by the generate / update report assemblers so
+/// both report.json blobs name the table identically.
+///
+/// `None` when the run used no price row; the provenance type validates its
+/// own inputs, so an unrepresentable value is a caller bug (internal error),
+/// never silently dropped.
+fn attach_pricing_provenance(
+  input : @reporting.ReportInput,
+  options : GenerateOptions,
+) -> Result[@reporting.ReportInput, UseCaseError] {
+  match options.pricing_source {
+    None => Ok(input)
+    Some(source) => {
+      let updated_at = match options.pricing_updated_at {
+        Some(value) => value
+        None => ""
+      }
+      match @reporting.PricingProvenance::make(source, updated_at) {
+        Ok(provenance) => Ok(input.with_pricing(provenance))
+        Err(e) => Err(from_reporting(e))
+      }
+    }
+  }
+}
+
+///|
 /// Assemble the reporting Report. Phase timing is 0 in M1 (no wall-clock
 /// injected); the report is otherwise faithful to the run outcome.
 fn build_report(
@@ -875,6 +963,12 @@ fn build_report(
   let report_input = match ri_r {
     Ok(i) => i
     Err(e) => return Err(from_reporting(e))
+  }
+  // Additive schema-v1 field (product-spec §10.2): name the user price table
+  // that priced this run.
+  let report_input = match attach_pricing_provenance(report_input, options) {
+    Ok(value) => value
+    Err(e) => return Err(e)
   }
   let r_r = @reporting.Report::make(report_input, snapshot)
   match r_r {

@@ -13,13 +13,25 @@ pub const MAX_DIAGNOSTIC : Int32 = 512
 
 pub const MAX_GLOB_PATTERN : Int32 = 256
 
+pub const REMOTE_ASKPASS_SECRET_ENV : String = "MOONWIKI_GIT_SECRET"
+
+pub const REMOTE_ASKPASS_USERNAME_ENV : String = "MOONWIKI_GIT_USERNAME"
+
+pub fn classify_remote_failure(@spi.SpiError) -> RemoteFailure?
+
 pub fn git_environment_policy() -> (Array[String], Array[String])
+
+pub fn git_remote_environment_policy() -> GitEnvPolicy
 
 pub fn is_git_env_name(String) -> Bool
 
 pub fn manifest_fingerprint(Array[@model.FileEntry]) -> String
 
 pub fn redact_userinfo(String) -> String
+
+pub fn remote_askpass_script_source() -> String
+
+pub fn remote_cache_path(String, String) -> Result[String, @spi.SpiError]
 
 // Errors
 
@@ -28,6 +40,9 @@ pub struct GitCliAccess {
   runner : GitRunner
   prepared : Array[PreparedSnapshot]
   counter : Array[Int32]
+  remote : RemoteGitConfig?
+  warnings : Array[String]
+  remote_counter : Array[Int32]
 }
 pub fn GitCliAccess::churn(Self, @spi.SnapshotHandle, String) -> Result[@spi.ChurnData?, @spi.SpiError]
 pub fn GitCliAccess::compare(Self, @spi.SnapshotHandle, @spi.SnapshotHandle) -> Result[@spi.ChangeCandidates?, @spi.SpiError]
@@ -39,6 +54,9 @@ pub fn GitCliAccess::read(Self, @spi.SnapshotHandle, String, Int32) -> Result[@s
 pub fn GitCliAccess::resolved_commit(Self, @spi.SnapshotHandle) -> Result[String, @spi.SpiError]
 pub fn GitCliAccess::snapshot_of(Self, @spi.SnapshotHandle) -> Result[@model.Snapshot, @spi.SpiError]
 pub fn GitCliAccess::system() -> Self
+pub fn GitCliAccess::system_remote(RemoteGitConfig) -> Self
+pub fn GitCliAccess::warnings(Self) -> ArrayView[String]
+pub fn GitCliAccess::with_remote(GitRunner, RemoteGitConfig) -> Self
 pub impl @spi.GitAccess for GitCliAccess
 
 type GitCommand
@@ -46,16 +64,36 @@ pub fn GitCommand::args(Self) -> ArrayView[String]
 pub fn GitCommand::cwd(Self) -> String
 pub fn GitCommand::make(String, Array[String], String) -> Result[Self, @spi.SpiError]
 pub fn GitCommand::program(Self) -> String
+pub fn GitCommand::with_environment(String, Array[String], String, GitEnvPolicy) -> Result[Self, @spi.SpiError]
+pub fn GitCommand::with_limits(Self, GitCommandLimits) -> Self
+
+pub struct GitCommandLimits {
+  timeout_ms : Int32
+}
+pub fn GitCommandLimits::make(Int32) -> Result[Self, @spi.SpiError]
+pub fn GitCommandLimits::none() -> Self
+pub fn GitCommandLimits::timeout_ms(Self) -> Int32
 
 type GitCommandOutput
 pub fn GitCommandOutput::exit_code(Self) -> Int32
 pub fn GitCommandOutput::from_text(Int32, String, String) -> Self
+pub fn GitCommandOutput::from_timeout(Bytes, Bytes) -> Self
 pub fn GitCommandOutput::make(Int32, Bytes, Bytes, Bool) -> Self
 pub fn GitCommandOutput::stderr(Self) -> Bytes
 pub fn GitCommandOutput::stderr_text(Self) -> Result[String, @spi.SpiError]
 pub fn GitCommandOutput::stdout(Self) -> Bytes
 pub fn GitCommandOutput::stdout_text(Self) -> Result[String, @spi.SpiError]
 pub fn GitCommandOutput::stdout_truncated(Self) -> Bool
+pub fn GitCommandOutput::timed_out(Self) -> Bool
+
+pub struct GitEnvPolicy {
+  prefixes : Array[String]
+  overrides : Array[String]
+}
+pub fn GitEnvPolicy::make(Array[String], Array[String]) -> Result[Self, @spi.SpiError]
+pub fn GitEnvPolicy::overrides(Self) -> ArrayView[String]
+pub fn GitEnvPolicy::prefixes(Self) -> ArrayView[String]
+pub fn GitEnvPolicy::with_overrides(Self, Array[String]) -> Result[Self, @spi.SpiError]
 
 type GitRunner
 pub fn GitRunner::make((GitCommand) -> Result[GitCommandOutput, @spi.SpiError]) -> Self
@@ -63,6 +101,46 @@ pub fn GitRunner::run(Self, GitCommand) -> Result[GitCommandOutput, @spi.SpiErro
 pub fn GitRunner::system() -> Self
 
 type PreparedSnapshot
+
+pub struct RemoteCredential {
+  // private fields
+}
+pub fn RemoteCredential::make(String, String) -> Result[Self, @spi.SpiError]
+pub fn RemoteCredential::username(Self) -> String
+
+pub enum RemoteFailure {
+  NetworkUnreachable
+  AuthenticationFailed
+  RepositoryNotFound
+  TimedOut
+  LimitExceeded
+  ProtocolRejected
+  CacheUnavailable
+  Other
+}
+pub fn RemoteFailure::is_access_failure(Self) -> Bool
+pub fn RemoteFailure::is_limit_exceeded(Self) -> Bool
+pub fn RemoteFailure::token(Self) -> String
+
+pub struct RemoteGitConfig {
+  // private fields
+}
+pub fn RemoteGitConfig::allows_file_protocol(Self) -> Bool
+pub fn RemoteGitConfig::allows_insecure_http(Self) -> Bool
+pub fn RemoteGitConfig::command_timeout_ms(Self) -> Int32
+pub fn RemoteGitConfig::make() -> Self
+pub fn RemoteGitConfig::max_cache_bytes(Self) -> Int64
+pub fn RemoteGitConfig::max_cache_files(Self) -> Int32
+pub fn RemoteGitConfig::with_ca_bundle(Self, String) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_cache_limits(Self, Int64, Int32) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_cache_root(Self, String) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_command_timeout_ms(Self, Int32) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_credential(Self, RemoteCredential) -> Self
+pub fn RemoteGitConfig::with_file_protocol(Self, Bool) -> Self
+pub fn RemoteGitConfig::with_insecure_http(Self, Bool) -> Self
+pub fn RemoteGitConfig::with_no_proxy(Self, String) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_proxy(Self, String) -> Result[Self, @spi.SpiError]
+pub fn RemoteGitConfig::with_proxy_credentials(Self, String, String) -> Result[Self, @spi.SpiError]
 
 // Type aliases
 

@@ -1,10 +1,17 @@
 ///|
-/// `GitAccess` over the local `git` binary for local / bare repositories.
+/// `GitAccess` over the local `git` binary for local / bare repositories, with
+/// an opt-in remote path.
 ///
-/// Snapshot preparation is plumbing-only: `rev-parse` resolves the revision and
-/// `ls-tree` provides paths, sizes and git blob ids without a checkout, so no
-/// smudge filter, hook or repository script is ever executed. Remote sources are
-/// rejected explicitly; this adapter never touches the network.
+/// Local snapshot preparation is plumbing-only: `rev-parse` resolves the
+/// revision and `ls-tree` provides paths, sizes and git blob ids without a
+/// checkout, so no smudge filter, hook or repository script is ever executed.
+///
+/// A remote `Source` is handled only by an adapter built with
+/// [`GitCliAccess::with_remote`]: `clone --bare` / `fetch` materialize a
+/// per-repository bare cache under the *user* OS cache directory and the same
+/// plumbing then builds the snapshot. An adapter built with the classic
+/// [`GitCliAccess::make`] / [`GitCliAccess::system`] constructors stays
+/// offline and rejects remote sources explicitly.
 ///
 /// Command execution is injected (`GitRunner`) so L0 tests are offline. The
 /// adapter never retries: any failure is returned once as `Err`.
@@ -29,18 +36,63 @@ pub struct GitCliAccess {
   runner : GitRunner
   prepared : Array[PreparedSnapshot]
   counter : Array[Int32]
+  /// `None` keeps the adapter offline (remote sources are rejected).
+  remote : RemoteGitConfig?
+  /// Accumulated remote warnings (e.g. plaintext-HTTP opt-in), for diagnostics.
+  warnings : Array[String]
+  /// Monotonic per-instance counter for private cache/askpass run directories.
+  remote_counter : Array[Int32]
 }
 
 ///|
-/// Build an adapter from an injected command runner.
+/// Build an offline adapter from an injected command runner (no network).
 pub fn GitCliAccess::make(runner : GitRunner) -> GitCliAccess {
-  GitCliAccess::{ runner, prepared: [], counter: [0], }
+  GitCliAccess::{
+    runner,
+    prepared: [],
+    counter: [0],
+    remote: None,
+    warnings: [],
+    remote_counter: [0],
+  }
 }
 
 ///|
-/// Build an adapter backed by the system `git` binary (no shell).
+/// Build an offline adapter backed by the system `git` binary (no shell, no
+/// network).
 pub fn GitCliAccess::system() -> GitCliAccess {
   GitCliAccess::make(GitRunner::system())
+}
+
+///|
+/// Build a remote-capable adapter from an injected command runner and trusted
+/// remote configuration (cache root, proxy, CA, credential, limits). Local
+/// sources still use the same plumbing path.
+pub fn GitCliAccess::with_remote(
+  runner : GitRunner,
+  config : RemoteGitConfig,
+) -> GitCliAccess {
+  GitCliAccess::{
+    runner,
+    prepared: [],
+    counter: [0],
+    remote: Some(config),
+    warnings: [],
+    remote_counter: [0],
+  }
+}
+
+///|
+/// Build a remote-capable adapter backed by the system `git` binary.
+pub fn GitCliAccess::system_remote(config : RemoteGitConfig) -> GitCliAccess {
+  GitCliAccess::with_remote(GitRunner::system(), config)
+}
+
+///|
+/// Remote warnings observed so far (plaintext-HTTP opt-in, ...). Diagnostic
+/// only; warnings never contain a credential or URL userinfo.
+pub fn GitCliAccess::warnings(self : GitCliAccess) -> ArrayView[String] {
+  self.warnings.clamped_view()
 }
 
 ///|
@@ -78,12 +130,14 @@ pub fn GitCliAccess::resolved_commit(
 // ---------------------------------------------------------------------------
 
 ///|
-/// Materialize a snapshot for a local / bare repository.
+/// Materialize a snapshot for a local / bare repository, or for a remote URL
+/// when this adapter was built with [`GitCliAccess::with_remote`].
 ///
-/// Rejected explicitly: remote sources (never networked), invalid revisions,
-/// non-repositories, and snapshots that exceed the inventory policy caps.
-/// Cancellation is checked before every plumbing call and after each one, so a
-/// token cancelled during `rev-parse` / `ls-tree` surfaces as `Cancelled`.
+/// Rejected explicitly when the adapter is offline: remote sources (never
+/// networked). Invalid revisions, non-repositories and inventory over-limit
+/// snapshots are explicit errors. Cancellation is checked before every git
+/// invocation and after each one, so a token cancelled during `rev-parse` /
+/// `ls-tree` / `clone` / `fetch` surfaces as `Cancelled` at the next boundary.
 pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   self : GitCliAccess,
   source : @spi.Source,
@@ -94,11 +148,10 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
     return Err(@spi.Cancelled)
   }
   if source.is_remote() {
-    return Err(
-      @spi.InvalidSource(
-        "remote sources are not supported by this adapter (network access is disabled)",
-      ),
-    )
+    return match self.remote {
+      Some(config) => self.prepare_remote(source, policy, cancel, config)
+      None => Err(offline_remote_error())
+    }
   }
   let repo_dir = match source.local_path() {
     Some(path) => path
@@ -115,9 +168,34 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  let revision = "HEAD"
+  let commit = match resolve_commit_revision(self.runner, repo_dir, "HEAD") {
+    Ok(commit) => commit
+    Err(e) => return Err(e)
+  }
+  if cancel.is_cancelled() {
+    return Err(@spi.Cancelled)
+  }
+  snapshot_from_commit(self, repo_dir, commit, subdir, policy, cancel)
+}
+
+///|
+/// The offline-adapter error for a remote source. Kept as the exact legacy
+/// message so the existing L0 contract (no git invocation, no URL echo) holds.
+fn offline_remote_error() -> @spi.SpiError {
+  @spi.InvalidSource(
+    "remote sources are not supported by this adapter (network access is disabled)",
+  )
+}
+
+///|
+/// `git rev-parse --verify <revision>^{commit}` against an explicit repository.
+fn resolve_commit_revision(
+  runner : GitRunner,
+  repo_dir : String,
+  revision : String,
+) -> Result[String, @spi.SpiError] {
   let resolved = match
-    run_git(self.runner, [
+    run_git(runner, [
       "-C",
       repo_dir,
       "rev-parse",
@@ -126,9 +204,6 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
     ]) {
     Ok(out) => out
     Err(e) => return Err(e)
-  }
-  if cancel.is_cancelled() {
-    return Err(@spi.Cancelled)
   }
   if resolved.exit_code() != 0 {
     return Err(git_error("git rev-parse", resolved))
@@ -140,6 +215,23 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   if commit.length() == 0 {
     return Err(@spi.Provider("git rev-parse returned no commit"))
   }
+  Ok(commit)
+}
+
+///|
+/// Publish a snapshot for an already resolved commit via `ls-tree` plumbing.
+///
+/// Shared by the local and remote `prepare` paths, so a remote snapshot is
+/// exactly the same data structure as a local one (same ordering, eligibility
+/// and family of caps). Cancellation is observed after each git call.
+fn[T : @spi.CancellationToken] snapshot_from_commit(
+  self : GitCliAccess,
+  repo_dir : String,
+  commit : String,
+  subdir : String,
+  policy : @spi.InventoryPolicy,
+  cancel : T,
+) -> Result[@spi.SnapshotHandle, @spi.SpiError] {
   let listing = match
     run_git(self.runner, [
       "-C", repo_dir, "ls-tree", "-r", "-l", "-z", "--full-tree", commit,

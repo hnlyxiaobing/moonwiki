@@ -4,15 +4,25 @@
 // app/cli/root-api/eval. Command execution is injected and synchronous; the
 // native `stub.c` runs a child process without a shell so repository paths can
 // never be reinterpreted as shell syntax.
+//
+// Local snapshots are plumbing-only. The opt-in remote path (`with_remote`
+// constructors) clones/fetches a per-repository bare cache under the user OS
+// cache directory, reusing `platform/local`'s user-directory resolution; it adds
+// no business rules, no retry policy and no exit-code mapping.
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "hnlyxiaobing/moonwiki/src/api/spi",
   "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/platform/local",
 }
 
 import {
   "moonbitlang/core/env",
 } for "test"
+
+import {
+  "moonbitlang/core/env",
+} for "wbtest"
 
 options(
   "native-stub": [ "stub.c" ],

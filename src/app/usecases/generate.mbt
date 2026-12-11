@@ -268,7 +268,7 @@ pub fn[
           )
           let fingerprint = @context.stable_hash(markdown)
           pages.push(GeneratedPage::{
-            page_id: page_plan.package_root().to_string(),
+            page_id: canonical_page_id(page_plan.package_root().to_string()),
             package_root: page_plan.package_root().to_string(),
             markdown,
             fingerprint,
@@ -369,6 +369,26 @@ pub fn[
 // ---------------------------------------------------------------------------
 // Internal helpers (package-private)
 // ---------------------------------------------------------------------------
+
+///|
+/// Canonical outward page id for one package root.
+///
+/// A repository whose manifest sits at the repository root is a single graph
+/// package with the empty package path. The empty string is a valid internal
+/// package root (it drives request ids, node ids and raw package_root fields)
+/// but it is **not** a valid page id: `core:reporting PageReport::make` rejects
+/// a blank `pages.planned` entry, so a run over such a repository used to fail
+/// before writing any artifact (task-15). The root therefore maps to the
+/// deterministic id `overview`; every non-root package keeps its existing
+/// package-root string unchanged, so existing page ids and golden output do
+/// not move.
+fn canonical_page_id(package_root : String) -> String {
+  if package_root.length() == 0 {
+    "overview"
+  } else {
+    package_root
+  }
+}
 
 ///|
 /// Construct a RunEvent. Returns Ok on success; callers (emit_progress)
@@ -564,7 +584,7 @@ fn process_page_output(
 /// Build a placeholder GeneratedPage for a page that failed to produce output.
 fn failed_page(page_plan : @plan.PagePlan, reason : String) -> GeneratedPage {
   GeneratedPage::{
-    page_id: page_plan.package_root().to_string(),
+    page_id: canonical_page_id(page_plan.package_root().to_string()),
     package_root: page_plan.package_root().to_string(),
     markdown: "<!-- generation failed: " + reason + " -->",
     fingerprint: @context.stable_hash(reason),
@@ -637,7 +657,7 @@ fn build_report(
   let written : Array[String] = []
   let failed : Array[String] = []
   for page in plan_result.pages() {
-    planned.push(page.package_root().to_string())
+    planned.push(canonical_page_id(page.package_root().to_string()))
   }
   for p in pages {
     if p.success {

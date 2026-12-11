@@ -49,7 +49,7 @@
    - 子 agent 在 async 上下文中嵌套调用同步桥接导致 Windows fail-fast 崩溃（`0xc0000409`）→ 已修正测试方式（白盒私有 seam / 普通 `test`），并在后续任务书固化。
    - 并发提交共享 git index 出现串包 → 统一改为 `git add <scope>` + `git commit --only -- <scope>`；一次误提交在推送前由当事 agent 修正，历史审计无丢失。
    - scoped `moon fmt` 与项目级行宽判定不同导致收口 gate FAIL → 已用纯格式化提交 `bac6ad7` 修复；此后任务书要求提交前跑**项目级** `moon fmt --check`（不带路径参数）。
-4. **CI**：原 workflow 引用不存在的 `moonbitlang/install@v0.1`，所有 run 在 "Set up job" 即失败（早于本批次）。已改为官方安装脚本（Linux/macOS `unix.sh`、Windows `powershell.ps1`）并保留版本验证。
+4. **CI**：原 workflow 引用不存在的 `moonbitlang/install@v0.1`，所有 run 在 "Set up job" 即失败（早于本批次）。已改为官方安装脚本（Linux/macOS `unix.sh`、Windows `powershell.ps1`）并保留版本验证；初次真正运行后又修复了 4 个 POSIX/CI 环境缺陷，详见 §6。
 
 ## 4. unverified（未实测，不得据此宣称质量/延迟/成本）
 
@@ -71,7 +71,25 @@
 6. api 通过 `@local.Journal` 的线格式观察恢复状态，是跨包约定而非编译期契约（已用 18 个故障注入点交叉校验）；platform 改格式需同步。
 7. 根包名恰为 `overview` 时与根 page id 规范化结果存在冲突边界，未处理。
 
-## 6. 建议下一步
+## 6. CI 修复记录（2026-12-11）
+
+原 `.github/workflows/ci.yml` 引用了**不存在的 action `moonbitlang/install@v0.1`**，因此自建仓起所有 CI run 都在 "Set up job" 阶段失败，从未真正运行过门禁。修复后 CI 首次真正跑起来，又暴露出 4 个此前只在 Windows 本地开发、未在 Linux/macOS 上验证过的跨平台缺陷（与 M2 逻辑无关）：
+
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 所有 job 在 Set up job 失败 | `moonbitlang/install@v0.1` 不存在 | 改用官方安装脚本（Linux/macOS `cli.moonbitlang.com/install/unix.sh`，Windows `install/powershell.ps1`），逐 OS 加 `$HOME/.moon/bin` 到 `GITHUB_PATH`，并保留工具链版本验证 |
+| ubuntu/macOS：`src/cli/stub.c` 编译失败 | POSIX 分支缺少 `<stdio.h>`（`FILE`/`fopen`/`fread` 等） | 加 `#include <stdio.h>` |
+| ubuntu：`src/platform/git/stub.c` 编译失败 | POSIX 分支调用 `rename` 却缺少 `<stdio.h>` | 加 `#include <stdio.h>` |
+| ubuntu：`audit_deps --self-test` 文件遍历失败 | `norm()` 会去掉 POSIX 绝对路径的前导 `/`，`testdata_base`/扫描路径变成相对的 `Users/runner/...` | 新增 `abs_norm()` 保留 POSIX 前导 `/`，用于 self-test base 与 `moon.pkg` 绝对路径；并改进 `moon tree` 失败诊断信息 |
+| windows/ubuntu：git 真实远端测试 panic | CI runner 没有全局 git identity，`git tag -a` 报 "Committer identity unknown"；测试 helper 只给 commit 传了 `-c user.*` | 测试 fixture 的 annotated tag 命令显式传 `-c user.name/user.email` |
+| ubuntu：git/cli 临时目录 fixture abort | `TEMP/TMPDIR/TMP` 均未设置时回退到相对 `"."`，而 remote cache root 要求绝对路径 | 新增绝对路径校验 + 平台确定性回退（Windows `C:/Windows/Temp`、POSIX `/tmp`），git wbtest 与 cli publish 测试统一使用 |
+
+**最终状态**：CI run [48781319839](https://github.com/hnlyxiaobing/moonwiki/actions/runs/48781319839) **三平台全部通过**（Gate / Audit self-test / Native build 均 ✓）。已知非阻断提示：CDN 不提供历史版本 `0.1.20261207`，workflow 会告警并回退安装 `latest`（版本验证步骤打印实际版本）；`actions/checkout@v4` 有 Node.js 20 弃用提示。
+
+---
+
+## 7. 建议下一步
+
 
 1. **L2 真实网络验收**（需用户授权 + 预算上限）：5 provider 各一次最小调用、私有仓 clone、代理 + 自定义 CA；把本批次 unverified 转实测。
 2. **M3 启动**：`.moonwiki/state.json`、`update` 增量与 AC-4、0/1/5/20% 变更矩阵、真实 kill/磁盘满/并发锁矩阵。

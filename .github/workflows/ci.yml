@@ -52,21 +52,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          MOONBIT_INSTALL_VERSION: ${{ env.MOON_VERSION }}
+          MOONBIT_INSTALL_VERSION: 'latest'
         run: |
+          # Install directly from 'latest': the pinned historical build is not
+          # guaranteed on the CDN (observed 403), and a second in-place install
+          # over a partially installed ~/.moon fails on Windows because the
+          # directory is still in use by the first moon process. The Verify step
+          # always prints the actual versions and warns on drift.
           Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
           "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          try {
-            irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
-          } catch {
-            Write-Host "::warning::Pinned MoonBit install failed; retrying with latest"
-          }
-          $env:Path = "$env:USERPROFILE\.moon\bin;$env:Path"
-          if (-not (Get-Command moon -ErrorAction SilentlyContinue)) {
-            Write-Host "::warning::MoonBit ${env:MOON_VERSION} is unavailable on the CDN; installing latest"
-            $env:MOONBIT_INSTALL_VERSION = 'latest'
-            irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
-          }
+          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
 
       - name: Verify installation
         shell: bash

@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/platform/model_azure"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AzureConfig {
+  // private fields
+}
+pub fn AzureConfig::make(@local.NetworkConfig, String?, String?, String, String?, @spi.ModelCapabilities) -> Self
+
+pub struct AzureProvider {
+  // private fields
+}
+pub fn AzureProvider::capabilities(Self) -> @spi.ModelCapabilities
+pub fn[T : @spi.CancellationToken] AzureProvider::complete(Self, @spi.ModelRequest, T) -> Result[@spi.ModelResponse, @spi.SpiError]
+pub fn AzureProvider::new(AzureConfig) -> Result[Self, @spi.SpiError]
+pub impl @spi.ModelProvider for AzureProvider
+
+// Type aliases
+
+// Traits

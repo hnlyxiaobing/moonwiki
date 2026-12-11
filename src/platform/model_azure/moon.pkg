@@ -1,0 +1,22 @@
+// platform/model_azure: Azure OpenAI Chat Completions adapter (platform:model_azure@v1).
+//
+// This package implements only the frozen `api:spi@v2` `ModelProvider`
+// boundary. Transport is delegated to `platform/local`'s single-attempt
+// synchronous HTTP client (`send_http`, `HttpRequest`, `HttpResponse`,
+// `classify_status`, `encode_provider_failure`); this adapter never opens a
+// socket itself, never retries, never sleeps and never reads credentials from
+// the environment.
+//
+// Trust boundary (architecture §9.1): the endpoint (base URL), the in-memory
+// API key, the deployment, the API version and the capability profile all come
+// from trusted user-level configuration. Repository content never supplies
+// them, and the key is only ever placed in the `api-key` request header.
+//
+// Architecture SPEC-5 keeps the Azure adapter while making no claim that a
+// specific Azure OpenAI API version has been delivered or certified: the
+// adapter is verified offline (L0) and the live path is `unverified`.
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+  "moonbitlang/core/json",
+}

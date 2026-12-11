@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：早期开发中。** 确定性的 core 包与应用用例层已实现并有测试覆盖；CLI 入口、公共 Session API 与模型 Provider 适配器仍在建设中，因此端到端的 `moonwiki generate` 流程尚不可用。当前提前公开该包，便于评审契约与架构设计。
+> **项目状态（v0.1.0）：早期开发中。** M1（确定性底座）已完成并通过 956 项测试：core 契约、app runner/用例、公共 Session API、CLI 入口与离线 eval 均已落地。M2（可信生成）进行中——真实模型 Provider 适配器与端到端 `moonwiki generate` 尚不可用，当前提前公开该包，便于评审契约与架构设计。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -100,17 +100,18 @@ moon bench
 
 - [产品说明书](docs/product-spec.md)
 - [系统架构设计](docs/system-architecture.md)
-- [并行开发实现方案](docs/parallel-development-plan.md)
-- [任务索引与交付记录](docs/tasks/INDEX.md)
+- [DSH 化开发方案](docs/dsh-development-plan.md)
+- [任务索引与交付记录](docs/tasks/INDEX.md)（历史 trae 任务归档）
 
 ## 路线图
 
 | 里程碑 | 范围 | 状态 |
 |--------|------|------|
-| M1 | 确定性 core 契约、app runner、应用用例 | 已实现并通过测试 |
-| M2 | 公共 Session API 与 CLI 入口 | 进行中 |
-| M3 | 模型 Provider 适配器与端到端生成 | 计划中 |
-| M4 | 评测框架与发布加固 | 计划中 |
+| M0 | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike | 已完成 |
+| M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
+| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 进行中（见 DSH 任务板） |
+| M3 | 可持续更新：manifest 比较、人工保护、pending、发布事务 | 计划中 |
+| M4 | v0.1 发布候选：评测、签名校验、干净安装 | 计划中 |
 
 ## 许可证
 
@@ -118,4 +119,4 @@ Apache License 2.0，详见 [LICENSE](LICENSE)。
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。架构红线见 [.trae/rules/00-moonwiki-redlines.md](.trae/rules/00-moonwiki-redlines.md)。
+欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。开发红线见 [AGENTS.md](AGENTS.md) 与 `moonwiki-dev` 项目技能（DSH 会话中经 `skill` 加载）。

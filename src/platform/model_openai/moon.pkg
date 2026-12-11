@@ -1,0 +1,12 @@
+// platform/model_openai: OpenAI-compatible Chat Completions adapter (M2 batch B).
+//
+// Implements the frozen `api:spi` ModelProvider boundary only; it must not
+// import app/cli/root-api/eval (enforced by scripts/audit_deps.mbtx). The
+// transport is the synchronous, single-attempt `platform/local` HTTP client:
+// this adapter never retries, never reads environment variables and never logs
+// or echoes a credential.
+import {
+  "moonbitlang/core/json",
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}

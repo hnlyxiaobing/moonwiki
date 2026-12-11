@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/platform/model_openai"
+
+import {
+  "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/platform/local",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct OpenAiConfig {
+  // private fields
+}
+pub fn OpenAiConfig::new(@local.NetworkConfig, api_key? : String, default_model? : String, capabilities? : @spi.ModelCapabilities) -> Self
+
+pub struct OpenAiProvider {
+  // private fields
+}
+pub fn OpenAiProvider::capabilities(Self) -> @spi.ModelCapabilities
+pub fn[T : @spi.CancellationToken] OpenAiProvider::complete(Self, @spi.ModelRequest, T) -> Result[@spi.ModelResponse, @spi.SpiError]
+pub fn OpenAiProvider::new(OpenAiConfig) -> Result[Self, @spi.SpiError]
+pub impl @spi.ModelProvider for OpenAiProvider
+
+// Type aliases
+
+// Traits

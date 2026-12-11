@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 记录日期 | 2026-12-11 |
-| 状态 | **裁决：不升 v3（api:spi@v2 保持冻结）**；以 app/platform 层非契约手段缓解 |
+| 状态 | **裁决：不升 v3（api:spi@v2 保持冻结）**；以 app/platform 层非契约手段缓解（2026-12-11 收口：已同步至 AGENTS.md 与交付记录，见 §6） |
 | 提案来源 | M2 第一批次交付记录 §5、AGENTS.md 已知偏差（GitAccess read/compare/churn 不响应取消） |
 | 契约真源 | [system-architecture.md](system-architecture.md) §5.4（SPI）、§6.2（增量）、§8.1（取消）、§9.3（对抗性矩阵） |
 | 裁定人 | Lead（用户授权裁决） |
@@ -45,4 +45,11 @@
 
 ## 5. 裁定
 
-**不升 `api:spi` v3。** `api:spi@v2` 继续冻结；本 ICR 以记录 + 非契约缓解收口。若用户后续要求升 v3，按上文第 6 点走 additive 方案并另立实现任务。
+**不升 `api:spi` v3。** `api:spi@v2` 继续冻结；本 ICR 以记录 + 非契约缓解收口。若用户后续要求升 v3，按上文 §2 第 6 点（可逆性）走 additive 方案并另立实现任务。
+
+## 6. 收口同步（2026-12-11，`0b51dd2`）
+
+- 本裁决已同步到 [AGENTS.md](../AGENTS.md)、[m2-batch1-delivery.md](m2-batch1-delivery.md) §5、[m3-delivery.md](m3-delivery.md) §5 与 [system-architecture.md](system-architecture.md) §14 附录。
+- **缓解第 1 条未实施**：`src/app/usecases/update.mbt` 仍把 `compare` 的 `SpiError` 当 fatal（源文件注释写明「a broken provider must not silently degrade」）；「compare 不可用时按全量分析降级」仍是后续候选任务，已列入 M3 交付记录的已知偏差。
+- 缓解第 2 条（`GitCommandLimits` 墙钟上限）未改默认值，按需启用。
+- 重新评估触发条件不变：真实 M/L 仓库 `compare` 单次 > 2s，或用户报告取消延迟明显。

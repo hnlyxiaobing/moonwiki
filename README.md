@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：M2 第一批次已完成。** M1（确定性底座）与 M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）已落地并通过 **1338 项测试**（`moon run scripts/gate.mbtx` 全绿）。真实 provider / 私有仓 / 企业代理与 CA 的网络端到端仍为 `unverified`（开发期只做 L0/L1 离线证据），需显式授权后做 L2 验收；细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)。
+> **项目状态（v0.1.0）：M2 第一批次与 M3 主体批次已完成。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）与 M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1509 项测试通过**。L2 真实链路（Ark 模型 + 公开/私有 GitHub）与 L3 真实 judge 校准已执行；**真实 kill/断电/磁盘满/跨进程锁、企业代理 + 自定义 CA、MoonWiki 真实页面质量分/成本延迟**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md) 与 [M3 主体交付记录](docs/m3-delivery.md)。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -110,6 +110,10 @@ moon bench
 - [系统架构设计](docs/system-architecture.md)
 - [DSH 化开发方案](docs/dsh-development-plan.md)
 - [M2 第一批次交付记录](docs/m2-batch1-delivery.md)
+- [M3 主体交付记录](docs/m3-delivery.md)
+- [L2 真实链路验收证据](docs/m2-l2-evidence.md)
+- [L3 真实 judge 证据](docs/m2-l3-evidence.md)
+- [发布构建与干净环境验证（AC-8）](docs/m2-release-build.md)
 - [任务索引与交付记录](docs/tasks/INDEX.md)（历史冻结任务归档，只读）
 
 ## 路线图
@@ -118,8 +122,8 @@ moon bench
 |--------|------|------|
 | M0 | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike | 已完成 |
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
-| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成（1338 测试全通过；真实网络 L2 `unverified`，见交付记录） |
-| M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 计划中 |
+| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
+| M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md) |
 | M4 | v0.1 发布候选：评测、签名校验、干净安装 | 计划中 |
 
 ## 许可证

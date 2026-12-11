@@ -36,12 +36,18 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `docs/` | 设计文档 + `tasks/`（历史冻结任务归档，只读） |
 | `.dsh/skills/` | DSH 项目技能（`moonwiki-dev`） |
 
-## 当前状态（2026-12-11）
+## 当前状态（2026-12-11 收口）
 
-- **M2 第一批次已完成**：15 个共享任务（原 12 任务 + 凭据/Port 硬化、恢复接线、根 manifest page id 修复）全部 `completed`，自基线 `7663f15` 起 16 个提交、118 个文件；`moon run scripts/gate.mbtx` PASS，`moon test` **1338 passed**。
-- 已落地：同步 HTTP/TLS/代理/CA 客户端（工具链内置 `moonbitlang/core/async/http`）+ 跨包错误分类编码；5 个 model provider + embedding 适配器（私有 transport seam、凭据面归零、飞行中取消）；远程 git（askpass/代理/CA/进程监督）；`RetryPolicy` + 每尝试预算 + `is_idle` ICR 裁决；CLI 真实 provider 组装与 AC-1/2/3/5/6/7/10 离线端到端；L3 rubric/断言支持度评测；持久化发布事务与崩溃恢复接线；根 manifest 仓库可生成。
-- 冻结契约：`api:spi@v2` 未改；`api:session@v2` 仅 additive；`docs/tasks/**` 只读。
-- **未验证（unverified）**：真实 provider/私有仓/企业代理/CA 网络端到端、真实 kill/断电/磁盘满/跨进程锁、`--max-cost` 价格表（M2 无 loader）、embedding/hybrid（SPEC-6 归 v0.2）。macOS/Linux 已由 CI 三平台 gate + native build 实测通过（2026-12-11），但上面的真实网络/故障场景仍只在本机或确定性注入下覆盖。完整清单与已知偏差见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
-- **下一步**：L2 真实网络验收（需用户授权 + 预算上限）→ M3（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵）。
-- 工程坑位（新会话必读）：`moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <scope> && git commit --only -- <scope>`，禁 `git add -A` 与历史改写；CI 安装用官方 `cli.moonbitlang.com` 脚本（原 `moonbitlang/install` action 不存在）。
+- **M2 第一批次已完成**：自基线 `7663f15` 起 16 个提交、118 个文件，`moon test` 956 → 1338；逐任务记录见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
+- **M3 主体批次已完成**（`aa379f4` → `0b51dd2`，23 个提交、75 个文件）：`.moonwiki/state.json` schema v1 与发布事务 terminal marker 切换；`update` 增量与 AC-4（state+fingerprint 权威、preserve/pending/orphan、`--force` 覆盖人工修改、无变化 0 次模型调用）；变更/恢复/故障矩阵（0/1/5/20%、rename/delete、非祖先、人工编辑、确定性 kill/磁盘满/锁冲突注入）；同批次前置项（L4 安全门禁、config/pricing/doctor 信任域、AC-8 发布构建）；report pricing 溯源 + 确定性 80% 预算告警。门禁 `moon run scripts/gate.mbtx` PASS，`moon test` **1509 passed**。逐项证据见 [`docs/m3-delivery.md`](docs/m3-delivery.md)。
+- **真实验收**：L2 真实链路（Ark `deepseek-v4.1-flash` + 公开/私有 GitHub，用户授权真实网络、直连）已执行，AC-1/2/6/7 与凭据不泄露实测通过，暴露并修复 3 个真实路径缺陷（`e349b79` 空 chunk、`617b271` `--timeout-ms`、`81e6248` 围栏代码块校验）；证据 [`docs/m2-l2-evidence.md`](docs/m2-l2-evidence.md)。L3 真实 judge（Ark `deepseek-v4-pro`）已跑通 rubric/断言支持度校准并修复 eval 异步 main 崩溃（`7473b54`）；证据 [`docs/m2-l3-evidence.md`](docs/m2-l3-evidence.md)。**不得**据此宣称 MoonWiki 真实页面质量分、真实成本/延迟或竞品对比。
+- 冻结契约：`api:spi@v2` 未改；`api:session@v2` 仅 additive；`docs/tasks/**` 只读。ICR 裁决：GitAccess read/compare/churn 取消能力**不升 v3**（[`docs/icr-gitaccess-cancel.md`](docs/icr-gitaccess-cancel.md)）；embedding/hybrid **推迟 v0.2**（[`docs/m3-embedding-decision.md`](docs/m3-embedding-decision.md)）。
+- **未验证（unverified）**：真实进程 kill/断电持久性/磁盘满/跨进程锁（仅确定性注入）；企业代理 + 自定义 CA（AC-10 网络分支）；「私有远程 clone + 远程模型」单次调用（受单一 `--token-env` 限制，已分解验证）；真实仓库 + 真实模型的 `mw update` 增量链路（update 仅离线 fake provider）；MoonWiki 真实页面质量分 / L3 真实页面断言支持度（L3 输入是校准夹具合成页）；真实 provider 成本/延迟数字（pricing 未配置时 `estimated_cost_micros=0`，L3 judge usage 未记录）；macOS/Linux 真实网络与真实故障场景；非 Windows 平台 release 产物（release workflow 未触发实测）。完整清单与已知偏差见两份交付记录 §4/§5。
+- **下一步**：M3 剩余 —— 真实 kill/故障实测（需授权）、私有远程 + 模型双凭据（建议 `--source-token-env`）、L3 真实页面质量（eval 接受外部页面 + 样本/预算协议）、`--force`（generate）/`--max-pages`/scope glob 等偏差、全部页面失败退出码裁决、`update` 中 compare 失败的 hint 降级。
+- 工程坑位（新会话必读）：
+  - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
+  - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP：`$env:TEMP="$PWD/_build/tmp-xxx"`；`_build` 有文件锁，多个 agent 不要并发构建/测试。
+  - 同步 provider/HTTP 桥**不得**在 `async` 上下文调用（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）。
+  - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键即可恢复默认。
+  - CI 安装用官方 `cli.moonbitlang.com` 脚本（原 `moonbitlang/install` action 不存在）。
 

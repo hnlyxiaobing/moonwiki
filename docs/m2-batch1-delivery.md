@@ -8,6 +8,7 @@
 | 门禁结果 | `moon run scripts/gate.mbtx` **PASS**（fmt --check / check --deny-warn / test / 依赖审计）；`moon test` **1338 passed / 0 failed** |
 | 契约 | `api:spi@v2` 零改动；`api:session@v2` 仅 additive；`docs/tasks/**`、根 `moon.mod`、`.moonwiki.toml` 零改动 |
 | 性质 | 本记录是**实现状态与证据**，不改变 `system-architecture.md` / `product-spec.md` 的规范地位 |
+| 后续状态 | 本记录只覆盖 M2 第一批次。其后又完成「M3 主体」批次（`aa379f4` → `0b51dd2`，23 提交、75 文件、`moon test` 1338 → 1509，含 L2 真实链路验收与 L3 真实 judge 校准）；本文件 §4/§5/§7 已在该收口时点更新为最新事实，当前实现状态以 [m3-delivery.md](m3-delivery.md) 为准 |
 
 ## 1. 逐任务交付
 
@@ -53,23 +54,36 @@
 
 ## 4. unverified（未实测，不得据此宣称质量/延迟/成本）
 
-- 全部真实 provider 网络调用（OpenAI-compatible / Anthropic / Gemini / Ollama / Azure / embedding）；真实私有仓 token 鉴权、真实企业代理与自定义 CA、AC-10 端到端。需用户显式授权与预算上限后执行 L2。
-- macOS / Linux：CI（GitHub Actions）已在 ubuntu-latest / macos-latest / windows-latest 三平台执行 gate（fmt/check/test/依赖审计）与 native build 并全部通过（2026-12-11，run 48781633626）。仍为 `unverified` 的是本机未覆盖的真实网络、真实进程 kill / 断电持久性、真实磁盘满、跨进程锁等运行时故障场景（仅确定性注入证据）。
-- 真实进程 kill、断电持久性、真实磁盘满、跨进程锁：用确定性故障注入建模；无目录 fsync，断电元数据持久性未建模。
-- `--max-cost`：M2 无价格表加载器，按产品规格 §6.5 确定性退出 2（AC-5 用 `--max-tokens` 验证）。
-- embedding / hybrid 索引：按 SPEC-6 归 v0.2；`--embed` 显式确定性拒绝（退出 2），不产生虚假 hybrid 声明。
-- L3 rubric / 断言支持度：仅离线 Replay 校准（`status: unverified_offline_fixture`），无真实 judge 实测；CLI 层 `evidence_id` 级引用校验未实现（无 IR/evidence 输入）。
-- 真实仓库 + 真实模型串起完整 `mw generate` / `mw update` 未执行；根 manifest CLI e2e 使用 fake git 夹具。
+> 本节在 `0b51dd2` 收口时点更新。已由 L2/L3 实测覆盖的项已移出本节（证据见 [m2-l2-evidence.md](m2-l2-evidence.md)、[m2-l3-evidence.md](m2-l3-evidence.md)、[m3-delivery.md](m3-delivery.md)）。
 
-## 5. 已知偏差 / 技术债
+- **真实进程 kill / 断电持久性 / 真实磁盘满 / 跨进程锁**：仍以确定性故障注入建模（journal 注入点、写失败、rename 失败、双写锁冲突）；无目录 fsync，断电元数据持久性未建模，未做真实 OS 级 kill/掉电/写满实测。
+- **企业代理 + 自定义 CA + 内网 OpenAI 兼容网关（AC-10 网络分支）**：L2 在用户确认的「直连、无代理、无自定义 CA」下通过；代理/CA/内网网关端到端未实测，重定向/跨源凭据转发也未实测。
+- **「私有远程 clone + 远程模型」单次调用**：受单一 `--token-env`（同时用于远程 git 与模型 provider）限制；L2 已分解验证（私有 clone 成功 + 本地私有仓真实模型生成成功），组合路径未实测。
+- **真实仓库 + 真实模型的 `mw update` 增量链路**：L2 只执行 `mw generate`；update 的 AC-4 用 fake provider 离线端到端（无变化 0 调用、仅受影响页重算）。
+- **MoonWiki 真实页面质量分 / L3 真实页面断言支持度**：L3 真实 judge harness 已跑通（`status:"measured_live"`），但输入是校准夹具中的极短合成页、期望值来自固定脚本；不能当作 MoonWiki 真实生成页质量分，也不能用于竞品对比。同口径真实页面评测需要 eval 支持外部页面输入 + 固定样本/预算协议。
+- **真实 provider 成本 / 延迟数字**：L2 逐次记录了请求数、token 与耗时，但样本极小（单模型、单区域、Windows 本机）；L3 judge 的 token 用量未记录（eval 报告无 usage 字段）；未配置价格表时 `estimated_cost_micros=0`。不宣称成本或延迟达标。
+- **macOS / Linux 真实网络**：L2 只在 Windows 本机执行；CI 三平台（ubuntu/macos/windows）只跑离线 gate + native build（2026-12-11 run 48781633626），不覆盖真实网络与真实故障场景。
+- **非 Windows release 产物**：AC-8 的 macOS arm64/x86_64、Linux x86_64 归档由 `.github/workflows/release.yml` 定义覆盖，本会话未触发 CI release run；仅 Windows x86_64 实跑构建+校验+干净环境 verify（见 [m2-release-build.md](m2-release-build.md)）。
+- **真实 provider 下的 `--max-cost`**：pricing loader 与 pricing → exit 5 由 L0 端到端覆盖（task-7/task-14），但未在真实 provider + 真实价格表下实测。
+- **敏感信息扫描漏报率**：发送前扫描是确定性启发式（PEM/token 形态/高熵代理，非 Shannon），false-negative rate 未验证；L2 只证明真实仓库会触发告警且不泄露命中值。
 
-1. 架构 §7.1 的 `.moonwiki/state.json` 尚未实现：发布事务 terminal marker 暂用 `report.json`（wiki 发布）/ `index/manifest.json`（index 发布）；`commit_generation_artifacts` 已预留 `state_relative` 参数。
-2. `update` 增量（产物物化、state 读取、pending/preserve/orphan、人工修改保护、AC-4）未实现；真实路径的恢复调用已接线。
-3. 全部页面模型失败时 CLI 退出码为 8 而非 7（冻结 app 语义，`docs/tasks/INDEX.md` 已记 major，待裁决）。
-4. `--force` / `--max-pages` 仅解析未生效；`--scope packages:<glob>` 不做 glob 展开；`--source-links remote` 无可信 commit/remote-base 时确定性退出 2。
-5. `--out` / `--index-dir` 自 task-14 起须为 workspace 相对且 portable 的路径，绝对路径或含 `..` 在发布前被拒（退出 2）。
-6. api 通过 `@local.Journal` 的线格式观察恢复状态，是跨包约定而非编译期契约（已用 18 个故障注入点交叉校验）；platform 改格式需同步。
-7. 根包名恰为 `overview` 时与根 page id 规范化结果存在冲突边界，未处理。
+## 5. 已知偏差 / 技术债（`0b51dd2` 收口时点）
+
+1. ~~架构 §7.1 的 `.moonwiki/state.json` 尚未实现~~ **已实现**（task-2/`c34e222` 起）：schema v1、canonical JSON、严格解码（非法 JSON/未知 future major/缺 schema_version 明确报错并给重建路径）、发布事务 terminal marker 已切到 state；`report.json` / index manifest 仍照常产出。state 页的 `deps` 现由 state 构建从证据检索写入（L2 的 AC-1 时点产物无 deps 属时点差异，AC-2 已实测含 deps；`state.mbt` 中一条「deps 为空」注释已过时，属源码侧待清理）。
+2. ~~`update` 增量未实现~~ **已实现**（task-5/`cdfbf2e`）：读 state → fingerprint 权威 → 只重算受影响页 → 同一发布事务（state 最后）；preserve / pending / orphan、人工修改保护（preserve + needs_review）与 `--force` 覆盖；无变化重跑 0 次模型调用（fake provider 计数断言）；AC-4 离线端到端。剩余：真实仓库+真实模型 update 链路 unverified。
+3. ~~`--max-cost` 无价格表加载器~~ **已实现**（task-7/`f0c2d2d`）：`mw config pricing init/set` 用户价格表 → `--max-cost` 硬上限 → 超限保留已完成页并 exit 5；未配置价格表仍确定性 exit 2 并提示 init；report 记录价格表来源/更新时间（task-14/`5fcbf1b`），达到 80% 产生确定性 warning。剩余：真实 provider 下未实测。
+4. **GitAccess 取消能力：ICR 裁决不升 `api:spi` v3**（[docs/icr-gitaccess-cancel.md](icr-gitaccess-cancel.md)）。`prepare` 已带 cancel，`read` 有 `byte_limit`，`compare`/`churn` 不带 cancel；正确性由 manifest/fingerprint 兜底。缓解项「app 层把 compare 失败降级为全量分析」**未实施**——当前 `update` 仍把 `compare` 的 `SpiError` 当 fatal（`src/app/usecases/update.mbt` 注释明确），列为 M3 剩余偏差。
+5. **embedding / hybrid 索引推迟 v0.2**（[docs/m3-embedding-decision.md](m3-embedding-decision.md)）：默认 BM25，`--embed` 确定性拒绝（exit 2），不产生虚假 hybrid 声明；M3 的 state/index schema 保持 additive 预留。
+6. **全部页面失败时的 CLI 退出码为 8**（内部错误），而非规格化的 provider 失败 7 / 预算 5；L2 在「1 页仓库 + `--max-tokens 500` 全部失败」路径实测 exit 8 且不写 report。部分成功 + 预算上限的 exit 5 已由 task-7/task-14 L0 端到端覆盖；此偏差待裁决。
+7. **`--force` / `--max-pages` / scope glob**：`--force` 对 `update` 的人工修改覆盖已生效，但 `generate` 路径仍仅接受不生效（forward compatibility）；`--max-pages` 与 `project.max_pages` 仅解析未生效（代码内明确告警）；`--scope packages:<list>` 只接受显式包列表，不展开 glob。
+8. **`--source-links remote`**：无可信 commit/remote-base 时确定性 exit 2，不伪造远端链接。
+9. **`--out` / `--index-dir`** 须为 workspace 相对且 portable 路径；绝对路径或含 `..` 在发布前被拒（exit 2）。
+10. **恢复状态观察依赖跨包线格式**：api 通过 `@local.Journal` 的线格式观察恢复状态，是跨包约定而非编译期契约（已用 18 个故障注入点交叉校验）；platform 改格式需同步。
+11. **根包名恰为 `overview` 时**与根 page id 规范化结果存在冲突边界，未处理。
+12. **`mw search` 不接受远程 URL**：只能检索本地 clone（L2 以本地 clone 为证据；产品规格示例即本地用法）。
+13. **单一 `--token-env`** 同时用于远程 git 与模型 provider（L2 发现的真实限制）；建议后续加 `--source-token-env`。
+14. **确定性占位**：`report.json` 的 `generated_at` 为 `1970-01-01T00:00:00Z`、远程 source 的 commit/snapshot provenance 可能为 null/空；`page.done` 事件 payload 的 page id 为空字符串（cosmetic）。不宣称真实时间戳/commit 溯源。
+15. **`--timeout-ms` 使用注意**：默认请求超时仍为 30s，真实生成常需 20–90s/页，真实链路需显式增大（L2 用 `--timeout-ms 180000`）。
 
 ## 6. CI 修复记录（2026-12-11）
 
@@ -88,9 +102,10 @@
 
 ---
 
-## 7. 建议下一步
+## 7. 建议下一步（收口时点）
 
-
-1. **L2 真实网络验收**（需用户授权 + 预算上限）：5 provider 各一次最小调用、私有仓 clone、代理 + 自定义 CA；把本批次 unverified 转实测。
-2. **M3 启动**：`.moonwiki/state.json`、`update` 增量与 AC-4、0/1/5/20% 变更矩阵、真实 kill/磁盘满/并发锁矩阵。
-3. 补齐：`--max-cost` pricing 加载器、`--force`/`--max-pages`/scope glob、真实仓库根 manifest CLI e2e、macOS/Linux CI 实跑、全失败退出码裁决。
+1. **真实故障实测**（需用户授权）：真实进程 kill（staged/committed/done 各阶段）、断电持久性、真实磁盘写满、跨进程/跨机锁冲突；把 §4 的确定性注入证据转实测。
+2. **私有远程 + 模型双凭据**：新增 `--source-token-env`（与 `--token-env` 语义拆分），实测一次调用完成「私有远程 clone + 远程模型生成」。
+3. **L3 真实页面质量**：让 eval 接受外部页面输入 + 固定 judge 样本/预算协议，产出 MoonWiki 真实页面的质量分与断言支持度（当前只有校准夹具证据）。
+4. **偏差收口**：全部页面失败退出码裁决；`--force`（generate）/`--max-pages`/scope glob 生效；`update` 中 compare 失败降级为全量分析（ICR 缓解项 1）。
+5. **v0.2 前置**：按 [m3-embedding-decision.md](m3-embedding-decision.md) §3 的 5 条清单评估 embedding/hybrid。

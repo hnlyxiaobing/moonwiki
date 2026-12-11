@@ -32,3 +32,9 @@
 3. 向量 index schema（含模型 revision/维度/规范化内容 hash）与缓存身份键设计通过评审；
 4. 三平台可离线运行（或明确标注 hybrid 需要网络）；
 5. 同口径 A/B 评测证明检索/引用指标提升，否则只提供可选能力并如实标注未验证收益。
+
+## 4. 收口同步（2026-12-11，`0b51dd2`）
+
+- 本裁决已同步到 [AGENTS.md](../AGENTS.md)、[m2-batch1-delivery.md](m2-batch1-delivery.md) §5、[m3-delivery.md](m3-delivery.md) §5 与 [system-architecture.md](system-architecture.md) §14 附录。
+- M3 主体批次按本裁决落地：`state.json` 的 `index_schema` 与 index manifest 保持 additive 预留，未写任何向量字段；`--embed` 维持确定性拒绝（exit 2），不产生虚假 hybrid 声明。
+- v0.2 候选向量模型 `doubao-embedding-vision` 仍为候选，未实测维度/价格/延迟；§3 的 5 条前置清单均未满足。

@@ -4,7 +4,7 @@
 |---|---|
 | 记录日期 | 2026-12-11 |
 | 范围 | M3 主体：`.moonwiki/state.json` schema v1 与发布事务 terminal marker 切换、`update` 增量与 AC-4、变更/恢复/故障矩阵；同批次的前置项（L4 安全门禁、config/pricing/doctor、AC-8 发布构建）、report 预算溯源、L2 真实链路验收、L3 真实 judge 校准 |
-| 提交基线 | 起点 `aa379f4`（M2 第一批次收口，1338 测试）→ 收口 `0b51dd2`（23 个提交、75 个文件、+20,401/−404；其中 `src/` 67、`docs/` 5、`scripts/` 1、`.github/` 1、`.trae/` 1） |
+| 提交基线 | 起点 `aa379f4`（M2 第一批次收口，1338 测试）→ 本记录收口 `67c1456`（23 个提交、75 个文件、+20,401/−404）；收口后追加 `653749d`（计划/申请文档状态刷新）与 `1dc3a1d`（CI Windows 安装修复），最终 HEAD 由 CI 三平台门禁验证 |
 | 门禁结果 | `moon run scripts/gate.mbtx` **PASS**（fmt --check / check --deny-warn / test / 依赖审计）；`moon test` **1509 passed / 0 failed**（默认 native target，隔离 TEMP 实测） |
 | 契约 | `api:spi@v2` 零改动（`src/api/spi` 零文件变更）；`api:session@v2` 仅 additive（`.mbti` 无删除行）；`docs/tasks/**` 与根 `moon.mod` 零改动；既有测试断言无削弱（两处结构体/签名适配见 §3） |
 | 性质 | 本记录是实现状态与证据，不改变 `system-architecture.md` / `product-spec.md` 的规范地位；不可验证的结论一律标注 `unverified` |
@@ -44,6 +44,7 @@
    - L2 暴露 3 个离线夹具未覆盖的真实路径缺陷：空文本 chunk 使证据构建整轮失败（`e349b79`）、默认 30 s 超时对真实生成过短（`617b271` 新增 `--timeout-ms`）、链接/HTML 校验误伤 fenced code（`81e6248`）。三者均已修复并加回归用例。
    - L3 暴露 eval `async fn main` 在 async 上下文调用同步 provider 桥 → Windows fail-fast（`0xc0000409`）；`7473b54` 改为同步 main + 最小 FFI 读文件，离线 replay 行为不变。
 4. **共享工作区纪律**：提交统一 `git add <具体文件>` + `git commit --only -- <具体文件>`；提交前跑项目级 `moon fmt --check`（不带路径）；测试/门禁用隔离 TEMP；`_build` 有文件锁，多 agent 不并发构建/测试。
+5. **CI 修复（收口后）**：Windows job 的 MoonBit 安装「先试针脚版本、失败再装 latest」在针脚版本 CDN 403 时会执行第二次 in-place 安装，而 `~/.moon/bin` 正被第一次安装启动的 `moon` 进程占用 → `Could not replace ... Access denied`，gate 未开始即失败（run 48801463712）。`1dc3a1d` 改为 Windows **直接安装 latest**（Verify 步骤仍打印实际版本并在漂移时告警），`.github/workflows/{ci,release}.yml` 同步修复；复跑 run [48806053441](https://github.com/hnlyxiaobing/moonwiki/actions/runs/48806053441) 三平台（ubuntu/macos/windows）gate + audit self-test + native build **全绿**。
 5. **未裁决项**：全部页面失败时 CLI 退出码为 8（而非规格的 provider 失败 7 / 预算 5），见 §5。
 
 ## 4. 未验证 / 已知限制（unverified）

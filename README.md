@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：M2 第一批次、M3 主体批次与 M4 离线规格收口已完成。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）、M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）与 M4 离线收口（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决、`--max-pages`/scope glob/`--include` 等规格参数、`--source-token-env`、compare 降级）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1538 项测试通过**。L2 真实链路（Ark 模型 + 公开/私有 GitHub）与 L3 真实 judge 校准已执行；**真实 kill/断电/磁盘满/跨进程锁、企业代理 + 自定义 CA、MoonWiki 真实页面质量分/成本延迟**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)、[M3 主体交付记录](docs/m3-delivery.md) 与 [M4 交付记录](docs/m4-delivery.md)。
+> **项目状态（v0.1.1）：M2 第一批次、M3 主体批次与 M4 发布候选已收口。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）、M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）与 M4（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决、`--max-pages`/scope glob/`--include` 等规格参数、`--source-token-env`、compare 降级、三平台 release 产物与干净安装验证）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1538 项测试通过**。真实证据（B3）：私有远程 + 远程模型一次调用 **PASS**、真实 `mw update` 增量（无变更 0 调用 / 变更单页重生成）**PASS**、真实跨进程锁冲突与 staged 阶段 kill/恢复 **PASS**；**真实 committed 阶段 kill、断电持久性、真实磁盘满、企业代理 + 自定义 CA、L3 真实页面质量分、同口径基准**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)、[M3 主体交付记录](docs/m3-delivery.md) 与 [M4 交付记录](docs/m4-delivery.md)。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -69,7 +69,7 @@ core  ←  app  ←  api  ←  platform
 ```bash
 # macOS / Linux 示例
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf mw-0.1.0-linux-x86_64.tar.gz
+tar -xzf mw-0.1.1-linux-x86_64.tar.gz
 ./mw version
 ```
 

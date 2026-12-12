@@ -730,16 +730,18 @@ flowchart LR
 
 ---
 
-## 14. 实现进度（非规范附录，2026-12-11 收口）
+## 14. 实现进度（非规范附录，2026-12-12 收口）
 
 本节是实现状态记录，**不改变** §4–§13 的规范结论；规范与实现冲突时仍以规范为准并走显式评审。
 
-- **批次状态**：M2 第一批次与 M3 主体批次已完成（`aa379f4` → `0b51dd2`，23 提交、75 文件、`moon test` 1338 → **1509 passed**；门禁 `moon run scripts/gate.mbtx` PASS）。逐项证据见 [m2-batch1-delivery.md](m2-batch1-delivery.md) 与 [m3-delivery.md](m3-delivery.md)。
-- **M3 主体已落地**：§7.1 的 `.moonwiki/state.json` schema v1 与发布事务 terminal marker；§6.2 的 `update` 增量与 AC-4（state/fingerprint 权威、人工修改保护、pending/orphan、无变化 0 次模型调用）；0/1/5/20% 变更与确定性恢复/故障矩阵；`init/config/pricing/doctor` 信任域与 `--max-cost`；L4 发送前敏感扫描/输出门禁/路径硬化；AC-8 发布构建脚本与 release workflow；report 的 pricing 溯源与 80% 预算告警。
-- **真实验收边界**：L2 直连真实链路（Ark + 公开/私有 GitHub）与 L3 真实 judge 校准已执行，暴露并修复 3 个真实路径缺陷与 eval 同步化缺陷（证据：[m2-l2-evidence.md](m2-l2-evidence.md)、[m2-l3-evidence.md](m2-l3-evidence.md)）；**不得**据此宣称质量、成本或延迟达标。
-- **与规范的已知偏差**：`update` 仍把 `compare` 的 `SpiError` 当 fatal（ICR 裁决不升 `api:spi` v3，[icr-gitaccess-cancel.md](icr-gitaccess-cancel.md)；降级为 hint 的缓解未实施）；`--force` 仅对 update 生效、`--max-pages` 只解析未生效、`--scope packages:` 不展开 glob；全部页面失败时退出码 8（未裁决）；embedding/hybrid 按 SPEC-6 留在 v0.2（[m3-embedding-decision.md](m3-embedding-decision.md)）。
-- **未验证（unverified）**：真实 kill/断电/磁盘满/跨进程锁、企业代理+自定义 CA、私有远程 clone+远程模型单次调用、真实仓库+真实模型 `update`、MoonWiki 真实页面质量分/断言支持度、真实成本/延迟、macOS/Linux 真实网络与非 Windows release 产物。CI 三平台（ubuntu/macos/windows）已执行离线 gate + native build 并通过（2026-12-11），但不覆盖上述网络/故障场景。
+- **批次状态**：M2 第一批次、M3 主体批次与 M4 发布候选批次已完成（M4 自 `d898fe8` 起；`moon test` 1338 → **1538 passed**；门禁 `moon run scripts/gate.mbtx` PASS）。逐项证据见 [m2-batch1-delivery.md](m2-batch1-delivery.md)、[m3-delivery.md](m3-delivery.md) 与 [m4-delivery.md](m4-delivery.md)。
+- **M3 主体已落地**：§7.1 的 `.moonwiki/state.json` schema v1 与发布事务 terminal marker；§6.2 的 `update` 增量与 AC-4；0/1/5/20% 变更与确定性恢复/故障矩阵；`init/config/pricing/doctor` 信任域与 `--max-cost`；L4 发送前敏感扫描/输出门禁/路径硬化；AC-8 发布构建脚本与 release workflow；report 的 pricing 溯源与 80% 预算告警。
+- **M4 已落地**：§5.6 的 `coverage.md`/`coverage.json`/`.moonwiki/scope.json`（同一 Coverage/ScopeManifest 渲染，并入发布事务）；§6.4 退出码裁决（全部页面失败 7、仓库限制 4）；`--force`(generate)、`--max-pages` 与 30 页硬上限、package glob、`--include/--exclude/--package/--exclude-package/--allow-large-repo`、`--source-token-env`；`update` 的 compare 降级；inventory 策略接线修复；确定性占位显式标注。
+- **真实证据边界**：L2 直连真实链路与 L3 真实 judge 校准已执行（证据：[m2-l2-evidence.md](m2-l2-evidence.md)、[m2-l3-evidence.md](m2-l3-evidence.md)）；B2 三平台 release 产物 + 合并 SHA256SUMS + 干净安装验证完成；B3 私有远程 + 模型一次调用、真实 `mw update` 增量、真实跨进程锁冲突与 staged 阶段 kill/恢复通过。**不得**据此宣称真实页面质量分、同口径基准或行业平均。
+- **与规范的已知偏差**：thin pages / “其他模块索引”页未实现（排除包只在 coverage/scope 中列出）；`scope.json` 的 scores 为规划优先级代理而非六因子评分；`coverage` 仅全仓口径；`report.json` 未含 `scope_contracted` 等字段；`generated_at` 为确定性占位；`--scope changed` 等价全仓 auto；非 Git 本地目录直跑 exit 7；macOS Intel 无产物（官方工具链不支持 Darwin x86_64）；3000+ 非索引语言文件的 `index rebuild` 耗时长且 partial。完整清单见 [m4-delivery.md](m4-delivery.md) §4。
+- **未验证（unverified）**：真实 committed 阶段 kill、断电持久性、真实磁盘满；企业代理 + 自定义 CA（AC-10 网络分支）；L3 真实页面质量/断言支持度；同口径基准；真实 provider 账单金额；macOS arm64 本地复核。CI 三平台（ubuntu/macos/windows）离线 gate + native build 已通过；release workflow 三平台构建已通过。
 - **运行时说明**：§4.3 提到的 `moonbitlang/core/async`（http/tls/fs/process）已用于 `platform/local` 的同步 HTTP 客户端，桥接方式为 `@async.run_async_main`（仅允许从同步上下文调用；单进程单 event loop；eval 已改为同步 main + 最小 FFI 读文件）。
+
 
 ---
 

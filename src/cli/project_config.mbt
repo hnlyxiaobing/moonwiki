@@ -275,11 +275,26 @@ fn pc_apply_value(
   } else if key == "project.output" {
     out = { ..out, output: Some(value), }
   } else if key == "project.max_pages" {
-    out = { ..out, max_pages: Some(value), }
-    if value != "auto" {
-      out.warnings.push(
-        "project.max_pages is parsed but page-count limiting is not wired in this build (known deviation; the --max-pages flag is in the same state)",
-      )
+    if value == "auto" {
+      out = { ..out, max_pages: Some(value), }
+    } else {
+      match pc_parse_int32(value) {
+        Some(v) =>
+          if v > 0 {
+            out = { ..out, max_pages: Some(value), }
+          } else {
+            out.warnings.push(
+              "invalid project.max_pages (expected 'auto' or a positive integer)",
+            )
+            return (out, false)
+          }
+        None => {
+          out.warnings.push(
+            "invalid project.max_pages (expected 'auto' or a positive integer)",
+          )
+          return (out, false)
+        }
+      }
     }
   } else if key == "repository.include" {
     out = { ..out, include_globs: pc_split_list(value), }
@@ -553,6 +568,7 @@ pub fn apply_repo_config_to_generate_flags(
     cfg_exclude: cfg.exclude_globs,
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
+    cfg_max_pages: cfg.max_pages,
   }
 }
 
@@ -600,6 +616,7 @@ pub fn apply_repo_config_to_update_flags(
     cfg_exclude: cfg.exclude_globs,
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
+    cfg_max_pages: cfg.max_pages,
   }
 }
 
@@ -619,6 +636,16 @@ pub const DEFAULT_MAX_FILES : Int32 = 50000
 ///|
 /// Default inventory byte limit (1 GiB, product-spec §6.5).
 pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824L
+
+///|
+/// `--allow-large-repo` file-count ceiling. Only the explicit CLI flag may widen
+/// the default limit (architecture §9.1: repository config can only narrow).
+pub const ALLOW_LARGE_REPO_MAX_FILES : Int32 = 1_000_000
+
+///|
+/// `--allow-large-repo` byte ceiling (the Int32 maximum representable by the
+/// frozen `@spi.InventoryPolicy` DTO, ~2 GiB).
+pub const ALLOW_LARGE_REPO_MAX_BYTES : Int32 = 2_147_483_647
 
 ///|
 /// Clamp the raw repository-supplied inventory limits to the built-in safety

@@ -246,8 +246,9 @@ pub fn[
     report_outcome(c, io)
     return c
   }
+  warn_page_cap_and_scope(f, io)
   let opts = match
-    build_generate_options(f, "moonwiki-cli", "1970-01-01T00:00:00Z") {
+    build_generate_options(f, "moonwiki-cli", DETERMINISTIC_GENERATED_AT) {
     Ok(o) => o
     Err(c) => {
       report_outcome(c, io)
@@ -328,12 +329,98 @@ pub fn[
             previous_state,
           ) {
           Ok(state) => {
+            // --force semantics, aligned with update: when a previous state
+            // exists, a page whose on-disk body no longer matches
+            // last_generated_hash is a manual edit. Without --force it is
+            // preserved (with a warning) instead of being overwritten.
+            let preserved : Array[(String, String)] = []
+            match previous_state {
+              Some(previous) =>
+                if !f.force {
+                  let published = published_page_index(fs, f.out)
+                  for page in previous.pages {
+                    let disk_hash = published_page_hash(
+                      fs,
+                      published,
+                      page.page_id,
+                    )
+                    match disk_hash {
+                      Some(hash) =>
+                        match page.last_generated_hash {
+                          Some(expected) =>
+                            if hash != expected {
+                              match
+                                published_page_body(fs, published, page.page_id) {
+                                Some(body) =>
+                                  preserved.push((page.page_id, body))
+                                None => ()
+                              }
+                            }
+                          None => ()
+                        }
+                      None => ()
+                    }
+                  }
+                }
+              None => ()
+            }
             let artifacts = generate_artifacts(
               f.out,
               f.single_file,
               report,
               state.to_json(),
             )
+            // Replace generated bodies with the preserved manual edits.
+            let published_index = published_page_index(fs, f.out)
+            for pair in preserved {
+              let (page_id, body) = pair
+              match published_page_path(published_index, page_id) {
+                Some(path) => {
+                  let mut i = 0
+                  while i < artifacts.length() {
+                    if artifacts[i].relative == path {
+                      artifacts[i] = @session.PublishArtifact::{
+                        relative: artifacts[i].relative,
+                        content: body,
+                      }
+                    }
+                    i = i + 1
+                  }
+                  io.err(
+                    "warning: preserved manual edit for page " +
+                    page_id +
+                    " (pass --force to overwrite)",
+                  )
+                }
+                None => ()
+              }
+            }
+            // coverage.md / coverage.json / .moonwiki/scope.json are rendered
+            // from the same Coverage + ScopeManifest values (architecture
+            // §5.6). A rendering failure stops before any publish.
+            let coverage_bundle = match
+              @session.coverage_artifacts(opts, report) {
+              Ok(bundle) => bundle
+              Err(e) => {
+                let failure = Internal(
+                  "cannot render coverage artifacts: " + e.message(),
+                )
+                report_outcome(failure, io)
+                return failure
+              }
+            }
+            artifacts.push(@session.PublishArtifact::{
+              relative: f.out + "/coverage.md",
+              content: @session.coverage_artifacts_markdown(coverage_bundle),
+            })
+            artifacts.push(@session.PublishArtifact::{
+              relative: f.out + "/coverage.json",
+              content: @session.coverage_artifacts_json(coverage_bundle),
+            })
+            artifacts.push(@session.PublishArtifact::{
+              relative: ".moonwiki/scope.json",
+              content: @session.coverage_artifacts_scope_json(coverage_bundle),
+            })
             // The state is the publish terminal marker (architecture 7.1).
             let marker = generate_publish_marker()
             // BM25 index side product (AC-6). A failure to export is surfaced as
@@ -666,11 +753,12 @@ pub fn[
   rc : @session.RunControl[P, C],
   workspace_root : String,
 ) -> CliOutcome {
+  warn_page_cap_and_scope(generate_flags_of_update(f), io)
   let base = match
     build_generate_options(
       generate_flags_of_update(f),
       "moonwiki-cli",
-      "1970-01-01T00:00:00Z",
+      DETERMINISTIC_GENERATED_AT,
     ) {
     Ok(o) => o
     Err(c) => {
@@ -779,6 +867,31 @@ pub fn[
           })
         None => ()
       }
+      // 3b. coverage.md / coverage.json / .moonwiki/scope.json (same Coverage
+      //     + ScopeManifest rendering as generate; deterministic bytes).
+      let coverage_bundle = match
+        @session.coverage_artifacts_for_update(base, report) {
+        Ok(bundle) => bundle
+        Err(e) => {
+          let failure = Internal(
+            "cannot render coverage artifacts: " + e.message(),
+          )
+          report_outcome(failure, io)
+          return failure
+        }
+      }
+      artifacts.push(@session.PublishArtifact::{
+        relative: out_dir + "/coverage.md",
+        content: @session.coverage_artifacts_markdown(coverage_bundle),
+      })
+      artifacts.push(@session.PublishArtifact::{
+        relative: out_dir + "/coverage.json",
+        content: @session.coverage_artifacts_json(coverage_bundle),
+      })
+      artifacts.push(@session.PublishArtifact::{
+        relative: ".moonwiki/scope.json",
+        content: @session.coverage_artifacts_scope_json(coverage_bundle),
+      })
       // 4. BM25 index side product (zero model calls).
       let index_options = @session.IndexOptions::{
         run_id: base.run_id,

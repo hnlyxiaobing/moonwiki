@@ -8,6 +8,10 @@ import {
 }
 
 // Values
+pub const ALLOW_LARGE_REPO_MAX_BYTES : Int32 = 2_147_483_647
+
+pub const ALLOW_LARGE_REPO_MAX_FILES : Int32 = 1_000_000
+
 pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824
 
 pub const DEFAULT_MAX_FILES : Int32 = 50000
@@ -257,6 +261,7 @@ pub struct GenerateFlags {
   model : String
   provider : String
   token_env : String
+  source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -280,12 +285,18 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  include_globs : Array[String]
+  exclude_globs : Array[String]
+  packages : Array[String]
+  exclude_packages : Array[String]
+  allow_large_repo : Bool
   lang_set : Bool
   out_set : Bool
   cfg_include : Array[String]
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
+  cfg_max_pages : String?
   price_per_1k : Double?
 }
 
@@ -367,6 +378,7 @@ pub struct UpdateFlags {
   model : String
   provider : String
   token_env : String
+  source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -386,10 +398,14 @@ pub struct UpdateFlags {
   max_cost : String?
   scope : String?
   lang_set : Bool
+  packages : Array[String]
+  exclude_packages : Array[String]
+  allow_large_repo : Bool
   cfg_include : Array[String]
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
+  cfg_max_pages : String?
   price_per_1k : Double?
 }
 

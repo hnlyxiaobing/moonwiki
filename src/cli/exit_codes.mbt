@@ -61,7 +61,12 @@ fn exit_code_of_usecase(u : @session.UseCaseError) -> Int32 {
     @session.UseCaseError::BudgetExhausted(_) => 5
     @session.UseCaseError::ValidationFailed(_) => 6
     @session.UseCaseError::Document(_) => 6
-    @session.UseCaseError::Inventory(_) => 3
+    @session.UseCaseError::Inventory(_) =>
+      if @session.usecase_error_is_repo_limit(u) {
+        4
+      } else {
+        3
+      }
     @session.UseCaseError::Spi(s) => exit_code_of_spi(s)
     @session.UseCaseError::Cancelled => 8
     @session.UseCaseError::Plan(_) => 8

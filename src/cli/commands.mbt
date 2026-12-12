@@ -57,6 +57,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     model: "model-x",
     provider: "provider-x",
     token_env: "",
+    source_token_env: "",
     base_url: "",
     proxy: "",
     no_proxy: false,
@@ -80,12 +81,18 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_cost: None,
     scope: None,
     source_links: None,
+    include_globs: [],
+    exclude_globs: [],
+    packages: [],
+    exclude_packages: [],
+    allow_large_repo: false,
     lang_set: false,
     out_set: false,
     cfg_include: [],
     cfg_exclude: [],
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
+    cfg_max_pages: None,
     price_per_1k: None,
   }
 }
@@ -107,6 +114,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     model: "model-x",
     provider: "provider-x",
     token_env: "",
+    source_token_env: "",
     base_url: "",
     proxy: "",
     no_proxy: false,
@@ -126,16 +134,28 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_cost: None,
     scope: None,
     lang_set: false,
+    packages: [],
+    exclude_packages: [],
+    allow_large_repo: false,
     cfg_include: [],
     cfg_exclude: [],
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
+    cfg_max_pages: None,
     price_per_1k: None,
   }
 }
 
 ///|
 const CLI_VERSION : String = "0.1.0"
+
+///|
+/// Deterministic `generated_at` placeholder for every artifact this build
+/// renders. The product does not read a clock (reproducible bytes are a v0.1
+/// requirement); `report.json` therefore records this fixed value instead of a
+/// real timestamp. Documented as a known deviation in the README and
+/// `docs/m4-delivery.md`.
+const DETERMINISTIC_GENERATED_AT : String = "1970-01-01T00:00:00Z"
 
 ///|
 fn make_control() -> @session.RunControl[
@@ -245,7 +265,23 @@ fn build_generate_inventory_policy(
   } else {
     1_073_741_824
   }
-  build_policy_value(f.cfg_include, f.cfg_exclude, max_files, max_bytes)
+  // CLI `--include` / `--exclude` are trusted explicit values (architecture
+  // §9.1): they may widen the default include set, unlike repository config.
+  let includes : Array[String] = []
+  for pattern in f.cfg_include {
+    includes.push(pattern)
+  }
+  for pattern in f.include_globs {
+    includes.push(pattern)
+  }
+  let excludes : Array[String] = []
+  for pattern in f.cfg_exclude {
+    excludes.push(pattern)
+  }
+  for pattern in f.exclude_globs {
+    excludes.push(pattern)
+  }
+  build_policy_value(includes, excludes, max_files, max_bytes)
 }
 
 ///|
@@ -425,12 +461,27 @@ fn build_generate_options_for_source(
   opts = @session.with_cost_budget(
     opts, max_tokens, max_cost_cents, price_per_1k,
   )
+  // Page-count cap: `--max-pages` wins over `project.max_pages`; "auto" (or no
+  // value) keeps the automatic policy, and core:plan clamps everything to the
+  // 30-page hard cap.
+  match requested_max_pages(f) {
+    Ok(cap) => opts = @session.with_max_pages(opts, cap)
+    Err(message) => return Err(ArgError(message))
+  }
+  // Force include / exclude package filters compose on top of --scope.
+  opts = @session.with_package_filters(opts, f.packages, f.exclude_packages)
   match f.scope {
-    Some(spec) =>
+    Some(spec) => {
+      // product-spec §5.6: --scope all needs the explicit large-repo opt-in.
+      match @session.scope_all_requires_allow_large(spec, f.allow_large_repo) {
+        Some(message) => return Err(ArgError(message))
+        None => ()
+      }
       match @session.with_scope(opts, spec) {
         Ok(o) => opts = o
         Err(e) => return Err(SessionFailed(e))
       }
+    }
     None => ()
   }
   match f.source_links {
@@ -442,6 +493,67 @@ fn build_generate_options_for_source(
     None => ()
   }
   Ok(opts)
+}
+
+///|
+/// Resolve the requested page cap from `--max-pages` (CLI wins) and
+/// `project.max_pages`. `Ok(0)` means "auto"; an invalid value is an
+/// argument error (exit 2).
+fn requested_max_pages(f : GenerateFlags) -> Result[Int32, String] {
+  let raw = match f.max_pages {
+    Some(value) => Some(value)
+    None => f.cfg_max_pages
+  }
+  match raw {
+    None => Ok(0)
+    Some(text) =>
+      if text == "auto" {
+        Ok(0)
+      } else {
+        match parse_int32(text) {
+          Ok(n) =>
+            if n > 0 {
+              Ok(n)
+            } else {
+              Err(
+                "--max-pages / project.max_pages must be 'auto' or a positive integer",
+              )
+            }
+          Err(_) =>
+            Err(
+              "--max-pages / project.max_pages must be 'auto' or a positive integer",
+            )
+        }
+      }
+  }
+}
+
+///|
+/// Print the deterministic warnings that belong to the entry layer before a
+/// run starts: a clamped page cap and the explicit `--scope changed`
+/// degradation (M4-12c: never silent).
+fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
+  match requested_max_pages(f) {
+    Ok(cap) =>
+      if cap > @session.PAGE_HARD_CAP {
+        io.err(
+          "warning: requested max pages " +
+          cap.to_string() +
+          " is clamped to the hard cap " +
+          @session.PAGE_HARD_CAP.to_string() +
+          " (product-spec 5.2)",
+        )
+      }
+    Err(_) => ()
+  }
+  match f.scope {
+    Some(spec) =>
+      match @session.scope_degradation_warning(spec) {
+        Some(warning) => io.err("warning: " + warning)
+        None => ()
+      }
+    None => ()
+  }
 }
 
 ///|
@@ -521,8 +633,9 @@ pub fn[
   io : Stdio,
   rc : @session.RunControl[P, C],
 ) -> CliOutcome {
+  warn_page_cap_and_scope(f, io)
   let opts = match
-    build_generate_options(f, "moonwiki-cli", "1970-01-01T00:00:00Z") {
+    build_generate_options(f, "moonwiki-cli", DETERMINISTIC_GENERATED_AT) {
     Ok(o) => o
     Err(c) => {
       report_outcome(c, io)
@@ -594,11 +707,12 @@ pub fn[
   io : Stdio,
   rc : @session.RunControl[P, C],
 ) -> CliOutcome {
+  warn_page_cap_and_scope(generate_flags_of_update(f), io)
   let base = match
     build_generate_options(
       generate_flags_of_update(f),
       "moonwiki-cli",
-      "1970-01-01T00:00:00Z",
+      DETERMINISTIC_GENERATED_AT,
     ) {
     Ok(o) => o
     Err(c) => {
@@ -678,6 +792,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     model: f.model,
     provider: f.provider,
     token_env: f.token_env,
+    source_token_env: f.source_token_env,
     base_url: f.base_url,
     proxy: f.proxy,
     no_proxy: f.no_proxy,
@@ -701,12 +816,18 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: None,
+    include_globs: [],
+    exclude_globs: [],
+    packages: f.packages,
+    exclude_packages: f.exclude_packages,
+    allow_large_repo: f.allow_large_repo,
     lang_set: f.lang_set,
     out_set: false,
     cfg_include: f.cfg_include,
     cfg_exclude: f.cfg_exclude,
     cfg_max_files: f.cfg_max_files,
     cfg_max_size_bytes: f.cfg_max_size_bytes,
+    cfg_max_pages: f.cfg_max_pages,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1492,11 +1613,14 @@ const INIT_TOML : String = "# MoonWiki project config (repository-level safe pre
 /// Suggested ignore entries for the user-maintained / generated MoonWiki files.
 /// `mw init` writes this as `.moonwiki/.gitignore` AND prints it as a suggestion
 /// (it never edits an existing repository `.gitignore`).
+///
+/// Product-spec §5.2: `wiki/` and `.moonwiki/state.json` are meant to be
+/// committed; `.moonwiki/cache/` is never committed and `.moonwiki/index/` is
+/// optional. Only the user-maintained price table and transient temp files are
+/// ignored here.
 const INIT_GITIGNORE : String = "# MoonWiki user-maintained / generated files.\n" +
   "# The price table is user-maintained: never commit prices or credentials.\n" +
   "pricing.toml\n" +
-  "state.json\n" +
-  "index/\n" +
   "*.tmp\n"
 
 ///|
@@ -1568,8 +1692,14 @@ pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
   io.out("")
   io.out("Suggested .gitignore entries (unless already tracked):")
   io.out("  .moonwiki/pricing.toml")
-  io.out("  .moonwiki/state.json")
-  io.out("  .moonwiki/index/")
+  io.out("  .moonwiki/cache/")
+  io.out("")
+  io.out(
+    "Commit wiki/ and .moonwiki/state.json (product-spec 5.2: state.json is the incremental-update authority).",
+  )
+  io.out(
+    "Optional: commit .moonwiki/index/ for CI reuse; never commit .moonwiki/cache/.",
+  )
   Ok
 }
 

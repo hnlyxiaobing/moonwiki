@@ -125,8 +125,10 @@ pub fn model_of_generate_flags(
 }
 
 ///|
-/// Build the trusted remote-git settings from the flags. The same `--proxy` /
-/// `--ca-bundle` / `--token-env` values are reused for the source transport.
+/// Build the trusted remote-git settings from the flags. `--proxy` /
+/// `--ca-bundle` are reused for the source transport; the credential env is
+/// `--source-token-env` when given (separate source credential, recommended for
+/// private repositories) and falls back to `--token-env` for compatibility.
 fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   let mut remote = @session.RemoteSettings::none()
   if !f.no_proxy && f.proxy.length() > 0 {
@@ -135,8 +137,13 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   if f.ca_bundle.length() > 0 {
     remote = remote.with_ca_bundle(f.ca_bundle)
   }
-  if f.token_env.length() > 0 {
-    remote = remote.with_token_env(f.token_env)
+  let source_token_env = if f.source_token_env.length() > 0 {
+    f.source_token_env
+  } else {
+    f.token_env
+  }
+  if source_token_env.length() > 0 {
+    remote = remote.with_token_env(source_token_env)
   }
   remote
 }
@@ -211,6 +218,11 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(
     out.cfg_max_size_bytes,
     io,
   )
+  let (max_files, max_bytes) = if out.allow_large_repo {
+    (ALLOW_LARGE_REPO_MAX_FILES, ALLOW_LARGE_REPO_MAX_BYTES)
+  } else {
+    (max_files, max_bytes)
+  }
   { ..out, cfg_max_files: max_files, cfg_max_size_bytes: max_bytes, }
 }
 
@@ -268,6 +280,11 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
     out.cfg_max_size_bytes,
     io,
   )
+  let (max_files, max_bytes) = if out.allow_large_repo {
+    (ALLOW_LARGE_REPO_MAX_FILES, ALLOW_LARGE_REPO_MAX_BYTES)
+  } else {
+    (max_files, max_bytes)
+  }
   { ..out, cfg_max_files: max_files, cfg_max_size_bytes: max_bytes, }
 }
 

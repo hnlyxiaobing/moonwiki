@@ -250,7 +250,8 @@ fn ac_has_file(files : Array[(String, String)], path : String) -> Bool {
 }
 
 ///|
-/// Count generated page files under `out_dir` (`.md`, excluding SUMMARY/wiki).
+/// Count generated page files under `out_dir` (`.md`, excluding SUMMARY/wiki
+/// and the coverage report, which is not a page).
 fn ac_page_file_count(
   files : Array[(String, String)],
   out_dir : String,
@@ -261,7 +262,8 @@ fn ac_page_file_count(
     if path.has_prefix(prefix) &&
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
-      !path.has_suffix("/wiki.md") {
+      !path.has_suffix("/wiki.md") &&
+      !path.has_suffix("/coverage.md") {
       count = count + 1
     }
   }
@@ -279,7 +281,8 @@ fn ac_page_files(
     if path.has_prefix(prefix) &&
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
-      !path.has_suffix("/wiki.md") {
+      !path.has_suffix("/wiki.md") &&
+      !path.has_suffix("/coverage.md") {
       out.push(content)
     }
   }
@@ -306,9 +309,22 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
       " err=" +
       ac_dump(err),
   )
+  // Product-spec §5.2 mandates a "content may be insufficient" warning when the
+  // plan has fewer than six pages; this fixture is a small repository, so that
+  // one warning is expected and every other diagnostic is not.
+  let mut unexpected = 0
+  let mut saw_insufficient = false
+  for line in err {
+    if ac_str_contains(line, "content may be insufficient") {
+      saw_insufficient = true
+    } else {
+      unexpected = unexpected + 1
+    }
+  }
+  assert_true(unexpected == 0, msg="only the <6-page warning: " + ac_dump(err))
   assert_true(
-    err.length() == 0,
-    msg="no diagnostics on a clean run: " + ac_dump(err),
+    saw_insufficient,
+    msg="the spec-mandated <6-page warning is emitted",
   )
   assert_true(
     ac_page_file_count(files, "wiki") >= 3,
@@ -830,14 +846,12 @@ test "generate --json emits NDJSON progress events plus one run_finished line" {
 // ---------------------------------------------------------------------------
 
 ///|
-test "all-model-failure surfaces as a diagnosable error (exit 8), not a silent success" {
-  // Empty script: every page's model attempt surfaces ScriptExhausted. The
-  // frozen use case converts per-page failures into placeholder pages and then
-  // rejects a zero-artifact publish, so the run cannot reach its report; the cli
-  // surfaces that as a diagnosable failure (exit 8). The provider-class exit-7
-  // mapping itself is covered by the `exit code 7` unit test in cli_test.mbt;
-  // wiring the all-failed case to 7 needs an app-layer change (documented
-  // deviation, app:usecases is frozen for this batch).
+test "all-model-failure surfaces as a diagnosable provider error (exit 7)" {
+  // Empty script: every page's model attempt surfaces ScriptExhausted. The M4
+  // ruling maps an all-failed real run to exit 7 (product-spec §6.4: "模型调用
+  // 失败且无法重试"), not to the internal-error 8 and not to a silent success.
+  // The app-layer publish transaction skips its empty artifact group so the
+  // honest provider failure reaches this mapping.
   let session = ac_session_with(
     @spi.RecordingModelProvider::make(ac_caps(), []),
   )
@@ -848,8 +862,8 @@ test "all-model-failure surfaces as a diagnosable error (exit 8), not a silent s
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
-    @cli.exit_code_of(outcome) == 8,
-    msg="all-model-failure is diagnostic, got " +
+    @cli.exit_code_of(outcome) == 7,
+    msg="all-model-failure maps to exit 7, got " +
       @cli.exit_code_of(outcome).to_string() +
       " err=" +
       ac_dump(err),

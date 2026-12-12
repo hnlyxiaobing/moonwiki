@@ -66,7 +66,8 @@ fn u4_page_file_count(
     if path.has_prefix(prefix) &&
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
-      !path.has_suffix("/wiki.md") {
+      !path.has_suffix("/wiki.md") &&
+      !path.has_suffix("/coverage.md") {
       count = count + 1
     }
   }

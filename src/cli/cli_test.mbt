@@ -330,7 +330,16 @@ test "generate e2e (dry-run) succeeds offline and exits 0" {
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run generate -> exit 0")
   assert_true(model.recorded_count() == 0, msg="dry-run makes no model call")
-  assert_true(err.length() == 0, msg="no diagnostics on a clean dry-run")
+  // Product-spec §5.2 mandates a "content may be insufficient" warning when the
+  // plan has fewer than six pages; this fixture is a small repository, so that
+  // one warning is expected and every other diagnostic is not.
+  let mut unexpected = 0
+  for line in err {
+    if !str_contains(line, "content may be insufficient") {
+      unexpected = unexpected + 1
+    }
+  }
+  assert_true(unexpected == 0, msg="only the <6-page warning on a dry run")
 }
 
 ///|

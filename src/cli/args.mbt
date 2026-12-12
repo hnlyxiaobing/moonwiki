@@ -32,6 +32,10 @@ pub struct GenerateFlags {
   model : String
   provider : String
   token_env : String
+  /// `--source-token-env`: credential env var used only for remote git
+  /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
+  /// credential behaviour, documented in README).
+  source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -56,6 +60,17 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  /// Repeatable `--include <glob>` (inventory include patterns).
+  include_globs : Array[String]
+  /// Repeatable `--exclude <glob>` (inventory exclude patterns).
+  exclude_globs : Array[String]
+  /// Repeatable `--package <glob>` (force-include scope packages).
+  packages : Array[String]
+  /// Repeatable `--exclude-package <glob>` (force-exclude scope packages).
+  exclude_packages : Array[String]
+  /// `--allow-large-repo`: explicit opt-in that widens the default repository
+  /// limits and unlocks `--scope all` (product-spec §5.6).
+  allow_large_repo : Bool
   /// True when \`--lang\` appeared on the command line. The repository
   /// \`.moonwiki.toml\` may supply a safe default language only when the CLI did
   /// not (CLI > repo-config precedence, architecture §9.1).
@@ -68,6 +83,9 @@ pub struct GenerateFlags {
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
+  /// Resolved `project.max_pages` from the repository config ("auto" or a
+  /// positive integer). The CLI flag wins when both are present.
+  cfg_max_pages : String?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -82,6 +100,10 @@ pub struct UpdateFlags {
   model : String
   provider : String
   token_env : String
+  /// `--source-token-env`: credential env var used only for remote git
+  /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
+  /// credential behaviour, documented in README).
+  source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -103,11 +125,20 @@ pub struct UpdateFlags {
   scope : String?
   /// True when `--lang` appeared on the command line (CLI > repo-config).
   lang_set : Bool
+  /// Repeatable `--package <glob>` (force-include scope packages).
+  packages : Array[String]
+  /// Repeatable `--exclude-package <glob>` (force-exclude scope packages).
+  exclude_packages : Array[String]
+  /// `--allow-large-repo`: explicit opt-in that widens the default repository
+  /// limits and unlocks `--scope all` (product-spec §5.6).
+  allow_large_repo : Bool
   /// Resolved trust-filtered repository-config narrowing (see GenerateFlags).
   cfg_include : Array[String]
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
+  /// Resolved `project.max_pages` from the repository config (CLI flag wins).
+  cfg_max_pages : String?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -282,6 +313,7 @@ fn parse_generate(
   let mut model = ""
   let mut provider = ""
   let mut token_env = ""
+  let mut source_token_env = ""
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
@@ -303,6 +335,11 @@ fn parse_generate(
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
+  let include_globs : Array[String] = []
+  let exclude_globs : Array[String] = []
+  let packages : Array[String] = []
+  let exclude_packages : Array[String] = []
+  let mut allow_large_repo = false
   let mut json = json_in
   let mut verbose = verbose_in
   let n = argv.length()
@@ -347,6 +384,12 @@ fn parse_generate(
     } else if a == "--token-env" {
       match take_value(argv, i, "--token-env") {
         Ok(v) => token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-token-env" {
+      match take_value(argv, i, "--source-token-env") {
+        Ok(v) => source_token_env = v
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -422,6 +465,32 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--include" {
+      match take_value(argv, i, "--include") {
+        Ok(v) => include_globs.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--exclude" {
+      match take_value(argv, i, "--exclude") {
+        Ok(v) => exclude_globs.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--package" {
+      match take_value(argv, i, "--package") {
+        Ok(v) => packages.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--exclude-package" {
+      match take_value(argv, i, "--exclude-package") {
+        Ok(v) => exclude_packages.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--allow-large-repo" {
+      allow_large_repo = true
     } else if a == "--max-tokens" {
       match take_value(argv, i, "--max-tokens") {
         Ok(v) => max_tokens = Some(v)
@@ -475,6 +544,7 @@ fn parse_generate(
     model,
     provider,
     token_env,
+    source_token_env,
     base_url,
     proxy,
     no_proxy,
@@ -498,12 +568,18 @@ fn parse_generate(
     max_cost,
     scope,
     source_links,
+    include_globs,
+    exclude_globs,
+    packages,
+    exclude_packages,
+    allow_large_repo,
     lang_set,
     out_set,
     cfg_include: [],
     cfg_exclude: [],
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
+    cfg_max_pages: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -524,6 +600,7 @@ fn parse_update(
   let mut model = ""
   let mut provider = ""
   let mut token_env = ""
+  let mut source_token_env = ""
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
@@ -540,6 +617,9 @@ fn parse_update(
   let mut max_tokens : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
+  let packages : Array[String] = []
+  let exclude_packages : Array[String] = []
+  let mut allow_large_repo = false
   let mut json = json_in
   let mut verbose = verbose_in
   let n = argv.length()
@@ -581,6 +661,12 @@ fn parse_update(
     } else if a == "--token-env" {
       match take_value(argv, i, "--token-env") {
         Ok(v) => token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-token-env" {
+      match take_value(argv, i, "--source-token-env") {
+        Ok(v) => source_token_env = v
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -662,6 +748,20 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--package" {
+      match take_value(argv, i, "--package") {
+        Ok(v) => packages.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--exclude-package" {
+      match take_value(argv, i, "--exclude-package") {
+        Ok(v) => exclude_packages.push(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--allow-large-repo" {
+      allow_large_repo = true
     } else if a == "--dry-run" {
       dry_run = true
     } else if a == "--allow-partial" {
@@ -687,6 +787,7 @@ fn parse_update(
     model,
     provider,
     token_env,
+    source_token_env,
     base_url,
     proxy,
     no_proxy,
@@ -706,10 +807,14 @@ fn parse_update(
     max_cost,
     scope,
     lang_set,
+    packages,
+    exclude_packages,
+    allow_large_repo,
     cfg_include: [],
     cfg_exclude: [],
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
+    cfg_max_pages: None,
     price_per_1k: None,
   }
   Ok(Update(flags))

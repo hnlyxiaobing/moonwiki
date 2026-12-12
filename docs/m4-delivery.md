@@ -101,6 +101,7 @@
 | 12 | 根包名恰为 `overview` 的 page id 冲突边界 | 未处理（沿用 M3 记录） |
 | 13 | macOS x86_64 预编译产物 | **裁决：暂不提供**。官方 MoonBit 工具链不支持 `Darwin x86_64`（安装脚本 `Unsupported platform`），release 矩阵为三平台；待上游支持后恢复（product-spec §6.6 的 Intel macOS 条目暂未满足） |
 | 14 | 非 Git 本地目录直跑 | 实际执行 `git rev-parse` 并 exit 7；与架构 §5.1 “非 Git 本地目录不伪造 commit”不一致。v0.1 主路径为 git 仓库，登记待 B4 裁决 |
+| 15 | 大量非索引语言文件下的 `index rebuild` | 3001 个 `.txt` 仓库耗时 ~453s 且 `partial=true`（files_indexed=1）；需 B4 评估语言过滤/性能与 partial 语义 |
 
 ## 5. 未验证（unverified）
 
@@ -116,8 +117,9 @@
 
 1. B2 已收口：三平台产物 + 合并 SHA256SUMS + 干净环境实跑证据齐全；GitHub Release
    附件与 mooncakes 正式发布属 B4 发布动作，需逐项授权。
-2. B3 进行中：M4-32（私有远程+模型）与 M4-33（真实 update 增量链路）已完成（见 §8）；
-   M4-31（真实故障）、M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
+2. B3 进行中：M4-32（私有远程+模型）、M4-33（真实 update 增量链路）与 M4-31
+   真实故障（锁冲突/staging kill PASS；committed kill 与磁盘满 unverified）已完成（见 §8）；
+   M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
 3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
    发布动作逐项确认（含 v0.1.1 版本一致性裁决）。
 
@@ -248,5 +250,30 @@
 | M4-33 变更 update | 1 | exit 0 | 2088 + 10451 = 12,539 |
 
 未配置价格表，`estimated_cost_micros=0`；真实 provider 账单金额未知（unverified）。
+
+### M4-31 真实故障（部分 PASS）
+
+- **真实跨进程锁冲突（PASS，0 模型调用）**：外部 PowerShell 进程以
+  `FileShare.None` 持有 `.moonwiki/txn/workspace.lock` 时，`mw index rebuild`
+  **exit 8** 并明确报
+  `publish transaction lock error: ... being used by another process`；
+  释放锁后重建 exit 0（16 chunks、6 files），state/index 无损坏。
+- **K1 真实进程 kill（generate，5s，PASS）**：强杀后 `.moonwiki/txn/` 仅有
+  `workspace.lock`，无 journal/staging、无新产物；原 `state.json`/`report.json`
+  仍可解析（schema=1、complete=true、written=1）、wiki 页仍在、随后
+  `index rebuild` exit 0。kill 后真实模型重试连续 5 次被输出安全门禁拦截
+  （`unsafe-markup`），因此“kill → 同工作区模型恢复成功”未能演示。
+- **K2 真实进程 kill（index rebuild staging 阶段，PASS）**：轮询到
+  `.moonwiki/txn/staging` 后强杀；txn 中保留 staging/backup/journal。重跑
+  exit 0：121 chunks、61 files、`partial=false`、manifest JSON 合法，
+  txn 清理至仅 `workspace.lock` → 回滚 + 重建干净。
+- **committed 阶段 kill（unverified）**：K3/K4 在 journal 中检测到 `committed`
+  后尝试 kill/挂起，但进程均在 kill 落地前完成清理（journal 已删除）；
+  真实 committed 崩溃未能命中。前滚语义目前仅有 L0 确定性 `CrashAfterCommitted`
+  证据，不得宣称真实 committed 崩溃实测通过。
+- **真实磁盘满（unverified）**：本机没有可控小容量卷，未制造。
+- **性能观察（登记偏差）**：3001 个 `.txt` 合成仓库 `index rebuild` 耗时约
+  453s 且 `partial=true`（files_indexed=1）；61 个 `.rs`（0.49 MB）仓库约 60s、
+  121 chunks、全量索引。前者需在 B4 评估（可索引语言过滤 vs 性能）。
 
 

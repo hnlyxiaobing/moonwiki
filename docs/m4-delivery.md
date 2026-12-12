@@ -284,6 +284,7 @@
   同步），v0.1.0 保留为历史中间记录。
 - 全量门禁 `moon run scripts/gate.mbtx` PASS（`moon test` 1538 passed）。
 - **CI 三平台**（run `48935874937`，main push）：ubuntu/windows/macos 全部绿色。
+- **收口文档提交后的 CI**（run `48936292090`，main push `179f22a`）：三平台同样全部绿色。
 - **Release 三平台**（run `48935879596`，tag `v0.1.1`）：build-linux-x86_64、
   build-windows-x86_64、build-macos-arm64、checksums 全部绿色。
 - 合并 `SHA256SUMS`（workflow artifact `mw-release`，保留 7 天）：

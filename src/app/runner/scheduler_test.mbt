@@ -57,6 +57,11 @@ fn test_graph_for_sched(paths : Array[String]) -> @graph.PackageGraph {
     let file_name = if i == 0 { "main.mbt" } else { "mod.mbt" }
     let file = if p.length() == 0 { "README.md" } else { p + "/" + file_name }
     pairs.push((file, 100))
+    // A moon.mod manifest at every root produces a manifest-backed node,
+    // including the repository root (""), so the plan carries a root page
+    // and the root-last scheduling rule is actually exercised.
+    let manifest = if p.length() == 0 { "moon.mod" } else { p + "/moon.mod" }
+    pairs.push((manifest, 100))
     i = i + 1
   }
   let snap = test_snapshot_for_sched(pairs)
@@ -217,11 +222,18 @@ test "Scheduler root page runs last (fan-in from non-root)" {
   let _ = sched.lock().acquire()
   let plan = test_plan_for_sched(["", "pkg/a"])
   let _ = sched.build_from_plan(plan)
+  assert_true(sched.steps().length() == 2, msg="root + non-root steps")
   let ready = sched.refresh()
   assert_true(ready.length() >= 1, msg="at least one ready")
-  if sched.steps().length() >= 2 {
-    let first = ready[0].id()
-    assert_true(first != "page:", msg="non-root is first ready, not root")
+  // Root-last: the non-root page is ready first; the root page must wait
+  // until every non-root predecessor is settled.
+  let first = ready[0].id()
+  assert_true(first != "page:", msg="non-root is first ready, not root")
+  for rid in ready {
+    assert_true(
+      rid.id() != "page:",
+      msg="root is not ready before non-root settles",
+    )
   }
 }
 
@@ -255,9 +267,7 @@ test "Scheduler refresh after root predecessors settled unlocks root" {
           saw_root = true
         }
       }
-      if sched.steps().length() >= 2 {
-        assert_true(saw_root, msg="root ready after non-root settled")
-      }
+      assert_true(saw_root, msg="root ready after non-root settled")
     }
     None => ()
   }

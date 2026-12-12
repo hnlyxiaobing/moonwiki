@@ -275,12 +275,13 @@ pub fn Scheduler::build_from_plan(
       root_node = Some(node_id)
     }
   }
-  // Add root -> every non-root edge.
+  // Add root -> every non-root edge: root depends on each non-root node,
+  // so the workspace root page (which summarizes all others) runs last.
   match root_node {
     Some(root_n) =>
       for s in self.steps {
         if s.node_id() != root_n {
-          match self.dag.add_edge(s.node_id(), root_n) {
+          match self.dag.add_edge(root_n, s.node_id()) {
             Ok(_) => ()
             Err(e) => return Err(e)
           }

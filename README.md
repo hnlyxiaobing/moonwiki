@@ -64,7 +64,7 @@ core  ←  app  ←  api  ←  platform
 ### 预编译二进制（推荐）
 
 从 [GitHub Releases](https://github.com/hnlyxiaobing/moonwiki/releases) 下载对应平台的归档
-（Windows x86_64、macOS arm64/x86_64、Linux x86_64），用 `SHA256SUMS` 校验后解压，将 `mw`（Windows 为 `mw.exe`）放入 `PATH`：
+（Windows x86_64、macOS arm64、Linux x86_64），用 `SHA256SUMS` 校验后解压，将 `mw`（Windows 为 `mw.exe`）放入 `PATH`：
 
 ```bash
 # macOS / Linux 示例
@@ -72,6 +72,10 @@ sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf mw-0.1.0-linux-x86_64.tar.gz
 ./mw version
 ```
+
+> macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持
+> Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见
+> [M4 交付记录](docs/m4-delivery.md) 的偏差清单。
 
 ### Mooncakes 全局安装
 

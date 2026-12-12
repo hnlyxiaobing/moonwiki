@@ -1,8 +1,14 @@
 name: Release
 
-# AC-8 release pipeline: build the four precompiled single binaries, verify each
-# one in a clean temporary directory, and publish the archives plus a combined
-# SHA256SUMS as workflow artifacts.
+# AC-8 release pipeline: build the supported precompiled single binaries,
+# verify each one in a clean temporary directory, and publish the archives plus
+# a combined SHA256SUMS as workflow artifacts.
+#
+# Supported matrix: linux-x86_64, windows-x86_64, macos-arm64. macOS x86_64 is
+# not buildable with the official MoonBit toolchain (the installer reports
+# "Unsupported platform: Darwin x86_64" for both the pinned and latest
+# versions); the deviation is recorded in docs/m4-delivery.md, and the target
+# is re-enabled when upstream publishes an Intel macOS toolchain.
 #
 # Triggers are a version tag (v<version>, must match moon.mod) or a manual
 # workflow_dispatch. Nothing is published to GitHub Releases automatically;
@@ -41,12 +47,6 @@ jobs:
           - os: macos-latest
             artifact_os: macos
             arch: arm64
-          # Intel macOS runner. macos-15-intel is GitHub's Intel image; if the
-          # label is ever retired, swap it for the current Intel label without
-          # touching the build/verify commands.
-          - os: macos-15-intel
-            artifact_os: macos
-            arch: x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -75,6 +75,14 @@ jobs:
           # over a partially installed ~/.moon fails on Windows because the
           # directory is still in use by the first moon process. The Verify step
           # always prints the actual versions and warns on drift.
+          #
+          # Recent windows-latest images ship a preinstalled MoonBit CLI; the
+          # official installer then fails while replacing ~/.moon/bin (access
+          # denied). Keep the preinstalled toolchain in that case.
+          if (Get-Command moon -ErrorAction SilentlyContinue) {
+            Write-Host "MoonBit CLI already installed on the runner; skipping the installer."
+            exit 0
+          }
           Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
           "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
@@ -156,7 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _build/release/dist
-          moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 4
+          moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 3
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v4

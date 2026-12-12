@@ -99,6 +99,8 @@
 | 10 | `generated_at` | 确定性占位 `1970-01-01T00:00:00Z`（已标注，不宣称真实时间） |
 | 11 | `--scope changed` | 等价于全仓 auto + 显式 warning；真正的变更包范围留待 v0.2 |
 | 12 | 根包名恰为 `overview` 的 page id 冲突边界 | 未处理（沿用 M3 记录） |
+| 13 | macOS x86_64 预编译产物 | **裁决：暂不提供**。官方 MoonBit 工具链不支持 `Darwin x86_64`（安装脚本 `Unsupported platform`），release 矩阵为三平台；待上游支持后恢复（product-spec §6.6 的 Intel macOS 条目暂未满足） |
+| 14 | 非 Git 本地目录直跑 | 实际执行 `git rev-parse` 并 exit 7；与架构 §5.1 “非 Git 本地目录不伪造 commit”不一致。v0.1 主路径为 git 仓库，登记待 B4 裁决 |
 
 ## 5. 未验证（unverified）
 
@@ -116,3 +118,63 @@
 2. B3：按 M4-31..35 逐项执行真实证据任务（每项先提交命令/预算/凭据/回滚方案）。
 3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
    发布动作逐项确认。
+
+## 7. B2 发布/参赛合规
+
+> 本节的网络/发布动作均经用户逐项授权后执行（2026-12-12）。
+
+### M4-21 包预检（离线 + dry-run）
+
+- `moon package` PASS：`hnlyxiaobing-moonwiki-0.1.0.zip`，507 条目；顶层仅
+  `src/ docs/ scripts/ benchmarks/ AGENTS.md README.md LICENSE moon.mod`，
+  无 `.git`/`_build`/`.moonwiki`/`.trae`/凭据或密钥类文件。
+- 元数据复核：`moon.mod` name/version/description/readme/repository/license/keywords
+  齐全；LICENSE 为 Apache-2.0；版本 0.1.0 与 CLI/release 归档一致。
+- `moon publish --dry-run`（用户授权，访问 mooncakes registry）：`Check passed`，
+  `Server status: 202 Accepted`，未创建发布。
+- 本地 `moon install`（离线）：`moon install ./src/cli` 安装为 `cli`（实现包名），
+  `moon install ./src/mw` 安装为 `mw`；两者 `version` 均为 `moonwiki 0.1.0`。
+  为此新增 `src/mw` 薄入口包（仅调用 `cli.run_main`，无业务逻辑），
+  `audit_deps` 将 `mw` 归入 entry/cli 区（`mw` 与 `cli` 同区允许依赖）。
+  已知未来兼容提示：MoonBit 会对 “main package 被 import” 发警告（不阻断本版本），
+  v0.2 计划把 cli 改为库包、mw 作为唯一可执行入口以消除该提示。
+
+### M4-22 版本与产物
+
+- `moon.mod` 版本 0.1.0；用户授权后创建并推送 annotated tag `v0.1.0`，触发
+  `.github/workflows/release.yml`。首次运行（run `48930264153`）暴露并修复了两个
+  真实发布缺陷（M2 时 workflow 从未实际触发）：
+  1. **POSIX 可执行位**：linux / macOS arm64 上 `copy_file` 保留不了 `+x`，
+     版本自检报 `[FAIL] cannot run .../mw`；现在暂存与解压后均 `chmod +x`
+     （Windows 跳过）。
+  2. **Windows runner 预装工具链**：官方安装脚本替换 `~/.moon/bin` 时 `Access denied`；
+     现在检测到 `moon` 已存在即跳过安装（CI 与 release 同步修复）。
+- **macOS x86_64 偏差（用户裁决 2026-12-12）**：官方 MoonBit 安装脚本对
+  `Darwin x86_64` 返回 `Unsupported platform`（pinned 与 latest 均失败），无法构建；
+  release 矩阵降为 **linux-x86_64 / windows-x86_64 / macos-arm64 三平台**，
+  合并校验 `--expect 3`。README 与本节登记该偏差，待上游提供 Intel macOS 工具链后恢复。
+- 本地 Windows release 构建（`release.mbtx -- all`）PASS：
+  `mw-0.1.0-windows-x86_64.zip`，SHA256
+  `2e6a73db78cab5f176b282518bdfa9b475e7ea7e6f5183e70636e67ff3cf4c33`（修复前归档；
+  修复后本地重建仍 PASS，最终 CI 归档哈希以三平台 `SHA256SUMS` 为准）；
+  脚本内置校验（SHA256SUMS、解压、版本、离线 dry-run）PASS。
+
+### M4-23 干净安装验证
+
+- Windows 本地干净环境（独立于 release 脚本内置校验）：复制归档与 SHA256SUMS 到
+  临时目录 → `Get-FileHash` 与清单一致 → 解压 → `mw version` = `moonwiki 0.1.0`
+  → 对真实小型 git fixture 执行离线 `generate --dry-run --json`：exit 0，
+  `plan_total=1`，仅输出规范要求的 <6 页警告。
+- CI 三平台：每个矩阵 job 内部执行 `release.mbtx all --os <os> --arch <arch>`
+  的干净环境校验（SHA256SUMS、解压、版本、离线 dry-run）；重建后的 tag 运行结果
+  与本文件 §3 一并记录。
+
+### B2 发现的新偏差 / 观察
+
+1. **非 Git 本地目录**直跑会执行 `git rev-parse` 并失败（exit 7），与架构 §5.1
+   “非 Git 本地目录不伪造 commit”的表述不一致；v0.1 主路径（git 仓库）不受影响，
+   登记待 B4 裁决（实现或修订规格）。
+2. `src/mw` 依赖 main package `src/cli` 触发的 MoonBit 未来兼容警告（见上）。
+3. `moon install <registry path>` 与 `--path` 互斥；本地安装必须用路径形式
+   （`./src/mw`），README 已按此说明。
+

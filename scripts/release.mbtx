@@ -945,6 +945,12 @@ async fn cmd_build(
     }
   }
   copy_file(built, staged)
+  // POSIX builds must mark the staged binary executable; `copy_file` does not
+  // preserve the mode, and the version check / archive run it directly. The
+  // Windows runner ignores the bit (and has no chmod).
+  if !is_windows(os) {
+    let _ = run_ok("chmod", ["+x", staged], None, "chmod +x " + staged)
+  }
   println("  staged executable: " + staged)
   let printed = check_binary_version(staged, version)
   println("  version check: " + printed)
@@ -993,6 +999,11 @@ async fn cmd_verify(
   let bin = join_path(os, extract_dir, binary_name(os))
   if !fs_exists(bin) {
     raise ReleaseError("archive does not contain " + binary_name(os))
+  }
+  // Defensive: an archive built on a non-POSIX host (or with a tar that does
+  // not preserve modes) must still be executable before the verify run.
+  if !is_windows(os) {
+    let _ = run_ok("chmod", ["+x", bin], None, "chmod +x " + bin)
   }
   let entries = @fs.readdir(extract_dir, sort=true)
   let expected = binary_name(os)

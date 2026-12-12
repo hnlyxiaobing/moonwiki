@@ -59,6 +59,14 @@ jobs:
           # over a partially installed ~/.moon fails on Windows because the
           # directory is still in use by the first moon process. The Verify step
           # always prints the actual versions and warns on drift.
+          #
+          # Recent windows-latest images ship a preinstalled MoonBit CLI; the
+          # official installer then fails while replacing ~/.moon/bin (access
+          # denied). Keep the preinstalled toolchain in that case.
+          if (Get-Command moon -ErrorAction SilentlyContinue) {
+            Write-Host "MoonBit CLI already installed on the runner; skipping the installer."
+            exit 0
+          }
           Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
           "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           irm https://cli.moonbitlang.com/install/powershell.ps1 | iex

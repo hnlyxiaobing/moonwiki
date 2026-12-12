@@ -48,7 +48,7 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
   - `.moonwiki/index/` 只导出 `chunks.jsonl` + `manifest.json`；BM25 在 `search` 时于内存重建，没有预构建倒排索引；`mw search --json` 只返回摘要，不含命中详情。
   - VS Code 插件（v0.2）与 MCP（v0.3）未实现；非 Git 本地目录当前 exit 7。
 - **未验证（unverified）**：真实 committed 阶段 kill/断电持久性/真实磁盘满；企业代理 + 自定义 CA（AC-10 网络分支）；L3 真实页面质量分与断言支持度（eval 尚未接受外部页面）；同口径基准（质量/成本/延迟/失败率）；真实 provider 账单金额（未配置价格表）；macOS arm64 仅 CI 实跑、未本地复核；非 Git 本地目录直跑（当前 exit 7，偏差待 v0.2 裁决）；3000+ 非索引语言文件下 `index rebuild` 的耗时/partial 语义。完整清单见 [`docs/m4-delivery.md`](docs/m4-delivery.md) §4/§5。
-- **下一步**：最终发布动作（GitHub Release 附件 / mooncakes publish）逐项授权（workflow artifacts 保留 7 天）；本文件与架构 §14 已随 B4 收口刷新。
+- **下一步**：mooncakes `hnlyxiaobing/moonwiki@0.1.1` 已发布；GitHub Release 附件仍待逐项授权（workflow artifacts 保留 7 天）；本文件与架构 §14 已随 B4 收口刷新。
 - 工程坑位（新会话必读）：
   - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
   - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP：`$env:TEMP="$PWD/_build/tmp-xxx"`；`_build` 有文件锁，多个 agent 不要并发构建/测试。

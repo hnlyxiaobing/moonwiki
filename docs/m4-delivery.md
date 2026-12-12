@@ -328,10 +328,9 @@
 
 ### 发布动作状态
 
-- GitHub Release（附件上传）与 mooncakes `moon publish` **尚未执行**（用户裁决
-  “暂不发布”）。workflow artifacts 保留 7 天；超期后可重跑 release workflow 重新生成。
-- 发布前如需补做：GitHub Release 使用 `mw-release` artifact（三归档 + SHA256SUMS）；
-  mooncakes 发布命令为 `moon publish`（需再次逐项确认）。
+- mooncakes `moon publish` 已于 2026-12-12 完成：`hnlyxiaobing/moonwiki@0.1.1` 可由 `moon add` 解析（Server status 200 OK）。
+- GitHub Release（附件上传）**尚未执行**。workflow artifacts 保留 7 天；超期后可重跑 release workflow 重新生成。
+- 发布前如需补做：GitHub Release 使用 `mw-release` artifact（三归档 + SHA256SUMS）。
 
 ## 9. 2026-12-12 文档审计补充
 

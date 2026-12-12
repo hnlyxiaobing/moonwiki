@@ -228,7 +228,7 @@ moon bench
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md) |
-| M4 | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据 | 离线规格收口已完成；四平台产物/干净安装验证与真实证据（B2/B3）待逐项授权，见 [M4 交付记录](docs/m4-delivery.md) |
+| M4 | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据 | 离线规格收口与三平台产物（linux-x86_64 / windows-x86_64 / macos-arm64）+ SHA256SUMS + 干净环境验证已完成；macOS Intel 因官方工具链不支持暂缺；真实证据（B3）与发布动作待逐项授权，见 [M4 交付记录](docs/m4-delivery.md) |
 
 ## 许可证
 

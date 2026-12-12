@@ -114,7 +114,8 @@
 
 ## 6. 下一步
 
-1. B2：`moon publish --dry-run`（需网络授权）、v0.1.0 tag 与 release workflow、干净安装验证。
+1. B2 已收口：三平台产物 + 合并 SHA256SUMS + 干净环境实跑证据齐全；GitHub Release
+   附件与 mooncakes 正式发布属 B4 发布动作，需逐项授权。
 2. B3：按 M4-31..35 逐项执行真实证据任务（每项先提交命令/预算/凭据/回滚方案）。
 3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
    发布动作逐项确认。
@@ -156,18 +157,31 @@
 - 本地 Windows release 构建（`release.mbtx -- all`）PASS：
   `mw-0.1.0-windows-x86_64.zip`，SHA256
   `2e6a73db78cab5f176b282518bdfa9b475e7ea7e6f5183e70636e67ff3cf4c33`（修复前归档；
-  修复后本地重建仍 PASS，最终 CI 归档哈希以三平台 `SHA256SUMS` 为准）；
-  脚本内置校验（SHA256SUMS、解压、版本、离线 dry-run）PASS。
+  修复后本地重建仍 PASS）。
+- 修复后重指 tag 触发 run **`48930738261`**：`build-linux-x86_64`、
+  `build-windows-x86_64`、`build-macos-arm64`、`checksums` 全部绿色（约 2 分钟）。
+  合并 `SHA256SUMS`（workflow artifact `mw-release`，保留 7 天）：
+
+  ```text
+  d0fb25aff7950b5cdaafa5ba4466901ebb7be2f0a69d317ae8b8161048405c42  mw-0.1.0-macos-arm64.tar.gz
+  d0d59e5a7dc62c5b15f083834949c11577ca85bc0775df7c8ea3071d76b27660  mw-0.1.0-windows-x86_64.zip
+  0ecac17e14d2c41891d3576bc423cb4d6198230edadfaf8d2d0a41ce3e27284e  mw-0.1.0-linux-x86_64.tar.gz
+  ```
 
 ### M4-23 干净安装验证
 
-- Windows 本地干净环境（独立于 release 脚本内置校验）：复制归档与 SHA256SUMS 到
-  临时目录 → `Get-FileHash` 与清单一致 → 解压 → `mw version` = `moonwiki 0.1.0`
-  → 对真实小型 git fixture 执行离线 `generate --dry-run --json`：exit 0，
-  `plan_total=1`，仅输出规范要求的 <6 页警告。
-- CI 三平台：每个矩阵 job 内部执行 `release.mbtx all --os <os> --arch <arch>`
-  的干净环境校验（SHA256SUMS、解压、版本、离线 dry-run）；重建后的 tag 运行结果
-  与本文件 §3 一并记录。
+- **独立校验和复核**：下载三平台归档与合并 `SHA256SUMS` 到仓库外临时目录，
+  `Get-FileHash` 逐项比对：3/3 MATCH。
+- **Windows（本地实跑）**：解压 CI 归档 → `mw version` = `moonwiki 0.1.0`；
+  本地干净环境另对真实小型 git fixture 执行离线 `generate --dry-run --json`：
+  exit 0，`plan_total=1`，仅输出规范要求的 <6 页警告。
+- **Linux x86_64（WSL 本地实跑）**：解压 tar.gz 后 `mw` 权限为 `-rwxr-xr-x`，
+  `mw version` = `moonwiki 0.1.0`；在 WSL Ubuntu（git 2.43）中对真实 git fixture
+  离线 `generate --dry-run --json`：exit 0、`plan_total=1`。
+- **macOS arm64（CI 实跑，未在本地复核）**：CI job 日志显示
+  `extracted version: moonwiki 0.1.0`、`dry-run: exit_status=0 plan_total=2`、
+  `checksum: 1 entry verified`。
+- **Linux CI 证据**：同一 run 的 Linux job 亦显示 checksum/版本/dry-run 全 PASS。
 
 ### B2 发现的新偏差 / 观察
 

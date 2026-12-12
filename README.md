@@ -76,9 +76,12 @@ tar -xzf mw-0.1.0-linux-x86_64.tar.gz
 ### Mooncakes 全局安装
 
 ```bash
-moon install hnlyxiaobing/moonwiki/src/cli
+moon install hnlyxiaobing/moonwiki/src/mw
 mw version
 ```
+
+`src/mw` 是薄入口包，安装产物名为 `mw`；实现位于 `src/cli`（本地开发可用
+`moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。
 
 ### 作为库依赖
 

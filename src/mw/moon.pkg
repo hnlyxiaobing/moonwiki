@@ -1,0 +1,12 @@
+// mw: thin product-name entry (product-spec §6.1/§6.6).
+//
+// The implementation lives in `src/cli`; this package exists only so a
+// `moon install <owner>/<module>/src/mw` produces a binary named `mw` (the
+// implementation package is named `cli` and would otherwise install as
+// `cli`). It contains no logic: argv parsing, dispatch and exit-code mapping
+// stay in cli.
+pkgtype(kind: "executable")
+
+import {
+  "hnlyxiaobing/moonwiki/src/cli",
+}

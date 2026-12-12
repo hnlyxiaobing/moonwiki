@@ -5,6 +5,14 @@
 
 ///|
 fn main {
+  run_main()
+}
+
+///|
+/// Process entry shared with the thin `src/mw` package (product command name
+/// `mw`). Parses argv, dispatches, and exits with the mapped code; the `mw`
+/// wrapper exists only so `moon install .../src/mw` yields a binary named `mw`.
+pub fn run_main() -> Unit {
   let argv = @env.args()
   let io = real_stdio()
   let code = run_cli(argv, io)

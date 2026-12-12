@@ -99,6 +99,9 @@ fn classify(rel0 : String) -> Zone {
     App
   } else if r == "cli" || r.has_prefix("cli/") {
     Cli
+  } else if r == "mw" || r.has_prefix("mw/") {
+    // Thin product-name entry (`src/mw`) delegating to cli: same entry zone.
+    Cli
   } else if r == "eval" || r.has_prefix("eval/") {
     Eval
   } else if r == "platform" || r.has_prefix("platform/") {

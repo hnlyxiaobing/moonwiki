@@ -148,6 +148,8 @@ pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 
 pub fn run_init_fake(FakeFileSystem, Stdio) -> CliOutcome
 
+pub fn run_main() -> Unit
+
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_rebuild_index(IndexFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
 pub fn run_rebuild_index_cli(IndexFlags, Stdio) -> Int32

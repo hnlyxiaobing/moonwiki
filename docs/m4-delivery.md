@@ -116,8 +116,8 @@
 
 1. B2 已收口：三平台产物 + 合并 SHA256SUMS + 干净环境实跑证据齐全；GitHub Release
    附件与 mooncakes 正式发布属 B4 发布动作，需逐项授权。
-2. B3 进行中：M4-32 已完成（见 §8）；M4-31（真实故障）、M4-33（真实 update）、
-   M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
+2. B3 进行中：M4-32（私有远程+模型）与 M4-33（真实 update 增量链路）已完成（见 §8）；
+   M4-31（真实故障）、M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
 3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
    发布动作逐项确认（含 v0.1.1 版本一致性裁决）。
 
@@ -221,5 +221,32 @@
   （端点探针 HTTP 200，修复后同一调用成功，疑为瞬时 provider 错误），如实记录。
 - **版本一致性提示**：该诊断修复发生在 v0.1.0 tag 之后，正式发布前需裁决
   升版到 0.1.1 重打 tag（推荐，避免“发布产物 ≠ 最终代码”）或登记偏差。
+
+### M4-33 真实仓库 + 真实模型 `mw update` 增量链路（PASS）
+
+- **对象**：私有仓库 `hnlyxiaobing/disktree` 本地 clone（subdir `crates/disktree-scan`，
+  单页），临时工作区 `_build/tmp-m4b3/ac4-update`。
+- **首次生成**：exit 0，1/1 页，16 chunks，11,727 tokens；state schema=1、complete=true。
+  首次尝试曾被输出安全门禁拦截（`model output withheld (unsafe-markup)`，exit 7、未写产
+  物）；重试成功。门禁行为正确，模型输出偶发受限标记属实。
+- **无变更 update**：exit 0，`no_change: true`、`regenerated: 0`、`preserved: 1`、
+  `committed_tokens=0` → **0 次模型调用**（AC-4 核心断言）。
+- **真实变更 update**：在 clone 中提交 `02e121e`（修改
+  `crates/disktree-scan/src/report.rs`）后运行 update：exit 0，1 页重生成，
+  16 chunks，input 2088 / output 10451 tokens；页面正文 3,744 → 4,813 B。
+- **state/provenance**：`pages["crates/disktree-scan"]` status=generated、
+  pending_regeneration=false、deps=6（含 `report.rs`）、`last_generated_hash` 已更新。
+- **凭据不泄露**：临时工作区 15 个文件（不含 clone 自身）检索 Ark key 原值：0 命中。
+
+### B3 token 账本（截至 M4-33）
+
+| 任务 | 调用 | 结果 | token（input+output） |
+|---|---|---|---|
+| M4-32 私有+模型（含 dry-run 对照 0 调用） | 1 | exit 0 | 2082 + 9547 = 11,629 |
+| M4-33 首次生成 | 1 次被安全门禁拦截 + 1 次成功 | exit 0 | 拦截那次 usage 未取得；成功 11,727 |
+| M4-33 无变更 update | 0 | no_change=true | 0 |
+| M4-33 变更 update | 1 | exit 0 | 2088 + 10451 = 12,539 |
+
+未配置价格表，`estimated_cost_micros=0`；真实 provider 账单金额未知（unverified）。
 
 

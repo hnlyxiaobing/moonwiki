@@ -869,5 +869,12 @@ test "all-model-failure surfaces as a diagnosable provider error (exit 7)" {
       ac_dump(err),
   )
   assert_true(err.length() > 0, msg="failure is reported on stderr")
+  // The all-failed error must carry the actionable model cause, not the
+  // informational "<6 pages" plan warning (regression guard for the masked
+  // error detail found in B3/M4-32).
+  assert_true(
+    ac_lines_contain(err, "script exhausted"),
+    msg="the error detail carries the model failure cause: " + ac_dump(err),
+  )
   session.close()
 }

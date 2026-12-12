@@ -116,9 +116,10 @@
 
 1. B2 已收口：三平台产物 + 合并 SHA256SUMS + 干净环境实跑证据齐全；GitHub Release
    附件与 mooncakes 正式发布属 B4 发布动作，需逐项授权。
-2. B3：按 M4-31..35 逐项执行真实证据任务（每项先提交命令/预算/凭据/回滚方案）。
+2. B3 进行中：M4-32 已完成（见 §8）；M4-31（真实故障）、M4-33（真实 update）、
+   M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
 3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
-   发布动作逐项确认。
+   发布动作逐项确认（含 v0.1.1 版本一致性裁决）。
 
 ## 7. B2 发布/参赛合规
 
@@ -191,4 +192,34 @@
 2. `src/mw` 依赖 main package `src/cli` 触发的 MoonBit 未来兼容警告（见上）。
 3. `moon install <registry path>` 与 `--path` 互斥；本地安装必须用路径形式
    （`./src/mw`），README 已按此说明。
+
+## 8. B3 真实证据（逐项授权）
+
+> 用户授权：单任务估算费用 ≤$1、B3 合计 ≤$5；凭据只经进程环境变量注入，
+> 不进入 argv/日志/报告。价格表未配置时 `estimated_cost_micros=0`，成本以
+> token 用量记录，不换算美元。
+
+### M4-32 私有远程 clone + 远程模型一次调用（PASS）
+
+- **凭据拆分验证**（私有仓库 `hnlyxiaobing/disktree`，subdir `crates/disktree-scan`）：
+  - 负向对照：不带源 token → **exit 3**，`remote-authentication-failed`（无交互挂起）；
+  - 正向：`--source-token-env MOONWIKI_GH_TOKEN`（值由 `gh auth token` 注入进程环境）
+    → clone 成功，`--dry-run` 时 `plan_total=1`，日志不含 token 值。
+- **完整调用**（同一命令 + `--token-env MOONWIKI_ARK_KEY`，
+  `deepseek-v4.1-flash`，`--timeout-ms 180000`，`--max-tokens 200000`）：
+  exit 0，1/1 页接受，16 chunks；usage input=2082 / output=9547 tokens，
+  `estimated_cost_micros=0`（未配置价格表）；敏感扫描告警 3 条（仅类别+路径+offset）。
+- **产物复核**：`mw validate` exit 0（3 页、0 error、`unverified=false`）；
+  `mw search "disktree scan"` hits=10（index_chunk_count=16）；
+  `.moonwiki/state.json` schema=1、complete=true、pages=1；
+  `coverage.md`/`coverage.json`/`scope.json` 均已产出。
+- **凭据不泄露**：对 13 个产物/日志文件检索 GitHub token 与 Ark key 原值，
+  **0 命中**（`gho_` 前缀亦无命中）。
+- **B3 发现并修复的诊断缺陷**：首轮（使用 v0.1.0 CI 归档）全部页面失败时，
+  exit 7 的错误详情错误地取了 `warnings[0]`（“<6 页”计划警告），真实模型错误被遮蔽；
+  已改为取最后一条（页面失败原因）并新增回归断言。首轮失败的根因未能确证
+  （端点探针 HTTP 200，修复后同一调用成功，疑为瞬时 provider 错误），如实记录。
+- **版本一致性提示**：该诊断修复发生在 v0.1.0 tag 之后，正式发布前需裁决
+  升版到 0.1.1 重打 tag（推荐，避免“发布产物 ≠ 最终代码”）或登记偏差。
+
 

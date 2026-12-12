@@ -335,10 +335,12 @@ pub fn[
   // A real run where every planned page failed is an unretryable model failure
   // (product-spec §6.4 exit 7), not a partial success: no artifact exists to
   // publish and callers must see an error while the warnings keep the cause
-  // diagnosable.
+  // diagnosable. Per-page failure warnings are appended after the plan/sensitive
+  // warnings, so the LAST warning carries the actionable model cause (picking
+  // the first would report the informational "<6 pages" warning instead).
   if !cancelled_run && accepted_count == 0 && plan_result.included_count() > 0 {
     let detail = if warnings.length() > 0 {
-      warnings[0]
+      warnings[warnings.length() - 1]
     } else {
       "all model attempts failed"
     }

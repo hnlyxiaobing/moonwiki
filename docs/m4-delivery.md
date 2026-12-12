@@ -1,0 +1,118 @@
+# MoonWiki M4 交付记录（v0.1 发布候选，持续更新）
+
+> 本记录随批次推进更新。规范结论仍以 [product-spec.md](product-spec.md) 与
+> [system-architecture.md](system-architecture.md) 为准；本文件只记录实现状态与证据。
+
+## 1. B0 基线核查（2026-12-12）
+
+- HEAD `d898fe8` = `origin/main`，工作树干净，209 提交，无 git tag。
+- `moon run scripts/gate.mbtx` PASS；`moon test` 1509 passed。
+- `moon package` PASS（`_build/publish/hnlyxiaobing-moonwiki-0.1.0.zip`）；
+  `release.mbtx -- self-test` PASS（33 断言）。
+- `moon publish --dry-run` 未执行：需要访问 mooncakes registry（外部网络），按开发期
+  禁网红线留到 B2 逐项授权后执行。
+- 核查发现并已进入本批次修复的偏差：全部页面失败实际 exit 8（文档过时/未裁决）、
+  仓库限制 exit 3、`coverage.md`/`coverage.json`/`scope.json` 未产出、`--max-pages`
+  未接线、五个规格参数缺失、`--source-token-env` 缺失、`update` compare 仍 fatal、
+  `mw init` 建议忽略 `state.json`、inventory 用户策略在快照构建中被默认策略替换
+  （导致仓库上限与 include/exclude 配置不生效）。
+
+## 2. B1 离线规格收口（逐任务）
+
+### M4-12 规划与范围
+
+- `--max-pages <n>` 与 `project.max_pages` 接入计划硬上限：显式值/auto（10/18/25）
+  经 `BudgetLimit::max_pages` 进入既有单调收缩，统一封顶 30；请求超过 30 时打印
+  clamp 警告。
+- 页面少于 6 页时输出 “content may be insufficient” 警告（进入 `report.json`
+  的 warnings 集合并打印到 stderr）。
+- `--scope packages:` / `exclude:` 支持 `*`、`**`、`?` glob；匹配器使用 memoized
+  O(pattern×path) 算法（无指数回溯），选择顺序沿用确定性图序（字典序平局）。
+- 新增 `Filtered(base, includes, excludes)` 范围策略：`--package` 强制纳入、
+  `--exclude-package` 强制排除，排除优先。
+- `--scope changed` 仍降级为 `auto`，但 CLI 打印显式 warning（不再静默）；
+  `--scope all` 必须配合 `--allow-large-repo`，否则 exit 2。
+- 新增 `coverage.json`/`coverage.md` 渲染器（core:reporting）与 `CoverageArtifacts`
+  访问器（api:session，generate 与 update 共用）。
+- **缺陷修复**：`build_canonical_snapshot` 此前用 `InventoryPolicy::default_safe()`
+  替换调用方策略，导致 `.moonwiki.toml` 的 `repository.max_files`/`max_size_mib`
+  与 include/exclude、以及新的 `--include/--exclude` 均不生效。现按 SPI 策略构造
+  核心策略（per-file 上限、skip 类别与敏感路径仍用安全默认）。
+
+### M4-13 增量与凭据
+
+- `update` 中 `GitAccess::compare` 的 `SpiError` 降级为 warning，正确性仍由
+  manifest/fingerprint 决定（架构 §6.2 规则 1）；新增故障注入测试
+  （`CompareFailingGit`）。
+- `--source-token-env` 与 `--token-env` 语义拆分：远程 git 使用
+  `--source-token-env`（缺省回退 `--token-env`），模型 provider 只使用
+  `--token-env`；凭据只以环境变量名传递，不进入 URL/argv/日志/缓存键/报告。
+
+### M4-11 CLI 规格收口
+
+- 退出码裁决落实：全部页面失败 → **7**（app 层返回 provider 错误，空产物组不再
+  被误报为 internal 8）；仓库限制（文件数/总字节/单文件）→ **4**（其它 inventory
+  错误仍 3）。预算耗尽保持 5。
+- `generate --force`：存在旧 state 时，磁盘摘要 ≠ `last_generated_hash` 的页面默认
+  保留人工修改并告警；`--force` 覆盖。无旧 state 时仍按全量写出（与 update 语义
+  对齐并在 README 说明）。
+- `coverage.md` + `coverage.json` + `.moonwiki/scope.json` 并入发布事务（generate 与
+  update 均产出，state 仍最后提交）；三者由同一 Coverage/ScopeManifest 对象渲染，
+  无时间戳不确定性。
+- `mw init` 按 product-spec §5.2 改为建议提交 `.moonwiki/state.json`；`.gitignore`
+  建议只含 `pricing.toml` 与 `*.tmp`，并打印 cache/index 的提交建议。
+- 参数面补齐：`--include`、`--exclude`、`--package`、`--exclude-package`、
+  `--allow-large-repo`、`--source-token-env`（generate 与 update）；`--allow-large-repo`
+  仅 CLI 可放宽默认仓库上限（文件数 1,000,000 / 字节 Int32 上限），配置文件仍只能收窄。
+- 确定性占位明确标注：`generated_at` 固定 `1970-01-01T00:00:00Z`
+  （`DETERMINISTIC_GENERATED_AT`，不读时钟，保证产物可复现）；`page.done` /
+  `update.page.done` 事件载荷改用规范 page id（根包不再为空串）；修正
+  `generate_workspace_state` 的过时 deps 注释。
+
+### M4-14 文档与元数据
+
+- README：新增安装（预编译二进制 + `moon install` + 库依赖）、Quick Start、命令与
+  退出码表、范围/页数参数、产物与提交建议、已知限制。
+- 本文件与 [project-application.md](project-application.md) 刷新到当前事实；
+  product-spec / system-architecture 的规范结论未改。
+
+## 3. 门禁与证据
+
+- 提交前：项目级 `moon fmt --check`、`moon check --deny-warn`、全仓
+  `moon test`（1509 → **1538 passed**）、`moon run scripts/gate.mbtx` PASS。
+- 新增测试：core:plan glob/pages、api:session accessors/coverage artifacts、
+  app:usecases compare 降级、cli M4 契约（含 exit 2/4/7、coverage 产物、init 建议）。
+
+## 4. 已裁决偏差 / 已知限制
+
+| # | 项 | 裁决 / 状态 |
+|---|---|---|
+| 1 | 全部页面失败退出码 | **裁决：7**（用户确认 2026-12-12；预算耗尽仍 5） |
+| 2 | 仓库限制超限退出码 | **裁决：4**（TooManyFiles/RepositoryTooLarge/FileTooLarge；其它 inventory 错误 3） |
+| 3 | `.moonwiki/state.json` 提交建议 | **裁决：按规格建议提交**（init 已改） |
+| 4 | `--include/--exclude/--package/--exclude-package/--allow-large-repo` | **裁决：v0.1 补齐**（已实现） |
+| 5 | B2/B3 授权方式 | **裁决：逐项授权**；B3 预算单任务 $1 / 合计 $5；凭据 `MOONWIKI_ARK_KEY`（模型）/ `MOONWIKI_GH_TOKEN`（源） |
+| 6 | 薄页可见性（thin pages）与“其他模块索引”页 | 未实现；排除包只在 `coverage.md`/`scope.json` 列出（v0.1 偏差，建议 v0.2 或 B4 裁决） |
+| 7 | `scope.json` 的 `scores` | 使用规划优先级代理分值（Architecture 10000 … Referenced 2000），非 product-spec §5.6 六因子评分 |
+| 8 | `coverage.md/json` 的“范围内口径” | 只输出全仓计数；范围内口径与文档证据覆盖率未实现（unverified） |
+| 9 | `report.json` 的 `scope_contracted`/`package_visibility`/`deep_packages`/`thin_packages` | 未加入 report.json（scope.json 已有对应事实）；待 B4 裁决是否补 |
+| 10 | `generated_at` | 确定性占位 `1970-01-01T00:00:00Z`（已标注，不宣称真实时间） |
+| 11 | `--scope changed` | 等价于全仓 auto + 显式 warning；真正的变更包范围留待 v0.2 |
+| 12 | 根包名恰为 `overview` 的 page id 冲突边界 | 未处理（沿用 M3 记录） |
+
+## 5. 未验证（unverified）
+
+- 真实进程 kill / 断电持久性 / 真实磁盘满 / 跨进程锁（M4-31 待授权）。
+- 私有远程 clone + 远程模型一次调用（`--source-token-env` 的真实链路，M4-32 待授权）。
+- 真实仓库 + 真实模型 `mw update` 增量链路（M4-33 待授权）。
+- L3 真实页面质量分与断言支持度（M4-34 待授权；当前只有夹具证据）。
+- 同口径基准（S/M 档质量、成本、延迟、失败率，M4-35 待授权）。
+- 企业代理 + 自定义 CA（AC-10 网络分支）、macOS/Linux 真实网络、非 Windows release 产物。
+- 四平台产物 + SHA256SUMS + 干净安装验证（B2 待逐项授权）。
+
+## 6. 下一步
+
+1. B2：`moon publish --dry-run`（需网络授权）、v0.1.0 tag 与 release workflow、干净安装验证。
+2. B3：按 M4-31..35 逐项执行真实证据任务（每项先提交命令/预算/凭据/回滚方案）。
+3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
+   发布动作逐项确认。

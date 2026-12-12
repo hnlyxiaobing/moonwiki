@@ -11,7 +11,7 @@
 
 ## 项目简介
 
-MoonWiki 是一个用 MoonBit 编写的命令行工具：输入 Git 仓库地址或本地目录，输出一套结构清晰、引用可核查、可增量更新的 Markdown Wiki，并同时生成可供 IDE 与 Agent 使用的检索索引。它不做在线问答，而是把结果落到文件系统，使其可以提交、评审、diff 并接入 CI。目前确定性 core 契约、应用用例层、平台适配层、M2 第一批次（真实 provider 适配器、HTTP/TLS、远程 git、重试与预算、CLI 端到端）与 **M3 主体批次**（`.moonwiki/state.json` v1、`update` 增量与 AC-4、变更/恢复/故障矩阵、L4 安全门禁、config/pricing/doctor、AC-8 发布构建）已完成，门禁 `moon run scripts/gate.mbtx` PASS、**1509 项测试**；真实网络 L2（公开/私有 GitHub + Ark 模型）与 L3 真实 judge 校准已执行并留下证据（[L2](m2-l2-evidence.md) / [L3](m2-l3-evidence.md)），但真实故障场景、企业代理/CA、MoonWiki 真实页面质量分等仍为 `unverified`（不得据此宣称）。交付明细见 [M2 第一批次交付记录](m2-batch1-delivery.md) 与 [M3 交付记录](m3-delivery.md)。
+MoonWiki 是一个用 MoonBit 编写的命令行工具：输入 Git 仓库地址或本地目录，输出一套结构清晰、引用可核查、可增量更新的 Markdown Wiki，并同时生成可供 IDE 与 Agent 使用的检索索引。它不做在线问答，而是把结果落到文件系统，使其可以提交、评审、diff 并接入 CI。目前确定性 core 契约、应用用例层、平台适配层、M2 第一批次（真实 provider 适配器、HTTP/TLS、远程 git、重试与预算、CLI 端到端）、**M3 主体批次**（`.moonwiki/state.json` v1、`update` 增量与 AC-4、变更/恢复/故障矩阵、L4 安全门禁、config/pricing/doctor、AC-8 发布构建）与 **M4 离线规格收口**（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决 4/7、`--max-pages` 与 scope glob、`--include`/`--exclude`/`--package`/`--exclude-package`/`--allow-large-repo`、`--source-token-env`、`update` compare 降级）已完成，门禁 `moon run scripts/gate.mbtx` PASS、**1538 项测试**；真实网络 L2（公开/私有 GitHub + Ark 模型）与 L3 真实 judge 校准已执行并留下证据（[L2](m2-l2-evidence.md) / [L3](m2-l3-evidence.md)），但真实故障场景、企业代理/CA、MoonWiki 真实页面质量分等仍为 `unverified`（不得据此宣称）。交付明细见 [M2 第一批次交付记录](m2-batch1-delivery.md)、[M3 交付记录](m3-delivery.md) 与 [M4 交付记录](m4-delivery.md)。
 
 ## 项目方向与通用性说明
 
@@ -34,7 +34,7 @@ MoonWiki 面向 MoonBit 生态中的本地优先开发者工具，属于"代码�
 - 基于 `evidence_id` 白名单的引用机制：模型只返回证据编号，由系统映射真实路径与行号并在写前校验；
 - 确定性页面规划、范围收缩与 DAG 调度，页面结构不交由模型决定；
 - 预算账本：每次模型/embedding 尝试先预留、后结算，单仓库设有硬性成本上限；
-- 多页 Markdown、单文件输出、Mermaid 图与覆盖率/生成报告；
+- 多页 Markdown、单文件输出、Mermaid 图与覆盖率/生成报告（`coverage.md`/`coverage.json`/`scope.json`）；
 - 跨平台单二进制运行（Windows / macOS / Linux），允许调用系统 `git`。
 
 ## 项目性质与参考项目
@@ -45,4 +45,4 @@ MoonWiki 面向 MoonBit 生态中的本地优先开发者工具，属于"代码�
 
 仓库地址：https://github.com/hnlyxiaobing/moonwiki
 
-截至 2026-12-11（M2 第一批次收口提交 `d61d69e`），`main` 分支共有 **175 个提交**，覆盖契约冻结、核心实现、测试、平台适配器、端到端接线、质量门禁与文档交付。提交均为真实功能或工程记录，不存在空提交、重复提交或为凑数而做的无意义拆分。
+截至 2026-12-12（M4 离线收口批次，含本提交），`main` 分支共有 **212 个提交**，覆盖契约冻结、核心实现、测试、平台适配器、端到端接线、质量门禁与文档交付。提交均为真实功能或工程记录，不存在空提交、重复提交或为凑数而做的无意义拆分。

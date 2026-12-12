@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.0）：M2 第一批次与 M3 主体批次已完成。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）与 M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1509 项测试通过**。L2 真实链路（Ark 模型 + 公开/私有 GitHub）与 L3 真实 judge 校准已执行；**真实 kill/断电/磁盘满/跨进程锁、企业代理 + 自定义 CA、MoonWiki 真实页面质量分/成本延迟**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md) 与 [M3 主体交付记录](docs/m3-delivery.md)。
+> **项目状态（v0.1.0）：M2 第一批次、M3 主体批次与 M4 离线规格收口已完成。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）、M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）与 M4 离线收口（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决、`--max-pages`/scope glob/`--include` 等规格参数、`--source-token-env`、compare 降级）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1538 项测试通过**。L2 真实链路（Ark 模型 + 公开/私有 GitHub）与 L3 真实 judge 校准已执行；**真实 kill/断电/磁盘满/跨进程锁、企业代理 + 自定义 CA、MoonWiki 真实页面质量分/成本延迟**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)、[M3 主体交付记录](docs/m3-delivery.md) 与 [M4 交付记录](docs/m4-delivery.md)。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -59,24 +59,120 @@ core  ←  app  ←  api  ←  platform
 
 `core/` 下的任何包都不得访问文件、网络、环境变量或时钟；时间与随机性由调用方注入。
 
-## 快速开始
+## 安装
 
-环境要求：`moon` 0.1.20261207 或更新版本。
+### 预编译二进制（推荐）
+
+从 [GitHub Releases](https://github.com/hnlyxiaobing/moonwiki/releases) 下载对应平台的归档
+（Windows x86_64、macOS arm64/x86_64、Linux x86_64），用 `SHA256SUMS` 校验后解压，将 `mw`（Windows 为 `mw.exe`）放入 `PATH`：
 
 ```bash
-git clone https://github.com/hnlyxiaobing/moonwiki
-cd moonwiki
-moon check
-moon test
+# macOS / Linux 示例
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf mw-0.1.0-linux-x86_64.tar.gz
+./mw version
 ```
 
-作为依赖引入（目前仅包含库包，API 仍不稳定）：
+### Mooncakes 全局安装
+
+```bash
+moon install hnlyxiaobing/moonwiki/src/cli
+mw version
+```
+
+### 作为库依赖
 
 ```bash
 moon add hnlyxiaobing/moonwiki
 ```
 
+## 快速开始
+
+```bash
+# 1. 初始化项目配置与价格表模板（不会覆盖已有文件）
+mw init
+
+# 2. 配置模型（凭据只从环境变量读取，不写入仓库）
+export OPENAI_API_KEY=***            # 或使用 --token-env 指定变量名
+mw config set model.base_url https://api.openai.com/v1   # 仅用户级/CLI 显式配置
+mw config set model.model <your-model>
+
+# 3. 生成 Wiki（默认输出到 ./wiki）
+mw generate https://github.com/owner/repo
+
+# 4. 先看页面计划与成本，不调用模型
+mw generate . --dry-run
+
+# 5. 代码变更后增量更新；无变化时 0 次模型调用
+mw update
+
+# 6. 校验引用/链接/Mermaid，并检索本地索引
+mw validate
+mw search "请求如何进入 handler"
+```
+
+**提交建议（product-spec §5.2）**：`wiki/` 与 `.moonwiki/state.json` 默认建议提交；
+`.moonwiki/cache/` 不提交；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）。
+`mw init` 写出的 `.moonwiki/.gitignore` 只忽略 `pricing.toml` 与临时文件，并提示提交 state.json。
+
+**凭据**：私有仓库用 `--source-token-env <ENV>`（只作用于远程 git），模型用
+`--token-env <ENV>`（只作用于 provider）。缺省 `--source-token-env` 时回退到
+`--token-env`（兼容旧用法）。凭据从不进入 URL、argv、日志、缓存键或报告。
+
+## 命令与退出码
+
+| 命令 | 作用 |
+|---|---|
+| `mw init` | 初始化 `.moonwiki.toml`、价格表模板与 `.gitignore` 建议 |
+| `mw generate <source>` | 生成 Wiki（`--dry-run` 只输出计划与成本估算） |
+| `mw update [path]` | 基于 `.moonwiki/state.json` 的增量更新 |
+| `mw validate [path]` | 校验引用、链接、Mermaid、frontmatter |
+| `mw search <query>` | 查询本地 BM25 索引 |
+| `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
+| `mw config get/set/list` | 管理配置（信任域外的键会被拒绝） |
+| `mw doctor` | 检查 git、模型、Token、磁盘与平台 |
+| `mw version` | 版本信息 |
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 2 | 参数或配置错误（含 `--scope all` 缺少 `--allow-large-repo`） |
+| 3 | 仓库访问失败（网络、权限、Token） |
+| 4 | 超出仓库限制（文件数/总字节/单文件大小），或 Monorepo 需要 `--allow-partial` |
+| 5 | 超出成本/token 上限，已保留部分输出 |
+| 6 | 校验失败（引用/链接/Mermaid） |
+| 7 | 模型调用失败且无法重试（含全部页面失败） |
+| 8 | 内部错误 |
+
+### 范围与页数
+
+- `--max-pages <n|auto>`：页数硬上限；`auto` 按仓库规模取 10/18/25，所有取值最终封顶 30。
+  页面少于 6 页时输出 “content may be insufficient” 警告。
+- `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；
+  `changed` 无 git-diff 输入时降级为 `auto` 并显式告警；`all` 必须配合
+  `--allow-large-repo`。
+- `--package <glob>` / `--exclude-package <glob>`：在 `auto` 基础上强制纳入/排除包；
+  排除优先。`--include` / `--exclude` 追加 inventory 过滤规则。
+- `--allow-large-repo`：仅 CLI 显式参数可放宽仓库上限（配置文件只能收窄）。
+
+### 产物
+
+`wiki/` 下包含页面、`SUMMARY.md`、`report.json`、`coverage.md`、`coverage.json`
+（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`、
+`scope.json` 与 BM25 索引（`index/`）。
+
+### 已知限制（v0.1）
+
+- `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`（不读取时钟，保证产物可复现）。
+- `scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分；
+  薄页可见性（thin pages）尚未生成，排除包只在 `coverage.md`/`scope.json` 中列出。
+- `--scope changed` 目前等价于全仓 `auto`（增量更新由 `update` 的 manifest/fingerprint 负责）。
+- 真实故障（kill/断电/磁盘满/跨进程锁）、企业代理 + 自定义 CA、真实页面质量分/成本延迟
+  等仍为 `unverified`；不得据此宣称达标。完整清单见 [M4 交付记录](docs/m4-delivery.md)。
+
 ## 开发
+
+环境要求：`moon` 0.1.20261207 或更新版本。
 
 仓库在本地开发和 CI 中使用统一的单一门禁：
 
@@ -111,6 +207,7 @@ moon bench
 - [DSH 化开发方案](docs/dsh-development-plan.md)
 - [M2 第一批次交付记录](docs/m2-batch1-delivery.md)
 - [M3 主体交付记录](docs/m3-delivery.md)
+- [M4 交付记录（v0.1 发布候选）](docs/m4-delivery.md)
 - [L2 真实链路验收证据](docs/m2-l2-evidence.md)
 - [L3 真实 judge 证据](docs/m2-l3-evidence.md)
 - [发布构建与干净环境验证（AC-8）](docs/m2-release-build.md)
@@ -124,7 +221,7 @@ moon bench
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md) |
-| M4 | v0.1 发布候选：评测、签名校验、干净安装 | 计划中 |
+| M4 | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据 | 离线规格收口已完成；四平台产物/干净安装验证与真实证据（B2/B3）待逐项授权，见 [M4 交付记录](docs/m4-delivery.md) |
 
 ## 许可证
 

@@ -57,12 +57,7 @@ pub fn[
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_canonical_snapshot(
-      handle,
-      base.source,
-      base.inventory_policy.policy_hash(),
-      raw,
-    ) {
+    build_canonical_snapshot(handle, base.source, base.inventory_policy, raw) {
     Ok(s) => s
     Err(e) => return Err(e)
   }
@@ -78,15 +73,22 @@ pub fn[
     Err(e) => return Err(e)
   }
 
-  // 3. Optional compare hint. A SpiError here is fatal (a broken provider must
-  // not silently degrade); the returned candidates are informational only —
-  // compute_changes below is the authority.
+  // 3. Optional compare hint. The hint only accelerates candidate enumeration;
+  //    a SpiError here degrades to a warning because `compute_changes` below is
+  //    the correctness authority (manifest / fingerprint, architecture §6.2
+  //    rule 1). A broken hint must never fail an otherwise valid update.
+  let warnings : Array[String] = []
   match options.previous_handle {
     None => ()
     Some(prev) =>
       match services.git.compare(prev, handle) {
         Ok(_) => ()
-        Err(e) => return Err(from_spi(e))
+        Err(e) =>
+          warnings.push(
+            "git compare hint unavailable (" +
+            e.message() +
+            "); using manifest/fingerprint comparison",
+          )
       }
   }
 
@@ -108,7 +110,7 @@ pub fn[
   let budget_limit = @plan.BudgetLimit::make(
     base.budget.max_tokens(),
     base.budget.max_cost_cents(),
-    10000,
+    @plan.effective_page_cap(snapshot, base.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
     snapshot,
@@ -125,6 +127,9 @@ pub fn[
   let cost_capped = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
+  }
+  for w in @plan.page_count_warnings(plan_result) {
+    warnings.push(w)
   }
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
@@ -149,7 +154,7 @@ pub fn[
       partial: cost_capped,
       no_change,
       chunks_built: 0,
-      warnings: [],
+      warnings,
     })
   }
 
@@ -191,7 +196,6 @@ pub fn[
   // 10. Drive the DAG: non-invalidated pages are marked settled (carried
   //     forward, no model call); only invalidated pages run the model attempt.
   let regenerated : Array[GeneratedPage] = []
-  let warnings : Array[String] = []
   let mut carried : Int32 = 0
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
@@ -319,7 +323,12 @@ pub fn[
           }
           emit_progress(
             services.progress,
-            run_event("update.page.done", base.run_id, seq[0], root_str),
+            run_event(
+              "update.page.done",
+              base.run_id,
+              seq[0],
+              canonical_page_id(root_str),
+            ),
           )
           seq[0] = seq[0] + 1
         }
@@ -1275,12 +1284,7 @@ pub fn[
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_canonical_snapshot(
-      handle,
-      base.source,
-      base.inventory_policy.policy_hash(),
-      raw,
-    ) {
+    build_canonical_snapshot(handle, base.source, base.inventory_policy, raw) {
     Ok(s) => s
     Err(e) => return Err(e)
   }
@@ -1296,7 +1300,7 @@ pub fn[
   let budget_limit = @plan.BudgetLimit::make(
     base.budget.max_tokens(),
     base.budget.max_cost_cents(),
-    10000,
+    @plan.effective_page_cap(snapshot, base.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
     snapshot,
@@ -1401,6 +1405,9 @@ pub fn[
     orphans.length() == 0 &&
     manual_edited.length() == 0
   let warnings : Array[String] = []
+  for w in @plan.page_count_warnings(plan_result) {
+    warnings.push(w)
+  }
   if plan_changed && invalidated.length() == 0 && !no_change {
     warnings.push(
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",

@@ -68,7 +68,7 @@ pub fn[
   let snap_r = build_canonical_snapshot(
     handle,
     options.source,
-    options.inventory_policy.policy_hash(),
+    options.inventory_policy,
     raw,
   )
   let snapshot = match snap_r {
@@ -93,11 +93,12 @@ pub fn[
     Err(e) => return Err(e)
   }
 
-  // 3. Plan.
+  // 3. Plan. The page cap comes from `--max-pages` / `project.max_pages`
+  //    (0 = auto), clamped to the 30-page hard upper bound by core:plan.
   let budget_limit = @plan.BudgetLimit::make(
     options.budget.max_tokens(),
     options.budget.max_cost_cents(),
-    10000,
+    @plan.effective_page_cap(snapshot, options.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
     snapshot,
@@ -115,6 +116,7 @@ pub fn[
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
   }
+  let plan_warnings = @plan.page_count_warnings(plan_result)
 
   // 4. Dry-run: plan + coverage only, no model, no publish advancement.
   if options.dry_run {
@@ -135,7 +137,7 @@ pub fn[
       publish_phase: @runner.PublishPhase::Idle,
       partial: cost_capped,
       chunks_built: 0,
-      warnings: [],
+      warnings: plan_warnings,
     })
   }
 
@@ -180,6 +182,9 @@ pub fn[
   // 7. Drive the DAG: topological waves of ready pages.
   let pages : Array[GeneratedPage] = []
   let warnings : Array[String] = []
+  for w in plan_warnings {
+    warnings.push(w)
+  }
   for w in sensitive_warnings {
     warnings.push(w)
   }
@@ -304,7 +309,12 @@ pub fn[
               }
               emit_progress(
                 services.progress,
-                run_event("page.done", options.run_id, seq[0], node_id.id()),
+                run_event(
+                  "page.done",
+                  options.run_id,
+                  seq[0],
+                  canonical_page_id(node_id.id()),
+                ),
               )
               seq[0] = seq[0] + 1
             }
@@ -316,6 +326,24 @@ pub fn[
 
   let failed_count = count_failures(pages)
   let partial = cancelled_run || failed_count > 0 || cost_capped
+  let mut accepted_count : Int32 = 0
+  for p in pages {
+    if p.success {
+      accepted_count = accepted_count + 1
+    }
+  }
+  // A real run where every planned page failed is an unretryable model failure
+  // (product-spec §6.4 exit 7), not a partial success: no artifact exists to
+  // publish and callers must see an error while the warnings keep the cause
+  // diagnosable.
+  if !cancelled_run && accepted_count == 0 && plan_result.included_count() > 0 {
+    let detail = if warnings.length() > 0 {
+      warnings[0]
+    } else {
+      "all model attempts failed"
+    }
+    return Err(Spi(@spi.SpiError::Provider(detail)))
+  }
 
   // 8. Coverage.
   let cov_r = build_coverage(snapshot)
@@ -332,35 +360,41 @@ pub fn[
   // reach StateCommitted while the no-in-flight-budget guard is preserved
   // (`commit_state` re-checks `is_idle`, i.e. `pending_count() == 0`).
   let publish = @runner.PublishTransaction::start(options.run_id, ledger)
-  for p in pages {
-    if p.success {
-      match publish.add_artifact(p.page_id) {
-        Err(e) => return Err(from_runner(e))
-        Ok(_) => ()
+  // An all-failed run has no artifact to publish. The frozen publish
+  // transaction rejects an empty artifact group, so it is skipped instead of
+  // turning an honest provider failure into an internal error; the all-failed
+  // case already returned `Spi(Provider)` above.
+  if accepted_count > 0 {
+    for p in pages {
+      if p.success {
+        match publish.add_artifact(p.page_id) {
+          Err(e) => return Err(from_runner(e))
+          Ok(_) => ()
+        }
       }
     }
-  }
-  match publish.emit_artifacts() {
-    Err(e) => return Err(from_runner(e))
-    Ok(_) => ()
-  }
-  let manifest_blob = "manifest:" + snapshot.snapshot_id()
-  let report_blob = "report:" + options.run_id
-  match publish.bind_manifest_and_report(manifest_blob, report_blob) {
-    Err(e) => return Err(from_runner(e))
-    Ok(_) => ()
-  }
-  // State commit is last. In-flight budget (any pending reserve) blocks the
-  // commit; settled spend does not (ICR fix).
-  if ledger.pending_count() != 0 {
-    let _ = publish.partial_publish("budget reserves pending at commit")
-    warnings.push("publish: partial (pending reserves)")
-  } else {
-    match publish.commit_state() {
+    match publish.emit_artifacts() {
+      Err(e) => return Err(from_runner(e))
       Ok(_) => ()
-      Err(_) => {
-        let _ = publish.partial_publish("ledger not idle at commit")
-        warnings.push("publish: partial (ledger not idle)")
+    }
+    let manifest_blob = "manifest:" + snapshot.snapshot_id()
+    let report_blob = "report:" + options.run_id
+    match publish.bind_manifest_and_report(manifest_blob, report_blob) {
+      Err(e) => return Err(from_runner(e))
+      Ok(_) => ()
+    }
+    // State commit is last. In-flight budget (any pending reserve) blocks the
+    // commit; settled spend does not (ICR fix).
+    if ledger.pending_count() != 0 {
+      let _ = publish.partial_publish("budget reserves pending at commit")
+      warnings.push("publish: partial (pending reserves)")
+    } else {
+      match publish.commit_state() {
+        Ok(_) => ()
+        Err(_) => {
+          let _ = publish.partial_publish("ledger not idle at commit")
+          warnings.push("publish: partial (ledger not idle)")
+        }
       }
     }
   }

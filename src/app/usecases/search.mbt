@@ -44,7 +44,7 @@ pub fn[
     build_canonical_snapshot(
       handle,
       options.source,
-      options.inventory_policy.policy_hash(),
+      options.inventory_policy,
       raw,
     ) {
     Ok(s) => s

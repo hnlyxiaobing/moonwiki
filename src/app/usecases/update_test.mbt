@@ -1647,3 +1647,105 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     msg="nothing remains preserved after the forced overwrite",
   )
 }
+
+// ---------------------------------------------------------------------------
+// M4-13: a failing compare hint degrades to a warning, never a fatal error
+// ---------------------------------------------------------------------------
+
+///|
+/// A GitAccess wrapper whose `compare` always fails, delegating every other
+/// method to the inner fake. Models a broken optional hint provider.
+struct CompareFailingGit {
+  inner : @spi.FakeGitAccess
+}
+
+///|
+impl @spi.GitAccess for CompareFailingGit with fn[T : @spi.CancellationToken] prepare(
+  self : CompareFailingGit,
+  source : @spi.Source,
+  policy : @spi.InventoryPolicy,
+  cancel : T,
+) -> Result[@spi.SnapshotHandle, @spi.SpiError] {
+  @spi.FakeGitAccess::prepare(self.inner, source, policy, cancel)
+}
+
+///|
+impl @spi.GitAccess for CompareFailingGit with fn manifest(
+  self : CompareFailingGit,
+  snapshot : @spi.SnapshotHandle,
+) -> Result[@spi.ManifestStream, @spi.SpiError] {
+  @spi.FakeGitAccess::manifest(self.inner, snapshot)
+}
+
+///|
+impl @spi.GitAccess for CompareFailingGit with fn read(
+  self : CompareFailingGit,
+  snapshot : @spi.SnapshotHandle,
+  path : String,
+  byte_limit : Int32,
+) -> Result[@spi.ReadOutput, @spi.SpiError] {
+  @spi.FakeGitAccess::read(self.inner, snapshot, path, byte_limit)
+}
+
+///|
+impl @spi.GitAccess for CompareFailingGit with fn compare(
+  self : CompareFailingGit,
+  previous : @spi.SnapshotHandle,
+  current : @spi.SnapshotHandle,
+) -> Result[@spi.ChangeCandidates?, @spi.SpiError] {
+  ignore(self)
+  ignore(previous)
+  ignore(current)
+  Err(@spi.SpiError::Provider("compare unavailable in this test"))
+}
+
+///|
+impl @spi.GitAccess for CompareFailingGit with fn churn(
+  self : CompareFailingGit,
+  snapshot : @spi.SnapshotHandle,
+  window : String,
+) -> Result[@spi.ChurnData?, @spi.SpiError] {
+  @spi.FakeGitAccess::churn(self.inner, snapshot, window)
+}
+
+///|
+test "update degrades a failing compare hint to a warning" {
+  let (git, model, embedding, progress) = make_services()
+  let fake_services = @usecases.Services::make(git, model, embedding, progress)
+  let (prev_snapshot, roots) = prev_via_dry_run(fake_services)
+  if roots.length() == 0 {
+    abort("fixture must plan at least one page")
+  }
+  let cancel = @spi.FakeCancellationToken::make()
+  let prev_handle = must_spi(
+    @spi.FakeGitAccess::prepare(
+      git,
+      base_options().source,
+      base_options().inventory_policy,
+      cancel,
+    ),
+    "prev prepare",
+  )
+  let wrapped = CompareFailingGit::{ inner: git, }
+  let services = @usecases.Services::make(wrapped, model, embedding, progress)
+  let target = roots[0]
+  let opts = @usecases.UpdateOptions::make(base_options(), prev_snapshot, [
+    fingerprint_changed_page(target),
+  ]).with_previous_handle(prev_handle)
+  let report = must(@usecases.update(services, opts, cancel), "update degrades")
+  let mut warned = false
+  for warning in report.warnings {
+    if warning.contains("git compare hint unavailable") {
+      warned = true
+    }
+  }
+  assert_true(warned, msg="the degraded hint is reported as a warning")
+  assert_true(
+    report.regenerated.length() == 1,
+    msg="the manifest authority still regenerates the invalidated page",
+  )
+  assert_true(
+    model.recorded_count() == 1,
+    msg="exactly one model call for the invalidated page",
+  )
+}

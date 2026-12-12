@@ -123,10 +123,17 @@ fn raw_from_entry(e : @model.FileEntry) -> @inventory.RawFileEntry {
 /// the upstream-provided `SnapshotHandle` + raw files. This is the authority
 /// used by every downstream stage (graph / plan / retrieval / change), per
 /// architecture §6.1 — the git snapshot is opaque input, not the truth.
+///
+/// The caller-supplied SPI policy (limits + include/exclude narrowing, already
+/// trust-domain checked at the assembly boundary) is translated into the core
+/// inventory policy; the safe defaults supply the per-file cap, skip
+/// categories and sensitive-path rules. Before this translation existed the
+/// user policy was silently replaced by the defaults, so repository limits and
+/// include/exclude never reached the inventory stage.
 fn build_canonical_snapshot(
   handle : @spi.SnapshotHandle,
   source : @spi.Source,
-  policy_hash : String,
+  policy : @spi.InventoryPolicy,
   raw : Array[@inventory.RawFileEntry],
 ) -> Result[@model.Snapshot, UseCaseError] {
   let source_kind = if source.is_local() {
@@ -134,7 +141,32 @@ fn build_canonical_snapshot(
   } else {
     @model.SourceKind::Git
   }
-  let policy = @inventory.InventoryPolicy::default_safe()
+  let defaults = @inventory.InventoryPolicy::default_safe()
+  let includes : Array[String] = []
+  for pattern in policy.includes() {
+    includes.push(pattern)
+  }
+  let excludes : Array[String] = []
+  for pattern in policy.exclude() {
+    excludes.push(pattern)
+  }
+  let sensitive : Array[String] = []
+  for pattern in defaults.sensitive_paths() {
+    sensitive.push(pattern)
+  }
+  let core_policy = match
+    @inventory.InventoryPolicy::make(
+      policy.max_bytes(),
+      policy.max_files(),
+      defaults.max_file_bytes(),
+      includes,
+      excludes,
+      defaults.skip(),
+      sensitive,
+    ) {
+    Ok(p) => p
+    Err(e) => return Err(from_inventory(e))
+  }
   // M1: manifest_hash is a deterministic identity placeholder; a real
   // content hash is wired when the persistent manifest layer lands. It must
   // be non-empty (model.Snapshot invariant) and stable across reruns.
@@ -144,11 +176,11 @@ fn build_canonical_snapshot(
     source.commit(),
     source_kind,
     source.subdir(),
-    policy_hash,
+    policy.policy_hash(),
     manifest_hash,
     raw,
   )
-  match @inventory.build_manifest(policy, input) {
+  match @inventory.build_manifest(core_policy, input) {
     Ok(r) => Ok(r.snapshot())
     Err(e) => Err(from_inventory(e))
   }

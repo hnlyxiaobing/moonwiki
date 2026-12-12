@@ -7,11 +7,15 @@ import {
 }
 
 // Values
+pub const COVERAGE_SCHEMA_VERSION : Int32 = 1
+
 pub const INDEX_SCHEMA_VERSION : Int32 = 1
 
 pub const REPORT_SCHEMA_VERSION : Int32 = 1
 
 pub const SCOPE_SCHEMA_VERSION : Int32 = 1
+
+pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 
 // Errors
 
@@ -52,6 +56,7 @@ pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Sel
 pub fn CoverageSummary::skipped(Self) -> Int32
 pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]
 pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
+pub fn CoverageSummary::to_json(Self) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
 
 #derive(Eq, @debug.Debug)

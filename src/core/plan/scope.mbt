@@ -29,13 +29,48 @@ pub fn ScopeResult::excluded(
 }
 
 ///|
+/// Whether one pattern selects `root`.
+///
+/// A pattern containing `*` or `?` is a package glob (see
+/// `matches_package_glob`); any other pattern keeps the exact-root semantics
+/// and is parsed by `@graph.PackagePath::parse` (invalid patterns select
+/// nothing).
+fn pattern_matches(pattern : String, root : @graph.PackagePath) -> Bool {
+  if scope_pattern_has_glob(pattern) {
+    matches_package_glob(pattern, root.to_string())
+  } else {
+    match @graph.PackagePath::parse(pattern) {
+      Ok(p) => p == root
+      Err(_) => false
+    }
+  }
+}
+
+///|
+/// Whether any pattern in `patterns` selects `root`.
+fn any_pattern_matches(
+  patterns : Array[String],
+  root : @graph.PackagePath,
+) -> Bool {
+  for pattern in patterns {
+    if pattern_matches(pattern, root) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Apply a `ScopePolicy` to a `PackageGraph` and produce the list of
 /// candidate package roots that should enter the planning phase.
 ///
 /// Missing roots in an `IncludeList` are silently dropped; an
-/// `ExcludeList` ignores entries not present in the graph. Order is the
-/// deterministic graph node order (code-unit lexicographic by package
-/// root), which is stable across equal inputs.
+/// `ExcludeList` ignores entries not present in the graph. `Filtered` starts
+/// from its base selection (empty = every recognised package), adds matching
+/// `includes`, then removes matching `excludes` (exclusion wins). Order is the
+/// deterministic graph node order (code-unit lexicographic by package root),
+/// which is stable across equal inputs; ties are therefore always resolved by
+/// the package path itself.
 pub fn apply_scope(
   graph : @graph.PackageGraph,
   scope : ScopePolicy,
@@ -53,16 +88,7 @@ pub fn apply_scope(
       }
     IncludeList(names) =>
       for root in all {
-        let wanted : Bool = (fn() {
-          for name in names {
-            match @graph.PackagePath::parse(name) {
-              Ok(p) => if p == root { return true } else { () }
-              Err(_) => ()
-            }
-          }
-          false
-        })()
-        if wanted {
+        if any_pattern_matches(names, root) {
           included.push(root)
         } else {
           excluded.push(root)
@@ -70,19 +96,25 @@ pub fn apply_scope(
       }
     ExcludeList(names) =>
       for root in all {
-        let drop : Bool = (fn() {
-          for name in names {
-            match @graph.PackagePath::parse(name) {
-              Ok(p) => if p == root { return true } else { () }
-              Err(_) => ()
-            }
-          }
-          false
-        })()
-        if drop {
+        if any_pattern_matches(names, root) {
           excluded.push(root)
         } else {
           included.push(root)
+        }
+      }
+    Filtered(base, includes, excludes) =>
+      for root in all {
+        let in_base = if base.length() == 0 {
+          true
+        } else {
+          any_pattern_matches(base, root)
+        }
+        let keep = (in_base || any_pattern_matches(includes, root)) &&
+          !any_pattern_matches(excludes, root)
+        if keep {
+          included.push(root)
+        } else {
+          excluded.push(root)
         }
       }
   }

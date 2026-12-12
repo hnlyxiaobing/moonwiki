@@ -1740,9 +1740,10 @@ fn state_find_plan_page(
 ///   * source_commit is the snapshot commit for generated pages;
 ///   * last_complete_commit carries the previous state's value when this run is
 ///     incomplete (a partial run must not erase the last complete fact);
-///   * deps is empty: the frozen GenerateReport exposes no per-page evidence
-///     dependency list, and inventing one would record false provenance. The
-///     incremental update milestone fills it from its own evidence retrieval;
+///   * deps comes from the generated page's own evidence dependencies
+///     (`@usecases.page_dependency_files`, sorted by the state module's string
+///     order); failed pages record no deps instead of fabricated ones. An
+///     incomplete run's previous deps are not carried into a regenerated page.
 ///   * planned pages that were never attempted (cancellation) have no report
 ///     entry and are therefore absent; complete=false records that the run did
 ///     not cover them.

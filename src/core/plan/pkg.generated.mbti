@@ -8,13 +8,31 @@ import {
 }
 
 // Values
+pub const AUTO_PAGES_LARGE : Int32 = 25
+
+pub const AUTO_PAGES_MEDIUM : Int32 = 18
+
+pub const AUTO_PAGES_SMALL : Int32 = 10
+
+pub const AUTO_SIZE_MEDIUM_MAX_FILES : Int32 = 5_000
+
+pub const AUTO_SIZE_SMALL_MAX_FILES : Int32 = 500
+
+pub const MAX_SCOPE_GLOB_PATTERN : Int32 = 256
+
+pub const PAGE_COUNT_HARD_CAP : Int32 = 30
+
 pub fn apply_scope(@graph.PackageGraph, ScopePolicy) -> ScopeResult
 
 pub fn architecture_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
 
+pub fn auto_page_cap(@model.Snapshot) -> Int32
+
 pub fn classify_node(@graph.PackageGraph, @graph.PackagePath, Array[@graph.PackagePath], Array[@graph.PackagePath], Array[Int32]) -> PageKind
 
 pub fn compute_depths(@graph.PackageGraph, Array[@graph.PackagePath]) -> Array[Int32]
+
+pub fn effective_page_cap(@model.Snapshot, Int32) -> Int32
 
 pub fn entry_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
 
@@ -24,7 +42,15 @@ pub fn estimate_tokens(@model.Snapshot, @graph.PackagePath, PageKind, Double) ->
 
 pub fn include_reason_for(PageKind) -> String
 
+pub fn matches_package_glob(String, String) -> Bool
+
+pub fn page_cap_clamped(Int32) -> Bool
+
+pub fn page_count_warnings(PlanResult) -> Array[String]
+
 pub fn plan(PlanInput, Double, Double) -> PlanResult
+
+pub fn scope_pattern_has_glob(String) -> Bool
 
 pub fn shrink(Array[PagePlan], Array[Int32], BudgetLimit) -> (Array[PagePlan], String?)
 
@@ -119,6 +145,7 @@ pub(all) enum ScopePolicy {
   Auto
   IncludeList(Array[String])
   ExcludeList(Array[String])
+  Filtered(Array[String], Array[String], Array[String])
 }
 
 #derive(Eq, @debug.Debug)

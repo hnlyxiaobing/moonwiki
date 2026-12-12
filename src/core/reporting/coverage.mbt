@@ -312,3 +312,136 @@ fn aggregate_reasons(skips : Array[CoverageSkip]) -> Array[ReasonCount] {
   aggregated.sort_by(fn(a, b) { a.reason.lexical_compare(b.reason) })
   aggregated
 }
+
+// ---------------------------------------------------------------------------
+// coverage.json / coverage.md rendering (product-spec §5.2, architecture §5.6)
+//
+// Both artifacts are rendered from the same `CoverageSummary`; `coverage.md`
+// additionally renders the optional `ScopeManifest`, so the scope explanation
+// and the coverage numbers can never drift. The schema contains no timestamp,
+// absolute path or environment value, so equal inputs yield byte-identical
+// files.
+// ---------------------------------------------------------------------------
+
+///|
+/// Schema version of the `coverage.json` artifact.
+pub const COVERAGE_SCHEMA_VERSION : Int32 = 1
+
+///|
+/// Render `coverage.json` with a fixed field order (deterministic bytes).
+pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
+  let mut out = "{"
+  out = out + "\"schema_version\":" + COVERAGE_SCHEMA_VERSION.to_string()
+  out = out + ",\"eligible\":" + self.eligible.to_string()
+  out = out + ",\"analyzed\":" + self.analyzed.to_string()
+  out = out + ",\"skipped\":" + self.skipped.to_string()
+  out = out + ",\"uncovered\":" + self.uncovered.to_string()
+  out = out + ",\"skipped_reasons\":["
+  let mut first = true
+  for reason in self.skipped_reasons {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"reason\":" +
+      json_string(reason.reason) +
+      ",\"count\":" +
+      reason.count.to_string() +
+      "}"
+  }
+  out = out + "],\"skipped_files\":["
+  first = true
+  for skip in self.skipped_entries {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"path\":" +
+      json_string(skip.path.to_string()) +
+      ",\"reason\":" +
+      json_string(skip.reason) +
+      "}"
+  }
+  out = out + "],\"analyzed_files\":["
+  first = true
+  for path in self.analyzed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out + "]}"
+}
+
+///|
+/// Render `coverage.md` from the same `CoverageSummary` object.
+///
+/// When a `ScopeManifest` is supplied, its scope explanation (mode, budget,
+/// exclusions and the exact inclusion command) is rendered first, as required
+/// by product-spec §5.6. Otherwise only the coverage facts are rendered.
+pub fn coverage_markdown(
+  coverage : CoverageSummary,
+  scope : ScopeManifest?,
+) -> String {
+  let mut out = "# Coverage\n\n"
+  out = out + "- eligible: " + coverage.eligible.to_string() + "\n"
+  out = out + "- analyzed: " + coverage.analyzed.to_string() + "\n"
+  out = out + "- skipped: " + coverage.skipped.to_string() + "\n"
+  out = out + "- uncovered: " + coverage.uncovered.to_string() + "\n"
+  match scope {
+    Some(manifest) => {
+      out = out + "\n## Scope\n\n"
+      out = out + "- mode: " + manifest.mode().to_string() + "\n"
+      out = out +
+        "- budget_pages: " +
+        manifest.budget_pages().to_string() +
+        "\n"
+      out = out + "- contracted: " + manifest.contracted().to_string() + "\n"
+      out = out +
+        "- selected_packages: " +
+        manifest.selected_packages().length().to_string() +
+        "\n"
+      out = out +
+        "- excluded_packages: " +
+        manifest.excluded().length().to_string() +
+        "\n"
+      if manifest.excluded().length() > 0 {
+        out = out + "\n### Excluded packages\n\n"
+        for record in manifest.excluded() {
+          out = out +
+            "- `" +
+            record.package_path() +
+            "`: " +
+            record.reason() +
+            "\n"
+        }
+        out = out +
+          "\nInclude one excluded package explicitly with:\n\n" +
+          "```bash\nmw generate . --package <package-path>\n```\n"
+      }
+    }
+    None => ()
+  }
+  if coverage.skipped_reasons.length() > 0 {
+    out = out + "\n## Skipped reasons\n\n"
+    for reason in coverage.skipped_reasons {
+      out = out + "- " + reason.reason + ": " + reason.count.to_string() + "\n"
+    }
+  }
+  if coverage.analyzed_paths.length() > 0 {
+    out = out + "\n## Analyzed files\n\n"
+    for path in coverage.analyzed_paths {
+      out = out + "- `" + path.to_string() + "`\n"
+    }
+  }
+  if coverage.skipped_entries.length() > 0 {
+    out = out + "\n## Skipped files\n\n"
+    for skip in coverage.skipped_entries {
+      out = out + "- `" + skip.path.to_string() + "`: " + skip.reason + "\n"
+    }
+  }
+  out
+}

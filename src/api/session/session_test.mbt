@@ -173,6 +173,7 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     dry_run: true,
     budget: o.budget,
     scope: o.scope,
+    max_pages: o.max_pages,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: None,

@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub const PAGE_HARD_CAP : Int32 = 30
+
 pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
 
 pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
@@ -17,6 +19,16 @@ pub async fn commit_generation_artifacts_async(String, String, Array[PublishArti
 pub fn config_key_kind(String) -> String
 
 pub fn config_key_reason(String) -> String
+
+pub fn coverage_artifacts(@usecases.GenerateOptions, @usecases.GenerateReport) -> Result[CoverageArtifacts, SessionError]
+
+pub fn coverage_artifacts_for_update(@usecases.GenerateOptions, @usecases.IncrementalUpdateReport) -> Result[CoverageArtifacts, SessionError]
+
+pub fn coverage_artifacts_json(CoverageArtifacts) -> String
+
+pub fn coverage_artifacts_markdown(CoverageArtifacts) -> String
+
+pub fn coverage_artifacts_scope_json(CoverageArtifacts) -> String
 
 pub fn diagnose_environment(@usecases.DiagnosticInput) -> @usecases.DiagnosticReport
 
@@ -88,11 +100,21 @@ pub fn report_json(@usecases.GenerateReport) -> String?
 
 pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
 
+pub fn scope_all_requires_allow_large(String, Bool) -> String?
+
+pub fn scope_degradation_warning(String) -> String?
+
+pub fn usecase_error_is_repo_limit(@usecases.UseCaseError) -> Bool
+
 pub fn validate_config_value(String, String) -> Result[Unit, String]
 
 pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.GenerateOptions
 
 pub fn with_cost_budget(@usecases.GenerateOptions, Int64, Int64, Double) -> @usecases.GenerateOptions
+
+pub fn with_max_pages(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
+
+pub fn with_package_filters(@usecases.GenerateOptions, Array[String], Array[String]) -> @usecases.GenerateOptions
 
 pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
@@ -117,6 +139,12 @@ pub let workspace_state_schema_version : Int32
 // Errors
 
 // Types and methods
+pub(all) struct CoverageArtifacts {
+  json : String
+  markdown : String
+  scope_json : String
+}
+
 pub(all) struct GenerationPublishReport {
   run_id : String
   target_count : Int32

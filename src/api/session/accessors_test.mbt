@@ -1,0 +1,183 @@
+// Blackbox L0 tests for the M4 entry-zone accessors (api:session@v2 additive).
+
+///|
+test "with_package_filters composes force include/exclude onto each scope" {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let base = @session.GenerateOptions::default(
+    "run-filters", source, policy, "m", "p", "en", "1970-01-01T00:00:00Z",
+  )
+  // Auto + filters -> Filtered([], includes, excludes).
+  let auto = @session.with_package_filters(base, ["apps/web"], ["pkg-old"])
+  match auto.scope {
+    @plan.ScopePolicy::Filtered(b, inc, exc) => {
+      assert_true(b.length() == 0, msg="auto base stays empty")
+      assert_true(inc.length() == 1 && inc[0] == "apps/web", msg="include")
+      assert_true(exc.length() == 1 && exc[0] == "pkg-old", msg="exclude")
+    }
+    _ => abort("expected Filtered")
+  }
+  // IncludeList keeps its base.
+  let included = match @session.with_scope(base, "packages:packages/**") {
+    Ok(o) => o
+    Err(e) => abort("scope: " + e.message())
+  }
+  let merged = @session.with_package_filters(included, [], ["packages/legacy"])
+  match merged.scope {
+    @plan.ScopePolicy::Filtered(b, _, exc) => {
+      assert_true(b.length() == 1 && b[0] == "packages/**", msg="base kept")
+      assert_true(
+        exc.length() == 1 && exc[0] == "packages/legacy",
+        msg="exclude appended",
+      )
+    }
+    _ => abort("expected Filtered from IncludeList")
+  }
+  // No filters is a no-op.
+  let same = @session.with_package_filters(base, [], [])
+  match same.scope {
+    @plan.ScopePolicy::Auto => ()
+    _ => abort("empty filters must not change the policy")
+  }
+}
+
+///|
+test "with_max_pages records the requested cap" {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let base = @session.GenerateOptions::default(
+    "run-cap", source, policy, "m", "p", "en", "1970-01-01T00:00:00Z",
+  )
+  assert_true(base.max_pages == 0, msg="default is auto")
+  let capped = @session.with_max_pages(base, 12)
+  assert_true(capped.max_pages == 12, msg="cap recorded")
+  assert_true(capped.run_id == "run-cap", msg="other options preserved")
+}
+
+///|
+test "scope degradation warning is explicit for changed and none otherwise" {
+  match @session.scope_degradation_warning("changed") {
+    Some(text) =>
+      assert_true(
+        text.contains("degraded to 'auto'"),
+        msg="warning names the degradation",
+      )
+    None => abort("changed must warn")
+  }
+  assert_true(
+    @session.scope_degradation_warning("auto") == None,
+    msg="auto does not warn",
+  )
+  assert_true(
+    @session.scope_degradation_warning("packages:pkg-a") == None,
+    msg="packages does not warn",
+  )
+}
+
+///|
+test "scope all requires the explicit allow-large-repo opt in" {
+  match @session.scope_all_requires_allow_large("all", false) {
+    Some(text) =>
+      assert_true(
+        text.contains("--allow-large-repo"),
+        msg="error names the required flag",
+      )
+    None => abort("all without the flag must be rejected")
+  }
+  assert_true(
+    @session.scope_all_requires_allow_large("all", true) == None,
+    msg="all with the flag is accepted",
+  )
+  assert_true(
+    @session.scope_all_requires_allow_large("auto", false) == None,
+    msg="auto needs no flag",
+  )
+}
+
+///|
+test "repository-limit errors classify as exit code 4 candidates" {
+  // Drive the real inventory pipeline into its file-count limit; the wrapped
+  // error must be recognised as a repo-limit rejection. The error constructors
+  // are read-only outside core, so this goes through the public pipeline.
+  let (session, _) = fake_session()
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let tight = must_spi(
+    @spi.InventoryPolicy::make([], [], 1, 1_000_000),
+    "policy",
+  )
+  let opts = @session.GenerateOptions::default(
+    "run-limit", source, tight, "model-x", "provider-x", "en", "1970-01-01T00:00:00Z",
+  )
+  match session.generate(opts, rc()) {
+    Err(@session.SessionError::UseCase(u)) =>
+      assert_true(
+        @session.usecase_error_is_repo_limit(u),
+        msg="file-count overflow is a repo limit (exit 4)",
+      )
+    Err(other) => abort("expected a use-case error, got " + other.kind())
+    Ok(_) => abort("a one-file repo limit must reject the run")
+  }
+  // A plain input error is not a repo limit (stays exit 2).
+  assert_true(
+    @session.usecase_error_is_repo_limit(
+      @usecases.UseCaseError::InvalidInput("bad"),
+    ) ==
+    false,
+    msg="input errors are not repo limits",
+  )
+}
+
+///|
+test "coverage artifacts render deterministically from one report" {
+  let (session, _) = fake_session()
+  let opts = base_opts("run-coverage-artifacts")
+  let report = must(session.generate(opts, rc()), "generate")
+  let artifacts = match @session.coverage_artifacts(opts, report) {
+    Ok(a) => a
+    Err(e) => abort("coverage artifacts: " + e.message())
+  }
+  let json1 = @session.coverage_artifacts_json(artifacts)
+  let markdown = @session.coverage_artifacts_markdown(artifacts)
+  let scope_json = @session.coverage_artifacts_scope_json(artifacts)
+  assert_true(
+    json1.contains("\"schema_version\":1"),
+    msg="coverage.json carries the schema version",
+  )
+  assert_true(json1.contains("\"eligible\":"), msg="coverage.json counts")
+  assert_true(markdown.contains("# Coverage"), msg="coverage.md has the title")
+  assert_true(
+    markdown.contains("## Scope"),
+    msg="coverage.md renders the scope explanation",
+  )
+  assert_true(
+    scope_json.contains("\"selected_packages\":"),
+    msg="scope.json lists selected packages",
+  )
+  assert_true(
+    scope_json.contains("\"deep_packages\":"),
+    msg="scope.json lists deep packages",
+  )
+  // Byte-identical on a second render from the same report (no timestamps).
+  let again = match @session.coverage_artifacts(opts, report) {
+    Ok(a) => a
+    Err(e) => abort("second render: " + e.message())
+  }
+  assert_true(
+    @session.coverage_artifacts_json(again) == json1,
+    msg="coverage.json is deterministic",
+  )
+  assert_true(
+    @session.coverage_artifacts_markdown(again) == markdown,
+    msg="coverage.md is deterministic",
+  )
+  assert_true(
+    @session.coverage_artifacts_scope_json(again) == scope_json,
+    msg="scope.json is deterministic",
+  )
+}

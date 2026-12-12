@@ -109,6 +109,9 @@ pub(all) struct GenerateOptions {
   dry_run : Bool
   budget : @runner.BudgetCaps
   scope : @plan.ScopePolicy
+  /// Page-count cap for the planner: `0` means "auto" (derived from repository
+  /// size by `core:plan`), a positive value is clamped to the 30-page hard cap.
+  max_pages : Int32
   bytes_per_token : Double
   price_per_1k : Double
   /// User-maintained price-table path that produced `price_per_1k`
@@ -146,6 +149,7 @@ pub fn GenerateOptions::default(
     dry_run: false,
     budget: @runner.BudgetCaps::unlimited(),
     scope: @plan.ScopePolicy::Auto,
+    max_pages: 0,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,

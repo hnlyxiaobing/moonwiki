@@ -65,3 +65,50 @@ test "apply_scope: included order matches deterministic graph order" {
   assert_true(inc[1].to_string() == "m", msg="m second")
   assert_true(inc[2].to_string() == "z", msg="z third")
 }
+
+///|
+test "apply_scope: IncludeList expands package globs deterministically" {
+  let graph = test_graph(["apps", "pkg-api", "pkg-shared"])
+  let result = scope_result(graph, @plan.ScopePolicy::IncludeList(["pkg-*"]))
+  let inc = result.included()
+  assert_true(inc.length() == 2, msg="two packages matched")
+  assert_true(inc[0].to_string() == "pkg-api", msg="lexicographic first")
+  assert_true(inc[1].to_string() == "pkg-shared", msg="lexicographic second")
+  assert_true(result.excluded().length() == 1, msg="apps excluded")
+}
+
+///|
+test "apply_scope: ExcludeList expands package globs" {
+  let graph = test_graph(["apps", "pkg-api", "pkg-shared"])
+  let result = scope_result(graph, @plan.ScopePolicy::ExcludeList(["pkg-*"]))
+  assert_true(result.included().length() == 1, msg="one package kept")
+  assert_true(result.included()[0].to_string() == "apps", msg="apps kept")
+}
+
+///|
+test "apply_scope: Filtered adds includes and removes excludes" {
+  let graph = test_graph(["apps", "pkg-api", "pkg-old"])
+  let result = scope_result(
+    graph,
+    @plan.ScopePolicy::Filtered(["pkg-*"], ["apps"], ["pkg-old"]),
+  )
+  let inc = result.included()
+  assert_true(inc.length() == 2, msg="two included")
+  assert_true(inc[0].to_string() == "apps", msg="force-included app")
+  assert_true(inc[1].to_string() == "pkg-api", msg="base package")
+  assert_true(result.excluded().length() == 1, msg="force-excluded pkg-old")
+}
+
+///|
+test "apply_scope: Filtered exclusion wins over inclusion" {
+  let graph = test_graph(["pkg-a", "pkg-b"])
+  let result = scope_result(
+    graph,
+    @plan.ScopePolicy::Filtered([], ["pkg-a"], ["pkg-a"]),
+  )
+  assert_true(result.included().length() == 1, msg="only pkg-b kept")
+  assert_true(
+    result.included()[0].to_string() == "pkg-b",
+    msg="the intersection is excluded",
+  )
+}

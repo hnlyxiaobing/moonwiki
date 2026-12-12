@@ -97,15 +97,15 @@ pub fn with_budget(
 /// Apply the `--scope` spec to the options.
 ///
 /// Accepted spellings (product-spec §6.2):
-///   * `auto` / `all` / `changed` — the reachable graph is planned in full
-///     (`changed` degrades to `auto`: M2 has no git-diff scope input, and the
-///     product must not guess);
-///   * `packages:<p1,p2,...>` — explicit include list of package roots;
-///   * `exclude:<p1,p2,...>` — explicit exclude list of package roots.
-///
-/// Globs inside `packages:` are not expanded in M2 (documented deviation); the
-/// pattern is passed through as an exact package root and simply matches
-/// nothing when it is not one.
+///   * `auto` / `all` — the reachable graph is planned in full (the product
+///     requires `--allow-large-repo` alongside `all`; the cli enforces that);
+///   * `changed` — degrades to `auto` (no git-diff scope input exists), and the
+///     cli must surface `scope_degradation_warning` so the degradation is
+///     explicit, never silent;
+///   * `packages:<p1,p2,...>` — include list; each entry is an exact package
+///     root or a package glob (`*`, `**`, `?`), expanded deterministically by
+///     `core:plan`;
+///   * `exclude:<p1,p2,...>` — exclude list (same glob semantics).
 pub fn with_scope(
   options : GenerateOptions,
   spec : String,
@@ -122,6 +122,286 @@ pub fn with_scope(
     return Ok({ ..options, scope: @plan.ScopePolicy::ExcludeList(list), })
   }
   Err(InvalidInput("invalid --scope value: " + spec))
+}
+
+///|
+/// The explicit warning text for a `--scope changed` degradation, or `None`
+/// when the spec does not degrade.
+///
+/// Product-spec §5.6: `changed` is only meaningful for incremental update;
+/// without a git-diff scope input the planner falls back to `auto`, and that
+/// fallback must be visible to the user (M4-12c: no silent degradation).
+pub fn scope_degradation_warning(spec : String) -> String? {
+  if spec == "changed" {
+    Some(
+      "scope 'changed' is degraded to 'auto' (no git-diff scope input is available); the whole repository is planned",
+    )
+  } else {
+    None
+  }
+}
+
+///|
+/// `--scope all` requires the explicit `--allow-large-repo` opt-in
+/// (product-spec §5.6). Returns the deterministic usage error text when the
+/// combination is invalid.
+pub fn scope_all_requires_allow_large(
+  spec : String,
+  allow_large : Bool,
+) -> String? {
+  if spec == "all" && !allow_large {
+    Some(
+      "--scope all requires --allow-large-repo (product-spec 5.6: full-range generation must be explicit)",
+    )
+  } else {
+    None
+  }
+}
+
+// ---------------------------------------------------------------------------
+// M4: page cap, package filters and scope classification
+// ---------------------------------------------------------------------------
+
+///|
+/// The 30-page hard upper bound exported for the entry layer's clamp warning
+/// (the planner itself enforces it in `with_max_pages` / `effective_page_cap`).
+pub const PAGE_HARD_CAP : Int32 = 30
+
+///|
+/// Set the page-count cap (`--max-pages <n>` / `project.max_pages`).
+///
+/// `0` keeps the automatic policy; a positive value is clamped to the 30-page
+/// hard cap inside `core:plan::effective_page_cap`.
+pub fn with_max_pages(
+  options : GenerateOptions,
+  requested : Int32,
+) -> GenerateOptions {
+  { ..options, max_pages: requested, }
+}
+
+///|
+/// Copy one string array onto another (MoonBit arrays have no `+` concat).
+fn append_strings(target : Array[String], extra : Array[String]) -> Unit {
+  for item in extra {
+    target.push(item)
+  }
+}
+
+///|
+/// Apply `--package` (force include) and `--exclude-package` (force exclude)
+/// on top of the current scope policy.
+///
+/// The result keeps the base selection (`Auto` when the policy is auto) and
+/// then adds every match of `includes`, followed by removing every match of
+/// `excludes`; exclusion always wins. Empty filter lists leave the options
+/// untouched.
+pub fn with_package_filters(
+  options : GenerateOptions,
+  includes : Array[String],
+  excludes : Array[String],
+) -> GenerateOptions {
+  if includes.length() == 0 && excludes.length() == 0 {
+    return options
+  }
+  let scope = match options.scope {
+    @plan.ScopePolicy::Auto =>
+      @plan.ScopePolicy::Filtered([], includes, excludes)
+    @plan.ScopePolicy::IncludeList(base) =>
+      @plan.ScopePolicy::Filtered(base, includes, excludes)
+    @plan.ScopePolicy::ExcludeList(base) => {
+      let merged : Array[String] = []
+      append_strings(merged, base)
+      append_strings(merged, excludes)
+      @plan.ScopePolicy::Filtered([], includes, merged)
+    }
+    @plan.ScopePolicy::Filtered(base, base_includes, base_excludes) => {
+      let merged_includes : Array[String] = []
+      append_strings(merged_includes, base_includes)
+      append_strings(merged_includes, includes)
+      let merged_excludes : Array[String] = []
+      append_strings(merged_excludes, base_excludes)
+      append_strings(merged_excludes, excludes)
+      @plan.ScopePolicy::Filtered(base, merged_includes, merged_excludes)
+    }
+  }
+  { ..options, scope, }
+}
+
+///|
+/// Whether a use-case error is a repository-limit rejection (file count, total
+/// bytes or single-file size). Product-spec §6.4 maps these to exit code 4,
+/// while other inventory errors (path conflicts, reserved names, …) stay at 3.
+pub fn usecase_error_is_repo_limit(error : UseCaseError) -> Bool {
+  match error {
+    @usecases.UseCaseError::Inventory(e) =>
+      match e {
+        @inventory.InventoryError::TooManyFiles(_, _) => true
+        @inventory.InventoryError::RepositoryTooLarge(_, _) => true
+        @inventory.InventoryError::FileTooLarge(_, _, _) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// M4: coverage.md / coverage.json / .moonwiki/scope.json artifacts
+// ---------------------------------------------------------------------------
+
+///|
+/// The three scope/coverage artifacts rendered from one plan + coverage pair.
+///
+/// `json`/`markdown` come from the same `CoverageSummary`; `scope_json` is the
+/// `ScopeManifest::to_json` blob. None of the three contains a timestamp, so
+/// equal inputs produce byte-identical files.
+pub(all) struct CoverageArtifacts {
+  json : String
+  markdown : String
+  scope_json : String
+}
+
+///|
+/// The deterministic coverage JSON blob (`wiki/coverage.json`).
+pub fn coverage_artifacts_json(self : CoverageArtifacts) -> String {
+  self.json
+}
+
+///|
+/// The deterministic coverage Markdown blob (`wiki/coverage.md`).
+pub fn coverage_artifacts_markdown(self : CoverageArtifacts) -> String {
+  self.markdown
+}
+
+///|
+/// The deterministic scope manifest JSON blob (`.moonwiki/scope.json`).
+pub fn coverage_artifacts_scope_json(self : CoverageArtifacts) -> String {
+  self.scope_json
+}
+
+///|
+/// Map a plan page kind to the deterministic scope score basis points.
+///
+/// These are the planner's static priority proxies, not the six-factor
+/// product-spec §5.6 score (the full scoring model is a documented v0.1
+/// deviation recorded in `docs/m4-delivery.md`).
+fn scope_score_of_kind(kind : @plan.PageKind) -> Int32 {
+  match kind {
+    @plan.PageKind::Architecture => 10_000
+    @plan.PageKind::Entry => 8_000
+    @plan.PageKind::CorePackage => 6_000
+    @plan.PageKind::DependencyPackage => 4_000
+    @plan.PageKind::ReferencedPackage => 2_000
+  }
+}
+
+///|
+/// Canonical package path for the scope manifest. The repository-root package
+/// has an empty internal root; `ScopeManifest` requires non-blank names and `.`
+/// is the conventional stable spelling for the root.
+fn scope_package_path(package_root : String) -> String {
+  if package_root.length() == 0 {
+    "."
+  } else {
+    package_root
+  }
+}
+
+///|
+/// Render the coverage/scope artifact bundle for a generate or update report.
+///
+/// Deterministic: no clock, no environment, no absolute path. The caller joins
+/// the three blobs into the publish transaction (state stays last).
+pub fn coverage_artifacts(
+  options : GenerateOptions,
+  report : GenerateReport,
+) -> Result[CoverageArtifacts, SessionError] {
+  coverage_artifacts_of(report.plan, report.coverage, report.snapshot, options)
+}
+
+///|
+/// Render the same bundle for an incremental update report (the update DTO is
+/// distinct from `GenerateReport`, so it gets its own entry point).
+pub fn coverage_artifacts_for_update(
+  options : GenerateOptions,
+  report : IncrementalUpdateReport,
+) -> Result[CoverageArtifacts, SessionError] {
+  coverage_artifacts_of(report.plan, report.coverage, report.snapshot, options)
+}
+
+///|
+/// Shared renderer behind both report types.
+fn coverage_artifacts_of(
+  plan : @plan.PlanResult,
+  coverage : @reporting.CoverageSummary,
+  snapshot : @model.Snapshot,
+  options : GenerateOptions,
+) -> Result[CoverageArtifacts, SessionError] {
+  let selected : Array[String] = []
+  let excluded : Array[String] = []
+  let excluded_reasons : Array[String] = []
+  let scores : Array[@reporting.PackageScore] = []
+  for page in plan.pages() {
+    let path = scope_package_path(page.package_root().to_string())
+    match
+      @reporting.PackageScore::make(path, scope_score_of_kind(page.page_kind())) {
+      Ok(score) => scores.push(score)
+      Err(e) => return Err(InvalidInput(e.message()))
+    }
+    if page.included() {
+      selected.push(path)
+    } else {
+      excluded.push(path)
+      excluded_reasons.push(
+        match page.exclude_reason() {
+          Some(reason) => reason
+          None => "excluded by scope policy"
+        },
+      )
+    }
+  }
+  let exclusions : Array[@reporting.ScopeExclusion] = []
+  let mut i = 0
+  while i < excluded.length() {
+    match @reporting.ScopeExclusion::make(excluded[i], excluded_reasons[i]) {
+      Ok(record) => exclusions.push(record)
+      Err(e) => return Err(InvalidInput(e.message()))
+    }
+    i = i + 1
+  }
+  let mode = match options.scope {
+    @plan.ScopePolicy::IncludeList(_) => @reporting.ScopeMode::Packages
+    @plan.ScopePolicy::Filtered(_, includes, _) =>
+      if includes.length() > 0 {
+        @reporting.ScopeMode::Packages
+      } else {
+        @reporting.ScopeMode::Auto
+      }
+    _ => @reporting.ScopeMode::Auto
+  }
+  let contracted = match plan.outcome() {
+    @plan.PlanOutcome::Full => false
+    @plan.PlanOutcome::Partial(_) => true
+  }
+  let manifest = match
+    @reporting.ScopeManifest::make(
+      1,
+      mode,
+      selected,
+      exclusions,
+      selected.copy(),
+      [],
+      scores,
+      @plan.effective_page_cap(snapshot, options.max_pages),
+      contracted,
+    ) {
+    Ok(m) => m
+    Err(e) => return Err(InvalidInput(e.message()))
+  }
+  Ok(CoverageArtifacts::{
+    json: coverage.to_json(),
+    markdown: @reporting.coverage_markdown(coverage, Some(manifest)),
+    scope_json: manifest.to_json(),
+  })
 }
 
 ///|

@@ -6,14 +6,25 @@
 /// (strings parsed by `@graph.PackagePath::parse`, silently ignored if a
 /// root is absent from the graph); `ExcludeList` drops listed roots while
 /// keeping everything else that `Auto` would include.
+///
+/// `IncludeList` / `ExcludeList` / `Filtered` entries may be globs
+/// (`*`, `**`, `?`) matched against the canonical package-root string; a
+/// pattern without glob characters keeps the exact-root semantics.
 #derive(Eq, Debug)
 pub(all) enum ScopePolicy {
   /// Include every recognised package in graph order.
   Auto
-  /// Include only these explicit package roots (missing roots are ignored).
+  /// Include only these explicit package roots / package globs (missing roots
+  /// are ignored).
   IncludeList(Array[String])
-  /// Exclude these package roots from the default scope.
+  /// Exclude these package roots / package globs from the default scope.
   ExcludeList(Array[String])
+  /// Force-include / force-exclude composition on top of a base scope.
+  ///
+  /// The first list is the base selection (empty = `Auto`, i.e. every
+  /// recognised package); `includes` adds matching packages, then `excludes`
+  /// removes matching packages. Exclusion always wins over inclusion.
+  Filtered(Array[String], Array[String], Array[String])
 }
 
 ///|

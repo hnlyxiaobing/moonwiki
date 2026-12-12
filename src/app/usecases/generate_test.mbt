@@ -164,6 +164,27 @@ test "generate full pipeline commits state and settles actual usage" {
   if report.report == None {
     abort("expected a rendered report")
   }
+  // Audit P0-4: the rendered report carries structured per-page dispositions
+  // that cover every page produced by this run.
+  match report.report {
+    Some(rep) => {
+      let outcomes = rep.pages().page_outcomes()
+      if outcomes.length() != report.pages.length() {
+        abort(
+          "page_outcomes must cover every page: got " +
+          outcomes.length().to_string() +
+          ", pages=" +
+          report.pages.length().to_string(),
+        )
+      }
+      for outcome in outcomes {
+        if outcome.status().token().length() == 0 {
+          abort("page outcome must have a disposition token")
+        }
+      }
+    }
+    None => ()
+  }
   let expected_tokens = calls.to_int64() * 150L
   if report.committed_tokens != expected_tokens {
     abort(
@@ -539,6 +560,62 @@ test "generate withholds unsafe or malformed provider output" {
       msg="report records the withhold category",
     )
   }
+}
+
+///|
+test "generate renders a PageIr JSON body into Markdown with frontmatter" {
+  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Hello body.\"}]}"
+  let git = gen_git([gen_file("README.md", "# Demo\n\nA demo repository.\n")])
+  let script = gen_script(ir, 1)
+  let mut extra = 0
+  while extra < 4 {
+    script.push(model_resp("# Page\n\nbody"))
+    extra = extra + 1
+  }
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate ok",
+  )
+  let mut found = false
+  for page in report.pages {
+    if page.success {
+      match page.ir_json {
+        Some(_) => {
+          found = true
+          // Audit P0-3: a valid IR body is rendered, never published as raw JSON.
+          assert_true(
+            page.markdown.has_prefix("---\n"),
+            msg="frontmatter first: " + page.markdown,
+          )
+          assert_true(
+            page.markdown.contains("title: \"Overview\""),
+            msg="title comes from the IR heading: " + page.markdown,
+          )
+          assert_true(
+            page.markdown.contains("sources: []"),
+            msg="sources frontmatter present: " + page.markdown,
+          )
+          assert_true(
+            !page.markdown.contains("\"schema_version\""),
+            msg="raw IR JSON is never published: " + page.markdown,
+          )
+        }
+        None => ()
+      }
+    }
+  }
+  assert_true(found, msg="a page carried IR and was rendered")
 }
 
 ///|

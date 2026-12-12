@@ -301,21 +301,36 @@ pub fn[
             }
             None => ()
           }
-          let (markdown, val_ok) = process_page_output(
-            resp.text(),
-            snapshot,
-            evidence,
-            base,
-            page_plan,
-          )
-          let fingerprint = @context.stable_hash(markdown)
+          let processed = match
+            process_page_output(
+              resp.text(),
+              snapshot,
+              evidence,
+              base,
+              page_plan,
+            ) {
+            Ok(value) => value
+            Err(reason) => {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                root_str + ": model output withheld (" + reason + ")",
+              )
+              regenerated.push(
+                failed_page(page_plan, "output withheld: " + reason),
+              )
+              seq[0] = seq[0] + 1
+              continue
+            }
+          }
+          let fingerprint = @context.stable_hash(processed.markdown)
           regenerated.push(GeneratedPage::{
             page_id: root_str,
             package_root: root_str,
-            markdown,
+            markdown: processed.markdown,
             fingerprint,
-            validation_ok: val_ok,
+            validation_ok: processed.validation_ok,
             success: true,
+            ir_json: processed.ir_json,
           })
           match scheduler.dag().mark_settled(node_id) {
             Err(e) => return Err(from_runner(e))
@@ -496,6 +511,15 @@ fn build_update_report(
   let page_report = match
     @reporting.PageReport::make(planned, written, failed) {
     Ok(r) => r
+    Err(e) => return Err(from_reporting(e))
+  }
+  // Audit P0-4: structured per-page dispositions (additive schema-v1 member).
+  let outcomes = match page_outcomes_for(planned, written, failed, [], []) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let page_report = match page_report.with_page_outcomes(outcomes) {
+    Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
   let phases = match @reporting.PhaseTiming::make("update", 0L) {
@@ -1439,6 +1463,8 @@ pub fn[
         plan_result,
         [],
         [],
+        preserved,
+        [],
         coverage,
         ledger,
         warnings,
@@ -1660,23 +1686,38 @@ pub fn[
               continue
             }
             None => {
-              let (markdown, val_ok) = process_page_output(
-                resp.text(),
-                snapshot,
-                evidence,
-                base,
-                page_plan,
-              )
+              let processed = match
+                process_page_output(
+                  resp.text(),
+                  snapshot,
+                  evidence,
+                  base,
+                  page_plan,
+                ) {
+                Ok(value) => value
+                Err(reason) => {
+                  let _ = scheduler.dag().cancel_node(node_id)
+                  warnings.push(
+                    root_str + ": model output withheld (" + reason + ")",
+                  )
+                  regenerated.push(
+                    failed_page(page_plan, "output withheld: " + reason),
+                  )
+                  seq[0] = seq[0] + 1
+                  continue
+                }
+              }
               // Advisory content hash for the outcome; the api state builder
               // recomputes the schema-v1 content digest from the published markdown.
-              let content_hash = @context.stable_hash(markdown)
+              let content_hash = @context.stable_hash(processed.markdown)
               regenerated.push(GeneratedPage::{
                 page_id,
                 package_root: root_str,
-                markdown,
+                markdown: processed.markdown,
                 fingerprint: content_hash,
-                validation_ok: val_ok,
+                validation_ok: processed.validation_ok,
                 success: true,
+                ir_json: processed.ir_json,
               })
               outcomes.push(UpdatePageOutcome::{
                 page_id,
@@ -1778,8 +1819,9 @@ pub fn[
   // 9. Reporting.
   let report = match
     build_incremental_report(
-      base, snapshot, change_report, plan_result, invalidated, regenerated, coverage,
-      ledger, warnings, total_input, total_output, partial, cost_capped, false,
+      base, snapshot, change_report, plan_result, invalidated, regenerated, preserved,
+      manual_preserved, coverage, ledger, warnings, total_input, total_output, partial,
+      cost_capped, false,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -1844,6 +1886,8 @@ fn build_incremental_report(
   plan_result : @plan.PlanResult,
   planned : Array[String],
   regenerated : Array[GeneratedPage],
+  preserved : Array[String],
+  manual_preserved : Array[String],
   coverage : @reporting.CoverageSummary,
   ledger : @runner.BudgetLedger,
   warnings : Array[String],
@@ -1865,6 +1909,17 @@ fn build_incremental_report(
   let page_report = match
     @reporting.PageReport::make(planned, written, failed) {
     Ok(r) => r
+    Err(e) => return Err(from_reporting(e))
+  }
+  // Audit P0-4: structured per-page dispositions across the whole plan
+  // (delta + carried-forward + manual-preserved), additive schema-v1 member.
+  let outcomes = match
+    page_outcomes_for(planned, written, failed, preserved, manual_preserved) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let page_report = match page_report.with_page_outcomes(outcomes) {
+    Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
   let phases = match @reporting.PhaseTiming::make("update", 0L) {

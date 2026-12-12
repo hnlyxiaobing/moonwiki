@@ -228,6 +228,7 @@ pub(all) struct GeneratedPage {
   fingerprint : String
   validation_ok : Bool
   success : Bool
+  ir_json : String?
 }
 
 pub(all) struct IncrementalPageProvenance {
@@ -287,6 +288,7 @@ pub(all) struct IndexReport {
   files_indexed : Int32
   files_eligible : Int32
   partial : Bool
+  evidence : Array[@model.Evidence]
 }
 
 #derive(Eq, @debug.Debug)

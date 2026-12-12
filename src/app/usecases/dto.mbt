@@ -169,6 +169,12 @@ pub fn GenerateOptions::default(
 /// body; `validation_ok` mirrors the document-layer report; `success` is
 /// false when the page could not be produced (model failure, budget,
 /// cancellation) and a placeholder was emitted instead.
+///
+/// `ir_json` is the strict PageIr JSON the model returned when the body parsed
+/// as IR (audit P0-1/P0-3). It drives reference validation and the rendered
+/// Markdown, and is persisted as a sidecar so `mw validate` can re-check the
+/// same references. `None` means the body was a plain Markdown fallback whose
+/// citations were not machine-verified.
 #derive(@debug.Debug)
 pub(all) struct GeneratedPage {
   page_id : String
@@ -177,6 +183,7 @@ pub(all) struct GeneratedPage {
   fingerprint : String
   validation_ok : Bool
   success : Bool
+  ir_json : String?
 }
 
 ///|
@@ -325,9 +332,10 @@ pub(all) struct ValidatePageInput {
 }
 
 ///|
-/// Per-page validation outcome. `unverified` is true when no snapshot was
-/// supplied, so source-line / reference checks could not run (architecture
-/// §6.3: validate must not claim a full pass in that case).
+/// Per-page validation outcome. `unverified` is true when source-line /
+/// reference checks could not run for this page (no snapshot, empty evidence
+/// pool, or no parseable PageIr JSON), so validate never claims a full pass it
+/// did not perform (architecture §6.3).
 pub(all) struct PageValidationResult {
   page_id : String
   is_ok : Bool
@@ -340,7 +348,8 @@ pub(all) struct PageValidationResult {
 /// Inputs for the `validate` use case. `snapshot` is optional: when `None`,
 /// only markdown structure + internal links are validated and every result is
 /// marked `unverified`. `evidence` is the evidence list used by
-/// `document.validate_references`; when empty, reference checks are skipped.
+/// `document.validate_references`; when empty, reference checks cannot run and
+/// every page is likewise marked `unverified`.
 pub(all) struct ValidateOptions {
   run_id : String
   pages : Array[ValidatePageInput]
@@ -422,6 +431,10 @@ pub(all) struct IndexReport {
   files_indexed : Int32
   files_eligible : Int32
   partial : Bool
+  /// The evidence pool derived from the rebuilt chunks. `mw validate` reuses it
+  /// so reference checks can run without re-chunking (audit P0-2). Additive to
+  /// the `api:session@v2` re-export surface.
+  evidence : Array[@model.Evidence]
 }
 
 // ---------------------------------------------------------------------------

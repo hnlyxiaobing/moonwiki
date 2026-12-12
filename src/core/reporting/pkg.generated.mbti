@@ -102,14 +102,36 @@ pub fn PackageScore::package_path(Self) -> String
 pub fn PackageScore::score_basis_points(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
+pub struct PageOutcome {
+  page_id : String
+  status : PageOutcomeStatus
+}
+pub fn PageOutcome::make(String, PageOutcomeStatus) -> Result[Self, ReportingError]
+pub fn PageOutcome::page_id(Self) -> String
+pub fn PageOutcome::status(Self) -> PageOutcomeStatus
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PageOutcomeStatus {
+  Generated
+  Preserved
+  Manual
+  Pending
+  Failed
+}
+pub fn PageOutcomeStatus::token(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub struct PageReport {
   planned : Array[String]
   written : Array[String]
   failed : Array[String]
+  page_outcomes : Array[PageOutcome]
 }
 pub fn PageReport::failed(Self) -> ArrayView[String]
 pub fn PageReport::make(Array[String], Array[String], Array[String]) -> Result[Self, ReportingError]
+pub fn PageReport::page_outcomes(Self) -> ArrayView[PageOutcome]
 pub fn PageReport::planned(Self) -> ArrayView[String]
+pub fn PageReport::with_page_outcomes(Self, Array[PageOutcome]) -> Result[Self, ReportingError]
 pub fn PageReport::written(Self) -> ArrayView[String]
 
 #derive(Eq, @debug.Debug)
@@ -209,6 +231,7 @@ pub enum ReportingError {
   CredentialInUrl
   InconsistentIndexMode(String)
   InvalidScope(String)
+  DuplicatePageOutcome(String)
 }
 pub fn ReportingError::message(Self) -> String
 

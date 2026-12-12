@@ -645,6 +645,44 @@ test "AC-7 contrast: a valid citation + valid Mermaid passes validate (exit 0)" 
   session.close()
 }
 
+///|
+test "validate runs reference checks when a PageIr sidecar is present" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("wiki/00-page.md", ac_page(0)))
+  // A sidecar carrying a claim-free PageIr. Its presence makes validate run
+  // reference checks (audit P0-2); the page must NOT be reported unverified.
+  files.push(
+    (
+      ".moonwiki/ir/00-page.json", "{\"schema_version\":1,\"page_id\":\"page\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"body\"}]}",
+    ),
+  )
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_validate_flags(["mw", "validate", ".", "--out", "wiki"])
+  let _outcome = @cli.run_validate_fake(flags, fs, session, io)
+  assert_true(
+    !ac_lines_contain(err, "validation is unverified"),
+    msg="sidecar present => reference checks ran => not unverified",
+  )
+  session.close()
+}
+
+///|
+test "validate reports unverified when no PageIr sidecar exists" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("wiki/00-page.md", ac_page(0)))
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_validate_flags(["mw", "validate", ".", "--out", "wiki"])
+  let outcome = @cli.run_validate_fake(flags, fs, session, io)
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="no IR => only link checks")
+  assert_true(
+    ac_lines_contain(err, "validation is unverified"),
+    msg="no sidecar => references cannot run => unverified warning",
+  )
+  session.close()
+}
+
 // ---------------------------------------------------------------------------
 // AC-10: provider / proxy / CA / token-env parsing + credential non-leakage
 // (real proxy/CA/intranet end-to-end stays unverified: it needs a live

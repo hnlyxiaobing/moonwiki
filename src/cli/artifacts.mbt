@@ -27,6 +27,12 @@
 // report blob is written verbatim.
 
 ///|
+/// Workspace-relative directory holding per-page PageIr sidecars. `mw validate`
+/// reads them so reference checks can run against the same IR the page was
+/// rendered from (audit P0-1/P0-2). Repository-relative, like `.moonwiki/state.json`.
+let workspace_ir_dir : String = ".moonwiki/ir"
+
+///|
 /// One accepted page in navigation order.
 struct NavEntry {
   title : String
@@ -117,15 +123,23 @@ fn artifact_pages(
     for page in report.pages {
       if !found && page.success && page.package_root == page_id {
         found = true
-        let file = page_ordinal(entries.length()) +
-          "-" +
-          page_slug(page_id) +
-          ".md"
+        let base = page_ordinal(entries.length()) + "-" + page_slug(page_id)
+        let file = base + ".md"
         let path = out_dir + "/" + file
         artifacts.push(@session.PublishArtifact::{
           relative: path,
           content: page.markdown,
         })
+        // Audit P0-1/P0-2: persist the strict PageIr next to the page so
+        // `mw validate` can re-run reference checks without the model.
+        match page.ir_json {
+          Some(ir_json) =>
+            artifacts.push(@session.PublishArtifact::{
+              relative: workspace_ir_dir + "/" + base + ".json",
+              content: ir_json,
+            })
+          None => ()
+        }
         entries.push(NavEntry::{
           title: page_title(page.markdown, page_id),
           file,
@@ -271,6 +285,14 @@ fn update_artifacts(
         body = Some(page.markdown)
       }
     }
+    // Track the regenerated page IR (if any) so the sidecar can be written;
+    // a preserved page was not regenerated, so it carries no fresh IR.
+    let mut page_ir : String? = None
+    for page in report.regenerated {
+      if page.success && page.page_id == page_id {
+        page_ir = page.ir_json
+      }
+    }
     if body == None {
       for (id, markdown) in preserved_markdown {
         if id == page_id {
@@ -281,14 +303,21 @@ fn update_artifacts(
     match body {
       None => ()
       Some(markdown) => {
-        let file = page_ordinal(entries.length()) +
-          "-" +
-          page_slug(page_id) +
-          ".md"
+        let base = page_ordinal(entries.length()) + "-" + page_slug(page_id)
+        let file = base + ".md"
         artifacts.push(@session.PublishArtifact::{
           relative: out_dir + "/" + file,
           content: markdown,
         })
+        // Audit P0-1/P0-2: persist the regenerated PageIr as a sidecar.
+        match page_ir {
+          Some(ir_json) =>
+            artifacts.push(@session.PublishArtifact::{
+              relative: workspace_ir_dir + "/" + base + ".json",
+              content: ir_json,
+            })
+          None => ()
+        }
         entries.push(NavEntry::{
           title: page_title(markdown, page_id),
           file,

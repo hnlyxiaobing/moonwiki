@@ -48,6 +48,159 @@ test "validate flags unsafe markdown and degrades without a snapshot" {
 }
 
 ///|
+/// One eligible source file for the validate reference fixtures.
+fn val_entry(name : String) -> @model.FileEntry {
+  let path = match @model.RepoPath::parse("src/" + name) {
+    Ok(p) => p
+    Err(e) => abort("validate fixture path: " + e.message())
+  }
+  match
+    @model.FileEntry::make(
+      path,
+      10,
+      "moonbit",
+      @model.FileKind::Source,
+      "h-" + name,
+      true,
+      None,
+      @model.Sensitivity::Normal,
+    ) {
+    Ok(e) => e
+    Err(e) => abort("validate fixture entry: " + e.message())
+  }
+}
+
+///|
+/// A Git snapshot with one eligible file per supplied name.
+fn val_snapshot(names : Array[String]) -> @model.Snapshot {
+  let entries : Array[@model.FileEntry] = []
+  for name in names {
+    entries.push(val_entry(name))
+  }
+  match
+    @model.Snapshot::make(
+      "snap",
+      Some("commit1"),
+      @model.SourceKind::Git,
+      "",
+      "pol",
+      "man",
+      entries,
+    ) {
+    Ok(s) => s
+    Err(e) => abort("validate fixture snapshot: " + e.message())
+  }
+}
+
+///|
+/// Evidence anchored on `src/<name>` with the matching content hash.
+fn val_evidence(id : String, name : String) -> @model.Evidence {
+  let path = match @model.RepoPath::parse("src/" + name) {
+    Ok(p) => p
+    Err(e) => abort("validate fixture evidence path: " + e.message())
+  }
+  match @model.Evidence::make(id, path, 1, 2, "h-" + name, "ex-" + id) {
+    Ok(e) => e
+    Err(e) => abort("validate fixture evidence: " + e.message())
+  }
+}
+
+///|
+/// PageIr JSON whose single fact claim carries the supplied evidence id.
+fn val_ir_json(evidence_id : String) -> String {
+  "{\"schema_version\":1,\"page_id\":\"p1\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"fact text\",\"evidence_ids\":[\"" +
+  evidence_id +
+  "\"]}]}"
+}
+
+///|
+/// P0-2: a snapshot without an evidence pool cannot run reference checks, so
+/// every page must be reported `unverified` instead of silently passing.
+test "validate marks pages unverified when the evidence pool is empty" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let token = @spi.FakeCancellationToken::make()
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val-empty-evidence",
+    pages: [
+      @usecases.ValidatePageInput::{
+        page_id: "p1",
+        markdown: "# Clean page\n\nBody.",
+        ir_json: Some(val_ir_json("ghost")),
+      },
+    ],
+    snapshot: Some(val_snapshot(["a"])),
+    evidence: [],
+    allowed_paths: [],
+  }
+  let report = must(@usecases.validate(services, opts, token), "validate ok")
+  assert_true(
+    report.unverified,
+    msg="empty evidence => references cannot run => report unverified",
+  )
+  assert_true(
+    report.page_results[0].unverified,
+    msg="page marked unverified when references could not run",
+  )
+}
+
+///|
+/// P0-2: with a snapshot + evidence + parseable IR, reference validation runs
+/// for real: a fact citing an unknown id is caught, and the result is NOT
+/// unverified.
+test "validate actually runs reference checks with snapshot + evidence + IR" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let token = @spi.FakeCancellationToken::make()
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val-refs",
+    pages: [
+      @usecases.ValidatePageInput::{
+        page_id: "p1",
+        markdown: "# Clean page\n\nBody.",
+        ir_json: Some(val_ir_json("ghost")),
+      },
+    ],
+    snapshot: Some(val_snapshot(["a"])),
+    evidence: [val_evidence("ev-a", "a")],
+    allowed_paths: [],
+  }
+  let report = must(@usecases.validate(services, opts, token), "validate ok")
+  assert_true(!report.unverified, msg="references ran => not unverified")
+  assert_true(
+    !report.page_results[0].is_ok,
+    msg="fabricated evidence id caught",
+  )
+  assert_true(
+    report.page_results[0].error_count >= 1,
+    msg="unknown evidence id is an error",
+  )
+}
+
+///|
+test "validate accepts a fact whose evidence id is in the pool" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let token = @spi.FakeCancellationToken::make()
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val-refs-ok",
+    pages: [
+      @usecases.ValidatePageInput::{
+        page_id: "p1",
+        markdown: "# Clean page\n\nBody.",
+        ir_json: Some(val_ir_json("ev-a")),
+      },
+    ],
+    snapshot: Some(val_snapshot(["a"])),
+    evidence: [val_evidence("ev-a", "a")],
+    allowed_paths: [],
+  }
+  let report = must(@usecases.validate(services, opts, token), "validate ok")
+  assert_true(!report.unverified, msg="references ran => not unverified")
+  assert_true(report.page_results[0].is_ok, msg="whitelisted evidence accepted")
+}
+
+///|
 test "validate propagates cancellation" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)

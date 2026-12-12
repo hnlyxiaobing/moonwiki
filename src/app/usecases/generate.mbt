@@ -287,21 +287,39 @@ pub fn[
               continue
             }
             None => {
-              let (markdown, val_ok) = process_page_output(
-                resp.text(),
-                snapshot,
-                evidence,
-                options,
-                page_plan,
-              )
-              let fingerprint = @context.stable_hash(markdown)
+              let processed = match
+                process_page_output(
+                  resp.text(),
+                  snapshot,
+                  evidence,
+                  options,
+                  page_plan,
+                ) {
+                Ok(value) => value
+                Err(reason) => {
+                  let _ = scheduler.dag().cancel_node(node_id)
+                  warnings.push(
+                    page_plan.package_root().to_string() +
+                    ": model output withheld (" +
+                    reason +
+                    ")",
+                  )
+                  pages.push(
+                    failed_page(page_plan, "output withheld: " + reason),
+                  )
+                  seq[0] = seq[0] + 1
+                  continue
+                }
+              }
+              let fingerprint = @context.stable_hash(processed.markdown)
               pages.push(GeneratedPage::{
                 page_id: canonical_page_id(page_plan.package_root().to_string()),
                 package_root: page_plan.package_root().to_string(),
-                markdown,
+                markdown: processed.markdown,
                 fingerprint,
-                validation_ok: val_ok,
+                validation_ok: processed.validation_ok,
                 success: true,
+                ir_json: processed.ir_json,
               })
               match scheduler.dag().mark_settled(node_id) {
                 Err(e) => return Err(from_runner(e))
@@ -690,26 +708,170 @@ fn build_model_request(
 }
 
 ///|
-/// Process one model response into a rendered markdown page + a validation
-/// ok flag. Link validation runs on the raw markdown; reference validation
-/// runs when the output parses as PageIr JSON (otherwise an empty report is
-/// merged — model output format differs by provider, M1 does not hard-fail on
-/// an unparseable body so long as the model returned a response).
+/// A model response processed into a publishable page.
+priv struct ProcessedPage {
+  markdown : String
+  validation_ok : Bool
+  ir_json : String?
+}
+
+///|
+/// Title for a rendered page: the first IR heading, else the canonical page id.
+fn ir_page_title(ir : @document.PageIr, package_root : String) -> String {
+  for block in ir.blocks() {
+    match block {
+      @document.Block::Heading(heading) =>
+        if heading.text().length() > 0 {
+          return heading.text()
+        }
+      _ => ()
+    }
+  }
+  canonical_page_id(package_root)
+}
+
+///|
+/// Push `path` onto `out` unless an equal path is already present.
+fn push_source_if_new(
+  out : Array[@model.RepoPath],
+  path : @model.RepoPath,
+) -> Unit {
+  let candidate = path.to_string()
+  for existing in out {
+    if existing.to_string() == candidate {
+      return
+    }
+  }
+  out.push(path)
+}
+
+///|
+/// Resolve the evidence ids a page cites against the caller evidence pool and
+/// return the accepted source paths (the whitelist-resolved citations).
+///
+/// Only ids that pass `Snapshot::check_evidence` contribute a source, so a
+/// fabricated or stale citation can never enter the rendered frontmatter.
+fn accepted_sources(
+  ir : @document.PageIr,
+  snapshot : @model.Snapshot,
+  evidence : Array[@model.Evidence],
+) -> Array[@model.RepoPath] {
+  let out : Array[@model.RepoPath] = []
+  for block in ir.blocks() {
+    match block {
+      @document.Block::Claim(claim) =>
+        for evidence_id in claim.evidence_ids() {
+          let mut matched : @model.Evidence? = None
+          for candidate in evidence {
+            if candidate.evidence_id() == evidence_id {
+              matched = Some(candidate)
+              break
+            }
+          }
+          match matched {
+            Some(found) =>
+              match snapshot.check_evidence(found) {
+                Ok(_) => push_source_if_new(out, found.path())
+                Err(_) => ()
+              }
+            None => ()
+          }
+        }
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+/// Render a parsed PageIr into a complete Markdown page (system-injected
+/// frontmatter with the whitelist-resolved `sources`, then the escaped body).
+///
+/// The context is built entirely from trusted inputs: the plan (title/slug/
+/// order), the caller-supplied run metadata (generated_at/model/language) and
+/// the evidence whitelist. A body that is not parseable IR never reaches this
+/// function, so the raw provider JSON is never published.
+fn render_ir_page(
+  ir : @document.PageIr,
+  snapshot : @model.Snapshot,
+  evidence : Array[@model.Evidence],
+  options : GenerateOptions,
+  page_plan : @plan.PagePlan,
+) -> Result[String, String] {
+  let package_root = page_plan.package_root().to_string()
+  // LocalDirectory snapshots have no commit; a stable placeholder keeps the
+  // frontmatter honest instead of claiming a commit the inventory never saw.
+  let commit = match snapshot.commit() {
+    Some(value) => if value.length() > 0 { value } else { "local" }
+    None => "local"
+  }
+  let generated_at = if options.generated_at.length() > 0 {
+    options.generated_at
+  } else {
+    "1970-01-01T00:00:00Z"
+  }
+  let context = match
+    @document.RenderContext::make(
+      ir_page_title(ir, package_root),
+      canonical_page_id(package_root),
+      page_plan.priority(),
+      generated_at,
+      commit,
+      options.model_name,
+      options.language,
+      ir.confidence(),
+      accepted_sources(ir, snapshot, evidence),
+    ) {
+    Ok(value) => value
+    Err(e) => return Err("render-context: " + e.message())
+  }
+  Ok(context.render_page(ir))
+}
+
+///|
+/// Process one model response into a publishable page (audit P0-1/P0-3).
+///
+/// A strict PageIr JSON body is validated against the evidence whitelist and
+/// rendered through `RenderContext::render_page`, so the artifact is Markdown
+/// with frontmatter and source citations -- never the raw provider JSON. A
+/// plain Markdown body (the default, offline-compatible fallback) passes
+/// through after link validation with `ir_json = None`.
+///
+/// Returns `Err(reason)` when a parseable IR cannot be rendered; the caller
+/// withholds that page (a malformed/unsafe body is never published).
 fn process_page_output(
   body : String,
   snapshot : @model.Snapshot,
   evidence : Array[@model.Evidence],
-  _options : GenerateOptions,
-  _page_plan : @plan.PagePlan,
-) -> (String, Bool) {
+  options : GenerateOptions,
+  page_plan : @plan.PagePlan,
+) -> Result[ProcessedPage, String] {
   let allowed = eligible_paths(snapshot)
-  let link_report = @document.validate_markdown_links(body, allowed)
-  let ref_report = match @document.PageIr::parse_json(body) {
-    Ok(ir) => @document.validate_references(ir, snapshot, evidence)
-    Err(_) => @document.ValidationReport::empty()
+  match @document.PageIr::parse_json(body) {
+    Ok(ir) => {
+      let markdown = match
+        render_ir_page(ir, snapshot, evidence, options, page_plan) {
+        Ok(value) => value
+        Err(reason) => return Err(reason)
+      }
+      let link_report = @document.validate_markdown_links(markdown, allowed)
+      let ref_report = @document.validate_references(ir, snapshot, evidence)
+      let merged = link_report.merge(ref_report)
+      Ok(ProcessedPage::{
+        markdown,
+        validation_ok: merged.is_ok(),
+        ir_json: Some(body.trim().to_owned()),
+      })
+    }
+    Err(_) => {
+      let link_report = @document.validate_markdown_links(body, allowed)
+      Ok(ProcessedPage::{
+        markdown: body,
+        validation_ok: link_report.is_ok(),
+        ir_json: None,
+      })
+    }
   }
-  let merged = link_report.merge(ref_report)
-  (body, merged.is_ok())
 }
 
 ///|
@@ -809,6 +971,7 @@ fn failed_page(page_plan : @plan.PagePlan, reason : String) -> GeneratedPage {
     fingerprint: @context.stable_hash(reason),
     validation_ok: false,
     success: false,
+    ir_json: None,
   }
 }
 
@@ -930,6 +1093,96 @@ fn attach_pricing_provenance(
 }
 
 ///|
+/// True when `items` contains `value` (linear; page sets are tiny).
+fn has_str(items : Array[String], value : String) -> Bool {
+  for item in items {
+    if item == value {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Append `value` unless already present (keeps the first occurrence).
+fn push_unique(items : Array[String], value : String) -> Unit {
+  if !has_str(items, value) {
+    items.push(value)
+  }
+}
+
+///|
+/// Build the structured per-page outcomes for `report.json` (audit P0-4).
+///
+/// Covers every page the run has a disposition for: the plan delta plus any
+/// carried-forward (`preserved`) or manual-edit-preserved (`manual`) pages.
+/// Precedence is `manual > preserved > failed > generated > pending`, so a page
+/// that was both planned and preserved is classified by its preservation.
+fn page_outcomes_for(
+  planned : Array[String],
+  written : Array[String],
+  failed : Array[String],
+  preserved : Array[String],
+  manual : Array[String],
+) -> Result[Array[@reporting.PageOutcome], UseCaseError] {
+  // Canonicalize every id first: update records raw package roots ("" for the
+  // repository root) in some arrays while the report/plan use the public page
+  // id ("overview"). One canonical identity keeps the membership test correct
+  // and keeps an empty root from failing PageOutcome::make.
+  let planned_ids = canonical_ids(planned)
+  let written_ids = canonical_ids(written)
+  let failed_ids = canonical_ids(failed)
+  let preserved_ids = canonical_ids(preserved)
+  let manual_ids = canonical_ids(manual)
+  let ids : Array[String] = []
+  for id in planned_ids {
+    push_unique(ids, id)
+  }
+  for id in written_ids {
+    push_unique(ids, id)
+  }
+  for id in failed_ids {
+    push_unique(ids, id)
+  }
+  for id in preserved_ids {
+    push_unique(ids, id)
+  }
+  for id in manual_ids {
+    push_unique(ids, id)
+  }
+  let out : Array[@reporting.PageOutcome] = []
+  for id in ids {
+    let status = if has_str(manual_ids, id) {
+      @reporting.PageOutcomeStatus::Manual
+    } else if has_str(preserved_ids, id) {
+      @reporting.PageOutcomeStatus::Preserved
+    } else if has_str(failed_ids, id) {
+      @reporting.PageOutcomeStatus::Failed
+    } else if has_str(written_ids, id) {
+      @reporting.PageOutcomeStatus::Generated
+    } else {
+      @reporting.PageOutcomeStatus::Pending
+    }
+    let outcome = match @reporting.PageOutcome::make(id, status) {
+      Ok(value) => value
+      Err(e) => return Err(from_reporting(e))
+    }
+    out.push(outcome)
+  }
+  Ok(out)
+}
+
+///|
+/// Map raw page identities through `canonical_page_id` and de-duplicate.
+fn canonical_ids(items : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for item in items {
+    push_unique(out, canonical_page_id(item))
+  }
+  out
+}
+
+///|
 /// Assemble the reporting Report. Phase timing is 0 in M1 (no wall-clock
 /// injected); the report is otherwise faithful to the run outcome.
 fn build_report(
@@ -961,6 +1214,15 @@ fn build_report(
   let pr_r = @reporting.PageReport::make(planned, written, failed)
   let page_report = match pr_r {
     Ok(r) => r
+    Err(e) => return Err(from_reporting(e))
+  }
+  // Audit P0-4: structured per-page dispositions (additive schema-v1 member).
+  let outcomes = match page_outcomes_for(planned, written, failed, [], []) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let page_report = match page_report.with_page_outcomes(outcomes) {
+    Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
   let ph_r = @reporting.PhaseTiming::make("generate", 0L)

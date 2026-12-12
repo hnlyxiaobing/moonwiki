@@ -68,6 +68,12 @@ pub fn[
       "chunks=" + chunks.length().to_string(),
     ),
   )
+  // Derive the evidence pool from the same chunks so `mw validate` can run
+  // reference checks against the published IR without re-chunking (P0-2).
+  let evidence = match build_evidence(chunks) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
   Ok(IndexReport::{
     run_id: options.run_id,
     snapshot,
@@ -75,5 +81,6 @@ pub fn[
     files_indexed,
     files_eligible: eligible,
     partial,
+    evidence,
   })
 }

@@ -167,6 +167,78 @@ pub fn PricingProvenance::updated_at(self : PricingProvenance) -> String {
 }
 
 ///|
+/// Structured per-page disposition, written to `pages.page_outcomes` in
+/// `report.json`. This is an additive schema-v1 field: the existing
+/// `planned`/`written`/`failed` arrays keep their meaning and order.
+///
+/// `preserved` (a carried-forward page the run did not rewrite) and `manual`
+/// (a page whose manual edit was preserved and still needs review) are
+/// distinct from `generated`, so downstream consumers can tell why a page was
+/// not regenerated.
+#derive(Eq, Debug)
+pub(all) enum PageOutcomeStatus {
+  /// The page was generated (or successfully rewritten) in this run.
+  Generated
+  /// The page was carried forward untouched from a previous run.
+  Preserved
+  /// The page had a manual edit that was preserved; it still needs review.
+  Manual
+  /// The page was planned but not produced; a later run must retry it.
+  Pending
+  /// The page could not be produced and a placeholder was recorded.
+  Failed
+}
+
+///|
+/// The canonical lowercase token used in `report.json`.
+pub fn PageOutcomeStatus::token(self : PageOutcomeStatus) -> String {
+  match self {
+    Generated => "generated"
+    Preserved => "preserved"
+    Manual => "manual"
+    Pending => "pending"
+    Failed => "failed"
+  }
+}
+
+///|
+/// One structured per-page outcome in `pages.page_outcomes`.
+#derive(Eq, Debug)
+pub struct PageOutcome {
+  page_id : String
+  status : PageOutcomeStatus
+}
+
+///|
+/// Construct a validated page outcome. The page id is held to the same
+/// repository-relative path rules as `planned`/`written`/`failed`.
+pub fn PageOutcome::make(
+  page_id : String,
+  status : PageOutcomeStatus,
+) -> Result[PageOutcome, ReportingError] {
+  match require_text(page_id, "pages.page_outcomes.page_id") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if !is_page_id_shape(page_id) {
+    return Err(InvalidPageId(page_id))
+  }
+  Ok(PageOutcome::{ page_id, status, })
+}
+
+///|
+/// The repository-relative page identity.
+pub fn PageOutcome::page_id(self : PageOutcome) -> String {
+  self.page_id
+}
+
+///|
+/// The page disposition.
+pub fn PageOutcome::status(self : PageOutcome) -> PageOutcomeStatus {
+  self.status
+}
+
+///|
 /// Planned pages and their actual outcome.
 ///
 /// Each list is sorted, duplicate-free and must not contain blank page ids.
@@ -184,6 +256,9 @@ pub struct PageReport {
   planned : Array[String]
   written : Array[String]
   failed : Array[String]
+  /// Structured per-page dispositions, sorted by page id. Empty unless the
+  /// caller attaches them with [PageReport::with_page_outcomes].
+  page_outcomes : Array[PageOutcome]
 }
 
 ///|
@@ -210,7 +285,7 @@ pub fn PageReport::make(
       return Err(PageStatusConflict(page))
     }
   }
-  Ok(PageReport::{ planned, written, failed, })
+  Ok(PageReport::{ planned, written, failed, page_outcomes: [], })
 }
 
 ///|
@@ -229,6 +304,29 @@ pub fn PageReport::written(self : PageReport) -> ArrayView[String] {
 /// The page ids that failed, in stable order.
 pub fn PageReport::failed(self : PageReport) -> ArrayView[String] {
   self.failed.clamped_view()
+}
+
+///|
+/// The structured per-page dispositions, sorted by page id.
+pub fn PageReport::page_outcomes(self : PageReport) -> ArrayView[PageOutcome] {
+  self.page_outcomes[:]
+}
+
+///|
+/// Attach structured per-page dispositions. Additive and pure: the returned
+/// value is a copy with the outcomes set, so every existing `PageReport::make`
+/// caller keeps its behaviour except for the extra `"page_outcomes"` JSON
+/// member. Page ids are validated like `planned`/`written`/`failed`; a
+/// duplicate page id is rejected (`DuplicatePageOutcome`).
+pub fn PageReport::with_page_outcomes(
+  self : PageReport,
+  outcomes : Array[PageOutcome],
+) -> Result[PageReport, ReportingError] {
+  let normalized = match normalize_page_outcomes(outcomes) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  Ok({ ..self, page_outcomes: normalized, })
 }
 
 ///|
@@ -595,13 +693,24 @@ fn hash_payload(
 ///|
 /// Serialize the page report object.
 fn pages_json(pages : PageReport) -> String {
-  "{\"planned\":" +
-  json_string_array(pages.planned) +
-  ",\"written\":" +
-  json_string_array(pages.written) +
-  ",\"failed\":" +
-  json_string_array(pages.failed) +
-  "}"
+  let mut out = "{\"planned\":" + json_string_array(pages.planned)
+  out = out + ",\"written\":" + json_string_array(pages.written)
+  out = out + ",\"failed\":" + json_string_array(pages.failed)
+  out = out + ",\"page_outcomes\":["
+  let mut first = true
+  for outcome in pages.page_outcomes {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"page_id\":" +
+      json_string(outcome.page_id) +
+      ",\"status\":" +
+      json_string(outcome.status.token()) +
+      "}"
+  }
+  out + "]}"
 }
 
 ///|
@@ -765,6 +874,36 @@ fn normalize_page_ids(
     }
   }
   Ok(sort_and_dedupe(items))
+}
+
+///|
+/// Normalize structured page outcomes: validate every page id, sort by page id
+/// and reject duplicate ids (ambiguous: one page cannot have two dispositions).
+fn normalize_page_outcomes(
+  outcomes : Array[PageOutcome],
+) -> Result[Array[PageOutcome], ReportingError] {
+  let items : Array[PageOutcome] = []
+  for outcome in outcomes {
+    match require_text(outcome.page_id, "pages.page_outcomes.page_id") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if !is_page_id_shape(outcome.page_id) {
+      return Err(InvalidPageId(outcome.page_id))
+    }
+    items.push(outcome)
+  }
+  let sorted = items.copy()
+  sorted.sort_by(fn(a, b) { a.page_id.lexical_compare(b.page_id) })
+  let unique : Array[PageOutcome] = []
+  for item in sorted {
+    let last = unique.length() - 1
+    if last >= 0 && unique[last].page_id == item.page_id {
+      return Err(DuplicatePageOutcome(item.page_id))
+    }
+    unique.push(item)
+  }
+  Ok(unique)
 }
 
 ///|

@@ -54,6 +54,9 @@ pub enum ReportingError {
   /// A scope manifest violates one of its structural invariants. The payload is
   /// a stable description of the violation.
   InvalidScope(String)
+  /// The same page id appears twice in `pages.page_outcomes`. The payload is
+  /// the page id.
+  DuplicatePageOutcome(String)
 }
 
 ///|
@@ -77,5 +80,6 @@ pub fn ReportingError::message(self : ReportingError) -> String {
     InconsistentIndexMode(mode) =>
       "embedding_model does not match index_mode: " + mode
     InvalidScope(detail) => "invalid scope manifest: " + detail
+    DuplicatePageOutcome(page) => "duplicate page outcome: " + page
   }
 }

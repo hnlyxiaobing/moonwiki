@@ -1407,15 +1407,28 @@ pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
 // ===========================================================================
 
 ///|
+/// Look up the PageIr JSON sidecar recorded for a page file, if any.
+fn find_page_ir(ir_by_page : Array[(String, String)], name : String) -> String? {
+  for pair in ir_by_page {
+    if pair.0 == name {
+      return Some(pair.1)
+    }
+  }
+  None
+}
+
+///|
 /// Drive `validate` against an injected session + control + file system.
 ///
 /// The frozen v2 contract exposes `ValidateOptions` but not the
 /// `ValidatePageInput` record type by name, so the page array is built with
 /// record literals whose type is inferred from the `pages` field's expected
 /// type (verified by the compile probe; see report.md). The snapshot is
-/// obtained from a zero-model `rebuild_index`; `evidence` is empty (reference
-/// checks are skipped -- a documented deviation). `!report.is_ok` maps to exit
-/// 6 via `classify_validate_outcome`.
+/// obtained from a zero-model `rebuild_index` and carries the rebuilt chunk
+/// evidence pool, so reference checks run (audit P0-2). Each page also loads its
+/// PageIr sidecar from `.moonwiki/ir/<page-base>.json` when present; a page
+/// without a sidecar is reported `unverified`, never silently passed.
+/// `!report.is_ok` maps to exit 6 via `classify_validate_outcome`.
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -1476,6 +1489,7 @@ pub fn[
     Err(e) => return fs_fail(e, io)
   }
   let page_pairs : Array[(String, String)] = []
+  let ir_by_page : Array[(String, String)] = []
   for name in names {
     if name.has_suffix(".md") {
       // Intra-wiki navigation links (SUMMARY.md -> page files) are legitimate
@@ -1484,6 +1498,13 @@ pub fn[
       match fs.read_file(f.out + "/" + name) {
         Ok(content) => page_pairs.push((name, content))
         Err(_) => io.err("warning: skipped unreadable page " + name)
+      }
+      // Audit P0-2: load the PageIr sidecar written by generate/update so the
+      // reference validator can check the same IR the page was rendered from.
+      let base = name[0:name.length() - 3].to_owned()
+      match fs.read_file(workspace_ir_dir + "/" + base + ".json") {
+        Ok(json) => ir_by_page.push((name, json))
+        Err(_) => ()
       }
     }
   }
@@ -1500,10 +1521,12 @@ pub fn[
   let opts = @session.ValidateOptions::{
     run_id: "moonwiki-validate",
     pages: page_pairs.map(fn(p) {
-      { page_id: p.0, markdown: p.1, ir_json: None, }
+      { page_id: p.0, markdown: p.1, ir_json: find_page_ir(ir_by_page, p.0), }
     }),
     snapshot: Some(snap),
-    evidence: [],
+    // The rebuilt chunk evidence pool makes reference checks run for pages
+    // that carry a PageIr sidecar (audit P0-2).
+    evidence: index_report.evidence,
     allowed_paths: allowed,
   }
   match session.validate(opts, rc) {

@@ -132,8 +132,13 @@ test "empty pages warnings and errors serialize as empty arrays" {
   }
   let report = report_of(input_with(pages~, warnings=[], errors=[]))
   let json = report.to_json()
+  // Additive schema-v1 field (audit P0-4): the pages object also carries
+  // the structured per-page dispositions. Empty here because the fixture
+  // attaches none.
   assert_true(
-    json.contains("\"pages\":{\"planned\":[],\"written\":[],\"failed\":[]}"),
+    json.contains(
+      "\"pages\":{\"planned\":[],\"written\":[],\"failed\":[],\"page_outcomes\":[]}",
+    ),
     msg="empty pages",
   )
   assert_true(json.contains("\"warnings\":[]"), msg="empty warnings")
@@ -155,6 +160,60 @@ test "page lists are sorted and de-duplicated" {
   assert_eq(pages.planned()[0], "00-overview")
   assert_eq(pages.written().length(), 1)
   assert_eq(pages.failed().length(), 0)
+}
+
+///|
+/// Build a validated page outcome for the P0-4 fixture.
+fn page_outcome(
+  page_id : String,
+  status : @reporting.PageOutcomeStatus,
+) -> @reporting.PageOutcome {
+  match @reporting.PageOutcome::make(page_id, status) {
+    Ok(value) => value
+    Err(e) => abort("fixture: outcome rejected: " + e.message())
+  }
+}
+
+///|
+/// P0-4: structured per-page dispositions serialize into `pages.page_outcomes`
+/// and are covered by `report_hash` (they are semantic content).
+test "page outcomes serialize and are hashed" {
+  let pages = match @reporting.PageReport::make([], [], []) {
+    Ok(value) => value
+    Err(e) => abort("fixture: pages rejected: " + e.message())
+  }
+  let outcomes : Array[@reporting.PageOutcome] = [
+    page_outcome("modules/b", @reporting.PageOutcomeStatus::Failed),
+    page_outcome("modules/a", @reporting.PageOutcomeStatus::Preserved),
+  ]
+  let with_outcomes = match pages.with_page_outcomes(outcomes) {
+    Ok(value) => value
+    Err(e) => abort("fixture: outcomes rejected: " + e.message())
+  }
+  assert_eq(with_outcomes.page_outcomes().length(), 2)
+  // Sorted by page id.
+  assert_eq(with_outcomes.page_outcomes()[0].page_id(), "modules/a")
+  assert_eq(with_outcomes.page_outcomes()[0].status().token(), "preserved")
+  let json = report_of(input_with(pages=with_outcomes)).to_json()
+  assert_true(
+    json.contains(
+      "\"page_outcomes\":[{\"page_id\":\"modules/a\",\"status\":\"preserved\"},{\"page_id\":\"modules/b\",\"status\":\"failed\"}]",
+    ),
+    msg=json,
+  )
+  // Same pages, different disposition => different report identity.
+  let other = match
+    pages.with_page_outcomes([
+      page_outcome("modules/a", @reporting.PageOutcomeStatus::Generated),
+    ]) {
+    Ok(value) => value
+    Err(e) => abort("fixture: outcomes rejected: " + e.message())
+  }
+  assert_true(
+    report_of(input_with(pages=with_outcomes)).report_hash() !=
+    report_of(input_with(pages=other)).report_hash(),
+    msg="page_outcomes are hashed",
+  )
 }
 
 ///|

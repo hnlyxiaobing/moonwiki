@@ -115,13 +115,12 @@
 
 ## 6. 下一步
 
-1. B2 已收口：三平台产物 + 合并 SHA256SUMS + 干净环境实跑证据齐全；GitHub Release
-   附件与 mooncakes 正式发布属 B4 发布动作，需逐项授权。
-2. B3 进行中：M4-32（私有远程+模型）、M4-33（真实 update 增量链路）与 M4-31
-   真实故障（锁冲突/staging kill PASS；committed kill 与磁盘满 unverified）已完成（见 §8）；
-   M4-34（L3 真实页面质量）、M4-35（同口径基准）待逐项授权。
-3. B4：全量 gate + CI 三平台；关闭或登记偏差；刷新 README/AGENTS/架构 §14 与本文件；
-   发布动作逐项确认（含 v0.1.1 版本一致性裁决）。
+1. B2/B3/B4 已完成：三平台产物 + 合并 SHA256SUMS + 干净环境复验、真实私有+模型、
+   真实 update、锁冲突与 staged kill/恢复均有证据；剩余项见 §9 unverified。
+2. 发布动作（GitHub Release 附件 / mooncakes `moon publish`）按用户裁决暂不执行，
+   需逐项授权；workflow artifacts 保留 7 天。
+3. v0.2：处理 §9 已裁决偏差（thin pages、scope 六因子、coverage 范围口径、非 Git
+   本地目录、index 性能、cli 库包化等）。
 
 ## 7. B2 发布/参赛合规
 
@@ -275,5 +274,63 @@
 - **性能观察（登记偏差）**：3001 个 `.txt` 合成仓库 `index rebuild` 耗时约
   453s 且 `partial=true`（files_indexed=1）；61 个 `.rs`（0.49 MB）仓库约 60s、
   121 chunks、全量索引。前者需在 B4 评估（可索引语言过滤 vs 性能）。
+
+## 9. B4 收口
+
+### 版本与门禁
+
+- **版本裁决（用户，2026-12-12）**：v0.1.0 tag 之后存在 B3 诊断修复，为避免
+  “发布产物 ≠ 最终代码”，版本升到 **0.1.1**（`moon.mod` / `CLI_VERSION` / README
+  同步），v0.1.0 保留为历史中间记录。
+- 全量门禁 `moon run scripts/gate.mbtx` PASS（`moon test` 1538 passed）。
+- **CI 三平台**（run `48935874937`，main push）：ubuntu/windows/macos 全部绿色。
+- **Release 三平台**（run `48935879596`，tag `v0.1.1`）：build-linux-x86_64、
+  build-windows-x86_64、build-macos-arm64、checksums 全部绿色。
+- 合并 `SHA256SUMS`（workflow artifact `mw-release`，保留 7 天）：
+
+  ```text
+  3251028e3d29124682dfdace172578f26dff571deeadffb949a3212d0e3260c4  mw-0.1.1-macos-arm64.tar.gz
+  855055735bbd7a68b96c180a546475931ac61bf8fb2d7b513b8d07e0d1648ba9  mw-0.1.1-windows-x86_64.zip
+  e14a0dfa372552764b31c575345818b6854d4259fc3c1d65dc99d8dd85c99150  mw-0.1.1-linux-x86_64.tar.gz
+  ```
+
+### 干净安装复验（v0.1.1）
+
+- 三平台归档 `Get-FileHash` 逐项比对：3/3 MATCH。
+- Windows（本地）：解压 CI 归档 → `moonwiki 0.1.1`。
+- Linux x86_64（WSL 本地）：`moonwiki 0.1.1`；真实 git fixture 离线 dry-run exit 0。
+- macOS arm64（CI 实跑，未本地复核）：`extracted version: moonwiki 0.1.1`、
+  `dry-run: exit_status=0 plan_total=2`、`checksum: 1 entry verified`。
+
+### 偏差裁决（用户，2026-12-12）
+
+以下 9 项登记为 **v0.1 已裁决偏差**，处理归入 v0.2 或待上游支持：
+
+1. thin pages / “其他模块索引”页未实现（排除包仅在 coverage/scope 列出）。
+2. `scope.json` 的 `scores` 使用规划优先级代理分，非 product-spec §5.6 六因子评分。
+3. `coverage.md/json` 仅全仓口径，未实现范围内口径与文档证据覆盖率。
+4. `report.json` 未含 `scope_contracted`/`package_visibility`/`deep_packages`/`thin_packages`。
+5. `generated_at` 为确定性占位 `1970-01-01T00:00:00Z`。
+6. `--scope changed` 等价全仓 `auto`（显式 warning）。
+7. 非 Git 本地目录直跑 exit 7，与架构 §5.1 表述不一致。
+8. 3000+ 非索引语言文件的 `index rebuild` 耗时长且 `partial=true`。
+9. `src/mw` 依赖 main package `src/cli` 的未来兼容警告（v0.2 将 cli 改为库包）。
+
+### 最终未验证清单（unverified）
+
+- 真实 committed 阶段 kill/断电持久性、真实磁盘满。
+- 企业代理 + 自定义 CA（AC-10 网络分支）。
+- L3 真实页面质量分与断言支持度（M4-34：eval 尚未接受外部页面；用户裁决本期不做）。
+- 同口径基准（M4-35：质量/成本/延迟/失败率；用户裁决本期不做）。
+- 真实 provider 账单金额（未配置价格表；token 用量已记录）。
+- macOS arm64 仅 CI 实跑，未在本地复核。
+
+### 发布动作状态
+
+- GitHub Release（附件上传）与 mooncakes `moon publish` **尚未执行**（用户裁决
+  “暂不发布”）。workflow artifacts 保留 7 天；超期后可重跑 release workflow 重新生成。
+- 发布前如需补做：GitHub Release 使用 `mw-release` artifact（三归档 + SHA256SUMS）；
+  mooncakes 发布命令为 `moon publish`（需再次逐项确认）。
+
 
 

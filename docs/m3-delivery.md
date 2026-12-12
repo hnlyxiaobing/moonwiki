@@ -8,6 +8,7 @@
 | 门禁结果 | `moon run scripts/gate.mbtx` **PASS**（fmt --check / check --deny-warn / test / 依赖审计）；`moon test` **1509 passed / 0 failed**（默认 native target，隔离 TEMP 实测） |
 | 契约 | `api:spi@v2` 零改动（`src/api/spi` 零文件变更）；`api:session@v2` 仅 additive（`.mbti` 无删除行）；`docs/tasks/**` 与根 `moon.mod` 零改动；既有测试断言无削弱（两处结构体/签名适配见 §3） |
 | 性质 | 本记录是实现状态与证据，不改变 `system-architecture.md` / `product-spec.md` 的规范地位；不可验证的结论一律标注 `unverified` |
+| 后续状态 | M4 发布候选（v0.1.1）已收口，`moon test` 1538 passed；当前实现状态与偏差以 [m4-delivery.md](m4-delivery.md) 与 [system-architecture.md](system-architecture.md) §14 为准 |
 
 ## 1. 逐任务交付
 
@@ -20,7 +21,7 @@
 | 5 | L4 安全/恶意夹具门禁（task-1） | `7565360` | `src/core/context`、`src/core/inventory`、`src/core/document`、`src/api/session`、`src/cli` | 发送前敏感扫描、prompt-injection 围栏、恶意 provider 响应拒绝/占位、输出路径 plan 双重拒绝 |
 | 6 | task-7 L0 覆盖 + 项目级格式归一 | `f36a704` | `src/api/session`、`src/app/usecases`、`src/cli` | 恶意 repo config、pricing→`--max-cost`→exit 5、doctor；纯格式化归一 |
 | 7 | 完整 plan 才允许 `complete=true` | `ffbf57a` | `src/app/runner`、`src/api/session` | 预算收缩的 plan 不得被记录为完整 workspace |
-| 8 | AC-8 发布构建（task-8） | `29f071d` | `scripts/release.mbtx`、`.github/workflows/release.yml`、`docs/m2-release-build.md` | release native 单二进制、四平台产物矩阵、SHA256SUMS、干净环境 verify；本机 Windows 实跑 |
+| 8 | AC-8 发布构建（task-8） | `29f071d` | `scripts/release.mbtx`、`.github/workflows/release.yml`、`docs/m2-release-build.md` | release native 单二进制、release workflow 四平台定义（v0.1.1 最终三平台产物）、SHA256SUMS、干净环境 verify；本机 Windows 实跑 |
 | 9 | L2 真实链路验收 + 3 个真实路径热修 | `bdf34d8`、`e349b79`、`617b271`、`81e6248` | `docs/m2-l2-evidence.md`、`src/app/usecases`、`src/cli`、`src/core/document` | Ark 模型 + 公开/私有 GitHub；空 chunk、`--timeout-ms`、围栏代码块校验 3 个缺陷修复 |
 | 10 | `update` 增量与 AC-4（task-5） | `cdfbf2e`、`4172622` | `src/api/session`、`src/app/usecases/update.mbt`、`src/cli` | state 驱动、fingerprint 权威、preserve/pending/orphan、人工修改保护与 `--force`、无变化 0 次模型调用；state 内容 digest 归一 |
 | 11 | 变更/恢复/故障/并发矩阵（task-6） | `b96a11d` | `src/app/runner`、`src/app/usecases`、`src/api/session`、`src/platform/local`（测试） | 0/1/5/20%、rename/delete、非祖先历史、人工编辑、kill/磁盘满/锁冲突确定性注入、双写并发 |

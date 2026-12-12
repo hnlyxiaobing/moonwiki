@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml/badge.svg)](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml)
 
-MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新的 Markdown Wiki 页面，并为关键结论附带可核查的文件与行号引用，而不是让模型自由编造出处。
+MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新的 Markdown Wiki 页面，并把可核查的文件与行号引用作为核心契约，而不是让模型自由编造出处。
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
@@ -12,10 +12,10 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 多数 AI 文档工具以在线问答体验为中心，而 MoonWiki 解决的是另一个问题：产出团队可以**提交、评审并持续与代码保持同步**的 Wiki 页面。
 
-- **可信引用** —— 模型只能返回 `evidence_id`，由 MoonWiki 映射为真实路径与行号，并在写入前校验每一条引用。
+- **引用校验契约** —— 核心以 `evidence_id` 白名单约束引用；JSON PageIr 输出会在写前校验路径、行号与内容哈希。默认 Markdown 生成路径尚未强制该格式，完整强制仍在收口中。
 - **确定性控制面** —— 页面结构、导航、范围与预算均由确定性代码计算，只有页面正文由模型生成。
-- **成本可控** —— 每次模型或 embedding 尝试都先按最坏情况预留预算，结束后再结算；单个仓库有硬性成本上限。
-- **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；人工修改过的页面会被保护并写入报告。
+- **成本可控** —— 每次模型尝试都先按最坏情况预留预算，结束后再结算；可用 `--max-tokens` / `--max-cost` 设置单次运行的硬上限（`--max-cost` 需价格表）。
+- **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；人工修改过的页面会被保护，并在控制台与 `report.json` 警告中标记需复核。
 - **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
 完整的产品与架构论证见 [docs/product-spec.md](docs/product-spec.md) 与 [docs/system-architecture.md](docs/system-architecture.md)。
@@ -113,9 +113,9 @@ mw generate . --dry-run
 # 5. 代码变更后增量更新；无变化时 0 次模型调用
 mw update
 
-# 6. 校验引用/链接/Mermaid，并检索本地索引
+# 6. 校验链接/Mermaid/frontmatter，并检索本地索引
 mw validate
-mw search "请求如何进入 handler"
+mw search "parse toml"
 ```
 
 **提交建议（product-spec §5.2）**：`wiki/` 与 `.moonwiki/state.json` 默认建议提交；
@@ -133,8 +133,8 @@ mw search "请求如何进入 handler"
 | `mw init` | 初始化 `.moonwiki.toml`、价格表模板与 `.gitignore` 建议 |
 | `mw generate <source>` | 生成 Wiki（`--dry-run` 只输出计划与成本估算） |
 | `mw update [path]` | 基于 `.moonwiki/state.json` 的增量更新 |
-| `mw validate [path]` | 校验引用、链接、Mermaid、frontmatter |
-| `mw search <query>` | 查询本地 BM25 索引 |
+| `mw validate [path]` | 校验链接、Mermaid、frontmatter；有 PageIr/snapshot 时校验引用 |
+| `mw search <query>` | 本地 BM25 检索（每次从源码重建；`--json` 仅摘要） |
 | `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
 | `mw config get/set/list` | 管理配置（信任域外的键会被拒绝） |
 | `mw doctor` | 检查 git、模型、Token、磁盘与平台 |
@@ -166,7 +166,7 @@ mw search "请求如何进入 handler"
 
 `wiki/` 下包含页面、`SUMMARY.md`、`report.json`、`coverage.md`、`coverage.json`
 （`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`、
-`scope.json` 与 BM25 索引（`index/`）。
+`scope.json` 与 BM25 chunk 索引（`index/chunks.jsonl` + `manifest.json`）。
 
 ### 已知限制（v0.1）
 
@@ -174,6 +174,10 @@ mw search "请求如何进入 handler"
 - `scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分；
   薄页可见性（thin pages）尚未生成，排除包只在 `coverage.md`/`scope.json` 中列出。
 - `--scope changed` 目前等价于全仓 `auto`（增量更新由 `update` 的 manifest/fingerprint 负责）。
+- `evidence_id` 强校验目前只覆盖 JSON PageIr 分支；默认 Markdown 生成路径尚未强制，PageIr 渲染器未接入主路径。
+- `.moonwiki/index/` 导出的是 chunk 语料 + manifest，不是预构建倒排索引；`mw search` 每次从源码重建，`--json` 只返回摘要，不含 path/行号/分数/文本。
+- 分词是语言无关的（标识符拆分 + ASCII 小写），没有中文分词、词干化或同义词扩展；中文自然语言查询的召回有限。
+- VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；非 Git 本地目录当前 exit 7。
 - 真实故障（kill/断电/磁盘满/跨进程锁）、企业代理 + 自定义 CA、真实页面质量分/成本延迟
   等仍为 `unverified`；不得据此宣称达标。完整清单见 [M4 交付记录](docs/m4-delivery.md)。
 
@@ -212,6 +216,7 @@ moon bench
 - [产品说明书](docs/product-spec.md)
 - [系统架构设计](docs/system-architecture.md)
 - [DSH 化开发方案](docs/dsh-development-plan.md)
+- [项目申报书](docs/moonwiki-application.md)
 - [M2 第一批次交付记录](docs/m2-batch1-delivery.md)
 - [M3 主体交付记录](docs/m3-delivery.md)
 - [M4 交付记录（v0.1 发布候选）](docs/m4-delivery.md)
@@ -226,13 +231,15 @@ moon bench
 |--------|------|------|
 | M0 | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike | 已完成 |
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
-| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、渲染、单文件、报告 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
+| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），PageIr 渲染与强引用校验仍在收口，见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md) |
 | M4 | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据 | v0.1.1 已完成：离线规格收口、三平台产物 + SHA256SUMS + 干净环境复验、B3 真实证据（私有+模型、真实 update、锁冲突/staged kill）；macOS Intel 因官方工具链不支持暂缺；独立 committed kill/磁盘满、L3 真实页面质量与同口径基准为 `unverified`；GitHub Release/mooncakes 发布待授权，见 [M4 交付记录](docs/m4-delivery.md) |
 
 ## 许可证
 
 Apache License 2.0，详见 [LICENSE](LICENSE)。
+
+本项目为社区独立项目，非 MoonBit 官方产品。文中提及的 DeepWiki、deepwiki-open、CodeWiki 等名称及相关商标归各自权利人所有，仅用于事实性说明与比较，不表示任何隶属、合作或背书关系；本项目未复制或移植上述项目的代码与素材。
 
 ## 参与贡献
 

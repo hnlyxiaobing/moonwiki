@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可更新、引用可核查的多页 Markdown Wiki + BM25 检索索引。CLI + VS Code 插件形态。
+MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可更新、带引用校验契约的多页 Markdown Wiki + BM25 chunk 索引。CLI 为主；VS Code 插件为 v0.2 规划，MCP 为 v0.3 规划。
 
 ## 开发红线（必读，浓缩版）
 
@@ -43,6 +43,10 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 - **M4 发布候选已完成离线收口**（`d898fe8` 之后）：`coverage.md`/`coverage.json`/`.moonwiki/scope.json` 产出；退出码裁决（全失败 7、仓库限制 4）；`--force`(generate)、`--max-pages`、scope glob、`--include/--exclude/--package/--exclude-package/--allow-large-repo`、`--source-token-env` 全部落地；`update` compare 降级；`mw init` 改为建议提交 state；inventory 策略接线缺陷修复。门禁 `moon run scripts/gate.mbtx` PASS，`moon test` **1538 passed**；逐项证据与偏差见 [`docs/m4-delivery.md`](docs/m4-delivery.md)。
 - **B2/B3 真实证据**：`moon publish --dry-run` 202 Accepted；三平台（linux-x86_64 / windows-x86_64 / macos-arm64）release workflow 全绿并生成合并 SHA256SUMS，Windows + WSL Linux 本地实跑、macOS arm64 CI 实跑；私有远程 + 远程模型一次调用 PASS（`--source-token-env`）；真实 `mw update` 增量 PASS（无变更 0 调用、变更单页重生成）；真实跨进程锁冲突与 staged 阶段 kill/恢复 PASS。macOS Intel 因官方工具链不支持 `Darwin x86_64` 暂不提供产物（已裁决）。
 - 冻结契约：`api:spi@v2` 未改；`api:session@v2` 仅 additive；`docs/tasks/**` 只读。embedding/hybrid 推迟 v0.2（[`docs/m3-embedding-decision.md`](docs/m3-embedding-decision.md)）。
+- **已知实现边界（2026-12-12 文档审计，不得对外宣称已闭环）**：
+  - `evidence_id` 强校验只在模型输出为 JSON PageIr 时生效；默认 `generate` 仍接受 Markdown，PageIr 渲染器尚未接入主路径。
+  - `.moonwiki/index/` 只导出 `chunks.jsonl` + `manifest.json`；BM25 在 `search` 时于内存重建，没有预构建倒排索引；`mw search --json` 只返回摘要，不含命中详情。
+  - VS Code 插件（v0.2）与 MCP（v0.3）未实现；非 Git 本地目录当前 exit 7。
 - **未验证（unverified）**：真实 committed 阶段 kill/断电持久性/真实磁盘满；企业代理 + 自定义 CA（AC-10 网络分支）；L3 真实页面质量分与断言支持度（eval 尚未接受外部页面）；同口径基准（质量/成本/延迟/失败率）；真实 provider 账单金额（未配置价格表）；macOS arm64 仅 CI 实跑、未本地复核；非 Git 本地目录直跑（当前 exit 7，偏差待 v0.2 裁决）；3000+ 非索引语言文件下 `index rebuild` 的耗时/partial 语义。完整清单见 [`docs/m4-delivery.md`](docs/m4-delivery.md) §4/§5。
 - **下一步**：最终发布动作（GitHub Release 附件 / mooncakes publish）逐项授权（workflow artifacts 保留 7 天）；本文件与架构 §14 已随 B4 收口刷新。
 - 工程坑位（新会话必读）：

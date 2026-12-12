@@ -51,5 +51,6 @@
 
 - 本裁决已同步到 [AGENTS.md](../AGENTS.md)、[m2-batch1-delivery.md](m2-batch1-delivery.md) §5、[m3-delivery.md](m3-delivery.md) §5 与 [system-architecture.md](system-architecture.md) §14 附录。
 - **缓解第 1 条未实施**：`src/app/usecases/update.mbt` 仍把 `compare` 的 `SpiError` 当 fatal（源文件注释写明「a broken provider must not silently degrade」）；「compare 不可用时按全量分析降级」仍是后续候选任务，已列入 M3 交付记录的已知偏差。
+  > 后续更新（2026-12-12）：M4-13 已将 `compare` 的 `SpiError` 降级为 warning，正确性仍由 manifest/fingerprint 决定；上述“未实施”仅指 2026-12-11 收口时点。见 [m4-delivery.md](m4-delivery.md) M4-13。
 - 缓解第 2 条（`GitCommandLimits` 墙钟上限）未改默认值，按需启用。
 - 重新评估触发条件不变：真实 M/L 仓库 `compare` 单次 > 2s，或用户报告取消延迟明显。

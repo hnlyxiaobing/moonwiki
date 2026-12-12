@@ -10,7 +10,7 @@
 | 审查方式 | 第一性原理、同类项目源码/论文对标、威胁建模、失败与并发场景审查 |
 
 > 产品说明书定义“做什么”，本文定义“怎样做、如何证明做对”。文中的函数与类型签名是契约示意，不是未经工具链验证的 MoonBit 精确 API。
-> M0/M1 已实现并通过 956 项测试（契约、runner、Session/CLI/eval）；M2 进行中。本文中的“问题”指设计缺陷；“通过”“达标”只能在对应测试或基准实际执行后声明。
+> 当前实现状态（2026-12-12）：M0–M4 已收口，门禁 PASS、1538 测试；本文保留目标架构，实现边界与偏差见 §14 与 [m4-delivery.md](m4-delivery.md)。
 
 ---
 
@@ -239,7 +239,7 @@ Evidence {
 - 行号为 1-based 闭区间；证据内容必须来自同一 `Snapshot`。
 - 所有读取有字节上限；符号链接和 Windows reparse point 不跟随到快照外。
 - `manifest_hash` 由排序后的路径、类型、大小和内容哈希计算；commit 相同但过滤策略不同，snapshot 也不同。
-- 非 Git 本地目录没有伪造 commit，`snapshot_id` 仍由清单和策略确定；其 update 默认走全量分析。
+- 设计上非 Git 本地目录不伪造 commit，`snapshot_id` 由清单和策略确定；当前实现直接 exit 7，降级支持待 v0.2 裁决（见 §14）。
 
 **证据生成流程**：系统读取代码 → 生成带行号的证据块 → 分配页面内唯一 `evidence_id` → 将 ID、真实定位和内容一起发给模型。模型只能引用这些 ID。
 
@@ -353,6 +353,8 @@ ProgressSink / CancellationToken:
 
 `ModelRequest` 包含完整消息、模型/revision、schema、语言、温度、最大输出 token 和 request ID。`ModelResponse` 包含文本、finish reason、usage 及 `usage_estimated` 标志。provider 适配器不自行重试，避免绕过预算和事件。
 
+实现状态（2026-12-12）：证据表、白名单、PageIr 严格解析与引用校验器已落地；默认 `generate` 仍接受 Markdown，只有 JSON PageIr 分支执行 `evidence_id` 强校验，`RenderContext`/`LinkResolver` 的渲染链路尚未接入主路径。上文的“写前校验”是目标契约，不能据此宣称默认路径已闭环。
+
 ### 5.5 CLI 与插件契约
 
 - 命令、参数和退出码以产品规格 §6 为准，只有 `cli` 将领域错误映射为退出码。
@@ -381,6 +383,8 @@ ProgressSink / CancellationToken:
 | `index/bm25/`、`vectors.sqlite` | 私有物理格式可演进，公共 JSONL/manifest 兼容承诺不变；向量文件仅在混合索引完整时出现 |
 
 所有 JSON/JSONL 使用 UTF-8、LF、稳定键序和稳定集合顺序；正文允许模型波动，schema、计划、索引和覆盖率的确定性哈希不包含时间戳。
+
+实现状态（2026-12-12）：当前默认 `generate` 直接发布模型返回的 Markdown，尚未注入 frontmatter，也未用 PageIr 统一渲染（PagePlan 仍决定页面集合与顺序）；`index/bm25/` 与 `vectors.sqlite` 未产出。上表的 frontmatter、IR 渲染和私有倒排格式属于目标契约，不是当前产物事实。
 
 ---
 
@@ -442,8 +446,10 @@ flowchart LR
 - 三者默认零网络、零模型调用。
 - `validate` 从持久化 Markdown/frontmatter 和可用的快照证据重建校验视图；不能只校验内存 IR，否则无法审查用户已提交产物。
 - 若缺少对应快照，`validate` 可检查结构和内部链接，但必须把源码行号检查标为 `unverified`，不能返回完整通过。
-- `search` 只接受具有完整 manifest 的索引；部分索引必须显式显示 partial 状态。
+- `search` 设计上只接受具有完整 manifest 的索引；当前实现每次从源码重建 chunk + BM25，不读取导出索引；部分索引必须显式显示 partial 状态。
 - `index rebuild` 只重建索引和 manifest，不推进页面生成状态，不调用生成模型。
+
+实现状态（2026-12-12）：`index/` 当前只导出 `chunks.jsonl` + `manifest.json`，没有预构建倒排索引（`bm25/` 未落地）；`mw search` 在内存建索引，`--json` 只返回摘要、不含命中详情。
 
 ---
 
@@ -466,7 +472,7 @@ flowchart LR
   "index_schema": 1,
   "pages": {
     "modules/auth": {
-      "status": "preserved",
+      "status": "pending",
       "source_commit": "<sha>",
       "last_generated_hash": "<sha256>",
       "observed_hash": "<sha256>",
@@ -532,6 +538,8 @@ flowchart LR
 | 总预算 | 单仓库预算包含生成与 embedding 的各次尝试；报告可分项，但不得把 embedding 排除在总上限之外 |
 | 降级 | embedding 失败可降级 BM25；语言解析失败降级目录图并标低置信度；图失败降级文字；引用失败不能降级为无引用事实页 |
 | 取消 | 一级停止新任务并等待短暂收尾；二级终止。所有路径都写可用的部分报告或说明无法写报告的原因 |
+
+实现状态（2026-12-12）：当前执行器按 ready 集合顺序执行，未启用表中的 4 路模型并发；DAG 已为依赖/取消/并发预留。预算账本按每次运行创建，不跨 `update` 累计；`reserve` 是最坏情况准入，`settle` 不再次校验上限，失败尝试若无 usage 会释放预留，可能低估 provider 实际计费。
 
 ### 8.2 指标定义
 
@@ -740,6 +748,12 @@ flowchart LR
 - **真实证据边界**：L2 直连真实链路与 L3 真实 judge 校准已执行（证据：[m2-l2-evidence.md](m2-l2-evidence.md)、[m2-l3-evidence.md](m2-l3-evidence.md)）；B2 三平台 release 产物 + 合并 SHA256SUMS + 干净安装验证完成；B3 私有远程 + 模型一次调用、真实 `mw update` 增量、真实跨进程锁冲突与 staged 阶段 kill/恢复通过。**不得**据此宣称真实页面质量分、同口径基准或行业平均。
 - **与规范的已知偏差**：thin pages / “其他模块索引”页未实现（排除包只在 coverage/scope 中列出）；`scope.json` 的 scores 为规划优先级代理而非六因子评分；`coverage` 仅全仓口径；`report.json` 未含 `scope_contracted` 等字段；`generated_at` 为确定性占位；`--scope changed` 等价全仓 auto；非 Git 本地目录直跑 exit 7；macOS Intel 无产物（官方工具链不支持 Darwin x86_64）；3000+ 非索引语言文件的 `index rebuild` 耗时长且 partial。完整清单见 [m4-delivery.md](m4-delivery.md) §4。
 - **未验证（unverified）**：真实 committed 阶段 kill、断电持久性、真实磁盘满；企业代理 + 自定义 CA（AC-10 网络分支）；L3 真实页面质量/断言支持度；同口径基准；真实 provider 账单金额；macOS arm64 本地复核。CI 三平台（ubuntu/macos/windows）离线 gate + native build 已通过；release workflow 三平台构建已通过。
+- **2026-12-12 文档审计补充（不得对外宣称已闭环）**：
+  - `evidence_id` 强校验只在 JSON PageIr 分支生效；默认 Markdown 路径不强制，PageIr 渲染/frontmatter/LinkResolver 未接入主路径。
+  - `index/` 只导出 `chunks.jsonl` + `manifest.json`；BM25 在 `search` 时内存重建，无预构建倒排索引；`mw search --json` 只返回摘要。
+  - `report.json` 无独立 `manual_edit_preserved` 字段；人工修改通过控制台 `needs_review`、`report.json` warnings 与 state `pending_regeneration` 表达。
+  - VS Code 插件（v0.2）与 MCP（v0.3）未实现；非 Git 本地目录 exit 7。
+  - 预算账本按单次运行计，不跨运行累计；失败尝试可能漏记 provider 实际费用。
 - **运行时说明**：§4.3 提到的 `moonbitlang/core/async`（http/tls/fs/process）已用于 `platform/local` 的同步 HTTP 客户端，桥接方式为 `@async.run_async_main`（仅允许从同步上下文调用；单进程单 event loop；eval 已改为同步 main + 最小 FFI 读文件）。
 
 

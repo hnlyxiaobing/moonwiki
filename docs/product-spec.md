@@ -11,6 +11,8 @@
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
 > 名称状态：MoonWiki 已确认可用；CLI 命令名使用 `mw`。Mooncakes 包名在发布前做最后一次重名复核。
+>
+> 实现状态提示（2026-12-12）：本文是范围冻结的产品规格（目标），不是实现状态。当前实现与偏差以 [m4-delivery.md](m4-delivery.md) 和 [system-architecture.md](system-architecture.md) §14 为准；VS Code 插件在 v0.2，MCP 在 v0.3，embedding/hybrid 在 v0.2。默认 `generate` 当前直接发布 Markdown，`evidence_id` 强校验与 PageIr/frontmatter 渲染尚未在默认路径闭环。
 
 ---
 
@@ -62,7 +64,7 @@
 
 - **读得快**：先给结构，再给细节；架构图与模块图帮助建立心智模型。
 - **信得过**：关键结论带文件与行号引用；不确定内容明确标注“推断”。
-- **管得住**：单仓库成本上限、生成前预估、生成后报告。
+- **管得住**：单次运行成本上限、生成前预估、生成后报告。
 - **留得下**：输出是 Markdown 文件，可提交、可 review、可 diff。
 - **跟得上**：`update` 只重算变化部分，无变化不调用模型。
 - **接得入**：导出 BM25 + 可选向量索引，供 IDE 插件和 Agent 使用。
@@ -167,7 +169,7 @@
 | GitHub 私有仓库 | 支持 | Token，`repo` scope |
 | GitLab 公开/私有 | 支持 | `read_repository` scope |
 | Gitee 公开/私有 | 支持 | 只读仓库权限 |
-| 本地目录 | 支持 | 需是 Git 仓库；非 Git 目录走降级模式 |
+| 本地目录 | 支持 | 需是 Git 仓库；非 Git 目录当前 exit 7（降级模式待 v0.2 裁决） |
 | 分支 / Tag / Commit | 支持 | `--branch` / `--tag` / `--commit` |
 | 子目录 | 支持 | `--subdir`，用于 monorepo 单包 |
 | 多包 monorepo | 支持（范围收缩模式） | 自动选包、预算控制、显式排除；见 5.6 |
@@ -692,6 +694,8 @@ sources:
 
 **兼容性承诺**：schema v1 内新增字段不破坏旧消费者；破坏性变更升级 major 版本。
 
+实现状态：v0.1 当前只产出 `chunks.jsonl` + `manifest.json`；`bm25/` 是预留的私有物理格式，尚未落地；`mw search` 在内存重建 BM25，不读取导出文件。
+
 ### 8.5 报告契约
 
 `report.json` 至少包含：
@@ -845,7 +849,7 @@ sources:
 3. 只重建受影响页面；架构页在模块摘要变化时重建。
 4. 若页面当前哈希 ≠ 上次生成哈希，判定为人工修改：
    - 默认保留，不覆盖；
-   - 在 `report.json` 标记 `manual_edit_preserved`；
+   - 在报告中标记需复核（当前实现：控制台 `needs_review`、`report.json` warnings、state `pending_regeneration`；独立 `manual_edit_preserved` 字段尚未落地）；
    - `--force` 才覆盖。
 5. 无变更：跳过所有生成调用，仅校验并更新报告。
 

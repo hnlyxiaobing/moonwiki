@@ -5,7 +5,7 @@ description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使�
 
 # MoonWiki 开发规则（DSH 项目技能）
 
-本技能浓缩 MoonWiki 项目的开发红线与门禁，供所有 subagent 在实现或评审 src/** 时按需加载。**技术结论的最高权威是 [docs/system-architecture.md](docs/system-architecture.md) v2.0 与 [docs/product-spec.md](docs/product-spec.md) v1.0**，本技能只保证不遗漏关键约束，不替代完整阅读。当前实现状态与已知偏差见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
+本技能浓缩 MoonWiki 项目的开发红线与门禁，供所有 subagent 在实现或评审 `src/**` 时按需加载。**技术结论的最高权威是 [docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0**，本技能只保证不遗漏关键约束，不替代完整阅读。当前实现状态与已知偏差见 [`docs/m4-delivery.md`](../../../docs/m4-delivery.md) 与架构 §14。
 
 ## 依赖区方向（编译期机械校验，audit_deps 把关）
 

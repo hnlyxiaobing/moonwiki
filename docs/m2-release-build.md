@@ -1,12 +1,14 @@
 # MoonWiki 发布构建与干净环境安装验证（AC-8）
 
+> 历史记录（2026-12-11）：release workflow 曾定义四平台；v0.1.1 最终只发布三平台，macOS Intel 因官方工具链不支持 `Darwin x86_64` 而未提供产物。
+
 | 项目 | 内容 |
 |---|---|
 | 记录日期 | 2026-12-11 |
-| 范围 | AC-8 跨平台发布：release native 单二进制构建脚本、四平台产物矩阵、SHA256SUMS、干净环境安装验证、CI release workflow |
+| 范围 | AC-8 跨平台发布：release native 单二进制构建脚本、三平台产物矩阵（macOS Intel 未提供）、SHA256SUMS、干净环境安装验证、CI release workflow |
 | 构建入口 | `src/cli`（`pkgtype(kind: "executable")`）→ 产品二进制 `mw`（Windows `mw.exe`） |
 | 本机实测平台 | Windows x86_64（完整构建 + 打包 + 校验 + 解压 + `mw version` + 离线 `--dry-run`） |
-| CI 覆盖平台 | linux-x86_64、windows-x86_64、macos-arm64、macos-x86_64（workflow 定义；本会话未触发 CI run） |
+| CI 覆盖平台 | linux-x86_64、windows-x86_64、macos-arm64、macos-x86_64（workflow 定义；M4 最终裁决不提供 macOS Intel 产物：官方工具链不支持 `Darwin x86_64`） |
 | 全仓门禁 | 干净快照 `moon run scripts/gate.mbtx` **PASS**；`moon test` **1338 passed / 0 failed**（与基线一致） |
 | 契约 | 未改 `src/**` 业务逻辑；未改既有测试断言；`api:spi@v2`、`api:session@v2` 零改动；`docs/tasks/**` 只读 |
 | 性质 | 本记录是实现状态与证据，不改变 `system-architecture.md` / `product-spec.md` 的规范地位 |

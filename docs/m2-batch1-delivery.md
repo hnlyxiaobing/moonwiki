@@ -8,7 +8,7 @@
 | 门禁结果 | `moon run scripts/gate.mbtx` **PASS**（fmt --check / check --deny-warn / test / 依赖审计）；`moon test` **1338 passed / 0 failed** |
 | 契约 | `api:spi@v2` 零改动；`api:session@v2` 仅 additive；`docs/tasks/**`、根 `moon.mod`、`.moonwiki.toml` 零改动 |
 | 性质 | 本记录是**实现状态与证据**，不改变 `system-architecture.md` / `product-spec.md` 的规范地位 |
-| 后续状态 | 本记录只覆盖 M2 第一批次。其后又完成「M3 主体」批次（`aa379f4` → `0b51dd2`，23 提交、75 文件、`moon test` 1338 → 1509，含 L2 真实链路验收与 L3 真实 judge 校准）；本文件 §4/§5/§7 已在该收口时点更新为最新事实，当前实现状态以 [m3-delivery.md](m3-delivery.md) 为准 |
+| 后续状态 | 本记录只覆盖 M2 第一批次。其后又完成「M3 主体」与「M4 发布候选（v0.1.1，`moon test` 1538 passed）」；当前实现状态与偏差以 [m4-delivery.md](m4-delivery.md) 为准 |
 
 ## 1. 逐任务交付
 

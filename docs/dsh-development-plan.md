@@ -4,10 +4,10 @@
 |---|---|
 | 文档版本 | v1.0（已批准，实施中） |
 | 日期 | 2026-12-11 |
-| 状态 | 已批准并进入实施后段；`moonwiki-dev` 技能、DSH 任务板与 `AGENTS.md` 已落地；M2 第一批次已完成（见 §8 与 [m2-batch1-delivery.md](m2-batch1-delivery.md)）；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
+| 状态 | 已批准；M0–M4 已收口（v0.1.1）；`moonwiki-dev` 技能、DSH 任务板与 `AGENTS.md` 已落地；废弃文档/脚本/配置已清理（`.trae/`、`taskcodec.mbtx`、`worktree.mbtx`、`parallel-development-plan.md` 已删除，`gate.mbtx` 已简化为纯全量门禁） |
 | 上游依据 | [system-architecture.md](system-architecture.md) v2.0、[product-spec.md](product-spec.md) v1.0 |
-| 被替代文档 | ~~[parallel-development-plan.md](parallel-development-plan.md)~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
-| 当前工程状态 | M0–M1（W0–W4）已合并；**M2 第一批次已完成**（956 → 1338 tests）；**M3 主体批次已完成**（`aa379f4` → `67c1456`，23 提交 / 75 文件，`moon run scripts/gate.mbtx` PASS，`moon test` **1509 passed**，2026-12-11）；真实网络 L2 与 L3 真实 judge 校准已执行（证据见 [m2-l2-evidence.md](m2-l2-evidence.md) / [m2-l3-evidence.md](m2-l3-evidence.md)），真实故障/代理/CA/真实页面质量分仍 `unverified`；M3 余项见 [m3-delivery.md](m3-delivery.md) §7 |
+| 被替代文档 | ~~parallel-development-plan.md~~ v1.1（Trae 多子 Agent 方案）——已于 2026-12-11 删除，由本文档取代 |
+| 当前工程状态 | M0–M4 已收口（v0.1.1，`moon run scripts/gate.mbtx` PASS，`moon test` **1538 passed**，2026-12-12）；真实网络 L2、L3 真实 judge 校准、B2 三平台产物与 B3 真实 update 均有证据；当前实现边界与偏差见 [m4-delivery.md](m4-delivery.md) 与 [system-architecture.md](system-architecture.md) §14 |
 
 > 目标：**10 倍开发效率**。本文档不承诺未实测的增益数字；"10x" 是目标设定，正文给出的是「消除占比最大的非产品开销与串行瓶颈」的具体路径，效率提升必须以本机实测修正。
 > 本文只定义"怎样组织开发"，不改变 `system-architecture.md` 的任何技术结论；二者冲突时以架构文档为准。

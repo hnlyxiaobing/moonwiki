@@ -73,7 +73,7 @@
 
 - README：新增安装（预编译二进制 + `moon install` + 库依赖）、Quick Start、命令与
   退出码表、范围/页数参数、产物与提交建议、已知限制。
-- 本文件与 [project-application.md](project-application.md) 刷新到当前事实；
+- 本文件记录 M4 实现事实；[moonwiki-application.md](moonwiki-application.md) 为申报材料，涉及实现边界的表述以本文件 §9 审计补充为准。
   product-spec / system-architecture 的规范结论未改。
 
 ## 3. 门禁与证据
@@ -111,7 +111,7 @@
 - L3 真实页面质量分与断言支持度（M4-34 待授权；当前只有夹具证据）。
 - 同口径基准（S/M 档质量、成本、延迟、失败率，M4-35 待授权）。
 - 企业代理 + 自定义 CA（AC-10 网络分支）、macOS/Linux 真实网络、非 Windows release 产物。
-- 四平台产物 + SHA256SUMS + 干净安装验证（B2 待逐项授权）。
+- 三平台产物（macOS Intel 未提供）+ SHA256SUMS + 干净安装验证（B2 已完成，见 §8）。
 
 ## 6. 下一步
 
@@ -332,6 +332,17 @@
   “暂不发布”）。workflow artifacts 保留 7 天；超期后可重跑 release workflow 重新生成。
 - 发布前如需补做：GitHub Release 使用 `mw-release` artifact（三归档 + SHA256SUMS）；
   mooncakes 发布命令为 `moon publish`（需再次逐项确认）。
+
+## 9. 2026-12-12 文档审计补充
+
+以下为实现边界，不改变前述批次“已完成”的事实，但对外表述不得越过这些边界：
+
+- **引用**：`evidence_id` 白名单、PageIr 严格解析和 `validate_references` 已实现；默认 `generate` 仍直接发布 Markdown，只有 JSON PageIr 分支执行强校验；PageIr 渲染/frontmatter/LinkResolver 未接入主路径。
+- **索引**：`.moonwiki/index/` 只导出 `chunks.jsonl` + `manifest.json`；没有预构建倒排索引 `bm25/`；`mw search` 每次从源码重建 BM25，`--json` 只返回摘要，不含 path/行号/分数/文本。
+- **人工修改**：默认保留 + `pending_regeneration` + 控制台 `needs_review` + `report.json` warnings；`report.json` 尚无独立 `manual_edit_preserved` 字段，也没有“接受人工修改”的独立命令。
+- **集成**：VS Code 插件为 v0.2，MCP 为 v0.3；非 Git 本地目录当前 exit 7。
+- **预算**：账本按单次运行创建，不跨 `update` 累计；`reserve` 为最坏情况准入，`settle` 不二次校验上限；失败尝试若无 usage 会释放预留，可能低估 provider 实际计费。
+- **并发**：DAG 已实现，但当前执行器按 ready 集合顺序执行，未启用多页模型并发。
 
 
 

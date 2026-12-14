@@ -1,6 +1,7 @@
 ----
 import {
   "moonbitlang/core/env" @env,
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonbitlang/core/async/fs" @fs,
   "moonbitlang/core/async/process" @process,
 }
@@ -19,11 +20,12 @@ import {
 //   moon run scripts/gate.mbtx --json
 //
 // Steps, in order:
-//   1. moon fmt --check
-//   2. moon check --deny-warn    (warnings are errors)
-//   3. moon test
-//   4. moon run scripts/audit_deps.mbtx --root .
-//   5. coverage ratchet (--coverage-max N, optional): fail when uncovered
+//   1. version sync (moon.mod version == CLI_VERSION in src/cli/commands.mbt)
+//   2. moon fmt --check
+//   3. moon check --deny-warn    (warnings are errors)
+//   4. moon test
+//   5. moon run scripts/audit_deps.mbtx --root .
+//   6. coverage ratchet (--coverage-max N, optional): fail when uncovered
 //      lines exceed N
 //
 // Expected failures print a diagnostic and exit non-zero; never panic.
@@ -91,6 +93,63 @@ async fn run_step(
   }
   println("[PASS] " + name)
   true
+}
+
+///|
+/// Extract the first quoted value after `prefix` from a text file.
+fn quoted_after(text : String, prefix : String) -> String? {
+  for line in text.split("\n") {
+    let l : String = line.trim().to_owned()
+    if l.has_prefix(prefix) {
+      let rest = l[prefix.length():].to_owned().trim().to_owned()
+      if rest.has_prefix("\"") {
+        let tail = rest[1:].to_owned()
+        match tail.find("\"") {
+          Some(end) => return Some(tail[:end].to_owned())
+          None => return None
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Release-metadata guard: the package version in moon.mod must equal the
+/// version string compiled into the CLI. v0.1.2 shipped with moon.mod bumped
+/// but CLI_VERSION left at 0.1.1, so `mw version` reported the wrong number.
+async fn check_version_sync(root : String) -> Bool {
+  let mod_raw = @fs.read_binary(root + "/moon.mod") catch {
+    _ => {
+      println("[FAIL] version sync: cannot read moon.mod")
+      return false
+    }
+  }
+  let cli_raw = @fs.read_binary(root + "/src/cli/commands.mbt") catch {
+    _ => {
+      println("[FAIL] version sync: cannot read src/cli/commands.mbt")
+      return false
+    }
+  }
+  let manifest = quoted_after(@encoding/utf8.decode_lossy(mod_raw), "version = ")
+  let compiled = quoted_after(
+    @encoding/utf8.decode_lossy(cli_raw),
+    "const CLI_VERSION : String = ",
+  )
+  match (manifest, compiled) {
+    (Some(m), Some(c)) =>
+      if m == c {
+        println("[PASS] version sync: " + m)
+        true
+      } else {
+        println("[FAIL] version sync: moon.mod=" + m + " but CLI_VERSION=" + c)
+        false
+      }
+    _ => {
+      println("[FAIL] version sync: cannot extract version string")
+      false
+    }
+  }
 }
 
 ///|
@@ -267,6 +326,11 @@ async fn main {
   note_dirty_tree(root) |> ignore
   let steps : Array[StepResult] = []
   let mut failed = false
+  if !failed {
+    let ok = check_version_sync(root)
+    steps.push(StepResult::{ name: "version sync", ok: ok })
+    failed = !ok
+  }
   if !failed {
     let ok = run_step(root, "fmt --check", "moon", ["fmt", "--check"])
     steps.push(StepResult::{ name: "fmt --check", ok: ok })

@@ -5,6 +5,9 @@ _build/
 # Mooncakes registry modules
 .mooncakes/
 
+# Local agent workspace memory (not part of the product)
+.workbuddy/
+
 
 # Trae screenshots
 .screenshots/

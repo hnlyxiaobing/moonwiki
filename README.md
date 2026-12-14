@@ -1,6 +1,6 @@
 # MoonWiki
 
-[![CI](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml/badge.svg)](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml)
+![CI](https://github.com/hnlyxiaobing/moonwiki/actions/workflows/ci.yml/badge.svg)
 
 MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新的 Markdown Wiki 页面，并把可核查的文件与行号引用作为核心契约，而不是让模型自由编造出处。
 
@@ -63,7 +63,7 @@ core  ←  app  ←  api  ←  platform
 
 ### 预编译二进制（GitHub Release 附件待上传）
 
-GitHub Release 附件当前尚未上传；上传后可从 [GitHub Releases](https://github.com/hnlyxiaobing/moonwiki/releases) 下载对应平台的归档
+GitHub Release 附件当前尚未上传；上传后可从 [GitHub Releases](https://github.com/hnlyxiaobing/moonwiki/releases) 下载对应平台的归档  
 （Windows x86_64、macOS arm64、Linux x86_64），用 `SHA256SUMS` 校验后解压，将 `mw`（Windows 为 `mw.exe`）放入 `PATH`。当前可先使用下方 Mooncakes 安装。
 
 ```bash
@@ -73,8 +73,8 @@ tar -xzf mw-0.1.1-linux-x86_64.tar.gz
 ./mw version
 ```
 
-> macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持
-> Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见
+> macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持  
+> Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见  
 > [M4 交付记录](docs/m4-delivery.md) 的偏差清单。
 
 ### Mooncakes 全局安装
@@ -84,7 +84,7 @@ moon install hnlyxiaobing/moonwiki/src/mw
 mw version
 ```
 
-`src/mw` 是薄入口包，安装产物名为 `mw`；实现位于 `src/cli`（本地开发可用
+`src/mw` 是薄入口包，安装产物名为 `mw`；实现位于 `src/cli`（本地开发可用  
 `moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。
 
 ### 作为库依赖
@@ -95,90 +95,129 @@ moon add hnlyxiaobing/moonwiki
 
 ## 快速开始
 
-```bash
-# 1. 初始化项目配置与价格表模板（不会覆盖已有文件）
-mw init
+**一次性配置**（Windows PowerShell 单行命令；只保存凭据的**变量名**，值不写入任何文件）：
 
-# 2. 配置模型（凭据只从环境变量读取，不写入仓库）
-export OPENAI_API_KEY=***            # 或使用 --token-env 指定变量名
-mw config set model.base_url https://api.openai.com/v1   # 仅用户级/CLI 显式配置
-mw config set model.model <your-model>
-
-# 3. 生成 Wiki（默认输出到 ./wiki）
-mw generate https://github.com/owner/repo
-
-# 4. 先看页面计划与成本，不调用模型
-mw generate . --dry-run
-
-# 5. 代码变更后增量更新；无变化时 0 次模型调用
-mw update
-
-# 6. 校验链接/Mermaid/frontmatter，并检索本地索引
-mw validate
-mw search "parse toml"
+```powershell
+mw config set --user model.provider openai-compatible
+mw config set --user model.model deepseek-chat
+mw config set --user model.base_url https://api.deepseek.com
+mw config set --user model.token_env DEEPSEEK_API_KEY
 ```
 
-**提交建议（product-spec §5.2）**：`wiki/` 与 `.moonwiki/state.json` 默认建议提交；
-`.moonwiki/cache/` 不提交；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）。
+每次新开终端设置一次凭据（`export` 在 PowerShell 无效，多行反引号续行也不可靠，
+请用单行）：
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-..."
+```
+
+进入希望输出 Wiki 的目录，然后**不带任何 flags** 直接生成：
+
+```powershell
+Set-Location 'C:\Users\hnlyh\Downloads'
+mw generate https://github.com/owner/repo
+```
+
+产物落在当前目录的 `wiki/`（`.moonwiki/state.json` 等同目录）。也可用 `--out`
+指定绝对目录（含盘符），此时 `.moonwiki/state.json` 落在该目录的父目录下：
+
+```powershell
+mw generate https://github.com/owner/repo --out 'C:\Users\hnlyh\Downloads\moonwiki_repo'
+```
+
+其他常用命令（均在生成目录下执行）：
+
+```powershell
+mw generate https://github.com/owner/repo --dry-run   # 只看页面计划，不调用模型
+mw update https://github.com/owner/repo               # 增量更新；无变化时 0 次模型调用
+mw validate
+mw search "parse toml"
+mw config --user list
+```
+
+**用户级可信配置**：`~/.moonwiki/config.toml`（Windows 为 `%USERPROFILE%\.moonwiki\config.toml`），
+只接受 `model.provider` / `model.model` / `model.base_url` / `model.token_env` 四个键，
+由 `mw config [list|get|set] --user` 读写。优先级为 CLI flags > 用户级配置 > 内置默认；
+未配置 `model.token_env` 时会按平台探测常见的凭据变量名（`DEEPSEEK_API_KEY`、
+`OPENAI_API_KEY` 等）。仓库内 `.moonwiki.toml` 仍被视为不可信输入，禁止提供
+provider / base_url / proxy / 凭据 / pricing；试图写入会被拒绝并提示 `--user` 写法。
+
+**提交建议（product-spec §5.2）**：`wiki/` 与 `.moonwiki/state.json` 默认建议提交；  
+`.moonwiki/cache/` 不提交；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）。  
 `mw init` 写出的 `.moonwiki/.gitignore` 只忽略 `pricing.toml` 与临时文件，并提示提交 state.json。
 
-**凭据**：私有仓库用 `--source-token-env <ENV>`（只作用于远程 git），模型用
-`--token-env <ENV>`（只作用于 provider）。缺省 `--source-token-env` 时回退到
-`--token-env`（兼容旧用法）。凭据从不进入 URL、argv、日志、缓存键或报告。
+**凭据**：私有仓库用 `--source-token-env <ENV>`（只作用于远程 git），模型用  
+`--token-env <ENV>` 或用户级 `model.token_env`（只作用于 provider）。只有命令行**显式**  
+给出的 `--token-env` 才会在省略 `--source-token-env` 时回退为 git 凭据（兼容旧用法）；  
+用户级配置或平台推断出的变量名不会，避免把模型 API key 发给 GitHub。  
+凭据从不进入 URL、argv、日志、缓存键或报告。
 
 ## 命令与退出码
 
-| 命令 | 作用 |
-|---|---|
-| `mw init` | 初始化 `.moonwiki.toml`、价格表模板与 `.gitignore` 建议 |
-| `mw generate <source>` | 生成 Wiki（`--dry-run` 只输出计划与成本估算） |
-| `mw update [path]` | 基于 `.moonwiki/state.json` 的增量更新 |
-| `mw validate [path]` | 校验链接、Mermaid、frontmatter；有 PageIr/snapshot 时校验引用 |
-| `mw search <query>` | 本地 BM25 检索（每次从源码重建；`--json` 仅摘要） |
-| `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
-| `mw config get/set/list` | 管理配置（信任域外的键会被拒绝） |
-| `mw doctor` | 检查 git、模型、Token、磁盘与平台 |
-| `mw version` | 版本信息 |
+| 命令                        | 作用                                               |
+| ------------------------- | ------------------------------------------------ |
+| `mw init`                 | 初始化 `.moonwiki.toml`、价格表模板与 `.gitignore` 建议      |
+| `mw generate <source>`    | 生成 Wiki（`--dry-run` 只输出计划与成本估算）                  |
+| `mw update <source>`     | 基于 `.moonwiki/state.json` 的增量更新                  |
+| `mw validate [path]`      | 校验链接、Mermaid、frontmatter；有 PageIr/snapshot 时校验引用 |
+| `mw search <query>`       | 本地 BM25 检索（每次从源码重建；`--json` 仅摘要）                 |
+| `mw index rebuild [path]` | 仅重建索引，不调用生成模型                                    |
+| `mw config get/set/list`  | 管理仓库配置；`--user` 读写用户级可信配置                        |
+| `mw doctor`               | 检查 git、模型、Token、磁盘与平台                            |
+| `mw version`              | 版本信息                                             |
 
-| 退出码 | 含义 |
-|---|---|
-| 0 | 成功 |
-| 2 | 参数或配置错误（含 `--scope all` 缺少 `--allow-large-repo`） |
-| 3 | 仓库访问失败（网络、权限、Token） |
-| 4 | 超出仓库限制（文件数/总字节/单文件大小），或 Monorepo 需要 `--allow-partial` |
-| 5 | 超出成本/token 上限，已保留部分输出 |
-| 6 | 校验失败（引用/链接/Mermaid） |
-| 7 | 模型调用失败且无法重试（含全部页面失败） |
-| 8 | 内部错误 |
+| 退出码 | 含义                                                    |
+| --- | ----------------------------------------------------- |
+| 0   | 成功                                                    |
+| 2   | 参数或配置错误（含 `--scope all` 缺少 `--allow-large-repo`）      |
+| 3   | 仓库访问失败（网络、权限、Token）                                   |
+| 4   | 超出仓库限制（文件数/总字节/单文件大小），或 Monorepo 需要 `--allow-partial` |
+| 5   | 超出成本/token 上限，已保留部分输出                                 |
+| 6   | 校验失败（引用/链接/Mermaid）                                   |
+| 7   | 模型调用失败且无法重试（含全部页面失败）                                  |
+| 8   | 内部错误                                                  |
 
 ### 范围与页数
 
-- `--max-pages <n|auto>`：页数硬上限；`auto` 按仓库规模取 10/18/25，所有取值最终封顶 30。
-  页面少于 6 页时输出 “content may be insufficient” 警告。
-- `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；
-  `changed` 无 git-diff 输入时降级为 `auto` 并显式告警；`all` 必须配合
+|   |   |
+| - | - |
+
+- `--max-pages <n|auto>`：页数硬上限；`auto` 按仓库规模取 10/18/25，所有取值最终封顶 30。  
+  页面少于 6 页时输出 “content may be insufficient” 警告。  
+  |  |  |  |  |  
+  | --- | --- | --- | --- |
+- `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；  
+  `changed` 无 git-diff 输入时降级为 `auto` 并显式告警；`all` 必须配合  
   `--allow-large-repo`。
-- `--package <glob>` / `--exclude-package <glob>`：在 `auto` 基础上强制纳入/排除包；
+- `--package <glob>` / `--exclude-package <glob>`：在 `auto` 基础上强制纳入/排除包；  
   排除优先。`--include` / `--exclude` 追加 inventory 过滤规则。
 - `--allow-large-repo`：仅 CLI 显式参数可放宽仓库上限（配置文件只能收窄）。
 
+### 输出目录
+
+`--out` 默认 `wiki`，相对当前工作目录；也支持 Windows 绝对路径 / 盘符
+（如 `--out 'C:\Users\me\Downloads\wiki'`）。绝对路径会被拆成「绝对父目录作为
+发布事务根 + 最后一段作为相对产物前缀」，因此产物仍遵守 `@local.normalize`
+的严格相对路径规则，`UNC`、`C:relative`、`..` 与保留设备名会被拒绝。使用绝对
+`--out` 时，`.moonwiki/state.json` 等状态产物落在该绝对父目录下。
+
 ### 产物
 
-`wiki/` 下包含页面、`SUMMARY.md`、`report.json`、`coverage.md`、`coverage.json`
-（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`、
+`wiki/` 下包含页面、`SUMMARY.md`、`report.json`、`coverage.md`、`coverage.json`  
+（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`、  
 `scope.json` 与 BM25 chunk 索引（`index/chunks.jsonl` + `manifest.json`）。
 
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`（不读取时钟，保证产物可复现）。
-- `scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分；
+- `scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分；  
   薄页可见性（thin pages）尚未生成，排除包只在 `coverage.md`/`scope.json` 中列出。
 - `--scope changed` 目前等价于全仓 `auto`（增量更新由 `update` 的 manifest/fingerprint 负责）。
 - `evidence_id` 强校验目前只覆盖 JSON PageIr 分支；默认 Markdown 生成路径尚未强制，PageIr 渲染器未接入主路径。
 - `.moonwiki/index/` 导出的是 chunk 语料 + manifest，不是预构建倒排索引；`mw search` 每次从源码重建，`--json` 只返回摘要，不含 path/行号/分数/文本。
 - 分词是语言无关的（标识符拆分 + ASCII 小写），没有中文分词、词干化或同义词扩展；中文自然语言查询的召回有限。
 - VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；非 Git 本地目录当前 exit 7。
-- 真实故障（kill/断电/磁盘满/跨进程锁）、企业代理 + 自定义 CA、真实页面质量分/成本延迟
+- 真实故障（kill/断电/磁盘满/跨进程锁）、企业代理 + 自定义 CA、真实页面质量分/成本延迟  
   等仍为 `unverified`；不得据此宣称达标。完整清单见 [M4 交付记录](docs/m4-delivery.md)。
 
 ## 开发
@@ -227,13 +266,13 @@ moon bench
 
 ## 路线图
 
-| 里程碑 | 范围 | 状态 |
-|--------|------|------|
-| M0 | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike | 已完成 |
-| M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过） |
-| M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），PageIr 渲染与强引用校验仍在收口，见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md) |
-| M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵 | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md) |
-| M4 | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据 | v0.1.1 已完成：离线规格收口、三平台产物 + SHA256SUMS + 干净环境复验、B3 真实证据（私有+模型、真实 update、锁冲突/staged kill）；macOS Intel 因官方工具链不支持暂缺；独立 committed kill/磁盘满、L3 真实页面质量与同口径基准为 `unverified`；mooncakes `0.1.1` 已发布，GitHub Release 附件待上传，见 [M4 交付记录](docs/m4-delivery.md) |
+| 里程碑 | 范围                                                             | 状态                                                                                                                                                                                                                                             |
+| --- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M0  | 关键假设：工具链、native、HTTP/TLS、原子写、canonical JSON、Mermaid spike      | 已完成                                                                                                                                                                                                                                            |
+| M1  | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成（956 测试全通过）                                                                                                                                                                                                                                 |
+| M2  | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件                | 第一批次已完成；真实网络 L2 已执行（直连；代理/CA 仍 `unverified`），PageIr 渲染与强引用校验仍在收口，见 [交付记录](docs/m2-batch1-delivery.md) 与 [L2 证据](docs/m2-l2-evidence.md)                                                                                                        |
+| M3  | 可持续更新：state.json、manifest 比较、人工保护、pending、0/1/5/20% 变更与恢复矩阵    | 主体已完成（真实故障实测、真实 update 链路与真实页面质量评测待后续），见 [M3 交付记录](docs/m3-delivery.md)                                                                                                                                                                        |
+| M4  | v0.1 发布候选：规格收口、覆盖率/范围产物、退出码裁决、发布构建与干净安装、真实证据                   | v0.1.1 已完成：离线规格收口、三平台产物 + SHA256SUMS + 干净环境复验、B3 真实证据（私有+模型、真实 update、锁冲突/staged kill）；macOS Intel 因官方工具链不支持暂缺；独立 committed kill/磁盘满、L3 真实页面质量与同口径基准为 `unverified`；mooncakes `0.1.1` 已发布，GitHub Release 附件待上传，见 [M4 交付记录](docs/m4-delivery.md) |
 
 ## 许可证
 

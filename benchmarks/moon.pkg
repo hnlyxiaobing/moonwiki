@@ -1,6 +1,9 @@
-// Deterministic micro-benchmarks for frozen core contracts (W1 baseline).
-// Lives outside `src/` so it is not part of the product dependency graph.
+// Deterministic micro-benchmarks for frozen core contracts and the wiki
+// generation hot paths. Lives outside `src/` so it is not part of the product
+// dependency graph.
 import {
   "moonbitlang/core/bench",
   "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
+  "hnlyxiaobing/moonwiki/src/platform/local",
 }

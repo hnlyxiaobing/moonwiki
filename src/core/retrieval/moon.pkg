@@ -5,7 +5,6 @@
 // scripts/audit_deps.mbtx).
 import {
   "moonbitlang/core/double",
-  "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonbitlang/core/hashmap",
   "moonbitlang/core/math",
   "hnlyxiaobing/moonwiki/src/core/model",

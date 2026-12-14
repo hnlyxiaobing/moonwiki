@@ -163,8 +163,9 @@ pub fn[
 
   // 8. Budget ledger + retrieval side-product + evidence / context.
   let ledger = @runner.BudgetLedger::make(base.budget)
-  let (chunks, _index) = match
-    build_chunks_and_index(services.git, handle, snapshot, cancel) {
+  // Chunks only: update never consumes the in-memory BM25 index.
+  let (chunks, _skipped) = match
+    read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -1519,8 +1520,8 @@ pub fn[
   }
 
   // 5. Retrieval side product + global validation evidence.
-  let (chunks, _index) = match
-    build_chunks_and_index(services.git, handle, snapshot, cancel) {
+  let (chunks, _skipped) = match
+    read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
   }

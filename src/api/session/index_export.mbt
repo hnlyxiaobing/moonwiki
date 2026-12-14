@@ -42,33 +42,46 @@ pub(all) struct IndexExport {
 // ---------------------------------------------------------------------------
 // Small deterministic JSON helpers
 // ---------------------------------------------------------------------------
+//
+// The index artifacts are multi-megabyte strings: `chunks.jsonl` for the
+// reference repository is ~4.7 MB. Building them by repeated `out = out + ...`
+// copies the prefix once per character/line (quadratic). Every helper below
+// writes into one builder instead, so serialization stays linear. Field order,
+// escaping rules and the LF terminator are unchanged byte for byte.
 
 ///|
-/// Escape a string for embedding inside a JSON string literal.
-fn export_json_escape(s : String) -> String {
-  let mut out = ""
+/// Lowercase hex digits used by `\u00XX` escapes.
+const EXPORT_HEX : String = "0123456789abcdef"
+
+///|
+/// Append a string escaped for a JSON string literal body (no quotes).
+///
+/// - `"` -> `\"`, `\` -> `\\`;
+/// - every code unit below U+0020 -> `\u00xx` (lowercase hex, as before);
+/// - everything else is copied verbatim, so non-ASCII text is not escaped.
+fn export_json_escape(buf : StringBuilder, s : String) -> Unit {
   for c in s {
     let code = c.to_int()
     if c == '"' {
-      out = out + "\\\""
+      buf.write_string("\\\"")
     } else if c == '\\' {
-      out = out + "\\\\"
+      buf.write_string("\\\\")
     } else if code < 32 {
-      out = out + "\\u00"
-      let hex = "0123456789abcdef"
-      out = out + hex[code / 16:code / 16 + 1].to_owned()
-      out = out + hex[code % 16:code % 16 + 1].to_owned()
+      buf.write_string("\\u00")
+      buf.write_view(EXPORT_HEX[code / 16:code / 16 + 1])
+      buf.write_view(EXPORT_HEX[code % 16:code % 16 + 1])
     } else {
-      out = out + c.to_string()
+      buf.write_char(c)
     }
   }
-  out
 }
 
 ///|
-/// Encode a string as a JSON string literal.
-fn export_json_string(s : String) -> String {
-  "\"" + export_json_escape(s) + "\""
+/// Append a string as a complete JSON string literal.
+fn write_export_json_string(buf : StringBuilder, s : String) -> Unit {
+  buf.write_char('"')
+  export_json_escape(buf, s)
+  buf.write_char('"')
 }
 
 // ---------------------------------------------------------------------------
@@ -202,10 +215,11 @@ fn[G : @spi.GitAccess] export_index_blobs(
       }
     }
   }
-  let mut chunks_jsonl = ""
+  let jsonl = StringBuilder()
   let languages : Array[String] = []
   for chunk in chunks {
-    chunks_jsonl = chunks_jsonl + chunk_json_line(chunk) + "\n"
+    write_chunk_json_line(jsonl, chunk)
+    jsonl.write_char('\n')
     let language = chunk.language()
     let mut seen = false
     for existing in languages {
@@ -217,6 +231,7 @@ fn[G : @spi.GitAccess] export_index_blobs(
       languages.push(language)
     }
   }
+  let chunks_jsonl = jsonl.to_string()
   let partial = skipped > 0
   let repo_url = export_repo_url(options.source)
   let manifest = match
@@ -264,40 +279,38 @@ fn export_repo_url(source : @spi.Source) -> String {
 }
 
 ///|
-/// Serialize one `chunks.jsonl` line: every product-spec §8.4 field with a
-/// stable field order.
-fn chunk_json_line(chunk : @retrieval.Chunk) -> String {
-  let mut heading = "["
+/// Append one `chunks.jsonl` line: every product-spec §8.4 field in a stable
+/// field order, without the trailing LF (the caller adds it).
+fn write_chunk_json_line(buf : StringBuilder, chunk : @retrieval.Chunk) -> Unit {
+  buf.write_string("{\"schema_version\":")
+  buf.write_string(chunk.schema_version().to_string())
+  buf.write_string(",\"id\":")
+  write_export_json_string(buf, chunk.id())
+  buf.write_string(",\"path\":")
+  write_export_json_string(buf, chunk.path())
+  buf.write_string(",\"start_line\":")
+  buf.write_string(chunk.start_line().to_string())
+  buf.write_string(",\"end_line\":")
+  buf.write_string(chunk.end_line().to_string())
+  buf.write_string(",\"language\":")
+  write_export_json_string(buf, chunk.language())
+  buf.write_string(",\"kind\":")
+  write_export_json_string(buf, chunk.kind().schema_string())
+  buf.write_string(",\"heading_path\":[")
   let mut first = true
   for heading_part in chunk.heading_path() {
     if !first {
-      heading = heading + ","
+      buf.write_char(',')
     }
     first = false
-    heading = heading + export_json_string(heading_part)
+    write_export_json_string(buf, heading_part)
   }
-  heading = heading + "]"
-  "{\"schema_version\":" +
-  chunk.schema_version().to_string() +
-  ",\"id\":" +
-  export_json_string(chunk.id()) +
-  ",\"path\":" +
-  export_json_string(chunk.path()) +
-  ",\"start_line\":" +
-  chunk.start_line().to_string() +
-  ",\"end_line\":" +
-  chunk.end_line().to_string() +
-  ",\"language\":" +
-  export_json_string(chunk.language()) +
-  ",\"kind\":" +
-  export_json_string(chunk.kind().schema_string()) +
-  ",\"heading_path\":" +
-  heading +
-  ",\"content_hash\":" +
-  export_json_string(chunk.content_hash()) +
-  ",\"text\":" +
-  export_json_string(chunk.text()) +
-  "}"
+  buf.write_string("]")
+  buf.write_string(",\"content_hash\":")
+  write_export_json_string(buf, chunk.content_hash())
+  buf.write_string(",\"text\":")
+  write_export_json_string(buf, chunk.text())
+  buf.write_char('}')
 }
 
 // ---------------------------------------------------------------------------

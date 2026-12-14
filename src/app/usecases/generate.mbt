@@ -143,8 +143,10 @@ pub fn[
 
   // 5. Budget ledger + retrieval side-product + evidence/context.
   let ledger = @runner.BudgetLedger::make(options.budget)
-  let chunk_r = build_chunks_and_index(services.git, handle, snapshot, cancel)
-  let (chunks, _index) = match chunk_r {
+  // Chunks only: generate never consumes the in-memory BM25 index (the index
+  // side product is serialized from chunks by the entry layer).
+  let chunk_r = read_chunks_tracked(services.git, handle, snapshot, cancel)
+  let (chunks, _skipped) = match chunk_r {
     Ok(v) => v
     Err(e) => return Err(e)
   }

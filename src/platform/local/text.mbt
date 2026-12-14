@@ -17,27 +17,46 @@
 /// - `\n` is unchanged.
 ///
 /// Pure and deterministic: the result contains no `\r` character.
+///
+/// Cost is linear in the input:
+/// - an input that is already LF-only (the normal case for generated
+///   artifacts) is returned as-is after a single scan, with no copy at all;
+/// - otherwise one `StringBuilder` pass copies the ordinary runs between CRs
+///   by slice and rewrites only the CR itself. The previous implementation
+///   appended one character at a time to a growing `String`, which is
+///   quadratic and dominated publish time on multi-megabyte artifacts.
 pub fn normalize_newlines(text : String) -> String {
-  let mut out = ""
-  let mut pending_cr = false
-  for c in text {
-    if pending_cr {
-      pending_cr = false
-      out = out + "\n"
-      if c == '\n' {
-        continue
+  if is_lf_only(text) {
+    return text
+  }
+  let n = text.length()
+  // A CR-heavy input shrinks or keeps its code-unit length; capacity is only
+  // a hint, so over-reserving by the input length is safe and avoids regrowth.
+  let buf = StringBuilder(capacity=n)
+  let mut run_start = 0
+  let mut i = 0
+  // Pending-CR state machine, batch form: the bytes before a CR are copied as
+  // one slice, the CR becomes LF, and a following LF is swallowed (CRLF -> LF).
+  while i < n {
+    if text.at(i) == '\r' {
+      if run_start < i {
+        buf.write_view(text[run_start:i])
       }
-    }
-    if c == '\r' {
-      pending_cr = true
+      buf.write_char('\n')
+      if i + 1 < n && text.at(i + 1) == '\n' {
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+      run_start = i
     } else {
-      out = out + c.to_string()
+      i = i + 1
     }
   }
-  if pending_cr {
-    out = out + "\n"
+  if run_start < n {
+    buf.write_view(text[run_start:n])
   }
-  out
+  buf.to_string()
 }
 
 ///|

@@ -241,74 +241,25 @@ fn build_graph(
 }
 
 // ---------------------------------------------------------------------------
-// Retrieval: chunk eligible files -> BM25 index (side product of generate)
+// Retrieval: chunk eligible files; the in-memory BM25 index is built on demand
 // ---------------------------------------------------------------------------
 
 ///|
 /// Chunk every eligible source file in the snapshot. Files that fail to read
-/// are skipped (retrieval must not abort generation). Returns the chunks and
-/// the built BM25 index.
-fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index(
+/// or chunk are counted as skipped and do not abort the run (retrieval must
+/// not abort generation).
+///
+/// The in-memory BM25 index is deliberately *not* built here: it is a search
+/// side product with no consumer on the generate / update / index-rebuild
+/// paths (the persisted artifacts are `chunks.jsonl` + `manifest.json`, and
+/// `search` rebuilds BM25 from chunks in memory). Those callers used to build
+/// the index and drop it. `search` calls [`build_bm25_index`] explicitly.
+fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
   git : G,
   handle : @spi.SnapshotHandle,
   snapshot : @model.Snapshot,
   cancel : C,
-) -> Result[(Array[@retrieval.Chunk], @retrieval.Bm25Index), UseCaseError] {
-  let chunks : Array[@retrieval.Chunk] = []
-  let policy = @retrieval.ChunkPolicy::default()
-  for entry in snapshot.entries() {
-    if !entry.eligible() {
-      continue
-    }
-    match check_cancel(cancel) {
-      Err(e) => return Err(e)
-      _ => ()
-    }
-    match git.read(handle, entry.path().to_string(), 1048576) {
-      Err(_) => continue
-      Ok(view) => {
-        let text = decode_text(view.content())
-        // ChunkInput::takes a RepoPath (first arg) and returns Result because it
-        // validates the line range / text invariants; chunk_file is total on a
-        // valid input.
-        match
-          @retrieval.ChunkInput::make(
-            entry.path(),
-            entry.language(),
-            entry.kind(),
-            entry.content_hash(),
-            text,
-          ) {
-          Err(_) => continue
-          Ok(input) =>
-            match @retrieval.chunk_file(input, policy) {
-              Ok(more) =>
-                for c in more {
-                  chunks.push(c)
-                }
-              Err(_) => continue
-            }
-        }
-      }
-    }
-  }
-  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
-  Ok((chunks, index))
-}
-
-///|
-/// Like `build_chunks_and_index` but also reports how many eligible files were
-/// skipped (read failure / chunk failure), so callers can surface a partial
-/// index (architecture §6.3: a partial index must show partial status).
-fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index_tracked(
-  git : G,
-  handle : @spi.SnapshotHandle,
-  snapshot : @model.Snapshot,
-  cancel : C,
-) -> Result[
-  (Array[@retrieval.Chunk], @retrieval.Bm25Index, Int32),
-  UseCaseError,
-] {
+) -> Result[(Array[@retrieval.Chunk], Int32), UseCaseError] {
   let chunks : Array[@retrieval.Chunk] = []
   let policy = @retrieval.ChunkPolicy::default()
   let mut skipped : Int32 = 0
@@ -327,6 +278,9 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index_tracke
       }
       Ok(view) => {
         let text = decode_text(view.content())
+        // ChunkInput::make takes a RepoPath (first arg) and returns Result
+        // because it validates the line range / text invariants; chunk_file is
+        // total on a valid input.
         match
           @retrieval.ChunkInput::make(
             entry.path(),
@@ -354,8 +308,16 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] build_chunks_and_index_tracke
       }
     }
   }
-  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
-  Ok((chunks, index, skipped))
+  Ok((chunks, skipped))
+}
+
+///|
+/// Build the in-memory BM25 index over already-materialized chunks.
+///
+/// Only `search` needs it; the index is deterministic (chunks are de-duplicated
+/// by id and sorted) and never persisted.
+fn build_bm25_index(chunks : Array[@retrieval.Chunk]) -> @retrieval.Bm25Index {
+  @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
 }
 
 // ---------------------------------------------------------------------------

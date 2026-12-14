@@ -168,9 +168,29 @@ fn split_lines(text : String) -> Array[String] {
 }
 
 ///|
-/// UTF-8 byte length of a string.
+/// UTF-8 byte length of a string, computed without materializing the encoded
+/// bytes.
+///
+/// `String` is UTF-16, so each code point costs 1, 2, 3 or 4 UTF-8 bytes by
+/// the standard ranges. This must stay exactly equal to
+/// `@encoding/utf8.encode(text).length()`: the chunk byte budget is enforced
+/// on it, and a divergence would move chunk boundaries. The previous
+/// implementation allocated a `Bytes` buffer per line just to read its length.
 fn utf8_len(text : String) -> Int32 {
-  @encoding/utf8.encode(text).length()
+  let mut bytes = 0
+  for c in text {
+    let code = c.to_int()
+    if code < 0x80 {
+      bytes = bytes + 1
+    } else if code < 0x800 {
+      bytes = bytes + 2
+    } else if code < 0x10000 {
+      bytes = bytes + 3
+    } else {
+      bytes = bytes + 4
+    }
+  }
+  bytes
 }
 
 ///|

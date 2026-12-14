@@ -435,6 +435,40 @@ test "export_index materializes complete BM25 chunk records and manifest" {
   )
 }
 
+///|
+/// Byte-level guard for the linear JSONL serializer: quotes, backslashes, C0
+/// control characters, CJK and non-BMP text must escape exactly as the
+/// previous `String`-concatenation implementation did.
+test "export_index escapes chunk text like the reference serializer" {
+  let tricky = "q\" b\\ t\t c\u{1} nul\u{0} 中文😀"
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "docs/tricky.md",
+      content: @encoding/utf8.encode(tricky).to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = @spi.RecordingModelProvider::make(model_caps(), [])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
+  let session = @session.Session::open(cfg, git, model, embedding)
+  let exported = must(
+    session.export_index(index_opts("run-escape"), rc()),
+    "export index",
+  )
+  session.close()
+  assert_true(exported.chunk_count == 1, msg="one chunk for one file")
+  // Quote -> \", backslash -> \\, tab -> \u0009, 0x01 -> \u0001, NUL ->
+  // \u0000; CJK and the surrogate pair are copied verbatim.
+  let expected = "\"text\":\"q\\\" b\\\\ t\\u0009 c\\u0001 nul\\u0000 中文😀\""
+  let line = exported.chunks_jsonl.trim().to_owned()
+  assert_true(line.contains(expected), msg="escaped text field: " + line)
+  assert_true(
+    exported.chunks_jsonl.split("\n").collect().length() == 2,
+    msg="exactly one LF-terminated JSONL line",
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Sleeper injection reaches the retry loop
 // ---------------------------------------------------------------------------

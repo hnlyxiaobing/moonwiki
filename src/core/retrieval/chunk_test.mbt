@@ -346,6 +346,47 @@ test "chunk_file accepts an exact byte boundary" {
 }
 
 ///|
+/// UTF-8 byte accounting is code-point aware, not UTF-16 code-unit aware:
+/// "中文" is 6 bytes and "中" is 3, so a 10-byte cap fits exactly those two
+/// lines and must push the third line into its own chunk.
+test "chunk_file budgets UTF-8 bytes, not code units" {
+  let input = fixture_input(
+    "docs/a.md",
+    @model.FileKind::Documentation,
+    "中文\n中\n文",
+  )
+  match @retrieval.chunk_file(input, fixture_policy(10, 10)) {
+    Err(e) => assert_true(false, msg=e.message())
+    Ok(chunks) => {
+      assert_true(chunks.length() == 2, msg="two chunks")
+      assert_true(chunks[0].end_line() == 2, msg="6 + 1 + 3 bytes fit")
+      assert_true(chunks[0].text() == "中文\n中", msg=chunks[0].text())
+      assert_true(chunks[1].start_line() == 3, msg="third line starts anew")
+    }
+  }
+}
+
+///|
+/// A non-BMP code point is one four-byte character (a surrogate pair is not
+/// two three-byte characters).
+test "chunk_file counts a surrogate pair as four bytes" {
+  let input = fixture_input(
+    "docs/b.md",
+    @model.FileKind::Documentation,
+    "😀\n😀\n😀",
+  )
+  match @retrieval.chunk_file(input, fixture_policy(10, 9)) {
+    Err(e) => assert_true(false, msg=e.message())
+    Ok(chunks) => {
+      assert_true(chunks.length() == 2, msg="two chunks")
+      assert_true(chunks[0].end_line() == 2, msg="4 + 1 + 4 bytes fit")
+      assert_true(chunks[0].text() == "😀\n😀", msg=chunks[0].text())
+      assert_true(chunks[1].start_line() == 3, msg="third line starts anew")
+    }
+  }
+}
+
+///|
 test "chunk_file emits an over-long single line as its own chunk" {
   let long_line = "x".repeat(50)
   let input = fixture_input("a.mbt", @model.FileKind::Source, long_line + "\ny")

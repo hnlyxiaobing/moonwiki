@@ -49,10 +49,12 @@ pub fn[
     Ok(s) => s
     Err(e) => return Err(e)
   }
-  // 2. Chunk + index (tracked). No publish transaction is opened — index
-  //    rebuild must not advance page-generation state (§6.3).
-  let (chunks, _index, skipped) = match
-    build_chunks_and_index_tracked(services.git, handle, snapshot, cancel) {
+  // 2. Chunk (tracked). The in-memory BM25 index is not built here: this use
+  //    case has no search consumer and the exit layer serializes chunks
+  //    directly. No publish transaction is opened — index rebuild must not
+  //    advance page-generation state (§6.3).
+  let (chunks, skipped) = match
+    read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
   }

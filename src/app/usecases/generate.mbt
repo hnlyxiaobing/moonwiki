@@ -270,14 +270,15 @@ pub fn[
         Ok(resp) => {
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
-          // Pre-publish output gate (architecture §9.3): a malformed or abusive
-          // model body is withheld and replaced by an explicit failure
-          // placeholder; the raw content never becomes an artifact.
-          match output_withhold_reason(resp.text(), snapshot, evidence) {
-            Some(reason) => {
+          // Pre-publish output gate (architecture §9.3): one bounded repair is
+          // attempted before a malformed or abusive model body is withheld and
+          // replaced by an explicit failure placeholder. The raw content never
+          // becomes an artifact.
+          match prepare_model_output(resp.text(), snapshot, evidence) {
+            Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
-                page_plan.package_root().to_string() +
+                page_label(page_plan) +
                 ": model output withheld (" +
                 reason +
                 ")",
@@ -286,10 +287,20 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
-            None => {
+            Ok(prepared) => {
+              match prepared.sanitized_reason {
+                Some(reason) =>
+                  warnings.push(
+                    page_label(page_plan) +
+                    ": model output sanitized (" +
+                    reason +
+                    ")",
+                  )
+                None => ()
+              }
               let processed = match
                 process_page_output(
-                  resp.text(),
+                  prepared.body,
                   snapshot,
                   evidence,
                   options,
@@ -299,7 +310,7 @@ pub fn[
                 Err(reason) => {
                   let _ = scheduler.dag().cancel_node(node_id)
                   warnings.push(
-                    page_plan.package_root().to_string() +
+                    page_label(page_plan) +
                     ": model output withheld (" +
                     reason +
                     ")",
@@ -959,6 +970,173 @@ fn output_withhold_reason(
     }
   }
   None
+}
+
+// ---------------------------------------------------------------------------
+// One bounded repair before the pre-publish gate (architecture §9.3)
+//
+// The gate is deliberately strict: rendered output must never contain raw HTML,
+// image syntax or model-authored links (the evidence-id whitelist owns links).
+// A general-purpose chat model writing a technical wiki page nevertheless emits
+// those constructs routinely -- `<T>` generics, `<br>`, `![architecture](...)`,
+// `[text](url)` -- so "reject the whole page" turns a sound safety rule into a
+// systematic generation failure with no visible cause.
+//
+// The repair therefore does NOT relax the gate. It rewrites only the unsafe
+// *markup* into inert plain text and then re-runs the exact same strict gate;
+// anything still unsafe (or a body that is markup-dominated rather than prose)
+// is withheld as before. Fenced code is literal and is never rewritten. The
+// number of rewrites is bounded, so an injection-shaped response cannot be
+// smuggled through by sheer volume.
+// ---------------------------------------------------------------------------
+
+///|
+/// Rewrite unsafe markup on one non-fenced line into inert Markdown text.
+fn sanitize_markup_line(line : String) -> String {
+  // Copy the original text in slices: `String::at` yields a UTF-16 code unit
+  // whose `to_string` renders the decimal code point, so rebuilding the line
+  // character by character would corrupt non-ASCII prose.
+  let mut out = ""
+  let n = line.length()
+  let mut copy_from = 0
+  let mut i = 0
+  while i < n {
+    let code = line.at(i).to_int()
+    // A raw HTML opener (`<` + letter / `/` / `!`) becomes a text entity.
+    if code == 60 && i + 1 < n {
+      let next = line.at(i + 1).to_int()
+      let is_letter = (next >= 65 && next <= 90) || (next >= 97 && next <= 122)
+      if is_letter || next == 47 || next == 33 {
+        out = out + line[copy_from:i].to_owned() + "&lt;"
+        i = i + 1
+        copy_from = i
+        continue
+      }
+    }
+    // Image syntax `![` is downgraded to a plain bracket.
+    if code == 33 && i + 1 < n && line.at(i + 1).to_int() == 91 {
+      out = out + line[copy_from:i].to_owned()
+      i = i + 1
+      copy_from = i
+      continue
+    }
+    // A link target `](...)` is dropped: the model may never author links.
+    if code == 93 && i + 1 < n && line.at(i + 1).to_int() == 40 {
+      let mut j = i + 2
+      let mut close = -1
+      while j < n {
+        let cj = line.at(j).to_int()
+        if cj == 41 {
+          close = j
+          break
+        }
+        if cj == 10 || cj == 13 {
+          break
+        }
+        j = j + 1
+      }
+      out = out + line[copy_from:i].to_owned() + "]"
+      i = if close >= 0 { close + 1 } else { j }
+      copy_from = i
+      continue
+    }
+    i = i + 1
+  }
+  out + line[copy_from:n].to_owned()
+}
+
+///|
+/// A bounded, deterministic repair of unsafe markup. `None` means the body is
+/// not prose-shaped (or the repair is unbounded), so no repair is attempted.
+fn sanitize_model_markdown(body : String) -> String? {
+  let trimmed = body.trim()
+  // A leading `<` is an HTML document / injection attempt, not a wiki page.
+  if trimmed.length() < 20 || trimmed.at(0).to_int() == 60 {
+    return None
+  }
+  let mut out = ""
+  let mut in_fence = false
+  let mut fixes = 0
+  let mut first = true
+  for raw in body.split("\n") {
+    let line = raw.to_owned()
+    if !first {
+      out = out + "\n"
+    }
+    first = false
+    let t = line.trim()
+    if t.has_prefix("```") || t.has_prefix("~~~") {
+      in_fence = !in_fence
+      out = out + line
+    } else if in_fence {
+      out = out + line
+    } else {
+      let fixed = sanitize_markup_line(line)
+      if fixed != line {
+        fixes = fixes + 1
+      }
+      out = out + fixed
+    }
+  }
+  if fixes == 0 || fixes > 64 {
+    return None
+  }
+  if out.trim().length() < 20 {
+    return None
+  }
+  Some(out)
+}
+
+///|
+/// A model body that passed the strict gate, possibly after one bounded repair.
+priv struct PreparedOutput {
+  body : String
+  /// Set when a repair happened, for a content-free diagnostic line.
+  sanitized_reason : String?
+}
+
+///|
+/// Prepare a model body for publication: strict gate first, then one bounded
+/// repair restricted to `unsafe-markup`, then the strict gate again. The return
+/// value carries the body that is actually published; `Err` is a fixed withhold
+/// reason and never echoes the payload.
+fn prepare_model_output(
+  body : String,
+  snapshot : @model.Snapshot,
+  evidence : Array[@model.Evidence],
+) -> Result[PreparedOutput, String] {
+  match output_withhold_reason(body, snapshot, evidence) {
+    None => Ok(PreparedOutput::{ body, sanitized_reason: None, })
+    Some(reason) => {
+      if reason != "unsafe-markup" {
+        return Err(reason)
+      }
+      match sanitize_model_markdown(body) {
+        None => Err(reason)
+        Some(fixed) =>
+          match output_withhold_reason(fixed, snapshot, evidence) {
+            Some(other) => Err(other)
+            None =>
+              Ok(PreparedOutput::{
+                body: fixed,
+                sanitized_reason: Some(reason),
+              })
+          }
+      }
+    }
+  }
+}
+
+///|
+/// A stable, non-empty label for per-page diagnostics. The workspace root page
+/// has an empty `package_root`, which previously produced "provider error: : ...".
+fn page_label(page_plan : @plan.PagePlan) -> String {
+  let root = page_plan.package_root().to_string()
+  if root.length() == 0 {
+    "(workspace root)"
+  } else {
+    root
+  }
 }
 
 ///|

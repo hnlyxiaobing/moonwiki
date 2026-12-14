@@ -296,7 +296,7 @@ pub fn diagnose_environment(input : DiagnosticInput) -> DiagnosticReport {
   }
   checks.push(
     diagnostic_check(
-      "model_config", "ok", "model/provider are per-run flags (--model/--provider); no persisted user-level model config in M2 (documented deviation)",
+      "model_config", "ok", "model/provider/base_url/token-env-name come from CLI flags or the user-level trusted config (~/.moonwiki/config.toml); the repo .moonwiki.toml never supplies them",
     ),
   )
   let mut failures = 0

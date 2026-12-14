@@ -284,14 +284,18 @@ pub fn[
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
           // Pre-publish output gate (architecture section 9.3, task-1): the same
-          // gate as generate / update_incremental. A malformed or abusive model
-          // body is withheld and replaced by an explicit placeholder; the raw
-          // content never becomes an artifact.
-          match output_withhold_reason(resp.text(), snapshot, evidence) {
-            Some(reason) => {
+          // bounded-repair-then-gate path as generate. A malformed or abusive
+          // model body is withheld and replaced by an explicit placeholder; the
+          // raw content never becomes an artifact.
+          let prepared = match
+            prepare_model_output(resp.text(), snapshot, evidence) {
+            Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
-                root_str + ": model output withheld (" + reason + ")",
+                page_label(page_plan) +
+                ": model output withheld (" +
+                reason +
+                ")",
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
@@ -299,11 +303,21 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
+            Ok(p) => p
+          }
+          match prepared.sanitized_reason {
+            Some(reason) =>
+              warnings.push(
+                page_label(page_plan) +
+                ": model output sanitized (" +
+                reason +
+                ")",
+              )
             None => ()
           }
           let processed = match
             process_page_output(
-              resp.text(),
+              prepared.body,
               snapshot,
               evidence,
               base,
@@ -313,7 +327,10 @@ pub fn[
             Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
-                root_str + ": model output withheld (" + reason + ")",
+                page_label(page_plan) +
+                ": model output withheld (" +
+                reason +
+                ")",
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
@@ -1666,16 +1683,21 @@ pub fn[
         Ok(resp) => {
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
-          // Pre-publish output gate (architecture section 9.3, task-1): a
-          // malformed or abusive model body is withheld and replaced by an
+          // Pre-publish output gate (architecture section 9.3, task-1): the
+          // same bounded-repair-then-gate path as generate / update_incremental.
+          // A malformed or abusive model body is withheld and replaced by an
           // explicit failure placeholder; the raw content never becomes an
           // artifact. This is the incremental path's copy of the gate wired
           // into generate.mbt.
-          match output_withhold_reason(resp.text(), snapshot, evidence) {
-            Some(reason) => {
+          let prepared = match
+            prepare_model_output(resp.text(), snapshot, evidence) {
+            Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
-                page_id + ": model output withheld (" + reason + ")",
+                page_label(page_plan) +
+                ": model output withheld (" +
+                reason +
+                ")",
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
@@ -1685,60 +1707,69 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
-            None => {
-              let processed = match
-                process_page_output(
-                  resp.text(),
-                  snapshot,
-                  evidence,
-                  base,
-                  page_plan,
-                ) {
-                Ok(value) => value
-                Err(reason) => {
-                  let _ = scheduler.dag().cancel_node(node_id)
-                  warnings.push(
-                    root_str + ": model output withheld (" + reason + ")",
-                  )
-                  regenerated.push(
-                    failed_page(page_plan, "output withheld: " + reason),
-                  )
-                  seq[0] = seq[0] + 1
-                  continue
-                }
-              }
-              // Advisory content hash for the outcome; the api state builder
-              // recomputes the schema-v1 content digest from the published markdown.
-              let content_hash = @context.stable_hash(processed.markdown)
-              regenerated.push(GeneratedPage::{
-                page_id,
-                package_root: root_str,
-                markdown: processed.markdown,
-                fingerprint: content_hash,
-                validation_ok: processed.validation_ok,
-                success: true,
-                ir_json: processed.ir_json,
-              })
-              outcomes.push(UpdatePageOutcome::{
-                page_id,
-                status_token: "generated",
-                last_generated_hash: Some(content_hash),
-                observed_hash: Some(content_hash),
-                generation_fingerprint: Some(info.fingerprint),
-                deps: dep_strings(info.deps),
-                source_commit: snapshot.commit(),
-              })
-              match scheduler.dag().mark_settled(node_id) {
-                Err(e) => return Err(from_runner(e))
-                Ok(_) => ()
-              }
-              emit_progress(
-                services.progress,
-                run_event("update.page.done", base.run_id, seq[0], page_id),
+            Ok(p) => p
+          }
+          match prepared.sanitized_reason {
+            Some(reason) =>
+              warnings.push(
+                page_label(page_plan) +
+                ": model output sanitized (" +
+                reason +
+                ")",
+              )
+            None => ()
+          }
+          let processed = match
+            process_page_output(
+              prepared.body,
+              snapshot,
+              evidence,
+              base,
+              page_plan,
+            ) {
+            Ok(value) => value
+            Err(reason) => {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                root_str + ": model output withheld (" + reason + ")",
+              )
+              regenerated.push(
+                failed_page(page_plan, "output withheld: " + reason),
               )
               seq[0] = seq[0] + 1
+              continue
             }
           }
+          // Advisory content hash for the outcome; the api state builder
+          // recomputes the schema-v1 content digest from the published markdown.
+          let content_hash = @context.stable_hash(processed.markdown)
+          regenerated.push(GeneratedPage::{
+            page_id,
+            package_root: root_str,
+            markdown: processed.markdown,
+            fingerprint: content_hash,
+            validation_ok: processed.validation_ok,
+            success: true,
+            ir_json: processed.ir_json,
+          })
+          outcomes.push(UpdatePageOutcome::{
+            page_id,
+            status_token: "generated",
+            last_generated_hash: Some(content_hash),
+            observed_hash: Some(content_hash),
+            generation_fingerprint: Some(info.fingerprint),
+            deps: dep_strings(info.deps),
+            source_commit: snapshot.commit(),
+          })
+          match scheduler.dag().mark_settled(node_id) {
+            Err(e) => return Err(from_runner(e))
+            Ok(_) => ()
+          }
+          emit_progress(
+            services.progress,
+            run_event("update.page.done", base.run_id, seq[0], page_id),
+          )
+          seq[0] = seq[0] + 1
         }
       }
     }

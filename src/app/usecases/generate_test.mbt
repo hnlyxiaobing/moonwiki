@@ -563,6 +563,118 @@ test "generate withholds unsafe or malformed provider output" {
 }
 
 ///|
+test "generate applies one bounded repair to incidental unsafe markup" {
+  // A realistic chat-model page: generics, an autolink-looking placeholder,
+  // an image and a self-authored link. None of these may reach the artifact,
+  // but the page itself is prose and must not be discarded wholesale.
+  let body = "# 架构概览\n\n" +
+    "本页描述 Vec<T> 与 HashMap<K, V> 的泛型用法，见 <https://example.com>。\n\n" +
+    "![架构图](https://example.com/a.png)\n\n" +
+    "参考 [文档](https://evil.example/x) 与 ev-1。\n\n" +
+    "```rust\nlet v: Vec<T> = Vec::new(); // fenced <T> stays literal\n```\n"
+  let script = gen_script(body, 1)
+  let mut extra = 0
+  while extra < 8 {
+    script.push(model_resp("# Page\n\nbody"))
+    extra = extra + 1
+  }
+  let git = match @spi.FakeGitAccess::default() {
+    Ok(g) => g
+    Err(e) => abort("fixture git: " + e.message())
+  }
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate ok",
+  )
+  assert_true(
+    gen_contains(report.warnings, "output sanitized (unsafe-markup)"),
+    msg="the bounded repair is reported without echoing the body",
+  )
+  assert_true(
+    !gen_contains(report.warnings, "output withheld"),
+    msg="the prose page is not withheld",
+  )
+  let mut found = false
+  for page in report.pages {
+    if page.success && page.markdown.contains("架构概览") {
+      found = true
+      assert_true(
+        !page.markdown.contains("!["),
+        msg="image syntax never reaches the artifact: " + page.markdown,
+      )
+      assert_true(
+        !page.markdown.contains("]("),
+        msg="model-authored links never reach the artifact: " + page.markdown,
+      )
+      assert_true(
+        !page.markdown.contains("https://evil.example"),
+        msg="link targets are dropped: " + page.markdown,
+      )
+      assert_true(
+        page.markdown.contains("&lt;"),
+        msg="raw HTML opener is escaped into inert text",
+      )
+      assert_true(
+        page.markdown.contains("fenced <T> stays literal"),
+        msg="fenced code is preserved verbatim",
+      )
+      assert_true(
+        page.validation_ok,
+        msg="repaired body passes link validation",
+      )
+    }
+  }
+  assert_true(found, msg="the repaired page was published")
+  assert_true(!report.partial, msg="a repaired run is not partial")
+}
+
+///|
+test "generate still withholds a markup-dominated (HTML-shaped) response" {
+  let html = "<html><body><script>alert(1)</script></body></html>"
+  let script = gen_script(html, 1)
+  let mut extra = 0
+  while extra < 8 {
+    script.push(model_resp("# Page\n\nbody"))
+    extra = extra + 1
+  }
+  let git = match @spi.FakeGitAccess::default() {
+    Ok(g) => g
+    Err(e) => abort("fixture git: " + e.message())
+  }
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate runs to a partial report",
+  )
+  assert_true(
+    gen_contains(report.warnings, "output withheld (unsafe-markup)"),
+    msg="a whole-HTML response is not 'repaired' into an artifact",
+  )
+  assert_true(report.partial, msg="the unsafe page is still withheld")
+}
+
+///|
 test "generate renders a PageIr JSON body into Markdown with frontmatter" {
   let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Hello body.\"}]}"
   let git = gen_git([gen_file("README.md", "# Demo\n\nA demo repository.\n")])

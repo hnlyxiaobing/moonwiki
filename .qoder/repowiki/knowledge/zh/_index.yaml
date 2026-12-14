@@ -1,0 +1,55 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+branch: main
+nodes_managed: true
+exported_at: "2026-12-14T10:57:27Z"
+modules:
+    "":
+        dir_name: MoonWiki 仓库根（MoonBit 包与跨子模块编排）
+        title: MoonWiki 仓库根（MoonBit 包与跨子模块编排）
+        scope:
+            - README.md
+            - AGENTS.md
+            - .gitignore
+            - .gitattributes
+            - moon.mod
+            - LICENSE
+        source_files: []
+        children:
+            - benchmarks
+            - docs
+            - scripts
+        depends_on: []
+        related_to: []
+    benchmarks:
+        dir_name: Wiki 生成与模型热路径基准测试
+        title: Wiki 生成与模型热路径基准测试
+        scope:
+            - benchmarks/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: docs
+    docs:
+        dir_name: MoonWiki 项目文档与任务编排
+        title: MoonWiki 项目文档与任务编排
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: benchmarks
+            - path: scripts
+    scripts:
+        dir_name: MoonWiki 构建与质量门禁脚本集
+        title: MoonWiki 构建与质量门禁脚本集
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: docs

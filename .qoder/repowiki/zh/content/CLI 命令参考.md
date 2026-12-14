@@ -1,0 +1,737 @@
+# CLI 命令参考
+
+<cite>
+**本文引用的文件**   
+- [README.md](file://README.md)
+- [product-spec.md](file://docs/product-spec.md)
+- [main.mbt](file://src/cli/main.mbt)
+- [commands.mbt](file://src/cli/commands.mbt)
+- [args.mbt](file://src/cli/args.mbt)
+- [exit_codes.mbt](file://src/cli/exit_codes.mbt)
+- [project_config.mbt](file://src/cli/project_config.mbt)
+- [user_config.mbt](file://src/cli/user_config.mbt)
+</cite>
+
+## 目录
+
+1. [简介](#简介)
+2. [项目结构](#项目结构)
+3. [核心组件](#核心组件)
+4. [架构总览](#架构总览)
+5. [详细命令参考](#详细命令参考)
+6. [依赖关系分析](#依赖关系分析)
+7. [性能与成本注意事项](#性能与成本注意事项)
+8. [故障排查指南](#故障排查指南)
+9. [结论](#结论)
+10. [附录：常用命令序列](#附录常用命令序列)
+
+## 简介
+
+MoonWiki 的命令行入口名为 `mw`。它接收 Git 仓库地址或本地路径，生成可提交、可评审、可增量更新的 Markdown Wiki，并维护检索索引、运行报告与状态文件。CLI 的职责是解析参数、组装配置、调用会话门面、格式化输出，并把领域错误映射为进程退出码；业务规则集中在 `core`、`app` 和 `api/session` 层。
+
+本参考文档覆盖以下命令：
+
+| 命令 | 作用 |
+| --- | --- |
+| `mw init` | 初始化 `.moonwiki.toml`、价格表模板与 `.gitignore` 建议 |
+| `mw generate <source>` | 生成 Wiki |
+| `mw update [path]` | 基于已有状态增量更新 Wiki |
+| `mw validate [path]` | 校验链接、Mermaid、frontmatter 与引用 |
+| `mw search <query>` | 使用本地 BM25 检索源码 |
+| `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
+| `mw config get/set/list` | 管理仓库级可信配置和用户级可信配置 |
+| `mw doctor` | 检查 git、模型、Token、磁盘与平台 |
+| `mw version` | 打印版本信息 |
+
+**本节来源**
+- [README.md:155-167](file://README.md#L155-L167)
+- [product-spec.md:401-415](file://docs/product-spec.md#L401-L415)
+
+## 项目结构
+
+CLI 的实现位于 `src/cli`，由四个职责清晰的层次组成：
+
+```mermaid
+graph TB
+Entry["命令行入口<br/>main.mbt"] --> Parser["参数解析器<br/>args.mbt"]
+Parser --> Commands["命令调度器<br/>commands.mbt"]
+Commands --> Session["会话门面<br/>api/session"]
+Commands --> ProjectConfig["仓库配置<br/>project_config.mbt"]
+Commands --> UserConfig["用户配置<br/>user_config.mbt"]
+Commands --> ExitCodes["退出码映射<br/>exit_codes.mbt"]
+ProjectConfig --> TrustDomain["信任域白名单<br/>api/session"]
+UserConfig --> TrustDomain
+Session --> Core["核心领域逻辑<br/>core/*"]
+Session --> Platform["平台适配器<br/>platform/*"]
+```
+
+**图表来源**
+- [main.mbt:1-51](file://src/cli/main.mbt#L1-L51)
+- [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
+- [args.mbt:1-18](file://src/cli/args.mbt#L1-L18)
+- [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
+- [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
+- [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
+
+### 入口流程
+
+`main.mbt` 是唯一调用进程退出的位置。它读取 `argv`，交给 `run_cli` 解析并分发到具体命令；所有领域错误最终通过 `exit_codes.mbt` 转换为整数退出码。
+
+```mermaid
+flowchart TD
+Start["进程启动"] --> ReadArgs["读取 argv"]
+ReadArgs --> ParseArgs["解析子命令与标志"]
+ParseArgs --> ParseOk{"解析成功？"}
+ParseOk --> |否| PrintUsage["打印错误与用法"]
+PrintUsage --> Exit2["返回退出码 2"]
+ParseOk --> |是| Dispatch["按子命令分发"]
+Dispatch --> Version["version / help"]
+Dispatch --> Generate["generate"]
+Dispatch --> Update["update"]
+Dispatch --> Init["init"]
+Dispatch --> Validate["validate"]
+Dispatch --> Search["search"]
+Dispatch --> Index["index"]
+Dispatch --> Config["config"]
+Dispatch --> Doctor["doctor"]
+Version --> Exit0["返回退出码 0"]
+Generate --> MapExit["映射 CliOutcome 到退出码"]
+Update --> MapExit
+Init --> MapExit
+Validate --> MapExit
+Search --> MapExit
+Index --> MapExit
+Config --> MapExit
+Doctor --> MapExit
+```
+
+**图表来源**
+- [main.mbt:15-50](file://src/cli/main.mbt#L15-L50)
+- [exit_codes.mbt:31-44](file://src/cli/exit_codes.mbt#L31-L44)
+
+**本节来源**
+- [main.mbt:1-51](file://src/cli/main.mbt#L1-L51)
+- [README.md:23-52](file://README.md#L23-L52)
+
+## 核心组件
+
+### 参数解析层
+
+`args.mbt` 定义所有子命令的标志结构体，包括 `GenerateFlags`、`UpdateFlags`、`ValidateFlags`、`SearchFlags`、`IndexFlags`、`ConfigFlags` 和 `DoctorFlags`。解析函数只做词法扫描，不执行业务规则；范围策略、预算、源链接等字符串值会在 API 边界转换为领域对象。
+
+关键设计要点：
+
+- 第一个非标志位置参数被当作 `<source>` 或 `<query>`。
+- `--json` 与 `--verbose` 可在子命令前全局出现。
+- `--help`、`-h`、`help` 返回帮助命令。
+- `--version`、`-v`、`version` 返回版本命令。
+- 未知子命令返回解析错误，最终映射为退出码 2。
+
+**本节来源**
+- [args.mbt:6-221](file://src/cli/args.mbt#L6-L221)
+- [args.mbt:263-309](file://src/cli/args.mbt#L263-L309)
+
+### 命令调度层
+
+`commands.mbt` 把已解析的标志转换为会话选项，驱动 `generate`、`update`、`validate`、`search`、`index`、`config`、`doctor` 等用例，并负责人类可读输出。JSON 模式下，标准输出只包含 NDJSON 行；诊断信息写入标准错误。
+
+该层还承担以下职责：
+
+- 构建远程或本地 `Source`。
+- 应用仓库配置与用户配置的默认值。
+- 计算页面上限、成本上限与 token 上限。
+- 打印生成摘要、更新摘要与警告。
+- 将报告字段分类为 `CliOutcome`。
+
+**本节来源**
+- [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
+- [commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
+- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [commands.mbt:695-785](file://src/cli/commands.mbt#L695-L785)
+
+### 配置层
+
+#### 仓库级配置
+
+`.moonwiki.toml` 被视为不可信输入。`project_config.mbt` 解析受支持的 TOML 子集，并通过会话门面的信任域扫描拒绝敏感键，例如 provider、base_url、proxy、凭据和 pricing。安全键会被白名单过滤后应用到命令标志，且 CLI 显式参数始终优先。
+
+支持的安全键包括：
+
+| 配置键 | 说明 |
+| --- | --- |
+| `project.language` | 输出语言 |
+| `project.output` | 输出目录 |
+| `project.max_pages` | `auto` 或正整数 |
+| `repository.include` | 包含 glob |
+| `repository.exclude` | 排除 glob |
+| `repository.max_files` | 最大文件数 |
+| `repository.max_size_mib` | 最大字节数（MiB） |
+| `monorepo.scope` | Monorepo 范围策略 |
+| `monorepo.allow_partial` | 允许部分范围 |
+| `monorepo.max_deep_packages` | 最大包深度 |
+| `quality.require_citations` | 是否要求引用 |
+| `quality.require_mermaid_check` | 是否要求 Mermaid 校验 |
+| `quality.coverage_warn_below` | 覆盖率告警阈值 |
+
+仓库配置只能收窄内置限制，不能放宽。超出安全信封的值会被钳制并输出警告。
+
+**本节来源**
+- [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
+- [project_config.mbt:23-44](file://src/cli/project_config.mbt#L23-L44)
+- [project_config.mbt:267-363](file://src/cli/project_config.mbt#L267-L363)
+- [project_config.mbt:534-621](file://src/cli/project_config.mbt#L534-L621)
+- [project_config.mbt:683-788](file://src/cli/project_config.mbt#L683-L788)
+
+#### 用户级配置
+
+用户级可信配置位于用户主目录下的 `.moonwiki/config.toml`，Windows 对应 `%USERPROFILE%\.moonwiki\config.toml`。它只接受以下四个键：
+
+| 配置键 | 说明 |
+| --- | --- |
+| `model.provider` | 模型提供商 |
+| `model.model` | 模型名称 |
+| `model.base_url` | 模型 API 地址 |
+| `model.token_env` | 保存 Token 的环境变量名 |
+
+优先级顺序为：
+
+1. 命令行显式参数
+2. 用户级可信配置
+3. 平台推断的 Token 环境变量名
+4. 内置默认值
+
+平台会依次探测 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`MOONWIKI_API_KEY`、`ANTHROPIC_API_KEY`、`GEMINI_API_KEY`、`AZURE_OPENAI_API_KEY`。只有命令行显式传入 `--token-env` 时，该变量名才可能回退为远程 Git 凭据；用户级配置或平台推断的名称不会自动复用，避免把模型 API Key 发送给 Git 远端。
+
+**本节来源**
+- [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
+- [user_config.mbt:20-29](file://src/cli/user_config.mbt#L20-L29)
+- [user_config.mbt:150-186](file://src/cli/user_config.mbt#L150-L186)
+- [user_config.mbt:188-253](file://src/cli/user_config.mbt#L188-L253)
+- [user_config.mbt:306-455](file://src/cli/user_config.mbt#L306-L455)
+
+### 退出码映射层
+
+`exit_codes.mbt` 是唯一把领域错误转换为进程退出码的位置。
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 2 | 参数、用法或配置错误 |
+| 3 | 仓库访问失败，例如网络、权限、Token、无效源或路径不存在 |
+| 4 | 仓库限制被触发，或 Monorepo 范围收缩且未传 `--allow-partial` |
+| 5 | 达到 token 或成本上限，但保留了部分输出 |
+| 6 | 校验失败，包括引用、链接、Mermaid 或文档问题 |
+| 7 | 模型调用失败且无法重试 |
+| 8 | 内部错误、取消、会话关闭或其他实现层失败 |
+
+生成与更新结果还会根据报告中的 partial、warnings、计划页数与被包含页数进行分类，从而区分“预算耗尽”和“范围收缩”。
+
+**本节来源**
+- [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
+- [exit_codes.mbt:10-28](file://src/cli/exit_codes.mbt#L10-L28)
+- [exit_codes.mbt:31-44](file://src/cli/exit_codes.mbt#L31-L44)
+- [exit_codes.mbt:46-99](file://src/cli/exit_codes.mbt#L46-L99)
+- [exit_codes.mbt:101-141](file://src/cli/exit_codes.mbt#L101-L141)
+
+## 架构总览
+
+```mermaid
+sequenceDiagram
+participant Shell as "终端"
+participant Main as "main.mbt"
+participant Args as "args.mbt"
+participant Cmd as "commands.mbt"
+participant Session as "api/session"
+participant Core as "core/*"
+participant Platform as "platform/*"
+participant Exit as "exit_codes.mbt"
+Shell->>Main : "mw generate https : //github.com/owner/repo"
+Main->>Args : "parse_args(argv)"
+Args-->>Main : "Command.Generate(flags)"
+Main->>Cmd : "run_generate_defaulted(flags, io)"
+Cmd->>Cmd : "应用仓库配置与用户配置"
+Cmd->>Session : "generate(options, run_control)"
+Session->>Core : "规划、索引、上下文打包、生成"
+Core->>Platform : "Git、模型、嵌入、文件系统"
+Platform-->>Core : "快照、响应、文件"
+Core-->>Session : "GenerationReport"
+Session-->>Cmd : "report"
+Cmd->>Exit : "classify_generate_outcome(report)"
+Exit-->>Main : "退出码"
+Main-->>Shell : "NDJSON 或人类可读摘要"
+```
+
+**图表来源**
+- [main.mbt:23-50](file://src/cli/main.mbt#L23-L50)
+- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [exit_codes.mbt:107-128](file://src/cli/exit_codes.mbt#L107-L128)
+
+## 详细命令参考
+
+### `mw version`
+
+打印 MoonWiki CLI 版本。当前实现中版本常量位于命令调度层。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw version` |
+| 别名 | `--version`、`-v` |
+| 必需参数 | 无 |
+| 可选标志 | `--json`、`--verbose` |
+| 输出 | 版本文本 |
+| 成功退出码 | 0 |
+| 失败退出码 | 0 |
+
+**本节来源**
+- [main.mbt:32-36](file://src/cli/main.mbt#L32-L36)
+- [args.mbt:276-279](file://src/cli/args.mbt#L276-L279)
+- [commands.mbt:151-160](file://src/cli/commands.mbt#L151-L160)
+
+### `mw help`
+
+显示用法信息。当没有提供子命令时也会返回帮助。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw help` |
+| 别名 | `--help`、`-h` |
+| 必需参数 | 无 |
+| 可选标志 | `--json`、`--verbose` |
+| 输出 | 命令与标志说明 |
+| 成功退出码 | 0 |
+
+**本节来源**
+- [main.mbt:37-40](file://src/cli/main.mbt#L37-L40)
+- [args.mbt:276-287](file://src/cli/args.mbt#L276-L287)
+
+### `mw init`
+
+初始化仓库级配置、价格表模板与 `.gitignore` 建议。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw init` |
+| 必需参数 | 无 |
+| 可选标志 | `--json`、`--verbose` |
+| 写入内容 | `.moonwiki.toml`、`.moonwiki/pricing.toml` 模板、`.moonwiki/.gitignore` 建议 |
+| 成功退出码 | 0 |
+| 失败退出码 | 2、3、8 |
+
+`init` 会创建仓库级配置文件，但不会把凭据值写入任何文件。价格表需要使用者自行填写模型单价。
+
+**本节来源**
+- [main.mbt:43-43](file://src/cli/main.mbt#L43-L43)
+- [README.md:145-148](file://README.md#L145-L148)
+- [README.md:157-167](file://README.md#L157-L167)
+
+### `mw generate <source>`
+
+从 Git 仓库或本地目录生成 Wiki。
+
+#### 基本语法
+
+```text
+mw generate <source> [标志]
+```
+
+#### 主要参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `<source>` | 必需 | Git URL 或本地路径 |
+| `--out <dir>` | `wiki` | 输出目录；也支持 Windows 绝对路径 |
+| `--lang <zh\|en>` | `zh` | 输出语言 |
+| `--single-file` | 关 | 额外生成 `wiki.md` |
+| `--branch` | 默认分支 | 指定远程分支 |
+| `--tag` | 默认标签 | 指定远程标签 |
+| `--commit` | 默认提交 | 指定远程提交引用 |
+| `--subdir <path>` | 无 | 只分析子目录 |
+| `--include <glob>` | 无 | 追加包含规则 |
+| `--exclude <glob>` | 内置规则 | 追加排除规则 |
+| `--max-pages <n\|auto>` | `auto` | 页面数上限；最终封顶 30 |
+| `--max-cost <usd>` | 未设置 | 美元硬上限，需价格表 |
+| `--max-tokens <n>` | 未设置 | token 硬上限 |
+| `--scope <auto\|all\|changed\|packages:<glob>>` | `auto` | Monorepo 范围策略 |
+| `--package <glob>` | 无 | 强制纳入包 |
+| `--exclude-package <glob>` | 无 | 强制排除包 |
+| `--allow-partial` | 关 | 允许部分范围生成 |
+| `--allow-large-repo` | 关 | 放宽仓库限制并解锁 `--scope all` |
+| `--model <name>` | 用户配置 | 覆盖模型 |
+| `--provider <name>` | `openai-compatible` | 模型提供商 |
+| `--base-url <url>` | 用户配置 | 模型 API 地址 |
+| `--proxy <url>` | 环境变量 | HTTP/HTTPS 代理 |
+| `--no-proxy` | 关 | 本次禁用代理 |
+| `--ca-bundle <path>` | 环境变量 | 自定义 CA 证书 |
+| `--timeout-ms <ms>` | 平台默认 | HTTP 请求超时 |
+| `--api-version <ver>` | 空 | 模型 API 版本 |
+| `--deployment <name>` | 空 | 模型部署名 |
+| `--token-env <ENV>` | 平台推断 | 读取 Token 的环境变量名 |
+| `--source-token-env <ENV>` | 回退 `--token-env` | 仅用于远程 Git 凭据 |
+| `--embed` | 关 | 请求向量索引 |
+| `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
+| `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式 |
+| `--dry-run` | 关 | 只输出计划与成本估算 |
+| `--force` | 关 | 覆盖人工修改页面 |
+| `--json` | 关 | 机器可读 NDJSON 输出 |
+| `--verbose` | 关 | 详细日志 |
+
+#### 行为说明
+
+- `--max-cost` 必须配合 `.moonwiki/pricing.toml` 中对应模型的行；否则返回退出码 2，并提示先初始化价格表或使用 `--max-tokens`。
+- `--scope all` 必须配合 `--allow-large-repo`。
+- `--max-pages auto` 会根据仓库规模选择 10、18 或 25，最终不超过 30。
+- 页面少于 6 页时会输出内容可能不足的警告。
+- `--dry-run` 不写产物、不调用模型。
+- JSON 模式输出 NDJSON；人类可读模式输出 `run_id`、`pages`、`chunks_built`、`partial`、`tokens`、`cost_cents` 及警告。
+
+#### 产物
+
+| 位置 | 内容 |
+| --- | --- |
+| `wiki/` | 页面、`SUMMARY.md`、`report.json`、`coverage.md`、`coverage.json` |
+| `wiki.md` | 仅在 `--single-file` 时生成 |
+| `.moonwiki/state.json` | 状态文件 |
+| `.moonwiki/scope.json` | 范围与评分 |
+| `.moonwiki/index/chunks.jsonl` | chunk 语料 |
+| `.moonwiki/index/manifest.json` | 索引清单 |
+
+**本节来源**
+- [args.mbt:20-96](file://src/cli/args.mbt#L20-L96)
+- [args.mbt:311-602](file://src/cli/args.mbt#L311-L602)
+- [commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
+- [commands.mbt:533-592](file://src/cli/commands.mbt#L533-L592)
+- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [README.md:180-208](file://README.md#L180-L208)
+- [product-spec.md:417-449](file://docs/product-spec.md#L417-L449)
+- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+
+### `mw update [path]`
+
+基于已有状态增量更新 Wiki。
+
+#### 基本语法
+
+```text
+mw update [path] [标志]
+```
+
+#### 主要参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `[path]` | 当前目录 | Git URL 或本地路径 |
+| `--snapshot <path>` | 无 | 显式快照路径 |
+| `--lang <zh\|en>` | `zh` | 输出语言 |
+| `--model <name>` | 用户配置 | 覆盖模型 |
+| `--provider <name>` | `openai-compatible` | 模型提供商 |
+| `--base-url <url>` | 用户配置 | 模型 API 地址 |
+| `--token-env <ENV>` | 平台推断 | 读取 Token 的环境变量名 |
+| `--source-token-env <ENV>` | 回退 `--token-env` | 仅用于远程 Git 凭据 |
+| `--proxy <url>` | 环境变量 | HTTP/HTTPS 代理 |
+| `--no-proxy` | 关 | 本次禁用代理 |
+| `--ca-bundle <path>` | 环境变量 | 自定义 CA 证书 |
+| `--timeout-ms <ms>` | 平台默认 | HTTP 请求超时 |
+| `--api-version <ver>` | 空 | 模型 API 版本 |
+| `--deployment <name>` | 空 | 模型部署名 |
+| `--subdir <path>` | 无 | 只分析子目录 |
+| `--branch` | 默认分支 | 指定远程分支 |
+| `--tag` | 默认标签 | 指定远程标签 |
+| `--commit` | 默认提交 | 指定远程提交引用 |
+| `--max-tokens <n>` | 未设置 | token 硬上限 |
+| `--max-cost <usd>` | 未设置 | 美元硬上限，需价格表 |
+| `--scope <auto\|all\|changed\|packages:<glob>>` | `auto` | Monorepo 范围策略 |
+| `--package <glob>` | 无 | 强制纳入包 |
+| `--exclude-package <glob>` | 无 | 强制排除包 |
+| `--allow-partial` | 关 | 允许部分范围 |
+| `--allow-large-repo` | 关 | 放宽仓库限制 |
+| `--dry-run` | 关 | 只输出计划与成本估算 |
+| `--force` | 关 | 覆盖人工修改页面 |
+| `--json` | 关 | 机器可读 NDJSON 输出 |
+| `--verbose` | 关 | 详细日志 |
+
+#### 行为说明
+
+- `update` 会先重建索引以获取基线快照，再执行增量更新。
+- 无变更时不会产生模型调用。
+- JSON 模式输出 `run_id`、`regenerated`、`carried_forward`、`chunks_built`、`partial`、`no_change`、`tokens`、`cost_cents` 及警告。
+- 人类可读模式输出 `run_id`、`regenerated`、`carried_forward`、`chunks_built`、`partial`、`no_change` 及警告。
+
+**本节来源**
+- [args.mbt:98-152](file://src/cli/args.mbt#L98-L152)
+- [args.mbt:604-800](file://src/cli/args.mbt#L604-L800)
+- [commands.mbt:695-785](file://src/cli/commands.mbt#L695-L785)
+- [commands.mbt:787-800](file://src/cli/commands.mbt#L787-L800)
+- [README.md:157-167](file://README.md#L157-L167)
+
+### `mw validate [path]`
+
+校验链接、Mermaid、frontmatter；当存在 PageIr 或 snapshot 时还会校验引用。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw validate [path]` |
+| 可选参数 | `[path]`，默认为 wiki 目录 |
+| 可选标志 | `--json`、`--verbose` |
+| 成功退出码 | 0 |
+| 校验失败退出码 | 6 |
+
+校验失败时返回退出码 6，并在标准错误输出错误信息。JSON 模式适合在 CI 中做自动化判定。
+
+**本节来源**
+- [main.mbt:44-44](file://src/cli/main.mbt#L44-L44)
+- [args.mbt:154-165](file://src/cli/args.mbt#L154-L165)
+- [exit_codes.mbt:130-141](file://src/cli/exit_codes.mbt#L130-L141)
+- [README.md:157-167](file://README.md#L157-L167)
+
+### `mw search <query>`
+
+使用本地 BM25 检索源码。每次搜索都会从源码重建索引；`--json` 只返回摘要，不包含 path、行号、分数或文本。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw search <query> [source]` |
+| 必需参数 | `<query>` |
+| 可选参数 | `[source]`，默认为当前目录 |
+| 可选标志 | `--limit <n>`、`--json`、`--verbose`、`--subdir <path>` |
+| 成功退出码 | 0 |
+| 失败退出码 | 2、3、8 |
+
+**本节来源**
+- [args.mbt:167-177](file://src/cli/args.mbt#L167-L177)
+- [main.mbt:45-45](file://src/cli/main.mbt#L45-L45)
+- [README.md:157-167](file://README.md#L157-L167)
+- [README.md:210-219](file://README.md#L210-L219)
+
+### `mw index rebuild [path]`
+
+仅重建索引，不调用生成模型。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw index rebuild [path]` |
+| 可选参数 | `[path]` |
+| 可选标志 | `--json`、`--verbose`、`--subdir <path>`、`--embed`、`--index <dir>` |
+| 成功退出码 | 0 |
+| 失败退出码 | 2、3、8 |
+
+`--embed` 在当前版本中作为 v0.2 特性被拒绝，而不是静默忽略。
+
+**本节来源**
+- [args.mbt:179-191](file://src/cli/args.mbt#L179-L191)
+- [main.mbt:46-46](file://src/cli/main.mbt#L46-L46)
+- [README.md:157-167](file://README.md#L157-L167)
+
+### `mw config get/set/list`
+
+管理仓库级配置和用户级可信配置。
+
+#### 仓库级配置
+
+| 动作 | 语法 | 说明 |
+| --- | --- | --- |
+| list | `mw config list` | 列出仓库级有效配置 |
+| get | `mw config get <key>` | 读取仓库级配置项 |
+| set | `mw config set <key> <value>` | 写入仓库级配置项 |
+| pricing | `mw config pricing <init\|set\|list>` | 管理价格表 |
+
+仓库级配置只接受安全键。写入 provider、base_url、proxy、CA、model、pricing 等敏感键会返回退出码 2。
+
+#### 用户级配置
+
+| 动作 | 语法 | 说明 |
+| --- | --- | --- |
+| list | `mw config --user list` | 列出用户级配置 |
+| get | `mw config --user get <key>` | 读取用户级配置项 |
+| set | `mw config --user set <key> <value>` | 写入用户级配置项 |
+
+用户级配置只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`。`model.token_env` 必须是环境变量名，不能是 Token 值。
+
+**本节来源**
+- [args.mbt:193-221](file://src/cli/args.mbt#L193-L221)
+- [project_config.mbt:783-800](file://src/cli/project_config.mbt#L783-L800)
+- [user_config.mbt:306-455](file://src/cli/user_config.mbt#L306-L455)
+- [README.md:96-143](file://README.md#L96-L143)
+
+### `mw doctor`
+
+检查 git、模型、Token、磁盘与平台。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `mw doctor` |
+| 可选标志 | `--json`、`--verbose` |
+| 成功退出码 | 0 |
+| 失败退出码 | 2、3、8 |
+
+**本节来源**
+- [args.mbt:216-221](file://src/cli/args.mbt#L216-L221)
+- [main.mbt:48-48](file://src/cli/main.mbt#L48-L48)
+- [README.md:157-167](file://README.md#L157-L167)
+
+## 依赖关系分析
+
+```mermaid
+graph LR
+Args["args.mbt"] --> Main["main.mbt"]
+Main --> Commands["commands.mbt"]
+Commands --> ExitCodes["exit_codes.mbt"]
+Commands --> ProjectConfig["project_config.mbt"]
+Commands --> UserConfig["user_config.mbt"]
+ProjectConfig --> Session["api/session"]
+UserConfig --> Session
+Commands --> Session
+Session --> Core["core/*"]
+Session --> Platform["platform/*"]
+```
+
+**图表来源**
+- [main.mbt:1-51](file://src/cli/main.mbt#L1-L51)
+- [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
+- [args.mbt:1-18](file://src/cli/args.mbt#L1-L18)
+- [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
+- [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
+- [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
+
+CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`platform` 交互。配置层通过信任域白名单与钳制逻辑保证仓库配置只能收窄系统限制，不能放宽。
+
+**本节来源**
+- [README.md:23-52](file://README.md#L23-L52)
+- [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
+- [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
+
+## 性能与成本注意事项
+
+- `--dry-run` 只输出页面计划与成本估算，不写产物、不调用模型。
+- `--max-tokens` 不需要价格表即可生效。
+- `--max-cost` 需要 `.moonwiki/pricing.toml` 中对应模型的输入与输出单价；缺少价格表时返回退出码 2。
+- `--max-pages auto` 会根据仓库规模选择 10、18 或 25，最终封顶 30。
+- `--scope changed` 在无 git-diff 输入时会降级为 `auto`，并显式告警。
+- `--allow-large-repo` 只能由命令行显式传入，仓库配置不能放宽仓库限制。
+- `report.json` 的 `generated_at` 是确定性占位时间戳，不读取时钟，以保证产物可复现。
+- `mw search` 每次从源码重建 BM25 索引；`--json` 只返回摘要。
+
+**本节来源**
+- [commands.mbt:418-498](file://src/cli/commands.mbt#L418-L498)
+- [commands.mbt:533-559](file://src/cli/commands.mbt#L533-L559)
+- [project_config.mbt:650-677](file://src/cli/project_config.mbt#L650-L677)
+- [README.md:180-219](file://README.md#L180-L219)
+- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+
+## 故障排查指南
+
+### 常见退出码与处理
+
+| 退出码 | 典型原因 | 建议操作 |
+| --- | --- | --- |
+| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、写入敏感配置键 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens` |
+| 3 | 网络不可达、权限不足、Token 缺失、无效 Git 源 | 检查 `--source-token-env`、代理、CA、SSH 与 HTTPS 凭据 |
+| 4 | 文件数或字节数超限、Monorepo 范围收缩 | 调整 `--include`、`--exclude`、`--allow-partial` 或 `--allow-large-repo` |
+| 5 | 达到 token 或成本上限 | 提高 `--max-tokens`、`--max-cost`，或缩小范围 |
+| 6 | 链接、Mermaid、frontmatter 或引用校验失败 | 运行 `mw validate`，修复 broken link 与 frontmatter |
+| 7 | 模型调用失败且无法重试 | 检查 `--provider`、`--base-url`、`--token-env`、代理与 CA |
+| 8 | 内部错误、取消、会话关闭 | 查看 `--verbose` 输出，收集完整错误栈 |
+
+### 凭据相关排查
+
+- 私有仓库使用 `--source-token-env`。
+- 模型使用 `--token-env` 或用户级 `model.token_env`。
+- 只有命令行显式给出的 `--token-env` 才会回退为 Git 凭据。
+- 用户级配置或平台推断的变量名不会自动复用，避免把模型 API Key 发给 GitHub。
+- 凭据不会进入 URL、命令行、日志、缓存键或报告。
+
+### 配置相关排查
+
+- 仓库级 `.moonwiki.toml` 不接受 provider、base_url、proxy、CA、model、pricing。
+- 用户级 `.moonwiki/config.toml` 只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`。
+- `mw config --user set model.token_env` 的值必须是环境变量名，不能是 Token 值。
+- 仓库配置只能收窄内置限制；超出安全信封的值会被钳制并输出警告。
+
+**本节来源**
+- [exit_codes.mbt:31-99](file://src/cli/exit_codes.mbt#L31-L99)
+- [commands.mbt:418-460](file://src/cli/commands.mbt#L418-L460)
+- [user_config.mbt:150-186](file://src/cli/user_config.mbt#L150-L186)
+- [user_config.mbt:410-433](file://src/cli/user_config.mbt#L410-L433)
+- [project_config.mbt:428-470](file://src/cli/project_config.mbt#L428-L470)
+- [README.md:145-153](file://README.md#L145-L153)
+
+## 结论
+
+MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
+
+对于生产环境，建议：
+
+1. 使用 `mw init` 初始化仓库配置与价格表模板。
+2. 通过 `mw config --user` 保存 provider、model、base_url 与 token 环境变量名。
+3. 在 CI 中先用 `--dry-run` 验证计划与成本。
+4. 使用 `--max-tokens` 或 `--max-cost` 保护预算。
+5. 用 `mw validate` 和 `--json` 接入自动化门禁。
+6. 根据退出码区分参数错误、仓库访问失败、范围收缩、预算耗尽、校验失败与模型失败。
+
+**本节来源**
+- [README.md:155-221](file://README.md#L155-L221)
+- [product-spec.md:401-569](file://docs/product-spec.md#L401-L569)
+
+## 附录：常用命令序列
+
+### 首次初始化与生成
+
+```text
+mw init
+mw config --user set model.provider openai-compatible
+mw config --user set model.model deepseek-chat
+mw config --user set model.base_url https://api.deepseek.com
+mw config --user set model.token_env DEEPSEEK_API_KEY
+export DEEPSEEK_API_KEY=sk-...
+mw generate https://github.com/owner/repo
+```
+
+### 只查看计划与成本
+
+```text
+mw generate https://github.com/owner/repo --dry-run --json
+```
+
+### 增量更新
+
+```text
+mw update https://github.com/owner/repo
+mw update https://github.com/owner/repo --json
+```
+
+### 校验与检索
+
+```text
+mw validate
+mw validate --json
+mw search "parse toml"
+mw search "parse toml" --json
+```
+
+### 索引重建
+
+```text
+mw index rebuild
+mw index rebuild --json
+```
+
+### 配置检查
+
+```text
+mw config list
+mw config --user list
+mw config pricing init
+mw config pricing set deepseek-chat <input_usd_per_million> <output_usd_per_million>
+```
+
+### CI 门禁示例
+
+```text
+mw validate --json
+mw generate https://github.com/owner/repo --max-tokens 2000000 --json
+echo $?
+```
+
+**本节来源**
+- [README.md:96-153](file://README.md#L96-L153)
+- [README.md:155-221](file://README.md#L155-L221)
+- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)

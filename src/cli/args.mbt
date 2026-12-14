@@ -32,6 +32,10 @@ pub struct GenerateFlags {
   model : String
   provider : String
   token_env : String
+  /// True when `--token-env` was given explicitly (or came from the user-level
+  /// trusted config). A merely platform-inferred name must not be reused as a
+  /// remote-git credential: that would send a model API key to GitHub.
+  token_env_explicit : Bool
   /// `--source-token-env`: credential env var used only for remote git
   /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
   /// credential behaviour, documented in README).
@@ -100,6 +104,10 @@ pub struct UpdateFlags {
   model : String
   provider : String
   token_env : String
+  /// True when `--token-env` was given explicitly (or came from the user-level
+  /// trusted config). A merely platform-inferred name must not be reused as a
+  /// remote-git credential: that would send a model API key to GitHub.
+  token_env_explicit : Bool
   /// `--source-token-env`: credential env var used only for remote git
   /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
   /// credential behaviour, documented in README).
@@ -200,6 +208,9 @@ pub struct ConfigFlags {
   pricing_input : String?
   /// `config pricing set` output price, USD per million tokens.
   pricing_output : String?
+  /// `--user`: read/write the user-level trusted config instead of the
+  /// repository `.moonwiki.toml` (model/provider/base_url/token-env-name only).
+  user : Bool
 }
 
 ///|
@@ -313,6 +324,7 @@ fn parse_generate(
   let mut model = ""
   let mut provider = ""
   let mut token_env = ""
+  let mut token_env_explicit = false
   let mut source_token_env = ""
   let mut base_url = ""
   let mut proxy = ""
@@ -383,7 +395,10 @@ fn parse_generate(
       i = i + 1
     } else if a == "--token-env" {
       match take_value(argv, i, "--token-env") {
-        Ok(v) => token_env = v
+        Ok(v) => {
+          token_env = v
+          token_env_explicit = true
+        }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -544,6 +559,7 @@ fn parse_generate(
     model,
     provider,
     token_env,
+    token_env_explicit,
     source_token_env,
     base_url,
     proxy,
@@ -600,6 +616,7 @@ fn parse_update(
   let mut model = ""
   let mut provider = ""
   let mut token_env = ""
+  let mut token_env_explicit = false
   let mut source_token_env = ""
   let mut base_url = ""
   let mut proxy = ""
@@ -660,7 +677,10 @@ fn parse_update(
       i = i + 1
     } else if a == "--token-env" {
       match take_value(argv, i, "--token-env") {
-        Ok(v) => token_env = v
+        Ok(v) => {
+          token_env = v
+          token_env_explicit = true
+        }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -787,6 +807,7 @@ fn parse_update(
     model,
     provider,
     token_env,
+    token_env_explicit,
     source_token_env,
     base_url,
     proxy,
@@ -1020,18 +1041,38 @@ fn parse_config(
   if start >= n {
     return Err("config requires an action: list | get | set | pricing")
   }
-  let action = argv[start]
+  // Accept leading flags before the action (`mw config --user list`) as well as
+  // after it (`mw config list --user`); both spellings are natural in a shell.
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let mut user = false
+  let mut i = start
+  while i < n && is_flag(argv[i]) {
+    let a = argv[i]
+    if a == "--user" {
+      user = true
+    } else if a == "--json" {
+      json = true
+    } else if a == "--verbose" {
+      verbose = true
+    } else {
+      return Err("unknown flag for config: " + a)
+    }
+    i = i + 1
+  }
+  if i >= n {
+    return Err("config requires an action: list | get | set | pricing")
+  }
+  let action = argv[i]
+  i = i + 1
   if action == "pricing" {
-    return parse_config_pricing(argv, start + 1, json_in, verbose_in)
+    return parse_config_pricing(argv, i, json, verbose)
   }
   if action != "list" && action != "get" && action != "set" {
     return Err("unknown config action: " + action)
   }
   let mut key : String? = None
   let mut value : String? = None
-  let mut json = json_in
-  let mut verbose = verbose_in
-  let mut i = start + 1
   while i < n {
     let a = argv[i]
     if !is_flag(a) {
@@ -1043,6 +1084,8 @@ fn parse_config(
             Some(_) => return Err("unexpected positional argument: " + a)
           }
       }
+    } else if a == "--user" {
+      user = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -1070,6 +1113,7 @@ fn parse_config(
       pricing_model: None,
       pricing_input: None,
       pricing_output: None,
+      user,
     }),
   )
 }
@@ -1110,6 +1154,10 @@ fn parse_config_pricing(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--user" {
+      // Accepted for flag-parsing consistency; pricing stays a repo-local,
+      // user-maintained table (never a user-level trusted config key).
+      ()
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -1146,6 +1194,7 @@ fn parse_config_pricing(
       pricing_model: model,
       pricing_input: input,
       pricing_output: output,
+      user: false,
     }),
   )
 }

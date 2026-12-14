@@ -337,12 +337,17 @@ pub fn[
             match previous_state {
               Some(previous) =>
                 if !f.force {
-                  let published = published_page_index(fs, f.out)
+                  let published = published_page_index(
+                    fs,
+                    f.out,
+                    workspace_root,
+                  )
                   for page in previous.pages {
                     let disk_hash = published_page_hash(
                       fs,
                       published,
                       page.page_id,
+                      workspace_root,
                     )
                     match disk_hash {
                       Some(hash) =>
@@ -350,7 +355,12 @@ pub fn[
                           Some(expected) =>
                             if hash != expected {
                               match
-                                published_page_body(fs, published, page.page_id) {
+                                published_page_body(
+                                  fs,
+                                  published,
+                                  page.page_id,
+                                  workspace_root,
+                                ) {
                                 Some(body) =>
                                   preserved.push((page.page_id, body))
                                 None => ()
@@ -371,7 +381,11 @@ pub fn[
               state.to_json(),
             )
             // Replace generated bodies with the preserved manual edits.
-            let published_index = published_page_index(fs, f.out)
+            let published_index = published_page_index(
+              fs,
+              f.out,
+              workspace_root,
+            )
             for pair in preserved {
               let (page_id, body) = pair
               match published_page_path(published_index, page_id) {
@@ -610,13 +624,16 @@ pub fn[
 fn[FS : FileSystem] published_page_index(
   fs : FS,
   out_dir : String,
+  workspace_root : String,
 ) -> Array[(String, String)] {
-  let names = match FileSystem::list_dir(fs, out_dir) {
+  let fs_dir = op_fs_path(workspace_root, out_dir)
+  let names = match FileSystem::list_dir(fs, fs_dir) {
     Ok(names) => names
     Err(_) => []
   }
   let out : Array[(String, String)] = []
   for name in names {
+    // The label stays root-relative so it matches the artifact target.
     out.push((name, out_dir + "/" + name))
   }
   out
@@ -650,11 +667,12 @@ fn[FS : FileSystem] published_page_hash(
   fs : FS,
   index : Array[(String, String)],
   page_id : String,
+  workspace_root : String,
 ) -> String? {
   match published_page_path(index, page_id) {
     None => None
     Some(path) =>
-      match FileSystem::read_file(fs, path) {
+      match FileSystem::read_file(fs, op_fs_path(workspace_root, path)) {
         Ok(content) => Some(@session.page_content_digest(content))
         Err(_) => None
       }
@@ -667,11 +685,12 @@ fn[FS : FileSystem] published_page_body(
   fs : FS,
   index : Array[(String, String)],
   page_id : String,
+  workspace_root : String,
 ) -> String? {
   match published_page_path(index, page_id) {
     None => None
     Some(path) =>
-      match FileSystem::read_file(fs, path) {
+      match FileSystem::read_file(fs, op_fs_path(workspace_root, path)) {
         Ok(content) => Some(content)
         Err(_) => None
       }
@@ -795,7 +814,7 @@ pub fn[
       )
     Some(_) => ()
   }
-  let published = published_page_index(fs, out_dir)
+  let published = published_page_index(fs, out_dir, workspace_root)
   // The manual-edit base is the artifact currently on disk, so it must be read
   // before the run (the run may overwrite it).
   let current_hashes : Array[(String, String?)] = []
@@ -803,7 +822,10 @@ pub fn[
     Some(state) =>
       for page in state.pages {
         current_hashes.push(
-          (page.page_id, published_page_hash(fs, published, page.page_id)),
+          (
+            page.page_id,
+            published_page_hash(fs, published, page.page_id, workspace_root),
+          ),
         )
       }
     None => ()
@@ -849,7 +871,7 @@ pub fn[
       }
       let preserved_bodies : Array[(String, String)] = []
       for page_id in preserved_ids {
-        match published_page_body(fs, published, page_id) {
+        match published_page_body(fs, published, page_id, workspace_root) {
           Some(body) => preserved_bodies.push((page_id, body))
           None =>
             io.err(

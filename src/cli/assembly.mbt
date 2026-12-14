@@ -11,8 +11,8 @@
 // narrowing include-exclude-limits) and is filtered by the app:usecases
 // trust-domain classifier: any provider / base URL / proxy / CA / credential /
 // pricing key is ignored with a warning and never used. Provider / base URL /
-// proxy / CA / token settings therefore come only from explicit CLI flags (or,
-// in future, a user-level trusted config), and the credential itself is read
+// proxy / CA / token settings therefore come only from explicit CLI flags or
+// the user-level trusted config (`~/.moonwiki/config.toml`, cli/user_config.mbt), and the credential itself is read
 // from the environment by the api assembly boundary (`--token-env` names the
 // variable, never the value). A credential therefore never enters argv, a URL, a
 // log line or a report. The user-maintained price table
@@ -139,8 +139,13 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   }
   let source_token_env = if f.source_token_env.length() > 0 {
     f.source_token_env
-  } else {
+  } else if f.token_env_explicit {
+    // Legacy single-credential behaviour applies only to an explicitly named
+    // token variable. A platform-inferred model token name must never be sent
+    // to the remote git host as a credential.
     f.token_env
+  } else {
+    ""
   }
   if source_token_env.length() > 0 {
     remote = remote.with_token_env(source_token_env)
@@ -172,6 +177,17 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(
   fs : FS,
   io : Stdio,
 ) -> GenerateFlags {
+  // User-level trusted config first (model/provider/base_url/token-env NAME),
+  // then the UNTRUSTED repository config for its whitelisted safe preferences.
+  // An explicit CLI flag always wins over either source.
+  let user = load_user_config(fs)
+  for warning in user.warnings {
+    io.err("warning: config: " + warning)
+  }
+  if f.verbose && user.present {
+    io.err("config: using user-level trusted config " + user.path)
+  }
+  let f = apply_user_config_to_generate_flags(f, user)
   let cfg = load_project_config(fs)
   report_project_config_warnings(cfg, io)
   let mut out = apply_repo_config_to_generate_flags(f, cfg)
@@ -234,6 +250,14 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
   fs : FS,
   io : Stdio,
 ) -> UpdateFlags {
+  let user = load_user_config(fs)
+  for warning in user.warnings {
+    io.err("warning: config: " + warning)
+  }
+  if f.verbose && user.present {
+    io.err("config: using user-level trusted config " + user.path)
+  }
+  let f = apply_user_config_to_update_flags(f, user)
   let cfg = load_project_config(fs)
   report_project_config_warnings(cfg, io)
   let mut out = apply_repo_config_to_update_flags(f, cfg)
@@ -296,6 +320,17 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
   // Trusted project context first (task-7): repo config safe values with CLI
   // precedence + trust warnings, then the user price table for --max-cost.
   let f = resolve_generate_trusted_flags(f, real_file_system(), io)
+  // Resolve --out before anything touches the workspace: an absolute (drive)
+  // output directory becomes the publish root, with a strictly relative
+  // artifact prefix so the portable path rules stay intact.
+  let (f, workspace_root) = match resolve_output_target(f.out) {
+    Ok(target) => ({ ..f, out: target.out, }, target.workspace_root)
+    Err(message) => {
+      let c = ArgError(message)
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+  }
   let root = match f.source {
     Some(s) => s
     None => {
@@ -357,15 +392,23 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
     let outcome = if f.json {
-      run_generate_persist(
+      run_generate_persist_at(
         f,
         session,
         real_file_system(),
         io,
         make_json_control(io.out),
+        workspace_root,
       )
     } else {
-      run_generate_persist(f, session, real_file_system(), io, make_control())
+      run_generate_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_control(),
+        workspace_root,
+      )
     }
     close_session(session)
     exit_code_of(outcome)

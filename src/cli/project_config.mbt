@@ -800,6 +800,9 @@ pub fn[FS : FileSystem] run_config(
   if f.action == "pricing" {
     return run_config_pricing(f, fs, io)
   }
+  if f.user {
+    return run_config_user(f, fs, io)
+  }
   let text = match read_config_text(fs) {
     Ok(t) => t
     Err(e) => return fs_fail(e, io)
@@ -906,12 +909,18 @@ pub fn[FS : FileSystem] run_config(
       // Trust-domain redline: never write these into the repository config.
       let kind = @session.config_key_kind(k)
       if kind == "forbidden" {
+        let hint = if user_config_key_known(k) {
+          "set it with CLI flags, or 'mw config set --user " + k + "'"
+        } else {
+          "set it with CLI flags (this key has no persisted user-level value)"
+        }
         let c = ArgError(
           "refusing to write " +
           k +
           " into repo config (" +
           @session.config_key_reason(k) +
-          "); set it with CLI flags or a user-level trusted config",
+          "); " +
+          hint,
         )
         report_outcome(c, io)
         return c

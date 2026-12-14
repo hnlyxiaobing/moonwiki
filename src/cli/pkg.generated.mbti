@@ -20,9 +20,15 @@ pub const PRICING_CONFIG_PATH : String = ".moonwiki/pricing.toml"
 
 pub const PROJECT_CONFIG_PATH : String = ".moonwiki.toml"
 
+pub const USER_CONFIG_RELATIVE : String = ".moonwiki/config.toml"
+
 pub fn apply_repo_config_to_generate_flags(GenerateFlags, RepoConfig) -> GenerateFlags
 
 pub fn apply_repo_config_to_update_flags(UpdateFlags, RepoConfig) -> UpdateFlags
+
+pub fn apply_user_config_to_generate_flags(GenerateFlags, UserConfig) -> GenerateFlags
+
+pub fn apply_user_config_to_update_flags(UpdateFlags, UserConfig) -> UpdateFlags
 
 pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.FakeCancellationToken], Array[String])
 
@@ -42,6 +48,8 @@ pub fn dry_update_flags(String) -> UpdateFlags
 
 pub fn empty_repo_config() -> RepoConfig
 
+pub fn empty_user_config() -> UserConfig
+
 pub fn exit_code_of(CliOutcome) -> Int32
 
 pub fn exit_code_of_session_error(@session.SessionError) -> Int32
@@ -51,6 +59,8 @@ pub fn fake_file_system() -> (FakeFileSystem, Array[(String, String)], Array[Str
 pub fn generate_finished_json(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String]) -> String
 
 pub fn index_finished_json(String, Int32, Int32, Int32, Bool) -> String
+
+pub fn infer_token_env() -> String
 
 pub fn json_bool(Bool) -> String
 
@@ -66,11 +76,17 @@ pub fn[FS : FileSystem] load_project_config(FS) -> RepoConfig
 
 pub fn load_project_config_fake(FakeFileSystem) -> RepoConfig
 
+pub fn[FS : FileSystem] load_user_config(FS) -> UserConfig
+
+pub fn load_user_config_fake(FakeFileSystem) -> UserConfig
+
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
 
 pub fn ndjson_of_event(@spi.RunEvent) -> String
 
 pub fn no_source_generate_flags() -> GenerateFlags
+
+pub fn op_fs_path(String, String) -> String
 
 pub fn parse_args(Array[String]) -> Result[Command, String]
 
@@ -108,6 +124,8 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(GenerateFlags, FS, Stdio)
 
 pub fn resolve_generate_trusted_flags_fake(GenerateFlags, FakeFileSystem, Stdio) -> GenerateFlags
 
+pub fn resolve_output_target(String) -> Result[OutputTarget, String]
+
 pub fn[FS : FileSystem] resolve_update_trusted_flags(UpdateFlags, FS, Stdio) -> UpdateFlags
 
 pub fn resolve_update_trusted_flags_fake(UpdateFlags, FakeFileSystem, Stdio) -> UpdateFlags
@@ -119,6 +137,8 @@ pub fn run_config_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
 pub fn[FS : FileSystem] run_config_pricing(ConfigFlags, FS, Stdio) -> CliOutcome
 
 pub fn run_config_pricing_fake(ConfigFlags, FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[FS : FileSystem] run_config_user(ConfigFlags, FS, Stdio) -> CliOutcome
 
 pub fn[FS : FileSystem] run_doctor(DoctorFlags, FS, Stdio) -> CliOutcome
 
@@ -196,9 +216,17 @@ pub fn[G : @spi.GitAccess, M, E] run_validate_json_capture(ValidateFlags, FakeFi
 
 pub fn search_finished_json(String, String, Int32, Int32, Bool) -> String
 
+pub fn user_config_key_known(String) -> Bool
+
+pub fn user_config_path() -> String?
+
+pub fn user_home() -> String?
+
 pub fn validate_finished_json(String, Bool, Bool, Int32, Int32, Int32) -> String
 
 pub fn validate_pricing_model_name(String) -> Result[Unit, String]
+
+pub fn[FS : FileSystem] write_user_config_value(FS, String, String) -> Result[Unit, FsError]
 
 // Errors
 
@@ -237,6 +265,7 @@ pub struct ConfigFlags {
   pricing_model : String?
   pricing_input : String?
   pricing_output : String?
+  user : Bool
 }
 
 pub struct DoctorFlags {
@@ -263,6 +292,7 @@ pub struct GenerateFlags {
   model : String
   provider : String
   token_env : String
+  token_env_explicit : Bool
   source_token_env : String
   base_url : String
   proxy : String
@@ -316,6 +346,11 @@ pub struct JsonProgressSink {
 }
 
 type NavEntry
+
+pub(all) struct OutputTarget {
+  workspace_root : String
+  out : String
+}
 
 pub(all) struct PricingLoad {
   present : Bool
@@ -380,6 +415,7 @@ pub struct UpdateFlags {
   model : String
   provider : String
   token_env : String
+  token_env_explicit : Bool
   source_token_env : String
   base_url : String
   proxy : String
@@ -409,6 +445,16 @@ pub struct UpdateFlags {
   cfg_max_size_bytes : Int32
   cfg_max_pages : String?
   price_per_1k : Double?
+}
+
+pub struct UserConfig {
+  present : Bool
+  path : String
+  provider : String?
+  model : String?
+  base_url : String?
+  token_env : String?
+  warnings : Array[String]
 }
 
 pub struct ValidateFlags {

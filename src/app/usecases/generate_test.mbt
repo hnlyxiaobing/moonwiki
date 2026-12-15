@@ -482,10 +482,32 @@ test "generate scrubs sensitive evidence before the model request" {
       msg="evidence was redacted before sending",
     )
   }
+  // G-REPORT ruling (plan SF-05): per-finding lines never enter warnings;
+  // the report records the scan as a deterministic aggregate (counts only).
   assert_true(
-    gen_contains(report.warnings, "dotenv_field"),
-    msg="report records the finding category",
+    !gen_contains(report.warnings, "sensitive kind="),
+    msg="warnings stay free of per-finding sensitive lines",
   )
+  match report.report {
+    None => abort("expected a rendered report")
+    Some(rendered) =>
+      match rendered.sensitive_scan() {
+        None => abort("expected the sensitive_scan aggregate")
+        Some(summary) => {
+          assert_true(
+            summary.total() == 1,
+            msg="aggregate records the single dotenv finding",
+          )
+          let mut found = false
+          for kv in summary.by_kind() {
+            if kv.0 == "dotenv_field" {
+              found = true
+            }
+          }
+          assert_true(found, msg="aggregate records the finding category")
+        }
+      }
+  }
   for warning in report.warnings {
     assert_true(
       !warning.contains(secret),
@@ -813,5 +835,142 @@ test "output gate leaves clean Markdown traffic unchanged (AC-1 regression)" {
   assert_true(
     !gen_contains(report.warnings, "sensitive kind="),
     msg="no sensitive findings on clean Markdown",
+  )
+}
+
+///|
+test "generate emits the §6.2 event vocabulary with monotonic sequences" {
+  // A dirty fixture so the sensitive-scan aggregate metrics are exercised;
+  // the scan behaviour itself is covered by the scrub test above.
+  let git = gen_git([
+    gen_file("README.md", "# Demo\n\nA demo repository.\n"),
+    gen_file("src/config.mbt", "// deployment\nDB_PASSWORD=abcd1234efgh5678\n"),
+  ])
+  let model = @spi.RecordingModelProvider::make(
+    model_caps(),
+    gen_script("# Page\n\nbody", 8),
+  )
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate ok",
+  )
+  // Every planned page has a terminal event; every accepted page has a start.
+  let mut page_start = 0
+  let mut page_done = 0
+  let mut page_failed = 0
+  let mut last_seq : Int32 = -1
+  let mut monotonic = true
+  let phases_open : Array[String] = []
+  let phases_closed : Array[String] = []
+  let mut sensitive_total_seen = false
+  let mut i = 0
+  while i < progress.event_count() {
+    let event = match progress.event_at(i) {
+      Some(e) => e
+      None => abort("expected a recorded event")
+    }
+    let seq = event.sequence()
+    if seq <= last_seq {
+      monotonic = false
+    }
+    last_seq = seq
+    match event.kind() {
+      "page.start" => page_start = page_start + 1
+      "page.done" => page_done = page_done + 1
+      "page.failed" => page_failed = page_failed + 1
+      "generate.phase.start" =>
+        match event.payload() {
+          @spi.RunEventPayload::Stage(p) => phases_open.push(p)
+          _ => abort("phase payload")
+        }
+      "generate.phase.done" =>
+        match event.payload() {
+          @spi.RunEventPayload::Stage(p) => phases_closed.push(p)
+          _ => abort("phase payload")
+        }
+      "generate.metric" =>
+        match event.payload() {
+          @spi.RunEventPayload::Metric(name, value) =>
+            if name == "sensitive_findings_total" {
+              sensitive_total_seen = true
+              if value < 1.0 {
+                abort("dirty fixture must report at least one finding")
+              }
+            }
+          _ => ()
+        }
+      _ => ()
+    }
+    i = i + 1
+  }
+  assert_true(monotonic, msg="event sequences are strictly monotonic")
+  assert_true(
+    page_start == report.accepted_count(),
+    msg="start per accepted page",
+  )
+  assert_true(
+    page_done == report.accepted_count(),
+    msg="done per accepted page",
+  )
+  assert_true(
+    page_failed == report.failed_count(),
+    msg="failed event per failed page",
+  )
+  // Every stage opened exactly once (pages may open per wave; the generate
+  // phase opens once per run in this fixture).
+  for phase in ["source", "snapshot", "graph", "plan", "context", "generate"] {
+    let mut opened = false
+    for p in phases_open {
+      if p == phase {
+        opened = true
+      }
+    }
+    let mut closed = false
+    for p in phases_closed {
+      if p == phase {
+        closed = true
+      }
+    }
+    assert_true(opened, msg="phase " + phase + " opened")
+    assert_true(closed, msg="phase " + phase + " closed")
+  }
+  assert_true(
+    sensitive_total_seen,
+    msg="the sensitive aggregate is carried as a numeric metric",
+  )
+  assert_true(
+    !gen_contains(report.warnings, "sensitive kind="),
+    msg="per-finding lines never enter warnings",
+  )
+  // page.start precedes any page terminal (the human channel must show the
+  // page before the blocking model call).
+  let mut first_start = -1
+  let mut first_terminal = -1
+  let mut j = 0
+  while j < progress.event_count() {
+    let kind = match progress.event_at(j) {
+      Some(e) => e.kind()
+      None => ""
+    }
+    if kind == "page.start" && first_start < 0 {
+      first_start = j
+    }
+    if (kind == "page.done" || kind == "page.failed") && first_terminal < 0 {
+      first_terminal = j
+    }
+    j = j + 1
+  }
+  assert_true(first_start >= 0, msg="at least one page.start")
+  assert_true(first_terminal >= 0, msg="at least one page terminal")
+  assert_true(
+    first_start < first_terminal,
+    msg="page.start is emitted before the first page terminal",
   )
 }

@@ -25,14 +25,20 @@
 
 ///|
 /// Emit the generate/update-terminal output for a persisted run: the NDJSON
-/// `run_finished` summary in `--json` mode, the human summary otherwise, then
-/// the warnings on stderr (unchanged contract from `run_generate`).
+/// `run_finished` summary in `--json` mode, the human summary otherwise.
+///
+/// Warnings are emitted exactly once here, through the shared filtered
+/// emitter (plan SF-04: the caller never prints warnings again). The
+/// `run_finished.warnings` list is the same filtered list so the JSON
+/// channel and stderr stay consistent. `elapsed_ms` is presentation-only.
 fn emit_generate_output(
   f : GenerateFlags,
   report : @session.GenerateReport,
   outcome : CliOutcome,
   io : Stdio,
+  elapsed_ms : Int64?,
 ) -> Unit {
+  let visible = visible_warnings(report.warnings, f.verbose)
   if f.json {
     let mut accepted : Int32 = 0
     let mut failed : Int32 = 0
@@ -56,13 +62,14 @@ fn emit_generate_output(
         report.committed_cost_cents,
         report.plan.pages.length(),
         report.plan.included_count,
-        report.warnings,
+        visible,
       ),
     )
   } else {
-    print_generate_summary(report, io)
+    print_generate_summary(report, io, elapsed_ms, f.out, f.dry_run)
   }
-  print_warnings(report.warnings, io)
+  print_warnings(report.warnings, f.verbose, io)
+  emit_sensitive_verbose_line(@session.generate_sensitive_scan(report), io)
 }
 
 // ---------------------------------------------------------------------------
@@ -197,6 +204,66 @@ fn[FS : FileSystem] with_pricing_provenance(
 // ---------------------------------------------------------------------------
 
 ///|
+/// Credential-free display form of a source for the startup status line: a
+/// remote URL drops any userinfo segment (`scheme://user:pass@host/path` ->
+/// `scheme://host/path`); a local path is shown as given. The credential
+/// itself never enters argv/logs, and the status line must not reintroduce it.
+fn display_source(root : String) -> String {
+  let scheme_pos = find_substring(root, "://")
+  match scheme_pos {
+    None => root
+    Some(pos) => {
+      let auth_start = pos + 3
+      let mut slash = auth_start
+      let mut at = -1
+      let mut i = auth_start
+      while i < root.length() {
+        let c = root.at(i).to_int()
+        if c == 47 && at < 0 {
+          // first '/' ends the authority without an '@'
+          slash = i
+          break
+        }
+        if c == 64 {
+          at = i
+        }
+        i = i + 1
+      }
+      if at >= 0 && (slash >= root.length() || slash > at) {
+        // userinfo present in the authority: show scheme + "..." + rest
+        // without echoing the credential segment.
+        slice_string(root, 0, auth_start) +
+        slice_string(root, at + 1, root.length())
+      } else {
+        root
+      }
+    }
+  }
+}
+
+///|
+/// Credential-free display form of a source value object (the canonical
+/// locator the api layer validated).
+fn display_source_of(source : @spi.Source) -> String {
+  match source.url() {
+    Some(url) => display_source(url)
+    None =>
+      match source.local_path() {
+        Some(path) => path
+        None => "."
+      }
+  }
+}
+
+///|
+/// Emit the startup status line (plan G1: before any blocking I/O) and the
+/// CLI-owned stage milestone lines. All no-ops when the human channel is
+/// disabled (`--json` implies off; `--no-progress` explicit).
+fn progress_enabled(f : GenerateFlags) -> Bool {
+  !f.json && !f.no_progress
+}
+
+///|
 /// Drive `generate` and materialize its artifacts (wiki pages, `SUMMARY.md`,
 /// optional `wiki.md`, `report.json`, BM25 index files) in the current working
 /// directory, which is the workspace root.
@@ -237,6 +304,48 @@ pub fn[
   rc : @session.RunControl[P, C],
   workspace_root : String,
 ) -> CliOutcome {
+  run_generate_persist_at_clocked(f, session, fs, io, rc, workspace_root, None)
+}
+
+///|
+/// [`run_generate_persist_at`] with an injected presentation clock. The clock
+/// feeds the human status milestone lines and the terminal summary's
+/// `elapsed` line only; nothing clock-derived is ever persisted (app/core
+/// stay deterministic).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_generate_persist_at_clocked(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+  workspace_root : String,
+  clock : RunClock?,
+) -> CliOutcome {
+  let started_ms : Int64? = match clock {
+    Some(c) => Some((c.now_ms)())
+    None => None
+  }
+  let elapsed_now = fn() -> Int64? {
+    match (clock, started_ms) {
+      (Some(c), Some(started)) => Some((c.now_ms)() - started)
+      _ => None
+    }
+  }
+  let status_line = fn(label : String) {
+    if progress_enabled(f) {
+      match elapsed_now() {
+        Some(ms) => io.status(label + " (elapsed " + format_elapsed(ms) + ")")
+        None => io.status(label)
+      }
+    }
+  }
   // SPEC-6 ruling: M2 ships BM25 only. `--embed` is rejected deterministically
   // (exit 2) instead of silently producing a bm25 index under a vector flag.
   if f.embed {
@@ -255,6 +364,22 @@ pub fn[
       return c
     }
   }
+  // Startup feedback (plan G1): the first human status line goes out before
+  // any blocking I/O (workspace recovery, state read, remote clone, model
+  // call). The source display is credential-free.
+  if progress_enabled(f) {
+    io.status(
+      "mw generate: starting (source=" +
+      display_source_of(opts.source) +
+      ", out=" +
+      f.out +
+      ", model=" +
+      resolve_model(opts.model_name) +
+      ", run_id=" +
+      opts.run_id +
+      ")",
+    )
+  }
   // Product-spec §10.2: `report.json` names the price table that priced the
   // run. A dry run performs no model call and writes nothing, so it skips the
   // extra trusted read.
@@ -266,6 +391,7 @@ pub fn[
   // has no use for the previous state baseline.
   let mut previous_state : @session.WorkspaceState? = None
   if !f.dry_run {
+    status_line("[workspace] preparing workspace")
     match recover_workspace_seam(fs, workspace_root, io) {
       Ok(_) => ()
       Err(c) => return c
@@ -301,8 +427,11 @@ pub fn[
       match outcome {
         Ok =>
           if !f.dry_run && accepted == 0 && report.plan.included_count > 0 {
+            // The app layer appends per-page failure reasons AFTER the plan
+            // warnings, so the LAST warning carries the actionable model
+            // cause (the first may be the informational "<6 pages" note).
             let detail = if report.warnings.length() > 0 {
-              report.warnings[0]
+              report.warnings[report.warnings.length() - 1]
             } else {
               "all model attempts failed"
             }
@@ -316,6 +445,7 @@ pub fn[
       }
       let mut artifact_failure : CliOutcome? = None
       if !f.dry_run {
+        status_line("[publish] writing artifacts")
         // Build the schema-v1 workspace state from the same report the artifacts
         // come from. A builder failure is internal (the report is a frozen
         // contract) and must stop the publish instead of writing a state that
@@ -476,7 +606,7 @@ pub fn[
           }
         }
       }
-      emit_generate_output(f, report, outcome, io)
+      emit_generate_output(f, report, outcome, io, elapsed_now())
       match artifact_failure {
         Some(c) => c
         None => outcome
@@ -698,10 +828,15 @@ fn[FS : FileSystem] published_page_body(
 }
 
 ///|
-/// Print the human summary of one incremental update run.
+/// Print the human summary of one incremental update run. Orphan warnings are
+/// printed here because the app layer records them only as report data; the
+/// other warnings (including manual-edit preservation) come from the report's
+/// warning list and are emitted by the caller exactly once through the
+/// filtered emitter (plan SF-04: no double printing).
 fn print_incremental_update_summary(
   report : @session.IncrementalUpdateReport,
   io : Stdio,
+  elapsed_ms : Int64?,
 ) -> Unit {
   io.out("run_id: " + report.run_id)
   io.out("no_change: " + report.no_change.to_string())
@@ -719,17 +854,21 @@ fn print_incremental_update_summary(
       report.committed_cost_cents.to_string(),
     )
   }
-  for page_id in report.manual_preserved {
-    io.err(
-      "warning: manual edit preserved, review required: " +
-      page_id +
-      " (use --force to overwrite)",
-    )
+  match elapsed_ms {
+    Some(ms) => io.out("elapsed: " + format_elapsed(ms))
+    None => ()
+  }
+  io.out("output: wiki")
+  if report.regenerated_count() > 0 || report.preserved.length() > 0 {
+    if report.failed.length() > 0 {
+      io.out("next: inspect wiki/report.json for failed page reasons")
+    } else {
+      io.out("next: open wiki/SUMMARY.md")
+    }
   }
   for orphan in report.orphans {
     io.err("warning: page no longer planned (file left untouched): " + orphan)
   }
-  print_warnings(report.warnings, io)
 }
 
 ///|
@@ -772,7 +911,48 @@ pub fn[
   rc : @session.RunControl[P, C],
   workspace_root : String,
 ) -> CliOutcome {
-  warn_page_cap_and_scope(generate_flags_of_update(f), io)
+  run_update_persist_at_clocked(f, session, fs, io, rc, workspace_root, None)
+}
+
+///|
+/// [`run_update_persist_at`] with an injected presentation clock (same
+/// semantics as [`run_generate_persist_at_clocked`]).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+  FS : FileSystem,
+] run_update_persist_at_clocked(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  fs : FS,
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+  workspace_root : String,
+  clock : RunClock?,
+) -> CliOutcome {
+  let started_ms : Int64? = match clock {
+    Some(c) => Some((c.now_ms)())
+    None => None
+  }
+  let elapsed_now = fn() -> Int64? {
+    match (clock, started_ms) {
+      (Some(c), Some(started)) => Some((c.now_ms)() - started)
+      _ => None
+    }
+  }
+  let gen_flags = generate_flags_of_update(f)
+  let status_line = fn(label : String) {
+    if progress_enabled(gen_flags) {
+      match elapsed_now() {
+        Some(ms) => io.status(label + " (elapsed " + format_elapsed(ms) + ")")
+        None => io.status(label)
+      }
+    }
+  }
+  warn_page_cap_and_scope(gen_flags, io)
   let base = match
     build_generate_options(
       generate_flags_of_update(f),
@@ -785,6 +965,23 @@ pub fn[
       return c
     }
   }
+  // Startup feedback (plan G1): before any blocking I/O (recovery, state
+  // read, remote clone, model call).
+  if progress_enabled(gen_flags) {
+    match f.source {
+      Some(root) =>
+        io.status(
+          "mw update: starting (source=" +
+          display_source(root) +
+          ", out=wiki, model=" +
+          resolve_model(base.model_name) +
+          ", run_id=" +
+          base.run_id +
+          ")",
+        )
+      None => ()
+    }
+  }
   // A dry run promises "no writes": it keeps the historical zero-write,
   // zero-model behaviour and never reads/advances the state. It therefore also
   // skips the trusted price-table read used for report provenance.
@@ -795,6 +992,7 @@ pub fn[
   // that priced it (same seam as generate).
   let base = with_pricing_provenance(fs, base)
   let out_dir = "wiki"
+  status_line("[workspace] preparing workspace")
   match recover_workspace_seam(fs, workspace_root, io) {
     Ok(_) => ()
     Err(c) => return c
@@ -957,8 +1155,11 @@ pub fn[
       if report.failed.length() > 0 &&
         report.regenerated_count() == 0 &&
         report.manual_preserved.length() == 0 {
+        // Per-page failure reasons are appended last, so the LAST warning
+        // carries the actionable model cause (the first may be an
+        // informational plan note).
         let detail = if report.warnings.length() > 0 {
-          report.warnings[0]
+          report.warnings[report.warnings.length() - 1]
         } else {
           "all model attempts failed"
         }
@@ -968,6 +1169,7 @@ pub fn[
           ),
         )
       }
+      let visible = visible_warnings(report.warnings, f.verbose)
       if f.json {
         let accepted = report.preserved.length() +
           report.manual_preserved.length() +
@@ -985,12 +1187,17 @@ pub fn[
             report.committed_cost_cents,
             report.plan.pages.length(),
             report.plan.included_count,
-            report.warnings,
+            visible,
           ),
         )
       } else {
-        print_incremental_update_summary(report, io)
+        print_incremental_update_summary(report, io, elapsed_now())
       }
+      print_warnings(report.warnings, f.verbose, io)
+      emit_sensitive_verbose_line(
+        @session.incremental_sensitive_scan(report),
+        io,
+      )
       outcome
     }
   }

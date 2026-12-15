@@ -684,7 +684,7 @@ test "incremental update detects an added file as added and invalidates its page
 }
 
 ///|
-test "incremental update surfaces sensitive-scan findings in its warnings" {
+test "incremental update aggregates sensitive-scan findings in its report" {
   // A .mbt evidence file is used because the offline fake populates a language
   // only for .mbt/.md files; the scan itself is content based.
   let files_v1 : Array[@spi.FakeFile] = [
@@ -744,20 +744,36 @@ test "incremental update surfaces sensitive-scan findings in its warnings" {
     @usecases.update_incremental(services, options, cancel),
     "sensitive update",
   )
+  // G-REPORT ruling (plan SF-05/§7.6): the page-scoped scans aggregate into
+  // the report's `sensitive_scan` counts; per-finding lines never enter the
+  // update warnings.
   let mut found = false
   for warning in report.warnings {
-    if warning.contains("dotenv_field") {
-      found = true
-    }
+    assert_true(
+      !warning.contains("sensitive kind="),
+      msg="warnings stay free of per-finding sensitive lines: " + warning,
+    )
     assert_true(
       !warning.contains("abcd1234efgh5678"),
       msg="the warning never echoes the secret: " + warning,
     )
   }
-  assert_true(
-    found,
-    msg="the page-scoped pre-send scan findings reach the update warnings",
-  )
+  match report.report {
+    None => abort("expected a rendered report")
+    Some(rendered) =>
+      match rendered.sensitive_scan() {
+        None => abort("expected the sensitive_scan aggregate")
+        Some(summary) => {
+          assert_true(summary.total() == 1, msg="aggregate counts the finding")
+          for kv in summary.by_kind() {
+            if kv.0 == "dotenv_field" {
+              found = true
+            }
+          }
+          assert_true(found, msg="the aggregate records the finding category")
+        }
+      }
+  }
   // The secret must also never reach the model request.
   for request in @spi.RecordingModelProvider::recorded_requests(services.model) {
     for message in request.messages() {

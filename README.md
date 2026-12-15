@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.1）：M2 第一批次、M3 主体批次与 M4 发布候选已收口。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）、M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）与 M4（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决、`--max-pages`/scope glob/`--include` 等规格参数、`--source-token-env`、compare 降级、三平台 release 产物与干净安装验证）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1538 项测试通过**。真实证据（B3）：私有远程 + 远程模型一次调用 **PASS**、真实 `mw update` 增量（无变更 0 调用 / 变更单页重生成）**PASS**、真实跨进程锁冲突与 staged 阶段 kill/恢复 **PASS**；**真实 committed 阶段 kill、断电持久性、真实磁盘满、企业代理 + 自定义 CA、L3 真实页面质量分、同口径基准**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)、[M3 主体交付记录](docs/m3-delivery.md) 与 [M4 交付记录](docs/m4-delivery.md)。
+> **项目状态（v0.1.1）：M2 第一批次、M3 主体批次与 M4 发布候选已收口。** M1（确定性底座）、M2 第一批次（可信生成：真实 provider 适配器、HTTP/TLS/代理/CA、远程 git、重试与预算、发布事务与崩溃恢复、CLI 端到端）、M3 主体（`.moonwiki/state.json`、`update` 增量与 AC-4、变更/恢复矩阵、config/pricing/doctor、AC-8 发布构建）与 M4（`coverage.md`/`coverage.json`/`.moonwiki/scope.json`、退出码裁决、`--max-pages`/scope glob/`--include` 等规格参数、`--source-token-env`、compare 降级、三平台 release 产物与干净安装验证）已落地，门禁 `moon run scripts/gate.mbtx` 全绿、**1580 项测试通过**（含 2026-12 generate 状态反馈批次的 14 项新测试）。真实证据（B3）：私有远程 + 远程模型一次调用 **PASS**、真实 `mw update` 增量（无变更 0 调用 / 变更单页重生成）**PASS**、真实跨进程锁冲突与 staged 阶段 kill/恢复 **PASS**；**真实 committed 阶段 kill、断电持久性、真实磁盘满、企业代理 + 自定义 CA、L3 真实页面质量分、同口径基准**等仍为 `unverified`。细节与已知偏差见 [M2 第一批次交付记录](docs/m2-batch1-delivery.md)、[M3 主体交付记录](docs/m3-delivery.md) 与 [M4 交付记录](docs/m4-delivery.md)。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -200,6 +200,16 @@ provider / base_url / proxy / 凭据 / pricing；试图写入会被拒绝并提�
 发布事务根 + 最后一段作为相对产物前缀」，因此产物仍遵守 `@local.normalize`
 的严格相对路径规则，`UNC`、`C:relative`、`..` 与保留设备名会被拒绝。使用绝对
 `--out` 时，`.moonwiki/state.json` 等状态产物落在该绝对父目录下。
+
+### 进度与告警反馈
+
+`generate` / `update` 在人类模式下输出三条互不混用的反馈通道：
+
+- **状态行（stderr）**：启动行（`mw generate: starting (source=..., out=..., model=..., run_id=...)`，不含凭据）、阶段里程碑（`[source]`/`[snapshot]`/`[graph]`/`[plan]`/`[context]`/`[generate]`/`[publish]`/`[index]`）、页面进度（`page k/N: <id>`）、重试与失败行、索引导出计数（每 50 文件一条）。每行带 `elapsed`；有完成页样本后显示 `remaining ~...`，无样本时显示 `remaining: estimating`，绝不编造数字。`--no-progress` 关闭状态行；`--json` 隐含关闭。
+- **机器事件（`--json` 的 stdout NDJSON）**：事件携带注入的 `ts`（CLI 时钟）与单调 `seq`；`run_finished.warnings` 只含过滤后的可操作告警。诊断/告警文本仍走 stderr。
+- **完成摘要（stdout）**：保留既有 `run_id:`/`pages:`/`chunks_built:`/`partial:`/`tokens:` 键，追加 `elapsed:`（仅终端展示，不写产物）、`output:` 与一行 `next:` 下一步提示。每条可操作告警在 stderr **恰好打印一次**。
+
+敏感信息扫描行为不变（先扫描/脱敏/跳过，后调模型）；其结果以聚合计数记录在 `report.json` 的 `sensitive_scan` 字段，逐条命中明细不再出现在终端或告警中（`--verbose` 至多输出一行计数统计）。
 
 ### 产物
 

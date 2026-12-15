@@ -316,7 +316,13 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
 /// The real `mw generate` path: assemble the Session and drive the persisting
 /// runner. A dry run uses the offline model (no network, no writes) but the
 /// real git access for the snapshot.
+///
+/// Presentation wiring (plan SF-03): `--json` keeps the machine NDJSON channel
+/// with an injected clock (every event carries a `ts`); the human path renders
+/// milestone lines on the status channel unless `--no-progress` suppresses
+/// them. Both clocks are presentation-layer only.
 pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
+  let clock = RunClock::real()
   // Trusted project context first (task-7): repo config safe values with CLI
   // precedence + trust warnings, then the user price table for --max-cost.
   let f = resolve_generate_trusted_flags(f, real_file_system(), io)
@@ -368,9 +374,17 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       @session.make_offline_embedding(),
     )
     let outcome = if f.json {
-      run_generate(f, session, io, make_json_control(io.out))
-    } else {
+      run_generate(f, session, io, make_json_control_clocked(io.out, clock))
+    } else if f.no_progress {
       run_generate(f, session, io, make_control())
+    } else {
+      run_generate_clocked(
+        f,
+        session,
+        io,
+        make_human_control(io.status, clock),
+        Some(clock),
+      )
     }
     close_session(session)
     exit_code_of(outcome)
@@ -397,10 +411,10 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
         session,
         real_file_system(),
         io,
-        make_json_control(io.out),
+        make_json_control_clocked(io.out, clock),
         workspace_root,
       )
-    } else {
+    } else if f.no_progress {
       run_generate_persist_at(
         f,
         session,
@@ -408,6 +422,16 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
         io,
         make_control(),
         workspace_root,
+      )
+    } else {
+      run_generate_persist_at_clocked(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_human_control(io.status, clock),
+        workspace_root,
+        Some(clock),
       )
     }
     close_session(session)
@@ -422,6 +446,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
 /// whole artifact group transactionally (state last). A dry run keeps the
 /// historical zero-write, zero-model behaviour.
 pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
+  let clock = RunClock::real()
   let f = resolve_update_trusted_flags(f, real_file_system(), io)
   let root = match f.source {
     Some(s) => s
@@ -475,9 +500,17 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
       @session.make_offline_embedding(),
     )
     let outcome = if f.json {
-      run_update(f, session, io, make_json_control(io.out))
-    } else {
+      run_update(f, session, io, make_json_control_clocked(io.out, clock))
+    } else if f.no_progress {
       run_update(f, session, io, make_control())
+    } else {
+      run_update_clocked(
+        f,
+        session,
+        io,
+        make_human_control(io.status, clock),
+        Some(clock),
+      )
     }
     close_session(session)
     exit_code_of(outcome)
@@ -505,10 +538,10 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
         session,
         real_file_system(),
         io,
-        make_json_control(io.out),
+        make_json_control_clocked(io.out, clock),
         ".",
       )
-    } else {
+    } else if f.no_progress {
       run_update_persist_at(
         f,
         session,
@@ -516,6 +549,16 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
         io,
         make_control(),
         ".",
+      )
+    } else {
+      run_update_persist_at_clocked(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_human_control(io.status, clock),
+        ".",
+        Some(clock),
       )
     }
     close_session(session)
@@ -554,7 +597,7 @@ pub fn run_rebuild_index_cli(f : IndexFlags, io : Stdio) -> Int32 {
       session,
       real_file_system(),
       io,
-      make_json_control(io.out),
+      make_json_control_clocked(io.out, RunClock::real()),
     )
   } else {
     run_rebuild_index_persist(

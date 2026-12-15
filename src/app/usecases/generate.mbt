@@ -45,12 +45,26 @@ pub fn[
   if options.run_id.length() == 0 {
     return Err(InvalidInput("run_id must not be empty"))
   }
+  // Shared run-event sequence counter (mutable holder: MoonBit passes scalars
+  // by value and the retry loop emits terminal/retry events from a helper).
+  // Every event in this run — phases, metrics, page start/terminal, retries —
+  // allocates from this counter so `sequence` is globally monotonic within the
+  // run (api/spi run_control contract).
+  let seq : Array[Int32] = [0]
   emit_progress(
     services.progress,
-    run_event("generate.start", options.run_id, 0, "snapshot"),
+    run_event("generate.start", options.run_id, seq[0], "snapshot"),
   )
+  seq[0] = seq[0] + 1
 
   // 1. Snapshot: git.prepare -> manifest -> inventory.build_manifest (canonical).
+  //    Phase boundaries are emitted on both sides so the human/JSON channels
+  //    can see the slowest stages (a remote clone can block for minutes).
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "source"),
+  )
+  seq[0] = seq[0] + 1
   let prepare_r = services.git.prepare(
     options.source,
     options.inventory_policy,
@@ -60,6 +74,16 @@ pub fn[
     Ok(h) => h
     Err(e) => return Err(from_spi(e))
   }
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "source"),
+  )
+  seq[0] = seq[0] + 1
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "snapshot"),
+  )
+  seq[0] = seq[0] + 1
   let raw_r = collect_raw_files(services.git, handle, cancel)
   let raw = match raw_r {
     Ok(v) => v
@@ -75,8 +99,35 @@ pub fn[
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  let mut eligible_files : Int32 = 0
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      eligible_files = eligible_files + 1
+    }
+  }
+  emit_progress(
+    services.progress,
+    metric_event(
+      "generate.metric",
+      options.run_id,
+      seq[0],
+      "eligible_files",
+      eligible_files.to_int64().to_double(),
+    ),
+  )
+  seq[0] = seq[0] + 1
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "snapshot"),
+  )
+  seq[0] = seq[0] + 1
 
   // 2. Graph.
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "graph"),
+  )
+  seq[0] = seq[0] + 1
   let manifests_r = collect_manifest_texts(
     services.git,
     handle,
@@ -92,9 +143,19 @@ pub fn[
     Ok(g) => g
     Err(e) => return Err(e)
   }
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "graph"),
+  )
+  seq[0] = seq[0] + 1
 
   // 3. Plan. The page cap comes from `--max-pages` / `project.max_pages`
   //    (0 = auto), clamped to the 30-page hard upper bound by core:plan.
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "plan"),
+  )
+  seq[0] = seq[0] + 1
   let budget_limit = @plan.BudgetLimit::make(
     options.budget.max_tokens(),
     options.budget.max_cost_cents(),
@@ -117,6 +178,22 @@ pub fn[
     @plan.PlanOutcome::Partial(_) => true
   }
   let plan_warnings = @plan.page_count_warnings(plan_result)
+  emit_progress(
+    services.progress,
+    metric_event(
+      "generate.metric",
+      options.run_id,
+      seq[0],
+      "pages_total",
+      plan_result.included_count().to_int64().to_double(),
+    ),
+  )
+  seq[0] = seq[0] + 1
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "plan"),
+  )
+  seq[0] = seq[0] + 1
 
   // 4. Dry-run: plan + coverage only, no model, no publish advancement.
   if options.dry_run {
@@ -142,6 +219,11 @@ pub fn[
   }
 
   // 5. Budget ledger + retrieval side-product + evidence/context.
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "context"),
+  )
+  seq[0] = seq[0] + 1
   let ledger = @runner.BudgetLedger::make(options.budget)
   // Chunks only: generate never consumes the in-memory BM25 index (the index
   // side product is serialized from chunks by the entry layer).
@@ -150,19 +232,44 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  emit_progress(
+    services.progress,
+    metric_event(
+      "generate.metric",
+      options.run_id,
+      seq[0],
+      "chunks_total",
+      chunks.length().to_double(),
+    ),
+  )
+  seq[0] = seq[0] + 1
   let evidence_r = build_evidence(chunks)
   let evidence = match evidence_r {
     Ok(v) => v
     Err(e) => return Err(e)
   }
   // Pre-send sensitive-information scan (product-spec §10.3): the pack handed
-  // to the model is sanitized before any request; findings are log-safe
-  // (category + evidence id + path + offset only) and surface as warnings.
+  // to the model is sanitized before any request. The scan behaviour is
+  // unchanged; the findings are aggregated (counts only) and recorded as
+  // numeric metrics + the report's `sensitive_scan` member — per-finding
+  // lines never enter warnings (G-REPORT ruling).
   let ctx_r = build_context_pack_checked(chunks)
-  let (ctx_pack, sensitive_warnings) = match ctx_r {
+  let (ctx_pack, sensitive_stats) = match ctx_r {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  emit_sensitive_metrics(
+    services.progress,
+    "generate.metric",
+    options.run_id,
+    seq,
+    sensitive_stats,
+  )
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "context"),
+  )
+  seq[0] = seq[0] + 1
 
   // 6. Build the runner DAG from the plan behind the write lock.
   let sched_r = @runner.Scheduler::make(options.run_id, 1024)
@@ -182,20 +289,19 @@ pub fn[
   let plan_by_node = build_plan_index(plan_result)
 
   // 7. Drive the DAG: topological waves of ready pages.
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.start", options.run_id, seq[0], "generate"),
+  )
+  seq[0] = seq[0] + 1
   let pages : Array[GeneratedPage] = []
   let warnings : Array[String] = []
   for w in plan_warnings {
     warnings.push(w)
   }
-  for w in sensitive_warnings {
-    warnings.push(w)
-  }
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
   let mut cancelled_run = false
-  // Shared run-event sequence counter (mutable holder: MoonBit passes scalars
-  // by value and the retry loop emits terminal/retry events from a helper).
-  let seq : Array[Int32] = [1]
   let retry_policy = @runner.RetryPolicy::default()
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
@@ -219,6 +325,16 @@ pub fn[
         Some(p) => p
         None => {
           warnings.push("unknown node: " + node_id.id())
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              options.run_id,
+              seq[0],
+              canonical_page_id(node_id.id()),
+            ),
+          )
+          seq[0] = seq[0] + 1
           let _ = scheduler.dag().cancel_node(node_id)
           continue
         }
@@ -231,6 +347,19 @@ pub fn[
         Ok(r) => r
         Err(e) => return Err(e)
       }
+      // `page.start` is emitted BEFORE the (possibly minutes-long) blocking
+      // model call so the human channel always shows which page is running;
+      // the page index metric keeps JSON consumers from having to count.
+      emit_progress(
+        services.progress,
+        run_event(
+          "page.start",
+          options.run_id,
+          seq[0],
+          canonical_page_id(page_plan.package_root().to_string()),
+        ),
+      )
+      seq[0] = seq[0] + 1
       let attempt = model_attempt_with_retry(
         services,
         retry_policy,
@@ -255,6 +384,15 @@ pub fn[
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           pages.push(failed_page(page_plan, "budget exhausted"))
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              options.run_id,
+              seq[0],
+              canonical_page_id(page_plan.package_root().to_string()),
+            ),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -266,6 +404,15 @@ pub fn[
           let msg = e.message()
           warnings.push(page_plan.package_root().to_string() + ": " + msg)
           pages.push(failed_page(page_plan, msg))
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              options.run_id,
+              seq[0],
+              canonical_page_id(page_plan.package_root().to_string()),
+            ),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -286,6 +433,15 @@ pub fn[
                 ")",
               )
               pages.push(failed_page(page_plan, "output withheld: " + reason))
+              emit_progress(
+                services.progress,
+                run_event(
+                  "page.failed",
+                  options.run_id,
+                  seq[0],
+                  canonical_page_id(page_plan.package_root().to_string()),
+                ),
+              )
               seq[0] = seq[0] + 1
               continue
             }
@@ -319,6 +475,15 @@ pub fn[
                   )
                   pages.push(
                     failed_page(page_plan, "output withheld: " + reason),
+                  )
+                  emit_progress(
+                    services.progress,
+                    run_event(
+                      "page.failed",
+                      options.run_id,
+                      seq[0],
+                      canonical_page_id(page_plan.package_root().to_string()),
+                    ),
                   )
                   seq[0] = seq[0] + 1
                   continue
@@ -357,6 +522,11 @@ pub fn[
 
   let failed_count = count_failures(pages)
   let partial = cancelled_run || failed_count > 0 || cost_capped
+  emit_progress(
+    services.progress,
+    stage_event("generate.phase.done", options.run_id, seq[0], "generate"),
+  )
+  seq[0] = seq[0] + 1
   let mut accepted_count : Int32 = 0
   for p in pages {
     if p.success {
@@ -366,7 +536,7 @@ pub fn[
   // A real run where every planned page failed is an unretryable model failure
   // (product-spec §6.4 exit 7), not a partial success: no artifact exists to
   // publish and callers must see an error while the warnings keep the cause
-  // diagnosable. Per-page failure warnings are appended after the plan/sensitive
+  // diagnosable. Per-page failure warnings are appended after the plan
   // warnings, so the LAST warning carries the actionable model cause (picking
   // the first would report the informational "<6 pages" warning instead).
   if !cancelled_run && accepted_count == 0 && plan_result.included_count() > 0 {
@@ -448,9 +618,13 @@ pub fn[
   }
 
   // 11. Reporting.
+  let sensitive_summary = match sensitive_summary_of(sensitive_stats) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(e)
+  }
   let report_r = build_report(
     options, snapshot, plan_result, pages, coverage, ledger, warnings, total_input,
-    total_output, partial, cost_capped,
+    total_output, partial, cost_capped, sensitive_summary,
   )
   let report = match report_r {
     Ok(r) => r
@@ -569,9 +743,14 @@ fn build_evidence(
 /// Build a shared ContextPack from the chunk corpus: an evidence table +
 /// whitelist, selected with the default policy. Per-page prompts are rendered
 /// from this pack at generation time.
+///
+/// The pre-send sensitive scan (product-spec §10.3) still runs here and its
+/// behaviour is unchanged; the findings are returned as an aggregate count
+/// (recorded in `report.json` and as numeric metric events), never as
+/// per-finding warning lines.
 fn build_context_pack_checked(
   chunks : Array[@retrieval.Chunk],
-) -> Result[(@context.ContextPack, Array[String]), UseCaseError] {
+) -> Result[(@context.ContextPack, SensitiveScanStats), UseCaseError] {
   build_context_pack_checked_for(chunks, "", "global")
 }
 
@@ -591,7 +770,7 @@ fn build_context_pack_checked_for(
   chunks : Array[@retrieval.Chunk],
   package_root : String,
   page_id : String,
-) -> Result[(@context.ContextPack, Array[String]), UseCaseError] {
+) -> Result[(@context.ContextPack, SensitiveScanStats), UseCaseError] {
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
   for chunk in chunks {
@@ -617,12 +796,11 @@ fn build_context_pack_checked_for(
     }
   }
   let table = @context.EvidenceTable::make(page_id, items)
-  // Drop/redact secrets before this evidence can reach a model request.
+  // Drop/redact secrets before this evidence can reach a model request. The
+  // sanitization behaviour is unchanged; the findings are aggregated (counts
+  // only) instead of becoming per-finding warning lines (G-REPORT ruling).
   let (clean_table, findings) = @context.sanitize_evidence_table(table)
-  let warnings : Array[String] = []
-  for finding in findings {
-    warnings.push(finding.report_line())
-  }
+  let stats = sensitive_stats_of(findings)
   let whitelist = @hashmap.HashMap(pairs)
   let sel_r = @context.select(
     clean_table,
@@ -641,22 +819,9 @@ fn build_context_pack_checked_for(
         selected,
         @context.DEFAULT_STYLE_CONSTRAINT,
       ),
-      warnings,
+      stats,
     ),
   )
-}
-
-///|
-/// Build a shared ContextPack from the chunk corpus without surfacing the
-/// sensitive-scan findings (used by the incremental update path, which owns no
-/// warning channel yet). Generate uses `build_context_pack_checked`.
-fn build_context_pack(
-  chunks : Array[@retrieval.Chunk],
-) -> Result[@context.ContextPack, UseCaseError] {
-  match build_context_pack_checked(chunks) {
-    Ok(pair) => Ok(pair.0)
-    Err(e) => Err(e)
-  }
 }
 
 ///|
@@ -1365,6 +1530,9 @@ fn canonical_ids(items : Array[String]) -> Array[String] {
 ///|
 /// Assemble the reporting Report. Phase timing is 0 in M1 (no wall-clock
 /// injected); the report is otherwise faithful to the run outcome.
+/// `sensitive_summary` is the deterministic sensitive-scan aggregate
+/// (schema-v1 additive member `sensitive_scan`); it is always attached on a
+/// real run — including the zero aggregate, so the member's shape is stable.
 fn build_report(
   options : GenerateOptions,
   snapshot : @model.Snapshot,
@@ -1377,6 +1545,7 @@ fn build_report(
   total_output : Int64,
   partial : Bool,
   cost_capped : Bool,
+  sensitive_summary : @reporting.SensitiveScanSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   let written : Array[String] = []
@@ -1447,6 +1616,12 @@ fn build_report(
   let report_input = match attach_pricing_provenance(report_input, options) {
     Ok(value) => value
     Err(e) => return Err(e)
+  }
+  // Additive schema-v1 field (product-spec §10.3): the deterministic
+  // sensitive-scan aggregate. Counts only — no evidence ids/paths/offsets.
+  let report_input = match sensitive_summary {
+    None => report_input
+    Some(value) => report_input.with_sensitive_scan(value)
   }
   let r_r = @reporting.Report::make(report_input, snapshot)
   match r_r {

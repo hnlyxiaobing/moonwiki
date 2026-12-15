@@ -114,6 +114,116 @@ pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
 }
 
 ///|
+/// Fixed policy identifier recorded with every sensitive-scan aggregate
+/// (product-spec §10.3: the pre-send scan redacts every detected category and
+/// skips whole items for private-key blocks). The policy is a constant, never
+/// caller input, so the report cannot claim a policy the code does not
+/// implement.
+pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
+
+///|
+/// Deterministic aggregate of the pre-send sensitive scan (schema-v1 additive
+/// member `sensitive_scan`).
+///
+/// The scan itself never changes (product-spec §10.3): what changed is the
+/// **granularity of the record**. Per-finding lines (evidence id + path +
+/// offset) stay inside core:context for tests and audits; the report only
+/// carries counts, so `report.json` proves the scan ran and how much was
+/// redacted/skipped without exposing internal evidence ids, paths or offsets.
+///
+/// `by_kind` is normalized (sorted by kind label, de-duplicated) so two runs
+/// over the same content serialize byte-identically.
+#derive(Eq, Debug)
+pub struct SensitiveScanSummary {
+  total : Int32
+  by_kind : Array[(String, Int32)]
+}
+
+///|
+/// Construct a validated sensitive-scan aggregate. Counts must be
+/// non-negative; `by_kind` entries must have non-blank labels and the sum of
+/// the per-kind counts must not contradict `total` (a mismatch is a caller
+/// bug, not a data condition).
+pub fn SensitiveScanSummary::make(
+  total : Int32,
+  by_kind : Array[(String, Int32)],
+) -> Result[SensitiveScanSummary, ReportingError] {
+  if total < 0 {
+    return Err(NegativeValue("sensitive_scan.findings"))
+  }
+  let normalized : Array[(String, Int32)] = []
+  for pair in by_kind {
+    let (label, count) = pair
+    match require_text(label, "sensitive_scan.by_kind") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if count < 0 {
+      return Err(NegativeValue("sensitive_scan.by_kind count"))
+    }
+    let last = normalized.length() - 1
+    if last >= 0 && normalized[last].0 == label {
+      return Err(InvalidText("sensitive_scan.by_kind duplicate label"))
+    }
+    normalized.push((label, count))
+  }
+  normalized.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+  let mut sum : Int32 = 0
+  for pair in normalized {
+    sum = sum + pair.1
+  }
+  if sum != total {
+    return Err(InvalidText("sensitive_scan counts do not sum to findings"))
+  }
+  Ok(SensitiveScanSummary::{ total, by_kind: normalized, })
+}
+
+///|
+/// The zero aggregate (the scan ran and found nothing).
+pub fn SensitiveScanSummary::zero() -> SensitiveScanSummary {
+  SensitiveScanSummary::{ total: 0, by_kind: [], }
+}
+
+///|
+/// The total number of findings (redacted or skipped).
+pub fn SensitiveScanSummary::total(self : SensitiveScanSummary) -> Int32 {
+  self.total
+}
+
+///|
+/// The per-kind counts, sorted by kind label.
+pub fn SensitiveScanSummary::by_kind(
+  self : SensitiveScanSummary,
+) -> ArrayView[(String, Int32)] {
+  self.by_kind[:]
+}
+
+///|
+/// Serialize the sensitive-scan aggregate. The member is always present
+/// (`"sensitive_scan":null` when the caller never attached one) so a consumer
+/// can distinguish "scan ran, nothing found" from a report that predates the
+/// member.
+fn sensitive_scan_json(summary : SensitiveScanSummary?) -> String {
+  match summary {
+    None => "null"
+    Some(value) => {
+      let mut out = "{\"policy\":" + json_string(SENSITIVE_SCAN_POLICY)
+      out = out + ",\"findings\":" + value.total.to_string()
+      out = out + ",\"by_kind\":{"
+      let mut first = true
+      for pair in value.by_kind {
+        if !first {
+          out = out + ","
+        }
+        first = false
+        out = out + json_string(pair.0) + ":" + pair.1.to_string()
+      }
+      out + "}}"
+    }
+  }
+}
+
+///|
 /// Provenance of the user-maintained price table that priced the run
 /// (product-spec §10.2: "报告中会注明价格表来源与更新时间").
 ///
@@ -360,6 +470,10 @@ pub struct ReportInput {
   /// Price-table provenance, attached additively with [with_pricing]. It stays
   /// `None` (serialized as `"pricing":null`) when the run used no price row.
   pricing : PricingProvenance?
+  /// Pre-send sensitive-scan aggregate, attached additively with
+  /// [with_sensitive_scan]. It stays `None` (serialized as
+  /// `"sensitive_scan":null`) when the caller does not run the scan.
+  sensitive_scan : SensitiveScanSummary?
 }
 
 ///|
@@ -432,6 +546,7 @@ pub fn ReportInput::make(
     cost_capped,
     partial,
     pricing: None,
+    sensitive_scan: None,
   })
 }
 
@@ -445,6 +560,19 @@ pub fn ReportInput::with_pricing(
   provenance : PricingProvenance,
 ) -> ReportInput {
   { ..self, pricing: Some(provenance), }
+}
+
+///|
+/// Attach the pre-send sensitive-scan aggregate (product-spec §10.3: the scan
+/// result is recorded in the report as counts, never as per-finding lines).
+/// Additive and pure: the returned value is a copy with the summary set, so
+/// every existing `ReportInput::make` caller keeps its behaviour byte-for-byte
+/// except for the extra `"sensitive_scan"` JSON member.
+pub fn ReportInput::with_sensitive_scan(
+  self : ReportInput,
+  summary : SensitiveScanSummary,
+) -> ReportInput {
+  { ..self, sensitive_scan: Some(summary), }
 }
 
 ///|
@@ -580,6 +708,15 @@ pub fn Report::pricing(self : Report) -> PricingProvenance? {
 }
 
 ///|
+/// The pre-send sensitive-scan aggregate (product-spec §10.3), or `None` when
+/// the caller never ran/attached the scan. Serialized as `"sensitive_scan"`
+/// and included in `report_hash` (the counts are content-derived semantics,
+/// not configuration).
+pub fn Report::sensitive_scan(self : Report) -> SensitiveScanSummary? {
+  self.input.sensitive_scan
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -649,6 +786,7 @@ pub fn Report::to_json(self : Report) -> String {
   // consumers). It is appended last so every pre-existing key keeps its offset
   // order.
   out = out + ",\"pricing\":" + pricing_json(input.pricing)
+  out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
   out + "}"
 }
 
@@ -687,6 +825,7 @@ fn hash_payload(
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
   out = out + ",\"partial\":" + input.partial.to_string()
+  out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
   out + "}"
 }
 

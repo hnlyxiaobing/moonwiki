@@ -7,10 +7,15 @@
 ///|
 /// Output sink abstraction so the command runner is testable: main wires the
 /// real stdout/stderr, tests capture into arrays. In --json mode (M2) `out`
-/// carries ONLY NDJSON lines; `err` carries every diagnostic.
+/// carries ONLY NDJSON lines; `err` carries every diagnostic; `status` carries
+/// the human progress milestone lines (plan §2.3: a third channel so progress
+/// lines can never pollute the "stderr carries only warnings/errors" AC
+/// assertions). In production `err` and `status` both go to stderr with
+/// different semantics; tests capture them separately.
 pub struct Stdio {
   out : (String) -> Unit
   err : (String) -> Unit
+  status : (String) -> Unit
 }
 
 ///|
@@ -24,10 +29,16 @@ fn Stdio::err(self : Stdio, s : String) -> Unit {
 }
 
 ///|
+fn Stdio::status(self : Stdio, s : String) -> Unit {
+  (self.status)(s)
+}
+
+///|
 pub fn real_stdio() -> Stdio {
   Stdio::{
     out: fn(s : String) { println(s) },
     err: fn(s : String) { eprintln(s) },
+    status: fn(s : String) { eprintln(s) },
   }
 }
 
@@ -35,14 +46,39 @@ pub fn real_stdio() -> Stdio {
 /// Capture sink for L0 tests: returns the Stdio plus the two backing arrays so
 /// tests can read what was written. (Blackbox tests of an executable package
 /// cannot construct Stdio / flags directly, so these builders expose them.)
+/// The human progress status lines are swallowed here so the historical AC
+/// assertions ("stderr carries exactly one warning") stay intact; tests of the
+/// status channel itself use [capturing_stdio_with_status].
 pub fn capturing_stdio() -> (Stdio, Array[String], Array[String]) {
   let out : Array[String] = []
   let err : Array[String] = []
   let io = Stdio::{
     out: fn(s : String) { out.push(s) },
     err: fn(s : String) { err.push(s) },
+    status: fn(_s : String) { () },
   }
   (io, out, err)
+}
+
+///|
+/// Capture sink with an independent status channel (plan SF-01): tests of the
+/// human progress renderer assert `status` separately from `err`, so a
+/// progress line can never be mistaken for a warning.
+pub fn capturing_stdio_with_status() -> (
+  Stdio,
+  Array[String],
+  Array[String],
+  Array[String],
+) {
+  let out : Array[String] = []
+  let err : Array[String] = []
+  let status : Array[String] = []
+  let io = Stdio::{
+    out: fn(s : String) { out.push(s) },
+    err: fn(s : String) { err.push(s) },
+    status: fn(s : String) { status.push(s) },
+  }
+  (io, out, err, status)
 }
 
 ///|
@@ -68,6 +104,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     deployment: "",
     json: false,
     verbose: false,
+    no_progress: false,
     allow_partial: false,
     force: false,
     single_file: false,
@@ -126,6 +163,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     deployment: "",
     json: false,
     verbose: false,
+    no_progress: false,
     allow_partial: false,
     force: false,
     subdir: "",
@@ -559,14 +597,49 @@ fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
 }
 
 ///|
-fn print_warnings(warnings : Array[String], io : Stdio) -> Unit {
-  for w in warnings {
-    io.err("warning: " + w)
-  }
+/// Print the filtered warnings through the single stderr emitter (plan SF-04:
+/// every terminal path prints each actionable warning exactly once; sensitive
+/// finding lines are InternalOnly and never reach the terminal).
+fn print_warnings(warnings : Array[String], verbose : Bool, io : Stdio) -> Unit {
+  emit_warnings(warnings, verbose, io)
 }
 
 ///|
-fn print_generate_summary(report : @session.GenerateReport, io : Stdio) -> Unit {
+/// The one-line next-step hint appended to a terminal summary (plan G3).
+/// Empty string when there is nothing actionable to add.
+fn generate_next_hint(
+  dry_run : Bool,
+  accepted : Int32,
+  failed : Int32,
+  output_dir : String,
+) -> String {
+  if dry_run {
+    return "next: re-run without --dry-run to write files"
+  }
+  if failed > 0 {
+    return "next: inspect " +
+      output_dir +
+      "/report.json for failed page reasons"
+  }
+  if accepted > 0 {
+    return "next: open " + output_dir + "/SUMMARY.md"
+  }
+  ""
+}
+
+///|
+/// Human terminal summary for a generate run. Old stdout keys are preserved
+/// verbatim (scripts parse `key: value`); the additive `elapsed` /
+/// `output` / `next` lines come from the presentation clock only and are
+/// never written into artifacts. Warnings are NOT printed here: the caller
+/// emits them exactly once through [print_warnings].
+fn print_generate_summary(
+  report : @session.GenerateReport,
+  io : Stdio,
+  elapsed_ms : Int64?,
+  output_dir : String,
+  dry_run : Bool,
+) -> Unit {
   let mut acc : Int32 = 0
   for p in report.pages {
     if p.success {
@@ -588,11 +661,27 @@ fn print_generate_summary(report : @session.GenerateReport, io : Stdio) -> Unit 
       report.committed_cost_cents.to_string(),
     )
   }
-  print_warnings(report.warnings, io)
+  match elapsed_ms {
+    Some(ms) => io.out("elapsed: " + format_elapsed(ms))
+    None => ()
+  }
+  io.out("output: " + output_dir)
+  let hint = generate_next_hint(dry_run, acc, fail, output_dir)
+  if hint.length() > 0 {
+    io.out(hint)
+  }
 }
 
 ///|
-fn print_update_summary(report : @session.UpdateReport, io : Stdio) -> Unit {
+/// Human terminal summary for the legacy update run (same additive rules as
+/// [print_generate_summary]; warnings are emitted by the caller exactly once).
+fn print_update_summary(
+  report : @session.UpdateReport,
+  io : Stdio,
+  elapsed_ms : Int64?,
+  output_dir : String,
+  dry_run : Bool,
+) -> Unit {
   let mut acc : Int32 = 0
   for p in report.regenerated {
     if p.success {
@@ -605,7 +694,20 @@ fn print_update_summary(report : @session.UpdateReport, io : Stdio) -> Unit {
   io.out("chunks_built: " + report.chunks_built.to_string())
   io.out("partial: " + report.partial.to_string())
   io.out("no_change: " + report.no_change.to_string())
-  print_warnings(report.warnings, io)
+  match elapsed_ms {
+    Some(ms) => io.out("elapsed: " + format_elapsed(ms))
+    None => ()
+  }
+  io.out("output: " + output_dir)
+  let hint = generate_next_hint(
+    dry_run,
+    acc + report.carried_forward,
+    report.regenerated.length() - acc,
+    output_dir,
+  )
+  if hint.length() > 0 {
+    io.out(hint)
+  }
 }
 
 ///|
@@ -623,18 +725,55 @@ fn report_outcome(c : CliOutcome, io : Stdio) -> Unit {
 /// so L0 tests can supply offline fakes AND a capturing progress sink; main
 /// supplies the default session via run_generate_defaulted and either the
 /// default control or a JsonProgressSink for --json.
+///
+/// The optional `clock` measures the wall-time `elapsed` line of the terminal
+/// summary (presentation only, never persisted). Without a clock the summary
+/// keeps the historical shape (no `elapsed` line).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
   E,
   P : @spi.ProgressSink,
   C : @spi.CancellationToken,
-] run_generate(
+] run_generate_clocked(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
   io : Stdio,
   rc : @session.RunControl[P, C],
+  clock : RunClock?,
 ) -> CliOutcome {
+  let started_ms : Int64? = match clock {
+    Some(c) => Some((c.now_ms)())
+    None => None
+  }
+  // Startup feedback (plan G1): the first human status line goes out before
+  // any blocking I/O (this includes the snapshot stage of a dry run).
+  if !f.json && !f.no_progress {
+    match f.source {
+      Some(root) => {
+        let elapsed_part = match started_ms {
+          Some(started) =>
+            match clock {
+              Some(c) =>
+                " (elapsed " + format_elapsed((c.now_ms)() - started) + ")"
+              None => ""
+            }
+          None => ""
+        }
+        io.status(
+          "mw generate: starting (source=" +
+          display_source(root) +
+          ", out=" +
+          f.out +
+          ", model=" +
+          resolve_model(f.model) +
+          ", run_id=moonwiki-cli)" +
+          elapsed_part,
+        )
+      }
+      None => ()
+    }
+  }
   warn_page_cap_and_scope(f, io)
   let opts = match
     build_generate_options(f, "moonwiki-cli", DETERMINISTIC_GENERATED_AT) {
@@ -653,6 +792,14 @@ pub fn[
         report.plan.included_count,
         f.allow_partial,
       )
+      // Warnings are filtered ONCE here: the terminal and the JSON
+      // run_finished carry the same actionable list; the exit-code
+      // classification above always saw the raw list (red line, plan §10.3).
+      let visible = visible_warnings(report.warnings, f.verbose)
+      let elapsed_ms : Int64? = match (clock, started_ms) {
+        (Some(c), Some(started)) => Some((c.now_ms)() - started)
+        _ => None
+      }
       if f.json {
         let mut accepted : Int32 = 0
         let mut failed : Int32 = 0
@@ -676,13 +823,14 @@ pub fn[
             report.committed_cost_cents,
             report.plan.pages.length(),
             report.plan.included_count,
-            report.warnings,
+            visible,
           ),
         )
       } else {
-        print_generate_summary(report, io)
+        print_generate_summary(report, io, elapsed_ms, f.out, f.dry_run)
       }
-      print_warnings(report.warnings, io)
+      print_warnings(report.warnings, f.verbose, io)
+      emit_sensitive_verbose_line(@session.generate_sensitive_scan(report), io)
       outcome
     }
     Err(e) => {
@@ -690,6 +838,24 @@ pub fn[
       SessionFailed(e)
     }
   }
+}
+
+///|
+/// [`run_generate_clocked`] without a presentation clock (offline test shape;
+/// the summary omits the `elapsed` line).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_generate(
+  f : GenerateFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  run_generate_clocked(f, session, io, rc, None)
 }
 
 ///|
@@ -703,12 +869,17 @@ pub fn[
   E,
   P : @spi.ProgressSink,
   C : @spi.CancellationToken,
-] run_update(
+] run_update_clocked(
   f : UpdateFlags,
   session : @session.Session[G, M, E],
   io : Stdio,
   rc : @session.RunControl[P, C],
+  clock : RunClock?,
 ) -> CliOutcome {
+  let started_ms : Int64? = match clock {
+    Some(c) => Some((c.now_ms)())
+    None => None
+  }
   warn_page_cap_and_scope(generate_flags_of_update(f), io)
   let base = match
     build_generate_options(
@@ -744,6 +915,11 @@ pub fn[
         report.plan.included_count,
         f.allow_partial,
       )
+      let visible = visible_warnings(report.warnings, f.verbose)
+      let elapsed_ms : Int64? = match (clock, started_ms) {
+        (Some(c), Some(started)) => Some((c.now_ms)() - started)
+        _ => None
+      }
       if f.json {
         let mut regen_ok : Int32 = 0
         let mut regen_fail : Int32 = 0
@@ -768,13 +944,13 @@ pub fn[
             report.committed_cost_cents,
             report.plan.pages.length(),
             report.plan.included_count,
-            report.warnings,
+            visible,
           ),
         )
       } else {
-        print_update_summary(report, io)
+        print_update_summary(report, io, elapsed_ms, "wiki", f.dry_run)
       }
-      print_warnings(report.warnings, io)
+      print_warnings(report.warnings, f.verbose, io)
       outcome
     }
     Err(e) => {
@@ -782,6 +958,23 @@ pub fn[
       SessionFailed(e)
     }
   }
+}
+
+///|
+/// [`run_update_clocked`] without a presentation clock (offline test shape).
+pub fn[
+  G : @spi.GitAccess,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] run_update(
+  f : UpdateFlags,
+  session : @session.Session[G, M, E],
+  io : Stdio,
+  rc : @session.RunControl[P, C],
+) -> CliOutcome {
+  run_update_clocked(f, session, io, rc, None)
 }
 
 ///|
@@ -805,6 +998,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     deployment: f.deployment,
     json: f.json,
     verbose: f.verbose,
+    no_progress: f.no_progress,
     allow_partial: f.allow_partial,
     force: f.force,
     single_file: false,
@@ -896,6 +1090,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --model, --provider override model/provider")
   io.err("  --json              machine-parseable NDJSON output (stdout)")
   io.err("  --verbose           verbose diagnostics (stderr)")
+  io.err("  --no-progress       suppress human progress status lines")
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
   io.err("")
   io.err(
@@ -913,12 +1108,28 @@ pub fn print_usage(io : Stdio) -> Unit {
 ///|
 /// Build a RunControl that serializes every RunEvent to one NDJSON line on
 /// `out` (stdout in production). The sink writes synchronously so key events
-/// (usage / budget / terminal) can never be silently dropped.
+/// (usage / budget / terminal) can never be silently dropped. Without a clock
+/// the events serialize with `ts: null` (the offline test shape); production
+/// uses [make_json_control_clocked].
 fn make_json_control(
   out : (String) -> Unit,
 ) -> @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken] {
   @session.RunControl::make(
-    JsonProgressSink::{ out, },
+    JsonProgressSink::make(out),
+    @spi.FakeCancellationToken::make(),
+  )
+}
+
+///|
+/// Production JSON control: every event carries an injected wall-clock
+/// `timestamp_ns` (architecture §5.5 / plan G5) and a defensively monotonic
+/// `seq`.
+fn make_json_control_clocked(
+  out : (String) -> Unit,
+  clock : RunClock,
+) -> @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken] {
+  @session.RunControl::make(
+    JsonProgressSink::make_clocked(out, clock.now_ms),
     @spi.FakeCancellationToken::make(),
   )
 }

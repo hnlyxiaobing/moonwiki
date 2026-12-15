@@ -105,7 +105,26 @@ fn json_string_array(items : Array[String]) -> String {
 /// the sink / writer adds it). The payload variant determines the inner object;
 /// unknown shapes degrade to their kind string so consumers never crash.
 pub fn ndjson_of_event(event : @spi.RunEvent) -> String {
-  let payload_json = match event.payload() {
+  ndjson_of_event_with(
+    event.kind(),
+    event.run_id(),
+    event.sequence(),
+    event.payload(),
+    event.timestamp_ns(),
+  )
+}
+
+///|
+/// [`ndjson_of_event`] with explicit sequence/timestamp overrides used by the
+/// sinks (clock injection + defensive renumbering).
+fn ndjson_of_event_with(
+  kind : String,
+  run_id : String,
+  seq : Int32,
+  payload : @spi.RunEventPayload,
+  ts_ns : Int64?,
+) -> String {
+  let payload_json = match payload {
     @spi.RunEventPayload::Text(s) =>
       json_object([("type", json_string("text")), ("text", json_string(s))])
     @spi.RunEventPayload::Stage(s) =>
@@ -126,14 +145,14 @@ pub fn ndjson_of_event(event : @spi.RunEvent) -> String {
     @spi.RunEventPayload::Error(s) =>
       json_object([("type", json_string("error")), ("message", json_string(s))])
   }
-  let ts = match event.timestamp_ns() {
+  let ts = match ts_ns {
     Some(t) => t.to_string()
     None => "null"
   }
   json_object([
-    ("kind", json_string(event.kind())),
-    ("run_id", json_string(event.run_id())),
-    ("seq", event.sequence().to_string()),
+    ("kind", json_string(kind)),
+    ("run_id", json_string(run_id)),
+    ("seq", seq.to_string()),
     ("ts", ts),
     ("payload", payload_json),
   ])
@@ -249,8 +268,37 @@ pub fn index_finished_json(
 /// Writes are synchronous so a slow consumer applies back-pressure directly and
 /// a failed write surfaces as `Err(Sink)` -- key events can never be silently
 /// dropped.
+///
+/// Presentation-layer obligations (architecture §5.5, plan SF-02/G5):
+///   * `clock` injects the wall time into `timestamp_ns` (ns, from an injected
+///     ms clock) so JSON consumers can compute elapsed time and detect a stuck
+///     process. Tests keep `None` (the app layer never reads a clock).
+///   * `last_seq` renumbers defensively: events arriving out of order or with
+///     a stale sequence (multi-source runs, e.g. the index export facade after
+///     the generate use case) still serialize as strictly monotonic `seq` per
+///     run. In-order input passes through unchanged, so existing event shapes
+///     are unaffected.
 pub struct JsonProgressSink {
   out : (String) -> Unit
+  /// Optional injected clock (ms); `None` keeps `ts: null` (offline tests).
+  clock : (() -> Int64)?
+  /// Highest sequence emitted so far for this run (-1 = none yet).
+  mut last_seq : Int32
+}
+
+///|
+/// Production sink: injects the wall clock. Used by the assembly layer.
+pub fn JsonProgressSink::make_clocked(
+  out : (String) -> Unit,
+  clock : () -> Int64,
+) -> JsonProgressSink {
+  JsonProgressSink::{ out, clock: Some(clock), last_seq: -1, }
+}
+
+///|
+/// Offline/test sink: no clock (events serialize with `ts: null`).
+pub fn JsonProgressSink::make(out : (String) -> Unit) -> JsonProgressSink {
+  JsonProgressSink::{ out, clock: None, last_seq: -1, }
 }
 
 ///|
@@ -258,6 +306,23 @@ impl @spi.ProgressSink for JsonProgressSink with fn emit(
   self : JsonProgressSink,
   event : @spi.RunEvent,
 ) -> Result[Unit, @spi.SpiError] {
-  (self.out)(ndjson_of_event(event))
+  // Defensive sequence renumbering (plan §6.2: same run_id must never show a
+  // duplicate or regressing `seq`).
+  let incoming = event.sequence()
+  let seq = if incoming <= self.last_seq { self.last_seq + 1 } else { incoming }
+  self.last_seq = seq
+  let ts_ns : Int64? = match self.clock {
+    None => event.timestamp_ns()
+    Some(clock) => Some(clock() * 1_000_000L)
+  }
+  (self.out)(
+    ndjson_of_event_with(
+      event.kind(),
+      event.run_id(),
+      seq,
+      event.payload(),
+      ts_ns,
+    ),
+  )
   Ok(())
 }

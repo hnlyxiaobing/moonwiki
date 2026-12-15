@@ -57,6 +57,54 @@ pub fn report_json(report : GenerateReport) -> String? {
 }
 
 ///|
+/// The pre-send sensitive-scan aggregate of a generate run (product-spec
+/// §10.3): the total finding count plus per-kind counts, as plain primitives
+/// so the cli never needs to import `core:reporting`. `None` for a dry run
+/// (no scan ran, no report produced). Counts only — no evidence ids, paths,
+/// offsets or secret values.
+pub fn generate_sensitive_scan(
+  report : GenerateReport,
+) -> (Int32, Array[(String, Int32)])? {
+  match report.report {
+    None => None
+    Some(rendered) =>
+      match rendered.sensitive_scan() {
+        None => None
+        Some(summary) => {
+          let by_kind : Array[(String, Int32)] = []
+          for pair in summary.by_kind() {
+            by_kind.push(pair)
+          }
+          Some((summary.total(), by_kind))
+        }
+      }
+  }
+}
+
+///|
+/// The pre-send sensitive-scan aggregate of an incremental update run (same
+/// primitive shape as [`generate_sensitive_scan`]). `None` when the run
+/// produced no report (dry run / no change) or attached no aggregate.
+pub fn incremental_sensitive_scan(
+  report : IncrementalUpdateReport,
+) -> (Int32, Array[(String, Int32)])? {
+  match report.report {
+    None => None
+    Some(rendered) =>
+      match rendered.sensitive_scan() {
+        None => None
+        Some(summary) => {
+          let by_kind : Array[(String, Int32)] = []
+          for pair in summary.by_kind() {
+            by_kind.push(pair)
+          }
+          Some((summary.total(), by_kind))
+        }
+      }
+  }
+}
+
+///|
 /// Eligible repository paths in deterministic snapshot order. Used by the cli
 /// as the `validate` source-link allowlist.
 pub fn eligible_paths_of_index(report : IndexReport) -> Array[String] {

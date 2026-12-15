@@ -50,6 +50,10 @@ pub struct GenerateFlags {
   deployment : String
   json : Bool
   verbose : Bool
+  /// `--no-progress`: suppress the human milestone status lines (stderr).
+  /// Warnings/errors and the terminal summary are unaffected. `--json`
+  /// implies the human channel is off.
+  no_progress : Bool
   allow_partial : Bool
   force : Bool
   single_file : Bool
@@ -122,6 +126,9 @@ pub struct UpdateFlags {
   deployment : String
   json : Bool
   verbose : Bool
+  /// `--no-progress`: suppress the human milestone status lines (see
+  /// GenerateFlags). Update shares the same status-channel rules.
+  no_progress : Bool
   allow_partial : Bool
   force : Bool
   subdir : String
@@ -354,6 +361,7 @@ fn parse_generate(
   let mut allow_large_repo = false
   let mut json = json_in
   let mut verbose = verbose_in
+  let mut no_progress = false
   let n = argv.length()
   let mut i = start
   while i < n {
@@ -546,6 +554,8 @@ fn parse_generate(
       json = true
     } else if a == "--verbose" {
       verbose = true
+    } else if a == "--no-progress" {
+      no_progress = true
     } else {
       return Err("unknown flag for generate: " + a)
     }
@@ -570,6 +580,7 @@ fn parse_generate(
     deployment,
     json,
     verbose,
+    no_progress,
     allow_partial,
     force,
     single_file,
@@ -639,6 +650,7 @@ fn parse_update(
   let mut allow_large_repo = false
   let mut json = json_in
   let mut verbose = verbose_in
+  let mut no_progress = false
   let n = argv.length()
   let mut i = start
   while i < n {
@@ -794,6 +806,8 @@ fn parse_update(
       json = true
     } else if a == "--verbose" {
       verbose = true
+    } else if a == "--no-progress" {
+      no_progress = true
     } else {
       return Err("unknown flag for update: " + a)
     }
@@ -818,6 +832,7 @@ fn parse_update(
     deployment,
     json,
     verbose,
+    no_progress,
     allow_partial,
     force,
     subdir,

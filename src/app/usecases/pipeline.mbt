@@ -40,6 +40,188 @@ fn[P : @spi.ProgressSink] emit_progress(
 }
 
 // ---------------------------------------------------------------------------
+// Sensitive-scan aggregation (product-spec §10.3, G-REPORT ruling)
+// ---------------------------------------------------------------------------
+
+///|
+/// Package-private aggregate of one sensitive-scan pass: the total finding
+/// count plus per-kind counts (kind labels are the canonical
+/// `SensitiveKind::label()` strings). The pre-send scan behaviour is
+/// unchanged; only the record granularity moved from per-finding warning
+/// lines to this aggregate (the report stores counts, never evidence ids /
+/// paths / offsets).
+priv struct SensitiveScanStats {
+  total : Int32
+  by_kind : Array[(String, Int32)]
+}
+
+///|
+/// Aggregate findings into per-kind counts. Labels keep first-seen order;
+/// `core:reporting.SensitiveScanSummary::make` re-sorts them canonically.
+fn sensitive_stats_of(
+  findings : Array[@context.SensitiveFinding],
+) -> SensitiveScanStats {
+  let mut total : Int32 = 0
+  let labels : Array[String] = []
+  let counts : Array[Int32] = []
+  for finding in findings {
+    total = total + 1
+    let label = finding.kind().label()
+    let mut found = false
+    let mut i = 0
+    for existing in labels {
+      if existing == label {
+        counts[i] = counts[i] + 1
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if !found {
+      labels.push(label)
+      counts.push(1)
+    }
+  }
+  let by_kind : Array[(String, Int32)] = []
+  for i in 0..<labels.length() {
+    by_kind.push((labels[i], counts[i]))
+  }
+  SensitiveScanStats::{ total, by_kind, }
+}
+
+///|
+/// Merge `other` into `self` (used to accumulate per-page scan aggregates on
+/// the incremental path).
+fn sensitive_stats_merge(
+  self : SensitiveScanStats,
+  other : SensitiveScanStats,
+) -> SensitiveScanStats {
+  let total = self.total + other.total
+  let by_kind : Array[(String, Int32)] = []
+  for pair in self.by_kind {
+    by_kind.push(pair)
+  }
+  for pair in other.by_kind {
+    let mut found = false
+    let mut i = 0
+    for existing in by_kind {
+      if existing.0 == pair.0 {
+        by_kind[i] = (existing.0, existing.1 + pair.1)
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if !found {
+      by_kind.push(pair)
+    }
+  }
+  SensitiveScanStats::{ total, by_kind, }
+}
+
+///|
+/// Convert the aggregate into the reporting value (deterministic: the
+/// constructor sorts by label). The input is always consistent with itself,
+/// so an error here is a programming bug surfaced as an internal error.
+fn sensitive_summary_of(
+  stats : SensitiveScanStats,
+) -> Result[@reporting.SensitiveScanSummary, UseCaseError] {
+  match @reporting.SensitiveScanSummary::make(stats.total, stats.by_kind) {
+    Ok(value) => Ok(value)
+    Err(e) => Err(from_reporting(e))
+  }
+}
+
+///|
+/// Emit the sensitive-scan aggregate as numeric metric events (JSON machine
+/// channel / verbose summary only; no finding detail is ever carried). The
+/// event kind follows the emitting use case (`generate.metric` /
+/// `update.metric`) so JSON consumers group metrics per command.
+fn[P : @spi.ProgressSink] emit_sensitive_metrics(
+  sink : P,
+  kind : String,
+  run_id : String,
+  seq : Array[Int32],
+  stats : SensitiveScanStats,
+) -> Unit {
+  emit_progress(
+    sink,
+    metric_event(
+      kind,
+      run_id,
+      seq[0],
+      "sensitive_findings_total",
+      stats.total.to_int64().to_double(),
+    ),
+  )
+  seq[0] = seq[0] + 1
+  for pair in stats.by_kind {
+    emit_progress(
+      sink,
+      metric_event(
+        kind,
+        run_id,
+        seq[0],
+        "sensitive_findings_" + pair.0,
+        pair.1.to_int64().to_double(),
+      ),
+    )
+    seq[0] = seq[0] + 1
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Progress event constructors (§6.2 event vocabulary)
+// ---------------------------------------------------------------------------
+
+///|
+/// Construct a stage-boundary progress event (`Stage` payload). `Ok` on
+/// success; callers wrap it with `emit_progress` so a construction failure
+/// degrades to a silent no-op like every other progress event.
+fn stage_event(
+  kind : String,
+  run_id : String,
+  seq : Int32,
+  phase : String,
+) -> Result[@spi.RunEvent, UseCaseError] {
+  match
+    @spi.RunEvent::make(
+      kind,
+      run_id,
+      seq,
+      @spi.RunEventPayload::Stage(phase),
+      None,
+    ) {
+    Ok(e) => Ok(e)
+    Err(e) => Err(from_spi(e))
+  }
+}
+
+///|
+/// Construct a numeric metric progress event (`Metric` payload). Metrics
+/// carry counts only (files/chunks/pages/findings) — never finding detail or
+/// model output.
+fn metric_event(
+  kind : String,
+  run_id : String,
+  seq : Int32,
+  name : String,
+  value : Double,
+) -> Result[@spi.RunEvent, UseCaseError] {
+  match
+    @spi.RunEvent::make(
+      kind,
+      run_id,
+      seq,
+      @spi.RunEventPayload::Metric(name, value),
+      None,
+    ) {
+    Ok(e) => Ok(e)
+    Err(e) => Err(from_spi(e))
+  }
+}
+
+// ---------------------------------------------------------------------------
 // UTF-8 decoding (shared by graph manifest reads + retrieval chunk reads)
 // ---------------------------------------------------------------------------
 

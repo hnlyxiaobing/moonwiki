@@ -114,12 +114,30 @@ pub fn[
   }
   let run_token = @spi.FakeCancellationToken::make()
   let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
-  emit_index_progress(rc.progress, "index.export.start", options.run_id, 0)
-  let result = export_index_blobs(self.git, options, run_token)
+  // The export allocates event sequences from its own local counter. The CLI
+  // progress sinks renumber defensively (monotonic within the run) so a
+  // generate run that already consumed sequences cannot regress.
+  let seq : Array[Int32] = [0]
+  emit_index_progress(rc.progress, "index.export.start", options.run_id, seq[0])
+  seq[0] = seq[0] + 1
+  let result = export_index_blobs(
+    rc.progress,
+    options.run_id,
+    seq,
+    self.git,
+    options,
+    run_token,
+  )
   reg.dispose()
   match result {
     Ok(exported) => {
-      emit_index_progress(rc.progress, "index.export.done", options.run_id, 1)
+      emit_index_progress(
+        rc.progress,
+        "index.export.done",
+        options.run_id,
+        seq[0],
+      )
+      seq[0] = seq[0] + 1
       Ok(exported)
     }
     Err(e) => Err(e)
@@ -151,8 +169,43 @@ fn[P : @spi.ProgressSink] emit_index_progress(
 }
 
 ///|
-/// Prepare -> manifest -> inventory snapshot -> chunk -> serialize.
-fn[G : @spi.GitAccess] export_index_blobs(
+/// Emit a rate-limited file-count progress metric (throttled to one event per
+/// `INDEX_EXPORT_PROGRESS_EVERY` files so the channel stays bounded even on a
+/// 50k-file repository).
+fn[P : @spi.ProgressSink] emit_index_export_metric(
+  progress : P,
+  run_id : String,
+  seq : Int32,
+  name : String,
+  files : Int32,
+) -> Unit {
+  match
+    @spi.RunEvent::make(
+      "index.export.progress",
+      run_id,
+      seq,
+      @spi.RunEventPayload::Metric(name, files.to_int64().to_double()),
+      None,
+    ) {
+    Ok(event) => {
+      let _ = progress.emit(event)
+    }
+    Err(_) => ()
+  }
+}
+
+///|
+/// One status metric per 50 indexed files (plus the final count): bounded
+/// progress for the long index-export tail without a per-file event storm.
+const INDEX_EXPORT_PROGRESS_EVERY : Int32 = 50
+
+///|
+/// Prepare -> manifest -> inventory snapshot -> chunk -> serialize. Emits
+/// rate-limited file-count progress metrics through the run's progress sink.
+fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
+  progress : P,
+  run_id : String,
+  seq : Array[Int32],
   git : G,
   options : IndexOptions,
   cancel : @spi.FakeCancellationToken,
@@ -179,6 +232,7 @@ fn[G : @spi.GitAccess] export_index_blobs(
   let chunks : Array[@retrieval.Chunk] = []
   let mut skipped : Int32 = 0
   let mut eligible : Int32 = 0
+  let mut last_reported : Int32 = 0
   for entry in snapshot.entries() {
     if !entry.eligible() {
       continue
@@ -214,6 +268,27 @@ fn[G : @spi.GitAccess] export_index_blobs(
         }
       }
     }
+    // Rate-limited progress: one metric per N processed files so the long
+    // tail stays visible without flooding the channel (architecture §5.5).
+    if eligible - last_reported >= INDEX_EXPORT_PROGRESS_EVERY {
+      emit_index_export_metric(progress, run_id, seq[0], "files_done", eligible)
+      seq[0] = seq[0] + 1
+      emit_index_export_metric(
+        progress,
+        run_id,
+        seq[0],
+        "files_total",
+        eligible,
+      )
+      seq[0] = seq[0] + 1
+      last_reported = eligible
+    }
+  }
+  if eligible != last_reported {
+    emit_index_export_metric(progress, run_id, seq[0], "files_done", eligible)
+    seq[0] = seq[0] + 1
+    emit_index_export_metric(progress, run_id, seq[0], "files_total", eligible)
+    seq[0] = seq[0] + 1
   }
   let jsonl = StringBuilder()
   let languages : Array[String] = []

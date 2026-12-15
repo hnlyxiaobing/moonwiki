@@ -15,6 +15,8 @@ pub const REPORT_SCHEMA_VERSION : Int32 = 1
 
 pub const SCOPE_SCHEMA_VERSION : Int32 = 1
 
+pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
+
 pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 
 // Errors
@@ -185,6 +187,7 @@ pub fn Report::provider(Self) -> String
 pub fn Report::report_hash(Self) -> String
 pub fn Report::run_id(Self) -> String
 pub fn Report::schema_version(Self) -> Int32
+pub fn Report::sensitive_scan(Self) -> SensitiveScanSummary?
 pub fn Report::snapshot_id(Self) -> String
 pub fn Report::to_json(Self) -> String
 pub fn Report::tool_version(Self) -> String
@@ -210,9 +213,11 @@ pub struct ReportInput {
   cost_capped : Bool
   partial : Bool
   pricing : PricingProvenance?
+  sensitive_scan : SensitiveScanSummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
+pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
 
 #derive(Eq, @debug.Debug)
 pub enum ReportingError {
@@ -276,6 +281,16 @@ pub(all) enum ScopeMode {
   Packages
 }
 pub fn ScopeMode::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct SensitiveScanSummary {
+  total : Int32
+  by_kind : Array[(String, Int32)]
+}
+pub fn SensitiveScanSummary::by_kind(Self) -> ArrayView[(String, Int32)]
+pub fn SensitiveScanSummary::make(Int32, Array[(String, Int32)]) -> Result[Self, ReportingError]
+pub fn SensitiveScanSummary::total(Self) -> Int32
+pub fn SensitiveScanSummary::zero() -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct Usage {

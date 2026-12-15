@@ -38,11 +38,15 @@ pub fn format_micro_usd(Int64) -> String
 
 pub fn fresh_incremental_update_options(@usecases.GenerateOptions, Bool) -> @usecases.IncrementalUpdateOptions
 
+pub fn generate_sensitive_scan(@usecases.GenerateReport) -> (Int32, Array[(String, Int32)])?
+
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
 
 pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub fn incremental_report_json(@usecases.IncrementalUpdateReport) -> String?
+
+pub fn incremental_sensitive_scan(@usecases.IncrementalUpdateReport) -> (Int32, Array[(String, Int32)])?
 
 pub fn incremental_update_options(@usecases.GenerateOptions, WorkspaceState, Array[(String, String?)], Bool) -> @usecases.IncrementalUpdateOptions
 

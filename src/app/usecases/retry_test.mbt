@@ -551,10 +551,37 @@ test "embedding stays off the model path (SPEC-6: BM25 only, no hybrid claim)" {
 // ---------------------------------------------------------------------------
 
 ///|
+/// A test sink that records every event and fails exactly one emit: the
+/// `model.retry` event (located by kind, robust against the event vocabulary
+/// growing). Exercises the §6.1 degradation contract end to end.
+struct FailOnRetrySink {
+  events : Array[@spi.RunEvent]
+  mut fail_seen : Bool
+}
+
+///|
+fn FailOnRetrySink::make() -> FailOnRetrySink {
+  FailOnRetrySink::{ events: [], fail_seen: false, }
+}
+
+///|
+impl @spi.ProgressSink for FailOnRetrySink with fn emit(
+  self : FailOnRetrySink,
+  event : @spi.RunEvent,
+) -> Result[Unit, @spi.SpiError] {
+  self.events.push(event)
+  if event.kind() == "model.retry" {
+    self.fail_seen = true
+    return Err(@spi.SpiError::Sink("sink failure injected at model.retry"))
+  }
+  Ok(())
+}
+
+///|
 test "retry event sink failure is observable and does not corrupt accounting" {
   // Existing use-case semantics (§6.1): a progress sink failure is degraded
   // (never aborts the pipeline). The failure is still observable at the sink
-  // (the recording sink records the event that failed), and the retry budget
+  // (the sink records the event that failed), and the retry budget
   // accounting stays exact.
   let git = must_spi(@spi.FakeGitAccess::default(), "git")
   let model = scripted_model([
@@ -563,8 +590,7 @@ test "retry event sink failure is observable and does not corrupt accounting" {
     provider_ok("# Page B\n\nbody b"),
   ])
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
-  // Fail the emit at index 1: event 0 is generate.start, event 1 is the retry.
-  let progress = @spi.RecordingProgressSink::with_failure(1)
+  let progress = FailOnRetrySink::make()
   let delays : Array[Int64] = []
   let services = @usecases.Services::make(git, model, embedding, progress).with_sleeper(fn(
       ms,
@@ -581,17 +607,13 @@ test "retry event sink failure is observable and does not corrupt accounting" {
     "sink failure",
   )
   assert_true(
-    progress.event_count() >= 2,
+    progress.events.length() >= 2,
     msg="the failing emit is recorded (observable failure point)",
   )
-  match progress.event_at(1) {
-    Some(e) =>
-      assert_true(
-        e.kind() == "model.retry",
-        msg="the failed sink write was the retry event",
-      )
-    None => abort("expected a recorded retry event")
-  }
+  assert_true(
+    progress.fail_seen,
+    msg="the failed sink write was the retry event",
+  )
   assert_true(
     model.requests.length() == 3,
     msg="retry still ran after the sink failure",

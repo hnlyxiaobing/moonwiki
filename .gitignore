@@ -12,6 +12,10 @@ _build/
 # Trae screenshots
 .screenshots/
 
+# Local debug output of MoonWiki runs
+.moonwiki/
+wiki/
+
 # OS artifacts
 .DS_Store
 Thumbs.db

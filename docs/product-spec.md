@@ -822,10 +822,10 @@ sources:
 ### 10.3 隐私
 
 - 默认只把必要代码片段发送给模型，不发送整仓库。
-- 发送前做敏感信息扫描：`.env`、私钥、Token、高熵字符串；命中则跳过或脱敏，并在报告中记录。
+- 发送前做敏感信息扫描：`.env`、私钥、Token、高熵字符串；命中则跳过或脱敏。扫描结果以**确定性聚合计数**记录在 `report.json` 的 `sensitive_scan` 字段（策略标识 `redact_except_private_key_skip`、总命中数、按类别计数）；逐条命中明细（证据 id/路径/偏移）不进入终端、警告列表或事件通道（2026-12 降噪裁决，详见 `docs/optimization/generate-status-feedback-delivery.md`）。
 - 支持 Ollama 完全离线。
 - 不上传遥测；`--telemetry` 不存在，未来如需必须显式 opt-in。
-- 日志默认脱敏，Token 只显示末四位。
+- 日志默认脱敏，Token 只显示末四位；`--verbose` 下敏感扫描至多输出一行聚合统计（仅计数）。
 
 ---
 

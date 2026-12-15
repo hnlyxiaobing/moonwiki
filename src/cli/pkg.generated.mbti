@@ -34,17 +34,25 @@ pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.F
 
 pub fn capturing_stdio() -> (Stdio, Array[String], Array[String])
 
+pub fn capturing_stdio_with_status() -> (Stdio, Array[String], Array[String], Array[String])
+
 pub fn clamp_inventory_flags(Int32, Int32, Stdio) -> (Int32, Int32)
 
 pub fn classify_generate_outcome(Bool, Array[String], Int32, Int32, Bool) -> CliOutcome
 
 pub fn classify_validate_outcome(Bool) -> CliOutcome
 
+pub fn classify_warning(String) -> WarningClass
+
 pub fn default_control() -> @session.RunControl[@spi.RecordingProgressSink, @spi.FakeCancellationToken]
 
 pub fn dry_generate_flags(String) -> GenerateFlags
 
 pub fn dry_update_flags(String) -> UpdateFlags
+
+pub fn emit_sensitive_verbose_line((Int32, Array[(String, Int32)])?, Stdio) -> Unit
+
+pub fn emit_warnings(Array[String], Bool, Stdio) -> Unit
 
 pub fn empty_repo_config() -> RepoConfig
 
@@ -54,9 +62,13 @@ pub fn exit_code_of(CliOutcome) -> Int32
 
 pub fn exit_code_of_session_error(@session.SessionError) -> Int32
 
+pub fn fake_clock(Int64) -> (RunClock, (Int64) -> Unit)
+
 pub fn fake_file_system() -> (FakeFileSystem, Array[(String, String)], Array[String])
 
 pub fn generate_finished_json(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String]) -> String
+
+pub fn human_sink_render_steps(RunClock, (Int64) -> Unit, Array[(Int64, @spi.RunEvent)]) -> Array[String]
 
 pub fn index_finished_json(String, Int32, Int32, Int32, Bool) -> String
 
@@ -79,6 +91,8 @@ pub fn load_project_config_fake(FakeFileSystem) -> RepoConfig
 pub fn[FS : FileSystem] load_user_config(FS) -> UserConfig
 
 pub fn load_user_config_fake(FakeFileSystem) -> UserConfig
+
+pub fn make_human_control((String) -> Unit, RunClock) -> @session.RunControl[HumanProgressSink, @spi.FakeCancellationToken]
 
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
 
@@ -148,6 +162,8 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C :
 
 pub fn run_generate_cli(GenerateFlags, Stdio) -> Int32
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_generate_clocked(GenerateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C], RunClock?) -> CliOutcome
+
 pub fn run_generate_defaulted(GenerateFlags, Stdio) -> Int32
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(GenerateFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
@@ -156,7 +172,11 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C :
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_generate_persist_at(GenerateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String) -> CliOutcome
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_generate_persist_at_clocked(GenerateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String, RunClock?) -> CliOutcome
+
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_human_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio, RunClock) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(GenerateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> (CliOutcome, Array[String])
 
@@ -196,11 +216,15 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C :
 
 pub fn run_update_cli(UpdateFlags, Stdio) -> Int32
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_update_clocked(UpdateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C], RunClock?) -> CliOutcome
+
 pub fn run_update_defaulted(UpdateFlags, Stdio) -> Int32
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_update_persist(UpdateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C]) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_update_persist_at(UpdateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String) -> CliOutcome
+
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_update_persist_at_clocked(UpdateFlags, @session.Session[G, M, E], FS, Stdio, @session.RunControl[P, C], String, RunClock?) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_fake(UpdateFlags, @session.Session[G, M, E], FakeFileSystem, Stdio) -> CliOutcome
 
@@ -225,6 +249,8 @@ pub fn user_home() -> String?
 pub fn validate_finished_json(String, Bool, Bool, Int32, Int32, Int32) -> String
 
 pub fn validate_pricing_model_name(String) -> Result[Unit, String]
+
+pub fn visible_warnings(Array[String], Bool) -> Array[String]
 
 pub fn[FS : FileSystem] write_user_config_value(FS, String, String) -> Result[Unit, FsError]
 
@@ -303,6 +329,7 @@ pub struct GenerateFlags {
   deployment : String
   json : Bool
   verbose : Bool
+  no_progress : Bool
   allow_partial : Bool
   force : Bool
   single_file : Bool
@@ -332,6 +359,22 @@ pub struct GenerateFlags {
   price_per_1k : Double?
 }
 
+pub struct HumanProgressSink {
+  status : (String) -> Unit
+  clock : RunClock
+  started_ms : Int64
+  mut phase : String
+  mut pages_total : Int32
+  mut page_index : Int32
+  mut page_id : String
+  mut pages_finished : Int32
+  mut samples : Array[Int64]
+  mut page_started_ms : Int64
+  mut page_started : Bool
+  mut files_total : Int32
+}
+pub fn HumanProgressSink::make((String) -> Unit, RunClock) -> Self
+
 pub struct IndexFlags {
   source : String?
   json : Bool
@@ -343,7 +386,11 @@ pub struct IndexFlags {
 
 pub struct JsonProgressSink {
   out : (String) -> Unit
+  clock : (() -> Int64)?
+  mut last_seq : Int32
 }
+pub fn JsonProgressSink::make((String) -> Unit) -> Self
+pub fn JsonProgressSink::make_clocked((String) -> Unit, () -> Int64) -> Self
 
 type NavEntry
 
@@ -393,6 +440,11 @@ pub(all) struct RepoConfig {
   warnings : Array[String]
 }
 
+pub struct RunClock {
+  now_ms : () -> Int64
+}
+pub fn RunClock::real() -> Self
+
 pub struct SearchFlags {
   source : String?
   query : String
@@ -405,6 +457,7 @@ pub struct SearchFlags {
 pub struct Stdio {
   out : (String) -> Unit
   err : (String) -> Unit
+  status : (String) -> Unit
 }
 
 pub struct UpdateFlags {
@@ -426,6 +479,7 @@ pub struct UpdateFlags {
   deployment : String
   json : Bool
   verbose : Bool
+  no_progress : Bool
   allow_partial : Bool
   force : Bool
   subdir : String
@@ -464,6 +518,12 @@ pub struct ValidateFlags {
   json : Bool
   verbose : Bool
   subdir : String
+}
+
+pub enum WarningClass {
+  Actionable
+  VerboseOnly
+  InternalOnly
 }
 
 // Type aliases

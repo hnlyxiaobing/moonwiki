@@ -173,10 +173,21 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let ctx_pack = match build_context_pack(chunks) {
+  // Pre-send sensitive scan (product-spec §10.3): behaviour unchanged; the
+  // findings are aggregated (counts only) — per-finding lines never enter
+  // warnings (G-REPORT ruling).
+  let (ctx_pack, sensitive_stats) = match build_context_pack_checked(chunks) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let seq : Array[Int32] = [1]
+  emit_sensitive_metrics(
+    services.progress,
+    "update.metric",
+    base.run_id,
+    seq,
+    sensitive_stats,
+  )
 
   // 9. Build the runner DAG from the full current plan behind the write lock.
   let scheduler = match @runner.Scheduler::make(base.run_id, 1024) {
@@ -201,8 +212,8 @@ pub fn[
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
   let mut cancelled_run = false
-  // Shared run-event sequence counter (see generate.mbt for the rationale).
-  let seq : Array[Int32] = [1]
+  // Shared run-event sequence counter (continues from the context-phase
+  // metrics emitted above).
   let retry_policy = @runner.RetryPolicy::default()
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
@@ -225,6 +236,16 @@ pub fn[
         Some(p) => p
         None => {
           warnings.push("unknown node: " + node_id.id())
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              base.run_id,
+              seq[0],
+              canonical_page_id(node_id.id()),
+            ),
+          )
+          seq[0] = seq[0] + 1
           let _ = scheduler.dag().cancel_node(node_id)
           continue
         }
@@ -246,6 +267,17 @@ pub fn[
         Ok(r) => r
         Err(e) => return Err(e)
       }
+      // `page.start` is emitted before the blocking model call (§7.2).
+      emit_progress(
+        services.progress,
+        run_event(
+          "page.start",
+          base.run_id,
+          seq[0],
+          canonical_page_id(root_str),
+        ),
+      )
+      seq[0] = seq[0] + 1
       let attempt = model_attempt_with_retry(
         services,
         retry_policy,
@@ -270,6 +302,15 @@ pub fn[
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           regenerated.push(failed_page(page_plan, "budget exhausted"))
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              base.run_id,
+              seq[0],
+              canonical_page_id(page_plan.package_root().to_string()),
+            ),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -278,6 +319,15 @@ pub fn[
           let msg = e.message()
           warnings.push(root_str + ": " + msg)
           regenerated.push(failed_page(page_plan, msg))
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.failed",
+              base.run_id,
+              seq[0],
+              canonical_page_id(page_plan.package_root().to_string()),
+            ),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -300,6 +350,15 @@ pub fn[
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
+              )
+              emit_progress(
+                services.progress,
+                run_event(
+                  "page.failed",
+                  base.run_id,
+                  seq[0],
+                  canonical_page_id(page_plan.package_root().to_string()),
+                ),
               )
               seq[0] = seq[0] + 1
               continue
@@ -335,6 +394,15 @@ pub fn[
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
+              )
+              emit_progress(
+                services.progress,
+                run_event(
+                  "page.failed",
+                  base.run_id,
+                  seq[0],
+                  canonical_page_id(page_plan.package_root().to_string()),
+                ),
               )
               seq[0] = seq[0] + 1
               continue
@@ -440,10 +508,14 @@ pub fn[
   }
 
   // 13. Reporting.
+  let sensitive_summary = match sensitive_summary_of(sensitive_stats) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(e)
+  }
   let report = match
     build_update_report(
       base, snapshot, change_report, plan_result, regenerated, coverage, ledger,
-      warnings, total_input, total_output, partial, cost_capped,
+      warnings, total_input, total_output, partial, cost_capped, sensitive_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -512,6 +584,7 @@ fn build_update_report(
   total_output : Int64,
   partial : Bool,
   cost_capped : Bool,
+  sensitive_summary : @reporting.SensitiveScanSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -581,6 +654,12 @@ fn build_update_report(
   let report_input = match attach_pricing_provenance(report_input, base) {
     Ok(value) => value
     Err(e) => return Err(e)
+  }
+  // Additive schema-v1 field (product-spec §10.3): the sensitive-scan
+  // aggregate. Counts only — never evidence ids / paths / offsets.
+  let report_input = match sensitive_summary {
+    None => report_input
+    Some(value) => report_input.with_sensitive_scan(value)
   }
   // `plan_result` is unused here but kept explicit for call-site clarity; the
   // report is derived from the run outcome, not the raw plan.
@@ -945,18 +1024,6 @@ fn find_provenance(
     }
   }
   None
-}
-
-///|
-/// Append one warning unless it is already present (per-page sensitive-scan
-/// findings repeat across pages and must not flood the report).
-fn push_warning_unique(warnings : Array[String], warning : String) -> Unit {
-  for existing in warnings {
-    if existing == warning {
-      return
-    }
-  }
-  warnings.push(warning)
 }
 
 ///|
@@ -1491,6 +1558,7 @@ pub fn[
         cost_capped,
         cost_capped,
         no_change,
+        None,
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -1558,6 +1626,9 @@ pub fn[
   let mut total_output : Int64 = 0L
   let mut cancelled_run = false
   let seq : Array[Int32] = [1]
+  // Aggregate sensitive-scan findings across every regenerated page's scoped
+  // scan (each page's evidence scope is sanitized before its model request).
+  let mut sensitive_stats = SensitiveScanStats::{ total: 0, by_kind: [], }
   let retry_policy = @runner.RetryPolicy::default()
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
@@ -1631,19 +1702,23 @@ pub fn[
         continue
       }
       // Regenerate: the page's own evidence scope (its recorded dependency set).
-      let (page_pack, scan_warnings) = match
+      let (page_pack, page_scan_stats) = match
         build_context_pack_checked_for(chunks, root_str, page_id) {
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      for warning in scan_warnings {
-        push_warning_unique(warnings, warning)
-      }
+      sensitive_stats = sensitive_stats_merge(sensitive_stats, page_scan_stats)
       let request = match build_model_request(base, page_plan, page_pack) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
       let reserve_id_base = base.run_id + ":" + node_id.id()
+      // `page.start` before the blocking model call (§7.2).
+      emit_progress(
+        services.progress,
+        run_event("page.start", base.run_id, seq[0], page_id),
+      )
+      seq[0] = seq[0] + 1
       let attempt = model_attempt_with_retry(
         services,
         retry_policy,
@@ -1669,6 +1744,10 @@ pub fn[
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
+          emit_progress(
+            services.progress,
+            run_event("page.failed", base.run_id, seq[0], page_id),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -1678,6 +1757,10 @@ pub fn[
           warnings.push(page_id + ": " + msg)
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
+          emit_progress(
+            services.progress,
+            run_event("page.failed", base.run_id, seq[0], page_id),
+          )
           seq[0] = seq[0] + 1
           continue
         }
@@ -1705,6 +1788,10 @@ pub fn[
               )
               failed.push(page_id)
               outcomes.push(incomplete_outcome(page_id, "failed", prov))
+              emit_progress(
+                services.progress,
+                run_event("page.failed", base.run_id, seq[0], page_id),
+              )
               seq[0] = seq[0] + 1
               continue
             }
@@ -1736,6 +1823,10 @@ pub fn[
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
+              )
+              emit_progress(
+                services.progress,
+                run_event("page.failed", base.run_id, seq[0], page_id),
               )
               seq[0] = seq[0] + 1
               continue
@@ -1849,11 +1940,24 @@ pub fn[
   }
 
   // 9. Reporting.
+  // The per-page scoped scans are aggregated across the whole run; the report
+  // records the counts (never per-finding lines, G-REPORT ruling).
+  emit_sensitive_metrics(
+    services.progress,
+    "update.metric",
+    base.run_id,
+    seq,
+    sensitive_stats,
+  )
+  let sensitive_summary = match sensitive_summary_of(sensitive_stats) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(e)
+  }
   let report = match
     build_incremental_report(
       base, snapshot, change_report, plan_result, invalidated, regenerated, preserved,
       manual_preserved, coverage, ledger, warnings, total_input, total_output, partial,
-      cost_capped, false,
+      cost_capped, false, sensitive_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -1928,6 +2032,7 @@ fn build_incremental_report(
   partial : Bool,
   cost_capped : Bool,
   no_change : Bool,
+  sensitive_summary : @reporting.SensitiveScanSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -1995,6 +2100,13 @@ fn build_incremental_report(
   let report_input = match attach_pricing_provenance(report_input, base) {
     Ok(value) => value
     Err(e) => return Err(e)
+  }
+  // Additive schema-v1 field (product-spec §10.3): the sensitive-scan
+  // aggregate. `None` (a no-change / dry-run report) serializes `null`
+  // because no scan ran for that report.
+  let report_input = match sensitive_summary {
+    None => report_input
+    Some(value) => report_input.with_sensitive_scan(value)
   }
   let _ = change_report
   let _ = plan_result

@@ -365,6 +365,7 @@ ProgressSink / CancellationToken:
 - NDJSON 慢消费者使用有界队列和背压；关键事件写失败必须使运行进入可诊断失败，不能静默丢失账务。
 - 事件与报告共享字段定义，但不要求双向重建。只要求 token、调用次数、页面计数等共同指标一致。
 - 新增事件类型或可选字段属于同一 major 内的兼容扩展，消费者必须忽略未知类型/字段。
+- 反馈通道三分（2026-12 generate-status-feedback 方案）：**人类状态通道**（stderr 里程碑行，`--no-progress` 可关、`--json` 隐含关闭，无 ANSI/光标控制，`elapsed`/ETA 由 CLI 注入时钟计算）、**机器事件通道**（`--json` stdout NDJSON，CLI 注入 `ts` 并保证同 run `seq` 单调）、**持久化报告**（`report.json` 确定性产物，不含墙钟时间）。事件词汇使用既有 `RunEventPayload`（`Stage`/`Metric`/`Text`/`Error`）+ 稳定 kind：`generate.phase.start/done`、`generate.metric`（`eligible_files`/`chunks_total`/`pages_total`）、`page.start`/`page.done`/`page.failed`、`model.retry`/`model.failed`、`index.export.start/done/progress`（按文件计数限流）；`api:spi@v2` trait/枚举不变。每条可操作告警在 stderr 恰好打印一次（由 `cli/warnings.mbt` 单点渲染）；逐条敏感 finding 属 InternalOnly，永远不出现在终端/事件/`run_finished.warnings`，报告只保留 `sensitive_scan` 聚合计数。
 
 ### 5.6 持久化产物契约
 

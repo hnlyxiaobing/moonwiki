@@ -334,6 +334,7 @@ moonbit_bytes_t moonwiki_cli_fs_list_dir(moonbit_bytes_t path,
 #include <sys/types.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <time.h>
 
 static char *mw_strdup_n(const uint8_t *s, int32_t n) {
   char *p = (char *)malloc((size_t)n + 1);
@@ -515,3 +516,23 @@ moonbit_bytes_t moonwiki_cli_fs_list_dir(moonbit_bytes_t path,
 }
 
 #endif
+
+/* ---------------------------------------------------------------------------
+ * Wall-clock read for the CLI status channel (elapsed time / ETA).
+ *
+ * Only the entry layer reads a clock (app/core stay deterministic - the
+ * artifacts never contain wall-clock values). This is a monotonic-ish elapsed
+ * source used exclusively by the human progress renderer and the terminal
+ * summary's `elapsed` line; nothing is persisted from it.
+ * ------------------------------------------------------------------------- */
+int64_t moonwiki_cli_now_ms(void) {
+#ifdef _WIN32
+  return (int64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    return 0;
+  }
+  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+#endif
+}

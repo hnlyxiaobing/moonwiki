@@ -10,6 +10,9 @@
 - [src/api/session/assembly.mbt](file://src/api/session/assembly.mbt)
 - [src/api/session/state.mbt](file://src/api/session/state.mbt)
 - [src/api/session/workspace_txn.mbt](file://src/api/session/workspace_txn.mbt)
+- [src/api/session/accessors.mbt](file://src/api/session/accessors.mbt)
+- [src/core/reporting/report.mbt](file://src/core/reporting/report.mbt)
+- [src/app/usecases/generate.mbt](file://src/app/usecases/generate.mbt)
 </cite>
 
 ## 目录
@@ -34,6 +37,7 @@ Session API 是 MoonWiki 的对外入口层，负责管理一次 Wiki 生成、�
 - 记录 `generate()`、`update()`、`validate()`、`search()`、`rebuild_index()` 等核心方法的参数、返回值和错误处理。
 - 解释 `RunControl` 如何承载每次运行的进度回调和取消令牌。
 - 说明持久化状态、恢复策略和发布事务的关系。
+- 展示如何通过报告访问器检查每页证据选择结果，包括 `evidence_ids`、`top_k` 和 `budget_chars`。
 - 给出初始化、执行操作和处理异常的最佳实践。
 - 对比同步接口与异步实现的使用差异。
 
@@ -51,6 +55,7 @@ Session API 是 MoonWiki 的对外入口层，负责管理一次 Wiki 生成、�
 | `assembly.mbt` | 默认装配根，提供 `DefaultSession`、`open_default()` 和本地 Source 构建。 |
 | `state.mbt` | 工作区状态 schema v1、严格 JSON 解码、错误映射和页面元数据。 |
 | `workspace_txn.mbt` | 发布事务、崩溃恢复观察、提交报告和安全校验。 |
+| `accessors.mbt` | 面向 CLI 和外部调用的纯访问器，暴露计划顺序、报告摘要、选项变更器和产物构造方法。 |
 
 ```mermaid
 graph TB
@@ -61,12 +66,15 @@ Lib --> Error["error.mbt<br/>SessionError"]
 Lib --> Assembly["assembly.mbt<br/>默认装配"]
 Lib --> State["state.mbt<br/>工作区状态 schema"]
 Lib --> Txn["workspace_txn.mbt<br/>发布事务与恢复"]
+Lib --> Accessors["accessors.mbt<br/>报告与选项访问器"]
 Facade --> Session
 Facade --> RunControl
 Facade --> Error
 Assembly --> Session
 Txn --> Error
 Txn --> State
+Accessors --> Facade
+Accessors --> State
 ```
 
 **图表来源**
@@ -76,8 +84,9 @@ Txn --> State
 - [src/api/session/run_control.mbt:1-31](file://src/api/session/run_control.mbt#L1-L31)
 - [src/api/session/error.mbt:1-38](file://src/api/session/error.mbt#L1-L38)
 - [src/api/session/assembly.mbt:1-87](file://src/api/session/assembly.mbt#L1-L87)
-- [src/api/session/state.mbt:1-800](file://src/api/session/state.mbt#L1-L800)
-- [src/api/session/workspace_txn.mbt:1-800](file://src/api/session/workspace_txn.mbt#L1-L800)
+- [src/api/session/state.mbt:1-157](file://src/api/session/state.mbt#L1-L157)
+- [src/api/session/workspace_txn.mbt:1-200](file://src/api/session/workspace_txn.mbt#L1-L200)
+- [src/api/session/accessors.mbt:1-22](file://src/api/session/accessors.mbt#L1-L22)
 
 **章节来源**
 - [src/api/session/lib.mbt:1-20](file://src/api/session/lib.mbt#L1-L20)
@@ -295,6 +304,61 @@ MapResult --> |否| ReturnErr["返回 UseCase(UseCaseError)"]
 **章节来源**
 - [src/api/session/facade.mbt:197-234](file://src/api/session/facade.mbt#L197-L234)
 
+### 报告访问器与证据状态
+
+`accessors.mbt` 是 Session 层与 CLI 之间的纯访问层。它不直接导入业务核心，而是通过类型别名和薄封装暴露用例 DTO、报告摘要、预算与范围选项变更器、Mermaid 校验、凭证掩码、定价表和环境诊断能力。
+
+对于生成报告，调用方应优先使用这些访问器，而不是直接解析内部结构。例如：
+
+- `plan_page_ids(report)` 返回计划顺序中的页面 ID，导航顺序由计划决定，而不是 DAG 完成顺序。
+- `generate_snapshot_commit(report)` 返回快照提交，本地目录返回 `None`。
+- `report_json(report)` 返回 `core:reporting` 渲染的 `report.json` 字符串；dry run 返回 `None`。
+- `generate_sensitive_scan(report)` 返回敏感扫描总数和按类别计数；dry run 返回 `None`。
+- `coverage_artifacts(options, report)` 生成 `wiki/coverage.json`、`wiki/coverage.md` 和 `.moonwiki/scope.json`。
+- `incremental_report_json(report)` 返回增量更新的 `report.json`。
+
+**更新** 生成报告现在还可以暴露每页证据选择结果。用例在生成成功后为每页构造 `PageEvidence`，并把所选证据 ID、实际使用的 top-K 上限和字符预算写入报告。调用方可通过 `GenerateReport.pages().evidence()` 获取该列表，再通过每条记录的访问器读取证据 ID、top-K 和字符预算。
+
+证据记录具有以下特性：
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `page_id` | `String` | 页面稳定标识。 |
+| `evidence_ids` | `Array[String]` | 页面上下文包实际包含的证据 ID，已排序并去重。 |
+| `top_k` | `Int32` | 页面选择器的 top-K 上限；未记录时为 `0`。 |
+| `budget_chars` | `Int32` | 页面选择器的字符预算；未记录时为 `0`。 |
+
+`PageEvidence::make()` 会校验页面 ID 形状和证据 ID 文本，并对证据 ID 排序去重。`PageEvidence::with_budget()` 要求 `top_k` 和 `budget_chars` 均为正数，否则返回报告错误。`PageReport::with_page_evidence()` 会按页面 ID 排序并拒绝重复页面。
+
+用例只在成功生成的页面中附加证据记录；失败页面没有产出，因此不产生对应证据条目。如果页面的 `evidence_top_k` 和 `evidence_budget_chars` 都为正，则把实际预算写入证据记录；否则保留默认值。
+
+```mermaid
+flowchart TD
+Generate["用例 generate()"] --> Success{"页面生成成功？"}
+Success --> |否| Skip["跳过该页面证据"]
+Success --> |是| Make["构造 PageEvidence(page_id, evidence_ids)"]
+Make --> Budget{"top_k 和 budget_chars 为正？"}
+Budget --> |是| Attach["with_budget(top_k, budget_chars)"]
+Budget --> |否| Keep["保留默认预算"]
+Attach --> Append["加入 PageReport.evidence"]
+Keep --> Append
+Append --> Report["GenerateReport 暴露 pages().evidence()"]
+```
+
+**图表来源**
+- [src/app/usecases/generate.mbt:2064-2095](file://src/app/usecases/generate.mbt#L2064-L2095)
+- [src/core/reporting/report.mbt:351-429](file://src/core/reporting/report.mbt#L351-L429)
+- [src/core/reporting/report.mbt:508-533](file://src/core/reporting/report.mbt#L508-L533)
+
+**章节来源**
+- [src/api/session/accessors.mbt:23-125](file://src/api/session/accessors.mbt#L23-L125)
+- [src/api/session/accessors.mbt:295-471](file://src/api/session/accessors.mbt#L295-L471)
+- [src/api/session/accessors.mbt:550-597](file://src/api/session/accessors.mbt#L550-L597)
+- [src/api/session/accessors.mbt:625-859](file://src/api/session/accessors.mbt#L625-L859)
+- [src/core/reporting/report.mbt:351-429](file://src/core/reporting/report.mbt#L351-L429)
+- [src/core/reporting/report.mbt:508-533](file://src/core/reporting/report.mbt#L508-L533)
+- [src/app/usecases/generate.mbt:2064-2095](file://src/app/usecases/generate.mbt#L2064-L2095)
+
 ### 默认装配与本地 Source
 
 `assembly.mbt` 提供默认装配根。默认会话使用平台 Git 访问和离线 SPI 假实现。如果未提供脚本响应，真实模型调用会暴露资源耗尽错误，因此默认会话适合 `dry_run` 以及零模型操作。
@@ -409,6 +473,8 @@ Assembly --> Local["platform:local"]
 Txn["workspace_txn.mbt"] --> Local
 Txn --> Runner["app:runner"]
 State["state.mbt"] --> Runner
+Accessors["accessors.mbt"] --> UseCases
+Accessors --> Reporting["core:reporting"]
 ```
 
 **图表来源**
@@ -416,6 +482,7 @@ State["state.mbt"] --> Runner
 - [src/api/session/assembly.mbt:1-87](file://src/api/session/assembly.mbt#L1-L87)
 - [src/api/session/workspace_txn.mbt:1-60](file://src/api/session/workspace_txn.mbt#L1-L60)
 - [src/api/session/state.mbt:1-29](file://src/api/session/state.mbt#L1-L29)
+- [src/api/session/accessors.mbt:1-22](file://src/api/session/accessors.mbt#L1-L22)
 
 **章节来源**
 - [src/api/session/facade.mbt:1-16](file://src/api/session/facade.mbt#L1-L16)
@@ -453,6 +520,24 @@ State["state.mbt"] --> Runner
 - 索引重建以索引清单作为终端标记，且不修改页面生成状态。
 - 发布失败时应查看 `GenerationPublishReport` 中的恢复结果和警告。
 
+### 证据结果检查
+
+生成完成后，可通过 `GenerateReport.pages().evidence()` 检查每页证据选择结果：
+
+1. 遍历 `pages().evidence()`。
+2. 使用 `page_id()` 匹配目标页面。
+3. 使用 `evidence_ids()` 检查所选证据 ID。
+4. 使用 `top_k()` 检查实际使用的 top-K 上限。
+5. 使用 `budget_chars()` 检查实际使用的字符预算。
+6. 如果某页没有证据记录，说明该页未成功生成或未附加证据。
+7. 如果 `top_k()` 或 `budget_chars()` 为 `0`，说明用例没有记录有效预算。
+
+证据 ID 列表已排序并去重；`top_k` 和 `budget_chars` 在未记录时返回 `0`。调用方不应假设所有页面都有非零预算，而应根据返回值决定是否记录告警或调试信息。
+
+**章节来源**
+- [src/core/reporting/report.mbt:351-429](file://src/core/reporting/report.mbt#L351-L429)
+- [src/app/usecases/generate.mbt:2064-2095](file://src/app/usecases/generate.mbt#L2064-L2095)
+
 ## 故障排查指南
 
 ### 常见错误与处理
@@ -473,15 +558,20 @@ State["state.mbt"] --> Runner
 
 恢复过程会记录观察到的里程碑、证据、计划动作、实际结果和警告。如果计划动作与实际事务结果不一致，会输出警告，并以事务结果为准。
 
+### 证据结果诊断
+
+如果生成报告缺少预期页面的证据记录，应先确认页面是否成功生成。失败页面不会出现在 `pages().evidence()` 中。如果证据记录存在但 `top_k()` 或 `budget_chars()` 为 `0`，说明用例没有记录有效预算。如果 `evidence_ids()` 为空，说明页面上下文包没有选中任何证据 ID。
+
 **章节来源**
 - [src/api/session/error.mbt:1-38](file://src/api/session/error.mbt#L1-L38)
 - [src/api/session/state.mbt:78-157](file://src/api/session/state.mbt#L78-L157)
 - [src/api/session/workspace_txn.mbt:100-200](file://src/api/session/workspace_txn.mbt#L100-L200)
 - [src/api/session/workspace_txn.mbt:481-660](file://src/api/session/workspace_txn.mbt#L481-L660)
+- [src/core/reporting/report.mbt:351-429](file://src/core/reporting/report.mbt#L351-L429)
 
 ## 结论
 
-Session API 通过 `Session`、`RunControl`、`SessionError`、默认装配、工作区状态和发布事务，提供了完整的 Wiki 生成与检索生命周期管理。门面方法统一了关闭检查、取消传播、运行令牌管理和错误转换，使同步调用面既安全又易于理解。
+Session API 通过 `Session`、`RunControl`、`SessionError`、默认装配、工作区状态、发布事务和报告访问器，提供了完整的 Wiki 生成与检索生命周期管理。门面方法统一了关闭检查、取消传播、运行令牌管理和错误转换，使同步调用面既安全又易于理解。
 
 最佳实践包括：
 
@@ -492,3 +582,5 @@ Session API 通过 `Session`、`RunControl`、`SessionError`、默认装配、�
 - 对增量场景使用 `update()` 或 `update_incremental()`。
 - 对发布失败和状态损坏采用显式重建策略。
 - 通过 `SessionError` 的分类和消息区分用户输入错误、用例错误和会话生命周期错误。
+- 通过 `accessors.mbt` 访问报告、选项和产物，而不是直接依赖内部结构。
+- 通过 `GenerateReport.pages().evidence()` 检查每页的 `evidence_ids`、`top_k` 和 `budget_chars`，并根据是否为 `0` 调整诊断逻辑。

@@ -1,0 +1,442 @@
+// Blackbox L0 tests for the page contract validator (L3-2).
+
+///|
+fn pc_evidence(
+  id : String,
+  path : String,
+  start_line : Int32,
+  end_line : Int32,
+) -> @model.Evidence {
+  let repo_path = fixture_path(path)
+  match
+    @model.Evidence::make(
+      id,
+      repo_path,
+      start_line,
+      end_line,
+      "hash-" + id,
+      "ex",
+    ) {
+    Ok(ev) => ev
+    Err(e) => abort("test fixture: invalid evidence: " + e.message())
+  }
+}
+
+///|
+fn pc_pool() -> Array[@model.Evidence] {
+  [
+    pc_evidence("ev_1", "src/a.mbt", 1, 2),
+    pc_evidence("ev_2", "src/b.mbt", 1, 2),
+    pc_evidence("ev_3", "src/c.mbt", 1, 2),
+    pc_evidence("ev_4", "src/d.mbt", 1, 2),
+    pc_evidence("ev_5", "src/e.mbt", 1, 2),
+  ]
+}
+
+///|
+fn pc_sources() -> Array[@model.RepoPath] {
+  [
+    fixture_path("src/a.mbt"),
+    fixture_path("src/b.mbt"),
+    fixture_path("src/c.mbt"),
+    fixture_path("src/d.mbt"),
+    fixture_path("src/e.mbt"),
+  ]
+}
+
+///|
+fn pc_context() -> @document.RenderContext {
+  fixture_context(
+    "模块 P",
+    "modules/p",
+    @document.Confidence::High,
+    pc_sources(),
+  )
+}
+
+///|
+fn pc_page_json(
+  sections : Array[String],
+  with_toc : Bool,
+  with_mermaid : Bool,
+  mermaid_cites : Bool,
+  cited : Int32,
+  pad_chars : Int32,
+) -> String {
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"}"
+  if with_toc {
+    blocks = blocks + ",{\"type\":\"toc\"}"
+  }
+  for section in sections {
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}"
+  }
+  if pad_chars > 0 {
+    let mut pad = ""
+    let mut i = 0
+    while i < pad_chars {
+      pad = pad + "文"
+      i = i + 1
+    }
+    blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
+  }
+  if with_mermaid {
+    let ids = if mermaid_cites { "[\"ev_1\"]" } else { "[]" }
+    blocks = blocks +
+      ",{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":" +
+      ids +
+      "}"
+  }
+  let mut index = 0
+  while index < cited {
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源 " +
+      index.to_string() +
+      "。\",\"evidence_ids\":[\"ev_" +
+      (index + 1).to_string() +
+      "\"]}"
+    index = index + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+fn pc_parse(json : String) -> @document.PageIr {
+  match @document.PageIr::parse_json(json) {
+    Ok(page) => page
+    Err(e) =>
+      abort("test fixture: legal contract page rejected: " + e.message())
+  }
+}
+
+///|
+fn pc_has_error(
+  report : @document.ValidationReport,
+  code : @document.ValidationCode,
+) -> Bool {
+  for issue in report.errors() {
+    if issue.code() == code {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn pc_module_sections() -> Array[String] {
+  [
+    "定位与职责", "文件与符号", "依赖与被依赖", "关键流程", "常见改动点",
+    "排障",
+  ]
+}
+
+///|
+fn pc_valid_module_page() -> @document.PageIr {
+  pc_parse(pc_page_json(pc_module_sections(), true, true, true, 5, 4200))
+}
+
+///|
+test "page contract accepts a complete module page with markdown and context" {
+  let page = pc_valid_module_page()
+  let context = pc_context()
+  let pool = pc_pool()
+  let markdown = context.render_page(page)
+  let report = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+    markdown~,
+    context~,
+    evidence=pool,
+  )
+  assert_true(report.is_ok(), msg=report.render())
+  assert_true(
+    @document.validate_page_contract(
+      page,
+      @document.DocKind::Module,
+      markdown~,
+      context~,
+      evidence=pool,
+    ) ==
+    report,
+    msg="deterministic report",
+  )
+  let no_pool = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+  )
+  assert_true(
+    no_pool.is_ok(),
+    msg="distinct evidence ids satisfy sources without a pool: " +
+      no_pool.render(),
+  )
+}
+
+///|
+test "page contract enforces required sections in order with English aliases" {
+  let missing = pc_parse(
+    pc_page_json(
+      [
+        "定位与职责", "文件与符号", "依赖与被依赖", "关键流程",
+        "常见改动点",
+      ],
+      true,
+      true,
+      true,
+      5,
+      4200,
+    ),
+  )
+  let report = @document.validate_page_contract(
+    missing,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(report.errors().length() == 1, msg=report.render())
+  assert_true(
+    report.errors()[0].code() ==
+    @document.ValidationCode::ContractMissingSection,
+    msg=report.render(),
+  )
+  assert_true(report.errors()[0].location() == "headings", msg=report.render())
+  assert_true(
+    report.errors()[0].detail().contains("排障"),
+    msg=report.render(),
+  )
+  let english = pc_parse(
+    pc_page_json(
+      [
+        "Responsibilities", "Files and Symbols", "Dependencies", "Key Flows", "Common Changes",
+        "Troubleshooting",
+      ],
+      true,
+      true,
+      true,
+      5,
+      4200,
+    ),
+  )
+  let english_report = @document.validate_page_contract(
+    english,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(english_report.is_ok(), msg=english_report.render())
+}
+
+///|
+test "page contract requires diagrams and sourced Mermaid for diagram kinds" {
+  let no_diagram = pc_parse(
+    pc_page_json(pc_module_sections(), true, false, true, 5, 4200),
+  )
+  let report = @document.validate_page_contract(
+    no_diagram,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(report.errors().length() == 1, msg=report.render())
+  assert_true(
+    report.errors()[0].code() ==
+    @document.ValidationCode::ContractMissingDiagram,
+    msg=report.render(),
+  )
+  let unsourced = pc_parse(
+    pc_page_json(pc_module_sections(), true, true, false, 5, 4200),
+  )
+  let unsourced_report = @document.validate_page_contract(
+    unsourced,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    unsourced_report.errors().length() == 1,
+    msg=unsourced_report.render(),
+  )
+  assert_true(
+    unsourced_report.errors()[0].code() ==
+    @document.ValidationCode::ContractDiagramWithoutEvidence,
+    msg=unsourced_report.render(),
+  )
+  assert_true(
+    unsourced_report.errors()[0].location().has_suffix(".evidence_ids"),
+    msg=unsourced_report.render(),
+  )
+  let other_kind = pc_parse(
+    pc_page_json(["术语表"], true, false, false, 5, 4200),
+  )
+  let other_report = @document.validate_page_contract(
+    other_kind,
+    @document.DocKind::Glossary,
+    evidence=pc_pool(),
+  )
+  assert_true(other_report.is_ok(), msg=other_report.render())
+}
+
+///|
+test "page contract requires five distinct sources and kind character minimum" {
+  let few_sources = pc_parse(
+    pc_page_json(pc_module_sections(), true, true, true, 4, 4200),
+  )
+  let report = @document.validate_page_contract(
+    few_sources,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(report.errors().length() == 1, msg=report.render())
+  assert_true(
+    report.errors()[0].code() ==
+    @document.ValidationCode::ContractInsufficientSources,
+    msg=report.render(),
+  )
+  let short = pc_parse(
+    pc_page_json(pc_module_sections(), true, true, true, 5, 0),
+  )
+  let short_report = @document.validate_page_contract(
+    short,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(short_report.errors().length() == 1, msg=short_report.render())
+  assert_true(
+    short_report.errors()[0].code() ==
+    @document.ValidationCode::ContractTooShort,
+    msg=short_report.render(),
+  )
+  assert_true(
+    short_report.errors()[0].detail().contains("4000"),
+    msg=short_report.render(),
+  )
+}
+
+///|
+test "page contract requires a toc block and rendered toc consistency" {
+  let no_toc = pc_parse(
+    pc_page_json(pc_module_sections(), false, true, true, 5, 4200),
+  )
+  let report = @document.validate_page_contract(
+    no_toc,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(report.errors().length() == 1, msg=report.render())
+  assert_true(
+    report.errors()[0].code() == @document.ValidationCode::ContractMissingToc,
+    msg=report.render(),
+  )
+  let context = pc_context()
+  let page = pc_valid_module_page()
+  let tampered = context.render_frontmatter() + "\n# Different\n"
+  let mismatch = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+    markdown=tampered,
+    context~,
+    evidence=pc_pool(),
+  )
+  assert_true(mismatch.errors().length() == 1, msg=mismatch.render())
+  assert_true(
+    mismatch.errors()[0].code() == @document.ValidationCode::ContractTocMismatch,
+    msg=mismatch.render(),
+  )
+}
+
+///|
+test "page contract merges rendered frontmatter validation findings" {
+  let page = pc_valid_module_page()
+  let context = pc_context()
+  let no_frontmatter = "# Title\n"
+  let report = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+    markdown=no_frontmatter,
+    context~,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::FrontmatterMalformed),
+    msg=report.render(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractTocMismatch),
+    msg=report.render(),
+  )
+}
+
+///|
+test "document kind exposes canonical names, sections and thresholds" {
+  assert_true(
+    @document.DocKind::Architecture.to_string() == "architecture",
+    msg="architecture name",
+  )
+  assert_true(
+    @document.DocKind::Module.required_sections().length() == 6,
+    msg="module sections",
+  )
+  assert_true(
+    @document.DocKind::Architecture.min_chars() == 8000,
+    msg="architecture chars",
+  )
+  assert_true(@document.DocKind::Module.min_chars() == 4000, msg="module chars")
+  assert_true(
+    @document.DocKind::Architecture.min_diagrams() == 1,
+    msg="architecture diagram",
+  )
+  assert_true(@document.DocKind::Flow.min_diagrams() == 1, msg="flow diagram")
+  assert_true(
+    @document.DocKind::Overview.min_diagrams() == 0,
+    msg="overview allows no diagram",
+  )
+  assert_true(
+    @document.DocKind::Overview.min_sources() == 5,
+    msg="sources minimum",
+  )
+}
+
+///|
+test "tree path maps deterministically to doc kind and available sources can waive" {
+  assert_true(
+    @document.doc_kind_for_tree_path("overview/overview.md") ==
+    Some(@document.DocKind::Overview),
+    msg="overview",
+  )
+  assert_true(
+    @document.doc_kind_for_tree_path("modules/packages/a/a.md") ==
+    Some(@document.DocKind::Module),
+    msg="modules",
+  )
+  assert_true(
+    @document.doc_kind_for_tree_path("architecture/core/core.md") ==
+    Some(@document.DocKind::Architecture),
+    msg="architecture",
+  )
+  assert_true(
+    @document.doc_kind_for_tree_path("freeform/page.md") == None,
+    msg="unknown tree root",
+  )
+  // A tiny scope offering only two distinct sources may cite two.
+  let two = pc_parse(
+    pc_page_json(pc_module_sections(), true, true, true, 2, 4200),
+  )
+  let with_limit = @document.validate_page_contract(
+    two,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+    available_sources=2,
+  )
+  assert_true(with_limit.is_ok(), msg=with_limit.render())
+  let without_limit = @document.validate_page_contract(
+    two,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(
+      without_limit,
+      @document.ValidationCode::ContractInsufficientSources,
+    ),
+    msg="without the available-source waiver five sources stay required",
+  )
+}

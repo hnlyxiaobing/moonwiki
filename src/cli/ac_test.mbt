@@ -258,12 +258,13 @@ fn ac_page_file_count(
 ) -> Int32 {
   let prefix = out_dir + "/"
   let mut count : Int32 = 0
-  for (path, _) in files {
+  for (path, content) in files {
     if path.has_prefix(prefix) &&
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
       !path.has_suffix("/wiki.md") &&
-      !path.has_suffix("/coverage.md") {
+      !path.has_suffix("/coverage.md") &&
+      !@cli.is_directory_index_content(content) {
       count = count + 1
     }
   }
@@ -282,7 +283,8 @@ fn ac_page_files(
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
       !path.has_suffix("/wiki.md") &&
-      !path.has_suffix("/coverage.md") {
+      !path.has_suffix("/coverage.md") &&
+      !@cli.is_directory_index_content(content) {
       out.push(content)
     }
   }
@@ -318,7 +320,9 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   for line in err {
     if ac_str_contains(line, "content may be insufficient") {
       saw_insufficient = true
-    } else if !ac_str_contains(line, "output format markdown fallback") {
+    } else if !ac_str_contains(line, "output format markdown fallback") &&
+      !ac_str_contains(line, "below configured threshold") &&
+      !ac_str_contains(line, "missing required doc kind") {
       unexpected = unexpected + 1
     }
   }

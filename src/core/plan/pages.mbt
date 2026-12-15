@@ -108,3 +108,150 @@ pub fn page_count_warnings(plan : PlanResult) -> Array[String] {
   }
   out
 }
+
+///|
+/// Package visibility summary (L3-4).
+///
+/// `recognized` counts every package candidate in the plan (including
+/// out-of-scope entries); `deep` counts packages with a dedicated included
+/// page; `thin` counts packages merged into a parent page. Target:
+/// `(deep + thin) / recognized = 100%`.
+pub struct PackageVisibility {
+  recognized : Int32
+  deep : Int32
+  thin : Int32
+  visible : Int32
+  percent_bps : Int32
+}
+
+///|
+/// Compute package visibility from the final plan.
+pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
+  let mut recognized : Int32 = 0
+  let mut deep : Int32 = 0
+  let mut thin : Int32 = 0
+  for page in plan.pages() {
+    if !(page.role() is @graph.Product) {
+      continue
+    }
+    recognized = recognized + 1
+    if page.thin() {
+      thin = thin + 1
+    } else if page.included() {
+      deep = deep + 1
+    }
+  }
+  let visible = deep + thin
+  let percent_bps = if recognized == 0 {
+    10_000
+  } else {
+    visible * 10_000 / recognized
+  }
+  PackageVisibility::{ recognized, deep, thin, visible, percent_bps, }
+}
+
+///|
+pub fn PackageVisibility::recognized(self : PackageVisibility) -> Int32 {
+  self.recognized
+}
+
+///|
+pub fn PackageVisibility::deep(self : PackageVisibility) -> Int32 {
+  self.deep
+}
+
+///|
+pub fn PackageVisibility::thin(self : PackageVisibility) -> Int32 {
+  self.thin
+}
+
+///|
+pub fn PackageVisibility::visible(self : PackageVisibility) -> Int32 {
+  self.visible
+}
+
+///|
+/// Visibility ratio in basis points (10000 = 100%).
+pub fn PackageVisibility::percent_bps(self : PackageVisibility) -> Int32 {
+  self.percent_bps
+}
+
+///|
+/// Visibility as a percentage (0.0–100.0).
+pub fn PackageVisibility::percent(self : PackageVisibility) -> Double {
+  self.percent_bps.to_double() / 100.0
+}
+
+///|
+/// Whether every recognized package has a deep or thin page.
+pub fn PackageVisibility::is_complete(self : PackageVisibility) -> Bool {
+  self.recognized == 0 || self.visible == self.recognized
+}
+
+///|
+/// Stable warning when package visibility falls below 100%.
+pub fn PackageVisibility::warning(self : PackageVisibility) -> String? {
+  if self.is_complete() {
+    None
+  } else {
+    let missing = self.recognized - self.visible
+    Some(
+      "package visibility " +
+      self.visible.to_string() +
+      "/" +
+      self.recognized.to_string() +
+      " (" +
+      self.percent().to_string() +
+      "%) is below 100%; " +
+      missing.to_string() +
+      " package(s) have no deep or thin page",
+    )
+  }
+}
+
+///|
+/// Visibility warnings for the report warning set (empty when complete).
+pub fn package_visibility_warnings(plan : PlanResult) -> Array[String] {
+  let out : Array[String] = []
+  match package_visibility(plan).warning() {
+    Some(w) => out.push(w)
+    None => ()
+  }
+  out
+}
+
+///|
+/// Structured page-tree warnings (§8.7): the plan must cover Overview and at
+/// least one Module/Architecture page. Emitted only for non-empty plans so
+/// an intentionally empty scope stays silent.
+pub fn doc_tree_warnings(plan : PlanResult) -> Array[String] {
+  let out : Array[String] = []
+  if plan.included_count() == 0 {
+    return out
+  }
+  let mut has_overview = false
+  let mut has_architecture = false
+  let mut has_module = false
+  for page in plan.pages() {
+    if !page.included() || !(page.role() is @graph.Product) {
+      continue
+    }
+    match page.doc_kind() {
+      @document.DocKind::Overview => has_overview = true
+      @document.DocKind::Architecture => has_architecture = true
+      @document.DocKind::Module => has_module = true
+      _ => ()
+    }
+  }
+  if !has_overview {
+    out.push(
+      "page tree is missing required doc kind Overview; overview page was not planned",
+    )
+  }
+  if !has_architecture && !has_module {
+    out.push(
+      "page tree is missing required doc kinds Architecture/Module; no module page was planned",
+    )
+  }
+  out
+}

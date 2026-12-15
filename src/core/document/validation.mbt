@@ -63,6 +63,28 @@ pub(all) enum ValidationCode {
   FrontmatterUnknownField
   /// A rendered Markdown fragment contains an unsafe or non-allowlisted link.
   UnsafeLink
+  /// A Mermaid fenced block fails the restricted subset parser (unsupported
+  /// kind, empty source, forbidden token or raw HTML).
+  MermaidInvalid
+  /// A Mermaid fenced block is opened but never closed.
+  MermaidUnterminated
+  /// The rendered frontmatter block is missing, unterminated or not in the
+  /// canonical key/value shape produced by the renderer.
+  FrontmatterMalformed
+  /// A required section for the page's document kind is missing.
+  ContractMissingSection
+  /// A page kind that requires a diagram has fewer than the minimum count.
+  ContractMissingDiagram
+  /// A Mermaid diagram carries no evidence ids and therefore has no source.
+  ContractDiagramWithoutEvidence
+  /// A page contract requires more distinct source files than cited.
+  ContractInsufficientSources
+  /// A page body is shorter than the minimum character count for its kind.
+  ContractTooShort
+  /// A page that requires a table of contents has no `toc` block.
+  ContractMissingToc
+  /// The rendered table of contents does not match the page headings.
+  ContractTocMismatch
 }
 
 ///|
@@ -81,6 +103,16 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     FrontmatterSystemOverride => "frontmatter_system_override"
     FrontmatterUnknownField => "frontmatter_unknown_field"
     UnsafeLink => "unsafe_link"
+    MermaidInvalid => "mermaid_invalid"
+    MermaidUnterminated => "mermaid_unterminated"
+    FrontmatterMalformed => "frontmatter_malformed"
+    ContractMissingSection => "contract_missing_section"
+    ContractMissingDiagram => "contract_missing_diagram"
+    ContractDiagramWithoutEvidence => "contract_diagram_without_evidence"
+    ContractInsufficientSources => "contract_insufficient_sources"
+    ContractTooShort => "contract_too_short"
+    ContractMissingToc => "contract_missing_toc"
+    ContractTocMismatch => "contract_toc_mismatch"
   }
 }
 

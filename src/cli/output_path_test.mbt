@@ -58,6 +58,61 @@ test "--out refuses unsafe shapes with actionable messages" {
 }
 
 ///|
+test "nested relative --out depth keeps relative source links valid" {
+  let t = unwrap_target(@cli.resolve_output_target("wiki/v2"))
+  assert_true(t.workspace_root == ".", msg="nested relative out keeps cwd root")
+  assert_true(t.out == "wiki/v2", msg="nested relative out preserved")
+  let ok = @cli.resolve_output_target_for_source_links("wiki/v2", None)
+  match ok {
+    Ok(target) =>
+      assert_true(target.out == "wiki/v2", msg="relative nested out accepted")
+    Err(e) => abort("relative nested --out must be accepted: " + e)
+  }
+}
+
+///|
+test "absolute --out is refused with relative source links" {
+  match
+    @cli.resolve_output_target_for_source_links(
+      "C:\\Users\\hnlyh\\Downloads\\moonwiki_repo",
+      None,
+    ) {
+    Ok(_) => abort("absolute --out with relative links must be refused")
+    Err(message) =>
+      assert_true(
+        message.contains("relative source links") &&
+        message.contains("--source-links none"),
+        msg="actionable diagnostic: " + message,
+      )
+  }
+  match
+    @cli.resolve_output_target_for_source_links(
+      "C:\\Users\\hnlyh\\Downloads\\moonwiki_repo",
+      Some("none"),
+    ) {
+    Ok(target) =>
+      assert_true(
+        target.workspace_root == "C:/Users/hnlyh/Downloads" &&
+        target.out == "moonwiki_repo",
+        msg="absolute --out works when links are disabled",
+      )
+    Err(e) => abort("absolute --out with --source-links none: " + e)
+  }
+  match
+    @cli.resolve_output_target_for_source_links(
+      "/home/me/out/wiki",
+      Some("relative"),
+    ) {
+    Ok(_) => abort("POSIX absolute --out with relative links must be refused")
+    Err(message) =>
+      assert_true(
+        message.contains("absolute or external"),
+        msg="POSIX diagnostic: " + message,
+      )
+  }
+}
+
+///|
 test "op_fs_path joins an absolute root without double separators" {
   assert_true(
     @cli.op_fs_path("C:/Users/me", "wiki/00-a.md") == "C:/Users/me/wiki/00-a.md",

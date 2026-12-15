@@ -569,6 +569,10 @@ pub fn apply_repo_config_to_generate_flags(
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
     cfg_max_pages: cfg.max_pages,
+    cfg_max_deep_packages: cfg.max_deep_packages,
+    cfg_require_citations: cfg.require_citations,
+    cfg_require_mermaid_check: cfg.require_mermaid_check,
+    cfg_coverage_warn_below: cfg.coverage_warn_below,
   }
 }
 
@@ -617,6 +621,10 @@ pub fn apply_repo_config_to_update_flags(
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
     cfg_max_pages: cfg.max_pages,
+    cfg_max_deep_packages: cfg.max_deep_packages,
+    cfg_require_citations: cfg.require_citations,
+    cfg_require_mermaid_check: cfg.require_mermaid_check,
+    cfg_coverage_warn_below: cfg.coverage_warn_below,
   }
 }
 

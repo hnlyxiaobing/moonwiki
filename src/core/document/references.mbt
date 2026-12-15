@@ -99,13 +99,29 @@ pub fn validate_references_with_available_sources(
   let blocks = page.blocks()
   let mut block_index = 0
   while block_index < blocks.length() {
-    match blocks[block_index] {
+    let block = blocks[block_index]
+    let block_location = "blocks[" + block_index.to_string() + "]"
+    match block {
       Claim(claim) =>
-        validate_claim_block(
-          claim, block_index, snapshot, evidence_pool, distinct_paths, errors,
-        )
+        if claim.kind() == Fact && claim.evidence_ids().length() == 0 {
+          errors.push(
+            ValidationIssue::make(
+              FactWithoutEvidence,
+              block_location,
+              "fact claim must carry at least one evidence id",
+            ),
+          )
+        }
       _ => ()
     }
+    validate_block_evidence_ids(
+      block.evidence_ids(),
+      block_location,
+      snapshot,
+      evidence_pool,
+      distinct_paths,
+      errors,
+    )
     block_index = block_index + 1
   }
   let cited = distinct_paths.length()
@@ -148,26 +164,17 @@ pub fn validate_references_with_available_sources(
 }
 
 ///|
-/// Validate one claim block's ids and collect its accepted distinct paths.
-fn validate_claim_block(
-  claim : ClaimBlock,
-  block_index : Int32,
+/// Validate every evidence id carried by one block and collect its accepted
+/// distinct source paths. The same rules apply to claims and to the extended
+/// evidence-carrying blocks (mermaid/table/code/list/callout/citation).
+fn validate_block_evidence_ids(
+  ids : Array[String],
+  block_location : String,
   snapshot : @model.Snapshot,
   evidence_pool : Array[@model.Evidence],
   distinct_paths : Array[String],
   errors : Array[ValidationIssue],
 ) -> Unit {
-  let ids = claim.evidence_ids()
-  let block_location = "blocks[" + block_index.to_string() + "]"
-  if claim.kind() == Fact && ids.length() == 0 {
-    errors.push(
-      ValidationIssue::make(
-        FactWithoutEvidence,
-        block_location,
-        "fact claim must carry at least one evidence id",
-      ),
-    )
-  }
   let mut id_index = 0
   while id_index < ids.length() {
     let evidence_id = ids[id_index]

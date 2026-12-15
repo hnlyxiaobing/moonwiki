@@ -219,3 +219,107 @@ pub fn parse_mermaid(source : String) -> Result[MermaidDiagram, DocumentError] {
   }
   Ok(MermaidDiagram::{ kind, lines, })
 }
+
+///|
+/// Validate every Mermaid fenced block in a rendered Markdown fragment.
+///
+/// The scanner is fence-aware in the CommonMark sense: ordinary code fences
+/// (`bash`, `moonbit`, ...) are skipped, and a longer fence (for example four
+/// backticks) protects a literal ```` ```mermaid ```` example inside it from
+/// being validated as a diagram. A closed block whose info string is exactly
+/// `mermaid` is parsed with `parse_mermaid`; an unsupported kind, forbidden
+/// construct or raw HTML yields `MermaidInvalid`, and an unclosed Mermaid
+/// fence yields `MermaidUnterminated`. Both carry the offending 1-based start
+/// line in `detail` and `mermaid[i]` as the stable location.
+///
+/// Issues are appended in source order, so the report is deterministic.
+pub fn validate_markdown_mermaid(markdown : String) -> ValidationReport {
+  let errors : Array[ValidationIssue] = []
+  let mut in_fence = false
+  let mut fence_char : Int32 = 0
+  let mut fence_len = 0
+  let mut fence_is_mermaid = false
+  let mut start_line = 0
+  let mut block_index = 0
+  let mut buf = ""
+  let mut line_no = 0
+  for raw in markdown.split("\n") {
+    line_no = line_no + 1
+    let trimmed = raw.trim()
+    if !in_fence {
+      let mut run = 0
+      let mut ch : Int32 = 0
+      if trimmed.length() > 0 {
+        let first = trimmed.at(0).to_int()
+        if first == 96 || first == 126 {
+          ch = first
+          while run < trimmed.length() && trimmed.at(run).to_int() == ch {
+            run = run + 1
+          }
+        }
+      }
+      if run >= 3 {
+        in_fence = true
+        fence_char = ch
+        fence_len = run
+        let info = trimmed[run:trimmed.length()].trim()
+        fence_is_mermaid = ch == 96 && info == "mermaid"
+        if fence_is_mermaid {
+          start_line = line_no
+          buf = ""
+        }
+      }
+    } else {
+      let mut run = 0
+      while run < trimmed.length() && trimmed.at(run).to_int() == fence_char {
+        run = run + 1
+      }
+      let mut closes = run >= fence_len
+      if closes {
+        let mut k = run
+        while k < trimmed.length() {
+          let code = trimmed.at(k).to_int()
+          if code != 32 && code != 9 {
+            closes = false
+            break
+          }
+          k = k + 1
+        }
+      }
+      if closes {
+        if fence_is_mermaid {
+          match parse_mermaid(buf) {
+            Ok(_) => ()
+            Err(e) =>
+              errors.push(
+                ValidationIssue::make(
+                  MermaidInvalid,
+                  "mermaid[" + block_index.to_string() + "]",
+                  "mermaid block at line " +
+                  start_line.to_string() +
+                  ": " +
+                  e.message(),
+                ),
+              )
+          }
+          block_index = block_index + 1
+        }
+        in_fence = false
+        fence_is_mermaid = false
+        buf = ""
+      } else if fence_is_mermaid {
+        buf = buf + raw.to_owned() + "\n"
+      }
+    }
+  }
+  if in_fence && fence_is_mermaid {
+    errors.push(
+      ValidationIssue::make(
+        MermaidUnterminated,
+        "mermaid[" + block_index.to_string() + "]",
+        "unterminated mermaid block at line " + start_line.to_string(),
+      ),
+    )
+  }
+  ValidationReport::{ errors, warnings: [], source_exemption: None, }
+}

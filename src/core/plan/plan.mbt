@@ -77,6 +77,7 @@ pub fn plan(
     }
   }
   let depths = compute_depths(graph, seeds)
+  let max_deep = input.max_deep_packages()
 
   // Sanitise negatives.
   let bpt = if bytes_per_token < 0.0 { 0.0 } else { bytes_per_token }
@@ -99,16 +100,73 @@ pub fn plan(
     }
     let tok = estimate_tokens(snapshot, root, kind, bpt)
     let cost = estimate_cost_cents(tok, prc)
-    all_plan.push(PagePlan::{
-      package_root: root,
-      page_kind: kind,
-      priority: kind.priority_rank(),
-      token_estimate: tok,
-      cost_estimate_cents: cost,
-      included: true,
-      include_reason: include_reason_for(kind),
-      exclude_reason: None,
-    })
+    let role = @graph.classify_package_role(root.to_string())
+    let manifest_backed = match graph.find_node(root) {
+      Some(node) =>
+        match node.kind() {
+          @graph.PackageKind::Manifest => true
+          _ => false
+        }
+      None => false
+    }
+    if !(role is @graph.Product) && manifest_backed {
+      all_plan.push(
+        build_page_plan(
+          snapshot,
+          graph,
+          root,
+          kind,
+          tok,
+          cost,
+          false,
+          include_reason_for(kind),
+          Some(
+            "package role " +
+            role.label() +
+            " does not produce module pages (L1-7)",
+          ),
+          false,
+        ),
+      )
+    } else if max_deep > 0 && package_path_depth(root) > max_deep {
+      all_plan.push(
+        build_page_plan(
+          snapshot,
+          graph,
+          root,
+          kind,
+          tok,
+          cost,
+          false,
+          include_reason_for(kind),
+          Some(
+            "package depth exceeds monorepo.max_deep_packages=" +
+            max_deep.to_string(),
+          ),
+          false,
+        ),
+      )
+    } else {
+      let thin = is_thin_package(snapshot, graph, root, kind)
+      all_plan.push(
+        build_page_plan(
+          snapshot,
+          graph,
+          root,
+          kind,
+          tok,
+          cost,
+          !thin,
+          include_reason_for(kind),
+          if thin {
+            Some("thin package merged into parent page")
+          } else {
+            None
+          },
+          thin,
+        ),
+      )
+    }
     plan_depth.push(d)
   }
 
@@ -125,16 +183,20 @@ pub fn plan(
     }
     let tok = estimate_tokens(snapshot, root, kind, bpt)
     let cost = estimate_cost_cents(tok, prc)
-    all_plan.push(PagePlan::{
-      package_root: root,
-      page_kind: kind,
-      priority: kind.priority_rank(),
-      token_estimate: tok,
-      cost_estimate_cents: cost,
-      included: false,
-      include_reason: include_reason_for(kind),
-      exclude_reason: Some("excluded by scope policy"),
-    })
+    all_plan.push(
+      build_page_plan(
+        snapshot,
+        graph,
+        root,
+        kind,
+        tok,
+        cost,
+        false,
+        include_reason_for(kind),
+        Some("excluded by scope policy"),
+        false,
+      ),
+    )
     plan_depth.push(d)
   }
 
@@ -184,7 +246,10 @@ pub fn plan(
   }
 
   // Step 7: monotonic shrink against budget.
-  let (shrunk, shrink_reason) = shrink(sorted_pages, sorted_depths, budget)
+  let (shrunk_raw, shrink_reason) = shrink(sorted_pages, sorted_depths, budget)
+  // Step 7b: populate the documentation tree (L1-3/L1-4): parent/children
+  // links over included pages, path-style tree ids and deterministic order.
+  let shrunk = attach_tree_links(shrunk_raw)
 
   // Step 8: sum totals.
   let mut total_tokens : Int64 = 0
@@ -210,4 +275,280 @@ pub fn plan(
     total_tokens,
     total_cost_cents: total_cost,
   }
+}
+
+///|
+/// Count eligible files and bytes directly scoped to a package root.
+fn package_file_stats(
+  snapshot : @model.Snapshot,
+  root : @graph.PackagePath,
+) -> (Int32, Int64) {
+  let root_str = root.to_string()
+  let mut files : Int32 = 0
+  let mut bytes : Int64 = 0
+  for entry in snapshot.entries() {
+    if !entry.eligible() {
+      continue
+    }
+    let p = entry.path().to_string()
+    let under = if root_str.length() == 0 {
+      true
+    } else {
+      p == root_str || p.has_prefix(root_str + "/")
+    }
+    if under {
+      files = files + 1
+      bytes = bytes + entry.size().to_int64()
+    }
+  }
+  (files, bytes)
+}
+
+///|
+/// L1-8 thin-package rule: a non-root manifest package with at most one
+/// eligible file and at most 4 KiB of content is merged into its parent page
+/// instead of getting a dedicated page. Degraded directory-fallback packages
+/// and architecture/entry packages are never treated as thin.
+fn is_thin_package(
+  snapshot : @model.Snapshot,
+  graph : @graph.PackageGraph,
+  root : @graph.PackagePath,
+  kind : PageKind,
+) -> Bool {
+  if root.is_root() {
+    return false
+  }
+  match kind {
+    Architecture | Entry => return false
+    _ => ()
+  }
+  match graph.find_node(root) {
+    None => return false
+    Some(node) =>
+      match node.kind() {
+        @graph.PackageKind::Manifest => ()
+        _ => return false
+      }
+  }
+  let (files, bytes) = package_file_stats(snapshot, root)
+  files <= 1 && bytes <= 4096L
+}
+
+///|
+/// Construct a structured PagePlan for a package: documentation kind,
+/// hierarchy parent/section path and thin-package flag (L1-3/L1-4/L1-8).
+fn build_page_plan(
+  snapshot : @model.Snapshot,
+  graph : @graph.PackageGraph,
+  root : @graph.PackagePath,
+  kind : PageKind,
+  tok : Int64,
+  cost : Int64,
+  included : Bool,
+  include_reason : String,
+  exclude_reason : String?,
+  thin : Bool,
+) -> PagePlan {
+  let root_str = root.to_string()
+  let doc_kind = if root_str.length() == 0 {
+    @document.DocKind::Overview
+  } else {
+    match kind {
+      Architecture => @document.DocKind::Architecture
+      _ => @document.DocKind::Module
+    }
+  }
+  let parent_id = if root_str.length() == 0 { None } else { Some("overview") }
+  let section_path = if root_str.length() == 0 {
+    "overview"
+  } else {
+    match kind {
+      Architecture => "architecture/" + root_str
+      _ => "modules/" + root_str
+    }
+  }
+  let _ = snapshot
+  let _ = graph
+  PagePlan::{
+    package_root: root,
+    page_kind: kind,
+    priority: kind.priority_rank(),
+    token_estimate: tok,
+    cost_estimate_cents: cost,
+    included,
+    include_reason,
+    exclude_reason,
+    doc_kind,
+    parent_id,
+    children: [],
+    section_path,
+    thin,
+    role: @graph.classify_package_role(root_str),
+  }
+}
+
+///|
+/// Stable outward tree page id for one plan page (L1-4 path-style slug):
+/// root `overview`, architecture pages `architecture/<root>`, module pages
+/// `modules/<root>`.
+fn tree_id_of(page : PagePlan) -> String {
+  page.section_path()
+}
+
+///|
+/// Whether an included page is a candidate ancestor for `root` by package
+/// path prefix (longest prefix wins, root page excluded from prefix match).
+fn ancestor_tree_id(
+  pages : Array[PagePlan],
+  root : String,
+  architecture_id : String?,
+  overview_id : String?,
+) -> String? {
+  let mut best_root = ""
+  let mut best_id : String? = None
+  for candidate in pages {
+    if !candidate.included() {
+      continue
+    }
+    let cand_root = candidate.package_root().to_string()
+    if cand_root.length() == 0 || cand_root == root {
+      continue
+    }
+    if root.has_prefix(cand_root + "/") &&
+      cand_root.length() > best_root.length() {
+      best_root = cand_root
+      best_id = Some(tree_id_of(candidate))
+    }
+  }
+  match best_id {
+    Some(id) => Some(id)
+    None =>
+      match architecture_id {
+        Some(id) => Some(id)
+        None => overview_id
+      }
+  }
+}
+
+///|
+/// Copy one PagePlan with tree links populated, preserving every other field.
+fn page_with_tree(
+  page : PagePlan,
+  parent_id : String?,
+  children : Array[String],
+) -> PagePlan {
+  PagePlan::{
+    package_root: page.package_root,
+    page_kind: page.page_kind,
+    priority: page.priority,
+    token_estimate: page.token_estimate,
+    cost_estimate_cents: page.cost_estimate_cents,
+    included: page.included,
+    include_reason: page.include_reason,
+    exclude_reason: page.exclude_reason,
+    doc_kind: page.doc_kind,
+    parent_id,
+    children,
+    section_path: page.section_path,
+    thin: page.thin,
+    role: page.role,
+  }
+}
+
+///|
+/// Build deterministic parent/children links over the planned pages. Included
+/// pages form the tree; excluded pages keep their position but carry no
+/// parent/child links beyond their own structural `section_path`.
+fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
+  let mut overview_id : String? = None
+  let mut architecture_id : String? = None
+  for page in pages {
+    if !page.included() {
+      continue
+    }
+    match page.doc_kind() {
+      @document.DocKind::Overview =>
+        if overview_id == None {
+          overview_id = Some(tree_id_of(page))
+        }
+      @document.DocKind::Architecture =>
+        if architecture_id == None {
+          architecture_id = Some(tree_id_of(page))
+        }
+      _ => ()
+    }
+  }
+  let parents : Array[String?] = []
+  let children : Array[Array[String]] = []
+  let mut i = 0
+  while i < pages.length() {
+    let page = pages[i]
+    if !page.included() {
+      parents.push(None)
+    } else if page.package_root().is_root() {
+      parents.push(None)
+    } else {
+      let parent = ancestor_tree_id(
+        pages,
+        page.package_root().to_string(),
+        architecture_id,
+        overview_id,
+      )
+      let norm = match parent {
+        Some(id) => if id == tree_id_of(page) { overview_id } else { Some(id) }
+        None => None
+      }
+      parents.push(norm)
+    }
+    children.push([])
+    i = i + 1
+  }
+  // Second pass: append child ids to their parent in deterministic tree-id
+  // order (sort by tree id string before appending).
+  let child_ids : Array[String] = []
+  let mut idx = 0
+  while idx < pages.length() {
+    if pages[idx].included() {
+      child_ids.push(tree_id_of(pages[idx]))
+    }
+    idx = idx + 1
+  }
+  child_ids.sort()
+  for child_id in child_ids {
+    let mut pi = 0
+    while pi < pages.length() {
+      if pages[pi].included() && tree_id_of(pages[pi]) == child_id {
+        match parents[pi] {
+          Some(parent) => {
+            let mut pidx = 0
+            while pidx < pages.length() {
+              if pages[pidx].included() && tree_id_of(pages[pidx]) == parent {
+                children[pidx].push(child_id)
+              }
+              pidx = pidx + 1
+            }
+          }
+          None => ()
+        }
+      }
+      pi = pi + 1
+    }
+  }
+  let out : Array[PagePlan] = []
+  let mut k = 0
+  while k < pages.length() {
+    out.push(page_with_tree(pages[k], parents[k], children[k]))
+    k = k + 1
+  }
+  out
+}
+
+///|
+/// Path-segment depth of a package root (`""` -> 0, `a/b` -> 2).
+fn package_path_depth(root : @graph.PackagePath) -> Int32 {
+  let text = root.to_string()
+  if text.length() == 0 {
+    return 0
+  }
+  text.split("/").count()
 }

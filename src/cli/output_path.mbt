@@ -182,6 +182,39 @@ pub fn resolve_output_target(raw : String) -> Result[OutputTarget, String] {
 }
 
 ///|
+/// Resolve `--out` and reject combinations that would render relative source
+/// citations against the wrong repository root.
+///
+/// Relative source links (`--source-links relative`, the default) are
+/// repository-relative paths such as `../../src/a.mbt`; they only denote the
+/// analysed repository when the output directory lives inside it, i.e. when
+/// the resolved workspace root is the current directory (`"."`). An absolute or
+/// otherwise external `--out` has a different parent root, so silently emitting
+/// those links would point at unrelated files; refuse it with exit 2 and name
+/// the two valid alternatives (relative `--out` or `--source-links none|remote`).
+pub fn resolve_output_target_for_source_links(
+  raw : String,
+  source_links : String?,
+) -> Result[OutputTarget, String] {
+  let target = match resolve_output_target(raw) {
+    Ok(t) => t
+    Err(e) => return Err(e)
+  }
+  let wants_relative = match source_links {
+    None => true
+    Some(spec) => spec.length() == 0 || spec == "relative"
+  }
+  if wants_relative && target.workspace_root != "." {
+    return Err(
+      "--out '" +
+      raw +
+      "' is an absolute or external output directory; it cannot be combined with relative source links because the relative path prefix would resolve against the wrong root. Use a relative --out inside the repository (for example --out wiki), or pass --source-links none or --source-links remote",
+    )
+  }
+  Ok(target)
+}
+
+///|
 /// Join a workspace root with a relative fs path for the entry-layer reads
 /// (published page index). The artifact targets stay root-relative.
 pub fn op_fs_path(root : String, relative : String) -> String {

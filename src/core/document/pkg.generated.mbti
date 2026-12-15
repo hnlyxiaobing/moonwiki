@@ -7,17 +7,39 @@ import {
 }
 
 // Values
-pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"page_id\",\"confidence\",\"blocks\"],\"properties\":{\"schema_version\":{\"const\":1},\"page_id\":{\"type\":\"string\",\"minLength\":1},\"confidence\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"]},\"blocks\":{\"type\":\"array\",\"items\":{\"oneOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"level\",\"text\"],\"properties\":{\"type\":{\"const\":\"heading\"},\"level\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"claim\"},\"kind\":{\"type\":\"string\",\"enum\":[\"fact\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"text\"],\"properties\":{\"type\":{\"const\":\"paragraph\"},\"text\":{\"type\":\"string\",\"minLength\":1}}}]}}}}"
+pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"page_id\",\"confidence\",\"blocks\"],\"properties\":{\"schema_version\":{\"const\":1},\"page_id\":{\"type\":\"string\",\"minLength\":1},\"confidence\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"]},\"blocks\":{\"type\":\"array\",\"items\":{\"oneOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"level\",\"text\"],\"properties\":{\"type\":{\"const\":\"heading\"},\"level\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"claim\"},\"kind\":{\"type\":\"string\",\"enum\":[\"fact\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"text\"],\"properties\":{\"type\":{\"const\":\"paragraph\"},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"source\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"mermaid\"},\"source\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"headers\",\"rows\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"table\"},\"headers\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"language\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"code\"},\"language\":{\"type\":\"string\"},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"ordered\",\"items\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"list\"},\"ordered\":{\"type\":\"boolean\"},\"items\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"callout\"},\"kind\":{\"type\":\"string\",\"enum\":[\"note\",\"warning\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"toc\"}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"citation\"},\"evidence_ids\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}}}}]}}}}"
+
+pub fn apply_page_template(PageIr, DocKind, evidence_id? : String, diagram_source? : String) -> Result[PageIr, DocumentError]
+
+pub fn doc_kind_for_tree_path(String) -> DocKind?
 
 pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
 
+pub fn relative_source_prefix(Int32, Int32) -> String
+
+pub fn render_contract_check(PageIr, DocKind) -> ValidationReport
+
+pub fn template_diagram_source(DocKind) -> String
+
 pub fn validate_frontmatter(FrontmatterDraft, RenderContext) -> ValidationReport
 
+pub fn validate_frontmatter_shape(FrontmatterDraft) -> ValidationReport
+
 pub fn validate_markdown_links(String, Array[String]) -> ValidationReport
+
+pub fn validate_markdown_mermaid(String) -> ValidationReport
+
+pub fn validate_page_contract(PageIr, DocKind, markdown? : String, context? : RenderContext, evidence? : Array[@model.Evidence], available_sources? : Int32) -> ValidationReport
 
 pub fn validate_references(PageIr, @model.Snapshot, Array[@model.Evidence]) -> ValidationReport
 
 pub fn validate_references_with_available_sources(PageIr, @model.Snapshot, Array[@model.Evidence], Int32) -> ValidationReport
+
+pub fn validate_rendered_frontmatter(String, RenderContext) -> ValidationReport
+
+pub fn validate_rendered_frontmatter_if_present_shape(String) -> ValidationReport
+
+pub fn validate_rendered_frontmatter_shape(String) -> ValidationReport
 
 // Errors
 
@@ -27,7 +49,34 @@ pub(all) enum Block {
   Heading(HeadingBlock)
   Claim(ClaimBlock)
   Paragraph(ParagraphBlock)
+  Mermaid(MermaidBlock)
+  Table(TableBlock)
+  Code(CodeBlock)
+  List(ListBlock)
+  Callout(CalloutBlock)
+  Toc
+  Citation(CitationBlock)
 }
+pub fn Block::evidence_ids(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub struct CalloutBlock {
+  kind : CalloutKind
+  text : String
+  evidence_ids : Array[String]
+}
+pub fn CalloutBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn CalloutBlock::kind(Self) -> CalloutKind
+pub fn CalloutBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CalloutKind {
+  Note
+  Warning
+  Inference
+}
+pub fn CalloutKind::parse(String) -> Result[Self, DocumentError]
+pub fn CalloutKind::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct Citation {
@@ -37,6 +86,12 @@ pub struct Citation {
 pub fn Citation::href(Self) -> String?
 pub fn Citation::label(Self) -> String
 pub fn Citation::render(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct CitationBlock {
+  evidence_ids : Array[String]
+}
+pub fn CitationBlock::evidence_ids(Self) -> ArrayView[String]
 
 #derive(Eq, @debug.Debug)
 pub struct ClaimBlock {
@@ -56,6 +111,16 @@ pub(all) enum ClaimKind {
 pub fn ClaimKind::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct CodeBlock {
+  language : String
+  text : String
+  evidence_ids : Array[String]
+}
+pub fn CodeBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn CodeBlock::language(Self) -> String
+pub fn CodeBlock::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Confidence {
   High
   Medium
@@ -63,6 +128,28 @@ pub(all) enum Confidence {
 }
 pub fn Confidence::parse(String) -> Result[Self, DocumentError]
 pub fn Confidence::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DocKind {
+  Overview
+  Architecture
+  Layer
+  Module
+  Flow
+  Api
+  Config
+  Ops
+  Testing
+  Glossary
+  Faq
+  Coverage
+  Index
+}
+pub fn DocKind::min_chars(Self) -> Int32
+pub fn DocKind::min_diagrams(Self) -> Int32
+pub fn DocKind::min_sources(Self) -> Int32
+pub fn DocKind::required_sections(Self) -> Array[String]
+pub fn DocKind::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub enum DocumentError {
@@ -78,6 +165,8 @@ pub enum DocumentError {
   UnknownBlockType(String)
   HeadingLevelOutOfRange(Int32)
   InvalidClaimKind(String)
+  InvalidCalloutKind(String)
+  InvalidTableShape(String)
   EmptyText(String)
   InvalidText(String)
   InvalidEvidenceId(String)
@@ -131,6 +220,24 @@ pub fn LinkResolver::mode(Self) -> SourceLinkMode
 pub fn LinkResolver::resolve(Self, @model.Evidence) -> Result[Citation, DocumentError]
 
 #derive(Eq, @debug.Debug)
+pub struct ListBlock {
+  ordered : Bool
+  items : Array[String]
+  evidence_ids : Array[String]
+}
+pub fn ListBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn ListBlock::items(Self) -> ArrayView[String]
+pub fn ListBlock::ordered(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct MermaidBlock {
+  diagram : MermaidDiagram
+  evidence_ids : Array[String]
+}
+pub fn MermaidBlock::diagram(Self) -> MermaidDiagram
+pub fn MermaidBlock::evidence_ids(Self) -> ArrayView[String]
+
+#derive(Eq, @debug.Debug)
 pub struct MermaidDiagram {
   kind : MermaidKind
   lines : Array[String]
@@ -167,11 +274,15 @@ pub struct PageIr {
   blocks : Array[Block]
 }
 pub fn PageIr::blocks(Self) -> ArrayView[Block]
+pub fn PageIr::cited_evidence_ids(Self) -> Array[String]
 pub fn PageIr::confidence(Self) -> Confidence
+pub fn PageIr::from_blocks(String, Confidence, Array[Block]) -> Result[Self, DocumentError]
 pub fn PageIr::page_id(Self) -> String
 pub fn PageIr::parse_json(String) -> Result[Self, DocumentError]
 pub fn PageIr::render_body(Self) -> String
+pub fn PageIr::render_body_with_citations(Self, LinkResolver, Array[@model.Evidence]) -> Result[String, DocumentError]
 pub fn PageIr::schema_version(Self) -> Int32
+pub fn PageIr::to_json(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct ParagraphBlock {
@@ -200,6 +311,7 @@ pub fn RenderContext::model(Self) -> String
 pub fn RenderContext::order(Self) -> Int32
 pub fn RenderContext::render_frontmatter(Self) -> String
 pub fn RenderContext::render_page(Self, PageIr) -> String
+pub fn RenderContext::render_page_with_citations(Self, PageIr, LinkResolver, Array[@model.Evidence]) -> Result[String, DocumentError]
 pub fn RenderContext::slug(Self) -> @model.RepoPath
 pub fn RenderContext::sources(Self) -> ArrayView[@model.RepoPath]
 pub fn RenderContext::title(Self) -> String
@@ -225,6 +337,16 @@ pub fn SourceLinkMode::parse(String) -> Result[Self, DocumentError]
 pub fn SourceLinkMode::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct TableBlock {
+  headers : Array[String]
+  rows : Array[Array[String]]
+  evidence_ids : Array[String]
+}
+pub fn TableBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn TableBlock::headers(Self) -> ArrayView[String]
+pub fn TableBlock::rows(Self) -> ArrayView[Array[String]]
+
+#derive(Eq, @debug.Debug)
 pub(all) enum ValidationCode {
   FactWithoutEvidence
   UnknownEvidenceId
@@ -238,6 +360,16 @@ pub(all) enum ValidationCode {
   FrontmatterSystemOverride
   FrontmatterUnknownField
   UnsafeLink
+  MermaidInvalid
+  MermaidUnterminated
+  FrontmatterMalformed
+  ContractMissingSection
+  ContractMissingDiagram
+  ContractDiagramWithoutEvidence
+  ContractInsufficientSources
+  ContractTooShort
+  ContractMissingToc
+  ContractTocMismatch
 }
 pub fn ValidationCode::severity(Self) -> ValidationSeverity
 pub fn ValidationCode::to_string(Self) -> String

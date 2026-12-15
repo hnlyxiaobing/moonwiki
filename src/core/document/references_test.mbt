@@ -371,3 +371,55 @@ test "page-scoped reference validation accepts five distinct paths in the page s
   assert_true(report.is_ok(), msg=report.render())
   assert_true(report.source_exemption() is None, msg="no waiver needed")
 }
+
+///|
+test "reference validation counts sources cited by extended blocks" {
+  let pool = [
+    ref_evidence("ev_0", 0),
+    ref_evidence("ev_1", 1),
+    ref_evidence("ev_2", 2),
+    ref_evidence("ev_3", 3),
+    ref_evidence("ev_4", 4),
+  ]
+  let json = "{\"schema_version\":1,\"page_id\":\"page/one\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev_0\"]}," +
+    "{\"type\":\"table\",\"headers\":[\"A\"],\"rows\":[[\"1\"]],\"evidence_ids\":[\"ev_1\"]}," +
+    "{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"x\",\"evidence_ids\":[\"ev_2\"]}," +
+    "{\"type\":\"list\",\"ordered\":false,\"items\":[\"a\"],\"evidence_ids\":[\"ev_3\"]}," +
+    "{\"type\":\"callout\",\"kind\":\"note\",\"text\":\"t\",\"evidence_ids\":[\"ev_4\"]}," +
+    "{\"type\":\"citation\",\"evidence_ids\":[\"ev_0\"]}]}"
+  let page = match @document.PageIr::parse_json(json) {
+    Ok(p) => p
+    Err(e) =>
+      abort("test fixture: legal extended page rejected: " + e.message())
+  }
+  let report = @document.validate_references(page, ref_snapshot(6), pool)
+  assert_true(report.is_ok(), msg=report.render())
+  assert_true(report.warnings().length() == 0, msg=report.render())
+  assert_true(report.source_exemption() is None, msg="five distinct sources")
+}
+
+///|
+test "reference validation reports unknown ids in extended blocks with location" {
+  let json = "{\"schema_version\":1,\"page_id\":\"page/one\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev_missing\"]}," +
+    "{\"type\":\"table\",\"headers\":[\"A\"],\"rows\":[[\"1\"]],\"evidence_ids\":[\"ev_0\"]}]}"
+  let page = match @document.PageIr::parse_json(json) {
+    Ok(p) => p
+    Err(e) =>
+      abort("test fixture: legal extended page rejected: " + e.message())
+  }
+  let report = @document.validate_references(page, ref_snapshot(5), [
+    ref_evidence("ev_0", 0),
+  ])
+  assert_true(
+    ref_has_error(report, @document.ValidationCode::UnknownEvidenceId),
+    msg=report.render(),
+  )
+  assert_true(
+    report.render().contains("blocks[1].evidence_ids[0]"),
+    msg=report.render(),
+  )
+}

@@ -132,6 +132,10 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
     cfg_max_pages: None,
+    cfg_max_deep_packages: None,
+    cfg_require_citations: None,
+    cfg_require_mermaid_check: None,
+    cfg_coverage_warn_below: None,
     price_per_1k: None,
   }
 }
@@ -184,6 +188,10 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
     cfg_max_pages: None,
+    cfg_max_deep_packages: None,
+    cfg_require_citations: None,
+    cfg_require_mermaid_check: None,
+    cfg_coverage_warn_below: None,
     price_per_1k: None,
   }
 }
@@ -433,6 +441,50 @@ fn build_generate_options(
 }
 
 ///|
+/// Parse a repository-config coverage ratio ("0.9", "1") into a Double in
+/// [0, 1]; invalid or absent values fall back to the documented default.
+fn parse_coverage_ratio(raw : String?, fallback : Double) -> Double {
+  match raw {
+    None => fallback
+    Some(text) => {
+      let s = text.trim().to_owned()
+      if s.length() == 0 {
+        return fallback
+      }
+      let mut whole : Int64 = 0L
+      let mut frac : Int64 = 0L
+      let mut frac_digits = 0
+      let mut scale : Int64 = 1L
+      let mut seen_dot = false
+      for c in s {
+        if c == '.' && !seen_dot {
+          seen_dot = true
+        } else if c >= '0' && c <= '9' {
+          let d = (c.to_int() - '0'.to_int()).to_int64()
+          if seen_dot {
+            if frac_digits < 6 {
+              frac = frac * 10L + d
+              scale = scale * 10L
+              frac_digits = frac_digits + 1
+            }
+          } else {
+            whole = whole * 10L + d
+          }
+        } else {
+          return fallback
+        }
+      }
+      let value = whole.to_double() + frac.to_double() / scale.to_double()
+      if value < 0.0 || value > 1.0 {
+        fallback
+      } else {
+        value
+      }
+    }
+  }
+}
+
+///|
 /// Apply the M2 budget / scope / source-link flags on top of the base options.
 /// The primitive flag strings are converted by the api boundary, never here
 /// (the cli must not construct app/core policy values itself).
@@ -459,6 +511,24 @@ fn build_generate_options_for_source(
     ..base,
     dry_run: f.dry_run,
     tool_version: "moonwiki " + CLI_VERSION,
+    max_deep_packages: match f.cfg_max_deep_packages {
+      Some(v) => if v > 0 { v } else { 8 }
+      None => 8
+    },
+    output_dir_depth: if validate_path_depth(f.out) > 0 {
+      validate_path_depth(f.out)
+    } else {
+      1
+    },
+    require_citations: match f.cfg_require_citations {
+      Some(v) => v
+      None => true
+    },
+    require_mermaid_check: match f.cfg_require_mermaid_check {
+      Some(v) => v
+      None => true
+    },
+    coverage_warn_below: parse_coverage_ratio(f.cfg_coverage_warn_below, 0.9),
   }
   // Hard caps (product-spec §6.2/§6.5/§10.2):
   //   * --max-tokens is always available and does not depend on a price table;
@@ -1036,6 +1106,10 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     cfg_max_files: f.cfg_max_files,
     cfg_max_size_bytes: f.cfg_max_size_bytes,
     cfg_max_pages: f.cfg_max_pages,
+    cfg_max_deep_packages: f.cfg_max_deep_packages,
+    cfg_require_citations: f.cfg_require_citations,
+    cfg_require_mermaid_check: f.cfg_require_mermaid_check,
+    cfg_coverage_warn_below: f.cfg_coverage_warn_below,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1106,6 +1180,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --verbose           verbose diagnostics (stderr)")
   io.err("  --no-progress       suppress human progress status lines")
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
+  io.err(
+    "  validate --strict   fail on warnings, unverified pages or missing/invalid frontmatter",
+  )
   io.err("")
   io.err(
     "EXIT CODES (product-spec 搂6.4): 0 ok | 2 arg/config | 3 repo access |",
@@ -1646,6 +1723,54 @@ fn find_page_ir(ir_by_page : Array[(String, String)], name : String) -> String? 
 }
 
 ///|
+/// Navigation/aggregate artifacts are not content pages: they carry no
+/// frontmatter and no PageIr sidecar. `validate` still allows links to them,
+/// but page-level reference/frontmatter checks (including `--strict`) apply
+/// only to wiki content pages.
+fn is_validate_auxiliary(name : String, content : String) -> Bool {
+  name == "SUMMARY.md" ||
+  name == "coverage.md" ||
+  name == "wiki.md" ||
+  is_directory_index_content(content)
+}
+
+///|
+/// Number of path segments in a relative path (`""` -> 0, `wiki` -> 1,
+/// `wiki/modules/a` -> 3).
+fn validate_path_depth(path : String) -> Int32 {
+  let normalized = path.replace_all(old="\\", new="/")
+  let mut depth : Int32 = 0
+  for raw in normalized.split("/") {
+    let seg = raw.trim()
+    if seg.length() == 0 || seg == "." {
+      continue
+    }
+    depth = depth + 1
+  }
+  depth
+}
+
+///|
+/// Number of directory segments above a relative file path
+/// (`overview/overview.md` -> 1, `modules/packages/a/a.md` -> 3,
+/// `page.md` -> 0).
+fn validate_file_dir_depth(name : String) -> Int32 {
+  let mut last = -1
+  let mut i = 0
+  while i < name.length() {
+    if name.at(i) == '/' {
+      last = i
+    }
+    i = i + 1
+  }
+  if last < 0 {
+    0
+  } else {
+    validate_path_depth(name[0:last].to_owned())
+  }
+}
+
+///|
 /// Drive `validate` against an injected session + control + file system.
 ///
 /// The frozen v2 contract exposes `ValidateOptions` but not the
@@ -1705,9 +1830,9 @@ pub fn[
   // Source-link allowlist: every eligible path in the same snapshot. A link
   // outside it is a forged/model-created citation and blocks (exit 6).
   let allowed = @session.eligible_paths_of_index(index_report)
-  // Read wiki pages from the output directory (entry-zone I/O via the fs trait).
-  let names = match fs.list_dir(f.out) {
-    Ok(ns) => ns
+  // Read wiki pages from the output directory (nested tree layout included).
+  let files = match fs.list_dir(f.out) {
+    Ok(_) => list_files_recursive(fs, f.out)
     Err(NotFound) => {
       io.err(
         "warning: no wiki directory found at " + f.out + "; nothing to validate",
@@ -1718,34 +1843,63 @@ pub fn[
   }
   let page_pairs : Array[(String, String)] = []
   let ir_by_page : Array[(String, String)] = []
-  for name in names {
+  // Citation links are rendered relative to each page directory; collect the
+  // distinct depths present in this output directory and allowlist all of
+  // them (runtime prefix stems from the default one-segment `--out` root).
+  let out_depth = validate_path_depth(f.out)
+  let citation_depths : Array[Int32] = []
+  for (name, content) in files {
     if name.has_suffix(".md") {
       // Intra-wiki navigation links (SUMMARY.md -> page files) are legitimate
       // allowed targets alongside the source evidence paths.
       allowed.push(name)
-      match fs.read_file(f.out + "/" + name) {
-        Ok(content) => page_pairs.push((name, content))
-        Err(_) => io.err("warning: skipped unreadable page " + name)
-      }
-      // Audit P0-2: load the PageIr sidecar written by generate/update so the
-      // reference validator can check the same IR the page was rendered from.
-      let base = name[0:name.length() - 3].to_owned()
-      match fs.read_file(workspace_ir_dir + "/" + base + ".json") {
-        Ok(json) => ir_by_page.push((name, json))
-        Err(_) => ()
+      if !is_validate_auxiliary(name, content) {
+        page_pairs.push((name, content))
+        let page_dir_depth = validate_file_dir_depth(name)
+        let mut seen_depth = false
+        for existing in citation_depths {
+          if existing == page_dir_depth {
+            seen_depth = true
+            break
+          }
+        }
+        if !seen_depth {
+          citation_depths.push(page_dir_depth)
+        }
+        // Audit P0-2: load the PageIr sidecar written by generate/update so the
+        // reference validator can check the same IR the page was rendered from.
+        let base = name[0:name.length() - 3].to_owned()
+        match fs.read_file(workspace_ir_dir + "/" + base + ".json") {
+          Ok(json) => ir_by_page.push((name, json))
+          Err(_) => ()
+        }
       }
     }
   }
-  // Product-spec 搂8.3: the frozen validate use case checks links/references but
-  // not Mermaid, so the entry layer validates every mermaid fence itself. A
-  // rejected chart blocks the wiki (exit 6), matching AC-7.
-  let mermaid_errors : Array[String] = []
-  for pair in page_pairs {
-    let errors = @session.mermaid_fence_errors(pair.1)
-    for error in errors {
-      mermaid_errors.push(pair.0 + ": " + error)
+  for depth in citation_depths {
+    for
+      href in @session.relative_citation_hrefs_for_page(
+        index_report.evidence,
+        out_depth,
+        depth,
+      ) {
+      let mut seen_href = false
+      for existing in allowed {
+        if existing == href {
+          seen_href = true
+          break
+        }
+      }
+      if !seen_href {
+        allowed.push(href)
+      }
     }
   }
+  // Product-spec §8.3: Mermaid fence validation and rendered frontmatter
+  // shape validation now run inside the validate use case and are merged into
+  // its report. The entry layer only formats diagnostics and enforces
+  // `--strict` acceptance (no unverified pages, no warnings, no missing or
+  // malformed frontmatter).
   let opts = @session.ValidateOptions::{
     run_id: "moonwiki-validate",
     pages: page_pairs.map(fn(p) {
@@ -1759,22 +1913,112 @@ pub fn[
   }
   match session.validate(opts, rc) {
     Ok(report) => {
-      let mermaid_ok = mermaid_errors.length() == 0
-      let outcome = classify_validate_outcome(report.is_ok && mermaid_ok)
+      let error_messages = @session.validation_error_messages(report)
+      let warning_messages = @session.validation_warning_messages(report)
+      let strict_frontmatter_errors : Array[String] = []
+      let strict_frontmatter_pages : Array[String] = []
+      let strict_contract_errors : Array[String] = []
+      let strict_contract_pages : Array[String] = []
+      if f.strict {
+        for pair in page_pairs {
+          let details = @session.frontmatter_shape_errors(pair.1)
+          if details.length() > 0 {
+            let mut page_seen = false
+            for name in strict_frontmatter_pages {
+              if name == pair.0 {
+                page_seen = true
+              }
+            }
+            if !page_seen {
+              strict_frontmatter_pages.push(pair.0)
+            }
+          }
+          for detail in details {
+            let mut already = false
+            for message in error_messages {
+              if message == "frontmatter: " + detail {
+                already = true
+              }
+            }
+            if !already {
+              strict_frontmatter_errors.push(pair.0 + ": " + detail)
+            }
+          }
+          // Strict mode also enforces the page contract on content pages that
+          // carry a parseable PageIr sidecar (the same IR the page rendered
+          // from). Pages without a sidecar already fail strict as unverified.
+          match find_page_ir(ir_by_page, pair.0) {
+            Some(ir_json) => {
+              let contract_details = @session.page_contract_errors(
+                pair.0,
+                pair.1,
+                ir_json,
+                index_report.evidence,
+              )
+              if contract_details.length() > 0 {
+                strict_contract_pages.push(pair.0)
+                for detail in contract_details {
+                  strict_contract_errors.push(pair.0 + ": " + detail)
+                }
+              }
+            }
+            None => ()
+          }
+        }
+      }
+      let strict_failed = f.strict &&
+        (
+          report.unverified ||
+          warning_messages.length() > 0 ||
+          strict_frontmatter_errors.length() > 0 ||
+          strict_contract_errors.length() > 0
+        )
+      let effective_ok = report.is_ok && !strict_failed
+      let outcome = classify_validate_outcome(effective_ok)
       let mut error_pages : Int32 = 0
       for pr in report.page_results {
-        if !pr.is_ok {
+        let mut bad = !pr.is_ok
+        if f.strict {
+          if pr.unverified || pr.warning_count > 0 {
+            bad = true
+          }
+          for name in strict_frontmatter_pages {
+            if name == pr.page_id {
+              bad = true
+            }
+          }
+          for name in strict_contract_pages {
+            if name == pr.page_id {
+              bad = true
+            }
+          }
+        }
+        if bad {
           error_pages = error_pages + 1
         }
       }
-      for error in mermaid_errors {
-        io.err("error: mermaid: " + error)
+      for message in error_messages {
+        io.err("error: " + message)
+      }
+      for message in strict_frontmatter_errors {
+        io.err("error: frontmatter: " + message)
+      }
+      for message in strict_contract_errors {
+        io.err("error: contract: " + message)
+      }
+      if f.strict {
+        for message in warning_messages {
+          io.err("error: strict-warning: " + message)
+        }
+        if report.unverified {
+          io.err("error: strict: validation is unverified")
+        }
       }
       if f.json {
         io.out(
           validate_finished_json(
             report.run_id,
-            report.is_ok,
+            effective_ok,
             report.unverified,
             report.page_results.length(),
             error_pages,
@@ -1785,8 +2029,8 @@ pub fn[
         io.out("run_id: " + report.run_id)
         io.out("pages: " + report.page_results.length().to_string())
         io.out("error_pages: " + error_pages.to_string())
-        io.out("is_ok: " + report.is_ok.to_string())
-        if report.unverified {
+        io.out("is_ok: " + effective_ok.to_string())
+        if report.unverified && !f.strict {
           io.err(
             "warning: validation is unverified (no usable snapshot/evidence)",
           )

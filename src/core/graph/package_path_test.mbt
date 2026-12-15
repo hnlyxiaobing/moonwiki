@@ -94,8 +94,8 @@ test "is_skipped_evidence_path skips test, fixture and archive directories" {
     msg="fixtures directory",
   )
   assert_true(
-    @graph.is_skipped_evidence_path("tests/a_test.mbt"),
-    msg="tests directory",
+    !@graph.is_skipped_evidence_path("tests/a_test.mbt"),
+    msg="tests directory is allowed as evidence under L1-7",
   )
   assert_true(
     @graph.is_skipped_evidence_path("docs/tasks/old/t1.md"),

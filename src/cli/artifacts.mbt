@@ -38,6 +38,8 @@ struct NavEntry {
   title : String
   file : String
   markdown : String
+  tree_id : String
+  parent_id : String?
 }
 
 ///|
@@ -96,35 +98,267 @@ fn page_slug(page_id : String) -> String {
 }
 
 ///|
-/// Zero-pad a page ordinal to two digits (`0` -> `00`).
-fn page_ordinal(index : Int32) -> String {
-  if index < 10 {
-    "0" + index.to_string()
-  } else {
-    index.to_string()
+/// Stable path segments of a plan tree id (`modules/packages/a` ->
+/// `["modules", "packages", "a"]`). Every segment is slug-sanitized so a plan
+/// value can never escape the output directory.
+fn tree_segments(tree_id : String) -> Array[String] {
+  let segments : Array[String] = []
+  for raw in tree_id.split("/") {
+    let trimmed = raw.trim()
+    if trimmed.length() > 0 {
+      segments.push(page_slug(trimmed.to_owned()))
+    }
   }
+  if segments.length() == 0 {
+    segments.push("overview")
+  }
+  segments
+}
+
+///|
+/// Nested output path (relative to `out_dir`) for a tree page:
+/// `<tree_id>/<leaf>.md` (`overview/overview.md`,
+/// `modules/packages/a/a.md`).
+fn tree_page_file(tree_id : String) -> String {
+  let segments = tree_segments(tree_id)
+  let mut dir = ""
+  for i, segment in segments {
+    if i > 0 {
+      dir = dir + "/"
+    }
+    dir = dir + segment
+  }
+  let leaf = segments[segments.length() - 1]
+  dir + "/" + leaf + ".md"
+}
+
+///|
+/// PageIr sidecar path (repository-relative) mirroring the nested tree path.
+fn tree_page_ir_file(tree_id : String) -> String {
+  let rel = tree_page_file(tree_id)
+  let base = rel[0:rel.length() - 3].to_owned()
+  workspace_ir_dir + "/" + base + ".json"
+}
+
+///|
+/// Marker identifying generated same-name directory index pages (L1-4).
+let directory_index_marker : String = "<!-- moonwiki:directory-index -->"
+
+///|
+/// Whether Markdown content is a generated directory index page.
+pub fn is_directory_index_content(content : String) -> Bool {
+  content.has_prefix(directory_index_marker)
+}
+
+///|
+/// Directory portion of a relative file path (`a/b/c.md` -> `a/b`).
+fn artifact_dir_of(file : String) -> String {
+  let mut last = -1
+  let mut i = 0
+  while i < file.length() {
+    if file.at(i) == '/' {
+      last = i
+    }
+    i = i + 1
+  }
+  if last <= 0 {
+    ""
+  } else {
+    file[0:last].to_owned()
+  }
+}
+
+///|
+fn artifact_parent_dir(dir : String) -> String {
+  artifact_dir_of(dir)
+}
+
+///|
+fn artifact_relative_path(from_dir : String, target : String) -> String {
+  if from_dir.length() == 0 {
+    return target
+  }
+  let prefix = from_dir + "/"
+  if target.has_prefix(prefix) {
+    target[prefix.length():target.length()].to_owned()
+  } else {
+    target
+  }
+}
+
+///|
+/// Render a deterministic same-name directory index page listing the child
+/// directories (and their index/page files) directly under one output folder.
+fn render_directory_index(
+  dir : String,
+  children : Array[(String, String)],
+) -> String {
+  let mut leaf = dir
+  let mut slash = -1
+  let mut i = 0
+  while i < dir.length() {
+    if dir.at(i) == '/' {
+      slash = i
+    }
+    i = i + 1
+  }
+  if slash >= 0 {
+    leaf = dir[slash + 1:dir.length()].to_owned()
+  }
+  let mut out = directory_index_marker +
+    "\n\n# " +
+    leaf +
+    "\n\n" +
+    "Pages in this directory:\n\n"
+  for pair in children {
+    out = out + "- [" + pair.0 + "](" + pair.1 + ")\n"
+  }
+  out
+}
+
+///|
+/// Build same-name index pages for intermediate output directories that have
+/// no page of their own (`modules/modules.md`, `modules/packages/packages.md`).
+/// Directories already occupied by a page file are not duplicated.
+fn directory_index_artifacts(
+  out_dir : String,
+  entries : Array[NavEntry],
+) -> Array[@session.PublishArtifact] {
+  // Known directories: actual page directories first (plan order), then
+  // intermediate prefixes sorted by path.
+  let dir_paths : Array[String] = []
+  let dir_files : Array[String] = []
+  let dir_titles : Array[String] = []
+  let dir_is_page : Array[Bool] = []
+  let find_dir = fn(path : String) -> Int32 {
+    let mut i = 0
+    while i < dir_paths.length() {
+      if dir_paths[i] == path {
+        return i
+      }
+      i = i + 1
+    }
+    -1
+  }
+  for entry in entries {
+    let dir = artifact_dir_of(entry.file)
+    if dir.length() == 0 {
+      continue
+    }
+    if find_dir(dir) < 0 {
+      dir_paths.push(dir)
+      dir_files.push(entry.file)
+      dir_titles.push(entry.title)
+      dir_is_page.push(true)
+    }
+  }
+  for entry in entries {
+    let dir = artifact_dir_of(entry.file)
+    if dir.length() == 0 {
+      continue
+    }
+    let segments = dir.split("/")
+    let mut prefix = ""
+    let mut idx = 0
+    for segment in segments {
+      if idx > 0 {
+        prefix = prefix + "/"
+      }
+      prefix = prefix + segment.to_owned()
+      if find_dir(prefix) < 0 {
+        let leaf = prefix[prefix.length() - segment.length():prefix.length()].to_owned()
+        let index_file = prefix + "/" + page_slug(leaf) + ".md"
+        dir_paths.push(prefix)
+        dir_files.push(index_file)
+        dir_titles.push(leaf)
+        dir_is_page.push(false)
+      }
+      idx = idx + 1
+    }
+  }
+  let artifacts : Array[@session.PublishArtifact] = []
+  // Deterministic path order for intermediate index artifacts.
+  let order : Array[Int32] = []
+  let mut j = 0
+  while j < dir_paths.length() {
+    if !dir_is_page[j] {
+      order.push(j)
+    }
+    j = j + 1
+  }
+  order.sort_by(fn(a : Int32, b : Int32) -> Int32 {
+    let sa = dir_paths[a]
+    let sb = dir_paths[b]
+    if sa < sb {
+      -1
+    } else if sa > sb {
+      1
+    } else {
+      0
+    }
+  })
+  for idx in order {
+    let dir = dir_paths[idx]
+    let children : Array[(String, String)] = []
+    let mut c = 0
+    while c < dir_paths.length() {
+      let cand = dir_paths[c]
+      if cand != dir && artifact_parent_dir(cand) == dir {
+        children.push(
+          (dir_titles[c], artifact_relative_path(dir, dir_files[c])),
+        )
+      }
+      c = c + 1
+    }
+    children.sort_by(fn(a : (String, String), b : (String, String)) -> Int32 {
+      if a.1 < b.1 {
+        -1
+      } else if a.1 > b.1 {
+        1
+      } else if a.0 < b.0 {
+        -1
+      } else if a.0 > b.0 {
+        1
+      } else {
+        0
+      }
+    })
+    artifacts.push(@session.PublishArtifact::{
+      relative: out_dir + "/" + dir_files[idx],
+      content: render_directory_index(dir, children),
+    })
+  }
+  artifacts
 }
 
 ///|
 /// Collect the accepted pages in plan order, one artifact per page file.
 ///
-/// `--force` is accepted for forward compatibility; generation always writes
-/// its own output directory, and manual-edit preservation only applies to
-/// `update` (out of scope for this batch).
+/// Paths follow the plan document tree (L1-4): `<tree_id>/<leaf>.md`. The
+/// canonical page id (schema-v1 state) stays stable and is matched against the
+/// generated page; only the on-disk layout is path-style. The PageIr sidecar
+/// mirrors the same nesting under `.moonwiki/ir/`.
 fn artifact_pages(
   out_dir : String,
   report : @session.GenerateReport,
 ) -> (Array[@session.PublishArtifact], Array[NavEntry]) {
   let artifacts : Array[@session.PublishArtifact] = []
   let entries : Array[NavEntry] = []
-  let order = @session.plan_page_ids(report)
-  for page_id in order {
+  let tree = @session.generate_plan_tree(report)
+  for item in tree {
+    if !item.included() {
+      continue
+    }
+    let page_id = item.page_id()
+    let package_root = item.package_root()
+    let tree_id = item.tree_id()
     let mut found = false
     for page in report.pages {
-      if !found && page.success && page.package_root == page_id {
+      if !found &&
+        page.success &&
+        (page.package_root == package_root || page.page_id == page_id) {
         found = true
-        let base = page_ordinal(entries.length()) + "-" + page_slug(page_id)
-        let file = base + ".md"
+        let file = tree_page_file(tree_id)
         let path = out_dir + "/" + file
         artifacts.push(@session.PublishArtifact::{
           relative: path,
@@ -135,7 +369,7 @@ fn artifact_pages(
         match page.ir_json {
           Some(ir_json) =>
             artifacts.push(@session.PublishArtifact::{
-              relative: workspace_ir_dir + "/" + base + ".json",
+              relative: tree_page_ir_file(tree_id),
               content: ir_json,
             })
           None => ()
@@ -144,6 +378,8 @@ fn artifact_pages(
           title: page_title(page.markdown, page_id),
           file,
           markdown: page.markdown,
+          tree_id,
+          parent_id: item.parent_id(),
         })
       }
     }
@@ -152,11 +388,132 @@ fn artifact_pages(
 }
 
 ///|
-/// Render `SUMMARY.md`: navigation over the accepted pages in plan order.
-fn render_summary(entries : Array[NavEntry]) -> String {
+/// Nested output path of a canonical page id in a plan tree, if planned.
+fn plan_tree_file_for_page_id(
+  tree : Array[@session.PlanTreeEntry],
+  page_id : String,
+) -> String? {
+  for node in tree {
+    if node.page_id() == page_id {
+      return Some(tree_page_file(node.tree_id()))
+    }
+  }
+  None
+}
+
+///|
+/// Index of a published navigation entry with the given tree id, if any.
+fn nav_index_of(entries : Array[NavEntry], tree_id : String) -> Int32? {
+  let mut i = 0
+  while i < entries.length() {
+    if entries[i].tree_id == tree_id {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Index of the nearest published ancestor of `entry_index`, walking the plan
+/// tree when an intermediate page is absent from the accepted set.
+fn nav_parent_index(
+  entries : Array[NavEntry],
+  tree : Array[@session.PlanTreeEntry],
+  entry_index : Int32,
+) -> Int32? {
+  let mut parent = entries[entry_index].parent_id
+  let mut hops = 0
+  let limit = tree.length() + entries.length() + 2
+  while hops < limit {
+    match parent {
+      None => return None
+      Some(parent_tree_id) =>
+        match nav_index_of(entries, parent_tree_id) {
+          Some(index) =>
+            if index == entry_index {
+              return None
+            } else {
+              return Some(index)
+            }
+          None => {
+            let mut next_parent : String? = None
+            let mut found = false
+            for node in tree {
+              if node.tree_id() == parent_tree_id {
+                found = true
+                next_parent = node.parent_id()
+                break
+              }
+            }
+            if !found {
+              return None
+            }
+            parent = next_parent
+          }
+        }
+    }
+    hops = hops + 1
+  }
+  None
+}
+
+///|
+fn collect_summary_lines(
+  entries : Array[NavEntry],
+  tree : Array[@session.PlanTreeEntry],
+  parent : Int32?,
+  depth : Int32,
+  lines : Array[String],
+  visited : Array[Bool],
+) -> Unit {
+  let mut i = 0
+  while i < entries.length() {
+    if !visited[i] {
+      let actual = nav_parent_index(entries, tree, i)
+      let matches = match (parent, actual) {
+        (None, None) => true
+        (Some(a), Some(b)) => a == b
+        _ => false
+      }
+      if matches {
+        visited[i] = true
+        let mut indent = ""
+        let mut d = 0
+        while d < depth {
+          indent = indent + "  "
+          d = d + 1
+        }
+        lines.push(
+          indent + "- [" + entries[i].title + "](" + entries[i].file + ")",
+        )
+        collect_summary_lines(entries, tree, Some(i), depth + 1, lines, visited)
+      }
+    }
+    i = i + 1
+  }
+}
+
+///|
+/// Render `SUMMARY.md`: nested navigation reflecting the document tree
+/// (L1-4/L2-7), over accepted pages only and in plan order. Pages whose
+/// parent was not published attach to the nearest published ancestor (or the
+/// root), so every accepted page stays reachable.
+fn render_summary(
+  entries : Array[NavEntry],
+  tree : Array[@session.PlanTreeEntry],
+) -> String {
+  let lines : Array[String] = []
+  let visited : Array[Bool] = []
+  let mut i = 0
+  while i < entries.length() {
+    visited.push(false)
+    i = i + 1
+  }
+  collect_summary_lines(entries, tree, None, 0, lines, visited)
   let mut out = "# Summary\n\n"
-  for entry in entries {
-    out = out + "- [" + entry.title + "](" + entry.file + ")\n"
+  for line in lines {
+    out = out + line + "\n"
   }
   out
 }
@@ -164,8 +521,8 @@ fn render_summary(entries : Array[NavEntry]) -> String {
 ///|
 /// Render the single-file `wiki.md`: table of contents + every accepted page.
 ///
-/// The TOC lists every page title; the full page bodies keep every citation
-/// and every Mermaid fence unchanged (product-spec §6.2).
+/// The TOC lists every page title in plan order; the full page bodies keep
+/// every citation and every Mermaid fence unchanged (product-spec §6.2).
 fn render_single_file(entries : Array[NavEntry]) -> String {
   let mut out = "# MoonWiki\n\n"
   out = out + "## Contents\n\n"
@@ -193,9 +550,13 @@ fn generate_artifacts(
   state_json : String,
 ) -> Array[@session.PublishArtifact] {
   let (artifacts, entries) = artifact_pages(out_dir, report)
+  let tree = @session.generate_plan_tree(report)
+  for artifact in directory_index_artifacts(out_dir, entries) {
+    artifacts.push(artifact)
+  }
   artifacts.push(@session.PublishArtifact::{
     relative: out_dir + "/SUMMARY.md",
-    content: render_summary(entries),
+    content: render_summary(entries, tree),
   })
   if single_file {
     artifacts.push(@session.PublishArtifact::{
@@ -278,7 +639,17 @@ fn update_artifacts(
 ) -> Array[@session.PublishArtifact] {
   let artifacts : Array[@session.PublishArtifact] = []
   let entries : Array[NavEntry] = []
+  let tree = @session.incremental_plan_tree(report)
   for page_id in report.included {
+    let mut tree_id = page_id
+    let mut parent_id : String? = None
+    for node in tree {
+      if node.page_id() == page_id {
+        tree_id = node.tree_id()
+        parent_id = node.parent_id()
+        break
+      }
+    }
     let mut body : String? = None
     for page in report.regenerated {
       if page.success && page.page_id == page_id {
@@ -303,8 +674,7 @@ fn update_artifacts(
     match body {
       None => ()
       Some(markdown) => {
-        let base = page_ordinal(entries.length()) + "-" + page_slug(page_id)
-        let file = base + ".md"
+        let file = tree_page_file(tree_id)
         artifacts.push(@session.PublishArtifact::{
           relative: out_dir + "/" + file,
           content: markdown,
@@ -313,7 +683,7 @@ fn update_artifacts(
         match page_ir {
           Some(ir_json) =>
             artifacts.push(@session.PublishArtifact::{
-              relative: workspace_ir_dir + "/" + base + ".json",
+              relative: tree_page_ir_file(tree_id),
               content: ir_json,
             })
           None => ()
@@ -322,13 +692,18 @@ fn update_artifacts(
           title: page_title(markdown, page_id),
           file,
           markdown,
+          tree_id,
+          parent_id,
         })
       }
     }
   }
+  for artifact in directory_index_artifacts(out_dir, entries) {
+    artifacts.push(artifact)
+  }
   artifacts.push(@session.PublishArtifact::{
     relative: out_dir + "/SUMMARY.md",
-    content: render_summary(entries),
+    content: render_summary(entries, tree),
   })
   artifacts
 }

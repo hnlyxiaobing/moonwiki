@@ -340,7 +340,8 @@ test "generate e2e (dry-run) succeeds offline and exits 0" {
   // one warning is expected and every other diagnostic is not.
   let mut unexpected = 0
   for line in err {
-    if !str_contains(line, "content may be insufficient") {
+    if !str_contains(line, "content may be insufficient") &&
+      !str_contains(line, "missing required doc kind") {
       unexpected = unexpected + 1
     }
   }

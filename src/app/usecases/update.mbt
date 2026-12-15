@@ -61,6 +61,10 @@ pub fn[
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  match link_resolver_for(base, snapshot) {
+    Ok(_) => ()
+    Err(message) => return Err(InvalidInput(message))
+  }
 
   // 2. Graph from the current snapshot.
   let manifests = match
@@ -118,7 +122,7 @@ pub fn[
     base.scope,
     budget_limit,
     base.model_name,
-  )
+  ).with_max_deep_packages(base.max_deep_packages)
   let plan_result = @plan.plan(
     plan_input,
     base.bytes_per_token,
@@ -131,13 +135,19 @@ pub fn[
   for w in @plan.page_count_warnings(plan_result) {
     warnings.push(w)
   }
+  for w in @plan.doc_tree_warnings(plan_result) {
+    warnings.push(w)
+  }
+  for w in @plan.package_visibility_warnings(plan_result) {
+    warnings.push(w)
+  }
   if base.output_format is @document.OutputFormat::Markdown {
     warnings.push(markdown_fallback_warning())
   }
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
   if no_change || base.dry_run {
-    let coverage = match build_coverage(snapshot, [], [], []) {
+    let coverage = match build_coverage(snapshot, [], [], [], []) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
@@ -220,6 +230,8 @@ pub fn[
   //     forward, no model call); only invalidated pages run the model attempt.
   let regenerated : Array[GeneratedPage] = []
   let analyzed_paths : Array[@model.RepoPath] = []
+  let documented_paths : Array[@model.RepoPath] = []
+  let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let mut carried : Int32 = 0
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
@@ -227,6 +239,8 @@ pub fn[
   // Shared run-event sequence counter (continues from the context-phase
   // metrics emitted above).
   let retry_policy = @runner.RetryPolicy::default()
+  let module_summaries : Array[(String, String)] = []
+  let architecture_summaries : Array[(String, String)] = []
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
       scheduler.dag().cancel_all()
@@ -234,6 +248,31 @@ pub fn[
       break
     }
     let ready = scheduler.refresh()
+    ready.sort_by(fn(a : @runner.NodeId, b : @runner.NodeId) -> Int32 {
+      let ra = match plan_by_node.get(a.id()) {
+        Some(p) => synthesis_rank(p)
+        None => 0
+      }
+      let rb = match plan_by_node.get(b.id()) {
+        Some(p) => synthesis_rank(p)
+        None => 0
+      }
+      if ra < rb {
+        return -1
+      }
+      if ra > rb {
+        return 1
+      }
+      let sa = a.id()
+      let sb = b.id()
+      if sa < sb {
+        return -1
+      }
+      if sa > sb {
+        return 1
+      }
+      0
+    })
     if ready.length() == 0 {
       // Remaining pages are blocked by failed/cancelled predecessors.
       break
@@ -282,7 +321,11 @@ pub fn[
           )
       }
       let reserve_id_base = base.run_id + ":" + node_id.id()
-      let request = match build_model_request(base, page_plan, page_ctx.pack) {
+      let phase_context = phase_context_for_page(
+        page_plan, module_summaries, architecture_summaries, graph,
+      )
+      let request = match
+        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -410,6 +453,9 @@ pub fn[
               base.output_format,
               base,
               page_plan,
+              diagram_source=structure_diagram_for_page(
+                graph, snapshot, page_plan,
+              ),
             ) {
             Ok(value) => value
             Err(reason) => {
@@ -436,9 +482,31 @@ pub fn[
               continue
             }
           }
+          for note in processed.output_warnings {
+            warnings.push(page_label(page_plan) + ": " + note)
+          }
+          if !processed.validation_ok {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": model output withheld (validation-failed)",
+            )
+            regenerated.push(failed_validation_page(page_plan, processed))
+            emit_progress(
+              services.progress,
+              run_event(
+                "page.failed",
+                base.run_id,
+                seq[0],
+                canonical_page_id(page_plan.package_root().to_string()),
+              ),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
           let fingerprint = @context.stable_hash(processed.markdown)
           regenerated.push(GeneratedPage::{
-            page_id: root_str,
+            page_id: canonical_page_id(root_str),
             package_root: root_str,
             markdown: processed.markdown,
             fingerprint,
@@ -449,10 +517,30 @@ pub fn[
             evidence_top_k: page_ctx.top_k,
             evidence_budget_chars: page_ctx.budget_chars,
             validation_items: processed.validation_items,
+            links_checked: processed.links_checked,
             references_checked: processed.references_checked,
+            mermaid_checked: processed.mermaid_checked,
+            frontmatter_checked: processed.frontmatter_checked,
+            contract_checked: processed.contract_checked,
           })
+          let summary = module_page_summary(processed.markdown)
+          match page_plan.doc_kind() {
+            @document.DocKind::Overview => ()
+            @document.DocKind::Architecture =>
+              architecture_summaries.push(
+                (canonical_page_id(root_str), summary),
+              )
+            _ => module_summaries.push((canonical_page_id(root_str), summary))
+          }
           for evidence_path in page_ctx.evidence_paths {
             push_source_if_new(analyzed_paths, evidence_path)
+          }
+          for source in processed.cited_sources {
+            push_source_if_new(documented_paths, source)
+          }
+          match processed.citation_metrics {
+            Some(metrics) => citation_pages.push(metrics)
+            None => ()
           }
           match scheduler.dag().mark_settled(node_id) {
             Err(e) => return Err(from_runner(e))
@@ -482,9 +570,15 @@ pub fn[
     Err(e) => return Err(e)
   }
   let coverage = match
-    build_coverage(snapshot, analyzed_paths, skipped_chunks, indexed_paths) {
+    build_coverage(
+      snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths,
+    ) {
     Ok(c) => c
     Err(e) => return Err(e)
+  }
+  match coverage_threshold_warning(coverage, base.coverage_warn_below) {
+    Some(warning) => warnings.push(warning)
+    None => ()
   }
 
   // 12. Publish (state last). Only advance the transaction when at least one
@@ -553,10 +647,20 @@ pub fn[
     Ok(value) => Some(value)
     Err(e) => return Err(e)
   }
+  let citation_summary = match
+    @reporting.CitationQualitySummary::from_pages(citation_pages) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(from_reporting(e))
+  }
+  let visibility_summary = match package_visibility_summary_of(plan_result) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(e)
+  }
   let report = match
     build_update_report(
       base, snapshot, change_report, plan_result, regenerated, coverage, ledger,
       warnings, total_input, total_output, partial, cost_capped, sensitive_summary,
+      citation_summary, visibility_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -627,6 +731,8 @@ fn build_update_report(
   partial : Bool,
   cost_capped : Bool,
   sensitive_summary : @reporting.SensitiveScanSummary?,
+  citation_summary : @reporting.CitationQualitySummary?,
+  visibility_summary : @reporting.PackageVisibilitySummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -713,6 +819,14 @@ fn build_update_report(
   let report_input = match sensitive_summary {
     None => report_input
     Some(value) => report_input.with_sensitive_scan(value)
+  }
+  let report_input = match citation_summary {
+    None => report_input
+    Some(value) => report_input.with_citation_quality(value)
+  }
+  let report_input = match visibility_summary {
+    None => report_input
+    Some(value) => report_input.with_package_visibility(value)
   }
   // `plan_result` is unused here but kept explicit for call-site clarity; the
   // report is derived from the run outcome, not the raw plan.
@@ -1506,6 +1620,10 @@ pub fn[
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  match link_resolver_for(base, snapshot) {
+    Ok(_) => ()
+    Err(message) => return Err(InvalidInput(message))
+  }
   let manifests = match
     collect_manifest_texts(services.git, handle, snapshot, cancel) {
     Ok(v) => v
@@ -1526,7 +1644,7 @@ pub fn[
     base.scope,
     budget_limit,
     base.model_name,
-  )
+  ).with_max_deep_packages(base.max_deep_packages)
   let plan_result = @plan.plan(
     plan_input,
     base.bytes_per_token,
@@ -1626,6 +1744,12 @@ pub fn[
   for w in @plan.page_count_warnings(plan_result) {
     warnings.push(w)
   }
+  for w in @plan.doc_tree_warnings(plan_result) {
+    warnings.push(w)
+  }
+  for w in @plan.package_visibility_warnings(plan_result) {
+    warnings.push(w)
+  }
   if plan_changed && invalidated.length() == 0 && !no_change {
     warnings.push(
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",
@@ -1637,7 +1761,7 @@ pub fn[
   let ledger = @runner.BudgetLedger::make(base.budget)
 
   if no_change || base.dry_run {
-    let coverage = match build_coverage(snapshot, [], [], []) {
+    let coverage = match build_coverage(snapshot, [], [], [], []) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
@@ -1651,6 +1775,10 @@ pub fn[
         }
         None => outcomes.push(incomplete_outcome(info.page_id, "pending", None))
       }
+    }
+    let visibility_summary = match package_visibility_summary_of(plan_result) {
+      Ok(value) => Some(value)
+      Err(e) => return Err(e)
     }
     let report = match
       build_incremental_report(
@@ -1671,6 +1799,8 @@ pub fn[
         cost_capped,
         no_change,
         None,
+        None,
+        visibility_summary,
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -1732,6 +1862,8 @@ pub fn[
   //    is carried forward untouched.
   let regenerated : Array[GeneratedPage] = []
   let analyzed_paths : Array[@model.RepoPath] = []
+  let documented_paths : Array[@model.RepoPath] = []
+  let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let preserved : Array[String] = []
   let manual_preserved : Array[String] = []
   let failed : Array[String] = []
@@ -1743,8 +1875,15 @@ pub fn[
   let seq : Array[Int32] = [1]
   // Aggregate sensitive-scan findings across every regenerated page's scoped
   // scan (each page's evidence scope is sanitized before its model request).
-  let mut sensitive_stats = SensitiveScanStats::{ total: 0, by_kind: [], }
+  let mut sensitive_stats = SensitiveScanStats::{
+    total: 0,
+    by_kind: [],
+    warnings: [],
+    files: [],
+  }
   let retry_policy = @runner.RetryPolicy::default()
+  let module_summaries : Array[(String, String)] = []
+  let architecture_summaries : Array[(String, String)] = []
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
       scheduler.dag().cancel_all()
@@ -1752,6 +1891,31 @@ pub fn[
       break
     }
     let ready = scheduler.refresh()
+    ready.sort_by(fn(a : @runner.NodeId, b : @runner.NodeId) -> Int32 {
+      let ra = match plan_by_node.get(a.id()) {
+        Some(p) => synthesis_rank(p)
+        None => 0
+      }
+      let rb = match plan_by_node.get(b.id()) {
+        Some(p) => synthesis_rank(p)
+        None => 0
+      }
+      if ra < rb {
+        return -1
+      }
+      if ra > rb {
+        return 1
+      }
+      let sa = a.id()
+      let sb = b.id()
+      if sa < sb {
+        return -1
+      }
+      if sa > sb {
+        return 1
+      }
+      0
+    })
     if ready.length() == 0 {
       break
     }
@@ -1834,7 +1998,11 @@ pub fn[
         sensitive_stats,
         page_ctx.scan_stats,
       )
-      let request = match build_model_request(base, page_plan, page_ctx.pack) {
+      let phase_context = phase_context_for_page(
+        page_plan, module_summaries, architecture_summaries, graph,
+      )
+      let request = match
+        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -1949,6 +2117,9 @@ pub fn[
               base.output_format,
               base,
               page_plan,
+              diagram_source=structure_diagram_for_page(
+                graph, snapshot, page_plan,
+              ),
             ) {
             Ok(value) => value
             Err(reason) => {
@@ -1967,6 +2138,23 @@ pub fn[
               continue
             }
           }
+          for note in processed.output_warnings {
+            warnings.push(page_label(page_plan) + ": " + note)
+          }
+          if !processed.validation_ok {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": model output withheld (validation-failed)",
+            )
+            regenerated.push(failed_validation_page(page_plan, processed))
+            emit_progress(
+              services.progress,
+              run_event("page.failed", base.run_id, seq[0], page_id),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
           // Advisory content hash for the outcome; the api state builder
           // recomputes the schema-v1 content digest from the published markdown.
           let content_hash = @context.stable_hash(processed.markdown)
@@ -1982,10 +2170,28 @@ pub fn[
             evidence_top_k: page_ctx.top_k,
             evidence_budget_chars: page_ctx.budget_chars,
             validation_items: processed.validation_items,
+            links_checked: processed.links_checked,
             references_checked: processed.references_checked,
+            mermaid_checked: processed.mermaid_checked,
+            frontmatter_checked: processed.frontmatter_checked,
+            contract_checked: processed.contract_checked,
           })
+          let summary = module_page_summary(processed.markdown)
+          match page_plan.doc_kind() {
+            @document.DocKind::Overview => ()
+            @document.DocKind::Architecture =>
+              architecture_summaries.push((page_id, summary))
+            _ => module_summaries.push((page_id, summary))
+          }
           for evidence_path in page_ctx.evidence_paths {
             push_source_if_new(analyzed_paths, evidence_path)
+          }
+          for source in processed.cited_sources {
+            push_source_if_new(documented_paths, source)
+          }
+          match processed.citation_metrics {
+            Some(metrics) => citation_pages.push(metrics)
+            None => ()
           }
           outcomes.push(UpdatePageOutcome::{
             page_id,
@@ -2032,9 +2238,15 @@ pub fn[
     Err(e) => return Err(e)
   }
   let coverage = match
-    build_coverage(snapshot, analyzed_paths, skipped_chunks, indexed_paths) {
+    build_coverage(
+      snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths,
+    ) {
     Ok(c) => c
     Err(e) => return Err(e)
+  }
+  match coverage_threshold_warning(coverage, base.coverage_warn_below) {
+    Some(warning) => warnings.push(warning)
+    None => ()
   }
 
   // 8b. Publish (state last): only advance the transaction when at least one
@@ -2104,7 +2316,21 @@ pub fn[
     seq,
     sensitive_stats,
   )
+  for w in sensitive_stats.warnings {
+    if !id_in_array(warnings, w) {
+      warnings.push(w)
+    }
+  }
   let sensitive_summary = match sensitive_summary_of(sensitive_stats) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(e)
+  }
+  let citation_summary = match
+    @reporting.CitationQualitySummary::from_pages(citation_pages) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(from_reporting(e))
+  }
+  let visibility_summary = match package_visibility_summary_of(plan_result) {
     Ok(value) => Some(value)
     Err(e) => return Err(e)
   }
@@ -2112,7 +2338,7 @@ pub fn[
     build_incremental_report(
       base, snapshot, change_report, plan_result, invalidated, regenerated, preserved,
       manual_preserved, coverage, ledger, warnings, total_input, total_output, partial,
-      cost_capped, false, sensitive_summary,
+      cost_capped, false, sensitive_summary, citation_summary, visibility_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -2189,6 +2415,8 @@ fn build_incremental_report(
   cost_capped : Bool,
   no_change : Bool,
   sensitive_summary : @reporting.SensitiveScanSummary?,
+  citation_summary : @reporting.CitationQualitySummary?,
+  visibility_summary : @reporting.PackageVisibilitySummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -2274,6 +2502,14 @@ fn build_incremental_report(
   let report_input = match sensitive_summary {
     None => report_input
     Some(value) => report_input.with_sensitive_scan(value)
+  }
+  let report_input = match citation_summary {
+    None => report_input
+    Some(value) => report_input.with_citation_quality(value)
+  }
+  let report_input = match visibility_summary {
+    None => report_input
+    Some(value) => report_input.with_package_visibility(value)
   }
   let _ = change_report
   let _ = plan_result

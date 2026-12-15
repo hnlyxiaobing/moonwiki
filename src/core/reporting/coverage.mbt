@@ -52,6 +52,7 @@ pub struct CoverageInput {
   analyzed : Array[@model.RepoPath]
   skipped : Array[CoverageSkip]
   indexed : Array[@model.RepoPath]
+  documented : Array[@model.RepoPath]
 }
 
 ///|
@@ -66,6 +67,7 @@ pub fn CoverageInput::make(
     analyzed: analyzed.copy(),
     skipped: skipped.copy(),
     indexed: [],
+    documented: [],
   }
 }
 
@@ -81,9 +83,19 @@ pub fn CoverageInput::with_indexed(
 }
 
 ///|
+/// Attach the documented-path set (eligible files actually cited by a
+/// generated page's accepted evidence ids). Additive.
+pub fn CoverageInput::with_documented(
+  self : CoverageInput,
+  documented : Array[@model.RepoPath],
+) -> CoverageInput {
+  { ..self, documented: documented.copy(), }
+}
+
+///|
 /// A coverage input with no analyzed, skipped or indexed paths.
 pub fn CoverageInput::empty() -> CoverageInput {
-  CoverageInput::{ analyzed: [], skipped: [], indexed: [], }
+  CoverageInput::{ analyzed: [], skipped: [], indexed: [], documented: [], }
 }
 
 ///|
@@ -106,6 +118,14 @@ pub fn CoverageInput::indexed(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
   self.indexed.clamped_view()
+}
+
+///|
+/// The documented (actually cited) paths as injected.
+pub fn CoverageInput::documented(
+  self : CoverageInput,
+) -> ArrayView[@model.RepoPath] {
+  self.documented.clamped_view()
 }
 
 ///|
@@ -168,8 +188,10 @@ pub struct CoverageSummary {
   skipped : Int32
   uncovered : Int32
   indexed : Int32
+  documented : Int32
   analyzed_paths : Array[@model.RepoPath]
   indexed_paths : Array[@model.RepoPath]
+  documented_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
@@ -254,6 +276,22 @@ pub fn CoverageSummary::from_input(
       indexed_paths.push(path)
     }
   }
+  let documented_sorted = input.documented.copy()
+  documented_sorted.sort_by(fn(a, b) { a.compare(b) })
+  let documented_paths : Array[@model.RepoPath] = []
+  for path in documented_sorted {
+    match snapshot.find_entry(path) {
+      None => return Err(UnknownCoveragePath(path.to_string()))
+      Some(entry) =>
+        if !entry.eligible() {
+          return Err(IneligibleCoveragePath(path.to_string()))
+        }
+    }
+    let last = documented_paths.length() - 1
+    if last < 0 || documented_paths[last] != path {
+      documented_paths.push(path)
+    }
+  }
   let eligible_paths : Array[@model.RepoPath] = []
   for entry in snapshot.entries() {
     if entry.eligible() {
@@ -277,6 +315,7 @@ pub fn CoverageSummary::from_input(
   let analyzed_count = analyzed_paths.length()
   let skipped_count = skipped_entries.length()
   let indexed_count = indexed_paths.length()
+  let documented_count = documented_paths.length()
   let skipped_reasons = aggregate_reasons(skipped_entries)
   Ok(CoverageSummary::{
     eligible,
@@ -284,8 +323,10 @@ pub fn CoverageSummary::from_input(
     skipped: skipped_count,
     uncovered: eligible - analyzed_count - skipped_count,
     indexed: indexed_count,
+    documented: documented_count,
     analyzed_paths,
     indexed_paths,
+    documented_paths,
     skipped_entries,
     skipped_reasons,
     uncovered_entries,
@@ -320,6 +361,30 @@ pub fn CoverageSummary::uncovered(self : CoverageSummary) -> Int32 {
 /// The number of distinct eligible paths that were indexed (chunked).
 pub fn CoverageSummary::indexed(self : CoverageSummary) -> Int32 {
   self.indexed
+}
+
+///|
+/// The number of eligible paths actually cited by generated pages' accepted
+/// evidence ids (L3-3 documented coverage numerator).
+pub fn CoverageSummary::documented(self : CoverageSummary) -> Int32 {
+  self.documented
+}
+
+///|
+/// Documented paths in `RepoPath::compare` order (duplicates removed).
+pub fn CoverageSummary::documented_paths(
+  self : CoverageSummary,
+) -> ArrayView[@model.RepoPath] {
+  self.documented_paths.clamped_view()
+}
+
+///|
+/// Whether `path` is documented as a cited source.
+pub fn CoverageSummary::is_documented(
+  self : CoverageSummary,
+  path : @model.RepoPath,
+) -> Bool {
+  contains_path(self.documented_paths, path)
 }
 
 ///|
@@ -527,7 +592,30 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
       json_string(entry.reason) +
       "}"
   }
+  out = out + "],\"documented\":" + self.documented.to_string()
+  out = out + ",\"documented_files\":["
+  first = true
+  for path in self.documented_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
   out + "]}"
+}
+
+///|
+/// Render `coverage.json` with the L3-4 package-visibility summary appended
+/// additively (`"package_visibility"`). `to_json` stays byte-identical for
+/// callers that do not compute visibility.
+pub fn CoverageSummary::to_json_with_package_visibility(
+  self : CoverageSummary,
+  visibility : PackageVisibilitySummary?,
+) -> String {
+  let body = self.to_json()
+  let head = body[0:body.length() - 1].to_owned()
+  head + ",\"package_visibility\":" + package_visibility_json(visibility) + "}"
 }
 
 ///|
@@ -544,6 +632,7 @@ pub fn coverage_markdown(
   out = out + "- eligible: " + coverage.eligible.to_string() + "\n"
   out = out + "- analyzed: " + coverage.analyzed.to_string() + "\n"
   out = out + "- indexed: " + coverage.indexed.to_string() + "\n"
+  out = out + "- documented: " + coverage.documented.to_string() + "\n"
   out = out + "- skipped: " + coverage.skipped.to_string() + "\n"
   out = out + "- uncovered: " + coverage.uncovered.to_string() + "\n"
   match scope {
@@ -584,18 +673,6 @@ pub fn coverage_markdown(
     out = out + "\n## Skipped reasons\n\n"
     for reason in coverage.skipped_reasons {
       out = out + "- " + reason.reason + ": " + reason.count.to_string() + "\n"
-    }
-  }
-  if coverage.analyzed_paths.length() > 0 {
-    out = out + "\n## Analyzed files\n\n"
-    for path in coverage.analyzed_paths {
-      out = out + "- `" + path.to_string() + "`\n"
-    }
-  }
-  if coverage.skipped_entries.length() > 0 {
-    out = out + "\n## Skipped files\n\n"
-    for skip in coverage.skipped_entries {
-      out = out + "- `" + skip.path.to_string() + "`: " + skip.reason + "\n"
     }
   }
   if coverage.uncovered_entries.length() > 0 {

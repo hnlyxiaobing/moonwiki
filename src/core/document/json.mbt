@@ -12,7 +12,7 @@
 /// reject fractions and exponents instead of silently truncating them.
 priv enum JsonValue {
   JNull
-  JBool
+  JBool(Bool)
   JNumber(String)
   JString(String)
   JArray(Array[JsonValue])
@@ -24,7 +24,7 @@ priv enum JsonValue {
 fn JsonValue::kind_name(self : JsonValue) -> String {
   match self {
     JNull => "null"
-    JBool => "boolean"
+    JBool(_) => "boolean"
     JNumber(_) => "number"
     JString(_) => "string"
     JArray(_) => "array"
@@ -135,10 +135,10 @@ fn JsonParser::parse_value(
         }
       } else if code == 116 {
         // 't'
-        self.parse_literal("true", JBool)
+        self.parse_literal("true", JBool(true))
       } else if code == 102 {
         // 'f'
-        self.parse_literal("false", JBool)
+        self.parse_literal("false", JBool(false))
       } else if code == 110 {
         // 'n'
         self.parse_literal("null", JNull)

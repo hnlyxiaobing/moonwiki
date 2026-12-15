@@ -198,6 +198,11 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     source_link_remote_base: o.source_link_remote_base,
     output_format: o.output_format,
     tool_version: o.tool_version,
+    max_deep_packages: o.max_deep_packages,
+    require_citations: o.require_citations,
+    require_mermaid_check: o.require_mermaid_check,
+    output_dir_depth: o.output_dir_depth,
+    coverage_warn_below: o.coverage_warn_below,
   }
 }
 
@@ -452,15 +457,36 @@ test "rebuild_index facade short-circuits a pre-cancelled run" {
 
 ///|
 test "default JSON generate sends schema and records page-json state protocol" {
+  // Contract-compliant fixture: five distinct sources plus enough body text
+  // for the Overview minimum (the real page-contract gate is blocking now).
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "README.md",
       content: @encoding/utf8.encode("# Demo\n\nA single-page repo.\n").to_array(),
     },
+    @spi.FakeFile::{
+      path: "a.mbt",
+      content: @encoding/utf8.encode("///|\npub fn a() -> Int { 1 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "b.mbt",
+      content: @encoding/utf8.encode("///|\npub fn b() -> Int { 2 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "c.mbt",
+      content: @encoding/utf8.encode("///|\npub fn c() -> Int { 3 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "d.mbt",
+      content: @encoding/utf8.encode("///|\npub fn d() -> Int { 4 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "e.mbt",
+      content: @encoding/utf8.encode("///|\npub fn e() -> Int { 5 }\n").to_array(),
+    },
   ]
   let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
-  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Grounded summary.\"}]}"
-  let model = @spi.RecordingModelProvider::make(model_caps(), [model_resp(ir)])
+  let model = SelfrunJsonModel::make(model_caps())
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
   let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
   let session = @session.Session::open(cfg, git, model, embedding)
@@ -484,7 +510,7 @@ test "default JSON generate sends schema and records page-json state protocol" {
   assert_true(page.success && page.validation_ok, msg="page valid")
   assert_true(page.references_checked, msg="references machine-checked")
   assert_true(page.ir_json is Some(_), msg="IR JSON retained")
-  let request = model.recorded_requests()[0]
+  let request = model.recorded[0]
   assert_true(
     request.schema() == Some(@document.PAGE_IR_SCHEMA),
     msg="request carries PageIr schema",

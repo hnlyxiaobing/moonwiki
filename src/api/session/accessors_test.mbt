@@ -268,3 +268,41 @@ test "with_output_format parses json and markdown and rejects unknown" {
     Err(other) => abort("expected InvalidInput, got " + other.kind())
   }
 }
+
+///|
+test "relative_citation_hrefs returns deduped default relative links" {
+  let path_a = match @model.RepoPath::parse("src/a.mbt") {
+    Ok(p) => p
+    Err(e) => abort("path: " + e.message())
+  }
+  let path_b = match @model.RepoPath::parse("src/b.mbt") {
+    Ok(p) => p
+    Err(e) => abort("path: " + e.message())
+  }
+  let ev_a = match @model.Evidence::make("ev_a", path_a, 1, 2, "h-a", "ex") {
+    Ok(e) => e
+    Err(e) => abort("evidence: " + e.message())
+  }
+  let ev_a_dup = match
+    @model.Evidence::make("ev_a2", path_a, 1, 2, "h-a", "ex") {
+    Ok(e) => e
+    Err(e) => abort("evidence: " + e.message())
+  }
+  let ev_b = match @model.Evidence::make("ev_b", path_b, 3, 4, "h-b", "ex") {
+    Ok(e) => e
+    Err(e) => abort("evidence: " + e.message())
+  }
+  let hrefs = @session.relative_citation_hrefs([ev_a, ev_a_dup, ev_b])
+  assert_true(
+    hrefs.length() == 2,
+    msg="hrefs deduped: " + hrefs.length().to_string(),
+  )
+  assert_true(hrefs[0] == "../src/a.mbt#L1-L2", msg=hrefs[0])
+  assert_true(hrefs[1] == "../src/b.mbt#L3-L4", msg=hrefs[1])
+  let deep = @session.relative_citation_hrefs_at_depth([ev_b], 4)
+  assert_true(deep.length() == 1, msg="depth hrefs deduped")
+  assert_true(
+    deep[0] == "../../../../src/b.mbt#L3-L4",
+    msg="depth-aware prefix: " + deep[0],
+  )
+}

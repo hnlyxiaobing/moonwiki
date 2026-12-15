@@ -225,6 +225,35 @@ pub fn Citation::render(self : Citation) -> String {
 }
 
 ///|
+/// Relative source-link prefix for a page nested `page_dir_depth` directories
+/// below an output root that itself sits `out_dir_depth` directories below the
+/// repository root.
+///
+/// This is the single depth rule shared by the generator (page rendering) and
+/// `mw validate` (link allowlist): the number of `../` segments is
+/// `out_dir_depth + page_dir_depth`, clamped to at least one so a page never
+/// emits a repository-relative-looking href without leaving its own directory.
+/// Negative depths are treated as zero.
+pub fn relative_source_prefix(
+  out_dir_depth : Int32,
+  page_dir_depth : Int32,
+) -> String {
+  let out_depth = if out_dir_depth < 0 { 0 } else { out_dir_depth }
+  let page_depth = if page_dir_depth < 0 { 0 } else { page_dir_depth }
+  let mut levels = out_depth + page_depth
+  if levels < 1 {
+    levels = 1
+  }
+  let mut prefix = ""
+  let mut i = 0
+  while i < levels {
+    prefix = prefix + "../"
+    i = i + 1
+  }
+  prefix
+}
+
+///|
 /// The resolved link policy plus its trusted, caller-supplied coordinates.
 ///
 /// Construct with `LinkResolver::make`, which validates the mode-specific
@@ -407,16 +436,52 @@ pub fn LinkResolver::resolve(
 fn blank_fenced_code(markdown : String) -> String {
   let mut out = ""
   let mut in_fence = false
+  let mut fence_char : Int32 = 0
+  let mut fence_len : Int32 = 0
   for line in markdown.split("\n") {
     let trimmed = line.trim()
-    let is_fence = trimmed.has_prefix("```") || trimmed.has_prefix("~~~")
-    if is_fence {
-      in_fence = !in_fence
-      out = out + "\n"
-    } else if in_fence {
-      out = out + "\n"
+    if !in_fence {
+      let mut run = 0
+      let mut ch : Int32 = 0
+      if trimmed.length() > 0 {
+        let first = trimmed.at(0).to_int()
+        if first == 96 || first == 126 {
+          // '`' or '~'
+          ch = first
+          while run < trimmed.length() && trimmed.at(run).to_int() == ch {
+            run = run + 1
+          }
+        }
+      }
+      if run >= 3 {
+        in_fence = true
+        fence_char = ch
+        fence_len = run
+        out = out + "\n"
+      } else {
+        out = out + line.to_owned() + "\n"
+      }
     } else {
-      out = out + line.to_owned() + "\n"
+      let mut run = 0
+      while run < trimmed.length() && trimmed.at(run).to_int() == fence_char {
+        run = run + 1
+      }
+      let mut closes = run >= fence_len
+      if closes {
+        let mut rest = run
+        while rest < trimmed.length() {
+          let code = trimmed.at(rest).to_int()
+          if code != 32 && code != 9 {
+            closes = false
+            break
+          }
+          rest = rest + 1
+        }
+      }
+      if closes {
+        in_fence = false
+      }
+      out = out + "\n"
     }
   }
   out

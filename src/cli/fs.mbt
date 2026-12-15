@@ -535,6 +535,55 @@ impl FileSystem for FakeFileSystem with fn publish_artifacts(
 }
 
 ///|
+/// Every regular file under `root`, recursively, as `(relative_path, content)`
+/// sorted by relative path. Empty/missing roots yield an empty array. Used by
+/// nested wiki layouts (`<tree_id>/<leaf>.md`) for validation and incremental
+/// page discovery.
+fn[FS : FileSystem] list_files_recursive(
+  fs : FS,
+  root : String,
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  collect_files_recursive(fs, root, "", out)
+  out.sort_by(fn(a : (String, String), b : (String, String)) -> Int32 {
+    a.0.compare(b.0)
+  })
+  out
+}
+
+///|
+fn[FS : FileSystem] collect_files_recursive(
+  fs : FS,
+  dir_path : String,
+  rel_prefix : String,
+  out : Array[(String, String)],
+) -> Unit {
+  let names = match fs.list_dir(dir_path) {
+    Ok(ns) => ns
+    Err(_) => return
+  }
+  for name in names {
+    let rel = if rel_prefix.length() == 0 {
+      name
+    } else {
+      rel_prefix + "/" + name
+    }
+    let path = dir_path + "/" + name
+    match fs.read_file(path) {
+      Ok(content) => out.push((rel, content))
+      Err(_) =>
+        match fs.list_dir(path) {
+          Ok(children) =>
+            if children.length() > 0 {
+              collect_files_recursive(fs, path, rel, out)
+            }
+          Err(_) => ()
+        }
+    }
+  }
+}
+
+///|
 /// The offline fake reads the state it published into its own in-memory table
 /// (the fake workspace is rooted at the artifact-relative paths, so `root` is
 /// not prefixed). The parse/validation itself is the production api decoder:

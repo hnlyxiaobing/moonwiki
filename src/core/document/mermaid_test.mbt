@@ -184,3 +184,78 @@ test "mermaid lines are exposed in canonical order" {
   assert_true(lines[0] == "flowchart TD", msg=lines[0])
   assert_true(lines[2] == "B --> C", msg=lines[2])
 }
+
+///|
+test "validate_markdown_mermaid accepts valid blocks and skips ordinary fences" {
+  let markdown = "# 标题\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n" +
+    "```moonbit\nfn f() -> Int { 1 }\n```\n\n" +
+    "````markdown\n```mermaid\npie title literal example\n```\n````\n\n" +
+    "~~~\n```mermaid\npie\n```\n~~~\n"
+  let report = @document.validate_markdown_mermaid(markdown)
+  assert_true(report.is_ok(), msg=report.render())
+  assert_true(report.errors().length() == 0, msg="no errors")
+}
+
+///|
+test "validate_markdown_mermaid reports invalid blocks with start line and location" {
+  let markdown = "# 标题\n\n```mermaid\npie\n  \"a\": 1\n```\n\n" +
+    "```mermaid\nflowchart TD\n  click A callback\n```\n"
+  let report = @document.validate_markdown_mermaid(markdown)
+  assert_true(!report.is_ok(), msg="invalid blocks must fail")
+  assert_true(report.errors().length() == 2, msg=report.render())
+  assert_true(
+    report.errors()[0].code() == @document.ValidationCode::MermaidInvalid,
+    msg="first issue code",
+  )
+  assert_true(
+    report.errors()[0].location() == "mermaid[0]",
+    msg="first issue location",
+  )
+  assert_true(
+    report.errors()[0].detail().contains("mermaid block at line 3"),
+    msg=report.errors()[0].detail(),
+  )
+  assert_true(
+    report.errors()[1].location() == "mermaid[1]",
+    msg="second issue location",
+  )
+  assert_true(
+    report.errors()[1].detail().contains("mermaid block at line 8"),
+    msg=report.errors()[1].detail(),
+  )
+  assert_true(
+    @document.validate_markdown_mermaid(markdown) == report,
+    msg="deterministic report",
+  )
+}
+
+///|
+test "validate_markdown_mermaid reports an unterminated fence" {
+  let markdown = "# 标题\n\n```mermaid\nflowchart TD\n  A --> B\n"
+  let report = @document.validate_markdown_mermaid(markdown)
+  assert_true(report.errors().length() == 1, msg=report.render())
+  assert_true(
+    report.errors()[0].code() == @document.ValidationCode::MermaidUnterminated,
+    msg="unterminated code",
+  )
+  assert_true(
+    report.errors()[0].location() == "mermaid[0]",
+    msg="unterminated location",
+  )
+  assert_true(
+    report.errors()[0].detail().contains("unterminated mermaid block at line 3"),
+    msg=report.errors()[0].detail(),
+  )
+}
+
+///|
+test "validate_markdown_mermaid blocks unmatched shorter fences inside a mermaid block" {
+  let markdown = "````mermaid\nflowchart TD\n````\n"
+  let report = @document.validate_markdown_mermaid(markdown)
+  assert_true(report.is_ok(), msg=report.render())
+  let wrapped = "````mermaid\nflowchart TD\n  A --> B\n```\n````\n"
+  assert_true(
+    @document.validate_markdown_mermaid(wrapped).is_ok(),
+    msg="shorter fence does not terminate a four-backtick mermaid block",
+  )
+}

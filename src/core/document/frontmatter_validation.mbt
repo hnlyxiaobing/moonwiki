@@ -148,7 +148,15 @@ fn is_rfc3339_utc(text : String) -> Bool {
 fn is_canonical_sources(sources : Array[String]) -> Bool {
   let mut i = 1
   while i < sources.length() {
-    if sources[i - 1] >= sources[i] {
+    let previous = match @model.RepoPath::parse(sources[i - 1]) {
+      Ok(path) => path
+      Err(_) => return false
+    }
+    let current = match @model.RepoPath::parse(sources[i]) {
+      Ok(path) => path
+      Err(_) => return false
+    }
+    if previous.compare(current) >= 0 {
       return false
     }
     i = i + 1
@@ -197,24 +205,53 @@ pub fn validate_frontmatter(
   draft : FrontmatterDraft,
   context : RenderContext,
 ) -> ValidationReport {
+  validate_frontmatter_opt(draft, Some(context))
+}
+
+///|
+/// Validate a raw frontmatter draft without a system `RenderContext`.
+///
+/// Shape/type/format/canonical-order rules still run, while system-equality
+/// comparisons are skipped. Used when an artifact is inspected without the
+/// generation context (`mw validate --strict`, rendered frontmatter checks).
+pub fn validate_frontmatter_shape(draft : FrontmatterDraft) -> ValidationReport {
+  validate_frontmatter_opt(draft, None)
+}
+
+///|
+/// Shared frontmatter validation with an optional system context.
+fn validate_frontmatter_opt(
+  draft : FrontmatterDraft,
+  context : RenderContext?,
+) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
-  validate_text_field(errors, "title", draft.title, Some(context.title()), true)
+  let title_expected : String? = match context {
+    Some(ctx) => Some(ctx.title())
+    None => None
+  }
+  validate_text_field(errors, "title", draft.title, title_expected, true)
   validate_slug_field(errors, draft.slug, context)
   validate_order_field(errors, draft.order, context)
   validate_generated_at_field(errors, draft.generated_at, context)
-  validate_text_field(
-    errors,
-    "commit",
-    draft.commit,
-    Some(context.commit()),
-    true,
-  )
-  validate_text_field(errors, "model", draft.model, Some(context.model()), true)
+  let commit_expected : String? = match context {
+    Some(ctx) => Some(ctx.commit())
+    None => None
+  }
+  validate_text_field(errors, "commit", draft.commit, commit_expected, true)
+  let model_expected : String? = match context {
+    Some(ctx) => Some(ctx.model())
+    None => None
+  }
+  validate_text_field(errors, "model", draft.model, model_expected, true)
+  let language_expected : String? = match context {
+    Some(ctx) => Some(ctx.language())
+    None => None
+  }
   validate_text_field(
     errors,
     "language",
     draft.language,
-    Some(context.language()),
+    language_expected,
     true,
   )
   validate_confidence_field(errors, draft.confidence, context)
@@ -291,11 +328,11 @@ fn validate_text_field(
 
 ///|
 /// Validate the `slug` field: a single printable line that parses as a
-/// repository-relative path, equal to the system slug.
+/// repository-relative path, equal to the system slug when a context exists.
 fn validate_slug_field(
   errors : Array[ValidationIssue],
   value : String?,
-  context : RenderContext,
+  context : RenderContext?,
 ) -> Unit {
   let location = "frontmatter.slug"
   match value {
@@ -328,14 +365,18 @@ fn validate_slug_field(
             ),
           )
         Ok(_) =>
-          if raw != context.slug().to_string() {
-            errors.push(
-              ValidationIssue::make(
-                FrontmatterSystemOverride,
-                location,
-                "system-owned field must equal the injected value",
-              ),
-            )
+          match context {
+            Some(ctx) =>
+              if raw != ctx.slug().to_string() {
+                errors.push(
+                  ValidationIssue::make(
+                    FrontmatterSystemOverride,
+                    location,
+                    "system-owned field must equal the injected value",
+                  ),
+                )
+              }
+            None => ()
           }
       }
     }
@@ -343,11 +384,12 @@ fn validate_slug_field(
 }
 
 ///|
-/// Validate the `order` field: a non-negative integer equal to the system order.
+/// Validate the `order` field: a non-negative integer equal to the system order
+/// when a context exists.
 fn validate_order_field(
   errors : Array[ValidationIssue],
   value : String?,
-  context : RenderContext,
+  context : RenderContext?,
 ) -> Unit {
   let location = "frontmatter.order"
   match value {
@@ -378,25 +420,32 @@ fn validate_order_field(
                 "order must not be negative",
               ),
             )
-          } else if order != context.order() {
-            errors.push(
-              ValidationIssue::make(
-                FrontmatterSystemOverride,
-                location,
-                "system-owned field must equal the injected value",
-              ),
-            )
+          } else {
+            match context {
+              Some(ctx) =>
+                if order != ctx.order() {
+                  errors.push(
+                    ValidationIssue::make(
+                      FrontmatterSystemOverride,
+                      location,
+                      "system-owned field must equal the injected value",
+                    ),
+                  )
+                }
+              None => ()
+            }
           }
       }
   }
 }
 
 ///|
-/// Validate the `generated_at` field: RFC 3339 UTC, equal to the system value.
+/// Validate the `generated_at` field: RFC 3339 UTC, equal to the system value
+/// when a context exists.
 fn validate_generated_at_field(
   errors : Array[ValidationIssue],
   value : String?,
-  context : RenderContext,
+  context : RenderContext?,
 ) -> Unit {
   let location = "frontmatter.generated_at"
   match value {
@@ -417,25 +466,31 @@ fn validate_generated_at_field(
             "generated_at must be YYYY-MM-DDTHH:MM:SSZ",
           ),
         )
-      } else if raw != context.generated_at() {
-        errors.push(
-          ValidationIssue::make(
-            FrontmatterSystemOverride,
-            location,
-            "system-owned field must equal the injected value",
-          ),
-        )
+      } else {
+        match context {
+          Some(ctx) =>
+            if raw != ctx.generated_at() {
+              errors.push(
+                ValidationIssue::make(
+                  FrontmatterSystemOverride,
+                  location,
+                  "system-owned field must equal the injected value",
+                ),
+              )
+            }
+          None => ()
+        }
       }
   }
 }
 
 ///|
 /// Validate the `confidence` field: one of the canonical values, equal to the
-/// system confidence.
+/// system confidence when a context exists.
 fn validate_confidence_field(
   errors : Array[ValidationIssue],
   value : String?,
-  context : RenderContext,
+  context : RenderContext?,
 ) -> Unit {
   let location = "frontmatter.confidence"
   match value {
@@ -458,14 +513,18 @@ fn validate_confidence_field(
             ),
           )
         Ok(confidence) =>
-          if confidence != context.confidence() {
-            errors.push(
-              ValidationIssue::make(
-                FrontmatterSystemOverride,
-                location,
-                "system-owned field must equal the injected value",
-              ),
-            )
+          match context {
+            Some(ctx) =>
+              if confidence != ctx.confidence() {
+                errors.push(
+                  ValidationIssue::make(
+                    FrontmatterSystemOverride,
+                    location,
+                    "system-owned field must equal the injected value",
+                  ),
+                )
+              }
+            None => ()
           }
       }
   }
@@ -473,11 +532,12 @@ fn validate_confidence_field(
 
 ///|
 /// Validate the `sources` field: present, canonical (sorted, unique), valid
-/// repository paths on a single printable line, equal to the system sources.
+/// repository paths on a single printable line, equal to the system sources
+/// when a context exists.
 fn validate_sources_field(
   errors : Array[ValidationIssue],
   value : Array[String]?,
-  context : RenderContext,
+  context : RenderContext?,
 ) -> Unit {
   let location = "frontmatter.sources"
   match value {
@@ -533,15 +593,357 @@ fn validate_sources_field(
         )
         return
       }
-      if !sources_match_context(sources, context) {
-        errors.push(
-          ValidationIssue::make(
-            FrontmatterSystemOverride,
-            location,
-            "system-owned field must equal the injected value",
-          ),
-        )
+      match context {
+        Some(ctx) =>
+          if !sources_match_context(sources, ctx) {
+            errors.push(
+              ValidationIssue::make(
+                FrontmatterSystemOverride,
+                location,
+                "system-owned field must equal the injected value",
+              ),
+            )
+          }
+        None => ()
       }
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendered frontmatter parser
+// ---------------------------------------------------------------------------
+
+///|
+/// Shape of the leading frontmatter block in a rendered Markdown page.
+priv enum RenderedFrontmatterBlock {
+  /// The document does not start with a `---` line.
+  Absent
+  /// The opening `---` line has no closing `---` line.
+  Unterminated
+  /// The lines strictly between the two `---` markers.
+  Block(Array[String])
+}
+
+///|
+/// Remove a single trailing carriage return so CRLF input parses like LF.
+fn strip_trailing_cr(line : String) -> String {
+  let n = line.length()
+  if n > 0 && line.at(n - 1).to_int() == 13 {
+    line[0:n - 1].to_owned()
+  } else {
+    line
+  }
+}
+
+///|
+/// Split a rendered page into its leading `---` ... `---` frontmatter block.
+fn split_rendered_frontmatter(markdown : String) -> RenderedFrontmatterBlock {
+  let lines : Array[String] = []
+  for raw in markdown.split("\n") {
+    lines.push(strip_trailing_cr(raw.to_owned()))
+  }
+  if lines.length() == 0 || lines[0] != "---" {
+    return Absent
+  }
+  let body : Array[String] = []
+  let mut i = 1
+  while i < lines.length() {
+    if lines[i] == "---" {
+      return Block(body)
+    }
+    body.push(lines[i])
+    i = i + 1
+  }
+  Unterminated
+}
+
+///|
+/// Parse one double-quoted scalar exactly as `yaml_quote` emits it: only
+/// `\"` and `\\` escapes are accepted and no unescaped quote may appear.
+fn parse_quoted_scalar(raw : String) -> Result[String, String] {
+  let trimmed = raw.trim()
+  let n = trimmed.length()
+  if n < 2 || trimmed.at(0).to_int() != 34 || trimmed.at(n - 1).to_int() != 34 {
+    return Err("expected a double-quoted scalar")
+  }
+  let mut out = ""
+  let mut seg = 1
+  let mut i = 1
+  while i < n - 1 {
+    let code = trimmed.at(i).to_int()
+    if code == 92 {
+      if i + 1 >= n - 1 {
+        return Err("unterminated escape in quoted scalar")
+      }
+      out = out + trimmed[seg:i].to_owned()
+      let next = trimmed.at(i + 1).to_int()
+      if next == 34 {
+        out = out + "\""
+      } else if next == 92 {
+        out = out + "\\"
+      } else {
+        return Err("unsupported escape in quoted scalar")
+      }
+      i = i + 2
+      seg = i
+    } else if code == 34 {
+      return Err("unescaped quote in quoted scalar")
+    } else {
+      i = i + 1
+    }
+  }
+  out = out + trimmed[seg:n - 1].to_owned()
+  Ok(out)
+}
+
+///|
+/// Find the first colon in a frontmatter line.
+fn find_frontmatter_colon(line : String) -> Int32? {
+  let mut i = 0
+  while i < line.length() {
+    if line.at(i).to_int() == 58 {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Parse rendered frontmatter lines into a draft. Malformed shape (missing
+/// colon, duplicate field, bad quoting/escape, malformed sources list) is a
+/// blocking `Err(detail)` string; unknown keys are preserved in extra_fields
+/// for the schema validator to report.
+fn parse_rendered_frontmatter_draft(
+  lines : Array[String],
+) -> Result[FrontmatterDraft, String] {
+  let mut title : String? = None
+  let mut slug : String? = None
+  let mut order : String? = None
+  let mut generated_at : String? = None
+  let mut commit : String? = None
+  let mut model : String? = None
+  let mut language : String? = None
+  let mut confidence : String? = None
+  let mut sources : Array[String]? = None
+  let extra : Array[String] = []
+  let seen : Array[String] = []
+  let mut i = 0
+  while i < lines.length() {
+    let line = lines[i]
+    if line.trim().length() == 0 {
+      return Err("frontmatter contains a blank line")
+    }
+    let colon = match find_frontmatter_colon(line) {
+      Some(v) => v
+      None => return Err("frontmatter line is not a key/value pair")
+    }
+    let key = line[0:colon].to_owned()
+    if key.length() == 0 || key.trim() != key {
+      return Err("frontmatter key is malformed")
+    }
+    for existing in seen {
+      if existing == key {
+        return Err("duplicate frontmatter field: " + key)
+      }
+    }
+    seen.push(key)
+    let raw_value = line[colon + 1:line.length()].trim().to_owned()
+    if key == "title" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => title = Some(v)
+        Err(e) => return Err("frontmatter.title: " + e)
+      }
+    } else if key == "slug" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => slug = Some(v)
+        Err(e) => return Err("frontmatter.slug: " + e)
+      }
+    } else if key == "order" {
+      if raw_value.length() == 0 {
+        return Err("frontmatter.order must not be empty")
+      }
+      order = Some(raw_value)
+    } else if key == "generated_at" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => generated_at = Some(v)
+        Err(e) => return Err("frontmatter.generated_at: " + e)
+      }
+    } else if key == "commit" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => commit = Some(v)
+        Err(e) => return Err("frontmatter.commit: " + e)
+      }
+    } else if key == "model" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => model = Some(v)
+        Err(e) => return Err("frontmatter.model: " + e)
+      }
+    } else if key == "language" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => language = Some(v)
+        Err(e) => return Err("frontmatter.language: " + e)
+      }
+    } else if key == "confidence" {
+      match parse_quoted_scalar(raw_value) {
+        Ok(v) => confidence = Some(v)
+        Err(e) => return Err("frontmatter.confidence: " + e)
+      }
+    } else if key == "sources" {
+      if raw_value == "[]" {
+        sources = Some([])
+      } else if raw_value.length() == 0 {
+        let items : Array[String] = []
+        let mut j = i + 1
+        while j < lines.length() && lines[j].has_prefix("  - ") {
+          let item_raw = lines[j][4:lines[j].length()].to_owned()
+          match parse_quoted_scalar(item_raw) {
+            Ok(v) => items.push(v)
+            Err(e) => return Err("frontmatter.sources: " + e)
+          }
+          j = j + 1
+        }
+        if items.length() == 0 {
+          return Err("frontmatter.sources must be [] or a non-empty list")
+        }
+        sources = Some(items)
+        i = j - 1
+      } else {
+        return Err("frontmatter.sources must be [] or a list")
+      }
+    } else {
+      extra.push(key)
+    }
+    i = i + 1
+  }
+  Ok(FrontmatterDraft::{
+    title,
+    slug,
+    order,
+    generated_at,
+    commit,
+    model,
+    language,
+    confidence,
+    sources,
+    extra_fields: extra,
+  })
+}
+
+///|
+/// Validate parsed rendered frontmatter lines against an optional context.
+fn validate_rendered_frontmatter_lines(
+  lines : Array[String],
+  context : RenderContext?,
+) -> ValidationReport {
+  match parse_rendered_frontmatter_draft(lines) {
+    Err(detail) =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(FrontmatterMalformed, "frontmatter", detail),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Ok(draft) => validate_frontmatter_opt(draft, context)
+  }
+}
+
+///|
+/// Validate the rendered frontmatter block of a Markdown page against the
+/// system `RenderContext`. A missing or unterminated block, malformed shape and
+/// any disagreement with the injected values are blocking.
+pub fn validate_rendered_frontmatter(
+  markdown : String,
+  context : RenderContext,
+) -> ValidationReport {
+  match split_rendered_frontmatter(markdown) {
+    Absent =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(
+            FrontmatterMalformed,
+            "frontmatter",
+            "frontmatter block is missing",
+          ),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Unterminated =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(
+            FrontmatterMalformed,
+            "frontmatter",
+            "frontmatter block is unterminated",
+          ),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Block(lines) => validate_rendered_frontmatter_lines(lines, Some(context))
+  }
+}
+
+///|
+/// Validate the rendered frontmatter block shape without a system context.
+/// Missing or unterminated blocks are blocking `FrontmatterMalformed`.
+pub fn validate_rendered_frontmatter_shape(
+  markdown : String,
+) -> ValidationReport {
+  match split_rendered_frontmatter(markdown) {
+    Absent =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(
+            FrontmatterMalformed,
+            "frontmatter",
+            "frontmatter block is missing",
+          ),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Unterminated =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(
+            FrontmatterMalformed,
+            "frontmatter",
+            "frontmatter block is unterminated",
+          ),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Block(lines) => validate_rendered_frontmatter_lines(lines, None)
+  }
+}
+
+///|
+/// Validate the rendered frontmatter block only when the document has one.
+/// Pages without a leading `---` block produce an empty report; this is the
+/// normal `mw validate` behavior (frontmatter is optional on hand-authored
+/// pages, mandatory under `--strict`).
+pub fn validate_rendered_frontmatter_if_present_shape(
+  markdown : String,
+) -> ValidationReport {
+  match split_rendered_frontmatter(markdown) {
+    Absent => ValidationReport::empty()
+    Unterminated =>
+      ValidationReport::{
+        errors: [
+          ValidationIssue::make(
+            FrontmatterMalformed,
+            "frontmatter",
+            "frontmatter block is unterminated",
+          ),
+        ],
+        warnings: [],
+        source_exemption: None,
+      }
+    Block(lines) => validate_rendered_frontmatter_lines(lines, None)
   }
 }

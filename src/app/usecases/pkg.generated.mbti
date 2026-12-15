@@ -206,8 +206,13 @@ pub(all) struct GenerateOptions {
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?
+  output_dir_depth : Int32
   output_format : @document.OutputFormat
   tool_version : String
+  max_deep_packages : Int32
+  require_citations : Bool
+  require_mermaid_check : Bool
+  coverage_warn_below : Double
 }
 pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
 
@@ -242,7 +247,11 @@ pub(all) struct GeneratedPage {
   evidence_top_k : Int32
   evidence_budget_chars : Int32
   validation_items : Array[@reporting.ValidationItem]
+  links_checked : Bool
   references_checked : Bool
+  mermaid_checked : Bool
+  frontmatter_checked : Bool
+  contract_checked : Bool
 }
 
 pub(all) struct IncrementalPageProvenance {

@@ -1,11 +1,23 @@
 // `validate` use case: validate generated wiki pages (architecture §6.3).
 //
-// Always runs markdown structure + internal-link validation. Reference
-// validation (document.validate_references) runs only when a snapshot, a
-// non-empty evidence list AND a parseable PageIr JSON are all supplied. When
-// those preconditions are missing for a page that page is marked `unverified`
-// (and the report carries `unverified = true`), so the use case never claims a
-// full pass it did not perform (architecture §6.3). Zero model, zero network.
+// Always runs markdown link/structure validation, Mermaid fence validation and
+// (when present) rendered frontmatter shape validation. Reference validation
+// (document.validate_references) runs only when a snapshot, a non-empty
+// evidence list AND a parseable PageIr JSON are all supplied. When those
+// preconditions are missing for a page that page is marked `unverified` (and
+// the report carries `unverified = true`), so the use case never claims a full
+// pass it did not perform (architecture §6.3). Zero model, zero network.
+
+///|
+/// Package root scope of a canonical page id: `overview` is the repository root
+/// page, every other page id is its package root (module page).
+fn page_scope_root(page_id : String) -> String {
+  if page_id.length() == 0 || page_id == "overview" {
+    ""
+  } else {
+    page_id
+  }
+}
 
 ///|
 /// Validate a batch of pages. Reference validation is `unverified` whenever it
@@ -43,10 +55,15 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
       Err(e) => return Err(e)
       _ => ()
     }
-    // Link + structure validation always runs.
+    // Link + structure + Mermaid validation always runs; rendered frontmatter
+    // is validated by shape whenever the page carries a leading block.
     let link_report = @document.validate_markdown_links(
       page.markdown,
       options.allowed_paths,
+    )
+    let mermaid_report = @document.validate_markdown_mermaid(page.markdown)
+    let frontmatter_report = @document.validate_rendered_frontmatter_if_present_shape(
+      page.markdown,
     )
     // Reference validation runs only with a snapshot + evidence + parseable
     // IR. `verified` records whether it actually ran for this page; when it
@@ -63,7 +80,15 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
               match @document.PageIr::parse_json(json) {
                 Ok(ir) =>
                   (
-                    @document.validate_references(ir, snap, options.evidence),
+                    @document.validate_references_with_available_sources(
+                      ir,
+                      snap,
+                      options.evidence,
+                      page_available_sources(
+                        snap,
+                        page_scope_root(ir.page_id()),
+                      ),
+                    ),
                     true,
                   )
                 Err(_) => (@document.ValidationReport::empty(), false)
@@ -72,7 +97,10 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
         }
     }
     let page_unverified = !verified
-    let page_merged = link_report.merge(ref_report)
+    let page_merged = link_report
+      .merge(ref_report)
+      .merge(mermaid_report)
+      .merge(frontmatter_report)
     merged = merged.merge(page_merged)
     if page_unverified {
       any_unverified = true

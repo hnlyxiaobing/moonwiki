@@ -96,6 +96,7 @@ pub fn Chunk::make_checked(@model.RepoPath, Int32, Int32, String, @model.FileKin
 pub fn Chunk::path(Self) -> String
 pub fn Chunk::schema_version(Self) -> Int32
 pub fn Chunk::start_line(Self) -> Int32
+pub fn Chunk::symbol(Self) -> String
 pub fn Chunk::text(Self) -> String
 
 #derive(Eq, @debug.Debug)

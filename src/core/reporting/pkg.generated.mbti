@@ -19,20 +19,75 @@ pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
 
 pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 
+pub fn group_warnings(Array[String]) -> Array[WarningGroup]
+
+pub fn sensitive_kind_severity_label(String) -> String
+
+pub fn warning_category(String) -> String
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub struct CitationPageMetrics {
+  page_id : String
+  distinct_sources : Int32
+  citations : Int32
+  valid_citations : Int32
+  dangling_evidence_ids : Int32
+  source_citations : Int32
+  diagrams : Int32
+  sourced_diagrams : Int32
+}
+pub fn CitationPageMetrics::citations(Self) -> Int32
+pub fn CitationPageMetrics::dangling_evidence_ids(Self) -> Int32
+pub fn CitationPageMetrics::diagrams(Self) -> Int32
+pub fn CitationPageMetrics::distinct_sources(Self) -> Int32
+pub fn CitationPageMetrics::make(String, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Result[Self, ReportingError]
+pub fn CitationPageMetrics::page_id(Self) -> String
+pub fn CitationPageMetrics::source_citations(Self) -> Int32
+pub fn CitationPageMetrics::sourced_diagrams(Self) -> Int32
+pub fn CitationPageMetrics::valid_citations(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct CitationQualitySummary {
+  pages : Array[CitationPageMetrics]
+  total_citations : Int32
+  valid_citations : Int32
+  dangling_evidence_ids : Int32
+  source_citations : Int32
+  valid_rate_bps : Int32
+  source_ratio_bps : Int32
+  diagrams : Int32
+  sourced_diagrams : Int32
+  diagram_source_coverage_bps : Int32
+}
+pub fn CitationQualitySummary::dangling_evidence_ids(Self) -> Int32
+pub fn CitationQualitySummary::diagram_source_coverage_bps(Self) -> Int32
+pub fn CitationQualitySummary::diagrams(Self) -> Int32
+pub fn CitationQualitySummary::from_pages(Array[CitationPageMetrics]) -> Result[Self, ReportingError]
+pub fn CitationQualitySummary::pages(Self) -> Array[CitationPageMetrics]
+pub fn CitationQualitySummary::source_citations(Self) -> Int32
+pub fn CitationQualitySummary::source_ratio_bps(Self) -> Int32
+pub fn CitationQualitySummary::sourced_diagrams(Self) -> Int32
+pub fn CitationQualitySummary::total_citations(Self) -> Int32
+pub fn CitationQualitySummary::valid_citations(Self) -> Int32
+pub fn CitationQualitySummary::valid_rate_bps(Self) -> Int32
+
 #derive(Eq, @debug.Debug)
 pub struct CoverageInput {
   analyzed : Array[@model.RepoPath]
   skipped : Array[CoverageSkip]
   indexed : Array[@model.RepoPath]
+  documented : Array[@model.RepoPath]
 }
 pub fn CoverageInput::analyzed(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageInput::documented(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::empty() -> Self
 pub fn CoverageInput::indexed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::make(Array[@model.RepoPath], Array[CoverageSkip]) -> Self
 pub fn CoverageInput::skipped(Self) -> ArrayView[CoverageSkip]
+pub fn CoverageInput::with_documented(Self, Array[@model.RepoPath]) -> Self
 pub fn CoverageInput::with_indexed(Self, Array[@model.RepoPath]) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -51,22 +106,28 @@ pub struct CoverageSummary {
   skipped : Int32
   uncovered : Int32
   indexed : Int32
+  documented : Int32
   analyzed_paths : Array[@model.RepoPath]
   indexed_paths : Array[@model.RepoPath]
+  documented_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
 }
 pub fn CoverageSummary::analyzed(Self) -> Int32
 pub fn CoverageSummary::analyzed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::documented(Self) -> Int32
+pub fn CoverageSummary::documented_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::eligible(Self) -> Int32
 pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
 pub fn CoverageSummary::indexed(Self) -> Int32
 pub fn CoverageSummary::indexed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::is_documented(Self, @model.RepoPath) -> Bool
 pub fn CoverageSummary::skipped(Self) -> Int32
 pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]
 pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
 pub fn CoverageSummary::to_json(Self) -> String
+pub fn CoverageSummary::to_json_with_package_visibility(Self, PackageVisibilitySummary?) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
 pub fn CoverageSummary::uncovered_entries(Self) -> ArrayView[CoverageUncovered]
 
@@ -119,6 +180,23 @@ pub struct PackageScore {
 pub fn PackageScore::make(String, Int32) -> Result[Self, ReportingError]
 pub fn PackageScore::package_path(Self) -> String
 pub fn PackageScore::score_basis_points(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct PackageVisibilitySummary {
+  recognized : Int32
+  deep : Int32
+  thin : Int32
+  visible : Int32
+  percent_bps : Int32
+  complete : Bool
+}
+pub fn PackageVisibilitySummary::deep(Self) -> Int32
+pub fn PackageVisibilitySummary::is_complete(Self) -> Bool
+pub fn PackageVisibilitySummary::make(Int32, Int32, Int32) -> Result[Self, ReportingError]
+pub fn PackageVisibilitySummary::percent_bps(Self) -> Int32
+pub fn PackageVisibilitySummary::recognized(Self) -> Int32
+pub fn PackageVisibilitySummary::thin(Self) -> Int32
+pub fn PackageVisibilitySummary::visible(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct PageEvidence {
@@ -206,6 +284,7 @@ pub struct Report {
   coverage : CoverageSummary
   report_hash : String
 }
+pub fn Report::citation_quality(Self) -> CitationQualitySummary?
 pub fn Report::commit(Self) -> String?
 pub fn Report::commit_reason(Self) -> String?
 pub fn Report::cost_capped(Self) -> Bool
@@ -215,6 +294,7 @@ pub fn Report::generated_at(Self) -> String
 pub fn Report::language(Self) -> String
 pub fn Report::make(ReportInput, @model.Snapshot) -> Result[Self, ReportingError]
 pub fn Report::model(Self) -> String
+pub fn Report::package_visibility(Self) -> PackageVisibilitySummary?
 pub fn Report::pages(Self) -> PageReport
 pub fn Report::partial(Self) -> Bool
 pub fn Report::phases(Self) -> ArrayView[PhaseTiming]
@@ -229,6 +309,7 @@ pub fn Report::to_json(Self) -> String
 pub fn Report::tool_version(Self) -> String
 pub fn Report::usage(Self) -> Usage
 pub fn Report::validation(Self) -> ValidationSummary
+pub fn Report::warning_groups(Self) -> Array[WarningGroup]
 pub fn Report::warnings(Self) -> ArrayView[String]
 
 #derive(Eq, @debug.Debug)
@@ -250,8 +331,12 @@ pub struct ReportInput {
   partial : Bool
   pricing : PricingProvenance?
   sensitive_scan : SensitiveScanSummary?
+  package_visibility : PackageVisibilitySummary?
+  citation_quality : CitationQualitySummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
+pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
+pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
 
@@ -319,13 +404,33 @@ pub(all) enum ScopeMode {
 pub fn ScopeMode::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct SensitiveFileAggregate {
+  path_label : String
+  count : Int32
+  severity : String
+  kinds : Array[(String, Int32)]
+}
+pub fn SensitiveFileAggregate::count(Self) -> Int32
+pub fn SensitiveFileAggregate::kinds(Self) -> Array[(String, Int32)]
+pub fn SensitiveFileAggregate::make(String, Int32, String, Array[(String, Int32)]) -> Result[Self, ReportingError]
+pub fn SensitiveFileAggregate::path_label(Self) -> String
+pub fn SensitiveFileAggregate::severity(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub struct SensitiveScanSummary {
   total : Int32
   by_kind : Array[(String, Int32)]
+  info : Int32
+  warn : Int32
+  files : Array[SensitiveFileAggregate]
 }
 pub fn SensitiveScanSummary::by_kind(Self) -> ArrayView[(String, Int32)]
+pub fn SensitiveScanSummary::files(Self) -> Array[SensitiveFileAggregate]
+pub fn SensitiveScanSummary::info_count(Self) -> Int32
 pub fn SensitiveScanSummary::make(Int32, Array[(String, Int32)]) -> Result[Self, ReportingError]
 pub fn SensitiveScanSummary::total(Self) -> Int32
+pub fn SensitiveScanSummary::warn_count(Self) -> Int32
+pub fn SensitiveScanSummary::with_files(Self, Array[SensitiveFileAggregate]) -> Result[Self, ReportingError]
 pub fn SensitiveScanSummary::zero() -> Self
 
 #derive(Eq, @debug.Debug)
@@ -346,6 +451,7 @@ pub(all) enum ValidationCategory {
   Links
   Mermaid
   Frontmatter
+  Contract
 }
 pub fn ValidationCategory::to_string(Self) -> String
 
@@ -385,6 +491,7 @@ pub struct ValidationSummary {
   links : ValidationCounts
   mermaid : ValidationCounts
   frontmatter : ValidationCounts
+  contract : ValidationCounts
   items : Array[ValidationItem]
   not_run : Array[ValidationCategory]
 }
@@ -397,6 +504,16 @@ pub fn ValidationSummary::not_run(Self) -> ArrayView[ValidationCategory]
 pub fn ValidationSummary::total_errors(Self) -> Int64
 pub fn ValidationSummary::total_warnings(Self) -> Int64
 pub fn ValidationSummary::with_not_run(Self, Array[ValidationCategory]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct WarningGroup {
+  category : String
+  count : Int32
+  samples : Array[String]
+}
+pub fn WarningGroup::category(Self) -> String
+pub fn WarningGroup::count(Self) -> Int32
+pub fn WarningGroup::samples(Self) -> Array[String]
 
 // Type aliases
 

@@ -1,0 +1,496 @@
+// Page contract validation (quality report L3-2, architecture §5.3).
+//
+// A page contract is the machine-checkable subset of the wiki page
+// requirements: required section skeleton for the document kind, diagram
+// count and per-diagram sourcing, minimum distinct source count, minimum body
+// length, table-of-contents presence/consistency and (when rendered Markdown is
+// supplied) the rendered frontmatter block. All checks are pure functions of
+// the PageIr plus optional rendered artifacts; nothing reads fs/clock/env.
+
+///|
+/// The document kinds a wiki plan can request (quality report L1-3).
+#derive(Eq, Debug)
+pub(all) enum DocKind {
+  /// Project overview and quick start.
+  Overview
+  /// Cross-module architecture.
+  Architecture
+  /// One architectural layer.
+  Layer
+  /// One package/module.
+  Module
+  /// One runtime flow.
+  Flow
+  /// Public API reference.
+  Api
+  /// Configuration reference.
+  Config
+  /// Build/run/operations guide.
+  Ops
+  /// Testing and quality gates.
+  Testing
+  /// Glossary of terms.
+  Glossary
+  /// Frequently asked questions.
+  Faq
+  /// Coverage report page.
+  Coverage
+  /// Navigation index page.
+  Index
+}
+
+///|
+/// Deterministic document kind implied by an output-tree page path
+/// (`overview/overview.md` -> Overview, `modules/**` -> Module,
+/// `architecture/**` -> Architecture, ...). Returns `None` for paths outside
+/// the known tree roots so callers can apply their own fallback.
+pub fn doc_kind_for_tree_path(path : String) -> DocKind? {
+  let normalized = path.replace_all(old="\\", new="/")
+  let segments : Array[String] = []
+  for raw in normalized.split("/") {
+    let seg = raw.trim().to_owned()
+    if seg.length() > 0 && seg != "." {
+      segments.push(ascii_lower_segment(seg))
+    }
+  }
+  if segments.length() == 0 {
+    return None
+  }
+  match segments[0] {
+    "overview" => Some(Overview)
+    "architecture" => Some(Architecture)
+    "layers" => Some(Layer)
+    "layer" => Some(Layer)
+    "modules" => Some(Module)
+    "module" => Some(Module)
+    "flows" => Some(Flow)
+    "flow" => Some(Flow)
+    "api" => Some(Api)
+    "config" => Some(Config)
+    "ops" => Some(Ops)
+    "testing" => Some(Testing)
+    "glossary" => Some(Glossary)
+    "faq" => Some(Faq)
+    "coverage" => Some(Coverage)
+    "index" => Some(Index)
+    _ => None
+  }
+}
+
+///|
+/// ASCII lowercase helper for tree-path matching (keeps non-ASCII unchanged).
+fn ascii_lower_segment(text : String) -> String {
+  let buf = StringBuilder()
+  for c in text {
+    let code = c.to_int()
+    if code >= 65 && code <= 90 {
+      buf.write_char((code + 32).unsafe_to_char())
+    } else {
+      buf.write_char(c)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// The canonical lowercase spelling of the document kind.
+pub fn DocKind::to_string(self : DocKind) -> String {
+  match self {
+    Overview => "overview"
+    Architecture => "architecture"
+    Layer => "layer"
+    Module => "module"
+    Flow => "flow"
+    Api => "api"
+    Config => "config"
+    Ops => "ops"
+    Testing => "testing"
+    Glossary => "glossary"
+    Faq => "faq"
+    Coverage => "coverage"
+    Index => "index"
+  }
+}
+
+///|
+/// The required section skeleton for the kind, in fixed order.
+pub fn DocKind::required_sections(self : DocKind) -> Array[String] {
+  match self {
+    Overview => ["项目概览", "核心组件", "快速开始"]
+    Architecture =>
+      ["架构概览", "组件边界", "依赖方向", "关键流程"]
+    Layer => ["定位与职责", "组成模块", "依赖关系"]
+    Module =>
+      [
+        "定位与职责", "文件与符号", "依赖与被依赖", "关键流程",
+        "常见改动点", "排障",
+      ]
+    Flow => ["流程概述", "参与组件", "执行步骤"]
+    Api => ["接口概览", "公开类型", "公开函数"]
+    Config => ["配置项", "默认值", "安全约束"]
+    Ops => ["构建", "运行", "排障"]
+    Testing => ["测试分层", "运行方式", "质量门禁"]
+    Glossary => ["术语表"]
+    Faq => ["常见问题"]
+    Coverage => ["覆盖率概览", "未覆盖文件"]
+    Index => ["目录"]
+  }
+}
+
+///|
+/// Minimum body character count for the kind (quality report §8.6; first
+/// version targets: Architecture 8000, Module 4000).
+pub fn DocKind::min_chars(self : DocKind) -> Int32 {
+  match self {
+    Overview => 1500
+    Architecture => 8000
+    Layer => 2000
+    Module => 4000
+    Flow => 1000
+    Api => 1000
+    Config => 500
+    Ops => 500
+    Testing => 1000
+    Glossary => 200
+    Faq => 300
+    Coverage => 200
+    Index => 100
+  }
+}
+
+///|
+/// Minimum Mermaid diagram count for the kind. Architecture, Flow and Module
+/// pages require at least one diagram; all other kinds allow none.
+pub fn DocKind::min_diagrams(self : DocKind) -> Int32 {
+  match self {
+    Architecture | Flow | Module => 1
+    _ => 0
+  }
+}
+
+///|
+/// Minimum distinct source count for the kind (product spec §8.2: five).
+pub fn DocKind::min_sources(self : DocKind) -> Int32 {
+  match self {
+    _ => 5
+  }
+}
+
+///|
+/// Count Unicode scalar values (characters), not UTF-8 bytes.
+fn contract_char_count(text : String) -> Int32 {
+  let mut count = 0
+  for _c in text {
+    count = count + 1
+  }
+  count
+}
+
+///|
+/// True when a heading text satisfies a required section, accepting the
+/// canonical Chinese name or a small set of common English equivalents.
+fn heading_matches_required(text : String, required : String) -> Bool {
+  let h = text.trim().to_owned()
+  if h == required {
+    return true
+  }
+  let aliases : Array[String] = if required == "项目概览" {
+    ["Overview", "Project Overview"]
+  } else if required == "核心组件" {
+    ["Core Components", "Key Components", "Components"]
+  } else if required == "快速开始" {
+    ["Quick Start", "Getting Started"]
+  } else if required == "架构概览" {
+    ["Architecture Overview"]
+  } else if required == "组件边界" {
+    ["Component Boundaries", "Boundaries"]
+  } else if required == "依赖方向" {
+    ["Dependency Direction", "Dependencies"]
+  } else if required == "关键流程" {
+    ["Key Flows", "Key Flow", "Flows"]
+  } else if required == "定位与职责" {
+    ["Responsibilities", "Positioning and Responsibilities"]
+  } else if required == "文件与符号" {
+    ["Files and Symbols"]
+  } else if required == "依赖与被依赖" {
+    ["Dependencies", "Depends On and Used By"]
+  } else if required == "常见改动点" {
+    ["Common Changes", "Where to Change"]
+  } else if required == "排障" {
+    ["Troubleshooting"]
+  } else if required == "组成模块" {
+    ["Modules", "Components"]
+  } else if required == "依赖关系" {
+    ["Dependencies", "Dependency Relationships"]
+  } else if required == "流程概述" {
+    ["Flow Overview"]
+  } else if required == "参与组件" {
+    ["Participants", "Participating Components"]
+  } else if required == "执行步骤" {
+    ["Execution Steps", "Steps"]
+  } else if required == "接口概览" {
+    ["API Overview", "Interface Overview"]
+  } else if required == "公开类型" {
+    ["Public Types"]
+  } else if required == "公开函数" {
+    ["Public Functions"]
+  } else if required == "配置项" {
+    ["Configuration", "Configuration Options"]
+  } else if required == "默认值" {
+    ["Defaults"]
+  } else if required == "安全约束" {
+    ["Security Constraints"]
+  } else if required == "构建" {
+    ["Build", "Building"]
+  } else if required == "运行" {
+    ["Run", "Running"]
+  } else if required == "测试分层" {
+    ["Test Layers", "Testing Layers"]
+  } else if required == "运行方式" {
+    ["How to Run", "Running Tests"]
+  } else if required == "质量门禁" {
+    ["Quality Gates"]
+  } else if required == "术语表" {
+    ["Glossary"]
+  } else if required == "常见问题" {
+    ["FAQ", "Frequently Asked Questions"]
+  } else if required == "覆盖率概览" {
+    ["Coverage Overview"]
+  } else if required == "未覆盖文件" {
+    ["Uncovered Files"]
+  } else if required == "目录" {
+    ["Contents", "Table of Contents"]
+  } else {
+    []
+  }
+  for candidate in aliases {
+    if h == candidate {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Push `value` onto `out` unless already present.
+fn contract_push_unique(out : Array[String], value : String) -> Unit {
+  for existing in out {
+    if existing == value {
+      return
+    }
+  }
+  out.push(value)
+}
+
+///|
+/// Count distinct cited sources, resolving evidence ids to source paths when
+/// an evidence pool is supplied.
+fn contract_distinct_sources(
+  page : PageIr,
+  evidence_pool : Array[@model.Evidence]?,
+) -> Int32 {
+  let distinct : Array[String] = []
+  let cited = page.cited_evidence_ids()
+  match evidence_pool {
+    None =>
+      for evidence_id in cited {
+        contract_push_unique(distinct, evidence_id)
+      }
+    Some(pool) =>
+      for evidence_id in cited {
+        let mut matched : String? = None
+        for candidate in pool {
+          if candidate.evidence_id() == evidence_id {
+            matched = Some(candidate.path().to_string())
+            break
+          }
+        }
+        match matched {
+          Some(path) => contract_push_unique(distinct, path)
+          None => ()
+        }
+      }
+  }
+  distinct.length()
+}
+
+///|
+/// Validate one page against its document-kind contract.
+///
+/// Always checks:
+/// - every required section for `doc_kind` appears as a heading (canonical
+///   Chinese name or an accepted English alias);
+/// - a kind that requires diagrams has at least `min_diagrams` Mermaid blocks,
+///   and every Mermaid block carries at least one evidence id (a diagram
+///   without a source is blocking for every kind);
+/// - at least `min_sources` distinct sources are cited (paths resolved through
+///   `evidence` when supplied, distinct evidence ids otherwise); when the
+///   caller supplies `available_sources` below that target (a small page scope
+///   with fewer usable source files), the target is lowered to that available
+///   count, mirroring the documented `SourcesWaived` exemption;
+/// - the rendered body has at least `min_chars` Unicode characters;
+/// - a `toc` block is present.
+///
+/// When `markdown` (the complete rendered page) is supplied:
+/// - the rendered TOC must match the page headings (`ContractTocMismatch`);
+/// - the rendered frontmatter block is validated against `context` when
+///   supplied, otherwise by shape (`FrontmatterMalformed`,
+///   `FrontmatterMissingField`, ...).
+///
+/// Issues are appended in a fixed order, so the result is deterministic.
+pub fn validate_page_contract(
+  page : PageIr,
+  doc_kind : DocKind,
+  markdown? : String,
+  context? : RenderContext,
+  evidence? : Array[@model.Evidence],
+  available_sources? : Int32,
+) -> ValidationReport {
+  let errors : Array[ValidationIssue] = []
+  let headings : Array[String] = []
+  let all_headings : Array[HeadingBlock] = []
+  let mut diagram_count = 0
+  let mut has_toc = false
+  let blocks = page.blocks()
+  let mut block_index = 0
+  while block_index < blocks.length() {
+    match blocks[block_index] {
+      Heading(heading) => {
+        headings.push(heading.text().trim().to_owned())
+        all_headings.push(heading)
+      }
+      Mermaid(mermaid) => {
+        diagram_count = diagram_count + 1
+        if mermaid.evidence_ids().length() == 0 {
+          errors.push(
+            ValidationIssue::make(
+              ContractDiagramWithoutEvidence,
+              "blocks[" + block_index.to_string() + "].evidence_ids",
+              "Mermaid diagram must carry at least one evidence id",
+            ),
+          )
+        }
+      }
+      Toc => has_toc = true
+      _ => ()
+    }
+    block_index = block_index + 1
+  }
+  for required in doc_kind.required_sections() {
+    let mut found = false
+    for heading in headings {
+      if heading_matches_required(heading, required) {
+        found = true
+        break
+      }
+    }
+    if !found {
+      errors.push(
+        ValidationIssue::make(
+          ContractMissingSection,
+          "headings",
+          "missing required section for " +
+          doc_kind.to_string() +
+          ": " +
+          required,
+        ),
+      )
+    }
+  }
+  let required_diagrams = doc_kind.min_diagrams()
+  if diagram_count < required_diagrams {
+    errors.push(
+      ValidationIssue::make(
+        ContractMissingDiagram,
+        "blocks",
+        "page kind " +
+        doc_kind.to_string() +
+        " requires at least " +
+        required_diagrams.to_string() +
+        " Mermaid diagram(s), found " +
+        diagram_count.to_string(),
+      ),
+    )
+  }
+  let distinct_sources = contract_distinct_sources(page, evidence)
+  let base_required_sources = doc_kind.min_sources()
+  let required_sources = match available_sources {
+    Some(available) =>
+      if available >= 0 && available < base_required_sources {
+        available
+      } else {
+        base_required_sources
+      }
+    None => base_required_sources
+  }
+  if distinct_sources < required_sources {
+    errors.push(
+      ValidationIssue::make(
+        ContractInsufficientSources,
+        "page",
+        "cited " +
+        distinct_sources.to_string() +
+        " distinct source(s), required " +
+        required_sources.to_string(),
+      ),
+    )
+  }
+  let body = page.render_body()
+  let chars = contract_char_count(body)
+  let min_chars = doc_kind.min_chars()
+  if chars < min_chars {
+    errors.push(
+      ValidationIssue::make(
+        ContractTooShort,
+        "page",
+        "page body has " +
+        chars.to_string() +
+        " chars, minimum for " +
+        doc_kind.to_string() +
+        " is " +
+        min_chars.to_string(),
+      ),
+    )
+  }
+  if !has_toc {
+    errors.push(
+      ValidationIssue::make(
+        ContractMissingToc,
+        "blocks",
+        "page contract requires a toc block",
+      ),
+    )
+  }
+  let mut report = ValidationReport::{
+    errors,
+    warnings: [],
+    source_exemption: None,
+  }
+  match markdown {
+    Some(rendered) => {
+      if has_toc {
+        let expected_toc = render_toc(all_headings)
+        if !rendered.contains(expected_toc) {
+          report = report.merge(ValidationReport::{
+            errors: [
+              ValidationIssue::make(
+                ContractTocMismatch,
+                "toc",
+                "rendered table of contents does not match the page headings",
+              ),
+            ],
+            warnings: [],
+            source_exemption: None,
+          })
+        }
+      }
+      let frontmatter_report = match context {
+        Some(ctx) => validate_rendered_frontmatter(rendered, ctx)
+        None => validate_rendered_frontmatter_shape(rendered)
+      }
+      report = report.merge(frontmatter_report)
+    }
+    None => ()
+  }
+  report
+}

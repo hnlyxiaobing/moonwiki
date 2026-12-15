@@ -189,6 +189,12 @@ pub fn shrink(
         included: false,
         include_reason: src.include_reason(),
         exclude_reason: reason_text,
+        doc_kind: src.doc_kind(),
+        parent_id: src.parent_id(),
+        children: src.children().to_owned(),
+        section_path: src.section_path(),
+        thin: src.thin(),
+        role: src.role(),
       })
     } else {
       result.push(src)

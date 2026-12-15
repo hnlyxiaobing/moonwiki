@@ -119,12 +119,31 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
       user.contains(" lines=") && user.contains(" lang="),
       msg="evidence header carries lines and lang metadata",
     )
-    for forbidden in ["scripts/testdata/", "docs/tasks/", "/.dsh/"] {
-      assert_true(
-        !user.contains(forbidden),
-        msg="self-run context excludes " + forbidden,
-      )
+    let mut forbidden_path = ""
+    for raw in user.split("\n") {
+      let line = raw.to_owned()
+      if !line.has_prefix("<<<MOONWIKI_UNTRUSTED_EVIDENCE id=") {
+        continue
+      }
+      for part in line.split(" ") {
+        let token = part.to_owned()
+        if token.has_prefix("path=") {
+          let path = token[5:token.length()].to_owned()
+          if path.has_prefix("scripts/testdata/") ||
+            path.has_prefix("docs/tasks/") ||
+            path.has_prefix(".dsh/") {
+            if forbidden_path.length() == 0 {
+              forbidden_path = path
+            }
+          }
+        }
+      }
     }
+    assert_true(
+      forbidden_path.length() == 0,
+      msg="self-run context excludes fixture and archive evidence paths: " +
+        forbidden_path,
+    )
   }
   let cov = rendered.coverage()
   assert_true(cov.eligible() > 0, msg="eligible files counted")
@@ -151,7 +170,7 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   assert_true(
     rendered
     .to_json()
-    .contains("\"not_run\":[\"references\",\"mermaid\",\"frontmatter\"]"),
+    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
     msg="unrun validation families are explicit",
   )
   assert_true(
@@ -232,12 +251,26 @@ fn selfrun_page_id(user : String) -> String {
 }
 
 ///|
+/// Deterministic filler long enough for every DocKind minimum body length.
+fn selfrun_contract_padding() -> String {
+  let mut out = ""
+  let mut i = 0
+  while i < 9000 {
+    out = out + "x"
+    i = i + 1
+  }
+  out
+}
+
+///|
 /// Build a strict PageIr JSON page citing up to five distinct sources found in
 /// the fenced evidence headers of `user`.
 fn selfrun_json_page(user : String) -> String {
   let bindings = selfrun_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body.\"}"
+    "{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body. " +
+    selfrun_contract_padding() +
+    "\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {
@@ -527,6 +560,14 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     msg="selected evidence spans at least five distinct source paths: " +
       bindings.length().to_string(),
   )
+  assert_true(
+    page.markdown.contains("> **本文引用的文件**："),
+    msg="overview has the cited-files header block",
+  )
+  assert_true(
+    page.markdown.contains("**本节来源**："),
+    msg="overview has section source lines",
+  )
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {
@@ -535,6 +576,10 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     assert_true(
       page.markdown.contains("\"" + pair.0 + "\""),
       msg="cited source path appears in frontmatter: " + pair.0,
+    )
+    assert_true(
+      page.markdown.contains("](../../" + pair.0 + "#L"),
+      msg="cited source renders a relative line link: " + pair.0,
     )
     cited = cited + 1
   }
@@ -545,8 +590,8 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
   let validation = rendered.validation()
   assert_true(validation.total_errors() == 0L, msg="no validation errors")
   assert_true(
-    rendered.to_json().contains("\"not_run\":[\"mermaid\",\"frontmatter\"]"),
-    msg="only mermaid and frontmatter remain not_run",
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="all four validation families ran",
   )
   let cov = rendered.coverage()
   assert_true(

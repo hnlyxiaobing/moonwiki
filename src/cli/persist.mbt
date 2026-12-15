@@ -511,15 +511,15 @@ pub fn[
               state.to_json(),
             )
             // Replace generated bodies with the preserved manual edits.
-            let published_index = published_page_index(
-              fs,
-              f.out,
-              workspace_root,
-            )
+            // The target path follows the new nested tree layout, so an old
+            // flat workspace still migrates manual edits into the nested file.
+            let plan_tree = @session.generate_plan_tree(report)
             for pair in preserved {
               let (page_id, body) = pair
-              match published_page_path(published_index, page_id) {
-                Some(path) => {
+              match plan_tree_file_for_page_id(plan_tree, page_id) {
+                Some(file) => {
+                  let path = f.out + "/" + file
+                  let mut replaced = false
                   let mut i = 0
                   while i < artifacts.length() {
                     if artifacts[i].relative == path {
@@ -527,14 +527,17 @@ pub fn[
                         relative: artifacts[i].relative,
                         content: body,
                       }
+                      replaced = true
                     }
                     i = i + 1
                   }
-                  io.err(
-                    "warning: preserved manual edit for page " +
-                    page_id +
-                    " (pass --force to overwrite)",
-                  )
+                  if replaced {
+                    io.err(
+                      "warning: preserved manual edit for page " +
+                      page_id +
+                      " (pass --force to overwrite)",
+                    )
+                  }
                 }
                 None => ()
               }
@@ -757,37 +760,73 @@ fn[FS : FileSystem] published_page_index(
   workspace_root : String,
 ) -> Array[(String, String)] {
   let fs_dir = op_fs_path(workspace_root, out_dir)
-  let names = match FileSystem::list_dir(fs, fs_dir) {
-    Ok(names) => names
-    Err(_) => []
-  }
+  let files = list_files_recursive(fs, fs_dir)
   let out : Array[(String, String)] = []
-  for name in names {
-    // The label stays root-relative so it matches the artifact target.
-    out.push((name, out_dir + "/" + name))
+  for (rel, _content) in files {
+    // The label stays out-dir-relative so it matches the nested artifact
+    // target (for example `modules/packages/a/a.md`).
+    out.push((rel, out_dir + "/" + rel))
   }
   out
 }
 
 ///|
+/// New-layout relative path suffix for a canonical page id: the tree layout
+/// nests pages under `modules/`/`architecture/`, so only the package path
+/// tail (`<page_id>/<leaf>.md`) is derivable from the stable canonical id.
+fn canonical_page_path_suffix(page_id : String) -> String {
+  if page_id.length() == 0 || page_id == "overview" {
+    return "overview/overview.md"
+  }
+  let segments : Array[String] = []
+  for raw in page_id.split("/") {
+    let trimmed = raw.trim()
+    if trimmed.length() > 0 {
+      segments.push(page_slug(trimmed.to_owned()))
+    }
+  }
+  if segments.length() == 0 {
+    return "overview/overview.md"
+  }
+  let mut prefix = ""
+  for i, segment in segments {
+    if i > 0 {
+      prefix = prefix + "/"
+    }
+    prefix = prefix + segment
+  }
+  prefix + "/" + segments[segments.length() - 1] + ".md"
+}
+
+///|
 /// The unique published file path of one page, or None when it is missing or
-/// ambiguous.
+/// ambiguous. New nested layout paths win over legacy flat `NN-<slug>.md`
+/// files, so a workspace that still has old flat artifacts migrates cleanly.
 fn published_page_path(
   index : Array[(String, String)],
   page_id : String,
 ) -> String? {
-  let suffix = "-" + page_slug(page_id) + ".md"
-  let matches : Array[String] = []
+  let expected = canonical_page_path_suffix(page_id)
+  let legacy_suffix = "-" + page_slug(page_id) + ".md"
+  let nested : Array[String] = []
+  let legacy : Array[String] = []
   for (name, path) in index {
-    if name.has_suffix(suffix) {
-      matches.push(path)
+    if name == expected || name.has_suffix("/" + expected) {
+      nested.push(path)
+    } else if name.has_suffix(legacy_suffix) {
+      legacy.push(path)
     }
   }
-  if matches.length() == 1 {
-    Some(matches[0])
-  } else {
-    None
+  if nested.length() == 1 {
+    return Some(nested[0])
   }
+  if nested.length() > 1 {
+    return None
+  }
+  if legacy.length() == 1 {
+    return Some(legacy[0])
+  }
+  None
 }
 
 ///|

@@ -137,6 +137,109 @@ pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
 pub struct SensitiveScanSummary {
   total : Int32
   by_kind : Array[(String, Int32)]
+  info : Int32
+  warn : Int32
+  files : Array[SensitiveFileAggregate]
+}
+
+///|
+/// Severity of one sensitive finding category: credential-leak categories are
+/// `"warn"`, weaker heuristic signals are `"info"` (L0-8).
+pub fn sensitive_kind_severity_label(kind_label : String) -> String {
+  if kind_label == "private_key_block" || kind_label == "access_token" {
+    "warn"
+  } else {
+    "info"
+  }
+}
+
+///|
+/// File-level aggregation of sensitive findings (L0-8): one entry per source
+/// path instead of one line per regex match. Carries the non-secret path
+/// label, the total finding count, the highest severity (`"info"`/`"warn"`)
+/// and deterministic per-kind counts. It never carries evidence ids, offsets or
+/// matched secret text.
+#derive(Eq, Debug)
+pub struct SensitiveFileAggregate {
+  path_label : String
+  count : Int32
+  severity : String
+  kinds : Array[(String, Int32)]
+}
+
+///|
+/// Construct a validated per-file sensitive aggregate.
+pub fn SensitiveFileAggregate::make(
+  path_label : String,
+  count : Int32,
+  severity : String,
+  kinds : Array[(String, Int32)],
+) -> Result[SensitiveFileAggregate, ReportingError] {
+  match require_optional_line(path_label, "sensitive_scan.files.path") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if count < 0 {
+    return Err(NegativeValue("sensitive_scan.files.count"))
+  }
+  if severity != "info" && severity != "warn" {
+    return Err(InvalidText("sensitive_scan.files.severity"))
+  }
+  let normalized : Array[(String, Int32)] = []
+  for pair in kinds {
+    let (label, kind_count) = pair
+    match require_text(label, "sensitive_scan.files.kinds") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if kind_count < 0 {
+      return Err(NegativeValue("sensitive_scan.files.kinds count"))
+    }
+    let last = normalized.length() - 1
+    if last >= 0 && normalized[last].0 == label {
+      return Err(InvalidText("sensitive_scan.files.kinds duplicate label"))
+    }
+    normalized.push((label, kind_count))
+  }
+  normalized.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+  let mut sum : Int32 = 0
+  for pair in normalized {
+    sum = sum + pair.1
+  }
+  if sum != count {
+    return Err(InvalidText("sensitive_scan.files kinds do not sum to count"))
+  }
+  Ok(SensitiveFileAggregate::{ path_label, count, severity, kinds: normalized, })
+}
+
+///|
+/// Non-secret source path label of the file.
+pub fn SensitiveFileAggregate::path_label(
+  self : SensitiveFileAggregate,
+) -> String {
+  self.path_label
+}
+
+///|
+/// Total findings aggregated into this file entry.
+pub fn SensitiveFileAggregate::count(self : SensitiveFileAggregate) -> Int32 {
+  self.count
+}
+
+///|
+/// Highest severity among the file's findings (`"info"` or `"warn"`).
+pub fn SensitiveFileAggregate::severity(
+  self : SensitiveFileAggregate,
+) -> String {
+  self.severity
+}
+
+///|
+/// Per-kind finding counts, sorted by kind label.
+pub fn SensitiveFileAggregate::kinds(
+  self : SensitiveFileAggregate,
+) -> Array[(String, Int32)] {
+  self.kinds.copy()
 }
 
 ///|
@@ -169,25 +272,87 @@ pub fn SensitiveScanSummary::make(
   }
   normalized.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
   let mut sum : Int32 = 0
+  let mut info_count : Int32 = 0
+  let mut warn_count : Int32 = 0
   for pair in normalized {
     sum = sum + pair.1
+    if sensitive_kind_severity_label(pair.0) == "warn" {
+      warn_count = warn_count + pair.1
+    } else {
+      info_count = info_count + pair.1
+    }
   }
   if sum != total {
     return Err(InvalidText("sensitive_scan counts do not sum to findings"))
   }
-  Ok(SensitiveScanSummary::{ total, by_kind: normalized, })
+  Ok(SensitiveScanSummary::{
+    total,
+    by_kind: normalized,
+    info: info_count,
+    warn: warn_count,
+    files: [],
+  })
+}
+
+///|
+/// Attach per-file aggregates (L0-8). Additive: `make(total, by_kind)` keeps
+/// its meaning with no file entries. The file counts must sum to `total` and
+/// use unique path labels; entries are sorted by path label.
+pub fn SensitiveScanSummary::with_files(
+  self : SensitiveScanSummary,
+  files : Array[SensitiveFileAggregate],
+) -> Result[SensitiveScanSummary, ReportingError] {
+  let sorted = files.copy()
+  sorted.sort_by(fn(a, b) { a.path_label.lexical_compare(b.path_label) })
+  let unique : Array[SensitiveFileAggregate] = []
+  let mut sum : Int32 = 0
+  for entry in sorted {
+    let last = unique.length() - 1
+    if last >= 0 && unique[last].path_label == entry.path_label {
+      return Err(InvalidText("sensitive_scan.files duplicate path"))
+    }
+    unique.push(entry)
+    sum = sum + entry.count
+  }
+  if sum != self.total {
+    return Err(
+      InvalidText("sensitive_scan.files counts do not sum to findings"),
+    )
+  }
+  Ok({ ..self, files: unique, })
 }
 
 ///|
 /// The zero aggregate (the scan ran and found nothing).
 pub fn SensitiveScanSummary::zero() -> SensitiveScanSummary {
-  SensitiveScanSummary::{ total: 0, by_kind: [], }
+  SensitiveScanSummary::{ total: 0, by_kind: [], info: 0, warn: 0, files: [], }
 }
 
 ///|
 /// The total number of findings (redacted or skipped).
 pub fn SensitiveScanSummary::total(self : SensitiveScanSummary) -> Int32 {
   self.total
+}
+
+///|
+/// Number of `"warn"`-severity findings (credential-leak categories).
+pub fn SensitiveScanSummary::warn_count(self : SensitiveScanSummary) -> Int32 {
+  self.warn
+}
+
+///|
+/// Number of `"info"`-severity findings (weaker signals).
+pub fn SensitiveScanSummary::info_count(self : SensitiveScanSummary) -> Int32 {
+  self.info
+}
+
+///|
+/// Per-file aggregates, sorted by path label (may be empty when the caller
+/// constructed the summary from counts only).
+pub fn SensitiveScanSummary::files(
+  self : SensitiveScanSummary,
+) -> Array[SensitiveFileAggregate] {
+  self.files.copy()
 }
 
 ///|
@@ -218,7 +383,33 @@ fn sensitive_scan_json(summary : SensitiveScanSummary?) -> String {
         first = false
         out = out + json_string(pair.0) + ":" + pair.1.to_string()
       }
-      out + "}}"
+      out = out + "},\"severity\":{\"info\":" + value.info.to_string()
+      out = out + ",\"warn\":" + value.warn.to_string() + "},\"files\":["
+      first = true
+      for entry in value.files {
+        if !first {
+          out = out + ","
+        }
+        first = false
+        out = out +
+          "{\"path\":" +
+          json_string(entry.path_label) +
+          ",\"count\":" +
+          entry.count.to_string() +
+          ",\"severity\":" +
+          json_string(entry.severity) +
+          ",\"kinds\":{"
+        let mut kfirst = true
+        for pair in entry.kinds {
+          if !kfirst {
+            out = out + ","
+          }
+          kfirst = false
+          out = out + json_string(pair.0) + ":" + pair.1.to_string()
+        }
+        out = out + "}}"
+      }
+      out + "]}"
     }
   }
 }
@@ -584,6 +775,14 @@ pub struct ReportInput {
   /// [with_sensitive_scan]. It stays `None` (serialized as
   /// `"sensitive_scan":null`) when the caller does not run the scan.
   sensitive_scan : SensitiveScanSummary?
+  /// Package-visibility summary (L3-4), attached additively with
+  /// [with_package_visibility]. Serialized as `"package_visibility":null` when
+  /// absent.
+  package_visibility : PackageVisibilitySummary?
+  /// Citation-quality summary (L3-5), attached additively with
+  /// [with_citation_quality]. Serialized as `"citation_quality":null` when
+  /// absent.
+  citation_quality : CitationQualitySummary?
 }
 
 ///|
@@ -657,6 +856,8 @@ pub fn ReportInput::make(
     partial,
     pricing: None,
     sensitive_scan: None,
+    package_visibility: None,
+    citation_quality: None,
   })
 }
 
@@ -683,6 +884,24 @@ pub fn ReportInput::with_sensitive_scan(
   summary : SensitiveScanSummary,
 ) -> ReportInput {
   { ..self, sensitive_scan: Some(summary), }
+}
+
+///|
+/// Attach the package-visibility summary (L3-4). Additive and pure.
+pub fn ReportInput::with_package_visibility(
+  self : ReportInput,
+  summary : PackageVisibilitySummary,
+) -> ReportInput {
+  { ..self, package_visibility: Some(summary), }
+}
+
+///|
+/// Attach the citation-quality summary (L3-5). Additive and pure.
+pub fn ReportInput::with_citation_quality(
+  self : ReportInput,
+  summary : CitationQualitySummary,
+) -> ReportInput {
+  { ..self, citation_quality: Some(summary), }
 }
 
 ///|
@@ -837,11 +1056,30 @@ pub fn Report::sensitive_scan(self : Report) -> SensitiveScanSummary? {
 }
 
 ///|
+/// Package-visibility summary (L3-4), or `None` when not attached.
+pub fn Report::package_visibility(self : Report) -> PackageVisibilitySummary? {
+  self.input.package_visibility
+}
+
+///|
+/// Citation-quality summary (L3-5), or `None` when not attached.
+pub fn Report::citation_quality(self : Report) -> CitationQualitySummary? {
+  self.input.citation_quality
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
 pub fn Report::warnings(self : Report) -> ArrayView[String] {
   self.input.warnings.clamped_view()
+}
+
+///|
+/// Warnings grouped by category (L3-6; category x count x samples). The
+/// raw `warnings` array stays present for existing consumers.
+pub fn Report::warning_groups(self : Report) -> Array[WarningGroup] {
+  group_warnings(self.input.warnings)
 }
 
 ///|
@@ -899,6 +1137,7 @@ pub fn Report::to_json(self : Report) -> String {
   out = out + ",\"validation\":" + validation_json(input.validation)
   out = out + ",\"coverage\":" + coverage_json(self.coverage)
   out = out + ",\"warnings\":" + json_string_array(input.warnings)
+  out = out + ",\"warning_groups\":" + warning_groups_json(input.warnings)
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
   out = out + ",\"partial\":" + input.partial.to_string()
@@ -907,6 +1146,12 @@ pub fn Report::to_json(self : Report) -> String {
   // order.
   out = out + ",\"pricing\":" + pricing_json(input.pricing)
   out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
+  out = out +
+    ",\"package_visibility\":" +
+    package_visibility_json(input.package_visibility)
+  out = out +
+    ",\"citation_quality\":" +
+    citation_quality_json(input.citation_quality)
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
   out + "}"
 }
@@ -923,6 +1168,136 @@ fn snapshot_commit_reason(snapshot : @model.Snapshot) -> String? {
         @model.SourceKind::Git => Some("git-commit-missing")
       }
   }
+}
+
+///|
+/// Stable warning category for the L3-6 aggregation ("category x count x
+/// samples"). Pure text classification over the already deterministic warning
+/// strings; no message content is altered or dropped.
+pub fn warning_category(message : String) -> String {
+  if message.contains("output withheld") ||
+    message.contains("validation-failed") {
+    "output_withheld"
+  } else if message.contains("sensitive content in") {
+    "sensitive"
+  } else if message.contains("mermaid") {
+    "mermaid"
+  } else if message.contains("budget") {
+    "budget"
+  } else if message.contains("markdown fallback") {
+    "protocol_fallback"
+  } else if message.contains("below configured threshold") {
+    "coverage_threshold"
+  } else if message.contains("package visibility") {
+    "package_visibility"
+  } else if message.contains("page contract incomplete") ||
+    message.contains("contract incomplete") {
+    "page_contract"
+  } else if message.contains("plan includes") ||
+    message.contains("missing required") ||
+    message.contains("package depth exceeds") ||
+    message.contains("required DocKind") ||
+    message.contains("thin package") {
+    "plan"
+  } else if message.contains("sanitized") {
+    "sanitization"
+  } else if message.contains("publish:") {
+    "publish"
+  } else {
+    "other"
+  }
+}
+
+///|
+/// One grouped warning entry: category, occurrence count and up to three
+/// deterministic samples (the first messages in sorted order).
+#derive(Eq, Debug)
+pub struct WarningGroup {
+  category : String
+  count : Int32
+  samples : Array[String]
+}
+
+///|
+/// The group category.
+pub fn WarningGroup::category(self : WarningGroup) -> String {
+  self.category
+}
+
+///|
+/// Number of warnings in the group.
+pub fn WarningGroup::count(self : WarningGroup) -> Int32 {
+  self.count
+}
+
+///|
+/// Up to three representative warning samples (sorted, deterministic).
+pub fn WarningGroup::samples(self : WarningGroup) -> Array[String] {
+  self.samples.copy()
+}
+
+///|
+/// Aggregate warnings by category (category x count x samples), sorted by
+/// category name. Deterministic for equal warning sets.
+pub fn group_warnings(warnings : Array[String]) -> Array[WarningGroup] {
+  let categories : Array[String] = []
+  let counts : Array[Int32] = []
+  let samples : Array[Array[String]] = []
+  for message in warnings {
+    let category = warning_category(message)
+    let mut idx = -1
+    let mut i = 0
+    while i < categories.length() {
+      if categories[i] == category {
+        idx = i
+        break
+      }
+      i = i + 1
+    }
+    if idx < 0 {
+      categories.push(category)
+      counts.push(0)
+      samples.push([])
+      idx = categories.length() - 1
+    }
+    counts[idx] = counts[idx] + 1
+    if samples[idx].length() < 3 {
+      samples[idx].push(message)
+    }
+  }
+  let groups : Array[WarningGroup] = []
+  for i in 0..<categories.length() {
+    groups.push(WarningGroup::{
+      category: categories[i],
+      count: counts[i],
+      samples: samples[i],
+    })
+  }
+  groups.sort_by(fn(a, b) { a.category.lexical_compare(b.category) })
+  groups
+}
+
+///|
+/// Serialize grouped warnings for `report.json` (L3-6 additive member).
+fn warning_groups_json(warnings : Array[String]) -> String {
+  let groups = group_warnings(warnings)
+  let mut out = "["
+  let mut first = true
+  for group in groups {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"category\":" +
+      json_string(group.category) +
+      ",\"count\":" +
+      group.count.to_string() +
+      ",\"samples\":" +
+      json_string_array(group.samples) +
+      "}"
+  }
+  out + "]"
 }
 
 ///|
@@ -960,10 +1335,17 @@ fn hash_payload(
   out = out + ",\"coverage\":" + coverage_json(coverage)
   out = out + ",\"coverage_paths\":" + coverage_paths_json(coverage)
   out = out + ",\"warnings\":" + json_string_array(input.warnings)
+  out = out + ",\"warning_groups\":" + warning_groups_json(input.warnings)
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
   out = out + ",\"partial\":" + input.partial.to_string()
   out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
+  out = out +
+    ",\"package_visibility\":" +
+    package_visibility_json(input.package_visibility)
+  out = out +
+    ",\"citation_quality\":" +
+    citation_quality_json(input.citation_quality)
   out + "}"
 }
 
@@ -1097,6 +1479,7 @@ fn validation_json(summary : ValidationSummary) -> String {
   out = out + ",\"links\":" + counts_json(summary.links)
   out = out + ",\"mermaid\":" + counts_json(summary.mermaid)
   out = out + ",\"frontmatter\":" + counts_json(summary.frontmatter)
+  out = out + ",\"contract\":" + counts_json(summary.contract)
   out = out + ",\"items\":["
   let mut first = true
   for item in summary.items {
@@ -1136,6 +1519,7 @@ fn coverage_json(summary : CoverageSummary) -> String {
   out = out + ",\"skipped\":" + summary.skipped.to_string()
   out = out + ",\"uncovered\":" + summary.uncovered.to_string()
   out = out + ",\"indexed\":" + summary.indexed.to_string()
+  out = out + ",\"documented\":" + summary.documented.to_string()
   out = out + ",\"skipped_reasons\":["
   let mut first = true
   for reason in summary.skipped_reasons {
@@ -1172,6 +1556,15 @@ fn coverage_json(summary : CoverageSummary) -> String {
       ",\"reason\":" +
       json_string(entry.reason) +
       "}"
+  }
+  out = out + "],\"documented_files\":["
+  first = true
+  for path in summary.documented_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
   }
   out + "]}"
 }
@@ -1226,6 +1619,15 @@ fn coverage_paths_json(summary : CoverageSummary) -> String {
       ",\"reason\":" +
       json_string(entry.reason) +
       "}"
+  }
+  out = out + "],\"documented\":["
+  first = true
+  for path in summary.documented_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
   }
   out + "]}"
 }

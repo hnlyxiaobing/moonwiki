@@ -329,7 +329,8 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
   // Resolve --out before anything touches the workspace: an absolute (drive)
   // output directory becomes the publish root, with a strictly relative
   // artifact prefix so the portable path rules stay intact.
-  let (f, workspace_root) = match resolve_output_target(f.out) {
+  let (f, workspace_root) = match
+    resolve_output_target_for_source_links(f.out, f.source_links) {
     Ok(target) => ({ ..f, out: target.out, }, target.workspace_root)
     Err(message) => {
       let c = ArgError(message)

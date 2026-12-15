@@ -33,8 +33,141 @@ fn escape_text(text : String) -> String {
 }
 
 ///|
-/// Render one block as a Markdown chunk (no trailing newline).
-fn render_block(block : Block) -> String {
+/// Join strings with a separator.
+fn join_strings(items : Array[String], sep : String) -> String {
+  let mut out = ""
+  let mut index = 0
+  while index < items.length() {
+    if index > 0 {
+      out = out + sep
+    }
+    out = out + items[index]
+    index = index + 1
+  }
+  out
+}
+
+///|
+/// Push `value` onto `out` unless already present.
+fn push_unique_string(out : Array[String], value : String) -> Unit {
+  for existing in out {
+    if existing == value {
+      return
+    }
+  }
+  out.push(value)
+}
+
+///|
+/// The callout blockquote prefix for each kind. `Inference` reuses the same
+/// `> 推断：` marker as inference claims so an inference never looks like a fact.
+fn callout_prefix(kind : CalloutKind) -> String {
+  match kind {
+    Note => "> 注意："
+    Warning => "> 警告："
+    Inference => "> 推断："
+  }
+}
+
+///|
+/// Render a validated Mermaid diagram as a fenced block (no trailing newline).
+fn render_mermaid_fence(diagram : MermaidDiagram) -> String {
+  "```mermaid\n" + diagram.source() + "```"
+}
+
+///|
+/// Render a table block deterministically. Cells are escaped with
+/// `escape_text`, so `|` and markup characters cannot break the table.
+fn render_table(headers : Array[String], rows : Array[Array[String]]) -> String {
+  let lines : Array[String] = []
+  let mut header_line = "|"
+  for cell in headers {
+    header_line = header_line + " " + escape_text(cell) + " |"
+  }
+  lines.push(header_line)
+  let mut sep_line = "|"
+  let mut sep_index = 0
+  while sep_index < headers.length() {
+    sep_line = sep_line + " --- |"
+    sep_index = sep_index + 1
+  }
+  lines.push(sep_line)
+  for row in rows {
+    let mut line = "|"
+    for cell in row {
+      line = line + " " + escape_text(cell) + " |"
+    }
+    lines.push(line)
+  }
+  join_strings(lines, "\n")
+}
+
+///|
+/// Length of the longest run of backticks in `text`.
+fn longest_backtick_run(text : String) -> Int32 {
+  let mut longest = 0
+  let mut current = 0
+  for c in text {
+    if c == '`' {
+      current = current + 1
+      if current > longest {
+        longest = current
+      }
+    } else {
+      current = 0
+    }
+  }
+  longest
+}
+
+///|
+/// Render a code block with a fence longer than any backtick run in the text,
+/// so literal code containing fences can never close the block early.
+fn render_code_fence(language : String, text : String) -> String {
+  let run = longest_backtick_run(text)
+  let fence_len = if run + 1 > 3 { run + 1 } else { 3 }
+  let fence = "`".repeat(fence_len)
+  let ends_with_newline = text.length() > 0 &&
+    text.at(text.length() - 1).to_int() == 10
+  let tail = if ends_with_newline { "" } else { "\n" }
+  fence + language + "\n" + text + tail + fence
+}
+
+///|
+/// Render a list block (`-` bullets or `1.` numbering), escaping every item.
+fn render_list(ordered : Bool, items : Array[String]) -> String {
+  let lines : Array[String] = []
+  let mut index : Int32 = 0
+  for item in items {
+    let marker = if ordered { (index + 1).to_string() + ". " } else { "- " }
+    lines.push(marker + escape_text(item))
+    index = index + 1
+  }
+  join_strings(lines, "\n")
+}
+
+///|
+/// Expand a `toc` block from the page's actual heading blocks, so the table of
+/// contents always matches the rendered headings. Indentation follows heading
+/// depth; heading text is escaped like any other model text.
+fn render_toc(headings : Array[HeadingBlock]) -> String {
+  if headings.length() == 0 {
+    return "**目录**\n\n_（本页暂无标题）_"
+  }
+  let lines : Array[String] = []
+  for heading in headings {
+    let level = heading.level()
+    let indent = if level > 1 { "  ".repeat(level - 1) } else { "" }
+    lines.push(indent + "- " + escape_text(heading.text()))
+  }
+  "**目录**\n\n" + join_strings(lines, "\n")
+}
+
+///|
+/// Render one block as a Markdown chunk without citation links (no trailing
+/// newline). New evidence-carrying blocks render their readable content; the
+/// cited renderer adds the resolver-generated links.
+fn render_block(block : Block, headings : Array[HeadingBlock]) -> String {
   match block {
     Heading(heading) =>
       "#".repeat(heading.level()) + " " + escape_text(heading.text())
@@ -44,6 +177,19 @@ fn render_block(block : Block) -> String {
         Inference => "> 推断：" + escape_text(claim.text())
       }
     Paragraph(paragraph) => escape_text(paragraph.text())
+    Mermaid(block) => render_mermaid_fence(block.diagram)
+    Table(block) => render_table(block.headers, block.rows)
+    Code(block) => render_code_fence(block.language, block.text)
+    List(block) => render_list(block.ordered, block.items)
+    Callout(block) => callout_prefix(block.kind) + escape_text(block.text)
+    Toc => render_toc(headings)
+    Citation(block) => {
+      let ids : Array[String] = []
+      for evidence_id in block.evidence_ids {
+        ids.push(evidence_id)
+      }
+      "**来源**：" + join_strings(ids, "、")
+    }
   }
 }
 
@@ -59,12 +205,20 @@ fn render_block(block : Block) -> String {
 ///   as a fact; a fact is rendered as plain escaped text;
 /// - the output ends with exactly one `\n`; an empty block list renders as the
 ///   empty string;
-/// - evidence links are not fabricated here: `M1-core-document-002` resolves
-///   evidence ids to links, so this segment only renders readable body text.
+/// - evidence links are not fabricated here: `render_body_with_citations`
+///   resolves evidence ids to resolver-generated links, so this variant only
+///   renders readable body text (raw evidence ids for a standalone citation).
 pub fn PageIr::render_body(self : PageIr) -> String {
+  let headings : Array[HeadingBlock] = []
+  for block in self.blocks {
+    match block {
+      Heading(heading) => headings.push(heading)
+      _ => ()
+    }
+  }
   let chunks : Array[String] = []
   for block in self.blocks {
-    chunks.push(render_block(block))
+    chunks.push(render_block(block, headings))
   }
   let mut out = ""
   let mut index = 0
@@ -79,6 +233,229 @@ pub fn PageIr::render_body(self : PageIr) -> String {
     out = out + "\n"
   }
   out
+}
+
+///|
+/// Resolve one evidence id against `pool` and the caller's `resolver`.
+///
+/// Returns the rendered `Citation` and the source path. An id missing from the
+/// pool yields `InvalidEvidenceId` (the message never echoes model content);
+/// an unsafe target yields `UnsafeLink`.
+fn resolve_citation_for_id(
+  pool : Array[@model.Evidence],
+  resolver : LinkResolver,
+  evidence_id : String,
+) -> Result[(Citation, String), DocumentError] {
+  match find_evidence(pool, evidence_id) {
+    None =>
+      Err(
+        InvalidEvidenceId(
+          "citation evidence id is not in the supplied evidence pool",
+        ),
+      )
+    Some(evidence) =>
+      match resolver.resolve(evidence) {
+        Ok(citation) => Ok((citation, evidence.path().to_string()))
+        Err(e) => Err(e)
+      }
+  }
+}
+
+///|
+/// Render inline citations for `ids`: each id resolves through the resolver and
+/// the rendered citations are joined with a single space. Empty ids render an
+/// empty suffix, so callers can append directly.
+fn render_inline_citations(
+  ids : Array[String],
+  pool : Array[@model.Evidence],
+  resolver : LinkResolver,
+) -> Result[String, DocumentError] {
+  let rendered : Array[String] = []
+  for evidence_id in ids {
+    match resolve_citation_for_id(pool, resolver, evidence_id) {
+      Ok(pair) => rendered.push(pair.0.render())
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(join_strings(rendered, " "))
+}
+
+///|
+/// Render a deduplicated citation list joined by `、`. With `dedupe_by_path`
+/// true only the first citation per distinct source path is kept (page-header
+/// file list); otherwise duplicates are removed by evidence id (section and
+/// figure source lines).
+fn render_citation_list(
+  ids : Array[String],
+  pool : Array[@model.Evidence],
+  resolver : LinkResolver,
+  dedupe_by_path : Bool,
+) -> Result[String, DocumentError] {
+  let seen : Array[String] = []
+  let rendered : Array[String] = []
+  for evidence_id in ids {
+    match resolve_citation_for_id(pool, resolver, evidence_id) {
+      Ok(pair) => {
+        let key = if dedupe_by_path { pair.1 } else { evidence_id }
+        let mut duplicate = false
+        for existing in seen {
+          if existing == key {
+            duplicate = true
+            break
+          }
+        }
+        if !duplicate {
+          seen.push(key)
+          rendered.push(pair.0.render())
+        }
+      }
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(join_strings(rendered, "、"))
+}
+
+///|
+/// Render one block with resolver-generated citations.
+fn render_block_with_citations(
+  block : Block,
+  headings : Array[HeadingBlock],
+  pool : Array[@model.Evidence],
+  resolver : LinkResolver,
+) -> Result[String, DocumentError] {
+  let block_ids = block.evidence_ids()
+  match block {
+    Heading(heading) =>
+      Ok("#".repeat(heading.level()) + " " + escape_text(heading.text()))
+    Claim(claim) => {
+      let base = match claim.kind() {
+        Fact => escape_text(claim.text())
+        Inference => "> 推断：" + escape_text(claim.text())
+      }
+      match render_inline_citations(block_ids, pool, resolver) {
+        Ok(suffix) => Ok(base + suffix)
+        Err(e) => Err(e)
+      }
+    }
+    Paragraph(paragraph) => Ok(escape_text(paragraph.text()))
+    Mermaid(block) => {
+      let fence = render_mermaid_fence(block.diagram)
+      if block_ids.length() == 0 {
+        Ok(fence)
+      } else {
+        match render_citation_list(block_ids, pool, resolver, false) {
+          Ok(sources) => Ok(fence + "\n\n**图表来源**：" + sources)
+          Err(e) => Err(e)
+        }
+      }
+    }
+    Table(block) => {
+      let table = render_table(block.headers, block.rows)
+      if block_ids.length() == 0 {
+        Ok(table)
+      } else {
+        match render_citation_list(block_ids, pool, resolver, false) {
+          Ok(sources) => Ok(table + "\n\n**表格来源**：" + sources)
+          Err(e) => Err(e)
+        }
+      }
+    }
+    Code(block) => Ok(render_code_fence(block.language, block.text))
+    List(block) => Ok(render_list(block.ordered, block.items))
+    Callout(block) => {
+      let base = callout_prefix(block.kind) + escape_text(block.text)
+      match render_inline_citations(block_ids, pool, resolver) {
+        Ok(suffix) => Ok(base + suffix)
+        Err(e) => Err(e)
+      }
+    }
+    Toc => Ok(render_toc(headings))
+    Citation(_) =>
+      match render_citation_list(block_ids, pool, resolver, false) {
+        Ok(sources) => Ok("**来源**：" + sources)
+        Err(e) => Err(e)
+      }
+  }
+}
+
+///|
+/// Render the page body with resolver-generated citation links.
+///
+/// Citation links never come from the model: every `evidence_id` is looked up
+/// in `pool` and resolved through `resolver` (`relative`, `remote` or `none`).
+/// In addition to inline citations on claims/callouts and `**图表来源**` /
+/// `**表格来源**` lines, the renderer emits a page-header cited-files line
+/// (`> **本文引用的文件**：...`) and a `**本节来源**：...` line at the end of
+/// every section that cited at least one evidence id (flushed before each
+/// H1/H2 heading and at the end of the page). The output is deterministic.
+pub fn PageIr::render_body_with_citations(
+  self : PageIr,
+  resolver : LinkResolver,
+  pool : Array[@model.Evidence],
+) -> Result[String, DocumentError] {
+  let headings : Array[HeadingBlock] = []
+  let all_ids : Array[String] = []
+  for block in self.blocks {
+    match block {
+      Heading(heading) => headings.push(heading)
+      _ => ()
+    }
+    for evidence_id in block.evidence_ids() {
+      all_ids.push(evidence_id)
+    }
+  }
+  let chunks : Array[String] = []
+  if all_ids.length() > 0 {
+    match render_citation_list(all_ids, pool, resolver, true) {
+      Ok(header_sources) =>
+        if header_sources.length() > 0 {
+          chunks.push("> **本文引用的文件**：" + header_sources)
+        }
+      Err(e) => return Err(e)
+    }
+  }
+  let mut section_ids : Array[String] = []
+  for block in self.blocks {
+    match block {
+      Heading(heading) =>
+        if heading.level() <= 2 && section_ids.length() > 0 {
+          match render_citation_list(section_ids, pool, resolver, false) {
+            Ok(sources) => chunks.push("**本节来源**：" + sources)
+            Err(e) => return Err(e)
+          }
+          section_ids = []
+        }
+      _ => ()
+    }
+    let rendered = match
+      render_block_with_citations(block, headings, pool, resolver) {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    chunks.push(rendered)
+    for evidence_id in block.evidence_ids() {
+      push_unique_string(section_ids, evidence_id)
+    }
+  }
+  if section_ids.length() > 0 {
+    match render_citation_list(section_ids, pool, resolver, false) {
+      Ok(sources) => chunks.push("**本节来源**：" + sources)
+      Err(e) => return Err(e)
+    }
+  }
+  let mut out = ""
+  let mut index = 0
+  while index < chunks.length() {
+    if index > 0 {
+      out = out + "\n\n"
+    }
+    out = out + chunks[index]
+    index = index + 1
+  }
+  if chunks.length() > 0 {
+    out = out + "\n"
+  }
+  Ok(out)
 }
 
 ///|
@@ -347,4 +724,23 @@ pub fn RenderContext::render_page(
   page : PageIr,
 ) -> String {
   self.render_frontmatter() + "\n" + page.render_body()
+}
+
+///|
+/// Render a complete page with resolver-generated citation links.
+///
+/// The frontmatter is identical to `render_page`; the body comes from
+/// `PageIr::render_body_with_citations`, so every Markdown link in the result
+/// was produced by `resolver` from validated evidence and matches the caller's
+/// link allowlist exactly.
+pub fn RenderContext::render_page_with_citations(
+  self : RenderContext,
+  page : PageIr,
+  resolver : LinkResolver,
+  pool : Array[@model.Evidence],
+) -> Result[String, DocumentError] {
+  match page.render_body_with_citations(resolver, pool) {
+    Ok(body) => Ok(self.render_frontmatter() + "\n" + body)
+    Err(e) => Err(e)
+  }
 }

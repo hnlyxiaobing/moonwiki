@@ -110,6 +110,26 @@ test "relative resolver normalizes the caller-supplied prefix" {
 }
 
 ///|
+test "relative source prefix follows output and page directory depth" {
+  assert_true(
+    @document.relative_source_prefix(1, 1) == "../../",
+    msg="default wiki/overview/overview.md climbs two levels",
+  )
+  assert_true(
+    @document.relative_source_prefix(2, 3) == "../../../../../",
+    msg="nested --out wiki/v2 plus modules/packages/a climbs five levels",
+  )
+  assert_true(
+    @document.relative_source_prefix(0, 0) == "../",
+    msg="depth is clamped to at least one level",
+  )
+  assert_true(
+    @document.relative_source_prefix(-3, 1) == "../",
+    msg="negative depth is treated as zero",
+  )
+}
+
+///|
 test "remote resolver binds the resolved commit into the href" {
   let resolver = match
     @document.LinkResolver::make(

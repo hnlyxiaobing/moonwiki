@@ -97,6 +97,12 @@ pub struct GenerateFlags {
   /// Resolved `project.max_pages` from the repository config ("auto" or a
   /// positive integer). The CLI flag wins when both are present.
   cfg_max_pages : String?
+  /// Resolved safe quality settings from the trust-filtered repository config
+  /// (None = built-in default). Filled by the cli assembly layer.
+  cfg_max_deep_packages : Int32?
+  cfg_require_citations : Bool?
+  cfg_require_mermaid_check : Bool?
+  cfg_coverage_warn_below : String?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -159,6 +165,10 @@ pub struct UpdateFlags {
   cfg_max_size_bytes : Int32
   /// Resolved `project.max_pages` from the repository config (CLI flag wins).
   cfg_max_pages : String?
+  cfg_max_deep_packages : Int32?
+  cfg_require_citations : Bool?
+  cfg_require_mermaid_check : Bool?
+  cfg_coverage_warn_below : String?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -174,6 +184,7 @@ pub struct ValidateFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  strict : Bool
 }
 
 ///|
@@ -620,6 +631,10 @@ fn parse_generate(
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
     cfg_max_pages: None,
+    cfg_max_deep_packages: None,
+    cfg_require_citations: None,
+    cfg_require_mermaid_check: None,
+    cfg_coverage_warn_below: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -872,6 +887,10 @@ fn parse_update(
     cfg_max_files: 0,
     cfg_max_size_bytes: 0,
     cfg_max_pages: None,
+    cfg_max_deep_packages: None,
+    cfg_require_citations: None,
+    cfg_require_mermaid_check: None,
+    cfg_coverage_warn_below: None,
     price_per_1k: None,
   }
   Ok(Update(flags))
@@ -914,6 +933,7 @@ fn parse_validate(
   let mut subdir = ""
   let mut json = json_in
   let mut verbose = verbose_in
+  let mut strict = false
   let n = argv.length()
   let mut i = start
   while i < n {
@@ -945,12 +965,24 @@ fn parse_validate(
       json = true
     } else if a == "--verbose" {
       verbose = true
+    } else if a == "--strict" {
+      strict = true
     } else {
       return Err("unknown flag for validate: " + a)
     }
     i = i + 1
   }
-  Ok(Validate(ValidateFlags::{ source, out, lang, json, verbose, subdir, }))
+  Ok(
+    Validate(ValidateFlags::{
+      source,
+      out,
+      lang,
+      json,
+      verbose,
+      subdir,
+      strict,
+    }),
+  )
 }
 
 ///|

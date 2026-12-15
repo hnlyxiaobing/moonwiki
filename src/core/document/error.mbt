@@ -36,6 +36,12 @@ pub enum DocumentError {
   /// A claim `kind` is neither `fact` nor `inference`. The payload is the value
   /// followed by its field path (for example `guess (at blocks[1].kind)`).
   InvalidClaimKind(String)
+  /// A callout `kind` is neither `note`, `warning` nor `inference`. The payload
+  /// is the value followed by its field path.
+  InvalidCalloutKind(String)
+  /// A table row width does not match the header width, or the header list is
+  /// empty. The payload is the field path.
+  InvalidTableShape(String)
   /// A required text field was empty. The payload is the field path.
   EmptyText(String)
   /// A text field contains control characters or is otherwise not renderable
@@ -98,6 +104,10 @@ pub fn DocumentError::message(self : DocumentError) -> String {
       "heading level must be in 1..=6; got: " + level.to_string()
     InvalidClaimKind(value) =>
       "claim kind must be fact or inference; got: " + value
+    InvalidCalloutKind(value) =>
+      "callout kind must be note, warning or inference; got: " + value
+    InvalidTableShape(path) =>
+      "table must have a non-empty header and rectangular rows: " + path
     EmptyText(path) => "text must not be empty: " + path
     InvalidText(path) => "text must be a single printable line: " + path
     InvalidEvidenceId(detail) => "invalid evidence id: " + detail

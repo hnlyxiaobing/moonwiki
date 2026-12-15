@@ -40,6 +40,112 @@ pub fn plan_page_ids(report : GenerateReport) -> Array[String] {
 }
 
 ///|
+/// One planned page entry of the document tree (L1-4): path-style tree id,
+/// parent/children links and catalogued document kind, as plain primitives so
+/// the cli never imports `core/plan` or `core/document`.
+pub(all) struct PlanTreeEntry {
+  /// Canonical page id (`overview` for the repository root, otherwise the
+  /// package root). Kept stable with schema-v1 workspace state.
+  page_id : String
+  /// Raw page package root (`""` for the repository root). Matches
+  /// `GenerateReport.pages[i].package_root`.
+  package_root : String
+  /// Path-style slug used for the nested output layout (`overview`,
+  /// `architecture/<root>`, `modules/<root>`).
+  tree_id : String
+  /// Parent tree id, or `None` for the root overview page.
+  parent_id : String?
+  /// Child tree ids in deterministic plan order.
+  children : Array[String]
+  /// Catalogued document kind spelling (`overview`, `architecture`, `module`…).
+  doc_kind : String
+  /// Whether the page survived budgeting and gets a dedicated page.
+  included : Bool
+  /// Whether the package was merged into its parent as a thin package.
+  thin : Bool
+}
+
+///|
+pub fn PlanTreeEntry::page_id(self : PlanTreeEntry) -> String {
+  self.page_id
+}
+
+///|
+pub fn PlanTreeEntry::package_root(self : PlanTreeEntry) -> String {
+  self.package_root
+}
+
+///|
+pub fn PlanTreeEntry::tree_id(self : PlanTreeEntry) -> String {
+  self.tree_id
+}
+
+///|
+pub fn PlanTreeEntry::parent_id(self : PlanTreeEntry) -> String? {
+  self.parent_id
+}
+
+///|
+pub fn PlanTreeEntry::children(self : PlanTreeEntry) -> Array[String] {
+  self.children
+}
+
+///|
+pub fn PlanTreeEntry::doc_kind(self : PlanTreeEntry) -> String {
+  self.doc_kind
+}
+
+///|
+pub fn PlanTreeEntry::included(self : PlanTreeEntry) -> Bool {
+  self.included
+}
+
+///|
+pub fn PlanTreeEntry::thin(self : PlanTreeEntry) -> Bool {
+  self.thin
+}
+
+///|
+fn plan_tree_entries_of(plan : @plan.PlanResult) -> Array[PlanTreeEntry] {
+  let out : Array[PlanTreeEntry] = []
+  for page in plan.pages() {
+    let root = page.package_root().to_string()
+    let page_id = if root.length() == 0 { "overview" } else { root }
+    let children : Array[String] = []
+    for child in page.children() {
+      children.push(child)
+    }
+    out.push(PlanTreeEntry::{
+      page_id,
+      package_root: root,
+      tree_id: page.tree_page_id(),
+      parent_id: page.parent_id(),
+      children,
+      doc_kind: page.doc_kind().to_string(),
+      included: page.included(),
+      thin: page.thin(),
+    })
+  }
+  out
+}
+
+///|
+/// Document tree metadata of every planned page (included and excluded) for a
+/// generate report, in plan order.
+pub fn generate_plan_tree(report : GenerateReport) -> Array[PlanTreeEntry] {
+  plan_tree_entries_of(report.plan)
+}
+
+///|
+/// Document tree metadata of every planned page for an incremental update
+/// report, in plan order.
+pub fn incremental_plan_tree(
+  report : IncrementalUpdateReport,
+) -> Array[PlanTreeEntry] {
+  plan_tree_entries_of(report.plan)
+}
+
+///|
 /// The snapshot commit of a generate run (`None` for a local directory, never a
 /// fabricated commit).
 pub fn generate_snapshot_commit(report : GenerateReport) -> String? {
@@ -113,6 +219,87 @@ pub fn eligible_paths_of_index(report : IndexReport) -> Array[String] {
     if entry.eligible() {
       out.push(entry.path().to_string())
     }
+  }
+  out
+}
+
+///|
+/// Citation hrefs produced by the default `--source-links relative` renderer
+/// (`../path#Lx-Ly`) for every evidence item in `evidence`.
+///
+/// `mw validate` adds these to its link allowlist so generated pages carrying
+/// resolver-produced source links pass validation; any link outside the
+/// allowlist is still a forged/model-created link and blocks.
+pub fn relative_citation_hrefs(
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  relative_citation_hrefs_at_depth(evidence, 1)
+}
+
+///|
+/// Citation hrefs produced by the relative resolver for a page whose output
+/// root sits `out_dir_depth` directories below the repository root and whose
+/// page file directory sits `page_dir_depth` directories below that root.
+///
+/// Uses the same `core:document` depth rule as page rendering so `mw validate`
+/// allowlists exactly the hrefs a nested `--out` generated.
+pub fn relative_citation_hrefs_for_page(
+  evidence : Array[@model.Evidence],
+  out_dir_depth : Int32,
+  page_dir_depth : Int32,
+) -> Array[String] {
+  let prefix = @document.relative_source_prefix(out_dir_depth, page_dir_depth)
+  citation_hrefs_with_prefix(evidence, prefix)
+}
+
+///|
+/// Citation hrefs produced by the relative resolver for a page nested `up`
+/// directory levels below the repository root (for example `wiki/` plus the
+/// page tree directory). `up < 1` behaves like one level.
+pub fn relative_citation_hrefs_at_depth(
+  evidence : Array[@model.Evidence],
+  up : Int32,
+) -> Array[String] {
+  let prefix = @document.relative_source_prefix(up, 0)
+  citation_hrefs_with_prefix(evidence, prefix)
+}
+
+///|
+/// Resolve every evidence item with the relative resolver carrying `prefix`
+/// and return the deterministic, de-duplicated href list.
+fn citation_hrefs_with_prefix(
+  evidence : Array[@model.Evidence],
+  prefix : String,
+) -> Array[String] {
+  let out : Array[String] = []
+  match
+    @document.LinkResolver::make(
+      @document.SourceLinkMode::Relative,
+      relative_prefix=prefix,
+    ) {
+    Ok(resolver) =>
+      for item in evidence {
+        match resolver.resolve(item) {
+          Ok(citation) =>
+            match citation.href() {
+              Some(href) => {
+                let mut seen = false
+                for existing in out {
+                  if existing == href {
+                    seen = true
+                    break
+                  }
+                }
+                if !seen {
+                  out.push(href)
+                }
+              }
+              None => ()
+            }
+          Err(_) => ()
+        }
+      }
+    Err(_) => ()
   }
   out
 }
@@ -385,6 +572,8 @@ fn coverage_artifacts_of(
   options : GenerateOptions,
 ) -> Result[CoverageArtifacts, SessionError] {
   let selected : Array[String] = []
+  let deep : Array[String] = []
+  let thin : Array[String] = []
   let excluded : Array[String] = []
   let excluded_reasons : Array[String] = []
   let scores : Array[@reporting.PackageScore] = []
@@ -395,8 +584,12 @@ fn coverage_artifacts_of(
       Ok(score) => scores.push(score)
       Err(e) => return Err(InvalidInput(e.message()))
     }
-    if page.included() {
+    if page.thin() {
       selected.push(path)
+      thin.push(path)
+    } else if page.included() {
+      selected.push(path)
+      deep.push(path)
     } else {
       excluded.push(path)
       excluded_reasons.push(
@@ -454,8 +647,8 @@ fn coverage_artifacts_of(
       mode,
       selected,
       exclusions,
-      selected.copy(),
-      [],
+      deep,
+      thin,
       scores,
       @plan.effective_page_cap(snapshot, options.max_pages),
       contracted,
@@ -463,8 +656,18 @@ fn coverage_artifacts_of(
     Ok(m) => m
     Err(e) => return Err(InvalidInput(e.message()))
   }
+  let plan_visibility = @plan.package_visibility(plan)
+  let visibility = match
+    @reporting.PackageVisibilitySummary::make(
+      plan_visibility.recognized(),
+      plan_visibility.deep(),
+      plan_visibility.thin(),
+    ) {
+    Ok(value) => Some(value)
+    Err(e) => return Err(InvalidInput(e.message()))
+  }
   Ok(CoverageArtifacts::{
-    json: coverage.to_json(),
+    json: coverage.to_json_with_package_visibility(visibility),
     markdown: @reporting.coverage_markdown(coverage, Some(manifest)),
     scope_json: manifest.to_json(),
   })
@@ -560,40 +763,207 @@ pub fn with_output_format(
 /// `core:document`, so a bad chart can never be published.
 pub fn mermaid_fence_errors(markdown : String) -> Array[String] {
   let errors : Array[String] = []
-  let mut in_fence = false
-  let mut buf = ""
-  let mut start_line : Int32 = 0
-  let mut line_no : Int32 = 0
-  for raw in markdown.split("\n") {
-    line_no = line_no + 1
-    let line = raw.trim()
-    if !in_fence {
-      if line.has_prefix("```mermaid") {
-        in_fence = true
-        buf = ""
-        start_line = line_no
-      }
-    } else if line.has_prefix("```") {
-      match @document.parse_mermaid(buf) {
-        Ok(_) => ()
-        Err(e) =>
-          errors.push(
-            "mermaid block at line " +
-            start_line.to_string() +
-            ": " +
-            e.message(),
-          )
-      }
-      in_fence = false
-      buf = ""
-    } else {
-      buf = buf + raw.to_owned() + "\n"
-    }
-  }
-  if in_fence {
-    errors.push("unterminated mermaid block at line " + start_line.to_string())
+  let report = @document.validate_markdown_mermaid(markdown)
+  for issue in report.errors() {
+    errors.push(issue.detail())
   }
   errors
+}
+
+///|
+/// Stable category label for a validation code (for entry-layer diagnostics).
+fn validation_code_category(code : @document.ValidationCode) -> String {
+  match code {
+    @document.FactWithoutEvidence
+    | @document.UnknownEvidenceId
+    | @document.EvidenceRejected
+    | @document.InsufficientSources
+    | @document.SourcesWaived => "references"
+    @document.FrontmatterMissingField
+    | @document.FrontmatterTypeMismatch
+    | @document.FrontmatterInvalidValue
+    | @document.FrontmatterSourcesNotCanonical
+    | @document.FrontmatterSystemOverride
+    | @document.FrontmatterUnknownField
+    | @document.FrontmatterMalformed => "frontmatter"
+    @document.UnsafeLink => "links"
+    @document.MermaidInvalid | @document.MermaidUnterminated => "mermaid"
+    @document.ContractMissingSection
+    | @document.ContractMissingDiagram
+    | @document.ContractDiagramWithoutEvidence
+    | @document.ContractInsufficientSources
+    | @document.ContractTooShort
+    | @document.ContractMissingToc
+    | @document.ContractTocMismatch => "contract"
+  }
+}
+
+///|
+/// One stable diagnostic per blocking error in a `ValidateReport`, formatted
+/// as `<category>: <detail>` (the cli prefixes `error: `).
+pub fn validation_error_messages(report : ValidateReport) -> Array[String] {
+  let out : Array[String] = []
+  for issue in report.merged.errors() {
+    out.push(validation_code_category(issue.code()) + ": " + issue.detail())
+  }
+  out
+}
+
+///|
+/// One stable diagnostic per warning in a `ValidateReport`, formatted as
+/// `<category>: <detail>`.
+pub fn validation_warning_messages(report : ValidateReport) -> Array[String] {
+  let out : Array[String] = []
+  for issue in report.merged.warnings() {
+    out.push(validation_code_category(issue.code()) + ": " + issue.detail())
+  }
+  out
+}
+
+///|
+/// Page-scope root derived from an output-tree page path or the IR page id.
+/// `modules/<root>/<leaf>.md` / `architecture/<root>/...` carry the package
+/// root in the tree path; `overview` is the repository root scope; older flat
+/// page names fall back to the IR page id.
+fn contract_page_root(page_path : String, ir_page_id : String) -> String {
+  let normalized = page_path.replace_all(old="\\", new="/")
+  let mut last_slash = -1
+  let mut i = 0
+  while i < normalized.length() {
+    if normalized.at(i) == '/' {
+      last_slash = i
+    }
+    i = i + 1
+  }
+  let dir = if last_slash > 0 {
+    normalized[0:last_slash].to_owned()
+  } else {
+    ""
+  }
+  if dir == "overview" {
+    return ""
+  }
+  if dir.has_prefix("modules/") {
+    return dir[8:dir.length()].to_owned()
+  }
+  if dir.has_prefix("architecture/") {
+    return dir[13:dir.length()].to_owned()
+  }
+  if ir_page_id == "overview" || ir_page_id.length() == 0 {
+    ""
+  } else {
+    ir_page_id
+  }
+}
+
+///|
+/// Count distinct evidence-usable source paths under `root` in the supplied
+/// evidence pool (fixtures/generated/archive paths are excluded, mirroring
+/// the page-context builder's usable source opportunity).
+fn contract_available_sources(
+  evidence : Array[@model.Evidence],
+  root : String,
+) -> Int32 {
+  let seen : Array[String] = []
+  for item in evidence {
+    let path = item.path().to_string()
+    let under = if root.length() == 0 {
+      true
+    } else {
+      path == root || path.has_prefix(root + "/")
+    }
+    if !under || @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    let mut duplicate = false
+    for existing in seen {
+      if existing == path {
+        duplicate = true
+        break
+      }
+    }
+    if !duplicate {
+      seen.push(path)
+    }
+  }
+  seen.length()
+}
+
+///|
+/// Whether a document validation code belongs to the page-contract family.
+fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
+  match code {
+    @document.ContractMissingSection
+    | @document.ContractMissingDiagram
+    | @document.ContractDiagramWithoutEvidence
+    | @document.ContractInsufficientSources
+    | @document.ContractTooShort
+    | @document.ContractMissingToc
+    | @document.ContractTocMismatch => true
+    _ => false
+  }
+}
+
+///|
+/// Contract diagnostics for one content page under strict validation.
+///
+/// The document kind is derived deterministically from the output-tree page
+/// path (falling back to the IR page id for legacy flat layouts); source
+/// availability is computed from the page's package-root scope in the evidence
+/// pool so tiny packages are measured against what they can honestly cite.
+/// Only contract-family findings are returned; frontmatter/link/Mermaid
+/// findings stay with their dedicated validators.
+pub fn page_contract_errors(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(_) => return []
+  }
+  let doc_kind = match @document.doc_kind_for_tree_path(page_path) {
+    Some(kind) => kind
+    None =>
+      if ir.page_id() == "overview" || ir.page_id().length() == 0 {
+        @document.DocKind::Overview
+      } else {
+        @document.DocKind::Module
+      }
+  }
+  let root = contract_page_root(page_path, ir.page_id())
+  let available = contract_available_sources(evidence, root)
+  let report = @document.validate_page_contract(
+    ir,
+    doc_kind,
+    markdown~,
+    evidence~,
+    available_sources=available,
+  )
+  let out : Array[String] = []
+  for issue in report.errors() {
+    if is_page_contract_code(issue.code()) {
+      out.push(issue.detail())
+    }
+  }
+  out
+}
+
+///|
+/// Strict frontmatter check for a rendered page: the leading frontmatter block
+/// must be present, terminated and valid by shape. Returns one detail string
+/// per issue (empty when the page frontmatter is valid).
+pub fn frontmatter_shape_errors(markdown : String) -> Array[String] {
+  let out : Array[String] = []
+  let report = @document.validate_rendered_frontmatter_shape(markdown)
+  for issue in report.errors() {
+    out.push(issue.detail())
+  }
+  for issue in report.warnings() {
+    out.push(issue.detail())
+  }
+  out
 }
 
 // ---------------------------------------------------------------------------

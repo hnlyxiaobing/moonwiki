@@ -220,6 +220,71 @@ test "validate propagates cancellation" {
   }
 }
 
+///|
+test "validate checks Mermaid blocks and rendered frontmatter shape" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let token = @spi.FakeCancellationToken::make()
+  let pages : Array[@usecases.ValidatePageInput] = [
+    @usecases.ValidatePageInput::{
+      page_id: "bad-mermaid",
+      markdown: "# Bad chart\n\n```mermaid\npie\n  \"a\": 1\n```\n",
+      ir_json: None,
+    },
+    @usecases.ValidatePageInput::{
+      page_id: "open-mermaid",
+      markdown: "# Open chart\n\n```mermaid\nflowchart TD\n  A --> B\n",
+      ir_json: None,
+    },
+    @usecases.ValidatePageInput::{
+      page_id: "malformed-frontmatter",
+      markdown: "---\ntitle: \"T\"\n---\n# Body\n",
+      ir_json: None,
+    },
+    @usecases.ValidatePageInput::{
+      page_id: "plain",
+      markdown: "# Plain\n\nNo frontmatter and no diagrams.\n",
+      ir_json: None,
+    },
+  ]
+  let opts = @usecases.ValidateOptions::{
+    run_id: "run-val-mermaid-frontmatter",
+    pages,
+    snapshot: None,
+    evidence: [],
+    allowed_paths: [],
+  }
+  let report = must(@usecases.validate(services, opts, token), "validate ok")
+  assert_true(!report.is_ok, msg="invalid Mermaid / frontmatter blocks")
+  assert_true(!report.page_results[0].is_ok, msg="bad Mermaid page flagged")
+  assert_true(!report.page_results[1].is_ok, msg="unterminated Mermaid flagged")
+  assert_true(
+    !report.page_results[2].is_ok,
+    msg="malformed frontmatter shape flagged",
+  )
+  assert_true(
+    report.page_results[3].is_ok,
+    msg="plain page without frontmatter stays valid in normal mode",
+  )
+  let mut saw_invalid_mermaid = false
+  let mut saw_unterminated = false
+  let mut saw_frontmatter = false
+  for issue in report.merged.errors() {
+    if issue.code() == @document.MermaidInvalid {
+      saw_invalid_mermaid = true
+    }
+    if issue.code() == @document.MermaidUnterminated {
+      saw_unterminated = true
+    }
+    if issue.code() == @document.FrontmatterMissingField {
+      saw_frontmatter = true
+    }
+  }
+  assert_true(saw_invalid_mermaid, msg="MermaidInvalid merged into report")
+  assert_true(saw_unterminated, msg="MermaidUnterminated merged into report")
+  assert_true(saw_frontmatter, msg="FrontmatterMissingField merged into report")
+}
+
 // ---------------------------------------------------------------------------
 // search
 // ---------------------------------------------------------------------------

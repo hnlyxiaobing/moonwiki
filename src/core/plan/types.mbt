@@ -163,6 +163,18 @@ pub struct PagePlan {
   include_reason : String
   /// Non-empty when `included` is false; explains why.
   exclude_reason : String?
+  /// Documentation kind (L1-3): the tree role of this page.
+  doc_kind : @document.DocKind
+  /// Parent page id in the documentation tree, or `None` for a root page.
+  parent_id : String?
+  /// Child page ids (deterministic order), populated by tree planning.
+  children : Array[String]
+  /// Hierarchical section path (for example `modules/src/core/plan`).
+  section_path : String
+  /// True when the package is thin and merged into its parent page (L1-8).
+  thin : Bool
+  /// Package role classification (L1-7): only product packages produce pages.
+  role : @graph.Role
 }
 
 ///|
@@ -178,6 +190,21 @@ pub fn PagePlan::make(
   include_reason : String,
   exclude_reason : String?,
 ) -> PagePlan {
+  let root = package_root.to_string()
+  let doc_kind = if root.length() == 0 {
+    @document.DocKind::Overview
+  } else {
+    match page_kind {
+      Architecture => @document.DocKind::Architecture
+      _ => @document.DocKind::Module
+    }
+  }
+  let parent_id = if root.length() == 0 { None } else { Some("overview") }
+  let section_path = if root.length() == 0 {
+    "overview"
+  } else {
+    "modules/" + root
+  }
   PagePlan::{
     package_root,
     page_kind,
@@ -187,6 +214,12 @@ pub fn PagePlan::make(
     included,
     include_reason,
     exclude_reason,
+    doc_kind,
+    parent_id,
+    children: [],
+    section_path,
+    thin: false,
+    role: @graph.classify_package_role(root),
   }
 }
 
@@ -236,6 +269,67 @@ pub fn PagePlan::include_reason(self : PagePlan) -> String {
 /// Exclusion rationale, or `None` when included.
 pub fn PagePlan::exclude_reason(self : PagePlan) -> String? {
   self.exclude_reason
+}
+
+///|
+/// The documentation kind of this page (L1-3).
+pub fn PagePlan::doc_kind(self : PagePlan) -> @document.DocKind {
+  self.doc_kind
+}
+
+///|
+/// True for architecture synthesis pages (they run after module pages).
+pub fn PagePlan::is_architecture(self : PagePlan) -> Bool {
+  self.doc_kind == @document.DocKind::Architecture
+}
+
+///|
+/// True for the root overview synthesis page (it runs last).
+pub fn PagePlan::is_overview(self : PagePlan) -> Bool {
+  self.doc_kind == @document.DocKind::Overview
+}
+
+///|
+/// The parent page id in the document tree, or `None` for the root.
+pub fn PagePlan::parent_id(self : PagePlan) -> String? {
+  self.parent_id
+}
+
+///|
+/// Child page ids in deterministic plan order.
+pub fn PagePlan::children(self : PagePlan) -> ArrayView[String] {
+  self.children.clamped_view()
+}
+
+///|
+/// Hierarchical section path used for path-style slugs/tree output.
+pub fn PagePlan::section_path(self : PagePlan) -> String {
+  self.section_path
+}
+
+///|
+/// Path-style documentation tree page id (L1-4): `overview`,
+/// `architecture/<root>` or `modules/<root>`.
+pub fn PagePlan::tree_page_id(self : PagePlan) -> String {
+  self.section_path
+}
+
+///|
+/// Whether this package is thin and merged into its parent page (L1-8).
+pub fn PagePlan::thin(self : PagePlan) -> Bool {
+  self.thin
+}
+
+///|
+/// Whether a package has a deep (dedicated) page in the plan.
+pub fn PagePlan::deep_page(self : PagePlan) -> Bool {
+  self.included
+}
+
+///|
+/// Package role classification (L1-7).
+pub fn PagePlan::role(self : PagePlan) -> @graph.Role {
+  self.role
 }
 
 ///|
@@ -317,6 +411,9 @@ pub struct PlanInput {
   budget : BudgetLimit
   /// Model name passed through to the tokenizer / price lookup.
   model_name : String
+  /// Maximum repository path depth (segment count) for planned packages;
+  /// `0` disables the extra depth gate (legacy `PlanInput::make` behaviour).
+  max_deep_packages : Int32
 }
 
 ///|
@@ -328,7 +425,14 @@ pub fn PlanInput::make(
   budget : BudgetLimit,
   model_name : String,
 ) -> PlanInput {
-  PlanInput::{ snapshot, graph, scope, budget, model_name, }
+  PlanInput::{
+    snapshot,
+    graph,
+    scope,
+    budget,
+    model_name,
+    max_deep_packages: 0,
+  }
 }
 
 ///|
@@ -359,4 +463,21 @@ pub fn PlanInput::budget(self : PlanInput) -> BudgetLimit {
 /// Model name (opaque token for tokenizer / price lookup).
 pub fn PlanInput::model_name(self : PlanInput) -> String {
   self.model_name
+}
+
+///|
+/// Attach the trust-filtered `monorepo.max_deep_packages` depth gate.
+/// Additive: `PlanInput::make` keeps the unlimited (0) default.
+pub fn PlanInput::with_max_deep_packages(
+  self : PlanInput,
+  max_deep_packages : Int32,
+) -> PlanInput {
+  let capped = if max_deep_packages < 0 { 0 } else { max_deep_packages }
+  { ..self, max_deep_packages: capped, }
+}
+
+///|
+/// The configured maximum package path depth (`0` = unlimited).
+pub fn PlanInput::max_deep_packages(self : PlanInput) -> Int32 {
+  self.max_deep_packages
 }

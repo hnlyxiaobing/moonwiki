@@ -116,14 +116,14 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
       " err=" +
       ac_dump(err),
   )
-  // The root page id (empty package root) is slugged to `overview`, never to an
-  // empty file name: the first planned page is `00-overview.md`.
+  // The root page id (empty package root) is slugged to `overview` under the
+  // nested tree layout (L1-4): `overview/overview.md`.
   let page_files = ac_page_files(files, "wiki")
   assert_true(page_files.length() >= 1, msg="at least the root page is written")
-  let overview_path = "wiki/00-overview.md"
+  let overview_path = "wiki/overview/overview.md"
   assert_true(
     ac_has_file(files, overview_path),
-    msg="page_slug(\"\") publishes 00-overview.md; written=" +
+    msg="root page publishes overview/overview.md; written=" +
       ac_dump(files.map(fn(pair) { pair.0 })),
   )
   // Navigation links the page and the report records the canonical page id.
@@ -132,7 +132,7 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
     None => abort("SUMMARY.md is missing")
   }
   assert_true(
-    ac_str_contains(summary, "(00-overview.md)"),
+    ac_str_contains(summary, "(overview/overview.md)"),
     msg="navigation links the overview page: " + summary,
   )
   let report = match ac_find(files, "wiki/report.json") {
@@ -236,6 +236,26 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
 }
 
 ///|
+fn pub_count_md_recursive(
+  fs : @cli.RealFileSystem,
+  dir : String,
+  depth : Int32,
+) -> Int32 {
+  if depth > 12 {
+    return 0
+  }
+  let mut count = 0
+  for name in @cli.real_fs_list_dir(fs, dir) {
+    if name.has_suffix(".md") {
+      count = count + 1
+    } else {
+      count = count + pub_count_md_recursive(fs, dir + "/" + name, depth + 1)
+    }
+  }
+  count
+}
+
+///|
 test "generate recovers an interrupted publish before writing through the transaction" {
   let root = pub_temp_root("moonwiki-task14-cli-generate")
   let fs = @cli.real_file_system()
@@ -274,9 +294,9 @@ test "generate recovers an interrupted publish before writing through the transa
     msg="staging tree removed by recovery",
   )
   // The whole run (pages + navigation + report + BM25 index) was published
-  // through the durable transaction.
+  // through the durable transaction. Pages live in the nested tree layout.
   let names = @cli.real_fs_list_dir(fs, root + "/wiki")
-  let mut page_files = 0
+  let page_files = pub_count_md_recursive(fs, root + "/wiki", 0)
   let mut nav = false
   let mut report = false
   for name in names {
@@ -284,8 +304,6 @@ test "generate recovers an interrupted publish before writing through the transa
       nav = true
     } else if name == "report.json" {
       report = true
-    } else if name.has_suffix(".md") {
-      page_files = page_files + 1
     }
   }
   assert_true(
@@ -440,21 +458,139 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
 }
 
 ///|
-test "default generate publishes PageJson state and renders JSON pages without fallback warning" {
-  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Offline JSON body.\"}]}"
-  let script : Array[@spi.ModelResponse] = []
-  for _ in 0..<6 {
-    script.push(ac_resp(ir, 100, 50))
+/// Deterministic filler long enough for the Overview body minimum.
+fn pub_contract_padding() -> String {
+  let mut out = ""
+  let mut i = 0
+  while i < 9000 {
+    out = out + "x"
+    i = i + 1
   }
-  let model = @spi.RecordingModelProvider::make(ac_caps(), script)
+  out
+}
+
+///|
+/// Extract (id, path) pairs from the request's fenced evidence headers.
+fn pub_evidence_bindings(user : String) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for raw in user.split("\n") {
+    let line = raw.to_owned()
+    if !line.has_prefix("<<<MOONWIKI_UNTRUSTED_EVIDENCE id=") {
+      continue
+    }
+    let mut id = ""
+    let mut path = ""
+    for part in line.split(" ") {
+      let token = part.to_owned()
+      if token.has_prefix("id=") {
+        id = token[3:token.length()].to_owned()
+      } else if token.has_prefix("path=") {
+        path = token[5:token.length()].to_owned()
+      }
+    }
+    if id.length() == 0 || path.length() == 0 {
+      continue
+    }
+    let mut seen = false
+    for pair in out {
+      if pair.1 == path {
+        seen = true
+        break
+      }
+    }
+    if !seen {
+      out.push((id, path))
+    }
+  }
+  out
+}
+
+///|
+/// Offline provider answering with a contract-compliant PageIr JSON grounded
+/// in the request's fenced evidence ids.
+struct PubJsonModel {
+  caps : @spi.ModelCapabilities
+  calls : Array[Int32]
+}
+
+///|
+fn PubJsonModel::make(caps : @spi.ModelCapabilities) -> PubJsonModel {
+  PubJsonModel::{ caps, calls: [0], }
+}
+
+///|
+impl @spi.ModelProvider for PubJsonModel with fn capabilities(
+  self : PubJsonModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for PubJsonModel with fn[T : @spi.CancellationToken] complete(
+  self : PubJsonModel,
+  request : @spi.ModelRequest,
+  cancel : T,
+) -> Result[@spi.ModelResponse, @spi.SpiError] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  self.calls[0] = self.calls[0] + 1
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let bindings = pub_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Offline JSON body. " +
+    pub_contract_padding() +
+    "\"}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited source " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      pair.0 +
+      "\"]}"
+    cited = cited + 1
+  }
+  let body = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+    blocks +
+    "]}"
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+test "default generate publishes PageJson state and renders JSON pages without fallback warning" {
+  // Contract-compliant fixture: root manifest + six files so the single
+  // Overview page can cite five distinct sources and meet the body minimum.
+  let files : Array[@spi.FakeFile] = [
+    ac_file("README.md", "# Demo\n\nRoot manifest JSON fixture.\n"),
+    ac_file("package.json", "{\"name\":\"root-json\"}\n"),
+    ac_file("src/a.mbt", "///|\npub fn a() -> Int { 1 }\n"),
+    ac_file("src/b.mbt", "///|\npub fn b() -> Int { 2 }\n"),
+    ac_file("src/c.mbt", "///|\npub fn c() -> Int { 3 }\n"),
+    ac_file("src/d.mbt", "///|\npub fn d() -> Int { 4 }\n"),
+    ac_file("src/e.mbt", "///|\npub fn e() -> Int { 5 }\n"),
+  ]
+  let git = ac_must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = PubJsonModel::make(ac_caps())
   let embedding = @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), [])
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
-    ac_fixture_git(),
+    git,
     model,
     embedding,
   )
-  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (fs, out_files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
@@ -472,7 +608,7 @@ test "default generate publishes PageJson state and renders JSON pages without f
     msg="default JSON generate emits no Markdown fallback warning: " +
       ac_dump(err),
   )
-  let state_text = match ac_find(files, ".moonwiki/state.json") {
+  let state_text = match ac_find(out_files, ".moonwiki/state.json") {
     Some(content) => content
     None => abort("the default generate publish must write state.json")
   }
@@ -488,15 +624,16 @@ test "default generate publishes PageJson state and renders JSON pages without f
     state.complete,
     msg="default JSON generate writes a complete state",
   )
-  let report = match ac_find(files, "wiki/report.json") {
+  let report = match ac_find(out_files, "wiki/report.json") {
     Some(content) => content
     None => abort("report.json is missing")
   }
   assert_true(
-    ac_str_contains(report, "\"not_run\":[\"mermaid\",\"frontmatter\"]"),
-    msg="references are machine-checked in default JSON mode: " + report,
+    ac_str_contains(report, "\"not_run\":[]"),
+    msg="all validation families are machine-checked in default JSON mode: " +
+      report,
   )
-  let pages = ac_page_files(files, "wiki")
+  let pages = ac_page_files(out_files, "wiki")
   assert_true(pages.length() > 0, msg="at least one page published")
   let mut rendered = false
   let mut raw_ir = false
@@ -511,7 +648,7 @@ test "default generate publishes PageJson state and renders JSON pages without f
   assert_true(rendered, msg="rendered Markdown page carries the IR body")
   assert_false(raw_ir, msg="raw PageIr JSON is never published as Markdown")
   assert_true(
-    model.recorded_count() > 0,
+    model.calls[0] > 0,
     msg="the model was invoked through the default JSON protocol",
   )
   session.close()

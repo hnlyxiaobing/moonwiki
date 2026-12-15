@@ -207,3 +207,72 @@ test "coverage skip validates its reason" {
       )
   }
 }
+
+///|
+test "documented coverage tracks distinct cited sources separately" {
+  let input = @reporting.CoverageInput::make([path("src/lib.mbt")], []).with_documented([
+      path("src/lib.mbt"),
+      path("README.md"),
+      path("src/lib.mbt"),
+    ],
+  )
+  let summary = match
+    @reporting.CoverageSummary::from_input(sample_snapshot(), input) {
+    Ok(value) => value
+    Err(e) => abort("fixture: coverage rejected: " + e.message())
+  }
+  assert_eq(summary.documented(), 2)
+  assert_eq(summary.documented_paths()[0].to_string(), "README.md")
+  assert_eq(summary.documented_paths()[1].to_string(), "src/lib.mbt")
+  assert_true(summary.is_documented(path("README.md")), msg="README cited")
+  assert_true(!summary.is_documented(path("src/Util.mbt")), msg="not unsaid")
+  assert_eq(summary.analyzed(), 1)
+  assert_eq(summary.indexed(), 0)
+}
+
+///|
+test "documented coverage rejects unknown and ineligible paths" {
+  let unknown = @reporting.CoverageInput::empty().with_documented([
+    path("missing.mbt"),
+  ])
+  match @reporting.CoverageSummary::from_input(sample_snapshot(), unknown) {
+    Ok(_) => abort("unknown documented path must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "coverage path is not in the snapshot: missing.mbt",
+      )
+  }
+  let ineligible = @reporting.CoverageInput::empty().with_documented([
+    path("docs/notes.md"),
+  ])
+  match @reporting.CoverageSummary::from_input(sample_snapshot(), ineligible) {
+    Ok(_) => abort("ineligible documented path must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "coverage path is not eligible: docs/notes.md")
+  }
+}
+
+///|
+test "coverage markdown lists uncovered and reasons without full file dumps" {
+  let input = @reporting.CoverageInput::make([path("README.md")], [
+      skip("src/util_test.mbt", "test only"),
+    ])
+    .with_indexed([path("README.md"), path("src/lib.mbt")])
+    .with_documented([path("README.md")])
+  let summary = match
+    @reporting.CoverageSummary::from_input(sample_snapshot(), input) {
+    Ok(value) => value
+    Err(e) => abort("fixture: coverage rejected: " + e.message())
+  }
+  let markdown = @reporting.coverage_markdown(summary, None)
+  assert_true(markdown.contains("- documented: 1"), msg=markdown)
+  assert_true(markdown.contains("- indexed: 2"), msg=markdown)
+  assert_true(markdown.contains("## Uncovered files"), msg=markdown)
+  assert_true(markdown.contains("`src/Util.mbt`:"), msg=markdown)
+  assert_true(!markdown.contains("## Analyzed files"), msg=markdown)
+  assert_true(!markdown.contains("## Skipped files"), msg=markdown)
+  let json = summary.to_json()
+  assert_true(json.contains("\"documented\":1"), msg=json)
+  assert_true(json.contains("\"documented_files\":[\"README.md\"]"), msg=json)
+}

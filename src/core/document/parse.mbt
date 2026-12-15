@@ -187,6 +187,164 @@ fn parse_evidence_ids(
 }
 
 ///|
+/// Require a JSON boolean.
+fn as_json_bool(
+  value : JsonValue,
+  path : String,
+) -> Result[Bool, DocumentError] {
+  match value {
+    JBool(b) => Ok(b)
+    _ => Err(JsonType(path + " must be a boolean, got " + value.kind_name()))
+  }
+}
+
+///|
+/// True when `text` contains a control character other than newline and tab.
+/// Multi-line fields (`mermaid.source`, `code.text`) allow `\n` and `\t` only.
+fn has_multiline_control_char(text : String) -> Bool {
+  for c in text {
+    let code = c.to_int()
+    if code == 10 || code == 9 {
+      continue
+    }
+    if code < 32 ||
+      (code >= 127 && code <= 159) ||
+      code == 0x2028 ||
+      code == 0x2029 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Require non-empty multi-line text (newlines/tabs allowed, other controls
+/// rejected).
+fn validate_block_text(
+  text : String,
+  path : String,
+) -> Result[Unit, DocumentError] {
+  if text.length() == 0 {
+    return Err(EmptyText(path))
+  }
+  if has_multiline_control_char(text) {
+    return Err(InvalidText(path))
+  }
+  Ok(())
+}
+
+///|
+/// Validate an optional code fence language token: empty, or ASCII letters,
+/// digits and `_ + - # .` only (never whitespace, newlines or markup).
+fn validate_code_language(
+  language : String,
+  path : String,
+) -> Result[Unit, DocumentError] {
+  if language.length() == 0 {
+    return Ok(())
+  }
+  if has_control_char(language) {
+    return Err(InvalidText(path))
+  }
+  for c in language {
+    let code = c.to_int()
+    let letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+    let digit = is_digit_code(code)
+    let extra = code == 95 ||
+      code == 43 ||
+      code == 45 ||
+      code == 35 ||
+      code == 46
+    if !letter && !digit && !extra {
+      return Err(InvalidText(path))
+    }
+  }
+  Ok(())
+}
+
+///|
+/// Parse an array of strings. Each entry is single-line; `allow_empty` permits
+/// empty table cells while list items and headers must be non-empty.
+fn parse_plain_string_array(
+  value : JsonValue,
+  path : String,
+  allow_empty : Bool,
+) -> Result[Array[String], DocumentError] {
+  match value {
+    JArray(items) => {
+      let out : Array[String] = []
+      let mut index = 0
+      for item in items {
+        let item_path = path + "[" + index.to_string() + "]"
+        let text = match as_json_string(item, item_path) {
+          Ok(s) => s
+          Err(e) => return Err(e)
+        }
+        if allow_empty {
+          if has_control_char(text) {
+            return Err(InvalidText(item_path))
+          }
+        } else {
+          match validate_plain_text(text, item_path) {
+            Ok(_) => ()
+            Err(e) => return Err(e)
+          }
+        }
+        out.push(text)
+        index = index + 1
+      }
+      Ok(out)
+    }
+    _ => Err(JsonType(path + " must be an array of strings"))
+  }
+}
+
+///|
+/// Parse rectangular table rows: every row must have exactly `width` cells.
+fn parse_table_rows(
+  value : JsonValue,
+  path : String,
+  width : Int32,
+) -> Result[Array[Array[String]], DocumentError] {
+  match value {
+    JArray(items) => {
+      let out : Array[Array[String]] = []
+      let mut row_index = 0
+      for item in items {
+        let row_path = path + "[" + row_index.to_string() + "]"
+        let cells = match parse_plain_string_array(item, row_path, true) {
+          Ok(c) => c
+          Err(e) => return Err(e)
+        }
+        if cells.length() != width {
+          return Err(
+            InvalidTableShape(
+              row_path + " must have " + width.to_string() + " cells",
+            ),
+          )
+        }
+        out.push(cells)
+        row_index = row_index + 1
+      }
+      Ok(out)
+    }
+    _ => Err(JsonType(path + " must be an array of rows"))
+  }
+}
+
+///|
+/// Parse a callout kind with its field path carried into the diagnostic.
+fn parse_callout_kind(
+  value : String,
+  path : String,
+) -> Result[CalloutKind, DocumentError] {
+  match CalloutKind::parse(value) {
+    Ok(kind) => Ok(kind)
+    Err(_) => Err(InvalidCalloutKind(value + " (at " + path + ")"))
+  }
+}
+
+///|
 /// Parse one block object.
 fn parse_block(
   value : JsonValue,
@@ -295,6 +453,232 @@ fn parse_block(
       Err(e) => return Err(e)
     }
     Ok(Paragraph(ParagraphBlock::{ text, }))
+  } else if block_type == "mermaid" {
+    match
+      reject_unknown_fields(fields, ["type", "source", "evidence_ids"], path) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let source_value = match required_field(fields, "source", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let source = match as_json_string(source_value, path + ".source") {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    if has_multiline_control_char(source) {
+      return Err(InvalidText(path + ".source"))
+    }
+    let diagram = match parse_mermaid(source) {
+      Ok(d) => d
+      Err(e) => return Err(e)
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    Ok(Mermaid(MermaidBlock::{ diagram, evidence_ids, }))
+  } else if block_type == "table" {
+    match
+      reject_unknown_fields(
+        fields,
+        ["type", "headers", "rows", "evidence_ids"],
+        path,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let headers_value = match required_field(fields, "headers", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let headers = match
+      parse_plain_string_array(headers_value, path + ".headers", false) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    if headers.length() == 0 {
+      return Err(InvalidTableShape(path + ".headers must not be empty"))
+    }
+    let rows_value = match required_field(fields, "rows", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let rows = match
+      parse_table_rows(rows_value, path + ".rows", headers.length()) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    Ok(Table(TableBlock::{ headers, rows, evidence_ids, }))
+  } else if block_type == "code" {
+    match
+      reject_unknown_fields(
+        fields,
+        ["type", "language", "text", "evidence_ids"],
+        path,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let language_value = match required_field(fields, "language", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let language = match as_json_string(language_value, path + ".language") {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    match validate_code_language(language, path + ".language") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let text_value = match required_field(fields, "text", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let text = match as_json_string(text_value, path + ".text") {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    match validate_block_text(text, path + ".text") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    Ok(Code(CodeBlock::{ language, text, evidence_ids, }))
+  } else if block_type == "list" {
+    match
+      reject_unknown_fields(
+        fields,
+        ["type", "ordered", "items", "evidence_ids"],
+        path,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let ordered_value = match required_field(fields, "ordered", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let ordered = match as_json_bool(ordered_value, path + ".ordered") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let items_value = match required_field(fields, "items", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let items = match
+      parse_plain_string_array(items_value, path + ".items", false) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    if items.length() == 0 {
+      return Err(EmptyText(path + ".items"))
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    Ok(List(ListBlock::{ ordered, items, evidence_ids, }))
+  } else if block_type == "callout" {
+    match
+      reject_unknown_fields(
+        fields,
+        ["type", "kind", "text", "evidence_ids"],
+        path,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let kind_value = match required_field(fields, "kind", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let kind_text = match as_json_string(kind_value, path + ".kind") {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    let kind = match parse_callout_kind(kind_text, path + ".kind") {
+      Ok(k) => k
+      Err(e) => return Err(e)
+    }
+    let text_value = match required_field(fields, "text", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let text = match as_json_string(text_value, path + ".text") {
+      Ok(s) => s
+      Err(e) => return Err(e)
+    }
+    match validate_plain_text(text, path + ".text") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    Ok(Callout(CalloutBlock::{ kind, text, evidence_ids, }))
+  } else if block_type == "toc" {
+    match reject_unknown_fields(fields, ["type"], path) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    Ok(Toc)
+  } else if block_type == "citation" {
+    match reject_unknown_fields(fields, ["type", "evidence_ids"], path) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let ids_value = match required_field(fields, "evidence_ids", path) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let evidence_ids = match
+      parse_evidence_ids(ids_value, path + ".evidence_ids") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    if evidence_ids.length() == 0 {
+      return Err(
+        InvalidEvidenceId(path + ".evidence_ids must contain at least one id"),
+      )
+    }
+    Ok(Citation(CitationBlock::{ evidence_ids, }))
   } else {
     Err(UnknownBlockType(block_type + " (at " + path + ")"))
   }

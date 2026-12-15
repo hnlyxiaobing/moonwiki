@@ -196,3 +196,105 @@ test "plan: page ordering is stable across repeated calls" {
     i = i + 1
   }
 }
+
+///|
+/// Build a graph with a root module and one deeply nested MoonBit package.
+fn test_deep_graph() -> (@model.Snapshot, @graph.PackageGraph) {
+  let paths : Array[String] = [
+    "moon.mod", "root.mbt", "a/b/c/d/moon.pkg", "a/b/c/d/x.mbt", "a/b/c/d/y.mbt",
+  ]
+  let entries : Array[@model.FileEntry] = []
+  for path in paths {
+    let rp = match @model.RepoPath::parse(path) {
+      Ok(p) => p
+      Err(_) => abort("fixture path: " + path)
+    }
+    match
+      @model.FileEntry::make(
+        rp,
+        100,
+        "",
+        @model.FileKind::Source,
+        "hash-" + path,
+        true,
+        None,
+        @model.Sensitivity::Normal,
+      ) {
+      Ok(e) => entries.push(e)
+      Err(_) => abort("fixture entry: " + path)
+    }
+  }
+  let snap = match
+    @model.Snapshot::make(
+      "snap",
+      Some("commit"),
+      @model.SourceKind::Git,
+      "",
+      "pol",
+      "man",
+      entries,
+    ) {
+    Ok(s) => s
+    Err(_) => abort("fixture snapshot")
+  }
+  let manifest_path = match @model.RepoPath::parse("moon.mod") {
+    Ok(p) => p
+    Err(_) => abort("manifest path")
+  }
+  let manifest = @graph.ManifestText::make(manifest_path, "name = \"demo\"\n")
+  let pkg_path = match @model.RepoPath::parse("a/b/c/d/moon.pkg") {
+    Ok(p) => p
+    Err(_) => abort("pkg path")
+  }
+  let pkg_manifest = @graph.ManifestText::make(pkg_path, "")
+  let input = match @graph.GraphInput::make(snap, [manifest, pkg_manifest]) {
+    Ok(i) => i
+    Err(_) => abort("graph input")
+  }
+  (snap, @graph.analyze(input))
+}
+
+///|
+test "plan: max_deep_packages excludes packages deeper than the cap" {
+  let (snap, graph) = test_deep_graph()
+  let unlimited = @plan.PlanInput::make(
+    snap,
+    graph,
+    @plan.ScopePolicy::Auto,
+    @plan.BudgetLimit::default(),
+    "m",
+  )
+  let all = @plan.plan(unlimited, 4.0, 0.002)
+  let mut deep_present = false
+  for page in all.pages() {
+    if page.package_root().to_string() == "a/b/c/d" {
+      deep_present = true
+      assert_true(page.included(), msg="deep package included by default")
+    }
+  }
+  assert_true(deep_present, msg="deep package planned")
+  let capped = @plan.PlanInput::make(
+    snap,
+    graph,
+    @plan.ScopePolicy::Auto,
+    @plan.BudgetLimit::default(),
+    "m",
+  ).with_max_deep_packages(3)
+  let limited = @plan.plan(capped, 4.0, 0.002)
+  let mut found = false
+  for page in limited.pages() {
+    if page.package_root().to_string() == "a/b/c/d" {
+      found = true
+      assert_true(!page.included(), msg="deep package excluded by depth gate")
+      match page.exclude_reason() {
+        Some(reason) =>
+          assert_true(
+            reason.contains("monorepo.max_deep_packages=3"),
+            msg="reason names the cap: " + reason,
+          )
+        None => assert_true(false, msg="excluded page has reason")
+      }
+    }
+  }
+  assert_true(found, msg="deep package remains in plan as excluded")
+}

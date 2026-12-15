@@ -136,8 +136,8 @@ test "generate root-manifest repository uses canonical overview page id" {
     msg="plain Markdown fallback did not verify references",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Mermaid),
-    msg="mermaid validation not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Mermaid),
+    msg="mermaid checked",
   )
   assert_true(
     validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
@@ -150,7 +150,7 @@ test "generate root-manifest repository uses canonical overview page id" {
   assert_true(
     rendered
     .to_json()
-    .contains("\"not_run\":[\"references\",\"mermaid\",\"frontmatter\"]"),
+    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
     msg="report JSON carries the not-run families",
   )
 }

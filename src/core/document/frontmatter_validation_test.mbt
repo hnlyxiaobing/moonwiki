@@ -338,3 +338,179 @@ test "frontmatter validation is deterministic for the same inputs" {
   assert_true(first == second, msg="same input must yield an Eq report")
   assert_true(first.render() == second.render(), msg="same render")
 }
+
+///|
+test "rendered frontmatter round-trips the canonical renderer under strict and shape validation" {
+  let context = fm_context()
+  let markdown = context.render_frontmatter() + "\n# 正文\n\nbody\n"
+  let strict = @document.validate_rendered_frontmatter(markdown, context)
+  assert_true(strict.is_ok(), msg=strict.render())
+  let shape = @document.validate_rendered_frontmatter_shape(markdown)
+  assert_true(shape.is_ok(), msg=shape.render())
+  let optional = @document.validate_rendered_frontmatter_if_present_shape(
+    markdown,
+  )
+  assert_true(optional.is_ok(), msg=optional.render())
+  assert_true(
+    @document.validate_rendered_frontmatter(markdown, context) == strict,
+    msg="deterministic report",
+  )
+}
+
+///|
+test "rendered frontmatter canonical sources use path code-unit order" {
+  let context = fixture_context(
+    "Demo",
+    "overview",
+    @document.Confidence::High,
+    [fixture_path("README.md"), fixture_path("a.mbt"), fixture_path("z.mbt")],
+  )
+  let markdown = context.render_frontmatter() + "\n# Demo\n"
+  assert_true(
+    markdown.contains("  - \"README.md\"\n  - \"a.mbt\"\n  - \"z.mbt\""),
+    msg=markdown,
+  )
+  let report = @document.validate_rendered_frontmatter(markdown, context)
+  assert_true(report.is_ok(), msg=report.render())
+}
+
+///|
+test "rendered frontmatter strict check catches system overrides that shape accepts" {
+  let context = fm_context()
+  let other = fixture_context(
+    "其他标题",
+    "modules/auth",
+    @document.Confidence::High,
+    duplicate_sources(),
+  )
+  let markdown = other.render_frontmatter() + "\n# 正文\n"
+  assert_true(
+    @document.validate_rendered_frontmatter_shape(markdown).is_ok(),
+    msg="shape validation ignores the system context",
+  )
+  let report = @document.validate_rendered_frontmatter(markdown, context)
+  assert_true(
+    fm_has_error(report, @document.ValidationCode::FrontmatterSystemOverride),
+    msg=report.render(),
+  )
+}
+
+///|
+test "rendered frontmatter parser handles escaped quotes and backslashes" {
+  let context = fixture_context(
+    "a\"b\\c",
+    "modules/auth",
+    @document.Confidence::Low,
+    duplicate_sources(),
+  )
+  let markdown = context.render_frontmatter() + "\nbody\n"
+  let report = @document.validate_rendered_frontmatter(markdown, context)
+  assert_true(report.is_ok(), msg=report.render())
+}
+
+///|
+test "rendered frontmatter rejects a missing or unterminated block" {
+  let context = fm_context()
+  let missing = @document.validate_rendered_frontmatter("# Body\n", context)
+  assert_true(
+    fm_has_error(missing, @document.ValidationCode::FrontmatterMalformed),
+    msg=missing.render(),
+  )
+  assert_true(
+    @document.validate_rendered_frontmatter_if_present_shape("# Body\n").is_ok(),
+    msg="if_present ignores absent frontmatter",
+  )
+  let unterminated_md = "---\ntitle: \"x\"\n"
+  let unterminated = @document.validate_rendered_frontmatter_shape(
+    unterminated_md,
+  )
+  assert_true(
+    fm_has_error(unterminated, @document.ValidationCode::FrontmatterMalformed),
+    msg=unterminated.render(),
+  )
+  assert_true(
+    !@document.validate_rendered_frontmatter_if_present_shape(unterminated_md).is_ok(),
+    msg="if_present still reports an unterminated block",
+  )
+  let shape_missing = @document.validate_rendered_frontmatter_shape("# Body\n")
+  assert_true(
+    fm_has_error(shape_missing, @document.ValidationCode::FrontmatterMalformed),
+    msg="shape check requires the block",
+  )
+}
+
+///|
+test "rendered frontmatter reports missing fields and unknown keys" {
+  let minimal = "---\ntitle: \"T\"\n---\n# Body\n"
+  let report = @document.validate_rendered_frontmatter_shape(minimal)
+  assert_true(
+    fm_has_error(report, @document.ValidationCode::FrontmatterMissingField),
+    msg=report.render(),
+  )
+  assert_true(report.errors().length() == 8, msg=report.render())
+  let unknown = "---\ntitle: \"T\"\nslug: \"p\"\norder: 1\n" +
+    "generated_at: \"2026-12-09T10:00:00Z\"\ncommit: \"abc\"\nmodel: \"m\"\n" +
+    "language: \"zh\"\nconfidence: \"high\"\nsources: []\nbase_url: \"x\"\n---\n"
+  let unknown_report = @document.validate_rendered_frontmatter_shape(unknown)
+  assert_true(
+    fm_has_error(
+      unknown_report,
+      @document.ValidationCode::FrontmatterUnknownField,
+    ),
+    msg=unknown_report.render(),
+  )
+  assert_true(
+    unknown_report.errors().length() == 1,
+    msg=unknown_report.render(),
+  )
+}
+
+///|
+test "rendered frontmatter rejects malformed syntax and source lists" {
+  let cases : Array[String] = [
+    "---\ntitle: \"T\"\ntitle: \"U\"\n---\n", "---\ntitle: \"a\"b\"\n---\n", "---\ntitle: \"a\\qb\"\n---\n",
+    "---\ntitle: \"unterminated\n---\n", "---\ntitle: \"T\"\nsources: [\"src/a.mbt\"]\n---\n",
+    "---\ntitle: \"T\"\n\nslug: \"p\"\n---\n", "---\ntitle: T\n---\n", "---\ntitle: \"T\"\nsources:\n  - src/a.mbt\n---\n",
+    "---\nnot-a-field\n---\n",
+  ]
+  for markdown in cases {
+    let report = @document.validate_rendered_frontmatter_shape(markdown)
+    assert_true(
+      fm_has_error(report, @document.ValidationCode::FrontmatterMalformed),
+      msg=report.render(),
+    )
+  }
+  let malformed_list = "---\ntitle: \"T\"\nslug: \"p\"\norder: 1\n" +
+    "generated_at: \"2026-12-09T10:00:00Z\"\ncommit: \"abc\"\nmodel: \"m\"\n" +
+    "language: \"zh\"\nconfidence: \"high\"\nsources:\n---\n"
+  let empty_list_report = @document.validate_rendered_frontmatter_shape(
+    malformed_list,
+  )
+  assert_true(
+    fm_has_error(
+      empty_list_report,
+      @document.ValidationCode::FrontmatterMalformed,
+    ),
+    msg=empty_list_report.render(),
+  )
+}
+
+///|
+test "rendered frontmatter validates canonical source ordering by shape" {
+  let unsorted = "---\ntitle: \"T\"\nslug: \"p\"\norder: 1\n" +
+    "generated_at: \"2026-12-09T10:00:00Z\"\ncommit: \"abc\"\nmodel: \"m\"\n" +
+    "language: \"zh\"\nconfidence: \"high\"\nsources:\n  - \"src/b.ts\"\n  - \"src/a.ts\"\n---\n"
+  let report = @document.validate_rendered_frontmatter_shape(unsorted)
+  assert_true(
+    fm_has_error(
+      report,
+      @document.ValidationCode::FrontmatterSourcesNotCanonical,
+    ),
+    msg=report.render(),
+  )
+  let sorted = "---\ntitle: \"T\"\nslug: \"p\"\norder: 1\n" +
+    "generated_at: \"2026-12-09T10:00:00Z\"\ncommit: \"abc\"\nmodel: \"m\"\n" +
+    "language: \"zh\"\nconfidence: \"high\"\nsources:\n  - \"src/a.ts\"\n  - \"src/b.ts\"\n---\n"
+  let sorted_report = @document.validate_rendered_frontmatter_shape(sorted)
+  assert_true(sorted_report.is_ok(), msg=sorted_report.render())
+}

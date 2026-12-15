@@ -104,6 +104,11 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     source_link_remote_base: o.source_link_remote_base,
     output_format: o.output_format,
     tool_version: o.tool_version,
+    max_deep_packages: o.max_deep_packages,
+    require_citations: o.require_citations,
+    require_mermaid_check: o.require_mermaid_check,
+    output_dir_depth: o.output_dir_depth,
+    coverage_warn_below: o.coverage_warn_below,
   }
 }
 
@@ -133,6 +138,11 @@ fn with_budget(
     source_link_remote_base: o.source_link_remote_base,
     output_format: o.output_format,
     tool_version: o.tool_version,
+    max_deep_packages: o.max_deep_packages,
+    require_citations: o.require_citations,
+    require_mermaid_check: o.require_mermaid_check,
+    output_dir_depth: o.output_dir_depth,
+    coverage_warn_below: o.coverage_warn_below,
   }
 }
 
@@ -439,6 +449,19 @@ fn gen_contains(lines : Array[String], needle : String) -> Bool {
 }
 
 ///|
+/// Deterministic filler long enough for every DocKind minimum body length.
+/// Test fixtures use it so contract-compliant pages can pass the real gate.
+fn gen_contract_padding() -> String {
+  let mut out = ""
+  let mut i = 0
+  while i < 9000 {
+    out = out + "x"
+    i = i + 1
+  }
+  out
+}
+
+///|
 fn gen_index_of(haystack : String, needle : String) -> Int32 {
   let n = needle.length()
   if n == 0 {
@@ -599,7 +622,6 @@ test "generate withholds unsafe or malformed provider output" {
   let forged = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"x\",\"evidence_ids\":[\"ev-forged\"]}]}"
   let cases : Array[(String, String)] = [
     ("<html><body><script>alert(1)</script></body></html>", "unsafe-markup"),
-    ("# Bad\n\n```mermaid\npie\n  \"a\": 1\n```\n", "restricted-mermaid"),
     (
       "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":", "malformed-json",
     ),
@@ -660,6 +682,115 @@ test "generate withholds unsafe or malformed provider output" {
       msg="report records the withhold category",
     )
   }
+}
+
+///|
+test "generate degrades invalid and unterminated Mermaid blocks with warnings" {
+  let cases : Array[(String, String)] = [
+    ("# Bad\n\n```mermaid\npie\n  \"a\": 1\n```\n", "unsupported diagram kind"),
+    ("# Bad\n\n```mermaid\npie\n  \"a\": 1\n", "unterminated diagram block"),
+    (
+      "# Bad\n\n```mermaid\nflowchart TD\nclick A href\n```\n", "restricted diagram syntax",
+    ),
+  ]
+  for case in cases {
+    let script = gen_script(case.0, 1)
+    let mut extra = 0
+    while extra < 8 {
+      script.push(model_resp("# Page\n\nbody"))
+      extra = extra + 1
+    }
+    let git = match @spi.FakeGitAccess::default() {
+      Ok(g) => g
+      Err(e) => abort("fixture git: " + e.message())
+    }
+    let model = @spi.RecordingModelProvider::make(model_caps(), script)
+    let services = @usecases.Services::make(
+      git,
+      model,
+      gen_embedding(),
+      @spi.RecordingProgressSink::make(),
+    )
+    let report = must(
+      @usecases.generate(
+        services,
+        base_options(),
+        @spi.FakeCancellationToken::make(),
+      ),
+      "generate ok",
+    )
+    assert_true(
+      gen_contains(
+        report.warnings,
+        "mermaid diagram degraded to text after validation failure",
+      ),
+      msg="degradation is reported: " + report.warnings.join(" | "),
+    )
+    assert_true(
+      !gen_contains(report.warnings, "output withheld"),
+      msg="invalid Mermaid must not withhold the whole page",
+    )
+    let mut found = false
+    for page in report.pages {
+      if page.markdown.contains("Mermaid diagram omitted: " + case.1) {
+        found = true
+        assert_true(page.success, msg="degraded page is still published")
+        assert_true(page.validation_ok, msg="degraded page validates cleanly")
+        assert_true(
+          !page.markdown.contains("```mermaid"),
+          msg="no invalid Mermaid block reaches the artifact: " + page.markdown,
+        )
+      }
+    }
+    assert_true(found, msg="degraded callout is published for: " + case.1)
+  }
+}
+
+///|
+test "generate repairs an unterminated valid Mermaid block deterministically" {
+  let script = gen_script(
+    "# Diagram\n\n```mermaid\nflowchart TD\n  A --> B\n", 1,
+  )
+  let mut extra = 0
+  while extra < 8 {
+    script.push(model_resp("# Page\n\nbody"))
+    extra = extra + 1
+  }
+  let git = match @spi.FakeGitAccess::default() {
+    Ok(g) => g
+    Err(e) => abort("fixture git: " + e.message())
+  }
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate ok",
+  )
+  assert_true(
+    gen_contains(
+      report.warnings,
+      "mermaid diagram repaired after validation failure",
+    ),
+    msg="repair is reported: " + report.warnings.join(" | "),
+  )
+  let mut found = false
+  for page in report.pages {
+    if page.markdown.contains("```mermaid\nflowchart TD\nA --> B\n```") {
+      found = true
+      assert_true(page.success, msg="repaired page is published")
+      assert_true(page.validation_ok, msg="repaired page validates cleanly")
+    }
+  }
+  assert_true(found, msg="closed normalized diagram is published")
 }
 
 ///|
@@ -776,15 +907,11 @@ test "generate still withholds a markup-dominated (HTML-shaped) response" {
 
 ///|
 test "generate renders a PageIr JSON body into Markdown with frontmatter" {
-  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Hello body.\"}]}"
-  let git = gen_git([gen_file("README.md", "# Demo\n\nA demo repository.\n")])
-  let script = gen_script(ir, 1)
-  let mut extra = 0
-  while extra < 4 {
-    script.push(model_resp("# Page\n\nbody"))
-    extra = extra + 1
-  }
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  // Contract-compliant fixture: five distinct sources plus enough body text
+  // for the Overview minimum; the earlier single-file variant could never
+  // satisfy the now-blocking page contract.
+  let git = protocol_git()
+  let model = ProtocolModel::make(model_caps())
   let services = @usecases.Services::make(
     git,
     model,
@@ -815,8 +942,9 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
             msg="title comes from the IR heading: " + page.markdown,
           )
           assert_true(
-            page.markdown.contains("sources: []"),
-            msg="sources frontmatter present: " + page.markdown,
+            page.markdown.contains("sources:\n") &&
+            !page.markdown.contains("sources: []"),
+            msg="sources frontmatter carries the cited files: " + page.markdown,
           )
           assert_true(
             !page.markdown.contains("\"schema_version\""),
@@ -843,27 +971,24 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
     msg="links were checked",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Mermaid),
-    msg="mermaid was not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Mermaid),
+    msg="mermaid was validated",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
-    msg="frontmatter validation was not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
+    msg="frontmatter validation was run",
   )
   assert_true(
-    validation.counts(@reporting.ValidationCategory::References).warnings() == 1,
-    msg="single-file fixture emits sources_waived",
-  )
-  let items = validation.items()
-  assert_true(items.length() == 1, msg="one validation item")
-  assert_true(items[0].code() == "sources_waived", msg="waiver code")
-  assert_true(
-    items[0].severity() == @reporting.ValidationSeverity::Warning,
-    msg="waiver is advisory",
+    !validation.is_not_run(@reporting.ValidationCategory::Contract),
+    msg="page contract validation was run",
   )
   assert_true(
-    rendered.to_json().contains("\"not_run\":[\"mermaid\",\"frontmatter\"]"),
-    msg="report JSON records unrun validation families",
+    validation.items().length() == 0,
+    msg="five sourced sources satisfy references and the page contract",
+  )
+  assert_true(
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="report JSON records all validation families ran",
   )
 }
 
@@ -1350,7 +1475,9 @@ fn protocol_evidence_bindings(user : String) -> Array[(String, String)] {
 fn protocol_json_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Grounded summary.\"}"
+    "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
+    gen_contract_padding() +
+    "\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {
@@ -1370,16 +1497,100 @@ fn protocol_json_page(user : String) -> String {
 }
 
 ///|
+/// Build a parseable PageIr JSON page that cites five sources (references
+/// pass) but is far below the Overview character minimum, so only the page
+/// contract blocks it.
+fn protocol_json_short_page(user : String) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Too short.\"}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited claim " +
+      cited.to_string() +
+      "\",\"evidence_ids\":[\"" +
+      pair.1 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+/// Build a strict PageIr JSON page exercising every extended block, grounded
+/// in the first five distinct evidence bindings of the request.
+fn protocol_json_extended_page(user : String) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let ids : Array[String] = []
+  for pair in bindings {
+    if ids.length() >= 5 {
+      break
+    }
+    ids.push(pair.1)
+  }
+  while ids.length() < 5 {
+    ids.push("ev-missing")
+  }
+  let id0 = ids[0]
+  let id1 = ids[1]
+  let id2 = ids[2]
+  let id3 = ids[3]
+  let id4 = ids[4]
+  let blocks = "{\"type\":\"toc\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"架构\"}," +
+    "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"" +
+    id0 +
+    "\"]}," +
+    "{\"type\":\"table\",\"headers\":[\"组件\",\"职责\"],\"rows\":[[\"渲染器\",\"输出 Markdown\"],[\"解析器\",\"\"]],\"evidence_ids\":[\"" +
+    id1 +
+    "\"]}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"实现\"}," +
+    "{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"```\\nfn a() -> Int {\\n  1\\n}\\n\",\"evidence_ids\":[\"" +
+    id2 +
+    "\"]}," +
+    "{\"type\":\"list\",\"ordered\":true,\"items\":[\"第一步\",\"第二步\"],\"evidence_ids\":[\"" +
+    id3 +
+    "\"]}," +
+    "{\"type\":\"callout\",\"kind\":\"warning\",\"text\":\"注意风险\",\"evidence_ids\":[\"" +
+    id4 +
+    "\"]}," +
+    "{\"type\":\"citation\",\"evidence_ids\":[\"" +
+    id0 +
+    "\"]}," +
+    "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"关键事实。\",\"evidence_ids\":[\"" +
+    id3 +
+    "\"]}"
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
 /// Offline provider that answers strict PageIr JSON grounded in the fenced
 /// evidence ids actually present in each request.
 struct ProtocolModel {
   caps : @spi.ModelCapabilities
   recorded : Array[@spi.ModelRequest]
+  extended : Bool
 }
 
 ///|
 fn ProtocolModel::make(caps : @spi.ModelCapabilities) -> ProtocolModel {
-  ProtocolModel::{ caps, recorded: [], }
+  ProtocolModel::{ caps, recorded: [], extended: false, }
+}
+
+///|
+fn ProtocolModel::make_extended(caps : @spi.ModelCapabilities) -> ProtocolModel {
+  ProtocolModel::{ caps, recorded: [], extended: true, }
 }
 
 ///|
@@ -1408,14 +1619,12 @@ impl @spi.ModelProvider for ProtocolModel with fn[T : @spi.CancellationToken] co
     Ok(u) => u
     Err(e) => return Err(e)
   }
-  Ok(
-    @spi.ModelResponse::make(
-      protocol_json_page(user),
-      @spi.FinishReason::Stop,
-      usage,
-      false,
-    ),
-  )
+  let body = if self.extended {
+    protocol_json_extended_page(user)
+  } else {
+    protocol_json_page(user)
+  }
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
 }
 
 ///|
@@ -1438,9 +1647,9 @@ fn protocol_multi_git() -> @spi.FakeGitAccess {
     gen_file("README.md", "# Demo\n\nRoot repository.\n"),
     gen_file("package.json", "{\"name\":\"root-demo\"}\n"),
     gen_file("packages/a/package.json", "{\"name\":\"a\"}\n"),
-    gen_file("packages/a/src/a.ts", "export const a = 1;\n"),
+    gen_file("packages/a/a.mbt", "///|\npub fn a() -> Int { 1 }\n"),
     gen_file("packages/b/package.json", "{\"name\":\"b\"}\n"),
-    gen_file("packages/b/src/b.ts", "export const b = 2;\n"),
+    gen_file("packages/b/b.mbt", "///|\npub fn b() -> Int { 2 }\n"),
   ])
 }
 
@@ -1450,6 +1659,7 @@ fn protocol_multi_git() -> @spi.FakeGitAccess {
 struct WithholdFirstModel {
   caps : @spi.ModelCapabilities
   bad_body : String
+  short_first : Bool
   calls : Array[Int32]
 }
 
@@ -1458,7 +1668,14 @@ fn WithholdFirstModel::make(
   caps : @spi.ModelCapabilities,
   bad_body : String,
 ) -> WithholdFirstModel {
-  WithholdFirstModel::{ caps, bad_body, calls: [0], }
+  WithholdFirstModel::{ caps, bad_body, calls: [0], short_first: false, }
+}
+
+///|
+fn WithholdFirstModel::make_short_contract_first(
+  caps : @spi.ModelCapabilities,
+) -> WithholdFirstModel {
+  WithholdFirstModel::{ caps, bad_body: "", calls: [0], short_first: true, }
 }
 
 ///|
@@ -1484,7 +1701,11 @@ impl @spi.ModelProvider for WithholdFirstModel with fn[
     ""
   }
   let body = if self.calls[0] == 0 {
-    self.bad_body
+    if self.short_first {
+      protocol_json_short_page(user)
+    } else {
+      self.bad_body
+    }
   } else {
     protocol_json_page(user)
   }
@@ -1579,12 +1800,12 @@ test "generate default PageJson sends schema and cites five page-scoped sources"
     msg="references checked",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Mermaid),
-    msg="mermaid not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Mermaid),
+    msg="mermaid checked",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
-    msg="frontmatter not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
+    msg="frontmatter checked",
   )
 }
 
@@ -1625,6 +1846,72 @@ test "generate PageJson withholds malformed or forged responses by default" {
     }
     assert_true(saw_withheld, msg="one page was withheld for " + case.0)
   }
+}
+
+///|
+test "generate withholds a PageJson page that fails the page contract" {
+  let model = WithholdFirstModel::make_short_contract_first(model_caps())
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "contract failure on one page still yields a partial report",
+  )
+  assert_true(report.partial, msg="contract-failed page makes run partial")
+  assert_true(
+    gen_contains(report.warnings, "output withheld (validation-failed)"),
+    msg="contract failure withholds with validation-failed warning",
+  )
+  let mut found = false
+  for page in report.pages {
+    if !page.success {
+      found = true
+      assert_true(
+        page.markdown.contains("output withheld: validation-failed"),
+        msg="placeholder names validation-failed: " + page.markdown,
+      )
+      assert_true(
+        !page.markdown.contains("Too short."),
+        msg="raw model body is never published",
+      )
+      assert_true(!page.validation_ok, msg="failed page is not valid")
+      assert_true(page.contract_checked, msg="contract ran on the page")
+      let mut saw_contract_code = false
+      for item in page.validation_items {
+        if item.category() == @reporting.ValidationCategory::Contract &&
+          item.code() == "contract_too_short" &&
+          item.severity() == @reporting.ValidationSeverity::Error {
+          saw_contract_code = true
+        }
+      }
+      assert_true(
+        saw_contract_code,
+        msg="contract finding is preserved in validation_items",
+      )
+      assert_true(page.ir_json is None, msg="withheld page keeps no IR")
+    }
+  }
+  assert_true(found, msg="the contract-failed page was withheld")
+  assert_true(
+    report.accepted_count() >= 1,
+    msg="clean pages still publish alongside the withheld page",
+  )
+  let rendered = match report.report {
+    Some(r) => r
+    None => abort("partial generate must produce a report")
+  }
+  assert_true(
+    rendered.validation().total_errors() >= 1L,
+    msg="contract error appears in the report summary",
+  )
 }
 
 ///|
@@ -1676,7 +1963,7 @@ test "generate explicit Markdown fallback warns and marks references not_run" {
   assert_true(
     rendered
     .to_json()
-    .contains("\"not_run\":[\"references\",\"mermaid\",\"frontmatter\"]"),
+    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
     msg="references reported as not_run in fallback",
   )
 }
@@ -1725,5 +2012,269 @@ test "output format is part of protocol and fingerprint identity" {
       json, "m", "p", "en", "overview", "architecture", "root", deps,
     ),
     msg="format switch changes the page fingerprint",
+  )
+}
+
+// ---------------------------------------------------------------------------
+// L2-2/L2-3: extended blocks render and resolver-generated citations land
+// ---------------------------------------------------------------------------
+
+///|
+test "generate renders extended blocks with resolver-generated citations" {
+  let git = protocol_git()
+  let model = ProtocolModel::make_extended(model_caps())
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "extended JSON generate ok",
+  )
+  assert_true(model.recorded.length() == 1, msg="one model request")
+  let user = model.recorded[0].messages()[1].content()
+  let bindings = protocol_evidence_bindings(user)
+  assert_true(bindings.length() >= 5, msg="five source bindings")
+  assert_true(report.accepted_count() == 1, msg="one page accepted")
+  let page = report.pages[0]
+  assert_true(page.success, msg="page succeeded")
+  assert_true(page.validation_ok, msg="page validated: " + page.markdown)
+  assert_true(page.references_checked, msg="references checked")
+  assert_true(page.validation_items.length() == 0, msg="no validation issues")
+  let markdown = page.markdown
+  // Header cited-files block (path-deduped) and both section source lines.
+  assert_true(markdown.contains("> **本文引用的文件**："), msg=markdown)
+  assert_true(markdown.contains("**本节来源**："), msg=markdown)
+  for i in 0..<5 {
+    assert_true(
+      markdown.contains("](../../" + bindings[i].0 + "#L"),
+      msg="citation link for binding " +
+        i.to_string() +
+        " (" +
+        bindings[i].0 +
+        "): " +
+        markdown,
+    )
+  }
+  // Extended blocks render with their source lines.
+  assert_true(
+    markdown.contains("```mermaid\nflowchart TD\nA --> B\n```"),
+    msg=markdown,
+  )
+  assert_true(markdown.contains("**图表来源**："), msg=markdown)
+  assert_true(markdown.contains("| 组件 | 职责 |"), msg=markdown)
+  assert_true(markdown.contains("| --- | --- |"), msg=markdown)
+  assert_true(
+    markdown.contains("| 渲染器 | 输出 Markdown |"),
+    msg=markdown,
+  )
+  assert_true(markdown.contains("| 解析器 |  |"), msg=markdown)
+  assert_true(markdown.contains("**表格来源**："), msg=markdown)
+  assert_true(markdown.contains("**目录**"), msg=markdown)
+  assert_true(markdown.contains("  - 架构\n  - 实现"), msg=markdown)
+  assert_true(
+    markdown.contains("````moonbit\n```\nfn a() -> Int {\n  1\n}\n````"),
+    msg=markdown,
+  )
+  assert_true(markdown.contains("1. 第一步\n2. 第二步"), msg=markdown)
+  assert_true(markdown.contains("> 警告：注意风险"), msg=markdown)
+  assert_true(
+    markdown.contains("关键事实。[") && markdown.contains(":" + "L"),
+    msg="claim carries an inline citation link: " + markdown,
+  )
+  // Frontmatter sources are collected from every evidence-carrying block.
+  for i in 0..<5 {
+    assert_true(
+      markdown.contains("\"" + bindings[i].0 + "\""),
+      msg="frontmatter source for binding " + i.to_string(),
+    )
+  }
+}
+
+///|
+test "generate source-links none keeps readable labels without Markdown links" {
+  let git = protocol_git()
+  let model = ProtocolModel::make(model_caps())
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let opts = {
+    ..json_options(),
+    source_link_mode: @document.SourceLinkMode::NoLinks,
+  }
+  let report = must(
+    @usecases.generate(services, opts, @spi.FakeCancellationToken::make()),
+    "none-mode generate ok",
+  )
+  let page = report.pages[0]
+  assert_true(page.success && page.validation_ok, msg=page.markdown)
+  assert_true(
+    page.markdown.contains("> **本文引用的文件**："),
+    msg=page.markdown,
+  )
+  assert_true(page.markdown.contains("**本节来源**："), msg=page.markdown)
+  assert_true(
+    !page.markdown.contains("]("),
+    msg="no Markdown links: " + page.markdown,
+  )
+  assert_true(page.markdown.contains("README.md:L"), msg=page.markdown)
+}
+
+///|
+test "generate source-links remote emits remote commit links" {
+  let git = protocol_git()
+  let model = ProtocolModel::make(model_caps())
+  let services = @usecases.Services::make(
+    git,
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let opts = {
+    ..json_options(),
+    source_link_mode: @document.SourceLinkMode::Remote,
+    source_link_commit: Some("abc123"),
+    source_link_remote_base: Some("https://github.com/example/moonwiki"),
+  }
+  let report = must(
+    @usecases.generate(services, opts, @spi.FakeCancellationToken::make()),
+    "remote-mode generate ok",
+  )
+  let page = report.pages[0]
+  assert_true(page.success && page.validation_ok, msg=page.markdown)
+  assert_true(
+    page.markdown.contains(
+      "https://github.com/example/moonwiki/abc123/README.md#L",
+    ),
+    msg=page.markdown,
+  )
+  assert_true(!page.markdown.contains("](../"), msg=page.markdown)
+}
+
+///|
+test "generate rejects an unusable remote source-link policy before model calls" {
+  let cases : Array[(@usecases.GenerateOptions, String)] = [
+    (
+      {
+        ..json_options(),
+        source_link_mode: @document.SourceLinkMode::Remote,
+        source_link_commit: Some("abc123"),
+      },
+      "remote base",
+    ),
+    (
+      {
+        ..json_options(),
+        source_link_mode: @document.SourceLinkMode::Remote,
+        source_link_remote_base: Some("https://github.com/example/moonwiki"),
+      },
+      "resolved commit",
+    ),
+  ]
+  for case in cases {
+    let model = ProtocolModel::make(model_caps())
+    let services = @usecases.Services::make(
+      protocol_git(),
+      model,
+      gen_embedding(),
+      @spi.RecordingProgressSink::make(),
+    )
+    match
+      @usecases.generate(services, case.0, @spi.FakeCancellationToken::make()) {
+      Err(@usecases.UseCaseError::InvalidInput(message)) =>
+        assert_true(message.contains(case.1), msg=message)
+      Ok(_) => abort("unusable remote policy must fail")
+      Err(other) => abort("expected InvalidInput, got " + other.kind())
+    }
+    assert_true(
+      model.recorded.length() == 0,
+      msg="no model call before policy check",
+    )
+  }
+}
+
+///|
+test "generate withholds Markdown whose post-render validation fails" {
+  let bad = "# Bad page\n\nSee [evil](https://evil.example/x) in prose.\n"
+  let script = gen_script(bad, 1)
+  let mut extra = 0
+  while extra < 8 {
+    script.push(model_resp("# Page\n\nClean body."))
+    extra = extra + 1
+  }
+  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate runs to a partial report",
+  )
+  assert_true(
+    report.partial,
+    msg="validation-failed page marks the run partial",
+  )
+  assert_true(
+    gen_contains(report.warnings, "output withheld (validation-failed)"),
+    msg="withhold warning records validation-failed",
+  )
+  let mut found = false
+  for page in report.pages {
+    if !page.success && page.markdown.contains("validation-failed") {
+      found = true
+      assert_true(
+        page.markdown.contains("output withheld: validation-failed"),
+        msg="placeholder names validation-failed: " + page.markdown,
+      )
+      assert_true(
+        !page.markdown.contains("evil.example"),
+        msg="raw model body is not published",
+      )
+      assert_true(!page.validation_ok, msg="failed page is not validation_ok")
+      assert_true(page.references_checked == false, msg="refs not run")
+      assert_true(page.frontmatter_checked == false, msg="fm not run")
+      assert_true(page.links_checked, msg="links ran before withholding")
+      assert_true(page.mermaid_checked, msg="mermaid ran before withholding")
+      assert_true(
+        page.validation_items.length() >= 1,
+        msg="blocking findings are preserved on the failed page",
+      )
+      assert_true(
+        page.ir_json is None,
+        msg="withheld page publishes no IR sidecar",
+      )
+    }
+  }
+  assert_true(found, msg="the validation-failed page was withheld")
+  assert_true(report.accepted_count() >= 1, msg="clean pages still publish")
+  let rendered = match report.report {
+    Some(r) => r
+    None => abort("partial generate still produces a report")
+  }
+  assert_true(
+    rendered.validation().total_errors() >= 1L,
+    msg="blocking link error is in the report summary",
+  )
+  assert_true(
+    rendered
+    .to_json()
+    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
+    msg="families that never ran stay explicit",
   )
 }

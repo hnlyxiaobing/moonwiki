@@ -62,12 +62,13 @@ fn u4_page_file_count(
 ) -> Int32 {
   let prefix = out_dir + "/"
   let mut count : Int32 = 0
-  for (path, _) in files {
+  for (path, content) in files {
     if path.has_prefix(prefix) &&
       path.has_suffix(".md") &&
       !path.has_suffix("/SUMMARY.md") &&
       !path.has_suffix("/wiki.md") &&
-      !path.has_suffix("/coverage.md") {
+      !path.has_suffix("/coverage.md") &&
+      !@cli.is_directory_index_content(content) {
       count = count + 1
     }
   }
@@ -303,7 +304,10 @@ test "AC-4: a manually edited page is preserved by default and reviewed, --force
   // A user edits one published page (its file name is the deterministic slug).
   let mut edited_path = ""
   for (path, content) in files {
-    if path.has_suffix("-packages-b.md") && content.length() > 0 {
+    if (
+        path.has_suffix("/packages/b/b.md") || path.has_suffix("-packages-b.md")
+      ) &&
+      content.length() > 0 {
       edited_path = path
     }
   }

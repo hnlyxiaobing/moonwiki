@@ -74,6 +74,8 @@ pub fn index_finished_json(String, Int32, Int32, Int32, Bool) -> String
 
 pub fn infer_token_env() -> String
 
+pub fn is_directory_index_content(String) -> Bool
+
 pub fn json_bool(Bool) -> String
 
 pub fn json_object(Array[(String, String)]) -> String
@@ -139,6 +141,8 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(GenerateFlags, FS, Stdio)
 pub fn resolve_generate_trusted_flags_fake(GenerateFlags, FakeFileSystem, Stdio) -> GenerateFlags
 
 pub fn resolve_output_target(String) -> Result[OutputTarget, String]
+
+pub fn resolve_output_target_for_source_links(String, String?) -> Result[OutputTarget, String]
 
 pub fn[FS : FileSystem] resolve_update_trusted_flags(UpdateFlags, FS, Stdio) -> UpdateFlags
 
@@ -357,6 +361,10 @@ pub struct GenerateFlags {
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
   cfg_max_pages : String?
+  cfg_max_deep_packages : Int32?
+  cfg_require_citations : Bool?
+  cfg_require_mermaid_check : Bool?
+  cfg_coverage_warn_below : String?
   price_per_1k : Double?
 }
 
@@ -500,6 +508,10 @@ pub struct UpdateFlags {
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
   cfg_max_pages : String?
+  cfg_max_deep_packages : Int32?
+  cfg_require_citations : Bool?
+  cfg_require_mermaid_check : Bool?
+  cfg_coverage_warn_below : String?
   price_per_1k : Double?
 }
 
@@ -520,6 +532,7 @@ pub struct ValidateFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  strict : Bool
 }
 
 pub enum WarningClass {

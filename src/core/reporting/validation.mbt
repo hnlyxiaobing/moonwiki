@@ -7,7 +7,7 @@
 // guessed or fabricated.
 
 ///|
-/// The four validation families reported by MoonWiki.
+/// The validation families reported by MoonWiki.
 ///
 /// Variants are additive within `core:reporting@v1`; the rank is used only for
 /// deterministic ordering and must not be treated as a public numeric value.
@@ -21,6 +21,9 @@ pub(all) enum ValidationCategory {
   Mermaid
   /// Frontmatter validation.
   Frontmatter
+  /// Page-contract validation (required sections, diagrams, sources, length,
+  /// TOC and rendered artifacts). Additive: added with the L3-2 gate wiring.
+  Contract
 }
 
 ///|
@@ -31,18 +34,20 @@ pub fn ValidationCategory::to_string(self : ValidationCategory) -> String {
     Links => "links"
     Mermaid => "mermaid"
     Frontmatter => "frontmatter"
+    Contract => "contract"
   }
 }
 
 ///|
 /// Stable ordering rank of a category (references, links, mermaid,
-/// frontmatter).
+/// frontmatter, contract).
 fn ValidationCategory::rank(self : ValidationCategory) -> Int32 {
   match self {
     References => 0
     Links => 1
     Mermaid => 2
     Frontmatter => 3
+    Contract => 4
   }
 }
 
@@ -192,6 +197,7 @@ pub struct ValidationSummary {
   links : ValidationCounts
   mermaid : ValidationCounts
   frontmatter : ValidationCounts
+  contract : ValidationCounts
   items : Array[ValidationItem]
   /// Validation families that were not executed for this run (their zero
   /// counts must not be read as a clean pass).
@@ -224,8 +230,8 @@ pub fn ValidationSummary::make(
       merged.push(item)
     }
   }
-  let errors : Array[Int64] = [0L, 0L, 0L, 0L]
-  let warnings : Array[Int64] = [0L, 0L, 0L, 0L]
+  let errors : Array[Int64] = [0L, 0L, 0L, 0L, 0L]
+  let warnings : Array[Int64] = [0L, 0L, 0L, 0L, 0L]
   for item in merged {
     let index = item.category.rank()
     let bucket = match item.severity {
@@ -266,6 +272,14 @@ pub fn ValidationSummary::make(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let contract_errors = match checked_count(errors[4]) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let contract_warnings = match checked_count(warnings[4]) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let summary = ValidationSummary::{
     references: ValidationCounts::{
       errors: references_errors,
@@ -279,6 +293,10 @@ pub fn ValidationSummary::make(
     frontmatter: ValidationCounts::{
       errors: frontmatter_errors,
       warnings: frontmatter_warnings,
+    },
+    contract: ValidationCounts::{
+      errors: contract_errors,
+      warnings: contract_warnings,
     },
     items: merged,
     not_run: [],
@@ -294,6 +312,7 @@ pub fn ValidationSummary::empty() -> ValidationSummary {
     links: ValidationCounts::{ errors: 0, warnings: 0, },
     mermaid: ValidationCounts::{ errors: 0, warnings: 0, },
     frontmatter: ValidationCounts::{ errors: 0, warnings: 0, },
+    contract: ValidationCounts::{ errors: 0, warnings: 0, },
     items: [],
     not_run: [],
   }
@@ -310,6 +329,7 @@ pub fn ValidationSummary::counts(
     Links => self.links
     Mermaid => self.mermaid
     Frontmatter => self.frontmatter
+    Contract => self.contract
   }
 }
 
@@ -376,23 +396,25 @@ pub fn ValidationSummary::items(
 }
 
 ///|
-/// The total number of blocking errors across all four families (64-bit so the
-/// sum of four `Int32` maxima cannot overflow).
+/// The total number of blocking errors across all families (64-bit so the sum
+/// of `Int32` maxima cannot overflow).
 pub fn ValidationSummary::total_errors(self : ValidationSummary) -> Int64 {
   self.references.errors.to_int64() +
   self.links.errors.to_int64() +
   self.mermaid.errors.to_int64() +
-  self.frontmatter.errors.to_int64()
+  self.frontmatter.errors.to_int64() +
+  self.contract.errors.to_int64()
 }
 
 ///|
-/// The total number of advisory warnings across all four families (64-bit so
-/// the sum of four `Int32` maxima cannot overflow).
+/// The total number of advisory warnings across all families (64-bit so the
+/// sum of `Int32` maxima cannot overflow).
 pub fn ValidationSummary::total_warnings(self : ValidationSummary) -> Int64 {
   self.references.warnings.to_int64() +
   self.links.warnings.to_int64() +
   self.mermaid.warnings.to_int64() +
-  self.frontmatter.warnings.to_int64()
+  self.frontmatter.warnings.to_int64() +
+  self.contract.warnings.to_int64()
 }
 
 ///|

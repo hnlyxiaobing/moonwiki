@@ -117,6 +117,32 @@ pub fn chunk_file(
       bytes = next_bytes
       stop = stop + 1
     }
+    // L2-8: long code files are split on symbol boundaries instead of a
+    // fixed line midpoint. Only when the caller uses the default line cap and
+    // the hard limit was reached (not a byte-limit split) to keep explicit
+    // fixture policies exact.
+    let is_code = match input.kind() {
+      Source | Test => true
+      _ => false
+    }
+    if stop < count &&
+      is_code &&
+      policy.max_lines() == DEFAULT_CHUNK_MAX_LINES &&
+      policy.max_bytes() == DEFAULT_CHUNK_MAX_BYTES {
+      let min_split = start + policy.max_lines() / 2
+      let mut split_at = -1
+      let mut j = stop - 1
+      while j > min_split {
+        if is_symbol_boundary(lines[j]) {
+          split_at = j
+          break
+        }
+        j = j - 1
+      }
+      if split_at > start {
+        stop = split_at
+      }
+    }
     let head = if tracked_heads.length() > 0 {
       tracked_heads[start]
     } else {
@@ -140,6 +166,26 @@ pub fn chunk_file(
     start = stop
   }
   Ok(chunks)
+}
+
+///|
+/// Whether a source line begins a new top-level symbol declaration.
+fn is_symbol_boundary(line : String) -> Bool {
+  let t = line.trim().to_owned()
+  if t.length() == 0 {
+    return false
+  }
+  let prefixes : Array[String] = [
+    "pub fn ", "fn ", "pub(all) fn ", "pub struct ", "struct ", "pub(all) struct ",
+    "pub enum ", "enum ", "impl ", "pub(all) type ", "type ", "def ", "class ", "function ",
+    "export function ", "export class ", "export const ", "interface ",
+  ]
+  for prefix in prefixes {
+    if t.has_prefix(prefix) {
+      return true
+    }
+  }
+  false
 }
 
 ///|

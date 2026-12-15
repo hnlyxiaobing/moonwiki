@@ -9,7 +9,21 @@ import {
 // Values
 pub fn analyze(GraphInput) -> PackageGraph
 
+pub fn classify_package_role(String) -> Role
+
+pub fn classify_path_role(String) -> Role
+
+pub fn is_role_evidence_allowed(String) -> Bool
+
+pub fn is_role_page_topic(String) -> Bool
+
 pub fn is_skipped_evidence_path(String) -> Bool
+
+pub fn layer_flow_diagram(PackageGraph, Int32) -> String
+
+pub fn package_dependency_diagram(PackageGraph, Int32) -> String
+
+pub fn package_file_diagram(String, Array[String], Int32) -> String
 
 pub fn skipped_package_manifests(@model.Snapshot) -> Array[(String, String)]
 
@@ -160,6 +174,21 @@ pub fn PackagePath::compare(Self, Self) -> Int32
 pub fn PackagePath::is_root(Self) -> Bool
 pub fn PackagePath::parse(String) -> Result[Self, GraphError]
 pub fn PackagePath::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Role {
+  Product
+  Test
+  Fixture
+  Generated
+  Archive
+  Tooling
+  Config
+  Doc
+}
+pub fn Role::is_evidence(Self) -> Bool
+pub fn Role::is_page_topic(Self) -> Bool
+pub fn Role::label(Self) -> String
 
 // Type aliases
 

@@ -124,12 +124,26 @@ pub(all) struct GenerateOptions {
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?
+  /// Number of directory segments between the repository root and the output
+  /// root (`wiki` -> 1, `docs/wiki` -> 2). Relative source links for a page at
+  /// `<out>/<tree_id>/<leaf>.md` climb `output_dir_depth + tree_id_depth`
+  /// levels; additive with default 1 so existing callers are unchanged.
+  output_dir_depth : Int32
   /// Model output protocol: strict PageIr JSON by default; Markdown is only an
   /// explicit degradation whose references are not machine-verified.
   output_format : @document.OutputFormat
   /// Tool version recorded in `report.json` (`moonwiki <version>`), injected
   /// by the entry layer so the report never claims a milestone placeholder.
   tool_version : String
+  /// Maximum package depth planned before deeper packages are folded into
+  /// their ancestor module page (monorepo.max_deep_packages; 8 by default).
+  max_deep_packages : Int32
+  /// Whether unresolved/dangling citations are a blocking validation error.
+  require_citations : Bool
+  /// Whether unsupported/unsafe Mermaid diagrams are blocked (or degraded).
+  require_mermaid_check : Bool
+  /// Emit a quality warning when documented coverage falls below this ratio.
+  coverage_warn_below : Double
 }
 
 ///|
@@ -163,8 +177,13 @@ pub fn GenerateOptions::default(
     source_link_mode: @document.SourceLinkMode::Relative,
     source_link_commit: None,
     source_link_remote_base: None,
+    output_dir_depth: 1,
     output_format: @document.OutputFormat::PageJson,
     tool_version: "moonwiki 0.1.4",
+    max_deep_packages: 8,
+    require_citations: true,
+    require_mermaid_check: true,
+    coverage_warn_below: 0.9,
   }
 }
 
@@ -178,11 +197,12 @@ pub fn GenerateOptions::default(
 /// false when the page could not be produced (model failure, budget,
 /// cancellation) and a placeholder was emitted instead.
 ///
-/// `ir_json` is the strict PageIr JSON the model returned when the body parsed
-/// as IR (audit P0-1/P0-3). It drives reference validation and the rendered
-/// Markdown, and is persisted as a sidecar so `mw validate` can re-check the
-/// same references. `None` means the body was a plain Markdown fallback whose
-/// citations were not machine-verified.
+/// `ir_json` is the strict PageIr JSON rendered for the page (the model IR
+/// after the deterministic template layer, so it is the exact IR the page was
+/// rendered from; audit P0-1/P0-3). It drives reference validation and the
+/// rendered Markdown, and is persisted as a sidecar so `mw validate` can
+/// re-check the same references and page contract. `None` means the body was a
+/// plain Markdown fallback whose citations were not machine-verified.
 #derive(@debug.Debug)
 pub(all) struct GeneratedPage {
   page_id : String
@@ -197,10 +217,18 @@ pub(all) struct GeneratedPage {
   evidence_ids : Array[String]
   evidence_top_k : Int32
   evidence_budget_chars : Int32
-  /// Real validation findings recorded for the page and whether reference
-  /// validation actually ran (false for plain-Markdown fallback pages).
+  /// Real validation findings recorded for the page and which validation
+  /// families actually ran on its body. A plain-Markdown fallback page has
+  /// `references_checked = false` and `frontmatter_checked = false`.
   validation_items : Array[@reporting.ValidationItem]
+  links_checked : Bool
   references_checked : Bool
+  mermaid_checked : Bool
+  frontmatter_checked : Bool
+  /// Whether the page contract (required sections, diagrams, sources,
+  /// minimum length, TOC) was executed for this page. Additive: Markdown
+  /// fallback pages have no PageIr and leave contract validation `not_run`.
+  contract_checked : Bool
 }
 
 ///|

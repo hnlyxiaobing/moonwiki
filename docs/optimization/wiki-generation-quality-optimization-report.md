@@ -24,6 +24,9 @@
 > 11. **L1-1/L1-2 已闭环（2026-12-15）【S】【A】**：`ManifestKind::MoonPkg` + `ManifestKind::from_path` 识别 `moon.pkg` 包根并读取嵌套清单；同一 `moon.mod` 下包共享 `PackageNode.module_id`；夹具目录下嵌套 `moon.mod`/`moon.pkg` 不建包；真实 `moon.pkg` import 语法为 `import { "module/pkg" @alias }`（含注释与 `for "test"/"wbtest"` 条件块跳过），报告 §6.2 初稿的 `from "pkg/path"` 写法不准确；解析为内部边，畸形/未解析产出显式 `malformed_manifest`/`unresolved_dependency` 警告。自仓实测图 25 节点（根 + 24 个 `moon.pkg`）、66 条边、17 条警告全为外部依赖、0 畸形/未解析。详见下方 L1 阶段闭环块与 [L1-1/L1-2 交付记录](wiki-generation-quality-optimization-l1-1-l2-delivery.md)。
 > 12. **事实纠正：`moon.pkg` 数量为 24 而非 41【S】**：仓库实测 `find src -name moon.pkg | wc -l` = 24（另有根 `moon.mod` 与 `scripts/testdata/audit_deps/**` 下 7 个被排除的夹具 `moon.mod`）；§0 与 §4.1 的相关字样已同步纠正。
 > 13. **L0-3 预算分档修正为 48k/40k【S】【A】**：多页 PageJson 自跑暴露旧 32k/16k/8k 预算低于 `5 × 8000` 字符的 chunk 上限，`ensure_source_diversity` 无法凑满 5 个不同源导致诚实引用被 `invalid-references` 扣留（11/18 accepted）。现 `selector_policy_for_kind` 为 Architecture `32/48000`、Entry/Core/Dependency/Referenced `24|12/40000`（`src/app/usecases/generate.mbt:811`），保留 `top_k` 分档；随后 18/18 页 accepted 且引用校验通过。§6.1 L0-3 与 Phase 0 交付中的 32k/16k/8k 为历史值，以本条与 L1 交付为准。
+> 14. **L2-2/L2-3 已闭环（2026-12-15）【S】【A】**：PageIr 扩展为 10 种 block（`heading/claim/paragraph/mermaid/table/code/list/callout/toc/citation`），严格解析（未知/缺失/重复字段拒绝、Mermaid 仅五类图且拒绝 `click/callback/href/directive/HTML`、表格矩形与非空表头、代码语言/控制字符约束）；`PageIr::cited_evidence_ids` 覆盖全部携带 `evidence_ids` 的 block，引用校验/来源统计/页面作用域豁免同步覆盖。渲染侧 `LinkResolver`（`relative` 默认 `../`、`remote` 需 commit+绝对 http/https base、`none` 纯文本）与 `Citation::render` 落地页首引用文件块、claim/callout 行内引用、`mermaid` 后 `**图表来源**：`、`table` 后 `**表格来源**：`、`citation` block `**来源**：`、H1/H2 边界与页末 `**本节来源**：`；PageJson 链接白名单只接受 resolver 生成 href，无效 remote 策略在模型调用前 `InvalidInput`；`mw validate` 通过 additive `@session.relative_citation_hrefs` 接受默认相对引用链接。`validation.not_run` 仍含 `mermaid`/`frontmatter`（机器校验归 L3-1），`mw validate` 对 remote 产物的独立推导未做，真实 provider 扩展 block 正文质量仍 `unverified`。详见 [L2-2/L2-3 交付记录](wiki-generation-quality-optimization-l2-2-l2-3-delivery.md)。
+> 15. **L3-1/L3-2 已闭环（2026-12-15）【S】【A】**：PageJson 生成门禁现在真实执行 links/references/mermaid/frontmatter 四项校验并把结果与已检查标记写入页面与报告；blocking 校验失败会扣留页面（占位 + `model output withheld (validation-failed)` warning + 失败页保留 `validation_items`），不会静默通过；`validation_summary_from_pages` 只对整批页面都未执行的类别写 `not_run`（固定顺序 references/links/mermaid/frontmatter）。`mw validate --strict` 支持 `--strict`：warning、`unverified` 页面或内容页缺失/畸形 frontmatter 均以退出码 6 失败；生成器辅助文件 `SUMMARY.md`/`coverage.md`/`wiki.md` 不计入内容页校验但仍保留在链接白名单。`core/document` 新增 `DocKind`（13 种）与 `validate_page_contract`（必需章节/别名、图数、每图 evidence、distinct sources ≥5、字符下限、TOC 存在与一致性、可选渲染 frontmatter）；`validate_markdown_mermaid` 与渲染 frontmatter 严格/shape 校验落地，并修复混合大小写源路径下 canonical sources 排序误判（使用 `RepoPath::compare`）。边界：契约校验器尚未接入生成/规划主路径与 CI，源码引用占比 ≥60% 未强制，“页面契约通过率 100%”在真实 provider 产物上仍 `unverified`；详见下方 L3 闭环块与 [L3-1/L3-2 交付记录](wiki-generation-quality-optimization-l3-1-l3-2-delivery.md)。
+> 16. **L1-3～L3-6 中断批次与页面契约门禁已收口（2026-12-15 晚）【S】【A】**：中断批次落地 DocKind/页面模板/文档树/薄包/role/两阶段合成、扩展 evidence symbol 与代码符号切块、documented 覆盖/包可见性/引用质量指标、warning_groups 与嵌套导航；本轮将页面契约接入真实门禁（PageJson 生成阻断扣留 + `mw validate --strict` 契约校验 exit 6）、让相对引用前缀由实际 `--out` 深度决定（`GenerateOptions.output_dir_depth` additive + `core/document.relative_source_prefix` 单一规则；绝对/外部 out 在相对链接下 exit 2 拒绝）、持久化模板化 IR 侧车（`PageIr::to_json`）。最终门禁（隔离 TEMP）`moon fmt --check` / `moon check --deny-warn` PASS、`moon test` **1694 passed, 0 failed**、`moon run scripts/gate.mbtx` **PASS**、`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。L0-8 已完成；L1-3～L1-7、L2-4、L2-6、L2-7、L3-3～L3-6 已完成；L1-8（厚包拆分）、L2-5（结构图仅兜底）、L2-8（长文档分块）为部分完成；真实 provider 页面契约通过率仍 `unverified`。详见交付记录 [wiki-generation-quality-optimization-l1-3-l3-6-delivery.md](wiki-generation-quality-optimization-l1-3-l3-6-delivery.md)。
 >
 > ### 阶段闭环状态：Phase 0（L0 止血，2026-12-15）
 >
@@ -68,6 +71,46 @@
 >
 > 形态口径：CLI dry-run 实测 `eligible_files=709, pages_total=18`（图 25 节点 / 计划 18 页 auto cap，未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4）；较 L2-1 的单页 `overview` 已出现真实模块页集合与依赖图，但仍是每包一页、树深度 1、无 mermaid/行号链接；真实 provider 正文质量 `unverified`，与 repowiki 的页面质量/树深度仍不对齐。
 >
+> ### 阶段闭环状态：L2-2/L2-3 扩展 block 与引用渲染（2026-12-15）
+>
+> 详见交付记录 [wiki-generation-quality-optimization-l2-2-l2-3-delivery.md](wiki-generation-quality-optimization-l2-2-l2-3-delivery.md)。门禁 `moon run scripts/gate.mbtx`（隔离 TEMP）**PASS**，`moon test` **1633 passed, 0 failed**（L1 基线 1615 + 18 项）。
+>
+> | 项 | 状态 | 证据摘要 |
+> |---|---|---|
+> | L2-2 PageIr 扩展 block | 已完成 | `mermaid/table/code/list/callout/toc/citation` 严格解析与确定性渲染；`Block::evidence_ids`/`PageIr::cited_evidence_ids` 统一取证；`PAGE_IR_SCHEMA` 与提示词同步 10 种 block；Mermaid 仅五类图且拒绝交互/指令/HTML；回归 `ir_extended_test.mbt` 11 项、`references_test.mbt` 2 项【S】【A】 |
+> | L2-3 渲染器落地引用 | 已完成 | `LinkResolver` + `Citation::render` + `render_body_with_citations`/`render_page_with_citations`：页首引用文件块、claim/callout 行内引用、图表/表格来源、citation block 来源、H1/H2 边界与页末本节来源；`relative/none/remote` 生效，无效 remote 策略 0 模型调用 fail-fast；PageJson 链接白名单仅 resolver href；`mw validate` additive 接受相对引用 href；回归 `generate_test.mbt` 4 项、`accessors_test.mbt` 1 项、`selfrun_test.mbt` 强化断言【S】【A】 |
+>
+> 形态口径：离线 JSON 自跑 18/18 页 accepted、`validation_ok`/`references_checked`、`ir_json` 保留；根页 5 个不同源路径进入 frontmatter 并渲染相对行号链接与 `**本节来源**：`；`validation.not_run` 仍含 `mermaid`/`frontmatter`（归 L3-1 真实机器校验），真实 provider 扩展 block 正文质量 `unverified`。
+>
+> ### 阶段闭环状态：L3-1/L3-2 校验门禁与页面契约（2026-12-15）
+>
+> 详见交付记录 [wiki-generation-quality-optimization-l3-1-l3-2-delivery.md](wiki-generation-quality-optimization-l3-1-l3-2-delivery.md)。门禁 `moon run scripts/gate.mbtx`（隔离 TEMP）**PASS**，`moon test` **1658 passed, 0 failed**（L2-2/L2-3 基线 1633 + 25 项）。
+>
+> | 项 | 状态 | 证据摘要 |
+> |---|---|---|
+> | L3-1 校验进入生成门禁 | 已完成 | PageJson 分支真实执行 links/references/mermaid/frontmatter 四项校验并写入 `validation_items` 与 checked 标记；blocking 失败页面扣留为占位 + `model output withheld (validation-failed)` warning，失败页保留 finding；`validation_summary_from_pages` 对未执行类别写 `not_run`；Markdown 降级分支仅 links+mermaid；`update` 完整/增量同步接线。回归：`generate_test.mbt` 校验失败扣留、`facades_test.mbt` Mermaid/frontmatter 校验【S】【A】 |
+> | L3-1 `mw validate --strict` | 已完成 | `--strict` 对 warning、`unverified`、内容页缺失/畸形 frontmatter 返回 exit 6；输出/JSON 使用 `effective_ok` 与 `error_pages`；`SUMMARY.md`/`coverage.md`/`wiki.md` 跳过页面级校验但保留链接允许清单；session additive 暴露 `mermaid_fence_errors`/`validation_error_messages`/`frontmatter_shape_errors`。回归：`src/cli/validate_l3_test.mbt` 4 项【S】【A】 |
+> | L3-2 页面契约校验器 | 已完成 | `core/document` 新增 `DocKind` 13 种与 `validate_page_contract(page, doc_kind, markdown?, context?, evidence?)`：必需章节（中文规范 + 英文别名）、图数、每图 evidence、distinct sources ≥5、字符下限、TOC 存在/一致性、可选 frontmatter；固定顺序确定性报告；新增 7 个 Contract 阻塞码。回归：`page_contract_test.mbt`【S】【A】 |
+> | Mermaid/frontmatter 机器校验 | 已完成 | `validate_markdown_mermaid` 识别未闭合/受限 Mermaid；`validate_rendered_frontmatter`/`_shape`/`_if_present_shape` 校验缺失/畸形/字段/系统覆盖/未知字段/sources 顺序；修复 `is_canonical_sources` 使用 `RepoPath::compare`（混合大小写回归）【S】【A】 |
+>
+> 形态口径：默认 PageJson 生成产物现在四项校验均有真实 checked 计数，任一校验 error 会扣留该页并报告；显式 Markdown 降级仍如实 `references`/`frontmatter not_run`。`mw validate --strict` 在离线生成的 PageJson wiki 上 exit 0，在缺 frontmatter/unverified 页面上 exit 6。边界：`validate_page_contract` 尚未接入生成/规划主路径与 CI，源码引用占比 ≥60% 未强制，页面契约通过率在真实 provider 产物上 `unverified`；真实 provider 正文质量仍 `unverified`。
+>
+### 阶段闭环状态：L1-3～L3-6 与页面契约门禁（2026-12-15 晚）
+
+> 详见交付记录 [wiki-generation-quality-optimization-l1-3-l3-6-delivery.md](wiki-generation-quality-optimization-l1-3-l3-6-delivery.md)。门禁（隔离 TEMP）`moon run scripts/gate.mbtx` **PASS**，`moon test` **1694 passed, 0 failed**（1686 + 本轮新增 8 项）。
+
+| 项 | 状态 | 证据摘要 |
+|---|---|---|
+| L1-3 DocKind / L1-4 文档树 / L1-5 模板 / L1-6 两阶段 / L1-7 role | 已完成 | `page_contract.mbt`/`page_template.mbt`/`plan.mbt`（DocKind、tree id、parent/children）、`role.mbt`、`synthesis_rank`/`phase_context_for_page`；回归 `tree_test.mbt`、`page_template_test.mbt`、`role_test.mbt`、`synthesis_test.mbt`、`tree_layout_test.mbt`【S】【A】 |
+| L1-8 薄包/厚包 | 部分完成 | thin ≤1 文件且 ≤4KiB 并入祖先页、`max_deep_packages` 真生效；**厚包拆分未做**；回归 `tree_test.mbt`、`plan_test.mbt`【S】【A】 |
+| L2-4/L2-6/L2-7 | 已完成 | 9 字段系统 frontmatter 严格/shape 校验；Markdown Mermaid 修复/降级警告（PageJson 坏图解析阶段整页扣留）；TOC/嵌套 SUMMARY/目录索引/单文件 Contents；回归 `frontmatter_validation_test.mbt`、`mermaid_test.mbt`、`generate_test.mbt`、`tree_layout_test.mbt`【S】【A】 |
+| L2-5/L2-8 | 部分完成 | 结构图仅兜底骨架（`diagram.mbt`）；证据 `symbol=` 头 + 代码符号边界切块；长文档未按章节/符号切分；回归 `diagram_test.mbt`、`evidence_symbol_test.mbt`【S】【A】 |
+| L3-3/L3-4/L3-5/L3-6 | 已完成 | documented 覆盖、package_visibility、citation_quality、warning_groups 均为 report/coverage additive 成员并进入生成/更新报告；回归 `coverage_test.mbt`、`metrics_test.mbt`、`tree_test.mbt`、`sensitive_scan_test.mbt`；L3-5 仅指标不做阈值门禁【S】【A】 |
+| 任务 C：`--out` 深度 | 已完成 | `core/document.relative_source_prefix` 单一规则；`GenerateOptions.output_dir_depth` additive（默认 1）；generate/update/validate 共用；绝对/外部 out + relative 链接 exit 2；回归 `links_test.mbt`、`output_path_test.mbt`、`tree_layout_test.mbt`（`wiki/v2`）【S】【A】 |
+| 任务 D：契约进入门禁 | 已完成 | PageJson 生成 `validate_page_contract` 阻塞→扣留+`validation_items`(Contract)；`mw validate --strict` 按树路径推导 DocKind 执行契约 exit 6；模板化 IR 侧车 `PageIr::to_json`；回归 `generate_test.mbt`、`validate_l3_test.mbt`、`page_contract_test.mbt`、`page_ir_json_test.mbt`；真实模型契约通过率 `unverified`【S】【A】 |
+
+形态口径：离线 dry-run（`--max-pages 30`）`eligible_files=715, pages_total=25, plan_included=25, warnings=[]`（exit 0）；默认 auto 上限（18 页）仍会报 package visibility 18/25（72%）警告（`--allow-partial` 未传时 exit 4 为既有契约）。真实 provider 正文质量、契约通过率、成本/延迟均 `unverified`。
+
 > ## 0. 结论摘要
 
 **本次 8 页 wiki 的全部正文，是由 2 个 chunk 生成的**：`.dsh/skills/moonwiki-dev/SKILL.md#L1-L59`（ev-1）与 `.github/workflows/ci.yml#L1-L97`（ev-2），合计 7790 字符。【A】
@@ -386,7 +429,7 @@ repowiki 的页面形态可以概括为一条**稳定的页面契约**（135/135
 | L0-5 | **报告不再谎报**：`build_report` 注入真实校验结果；`tool_version` 改为 `CLI_VERSION`；`commit` 为空时写明原因而非留 null | `generate.mbt`、`src/core/reporting/` | 报告四项计数与 `mw validate` 实际结果一致 | 已完成（真实 ValidationSummary + not_run + tool_version 0.1.4 + commit_reason；见交付文档 §1/§3） |
 | L0-6 | **覆盖语义修正**：`analyzed` 改为"被至少一个页面证据引用"，新增 `indexed`；`uncovered` 列出未覆盖文件与原因 | `reporting/coverage.mbt`、`generate.mbt` | 本仓库 `uncovered` 显著大于 0（当前为 0 属假绿灯） | 已完成（自跑 eligible=709/indexed=629/analyzed=4/uncovered=625 且条目带原因；旧 wiki 残留不计） |
 | L0-7 | **夹具/测试/归档不再建页**：图层跳过名单增加 `testdata|fixtures|test|tests|__tests__|examples|samples|docs/tasks|benchmarks|.github|.dsh|.trae`；清单位于 `testdata`/`fixtures` 下的包不产生页面候选 | `src/core/graph/package_path.mbt`、`analyze.mbt` | 7 个夹具页消失；`scope.json` 的 `excluded_packages` 记录原因 | 已完成（skip 列表 + skipped_package_manifests + scope 原因回归；Phase 0 自跑仅 overview 1 页，L1 后为 18 页且夹具页仍为 0） |
-| L0-8 | **告警降噪**：敏感扫描移到 top-K 选择之后；finding 按文件聚合而非按匹配；分级为 info/warn | `src/core/context/safety.mbt` | 警告数从 684 降到个位数；`report.json` 体积下降 >90% | 部分完成（`ab93dd4` 已聚合 `sensitive_scan`；当前工作区已随 `build_page_context` 仅扫描选中的 `selected_table`，扫描顺序已移后；剩余按文件聚合/分级未做，见复核修订 #8） |
+| L0-8 | **告警降噪**：敏感扫描移到 top-K 选择之后；finding 按文件聚合而非按匹配；分级为 info/warn | `src/core/context/safety.mbt`、`app/usecases/pipeline.mbt`、`core/reporting/report.mbt` | 警告数从 684 降到按文件聚合行数；`report.json` 体积下降 >90% | 已完成：扫描只在页面选中的 `selected_table` 上执行；`SensitiveSeverity`（private_key/access_token=warn，dotenv/high_entropy=info）+ `aggregate_sensitive_findings` 按文件聚合；报告 `sensitive_scan.severity/files` additive 输出；回归 `safety_test.mbt`/`sensitive_scan_test.mbt`【S】【A】 |
 
 > **立即可用的止血配置**（无需改代码，写入仓库 `.moonwiki.toml`）：见 [附录 C](#附录-c立即可用的止血配置)。
 
@@ -396,36 +439,36 @@ repowiki 的页面形态可以概括为一条**稳定的页面契约**（135/135
 |---|---|---|---|
 | L1-1 | **包识别支持 `moon.pkg`** | 在 `ManifestKind` 增加 `MoonPkg`；`moon.pkg` 目录即包根；同一 module 下的包共享 `PackageNode.module_id`；嵌套 `moon.mod` 若位于 `testdata/fixtures` 则不建包。**这是让 `src/**` 产生页面的唯一前提** | **已完成**【S】【A】：`manifest.mbt:25,49,84`、`analyze.mbt:111,152,180,298`、`pipeline.mbt:391`；回归 `recognition_test.mbt:202,239,261`；见 [L1 交付](wiki-generation-quality-optimization-l1-1-l2-delivery.md) |
 | L1-2 | **依赖边解析 `moon.pkg` 的 import 块** | 真实语法为 `import { "module/pkg" @alias }`（可多块、含注释、可选别名；跳过 `for "test"/"wbtest"` 条件块），映射到同一快照内的包；产出 `core → app → api → platform` 层间边；解析失败必须产出显式 `malformed_manifest` / `unresolved_dependency` 警告而非静默 0 边 | **已完成**【S】【A】：`dependency.mbt:419-703,932-997`；回归 `dependency_test.mbt:328,360,384,407`；自仓实测 66 条内部边、0 畸形/未解析；见 [L1 交付](wiki-generation-quality-optimization-l1-1-l2-delivery.md) |
-| L1-3 | **引入"文档种类"（DocKind）** | `Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。包不再是页面本身，而是 `Module` 页的输入 | 未完成 |
-| L1-4 | **文档树规划** | `PageSpec` 增加 `parent_id / children / doc_kind / section_path`；页面 ID 采用路径式 slug（`architecture/layers/core/graph`）；输出目录树 + 同名索引页；`SUMMARY.md` 改为嵌套导航 | 未完成 |
-| L1-5 | **页面契约与模板** | 每种 DocKind 定义必需章节骨架（如 Module：定位与职责 / 文件与符号 / 依赖与被依赖 / 关键流程 / 常见改动点 / 排障），由渲染器保证存在，模型只填内容 | 未完成 |
-| L1-6 | **分层摘要（两阶段生成）** | 先出模块页（结构化摘要：职责、公开接口、依赖、关键类型），再由架构页**基于模块页摘要 + 依赖图**合成；overview 最后生成。符合 product-spec §7.1.2 | 未完成 |
-| L1-7 | **包/文件角色分类（role）** | `product / test / fixture / generated / archive / tooling / config / doc`；只有 `product` 产生模块页；`test` 可作证据但不作页面主题；`fixture` 既不作页面也不作证据 | 未完成 |
-| L1-8 | **薄包合并与厚包拆分** | 真正实现 `thin_packages`（按文件数/字节/符号数阈值并入父页）与"厚包按子目录/符号簇拆页"；`max_deep_packages` 真正生效 | 未完成 |
+| L1-3 | **引入"文档种类"（DocKind）** | `Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。包不再是页面本身，而是 `Module` 页的输入 | **已完成**【S】【A】：`core/document/page_contract.mbt` 13 种 DocKind + 阈值/章节；`core/plan/types.mbt` `PagePlan.doc_kind/parent_id/children/section_path`；规划器映射 Overview/Architecture/Module；回归 `tree_test.mbt`/`page_contract_test.mbt`。边界：其余 DocKind 未由规划器产出 |
+| L1-4 | **文档树规划** | `PageSpec` 增加 `parent_id / children / doc_kind / section_path`；页面 ID 采用路径式 slug（`architecture/layers/core/graph`）；输出目录树 + 同名索引页；`SUMMARY.md` 改为嵌套导航 | **已完成**【S】【A】：`plan.mbt` `attach_tree_links` + `tree_page_id`；`cli/artifacts.mbt` 树路径/嵌套 `SUMMARY`/目录索引页/sidecar 镜像；回归 `tree_test.mbt`、`tree_layout_test.mbt`（含嵌套 `--out wiki/v2`） |
+| L1-5 | **页面契约与模板** | 每种 DocKind 定义必需章节骨架（如 Module：定位与职责 / 文件与符号 / 依赖与被依赖 / 关键流程 / 常见改动点 / 排障），由渲染器保证存在，模型只填内容 | **已完成**【S】【A】：`core/document/page_template.mbt` 保证 H1/Toc/必需章节/兜底图；生成/更新 PageJson 渲染前套用；回归 `page_template_test.mbt`。边界：缺失章节以 `待补充：` 占位补齐，占位率未单独检测 |
+| L1-6 | **分层摘要（两阶段生成）** | 先出模块页（结构化摘要：职责、公开接口、依赖、关键类型），再由架构页**基于模块页摘要 + 依赖图**合成；overview 最后生成。符合 product-spec §7.1.2 | **已完成**【S】【A】：`generate.mbt` `synthesis_rank`/`module_page_summary`/`phase_context_for_page`（模块摘要+依赖边注入 Architecture/Overview；generate 与 update 共用）；回归 `synthesis_test.mbt` 2 项。边界：根清单仓库根页固定 Overview，不产出独立 Architecture 页 |
+| L1-7 | **包/文件角色分类（role）** | `product / test / fixture / generated / archive / tooling / config / doc`；只有 `product` 产生模块页；`test` 可作证据但不作页面主题；`fixture` 既不作页面也不作证据 | **已完成**【S】【A】：`core/graph/role.mbt` 8 类 + `classify_*`/`is_role_*`；`plan.mbt` 非 product manifest 包不建页并记录原因；`package_path.mbt` `is_skipped_evidence_path` 放行 test 证据、排除 fixture/generated/archive；回归 `role_test.mbt` 3 项、`package_path_test.mbt` |
+| L1-8 | **薄包合并与厚包拆分** | 真正实现 `thin_packages`（按文件数/字节/符号数阈值并入父页）与"厚包按子目录/符号簇拆页"；`max_deep_packages` 真正生效 | **部分完成**【S】【A】：thin（非根 manifest 包、≤1 eligible 文件、≤4KiB、非 Architecture/Entry）并入祖先页并计入可见性；`max_deep_packages` 真正生效并给排除原因；回归 `tree_test.mbt`、`plan_test.mbt`。**厚包按子目录/符号簇拆分未实现**；thin 阈值未配置化 |
 
 ### 6.3 L2 表达与追溯层（让引用、图、表真正落地）
 
 | 编号 | 方案 | 要点 | 状态（2026-12-15） |
 |---|---|---|---|
 | L2-1 | **默认输出 JSON PageIr** | 提示词改为"只输出符合 schema 的 JSON"；`ModelRequest.schema` 传入 schema；Markdown 仅作为显式降级（`--output-format markdown`）并强制告警 + 不得声称引用已校验 | **已完成**【S】【A】：默认 `PageJson`+schema+严格解析/扣留；Markdown 显式降级告警+`references not_run`；state/指纹协议一致；见复核修订 #10 与 [L2-1 交付](wiki-generation-quality-optimization-l2-1-delivery.md) |
-| L2-2 | **PageIr 扩展 block** | 新增 `mermaid`（受限 AST 或源码 + 解析）、`table`、`code`、`list`、`callout`、`toc`、`citation`（携带 `evidence_ids`）；解析器保持"未知字段即拒绝" | 未完成 |
-| L2-3 | **渲染器落地引用** | `Claim.evidence_ids` → `[path:Lx-Ly](../path#Lx-Ly)`；页首生成引用文件块；每节末生成"本节来源"；图后生成"图表来源"；`--source-links relative|remote|none` 真正生效 | 未完成 |
-| L2-4 | **frontmatter 系统注入** | 9 字段由系统写入，模型不可覆盖；`sources` 由实际接受的 evidence 去重排序生成 | 未完成（L2-1 已落地基础 frontmatter/`sources` 注入，9 字段完整契约待补） |
-| L2-5 | **图表由结构数据驱动** | 分层图、依赖图、模块文件图由图数据确定性生成骨架，模型只填标签/分组；模型自绘图必须过安全子集校验 | 未完成 |
-| L2-6 | **坏图修复与降级** | 校验失败 → 一次自动修复 → 仍失败则替换为文字说明 + 报告警告，绝不输出坏图 | 未完成 |
-| L2-7 | **目录与导航** | 每页 TOC（与实际标题一致）；`SUMMARY.md` 嵌套；单文件模式保持 `## Contents` | 未完成 |
-| L2-8 | **证据可见性** | 证据块携带 `path / lines / lang / symbol`；对长文件按符号边界切块而非固定 200 行 | 未完成（L0-4 已携带 `path/lines/lang` 头） |
+| L2-2 | **PageIr 扩展 block** | 新增 `mermaid`（受限 AST 或源码 + 解析）、`table`、`code`、`list`、`callout`、`toc`、`citation`（携带 `evidence_ids`）；解析器保持"未知字段即拒绝" | **已完成**【S】【A】：10 种 block 严格解析，`PageIr::cited_evidence_ids` 统一取证，`PAGE_IR_SCHEMA`/提示词同步；见复核修订 #14 与 [L2-2/L2-3 交付](wiki-generation-quality-optimization-l2-2-l2-3-delivery.md) |
+| L2-3 | **渲染器落地引用** | `Claim.evidence_ids` → `[path:Lx-Ly](../path#Lx-Ly)`；页首生成引用文件块；每节末生成"本节来源"；图后生成"图表来源"；`--source-links relative|remote|none` 真正生效 | **已完成**【S】【A】：`LinkResolver`/`Citation::render`/`render_body_with_citations` 落地页首/行内/图表/表格/本节来源；`relative|remote|none` 生效且无效 remote 策略 0 调用 fail-fast；见复核修订 #14 与 [L2-2/L2-3 交付](wiki-generation-quality-optimization-l2-2-l2-3-delivery.md) |
+| L2-4 | **frontmatter 系统注入** | 9 字段由系统写入，模型不可覆盖；`sources` 由实际接受的 evidence 去重排序生成 | **已完成**【S】【A】：`render.mbt` `render_frontmatter` 固定 9 字段、sources 来自 accepted evidence ids；`frontmatter_validation.mbt` 严格/shape 校验缺失/畸形/类型/系统覆盖/未知字段/canonical sources；回归 `frontmatter_validation_test.mbt`（本批 8 项）。边界：显式 Markdown 降级页无 frontmatter |
+| L2-5 | **图表由结构数据驱动** | 分层图、依赖图、模块文件图由图数据确定性生成骨架，模型只填标签/分组；模型自绘图必须过安全子集校验 | **部分完成**【S】【A】：`core/graph/diagram.mbt` 确定性 dependency/layer/module-file 图 + `structure_diagram_for_page` 在模板缺图时兜底（带 evidence id）；回归 `diagram_test.mbt` 3 项。边界：仅兜底骨架，模型自带合法图仍保留，未做“系统定结构、模型只填标签”的强制编排 |
+| L2-6 | **坏图修复与降级** | 校验失败 → 一次自动修复 → 仍失败则替换为文字说明 + 报告警告，绝不输出坏图 | **已完成**【S】【A】：`repair_mermaid_blocks` 对渲染后 Markdown 做一次确定性规范化，仍失败替换为文字说明+warning；`mermaid_test.mbt` 4 项、`generate_test.mbt` 2 项。边界：PageJson 中非法 Mermaid 在解析阶段即拒绝并按 `malformed-json` 整页扣留（非单图降级） |
+| L2-7 | **目录与导航** | 每页 TOC（与实际标题一致）；`SUMMARY.md` 嵌套；单文件模式保持 `## Contents` | **已完成**【S】【A】：`Toc` block 由标题确定性展开且契约校验一致；`artifacts.mbt` 嵌套 SUMMARY/目录索引/单文件 `## Contents`；回归 `tree_layout_test.mbt`、`ir_extended_test.mbt`。边界：P-30 标题仍取 H1 原文未规范化 |
+| L2-8 | **证据可见性** | 证据块携带 `path / lines / lang / symbol`；对长文件按符号边界切块而非固定 200 行 | **部分完成**【S】【A】：`Chunk::symbol` + 证据元数据/围栏头 `symbol=`；默认策略行上限触发时长代码文件在符号边界回切；回归 `evidence_symbol_test.mbt` 3 项。**长文档分块未做**（仍固定行/字节切块） |
 
 ### 6.4 L3 校验与指标层（让"全绿"可信）
 
-| 编号 | 方案 | 要点 |
-|---|---|---|
-| L3-1 | **校验进入生成门禁** | IR 分支的 references/links/mermaid/frontmatter 结果写入报告；blocking 项不得静默通过；`--strict` 下非零退出 |
-| L3-2 | **页面契约校验器** | 新增 `validate_page_contract(page, doc_kind)`：必需章节、图数、来源数、字符下限、frontmatter、目录一致性 |
-| L3-3 | **覆盖三层语义** | `eligible / indexed / documented` 分开报告；`documented` = 被页面证据实际引用的文件比例；未覆盖清单带原因 |
-| L3-4 | **包可见性** | `(deep + thin) / recognized = 100%`，不满足即报告 + 警告 |
-| L3-5 | **引用质量指标** | 引用有效率、每页 distinct sources、源码引用占比、悬空 id 数、图来源覆盖率 |
-| L3-6 | **产物降噪** | `report.json` 警告聚合为"类别 × 计数 × 样例"；`coverage.md` 只列未覆盖与原因，不列全部文件名 |
+| 编号 | 方案 | 要点 | 状态（2026-12-15） |
+|---|---|---|---|
+| L3-1 | **校验进入生成门禁** | IR 分支的 references/links/mermaid/frontmatter 结果写入报告；blocking 项不得静默通过；`--strict` 下非零退出 | **已完成**【S】【A】：PageJson 五项真实校验（links/references/mermaid/frontmatter/contract）+扣留+`not_run` 修正；`mw validate --strict` exit 6；契约失败页保留 `validation_items`（Contract 类别）；见 [L3-1/L3-2 交付](wiki-generation-quality-optimization-l3-1-l3-2-delivery.md) 与本轮 [L1-3～L3-6 交付](wiki-generation-quality-optimization-l1-3-l3-6-delivery.md) |
+| L3-2 | **页面契约校验器** | 新增 `validate_page_contract(page, doc_kind)`：必需章节、图数、来源数、字符下限、frontmatter、目录一致性 | **已完成（已接入真实门禁）**【S】【A】：`DocKind` 13 种 + 契约校验器（章节/图/图来源/来源数/字数/TOC/frontmatter；可选 `available_sources` 小作用域豁免）；PageJson 生成阻断扣留；`mw validate --strict` 按树路径/IR 推导 DocKind 执行契约并 exit 6；模板化 IR 侧车 `PageIr::to_json`；回归 `page_contract_test.mbt`、`generate_test.mbt`、`validate_l3_test.mbt`、`page_ir_json_test.mbt`；真实 provider 契约通过率 `unverified` |
+| L3-3 | **覆盖三层语义** | `eligible / indexed / documented` 分开报告；`documented` = 被页面证据实际引用的文件比例；未覆盖清单带原因 | **已完成**【S】【A】：`coverage.mbt` `documented`/`documented_paths`/`with_documented`；generate/update 注入 `processed.cited_sources`；report/coverage.json `documented`/`documented_files`；回归 `coverage_test.mbt` 3 项；自跑 `documented=80/715`（真实模型口径 `unverified`） |
+| L3-4 | **包可见性** | `(deep + thin) / recognized = 100%`，不满足即报告 + 警告 | **已完成**【S】【A】：`plan.pages.mbt` `package_visibility` + warning；generate/update 写入 `report.json.package_visibility` 与 coverage.json；回归 `tree_test.mbt`、`metrics_test.mbt`；实测默认 auto 18/25=72% 发出警告，`--max-pages 30` 25/25 无警告 |
+| L3-5 | **引用质量指标** | 引用有效率、每页 distinct sources、源码引用占比、悬空 id 数、图来源覆盖率 | **已完成**【S】【A】：`reporting/metrics.mbt` `CitationPageMetrics`/`CitationQualitySummary` + report `citation_quality` additive（basis points）；`generate.mbt` `citation_metrics_of`；回归 `metrics_test.mbt` 2 项。边界：仅报告指标，未做 ≥60% 阈值门禁 |
+| L3-6 | **产物降噪** | `report.json` 警告聚合为"类别 × 计数 × 样例"；`coverage.md` 只列未覆盖与原因，不列全部文件名 | **已完成**【S】【A】：`report.mbt` `WarningGroup`/`group_warnings` + `report.json.warning_groups`（保留原 `warnings` 兼容）；`coverage.md` 仅汇总/scope 排除/skipped 原因/未覆盖清单与原因（不列 analyzed/skipped 全量文件）；回归 `coverage_test.mbt`（`coverage markdown lists uncovered and reasons without full file dumps`）【S】【A】 |
 
 ### 6.5 L4 评测与对齐层
 
@@ -468,7 +511,7 @@ repowiki 的页面形态可以概括为一条**稳定的页面契约**（135/135
 
 **关键路径**：L0-1/L0-2（证据）→ L2-1（协议）→ L1-1/L1-2（结构）→ L2-2/L2-3（表达）→ L3-1/L3-2（门禁）。L0-5/L0-6/L0-7 可并行且互不依赖。
 
-**状态（2026-12-15）**：L0-1/L0-2/L0-3/L0-4/L0-5/L0-6/L0-7、L2-1、L1-1/L1-2 **已完成**（L0-3 预算已按多页 PageJson 修正为 48k/40k）；L0-8 **部分完成**（剩余分级/按文件聚合）；L1-3～L1-8、L2-2～L2-8、L3-*、L4-* **未完成**。本表 L0-3 优先级仍为 P2，但预算正确性已成 L1 多页验收前置。
+**状态（2026-12-15 晚）**：L0-1～L0-8、L2-1、L1-1/L1-2、L2-2/L2-3、L3-1/L3-2（契约门禁已接线）、L1-3/L1-4/L1-5/L1-6/L1-7、L2-4/L2-6/L2-7、L3-3/L3-4/L3-5/L3-6 **已完成**；L1-8（thin 已做、**厚包拆分未做**）、L2-5（结构图仅兜底）、L2-8（符号头/代码切块已做、**长文档分块未做**）为**部分完成**；L4-* 未开始；真实 provider 页面契约通过率/内容质量仍 `unverified`。任务 C（`--out` 深度单一规则 + 绝对 out 拒绝）已完成。本轮门禁（隔离 TEMP）：`moon test` 1694 passed, `gate.mbtx` PASS，详见 [L1-3～L3-6 交付](wiki-generation-quality-optimization-l1-3-l3-6-delivery.md)。
 
 ---
 
@@ -542,14 +585,14 @@ repowiki 的页面形态可以概括为一条**稳定的页面契约**（135/135
 
 | 假绿灯 | 现状 | 修复后判定 |
 |---|---|---|
-| 校验四项全 0 | 硬编码 `empty()` | 计数必须来自真实校验；无对象时写 `not_run` 而非 0 |
-| `uncovered = 0` | analyzed = 全部 eligible | documented coverage 必须独立计算 |
+| 校验四项全 0 | 硬编码 `empty()` | **已修复（L3-1）**：PageJson 路径的 links/references/mermaid/frontmatter 为真实校验结果与 checked 计数，blocking 失败页面保留 finding 并扣留；整批未执行的类别写 `not_run`（固定顺序），显式 Markdown 降级仍如实 `references`/`frontmatter not_run` |
+| `uncovered = 0` | analyzed = 全部 eligible | **已修复（L0-6）**：`eligible / skipped / indexed / analyzed / uncovered` 分开统计，未覆盖条目带原因；documented coverage 口径与引用实际统计见 L3-3 待办 |
 | `prompt_version = page-json@1` | 实际走 Markdown | **已修复（L2-1）**：状态/策略哈希/指纹随真实协议取 `page-json@1` 或 `markdown-fallback@1`；显式 Markdown 降级强制告警且 `references not_run` |
-| `[quality]` 开关 | 解析但不消费 | 要么消费，要么从配置面移除 |
-| `thin_packages = []` | 硬编码 | 要么实现，要么从报告移除 |
-| 页数 8 ≥ 6 不警告 | 阈值只看数量 | 增加"必需页面种类缺失"警告 |
-| `tool_version = moonwiki-m1` | 硬编码占位 | 必须是真实版本 |
-| `commit = null` | 无绑定 | 必须为真实 commit 或显式说明原因 |
+| `[quality]` 开关 | 解析但不消费 | 要么消费，要么从配置面移除（待办） |
+| `thin_packages = []` | 硬编码 | 要么实现，要么从报告移除（待办） |
+| 页数 8 ≥ 6 不警告 | 阈值只看数量 | 增加"必需页面种类缺失"警告（待办） |
+| `tool_version = moonwiki-m1` | 硬编码占位 | **已修复（L0-5）**：使用真实工具版本（`moonwiki 0.1.4`） |
+| `commit = null` | 无绑定 | **已修复（L0-5）**：真实 commit 或显式 `commit_reason`（本地目录为 `local-directory-no-commit`） |
 
 ### 8.8 回归基准
 

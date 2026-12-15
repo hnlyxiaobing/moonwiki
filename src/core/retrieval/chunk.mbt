@@ -240,6 +240,95 @@ pub fn Chunk::heading_path(self : Chunk) -> Array[String] {
 }
 
 ///|
+/// Deterministic human-readable symbol label for the chunk (L2-8).
+///
+/// Documentation chunks use the innermost tracked heading; code chunks use
+/// the first declaration-like line (MoonBit/TS/Python/Go/Rust keywords) or
+/// the first non-empty line as a stable fallback. Empty chunks yield `""`.
+pub fn Chunk::symbol(self : Chunk) -> String {
+  let heads = self.heading_path
+  if heads.length() > 0 {
+    return heads[heads.length() - 1]
+  }
+  for raw in self.text.split("\n") {
+    let line = raw.trim().to_owned()
+    if line.length() == 0 {
+      continue
+    }
+    match symbol_from_declaration(line) {
+      Some(sym) => return sym
+      None => ()
+    }
+  }
+  ""
+}
+
+///|
+fn retrieval_lower(text : String) -> String {
+  let buf = StringBuilder()
+  for c in text {
+    let code = c.to_int()
+    if code >= 65 && code <= 90 {
+      buf.write_char((code + 32).unsafe_to_char())
+    } else {
+      buf.write_char(c)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Extract a symbol name from a declaration-like code line.
+fn symbol_from_declaration(line : String) -> String? {
+  let lowered = retrieval_lower(line)
+  let prefixes : Array[String] = [
+    "pub(all) fn ", "pub fn ", "fn ", "pub(all) struct ", "pub struct ", "struct ",
+    "pub(all) enum ", "pub enum ", "enum ", "impl ", "pub(all) type ", "type ", "def ",
+    "function ", "class ", "interface ", "export function ", "export const ", "export class ",
+    "const ", "let ", "test \"", "test '",
+  ]
+  for prefix in prefixes {
+    if lowered.has_prefix(prefix) {
+      let rest = line[prefix.length():].trim().to_owned()
+      let name = match symbol_head(rest) {
+        Some(n) => n
+        None => rest
+      }
+      if name.length() > 0 {
+        return Some(name)
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Take the identifier portion of `rest` up to a delimiter or whitespace.
+fn symbol_head(rest : String) -> String? {
+  let buf = StringBuilder()
+  for c in rest {
+    let code = c.to_int()
+    let ok = (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      c == '_' ||
+      c == '-' ||
+      c == '.'
+    if ok {
+      buf.write_char(c)
+    } else {
+      break
+    }
+  }
+  let out = buf.to_string()
+  if out.length() == 0 {
+    None
+  } else {
+    Some(out)
+  }
+}
+
+///|
 /// The whole-file content hash supplied by the caller (opaque to this
 /// package).
 pub fn Chunk::content_hash(self : Chunk) -> String {

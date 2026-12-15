@@ -454,3 +454,46 @@ test "fenced evidence header preserves literal lines and lang metadata" {
     Err(e) => assert_true(false, msg=e.message())
   }
 }
+
+///|
+test "sensitive findings aggregate by file with info and warning severity" {
+  let secret_item = sec_item(
+    "DB_PASSWORD=abcd1234efgh5678\nAPI_TOKEN=abcd1234efgh5679\n",
+  )
+  let findings = @context.scan_evidence_item(secret_item)
+  assert_true(findings.length() >= 1, msg="fixture has findings")
+  let summaries = @context.aggregate_sensitive_findings(findings)
+  assert_true(summaries.length() == 1, msg="one summary per file")
+  let summary = summaries[0]
+  assert_true(summary.path_label() == "src/config.mbt", msg="path label kept")
+  assert_true(
+    summary.count() == findings.length(),
+    msg="per-file count sums matches",
+  )
+  assert_true(
+    summary.severity() == @context.SensitiveSeverity::Info,
+    msg="dotenv/high-entropy findings are info",
+  )
+  let line = summary.warning_line()
+  assert_true(line.contains("src/config.mbt"), msg=line)
+  assert_true(line.contains("severity=info"), msg=line)
+  assert_true(!line.contains("abcd1234efgh"), msg="no secret text in line")
+  let key_item = sec_item(
+    "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBc=\n-----END EC PRIVATE KEY-----",
+  )
+  let key_findings = @context.scan_evidence_item(key_item)
+  assert_true(key_findings.length() >= 1, msg="private key detected")
+  assert_true(
+    key_findings[0].severity() == @context.SensitiveSeverity::Warning,
+    msg="private key is warning severity",
+  )
+  let key_summaries = @context.aggregate_sensitive_findings(key_findings)
+  assert_true(
+    key_summaries[0].severity() == @context.SensitiveSeverity::Warning,
+    msg="file summary escalates to warning",
+  )
+  assert_true(
+    key_summaries[0].warning_line().contains("severity=warn"),
+    msg="warning line carries severity",
+  )
+}

@@ -153,12 +153,40 @@ fn has_skipped_directory(segments : Array[String], dir_count : Int32) -> Bool {
 /// example, benchmark, build-output, VCS/agent and archived-task directories).
 /// The final segment is the file name itself and is never treated as a
 /// directory segment.
+///
+/// L1-7 update: `test` directories are no longer excluded from evidence (tests
+/// may document behavior); fixtures, generated output, archives, build/VCS
+/// directories remain skipped.
 pub fn is_skipped_evidence_path(path : String) -> Bool {
-  let segments = split_path(path)
-  if segments.length() == 0 {
+  if path.length() == 0 {
     return false
   }
-  has_skipped_directory(segments, segments.length() - 1)
+  match classify_path_role(path) {
+    Fixture | Generated | Archive => true
+    _ => {
+      let segments = split_path(path)
+      if segments.length() == 0 {
+        return false
+      }
+      // Preserve the legacy exclusions for example/sample/benchmark dirs,
+      // archived task/spec directories and agent/VCS metadata directories.
+      let mut i = 0
+      while i < segments.length() - 1 {
+        let seg = _lower(segments[i])
+        if seg == "examples" ||
+          seg == "samples" ||
+          seg == "benchmarks" ||
+          seg == ".dsh" ||
+          seg == ".trae" ||
+          seg == ".github" ||
+          (seg == "tasks" && i > 0 && _lower(segments[i - 1]) == "docs") {
+          return true
+        }
+        i = i + 1
+      }
+      false
+    }
+  }
 }
 
 ///|

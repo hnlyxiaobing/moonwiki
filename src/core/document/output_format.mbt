@@ -51,4 +51,24 @@ pub fn OutputFormat::protocol_version(self : OutputFormat) -> String {
 /// This string is exposed both on `ModelRequest.schema` and in the user prompt
 /// message because some provider adapters only toggle JSON mode and never
 /// forward the schema text.
-pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"page_id\",\"confidence\",\"blocks\"],\"properties\":{\"schema_version\":{\"const\":1},\"page_id\":{\"type\":\"string\",\"minLength\":1},\"confidence\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"]},\"blocks\":{\"type\":\"array\",\"items\":{\"oneOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"level\",\"text\"],\"properties\":{\"type\":{\"const\":\"heading\"},\"level\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"claim\"},\"kind\":{\"type\":\"string\",\"enum\":[\"fact\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"text\"],\"properties\":{\"type\":{\"const\":\"paragraph\"},\"text\":{\"type\":\"string\",\"minLength\":1}}}]}}}}"
+pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"page_id\",\"confidence\",\"blocks\"],\"properties\":{\"" +
+  "schema_version\":{\"const\":1},\"page_id\":{\"type\":\"string\",\"minLength\":1},\"confidence\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"]},\"blocks\"" +
+  ":{\"type\":\"array\",\"items\":{\"oneOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"level\",\"text\"],\"properties\":{\"type\":{\"c" +
+  "onst\":\"heading\"},\"level\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalPro" +
+  "perties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"claim\"},\"kind\":{\"type\":\"string\",\"enum\":[\"fact" +
+  "\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"ob" +
+  "ject\",\"additionalProperties\":false,\"required\":[\"type\",\"text\"],\"properties\":{\"type\":{\"const\":\"paragraph\"},\"text\":{\"type\":\"string\",\"minLength\"" +
+  ":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"source\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"mermaid\"},\"so" +
+  "urce\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additional" +
+  "Properties\":false,\"required\":[\"type\",\"headers\",\"rows\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"table\"},\"headers\":{\"type\":\"array\",\"minI" +
+  "tems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"evidence_ids\":{" +
+  "\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"language\",\"text\"" +
+  ",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"code\"},\"language\":{\"type\":\"string\"},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"" +
+  "type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"ordered\",\"items\"," +
+  "\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"list\"},\"ordered\":{\"type\":\"boolean\"},\"items\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"str" +
+  "ing\",\"minLength\":1}},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false" +
+  ",\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"callout\"},\"kind\":{\"type\":\"string\",\"enum\":[\"note\",\"warning\"," +
+  "\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"obje" +
+  "ct\",\"additionalProperties\":false,\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"toc\"}}},{\"type\":\"object\",\"additionalProperties\":false,\"r" +
+  "equired\":[\"type\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"citation\"},\"evidence_ids\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"stri" +
+  "ng\",\"minLength\":1}}}}]}}}}"

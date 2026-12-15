@@ -105,6 +105,10 @@ pub fn EvidenceItem::from_chunk(
     "-" +
     chunk.end_line().to_string(),
   )
+  let sym = chunk.symbol()
+  if sym.length() > 0 {
+    meta.push("symbol=" + sym)
+  }
   EvidenceItem::make(evidence_id, Chunk, path, rrf_score, chunk.text(), meta)
 }
 

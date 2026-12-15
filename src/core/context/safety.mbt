@@ -296,6 +296,174 @@ pub fn SensitiveFinding::offset(self : SensitiveFinding) -> Int32 {
 }
 
 ///|
+/// Log severity of a sensitive finding (L0-8: info/warn分级).
+/// Credential leaks (private keys, access tokens) are warnings; weaker
+/// signals (dotenv assignments, high-entropy strings) are informational.
+#derive(Eq, Debug)
+pub(all) enum SensitiveSeverity {
+  Info
+  Warning
+}
+
+///|
+/// Stable lowercase label of the severity.
+pub fn SensitiveSeverity::label(self : SensitiveSeverity) -> String {
+  match self {
+    Info => "info"
+    Warning => "warn"
+  }
+}
+
+///|
+/// The severity for one finding category.
+pub fn SensitiveFinding::severity(self : SensitiveFinding) -> SensitiveSeverity {
+  match self.kind {
+    PrivateKeyBlock | AccessToken => Warning
+    DotenvField | HighEntropyString => Info
+  }
+}
+
+///|
+/// One file-level aggregation of sensitive findings (one line per source file
+/// instead of one line per regex match). Carries no matched text.
+#derive(Eq, Debug)
+pub struct SensitiveFileSummary {
+  path_label : String
+  count : Int32
+  severity : SensitiveSeverity
+  kinds : Array[(String, Int32)]
+}
+
+///|
+/// Non-secret path label of the file (empty when the item had no path).
+pub fn SensitiveFileSummary::path_label(self : SensitiveFileSummary) -> String {
+  self.path_label
+}
+
+///|
+/// Total finding count in this file.
+pub fn SensitiveFileSummary::count(self : SensitiveFileSummary) -> Int32 {
+  self.count
+}
+
+///|
+/// Highest severity among the file's findings.
+pub fn SensitiveFileSummary::severity(
+  self : SensitiveFileSummary,
+) -> SensitiveSeverity {
+  self.severity
+}
+
+///|
+/// Per-kind finding counts for this file, sorted by kind label.
+pub fn SensitiveFileSummary::kinds(
+  self : SensitiveFileSummary,
+) -> Array[(String, Int32)] {
+  self.kinds.copy()
+}
+
+///|
+/// A log-safe, per-file warning line (category counts and severity only).
+pub fn SensitiveFileSummary::warning_line(
+  self : SensitiveFileSummary,
+) -> String {
+  let path = if self.path_label.length() > 0 {
+    self.path_label
+  } else {
+    "<unknown>"
+  }
+  let mut kinds = ""
+  for i in 0..<self.kinds.length() {
+    if i > 0 {
+      kinds = kinds + ","
+    }
+    kinds = kinds + self.kinds[i].0 + ":" + self.kinds[i].1.to_string()
+  }
+  "sensitive content in " +
+  path +
+  ": " +
+  self.count.to_string() +
+  " finding(s) (" +
+  kinds +
+  ", severity=" +
+  self.severity.label() +
+  ")"
+}
+
+///|
+/// Aggregate findings by source file path (L0-8). The result is sorted by
+/// path label for deterministic warnings/reports; per-kind counts use the
+/// canonical kind labels and are sorted.
+pub fn aggregate_sensitive_findings(
+  findings : Array[SensitiveFinding],
+) -> Array[SensitiveFileSummary] {
+  let paths : Array[String] = []
+  let counts : Array[Int32] = []
+  let warnings : Array[Bool] = []
+  let kind_labels : Array[Array[String]] = []
+  let kind_counts : Array[Array[Int32]] = []
+  for finding in findings {
+    let path = finding.path_label()
+    let mut idx = -1
+    let mut i = 0
+    while i < paths.length() {
+      if paths[i] == path {
+        idx = i
+        break
+      }
+      i = i + 1
+    }
+    if idx < 0 {
+      paths.push(path)
+      counts.push(0)
+      warnings.push(false)
+      kind_labels.push([])
+      kind_counts.push([])
+      idx = paths.length() - 1
+    }
+    counts[idx] = counts[idx] + 1
+    if finding.severity() == Warning {
+      warnings[idx] = true
+    }
+    let label = finding.kind().label()
+    let mut found = false
+    let mut k = 0
+    while k < kind_labels[idx].length() {
+      if kind_labels[idx][k] == label {
+        kind_counts[idx][k] = kind_counts[idx][k] + 1
+        found = true
+        break
+      }
+      k = k + 1
+    }
+    if !found {
+      kind_labels[idx].push(label)
+      kind_counts[idx].push(1)
+    }
+  }
+  let summaries : Array[SensitiveFileSummary] = []
+  for i in 0..<paths.length() {
+    let pairs : Array[(String, Int32)] = []
+    for k in 0..<kind_labels[i].length() {
+      pairs.push((kind_labels[i][k], kind_counts[i][k]))
+    }
+    pairs.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+    summaries.push(SensitiveFileSummary::{
+      path_label: paths[i],
+      count: counts[i],
+      severity: if warnings[i] {
+        Warning
+      } else {
+        Info
+      },
+      kinds: pairs,
+    })
+  }
+  summaries.sort_by(fn(a, b) { a.path_label.lexical_compare(b.path_label) })
+  summaries
+}
+
+///|
 /// Render a log-safe report line: category + evidence id + path label +
 /// offset. The matched value is never included.
 pub fn SensitiveFinding::report_line(self : SensitiveFinding) -> String {

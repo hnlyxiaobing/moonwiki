@@ -56,7 +56,7 @@ fn test_graph_for_sched(paths : Array[String]) -> @graph.PackageGraph {
   for p in paths {
     let file_name = if i == 0 { "main.mbt" } else { "mod.mbt" }
     let file = if p.length() == 0 { "README.md" } else { p + "/" + file_name }
-    pairs.push((file, 100))
+    pairs.push((file, 5000))
     // A moon.mod manifest at every root produces a manifest-backed node,
     // including the repository root (""), so the plan carries a root page
     // and the root-last scheduling rule is actually exercised.
@@ -79,7 +79,7 @@ fn test_plan_for_sched(package_paths : Array[String]) -> @plan.PlanResult {
   for p in package_paths {
     let fn_ = if i == 0 { "main.mbt" } else { "mod.mbt" }
     let file = if p.length() == 0 { "README.md" } else { p + "/" + fn_ }
-    snap_pairs.push((file, 100))
+    snap_pairs.push((file, 5000))
     i = i + 1
   }
   let snap = test_snapshot_for_sched(snap_pairs)

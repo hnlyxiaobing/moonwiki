@@ -6,6 +6,7 @@ import {
   "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "moonbitlang/core/debug",
 }
@@ -39,11 +40,17 @@ pub fn format_micro_usd(Int64) -> String
 
 pub fn fresh_incremental_update_options(@usecases.GenerateOptions, Bool) -> @usecases.IncrementalUpdateOptions
 
+pub fn frontmatter_shape_errors(String) -> Array[String]
+
+pub fn generate_plan_tree(@usecases.GenerateReport) -> Array[PlanTreeEntry]
+
 pub fn generate_sensitive_scan(@usecases.GenerateReport) -> (Int32, Array[(String, Int32)])?
 
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
 
 pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?) -> Result[WorkspaceState, WorkspaceStateError]
+
+pub fn incremental_plan_tree(@usecases.IncrementalUpdateReport) -> Array[PlanTreeEntry]
 
 pub fn incremental_report_json(@usecases.IncrementalUpdateReport) -> String?
 
@@ -75,6 +82,8 @@ pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Arr
 
 pub fn page_content_digest(String) -> String
 
+pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> Array[String]
+
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
 pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateError]
@@ -101,6 +110,12 @@ pub fn recover_workspace(String) -> Result[WorkspaceRecovery, SessionError]
 
 pub async fn recover_workspace_async(String) -> Result[WorkspaceRecovery, SessionError]
 
+pub fn relative_citation_hrefs(Array[@model.Evidence]) -> Array[String]
+
+pub fn relative_citation_hrefs_at_depth(Array[@model.Evidence], Int32) -> Array[String]
+
+pub fn relative_citation_hrefs_for_page(Array[@model.Evidence], Int32, Int32) -> Array[String]
+
 pub fn report_json(@usecases.GenerateReport) -> String?
 
 pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
@@ -112,6 +127,10 @@ pub fn scope_degradation_warning(String) -> String?
 pub fn usecase_error_is_repo_limit(@usecases.UseCaseError) -> Bool
 
 pub fn validate_config_value(String, String) -> Result[Unit, String]
+
+pub fn validation_error_messages(@usecases.ValidateReport) -> Array[String]
+
+pub fn validation_warning_messages(@usecases.ValidateReport) -> Array[String]
 
 pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.GenerateOptions
 
@@ -194,6 +213,25 @@ pub fn NetworkSettings::with_ca_bundle(Self, String) -> Self
 pub fn NetworkSettings::with_no_proxy(Self, String) -> Self
 pub fn NetworkSettings::with_proxy(Self, String) -> Self
 pub fn NetworkSettings::with_timeout_ms(Self, Int32) -> Self
+
+pub(all) struct PlanTreeEntry {
+  page_id : String
+  package_root : String
+  tree_id : String
+  parent_id : String?
+  children : Array[String]
+  doc_kind : String
+  included : Bool
+  thin : Bool
+}
+pub fn PlanTreeEntry::children(Self) -> Array[String]
+pub fn PlanTreeEntry::doc_kind(Self) -> String
+pub fn PlanTreeEntry::included(Self) -> Bool
+pub fn PlanTreeEntry::package_root(Self) -> String
+pub fn PlanTreeEntry::page_id(Self) -> String
+pub fn PlanTreeEntry::parent_id(Self) -> String?
+pub fn PlanTreeEntry::thin(Self) -> Bool
+pub fn PlanTreeEntry::tree_id(Self) -> String
 
 pub(all) enum ProviderKind {
   OpenAiCompatible

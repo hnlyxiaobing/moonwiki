@@ -261,6 +261,7 @@ pub fn fence_evidence_item(item : EvidenceItem) -> String {
   }
   let mut lines = ""
   let mut lang = ""
+  let mut symbol = ""
   for meta in item.metadata() {
     if meta.has_prefix("lines=") {
       if lines.length() == 0 {
@@ -274,6 +275,10 @@ pub fn fence_evidence_item(item : EvidenceItem) -> String {
       if lang.length() == 0 {
         lang = strip_ascii_prefix(meta, "lang=")
       }
+    } else if meta.has_prefix("symbol=") {
+      if symbol.length() == 0 {
+        symbol = strip_ascii_prefix(meta, "symbol=")
+      }
     }
   }
   if lines.length() > 0 {
@@ -281,6 +286,9 @@ pub fn fence_evidence_item(item : EvidenceItem) -> String {
   }
   if lang.length() > 0 {
     header = header + " lang=" + fence_header_value(lang)
+  }
+  if symbol.length() > 0 {
+    header = header + " symbol=" + fence_header_value(symbol)
   }
   let body = escape_data_fence(item.text())
   EVIDENCE_FENCE_OPEN + header + "\n" + body + "\n" + EVIDENCE_FENCE_CLOSE

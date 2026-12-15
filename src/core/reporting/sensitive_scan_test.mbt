@@ -20,7 +20,7 @@ test "sensitive_scan aggregate serializes deterministically with sorted kinds" {
   let json = report.to_json()
   assert_true(
     json.contains(
-      "\"sensitive_scan\":{\"policy\":\"redact_except_private_key_skip\",\"findings\":42,\"by_kind\":{\"access_token\":2,\"dotenv_field\":0,\"high_entropy_string\":40}}",
+      "\"sensitive_scan\":{\"policy\":\"redact_except_private_key_skip\",\"findings\":42,\"by_kind\":{\"access_token\":2,\"dotenv_field\":0,\"high_entropy_string\":40},\"severity\":{\"info\":40,\"warn\":2},\"files\":[]}",
     ),
     msg="member present, policy fixed, kinds sorted: " + json,
   )
@@ -63,7 +63,7 @@ test "sensitive_scan zero aggregate is explicit and unattached is null" {
     zero
     .to_json()
     .contains(
-      "\"sensitive_scan\":{\"policy\":\"redact_except_private_key_skip\",\"findings\":0,\"by_kind\":{}}",
+      "\"sensitive_scan\":{\"policy\":\"redact_except_private_key_skip\",\"findings\":0,\"by_kind\":{},\"severity\":{\"info\":0,\"warn\":0},\"files\":[]}",
     ),
     msg="zero aggregate shape is stable: " + zero.to_json(),
   )
@@ -105,5 +105,72 @@ test "aggregate counts must be consistent and non-negative" {
   match @reporting.SensitiveScanSummary::make(0, []) {
     Ok(_) => ()
     Err(_) => abort("zero aggregate is always valid")
+  }
+}
+
+///|
+test "sensitive_scan per-file aggregates and severity split are deterministic" {
+  let file_warn = match
+    @reporting.SensitiveFileAggregate::make("src/config.txt", 2, "warn", [
+      ("access_token", 1),
+      ("private_key_block", 1),
+    ]) {
+    Ok(v) => v
+    Err(_) => abort("valid file aggregate rejected")
+  }
+  let file_info = match
+    @reporting.SensitiveFileAggregate::make("src/app.mbt", 1, "info", [
+      ("high_entropy_string", 1),
+    ]) {
+    Ok(v) => v
+    Err(_) => abort("valid file aggregate rejected")
+  }
+  let summary = match
+    @reporting.SensitiveScanSummary::make(3, [
+      ("access_token", 1),
+      ("private_key_block", 1),
+      ("high_entropy_string", 1),
+    ]) {
+    Ok(v) =>
+      match v.with_files([file_info, file_warn]) {
+        Ok(v) => v
+        Err(_) => abort("valid with_files rejected")
+      }
+    Err(_) => abort("valid aggregate rejected")
+  }
+  assert_eq(summary.warn_count(), 2)
+  assert_eq(summary.info_count(), 1)
+  assert_eq(summary.files().length(), 2)
+  assert_eq(summary.files()[0].path_label(), "src/app.mbt")
+  let report = report_on(
+    base_input().with_sensitive_scan(summary),
+    sample_snapshot(),
+  )
+  let json = report.to_json()
+  assert_true(
+    json.contains(
+      "\"files\":[{\"path\":\"src/app.mbt\",\"count\":1,\"severity\":\"info\",\"kinds\":{\"high_entropy_string\":1}},{\"path\":\"src/config.txt\",\"count\":2,\"severity\":\"warn\",\"kinds\":{\"access_token\":1,\"private_key_block\":1}}]",
+    ),
+    msg="per-file aggregates sorted and serialized: " + json,
+  )
+  match
+    @reporting.SensitiveScanSummary::make(2, [
+      ("access_token", 1),
+      ("high_entropy_string", 1),
+    ]) {
+    Ok(v) =>
+      match v.with_files([file_info]) {
+        Err(_) => ()
+        Ok(_) => abort("file count sum mismatch must be rejected")
+      }
+    Err(_) => abort("valid aggregate rejected")
+  }
+  match @reporting.SensitiveScanSummary::make(2, [("high_entropy_string", 2)]) {
+    Ok(v) =>
+      match v.with_files([file_info, file_info]) {
+        Err(_) => ()
+        Ok(_) => abort("duplicate file paths must be rejected")
+      }
+    Err(_) => abort("valid aggregate rejected")
   }
 }

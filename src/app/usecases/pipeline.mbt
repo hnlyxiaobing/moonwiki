@@ -50,9 +50,49 @@ fn[P : @spi.ProgressSink] emit_progress(
 /// unchanged; only the record granularity moved from per-finding warning
 /// lines to this aggregate (the report stores counts, never evidence ids /
 /// paths / offsets).
+priv struct SensitiveFileStat {
+  path_label : String
+  count : Int32
+  severity : String
+  kinds : Array[(String, Int32)]
+}
+
+///|
 priv struct SensitiveScanStats {
   total : Int32
   by_kind : Array[(String, Int32)]
+  /// Per-file aggregated, log-safe warning lines (L0-8).
+  warnings : Array[String]
+  files : Array[SensitiveFileStat]
+}
+
+///|
+/// Merge per-kind count pairs into a deterministic buffer (first-seen order;
+/// the reporting constructor sorts canonically).
+fn merge_kind_counts(
+  target : Array[(String, Int32)],
+  incoming : Array[(String, Int32)],
+) -> Array[(String, Int32)] {
+  let merged : Array[(String, Int32)] = []
+  for pair in target {
+    merged.push(pair)
+  }
+  for pair in incoming {
+    let mut found = false
+    let mut i = 0
+    while i < merged.length() {
+      if merged[i].0 == pair.0 {
+        merged[i] = (pair.0, merged[i].1 + pair.1)
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if !found {
+      merged.push(pair)
+    }
+  }
+  merged
 }
 
 ///|
@@ -86,7 +126,23 @@ fn sensitive_stats_of(
   for i in 0..<labels.length() {
     by_kind.push((labels[i], counts[i]))
   }
-  SensitiveScanStats::{ total, by_kind, }
+  let warnings : Array[String] = []
+  let files : Array[SensitiveFileStat] = []
+  for summary in @context.aggregate_sensitive_findings(findings) {
+    warnings.push(summary.warning_line())
+    let severity = if summary.severity() == @context.SensitiveSeverity::Warning {
+      "warn"
+    } else {
+      "info"
+    }
+    files.push(SensitiveFileStat::{
+      path_label: summary.path_label(),
+      count: summary.count(),
+      severity,
+      kinds: summary.kinds(),
+    })
+  }
+  SensitiveScanStats::{ total, by_kind, warnings, files, }
 }
 
 ///|
@@ -116,7 +172,56 @@ fn sensitive_stats_merge(
       by_kind.push(pair)
     }
   }
-  SensitiveScanStats::{ total, by_kind, }
+  let warnings : Array[String] = []
+  for line in self.warnings {
+    warnings.push(line)
+  }
+  for line in other.warnings {
+    let mut found = false
+    for existing in warnings {
+      if existing == line {
+        found = true
+        break
+      }
+    }
+    if !found {
+      warnings.push(line)
+    }
+  }
+  let files : Array[SensitiveFileStat] = []
+  for entry in self.files {
+    files.push(SensitiveFileStat::{
+      path_label: entry.path_label,
+      count: entry.count,
+      severity: entry.severity,
+      kinds: entry.kinds.copy(),
+    })
+  }
+  for entry in other.files {
+    let mut merged = false
+    let mut i = 0
+    while i < files.length() {
+      if files[i].path_label == entry.path_label {
+        files[i] = SensitiveFileStat::{
+          path_label: entry.path_label,
+          count: files[i].count + entry.count,
+          severity: if files[i].severity == "warn" || entry.severity == "warn" {
+            "warn"
+          } else {
+            "info"
+          },
+          kinds: merge_kind_counts(files[i].kinds, entry.kinds),
+        }
+        merged = true
+        break
+      }
+      i = i + 1
+    }
+    if !merged {
+      files.push(entry)
+    }
+  }
+  SensitiveScanStats::{ total, by_kind, warnings, files, }
 }
 
 ///|
@@ -127,7 +232,25 @@ fn sensitive_summary_of(
   stats : SensitiveScanStats,
 ) -> Result[@reporting.SensitiveScanSummary, UseCaseError] {
   match @reporting.SensitiveScanSummary::make(stats.total, stats.by_kind) {
-    Ok(value) => Ok(value)
+    Ok(base) => {
+      let files : Array[@reporting.SensitiveFileAggregate] = []
+      for entry in stats.files {
+        match
+          @reporting.SensitiveFileAggregate::make(
+            entry.path_label,
+            entry.count,
+            entry.severity,
+            entry.kinds,
+          ) {
+          Ok(value) => files.push(value)
+          Err(e) => return Err(from_reporting(e))
+        }
+      }
+      match base.with_files(files) {
+        Ok(value) => Ok(value)
+        Err(e) => Err(from_reporting(e))
+      }
+    }
     Err(e) => Err(from_reporting(e))
   }
 }

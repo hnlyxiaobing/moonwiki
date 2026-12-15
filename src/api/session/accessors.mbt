@@ -518,7 +518,7 @@ pub fn coverage_artifacts_scope_json(self : CoverageArtifacts) -> String {
 ///
 /// These are the planner's static priority proxies, not the six-factor
 /// product-spec §5.6 score (the full scoring model is a documented v0.1
-/// deviation recorded in `docs/m4-delivery.md`).
+/// deviation recorded in `docs/project-status.md`).
 fn scope_score_of_kind(kind : @plan.PageKind) -> Int32 {
   match kind {
     @plan.PageKind::Architecture => 10_000

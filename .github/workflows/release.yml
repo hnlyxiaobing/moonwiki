@@ -7,13 +7,13 @@ name: Release
 # Supported matrix: linux-x86_64, windows-x86_64, macos-arm64. macOS x86_64 is
 # not buildable with the official MoonBit toolchain (the installer reports
 # "Unsupported platform: Darwin x86_64" for both the pinned and latest
-# versions); the deviation is recorded in docs/m4-delivery.md, and the target
+# versions); the deviation is recorded in docs/project-status.md, and the target
 # is re-enabled when upstream publishes an Intel macOS toolchain.
 #
 # Triggers are a version tag (v<version>, must match moon.mod) or a manual
 # workflow_dispatch. Nothing is published to GitHub Releases automatically;
 # attaching the artifacts to a release is a manual, documented step (see
-# docs/m2-release-build.md), so no token or repository secret is needed.
+# docs/operations-and-release.md), so no token or repository secret is needed.
 #
 # Offline / no-secret guarantee: the build and verification steps never call a
 # model provider, an embedding service or any external API. The only network

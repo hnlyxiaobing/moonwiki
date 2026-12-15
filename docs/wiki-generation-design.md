@@ -1,0 +1,199 @@
+# MoonWiki 现行生成设计
+
+本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-15 代码真实采用的数据模型、生成协议、页面契约与门禁。架构 §14 中 2026-12-12 的实现状态（例如“默认 Markdown、PageIr 未接入主路径”）是历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准。
+
+## 1. 生成流水线（现行）
+
+```text
+source 解析（远程 / 本地 Git 仓库，可带 subdir）
+  → Snapshot（清单、过滤、路径安全、敏感路径识别）
+  → PackageGraph（清单识别、moon.pkg 包根、依赖边、入口、角色分类）
+  → PagePlan（确定性规划：范围、页数上限、DocKind、文档树）
+  → 页面上下文（按页证据作用域：BM25 + 结构排序 + 来源多样性）
+  → 模型生成（默认 PageJson；Markdown 仅显式降级）
+  → 模板与渲染（PageIr → 注入 frontmatter 的 Markdown + 引用链接）
+  → 校验门禁（links / references / mermaid / frontmatter / contract）
+  → 发布事务（页面、IR 侧车、导航/目录索引、report、coverage/scope、索引；`state.json` 作为 terminal marker 最后提交）
+```
+
+`generate`、`update`（完整路径与增量路径）共用页面处理与校验逻辑；`validate`、`search`、`index rebuild` 复用 Snapshot、证据与索引构件。
+
+## 2. 页面模型与规划
+
+### 2.1 DocKind
+
+`core/document/page_contract.mbt` 定义 13 种 `DocKind`。每种有必需章节骨架（中文规范，接受英文别名）、最小正文字符数、最小图数与统一的最少来源数（5）：
+
+| DocKind | 必需章节 | 最小字符 | 最小图数 |
+|---|---|---:|---:|
+| `Overview` | 项目概览 / 核心组件 / 快速开始 | 1500 | 0 |
+| `Architecture` | 架构概览 / 组件边界 / 依赖方向 / 关键流程 | 8000 | 1 |
+| `Layer` | 定位与职责 / 组成模块 / 依赖关系 | 2000 | 0 |
+| `Module` | 定位与职责 / 文件与符号 / 依赖与被依赖 / 关键流程 / 常见改动点 / 排障 | 4000 | 1 |
+| `Flow` | 流程概述 / 参与组件 / 执行步骤 | 1000 | 1 |
+| `Api` | 接口概览 / 公开类型 / 公开函数 | 1000 | 0 |
+| `Config` | 配置项 / 默认值 / 安全约束 | 500 | 0 |
+| `Ops` | 构建 / 运行 / 排障 | 500 | 0 |
+| `Testing` | 测试分层 / 运行方式 / 质量门禁 | 1000 | 0 |
+| `Glossary` | 术语表 | 200 | 0 |
+| `Faq` | 常见问题 | 300 | 0 |
+| `Coverage` | 覆盖率概览 / 未覆盖文件 | 200 | 0 |
+| `Index` | 目录 | 100 | 0 |
+
+**当前规划器映射**：根清单（`package_root == ""`）→ `Overview`；`PageKind::Architecture` → `Architecture`；其余包 → `Module`。其余 DocKind 的枚举、契约与模板已就绪，但规划器尚不产出（见 [project-status.md](project-status.md) §5）。
+
+### 2.2 PagePlan 与文档树
+
+`PagePlan` 在原有字段上增加（`core/plan/types.mbt`）：
+
+- `doc_kind : DocKind`
+- `parent_id : String?`（最终由树链接指向最近已规划祖先；无祖先时指向 `overview`）
+- `children : Array[String]`
+- `section_path : String`，同时作为树形页面 ID（`tree_page_id`）
+- `thin : Bool`、`role : Role`
+
+树 ID 规则：
+
+| 页面类型 | `section_path` / 树 ID | 落盘路径（相对 `out`） |
+|---|---|---|
+| 根页面 | `overview` | `overview/overview.md` |
+| 架构页 | `architecture/<package_root>` | `architecture/<package_root>/<末段 slug>.md` |
+| 模块页 | `modules/<package_root>` | `modules/<package_root>/<末段 slug>.md` |
+
+通用规则：`tree_page_file(tree_id)` 将树 ID 各段 slug 化后取末段作为叶名，写成 `<out>/<section_path>/<末段 slug>.md`（例如 `modules/packages/a` → `modules/packages/a/a.md`）。`attach_tree_links` 按包路径前缀找到最近的已规划祖先并建立确定性 `children`；`cli/artifacts.mbt` 按树路径写盘、生成嵌套 `SUMMARY.md`，并为中间目录补同名目录索引页（`<!-- moonwiki:directory-index -->`）。PageIr 侧车镜像同一路径到 `.moonwiki/ir/<section_path>/<末段 slug>.json`。
+
+### 2.3 角色分类与过滤
+
+`core/graph/role.mbt` 定义 8 类角色：`product / test / fixture / generated / archive / tooling / config / doc`，由路径启发式分类（`classify_path_role` / `classify_package_role`）。
+
+- `Role::is_page_topic` 只接受 `product`；非 `product` 的 manifest 包在规划中不建模块页并记录排除原因。`Role::is_evidence` 排除 `fixture` / `generated` / `archive`，允许 `product` / `test` / `tooling` / `config` / `doc`（其中 test 可作证据但不作页面主题）。路径侧还会跳过 `examples`、`samples`、`benchmarks`、`.dsh`、`.trae`、`.github` 与 `docs/tasks`。
+- 角色为路径启发式，不消费 `.moonwiki.toml` 中的角色语义开关。
+
+### 2.4 薄包合并与深度上限
+
+- **thin 包**（L1-8）：非根、manifest-backed 的包，其根目录下 eligible 文件数 ≤ 1 且总字节 ≤ 4 KiB、且不是 Architecture/Entry 时判为 thin：不单独建页，并入最近祖先页，并计入包可见性。
+- `monorepo.max_deep_packages` 真正参与规划：超过深度上限的包不建页并给出排除原因。
+- `package_visibility = (deep + thin) / recognized`，结果与警告写入 `report.json`（additive `package_visibility`）和 `coverage.json`；它不是发布阻断项。
+- **厚包拆分尚未实现**：大包仍是一包一页，受页数上限与自动收缩约束。
+
+### 2.5 页面模板与两阶段合成
+
+- `core/document/page_template.mbt` 的 `apply_page_template` 在渲染前保证：H1、紧随 H1 的 `Toc`、当前 DocKind 的全部必需章节（缺失时追加 `待补充：<章节>。` 占位段落）、需图类型（Architecture/Module/Flow）缺失时的兜底 Mermaid 骨架（若页面有 evidence，会绑定首个 evidence id）。生成的 IR 侧车保存的是**模板应用后的 IR**，保证 `validate --strict` 校验与实际渲染一致。
+- **两阶段合成**（L1-6）：`generate.mbt` 的 `synthesis_rank` 在就绪节点间重排：Module/Layer 先于 Architecture，最后 Overview（不破坏 DAG、不因模块失败阻塞架构页）；`module_page_summary` 从已接受页面提取最多 3 行 / 240 字符的确定性摘要；`phase_context_for_page` 向 Architecture 注入模块摘要与依赖边、向 Overview 注入模块/架构摘要与依赖边。`generate` 与 `update` 两条路径共用。
+- 根清单仓库的根包固定为 `Overview`，因此这类仓库当前不产出独立 Architecture 页。
+
+## 3. 证据与上下文
+
+- **每页作用域**：`build_page_context(s)` 按页面 `package_root + page_id + kind + include_reason` 构造查询词并限制候选，`report.json` 的 `pages.evidence` 记录每页 `evidence_ids` / `top_k` / `budget_chars`。
+- **确定性排序**：BM25 分 + 结构加权（入口、README/AGENTS/清单、文档、源码、路径/标题词、扇入、公开符号）；同一输入两次运行选中集合稳定。
+- **来源多样性**：`ensure_source_diversity` 按 `min(5, available_sources)` 目标补足不同路径的证据。
+- **按页选择策略**（`selector_policy_for_kind`，`top_k / 字符预算`）：
+  - Architecture：`32 / 48000`
+  - Entry、CorePackage、DependencyPackage：`24 / 40000`
+  - ReferencedPackage：`12 / 40000`
+- **证据围栏头**：`id=<id> path=<p> lines=<a>-<b> lang=<l> symbol=<s>`（`symbol` 有值时输出）。`Chunk::symbol` 对文档取最内层标题、对代码取首个声明/非空行；默认策略触发代码行上限时在符号边界回切；长文档仍按固定行/字节切块（默认 200 行 / 8000 字节）。
+- **敏感信息**：只对页面选中的 `selected_table` 做扫描/脱敏/跳过；finding 按文件聚合、分级（`private_key_block`/`access_token` 为 warn，`dotenv_field`/`high_entropy_string` 为 info），报告只含聚合统计（total/by_kind、severity 与按文件聚合的 `path_label`/计数/类别，不含 evidence id、偏移或密钥原文）；逐条命中明细不进入终端、事件或报告。
+- **来源阈值豁免**：页面证据池去重路径数 `< 5` 时，页面契约与引用校验按实际可用数要求（与 `SourcesWaived` 同口径）；≥ 5 时仍要求 5，绝不伪造引用。
+
+## 4. PageIr 协议与渲染
+
+### 4.1 输出协议
+
+- 默认 `OutputFormat::PageJson`（协议 `page-json@1`）：请求携带 `PAGE_IR_SCHEMA` 与严格 PageIr 提示词，响应必须严格解析为 PageIr。
+- 显式 `--output-format markdown` 才走 `markdown-fallback@1`：强制 warning，`references` / `frontmatter` / `contract` 记入 `validation.not_run`。
+- `prompt_version`、策略哈希与生成指纹跟随实际协议取值，不再固定伪装成 `page-json@1`。
+
+### 4.2 Block 与严格解析（10 种）
+
+`heading`、`claim`、`paragraph`、`mermaid`、`table`、`code`、`list`、`callout`、`toc`、`citation`。
+
+- 严格解析：未知字段、缺失必填字段、重复键与越界值直接拒绝，不用正则“抢救”正文。
+- `claim.kind` 为 `fact` / `inference`：`fact` 必须引用已知 `evidence_id`；`inference` 显式标注，可有证据但不能伪装成事实。
+- `callout.kind` 仅支持 `note` / `warning` / `inference`。
+- `mermaid` 仅允许五类图（`flowchart` / `sequenceDiagram` / `classDiagram` / `stateDiagram` / `erDiagram`），拒绝 `click`、callback、`href`、`init` 指令与原始 HTML；`table` 要求非空表头与矩形行；`code` 限制语言/控制字符。
+- `PageIr::cited_evidence_ids` 汇总所有携带 `evidence_ids` 的 block（含图、表、代码、列表、callout、citation），引用校验、来源统计与页面契约统一使用它。
+
+### 4.3 渲染
+
+- **frontmatter（系统注入，模型不可覆盖）**：固定 9 字段 `title / slug / order / generated_at / commit / model / language / confidence / sources`；`sources` 由实际接受 evidence 的去重排序路径生成。严格校验缺失/畸形/类型/取值/系统覆盖/未知字段/canonical sources 顺序。
+- **引用**：`LinkResolver` 支持三种模式：
+  - `relative`（默认）：根据实际输出目录深度与页面树深度生成 `../…` 相对链接；
+  - `remote`：必须绑定已解析 commit 与绝对 `http/https` base，否则在调用模型前 fail-fast；CLI 当前没有注入 commit/remote base，因此 CLI 传 `--source-links remote` 会在开始前以 exit 2 拒绝（API 调用方可显式提供这两个值）；
+  - `none`：保留可读的 `path:Lx-Ly` 文本。
+- 渲染位置：页首引用文件块；claim/callout 行内引用；`mermaid` 后 `**图表来源**：`、`table` 后 `**表格来源**：`、`citation` block 的 `**来源**：`；H1/H2 边界与页末 `**本节来源**：`。
+- `PageJson` 链接白名单只接受 resolver 生成的 href；模型不能制造链接或 HTML。
+- **Mermaid 修复/降级**：对渲染后的 Markdown fence 做一次确定性规范化（去空行、修剪、补围栏），仍不合法则替换为文字说明并写 warning。PageJson 中非法 Mermaid 更早在解析阶段被拒，按整个页面扣留处理。
+- `PageIr::to_json()` 提供确定性序列化，供 `.moonwiki/ir/` 侧车持久化与往返测试。
+- **Markdown 降级的安全门**：显式 Markdown 路径使用纯 Markdown 输出契约；若严格输出门仅因 `unsafe-markup` 失败，只做**一次有界修复**（违规标记降级为惰性文本，最多 64 处，不改 fenced code block），再通过同一严格门；仍失败或由其它原因失败则整页扣留。PageJson 路径不做此修复，解析/引用/安全门失败直接扣留。
+
+### 4.4 输出深度与相对链接规则
+
+- 单一规则位于 `core/document/links.mbt` 的 `relative_source_prefix(out_dir_depth, page_dir_depth)`：前缀为 `max(1, out_dir_depth + page_dir_depth)` 个 `../`。
+- `GenerateOptions.output_dir_depth` 为 additive 字段（默认 1，兼容既有调用方）；CLI 由 `--out` 的规范化路径深度计算并注入（`--out wiki` → 1，`--out wiki/v2` → 2）；`update` 沿用输出根 `wiki`（深度 1）。
+- `mw validate` 通过 `@session.relative_citation_hrefs_for_page` 使用同一规则，保证生成与校验的允许链接集合一致。
+- **绝对/仓库外 `--out`**：当解析出的发布根不是当前目录（绝对路径/盘符或仓库外路径）且 `--source-links` 为默认或显式 `relative` 时，`generate` 在快照与模型调用前以 **exit 2** 拒绝，并提示改用仓库内相对 `--out` 或 `--source-links none`。`none` 下仍支持绝对 `--out`（此时 `.moonwiki/` 状态产物落在绝对父目录下）；`remote` 在 API 层可用但需显式 commit/remote base，CLI 当前不提供这两个值因此会拒绝。remote 产物的独立 `mw validate` 仍不自动推导远程 base。
+
+## 5. 校验与门禁
+
+### 5.1 生成侧门禁
+
+`process_page_output` 对 PageJson 页面依次执行五类真实校验：`links / references / mermaid / frontmatter / contract`。
+
+- 任一 blocking 错误 → `validation_ok = false`，页面按既有机制扣留为 `failed_validation_page`：写入占位 Markdown（`<!-- generation failed: output withheld: validation-failed -->`）、产生 `model output withheld (validation-failed)` warning、保留 `validation_items`（供报告 `validation.items` 使用）、不发布模型原正文、不写 IR 侧车；同批其它页面继续发布。
+- `GeneratedPage` / `ProcessedPage` 携带各校验类别的 `*_checked` 标记（含 `contract_checked`）；`validation_summary_from_pages` 只对整批都未执行的类别写 `not_run`（固定顺序 `references / links / mermaid / frontmatter / contract`）。
+- Markdown 降级分支只执行 links + mermaid，`references / frontmatter / contract` 如实 `not_run`。
+- `update` 完整路径与增量路径共用 `process_page_output` 与同样的扣留/报告语义。
+
+### 5.2 页面契约校验器
+
+`validate_page_contract(page, doc_kind, markdown?, context?, evidence?, available_sources?)`（`core/document/page_contract.mbt`）检查：
+
+- 必需章节存在（中文规范 + 英文别名）；
+- 最小图数，且每个 Mermaid 图至少携带 1 个 evidence id；
+- 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）；
+- 正文最小字符数（按 Unicode 标量值计数）；
+- `toc` block 存在，且渲染 TOC 与页面实际标题一致；
+- 提供 `markdown`/`context` 时校验渲染出的 frontmatter。
+
+错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch`。
+
+### 5.3 `mw validate` 与 `--strict`
+
+- 默认 `validate`：检查链接与 Mermaid；若页面带 frontmatter 则做 shape 校验（缺失不报错）；有 snapshot/evidence/可解析 IR 侧车时执行引用校验；无法执行引用的页面标记 `unverified`（不谎称通过）。
+- `--strict` 额外要求：warnings 为 0、无 `unverified` 页面、内容页 frontmatter 形状合法、**每个有可解析 IR 侧车的内容页通过页面契约**。
+- strict 下 `DocKind` 由树路径确定性推导（`overview`→Overview、`modules/**`→Module、`architecture/**`→Architecture、`layers/flows/api/config/ops/testing/glossary/faq/coverage/index` 同步映射；旧扁平页回退 IR `page_id`：`overview`→Overview，其余→Module）。
+- 失败输出 `error: contract: <page>: <detail>`，计入 `error_pages` 并以 **exit 6** 结束。`SUMMARY.md`、`coverage.md`、`wiki.md` 与目录索引页不算内容页（跳过页面级校验，但仍可出现在链接允许清单中）。
+- 契约失败页的 `validation_items` 保留原文；strict validate 从 `.moonwiki/ir/` 侧车与重建的证据池计算可用源数。
+
+## 6. 产物与报告扩展
+
+目录与契约以 [product-spec.md](product-spec.md) §5/§8 和 [system-architecture.md](system-architecture.md) §5.6 为基线，现行实现追加：
+
+| 产物 | 现行要点 |
+|---|---|
+| 页面与导航 | 树路径页面、嵌套 `SUMMARY.md`、目录索引页、`--single-file` 的 `wiki.md`（`## Contents`） |
+| `report.json` | additive：`pages.page_outcomes`、`pages.evidence`（有证据时）、`warning_groups`（类别×计数×最多 3 条样例）、`sensitive_scan`（聚合+分级+files；未扫描时为 `null`）、`package_visibility`、`citation_quality`（distinct sources / 引用有效与悬空 / 源码引用占比 / 图来源覆盖率，比率用 basis points）、`validation.contract`、`coverage.documented` |
+| `coverage.md` / `coverage.json` | `eligible / skipped / indexed / analyzed / documented / uncovered` 分开统计；`documented` 为被页面接受 evidence 引用的 eligible 路径；`coverage.md` 只列未覆盖清单与原因，不倾倒全量文件；`coverage.json` 额外带 `package_visibility` |
+| `.moonwiki/state.json` | schema v1：commit/snapshot/complete、plan/policy/prompt 版本、index_schema 与逐页 provenance（status、last_generated_hash/observed_hash、generation_fingerprint、pending_regeneration、deps 等）；发布事务最后提交的 terminal marker |
+| `.moonwiki/scope.json` | schema v1：scope mode、selected/deep/thin/excluded 包与排除原因、规划优先级代理 scores、`budget_pages`、`contracted`（不含 `package_visibility`，后者在 `report.json` 与 `coverage.json`） |
+| `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate` / `--strict` 复核引用与契约 |
+| `.moonwiki/index/` | 仅 `chunks.jsonl` + `manifest.json`（无预构建倒排索引；BM25 在 `search` 时内存重建） |
+
+所有 JSON 使用 UTF-8、LF、稳定键序与稳定集合顺序；`generated_at` 为确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为确定性 0（真实耗时只进终端/事件，不进产物）。
+
+## 7. 代码地图
+
+| 变更主题 | 主要位置 |
+|---|---|
+| PagePlan、DocKind 映射、树链接、thin/visibility | `src/core/plan/{types,plan,pages}.mbt` |
+| DocKind、契约阈值/校验器 | `src/core/document/{page_contract,validation,error}.mbt` |
+| 页面模板、IR 解析/渲染/序列化 | `src/core/document/{page_template,ir,parse,render,json,page_ir_json}.mbt` |
+| 引用与链接策略 | `src/core/document/{links,references}.mbt` |
+| frontmatter / Mermaid 校验与修复 | `core/document/{frontmatter_validation,mermaid}.mbt`、`app/usecases/generate.mbt` |
+| 角色分类与依赖图 | `core/graph/{role,package_path,manifest,dependency,diagram}.mbt` |
+| 证据上下文、排序、敏感扫描 | `app/usecases/{generate,pipeline}.mbt`、`core/context/{safety,evidence_table,prompt}.mbt`、`core/retrieval/*` |
+| 生成/更新编排与两阶段合成 | `app/usecases/{generate,update}.mbt` |
+| 校验与报告指标 | `app/usecases/validate.mbt`、`core/reporting/{report,validation,coverage,metrics}.mbt` |
+| CLI 深度、树布局、发布事务 | `cli/{commands,output_path,artifacts,persist,assembly}.mbt`、`api/session/accessors.mbt` |
+
+已知边界与未验证项统一维护在 [project-status.md](project-status.md)，本文不重复维护两份清单。

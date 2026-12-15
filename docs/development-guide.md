@@ -1,0 +1,113 @@
+# MoonWiki 开发指南
+
+面向本仓库的日常开发与评审。开始前先读 [AGENTS.md](../AGENTS.md)（速读入口）与 `.dsh/skills/moonwiki-dev/SKILL.md`（完整红线）。本文把原先的 DSH 化开发方案中仍然有效的**协作方式、门禁与工程坑位**固化下来；方案中的迁移历史、Trae 对比与 DSH 平台机制调研已删除（可在 Git 历史中查阅）。
+
+## 1. 环境与仓库结构
+
+- 工具链：MoonBit `0.1.20261207` 或更新；`preferred_target = native`。
+- 目录与依赖区（详细职责见 [system-architecture.md](system-architecture.md) §4）：
+
+| 路径 | 职责 | 硬约束 |
+|---|---|---|
+| `src/core/**` | 纯领域：model、inventory、graph、plan、retrieval、context、document、change、reporting | 不 import `app/api/cli/platform`；不访问 fs/网络/时钟/环境变量；同输入同输出；公共 API 必须有文档注释 |
+| `src/app/**` | usecases 编排 + runner（DAG/预算/取消/事件/发布事务/重试） | 只依赖 `core` 与 API 注入的 SPI；不 import 具体 `platform` 或 `cli`；provider 不自重试 |
+| `src/platform/**` | local（fs/http/lock/journal/事务）、git、model_*、embedding 适配器等 | 只实现 `api:spi` 声明的 SPI；不含业务规则；不 import `app/cli`；私有 transport seam 不进公共 `.mbti` |
+| `src/api/**` | `spi`（4 类可替换 SPI + Recording/Replay 假实现）、`session`（公共入口与唯一默认组装根） | `api:spi@v2` 冻结；`api:session@v2` 只允许 additive |
+| `src/cli/**` | 参数、退出码、NDJSON、产物物化 | 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 CLI |
+| `src/mw/**` | 薄入口包，安装产物名为 `mw` | 仅调用 `cli.run_main` |
+| `src/eval/**` | 离线评测二进制 | 产品二进制不得依赖它 |
+| `scripts/*.mbtx` | `gate.mbtx` 唯一门禁、`audit_deps.mbtx` 依赖方向审计、`release.mbtx` 发布构建 | 自动化逻辑集中在 `.mbtx` 脚本 |
+| `benchmarks/` | 离线微基准（`moon bench`） | 不进入产品依赖闭包 |
+| `docs/` | 长期文档（见 [docs/README.md](README.md)） | 不放交付记录/任务书/临时计划 |
+
+- 依赖区规则由 `moon run scripts/audit_deps.mbtx` 机械校验（当前 24 packages，0 violations）；详细允许关系见 [README.md](../README.md) 架构一览。
+
+## 2. 开发红线（摘要）
+
+完整表述见 `system-architecture.md` §9/§13 与项目技能；下面是最容易踩的几条：
+
+- **信任域**：仓库内 `.moonwiki.toml` 不得提供 `base_url` / `api_key_env` / proxy / CA / pricing；模型 provider/base_url/token 变量名只能来自用户级可信配置（四个 `model.*` 键）或显式 CLI 参数，代理/CA 由显式 CLI 参数提供。凭据不得进入 URL、argv、日志、缓存键或报告。
+- **引用白名单**：模型只能返回 `evidence_id`，由系统映射真实路径/行号并写前校验；模型不得直接制造路径、行号、HTML、`javascript:` 链接或受限 Mermaid 指令。页面 frontmatter 与来源链接由系统注入。
+- **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；每次尝试独立预留/结算；取消或异常释放未用预留。
+- **正确性依据**：增量更新以 manifest/fingerprint 为唯一正确性依据，不用 git diff/commit 替代；state/marker 必须在所有产物写完并校验之后最后提交。
+- **确定性**：`plan_hash`、`generation_fingerprint`、canonical JSON、报告哈希不得包含时间戳、run ID、事件顺序或估算费用。
+- **开发期禁网**：不调用真实模型 API 或外部网络；只用 L0/L1 离线测试与 Recording/Replay 假实现；真实 provider 验证需用户显式授权并设预算上限。
+
+## 3. 开发组织（DSH 协作方式）
+
+- **一任务一包 / 写域隔离**：任务写域在 DSH 任务板 `team_task_*` 的 `write_scopes` 中声明，一个任务通常只改一个包，不得越界；`moon.mod` 与共享接口面保持单写者。
+- **契约先行**：下游消费上游冻结契约（`.mbti` + L0 契约测试）；契约不符置 `blocked`，不得自行修改上游契约。
+- **门禁是唯一裁判**：提交与 CI 的唯一检查入口是 `moon run scripts/gate.mbtx`；不自建检查脚本、不重复手跑检查代替门禁。
+- **作者与评审分离**：评审者独立产出 `review.md`，只报告问题、不改源码；评审清单见 `.dsh/skills/moonwiki-dev/SKILL.md`「交叉评审清单」与 `system-architecture.md` §13。
+- **任务记录不落 `docs/`**：进展与结果写在任务板/提交信息/评审意见中；长期有效的状态变化更新 [project-status.md](project-status.md)，设计变化更新 [wiki-generation-design.md](wiki-generation-design.md)。
+
+## 4. 门禁与验证命令
+
+唯一门禁（依次执行：版本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 → 可选覆盖率棘轮）：
+
+```bash
+moon run scripts/gate.mbtx                  # 可加 --json 输出单行摘要
+moon run scripts/gate.mbtx --coverage-max 1000   # 可选：uncovered 上限棘轮
+```
+
+单独运行各项：
+
+```bash
+moon fmt                                   # 先格式化；判据是下一行
+moon fmt --check                           # 必须项目级、不带路径参数
+moon check --deny-warn                     # 警告即错误
+moon test                                  # 全仓离线测试（当前 1694 passed）
+moon test --target native
+moon run scripts/audit_deps.mbtx           # packages=24 violations=0
+moon bench -p benchmarks --release         # 性能微基准
+```
+
+- 版本同步：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致（`scripts/gate.mbtx` 首先检查）。
+
+- **Windows 必须设隔离 TEMP**（避免 `_build` 锁与 WER 干扰）：
+
+```bash
+export TEMP="$(pwd -W)/_build/tmp-dev" TMP="$(pwd -W)/_build/tmp-dev"
+mkdir -p _build/tmp-dev
+```
+
+- 不要并发运行多个 `moon` 构建/测试（`_build` 有文件锁）。
+- `moon fmt --check` 不要带包路径：scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口门禁。
+- 覆盖率棘轮仅在传 `--coverage-max N` 时启用（uncovered 绝对上限）；门禁未传时显示 SKIP，不据此宣称覆盖率数值。
+
+## 5. 测试规范
+
+- 分层：**L0** 纯函数/契约测试（core）、**L1** 离线集成（Fake/Recording/Replay，Session/CLI）、**L2** 真实 provider/网络（需授权）、**L3** 质量评测（rubric/支持度）、**L4** 故障与安全矩阵。
+- 开发期只写/运行 L0/L1 测试；新行为必须有回归测试，修 bug 先补失败用例。
+- **不得删测试、放宽断言或改夹具期望来“变绿”**；若规格/契约确有变更，必须显式记录理由并在评审中确认。
+- PageJson 页面受真实页面契约约束：测试夹具需提供满足字数、章节、图、5 个不同来源（或小作用域可用源豁免）的响应；相关夹具调整必须保持原有断言强度。
+- 期望失败走 `Result`/`error`，不用 `abort`/`panic` 表示预期失败；公共 `.mbti` 与关键行为变更要更新契约测试。
+- 无法实测的结论一律标注 `unverified`，不宣称质量/成本/延迟数字。
+
+## 6. 提交与协作纪律
+
+- 用具体文件提交，禁用 `git add -A` 与历史改写（rebase/amend/reset 他人提交）：
+
+```bash
+git add <明确文件...> && git commit --only -- <明确文件...>
+git show --name-only --format="" HEAD     # 复核写域
+```
+
+- 提交前工作树应干净；`gate.mbtx` 对脏工作树只给 WARN，不视为通过依据。
+- 交付前跑 `moon run scripts/gate.mbtx`（Windows 先设隔离 TEMP）。
+- 需要联网的发布动作（`moon publish`、GitHub Release、真实 provider 调用）必须逐项获得用户授权，凭据只经进程环境变量注入。
+- **冻结文档**：`docs/product-spec.md`、`docs/system-architecture.md`、`docs/moonwiki-application.md` 不随手修改；需要改规范时先评审并记录到 [decisions.md](decisions.md) 或对应设计文档。
+
+## 7. Windows / 运行时工程坑位
+
+- 同步 provider/HTTP 桥**不得在 `async` 上下文调用**：单进程单 event loop，嵌套会触发 Windows fail-fast `0xc0000409`。相关测试只能在普通 `test`/`fn` 中运行。
+- Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设置 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键恢复默认。
+- CI 安装使用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装，否则替换 `~/.moon/bin` 会被拒绝。
+- POSIX release 归档必须对暂存文件 `chmod +x`（`copy_file` 不保留可执行位），否则发布自检报 `cannot run .../mw`。
+- `src/mw` 依赖 main package `src/cli`，`moon check` 会提示既有包结构 warning（非阻断）；v0.2 计划把 cli 改为库包。
+
+## 8. 文档维护
+
+- 只把长期有效内容写进 `docs/`（职责见 [docs/README.md](README.md)）；过程记录留在提交信息/PR/任务板。
+- 改代码影响行为时同步更新 `wiki-generation-design.md` 与 `project-status.md`；不复制第二份清单。
+- 新增/删除文档后修复 `README.md`、`AGENTS.md`、`.dsh/skills/moonwiki-dev/SKILL.md` 及代码注释中的引用。

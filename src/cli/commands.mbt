@@ -204,7 +204,7 @@ const CLI_VERSION : String = "0.1.4"
 /// renders. The product does not read a clock (reproducible bytes are a v0.1
 /// requirement); `report.json` therefore records this fixed value instead of a
 /// real timestamp. Documented as a known deviation in the README and
-/// `docs/m4-delivery.md`.
+/// `docs/project-status.md`.
 const DETERMINISTIC_GENERATED_AT : String = "1970-01-01T00:00:00Z"
 
 ///|

@@ -1,6 +1,6 @@
 # MoonWiki — Agent 速读入口
 
-本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/system-architecture.md](docs/system-architecture.md) v2.0（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.0、[docs/dsh-development-plan.md](docs/dsh-development-plan.md)（DSH 化开发方案）。
+本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/README.md](docs/README.md)（文档索引）、[docs/system-architecture.md](docs/system-architecture.md) v2.0（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.0、[docs/wiki-generation-design.md](docs/wiki-generation-design.md)（现行生成设计）、[docs/development-guide.md](docs/development-guide.md)（开发与门禁）与 [docs/project-status.md](docs/project-status.md)（当前状态、边界与未验证清单）。
 
 ## 这是什么
 
@@ -8,13 +8,15 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 
 ## 开发红线（必读，浓缩版）
 
-> 完整红线见项目技能 `moonwiki-dev`（DSH 会话中通过 `skill({ name: 'moonwiki-dev' })` 加载）。
+> 完整红线见项目技能 `moonwiki-dev`（DSH 会话中通过 `skill({ name: 'moonwiki-dev' })` 加载）与架构 §9/§13。
 
-- **依赖方向**：`core/**` 纯函数，不得 import app/api/cli/platform；`app/**` 只依赖 core + api 注入的 SPI；`platform/**` 只实现 api 声明的 SPI，不得 import app/cli；`cli/**` 只调用 api；`api` 是唯一默认组装根；`eval` 不被产品二进制依赖。
-- **信任域**：仓库内 `.moonwiki.toml` 不得提供 base_url/api_key_env/proxy/pricing；凭据不得写入 URL/argv/日志/缓存；引用走 `evidence_id` 白名单映射，模型不得直接制造路径/行号/HTML/链接。
+- **依赖方向**：`core/**` 纯函数，不得 import app/api/cli/platform；`app/**` 只依赖 core + API 注入的 SPI；`platform/**` 只实现 api 声明的 SPI，不得 import app/cli；`cli/**` 只调用 api；`api` 是唯一默认组装根；`eval` 不被产品二进制依赖。
+- **信任域**：仓库内 `.moonwiki.toml` 不得提供 base_url/api_key_env/proxy/CA/pricing；凭据不得写入 URL/argv/日志/缓存；引用走 `evidence_id` 白名单映射，模型不得直接制造路径/行号/HTML/链接；frontmatter 与来源链接由系统注入。
 - **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve`，结束 `settle`；provider 不自重试，重试归 app/runner。
+- **契约冻结**：`api:spi@v2` 冻结；`api:session@v2` 只允许 additive。冻结文档 `docs/product-spec.md`、`docs/system-architecture.md`、`docs/moonwiki-application.md` 不随手修改；需要改规范先评审并记录到 `docs/decisions.md`。
 - **门禁**：依次过 `moon fmt --check` → `moon check --deny-warn` → `moon test` → 依赖方向 `scripts/audit_deps.mbtx` → 可选覆盖率棘轮（`--coverage-max N` 绝对 uncovered 上限）；一键运行 `moon run scripts/gate.mbtx`。
-- **开发期禁真实模型 API 与外部网络**，只用 L0/L1 离线测试 + Recording/Replay 假实现。
+- **开发期禁真实模型 API 与外部网络**，只用 L0/L1 离线测试 + Recording/Replay 假实现；真实 provider 验证需用户授权与预算上限。
+- **文档纪律**：`docs/` 只放长期有效文档；交付记录/任务书/临时计划不进 `docs/`（写提交信息/任务板即可）。行为变化同步更新 `docs/wiki-generation-design.md` 与 `docs/project-status.md`。
 
 ## 开发组织（DSH 模式）
 
@@ -22,6 +24,7 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 - **契约先行**：依赖上游冻结契约（`.mbti` + L0 契约测试）；契约不符置 `blocked`，不得自行改契约。
 - **门禁是唯一裁判**：提交/CI 单点 = `moon run scripts/gate.mbtx`（内部依次跑 fmt/check/test/依赖审计/覆盖率棘轮），不自建检查。
 - **评审与作者分离**：评审者只产 `review.md`，不改源码。
+- 详细流程与提交纪律见 [docs/development-guide.md](docs/development-guide.md)。
 
 ## 目录速览
 
@@ -31,24 +34,18 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `src/app/**` | usecases（编排）+ runner（DAG/预算/取消/事件/发布事务） |
 | `src/platform/**` | local（fs/http/lock/journal）、git、model_*、embedding 适配器 |
 | `src/api/**` | session（公共入口）、spi（4 类可替换 SPI + 假实现） |
-| `src/cli/**` | 参数/退出码/NDJSON；`src/eval/**` 离线评测二进制 |
-| `scripts/*.mbtx` | gate / audit_deps 门禁 |
-| `docs/` | 设计文档 + `tasks/`（历史冻结任务归档，只读） |
+| `src/cli/**` | 参数/退出码/NDJSON/产物物化；`src/eval/**` 离线评测二进制；`src/mw/**` 薄入口包 |
+| `benchmarks/` | 离线微基准（`moon bench`），不进入产品依赖闭包 |
+| `scripts/*.mbtx` | gate / audit_deps 门禁、release 发布构建 |
+| `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.dsh/skills/` | DSH 项目技能（`moonwiki-dev`） |
 
-## 当前状态（2026-12-12，M4 发布候选收口）
+## 当前状态（2026-12-15，v0.1.4）
 
-- **M2 第一批次已完成**：自基线 `7663f15` 起 16 个提交、118 个文件，`moon test` 956 → 1338；逐任务记录见 [`docs/m2-batch1-delivery.md`](docs/m2-batch1-delivery.md)。
-- **M3 主体批次已完成**（`aa379f4` → `0b51dd2`，23 个提交、75 个文件）：`.moonwiki/state.json` schema v1 与发布事务 terminal marker 切换；`update` 增量与 AC-4；变更/恢复/故障矩阵；L4 安全门禁、config/pricing/doctor、AC-8 发布构建。证据见 [`docs/m3-delivery.md`](docs/m3-delivery.md)。
-- **M4 发布候选已完成离线收口**（`d898fe8` 之后）：`coverage.md`/`coverage.json`/`.moonwiki/scope.json` 产出；退出码裁决（全失败 7、仓库限制 4）；`--force`(generate)、`--max-pages`、scope glob、`--include/--exclude/--package/--exclude-package/--allow-large-repo`、`--source-token-env` 全部落地；`update` compare 降级；`mw init` 改为建议提交 state；inventory 策略接线缺陷修复。门禁 `moon run scripts/gate.mbtx` PASS，`moon test` **1538 passed**（2026-12-14 状态反馈批次后为 **1580 passed**，见 `docs/optimization/generate-status-feedback-delivery.md`）；逐项证据与偏差见 [`docs/m4-delivery.md`](docs/m4-delivery.md)。
-- **B2/B3 真实证据**：`moon publish --dry-run` 202 Accepted；三平台（linux-x86_64 / windows-x86_64 / macos-arm64）release workflow 全绿并生成合并 SHA256SUMS，Windows + WSL Linux 本地实跑、macOS arm64 CI 实跑；私有远程 + 远程模型一次调用 PASS（`--source-token-env`）；真实 `mw update` 增量 PASS（无变更 0 调用、变更单页重生成）；真实跨进程锁冲突与 staged 阶段 kill/恢复 PASS。macOS Intel 因官方工具链不支持 `Darwin x86_64` 暂不提供产物（已裁决）。
-- 冻结契约：`api:spi@v2` 未改；`api:session@v2` 仅 additive；`docs/tasks/**` 只读。embedding/hybrid 推迟 v0.2（[`docs/m3-embedding-decision.md`](docs/m3-embedding-decision.md)）。
-- **已知实现边界（2026-12-12 文档审计，不得对外宣称已闭环）**：
-  - `evidence_id` 强校验只在模型输出为 JSON PageIr 时生效；默认 `generate` 仍接受 Markdown，PageIr 渲染器尚未接入主路径。
-  - `.moonwiki/index/` 只导出 `chunks.jsonl` + `manifest.json`；BM25 在 `search` 时于内存重建，没有预构建倒排索引；`mw search --json` 只返回摘要，不含命中详情。
-  - VS Code 插件（v0.2）与 MCP（v0.3）未实现；非 Git 本地目录当前 exit 7。
-- **未验证（unverified）**：真实 committed 阶段 kill/断电持久性/真实磁盘满；企业代理 + 自定义 CA（AC-10 网络分支）；L3 真实页面质量分与断言支持度（eval 尚未接受外部页面）；同口径基准（质量/成本/延迟/失败率）；真实 provider 账单金额（未配置价格表）；macOS arm64 仅 CI 实跑、未本地复核；非 Git 本地目录直跑（当前 exit 7，偏差待 v0.2 裁决）；3000+ 非索引语言文件下 `index rebuild` 的耗时/partial 语义。完整清单见 [`docs/m4-delivery.md`](docs/m4-delivery.md) §4/§5。
-- **下一步**：mooncakes `hnlyxiaobing/moonwiki@0.1.1` 已发布；GitHub Release 附件仍待逐项授权（workflow artifacts 保留 7 天）；本文件与架构 §14 已随 B4 收口刷新。
+- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1694 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- M0–M4 已收口；2026-12 生成质量优化批次完成：默认 PageJson（显式 Markdown 降级）、PageIr 10 种 block、DocKind/页面模板/树形布局、证据按页作用域与排序、页面契约接入生成门禁与 `mw validate --strict`（exit 6）、`--out` 深度单一规则、敏感告警聚合与状态反馈通道。
+- 部分完成/未做：L1-8 厚包拆分、L2-5 结构图强编排、L2-8 长文档分块、L4 评测基准；规划器目前只产出 Overview/Architecture/Module。
+- 详细能力清单、已验证证据、已知限制与 `unverified` 清单见 [docs/project-status.md](docs/project-status.md)；下一步路线图见该文档 §7。
 - 工程坑位（新会话必读）：
   - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
   - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP：`$env:TEMP="$PWD/_build/tmp-xxx"`；`_build` 有文件锁，多个 agent 不要并发构建/测试。
@@ -56,5 +53,4 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
   - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键即可恢复默认。
   - CI 安装用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。
   - release 归档在 POSIX 上必须 `chmod +x` 暂存文件（`copy_file` 不保留可执行位），否则自检 `cannot run .../mw`。
-
-
+  - 编辑 `docs/` 请先读 `docs/README.md` 的职责约定；冻结文档链接到历史记录时保持原文，不修改冻结文档。

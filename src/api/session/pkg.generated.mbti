@@ -84,6 +84,8 @@ pub fn page_content_digest(String) -> String
 
 pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> Array[String]
 
+pub fn page_contract_warnings(String, String, String, Array[@model.Evidence]) -> Array[String]
+
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
 pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateError]

@@ -982,9 +982,21 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
     !validation.is_not_run(@reporting.ValidationCategory::Contract),
     msg="page contract validation was run",
   )
+  // The fixture omits the Overview required sections, so the renderer injects
+  // placeholder paragraphs: advisory contract warnings, never errors.
+  let mut placeholder_items = 0
+  for item in validation.items() {
+    assert_true(
+      item.severity() == @reporting.ValidationSeverity::Warning,
+      msg="only advisory contract warnings are expected: " + item.code(),
+    )
+    if item.code() == "contract_placeholder_sections" {
+      placeholder_items = placeholder_items + 1
+    }
+  }
   assert_true(
-    validation.items().length() == 0,
-    msg="five sourced sources satisfy references and the page contract",
+    placeholder_items > 0,
+    msg="unfilled sections satisfy references and surface as placeholders",
   )
   assert_true(
     rendered.to_json().contains("\"not_run\":[]"),
@@ -1654,6 +1666,98 @@ fn protocol_multi_git() -> @spi.FakeGitAccess {
 }
 
 ///|
+/// Strict PageIr page carrying one Mermaid source the restricted parser rejects
+/// (unsupported kind). `forged` replaces the first cited id so reference
+/// validation still fails on top of the degradation.
+fn protocol_json_invalid_mermaid_page(user : String, forged : Bool) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let id0 = if bindings.length() > 0 { bindings[0].1 } else { "ev-missing" }
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"" +
+    id0 +
+    "\"]}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    let evidence_id = if forged && cited == 0 { "ev-forged" } else { pair.1 }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited claim " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      evidence_id +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+/// Provider that always answers with a PageIr page containing an invalid
+/// Mermaid diagram; `forged` makes the referenced evidence id unusable too.
+/// `first_call_only` scopes forged output to the first page so a multi-package
+/// run still reaches a partial report.
+struct InvalidMermaidModel {
+  caps : @spi.ModelCapabilities
+  forged : Bool
+  first_call_only : Bool
+  calls : Array[Int32]
+}
+
+///|
+fn InvalidMermaidModel::make(
+  caps : @spi.ModelCapabilities,
+  forged : Bool,
+  first_call_only : Bool,
+) -> InvalidMermaidModel {
+  InvalidMermaidModel::{ caps, forged, first_call_only, calls: [0], }
+}
+
+///|
+impl @spi.ModelProvider for InvalidMermaidModel with fn capabilities(
+  self : InvalidMermaidModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for InvalidMermaidModel with fn[
+  T : @spi.CancellationToken,
+] complete(self : InvalidMermaidModel, request : @spi.ModelRequest, cancel : T) -> Result[
+  @spi.ModelResponse,
+  @spi.SpiError,
+] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let forged = self.forged && (!self.first_call_only || self.calls[0] == 0)
+  self.calls[0] = self.calls[0] + 1
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  Ok(
+    @spi.ModelResponse::make(
+      protocol_json_invalid_mermaid_page(user, forged),
+      @spi.FinishReason::Stop,
+      usage,
+      false,
+    ),
+  )
+}
+
+///|
 /// Provider whose first response is a fixed bad body and whose later responses
 /// are grounded PageIr JSON.
 struct WithholdFirstModel {
@@ -1915,6 +2019,220 @@ test "generate withholds a PageJson page that fails the page contract" {
 }
 
 ///|
+test "generate publishes a placeholder page with a non-blocking contract warning" {
+  let model = ProtocolModel::make(model_caps())
+  let services = @usecases.Services::make(
+    protocol_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "placeholder page still generates",
+  )
+  assert_true(
+    !report.partial,
+    msg="a placeholder warning does not fail the run",
+  )
+  assert_true(report.accepted_count() == 1, msg="page accepted")
+  let page = report.pages[0]
+  assert_true(page.success, msg="placeholder page is published")
+  assert_true(
+    page.validation_ok,
+    msg="placeholder warning is not blocking: " + page.markdown,
+  )
+  let mut saw_placeholder = false
+  for item in page.validation_items {
+    if item.category() == @reporting.ValidationCategory::Contract {
+      assert_true(
+        item.severity() == @reporting.ValidationSeverity::Warning,
+        msg="contract finding is advisory: " + item.code(),
+      )
+    }
+    if item.code() == "contract_placeholder_sections" &&
+      item.severity() == @reporting.ValidationSeverity::Warning {
+      saw_placeholder = true
+    }
+  }
+  assert_true(
+    saw_placeholder,
+    msg="unfilled sections show up as a contract warning",
+  )
+  assert_true(
+    page.markdown.contains("待补充："),
+    msg="placeholder paragraphs remain visible in the page: " + page.markdown,
+  )
+  let rendered = match report.report {
+    Some(r) => r
+    None => abort("generate must produce a report")
+  }
+  assert_true(
+    rendered.validation().total_warnings() >= 1L,
+    msg="report summary carries the placeholder warning",
+  )
+  assert_true(
+    rendered.validation().total_errors() == 0L,
+    msg="no blocking contract error for a placeholder page",
+  )
+}
+
+///|
+test "generate degrades one invalid PageJson Mermaid diagram with a warning" {
+  let model = InvalidMermaidModel::make(model_caps(), false, false)
+  let services = @usecases.Services::make(
+    protocol_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "one bad diagram does not withhold the page",
+  )
+  assert_true(report.accepted_count() == 1, msg="page accepted")
+  let page = report.pages[0]
+  assert_true(
+    page.success,
+    msg="a single invalid Mermaid diagram must not withhold the page",
+  )
+  assert_true(
+    page.validation_ok,
+    msg="degradation is not blocking: " + page.markdown,
+  )
+  assert_true(
+    gen_contains(
+      report.warnings,
+      "mermaid diagram degraded to text after validation failure (1)",
+    ),
+    msg="degradation warning is recorded",
+  )
+  assert_true(
+    page.markdown.contains("Mermaid diagram omitted") &&
+    page.markdown.contains("unsupported diagram kind"),
+    msg="degraded callout is published: " + page.markdown,
+  )
+  assert_true(
+    page.markdown.contains("```text"),
+    msg="original diagram source is kept as literal text: " + page.markdown,
+  )
+  assert_true(
+    page.markdown.contains("html TD"),
+    msg="original diagram source is preserved: " + page.markdown,
+  )
+  assert_true(
+    !page.markdown.contains("```mermaid\nhtml TD"),
+    msg="no invalid Mermaid fence is published: " + page.markdown,
+  )
+  for item in page.validation_items {
+    if item.category() == @reporting.ValidationCategory::Mermaid {
+      assert_true(
+        item.severity() == @reporting.ValidationSeverity::Warning,
+        msg="no blocking Mermaid finding: " + item.code(),
+      )
+    }
+  }
+  let ir_json = match page.ir_json {
+    Some(value) => value
+    None => abort("recovered page keeps its IR sidecar")
+  }
+  match @document.PageIr::parse_json(ir_json) {
+    Ok(_) => ()
+    Err(e) =>
+      abort("recovered IR sidecar must stay strictly parseable: " + e.message())
+  }
+}
+
+///|
+test "generate still withholds a degraded PageJson page with forged evidence" {
+  let model = InvalidMermaidModel::make(model_caps(), true, true)
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "forged references still withhold the page",
+  )
+  assert_true(report.partial, msg="withheld page makes the run partial")
+  assert_true(
+    gen_contains(report.warnings, "output withheld (invalid-references)"),
+    msg="forged evidence is still blocking despite the degradation",
+  )
+  let mut saw_withheld = false
+  for page in report.pages {
+    if !page.success {
+      saw_withheld = true
+      assert_true(
+        page.markdown.contains("output withheld: invalid-references"),
+        msg="placeholder names the reason: " + page.markdown,
+      )
+    }
+  }
+  assert_true(saw_withheld, msg="one page was withheld")
+}
+
+///|
+test "generate keeps a valid PageJson Mermaid diagram untouched" {
+  let model = ProtocolModel::make_extended(model_caps())
+  let services = @usecases.Services::make(
+    protocol_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "valid diagram page generates",
+  )
+  let page = report.pages[0]
+  assert_true(page.success, msg="page succeeded")
+  assert_true(page.validation_ok, msg="page validated")
+  assert_true(
+    !gen_contains(report.warnings, "mermaid diagram degraded"),
+    msg="no degradation warning for a legal diagram",
+  )
+  assert_true(
+    page.markdown.contains("```mermaid\nflowchart TD\nA --> B\n```"),
+    msg="legal diagram renders as before: " + page.markdown,
+  )
+  let ir_json = match page.ir_json {
+    Some(value) => value
+    None => abort("page keeps its IR sidecar")
+  }
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(e) => abort("IR sidecar parses: " + e.message())
+  }
+  let mut diagrams = 0
+  for block in ir.blocks() {
+    match block {
+      @document.Block::Mermaid(_) => diagrams = diagrams + 1
+      _ => ()
+    }
+  }
+  assert_true(diagrams == 1, msg="legal diagram is not degraded")
+}
+
+///|
 test "generate explicit Markdown fallback warns and marks references not_run" {
   let model = @spi.RecordingModelProvider::make(
     model_caps(),
@@ -2046,7 +2364,23 @@ test "generate renders extended blocks with resolver-generated citations" {
   assert_true(page.success, msg="page succeeded")
   assert_true(page.validation_ok, msg="page validated: " + page.markdown)
   assert_true(page.references_checked, msg="references checked")
-  assert_true(page.validation_items.length() == 0, msg="no validation issues")
+  // The fixture omits the Overview required sections, so the renderer injects
+  // placeholder paragraphs: they are reported as non-blocking contract
+  // warnings and never as errors.
+  let mut placeholder_warnings = 0
+  for item in page.validation_items {
+    assert_true(
+      item.severity() == @reporting.ValidationSeverity::Warning,
+      msg="extended fixture only carries advisory findings: " + item.code(),
+    )
+    if item.code() == "contract_placeholder_sections" {
+      placeholder_warnings = placeholder_warnings + 1
+    }
+  }
+  assert_true(
+    placeholder_warnings > 0,
+    msg="unfilled sections are reported as placeholders",
+  )
   let markdown = page.markdown
   // Header cited-files block (path-deduped) and both section source lines.
   assert_true(markdown.contains("> **本文引用的文件**："), msg=markdown)

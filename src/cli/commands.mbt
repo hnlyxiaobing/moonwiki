@@ -1955,11 +1955,23 @@ pub fn[
                 ir_json,
                 index_report.evidence,
               )
-              if contract_details.length() > 0 {
+              // Additive strict rule: non-blocking contract warnings (renderer
+              // placeholder sections) also fail `--strict`, so a half-empty
+              // page is never reported as strictly complete.
+              let contract_warnings = @session.page_contract_warnings(
+                pair.0,
+                pair.1,
+                ir_json,
+                index_report.evidence,
+              )
+              if contract_details.length() > 0 || contract_warnings.length() > 0 {
                 strict_contract_pages.push(pair.0)
-                for detail in contract_details {
-                  strict_contract_errors.push(pair.0 + ": " + detail)
-                }
+              }
+              for detail in contract_details {
+                strict_contract_errors.push(pair.0 + ": " + detail)
+              }
+              for detail in contract_warnings {
+                strict_contract_errors.push(pair.0 + ": " + detail)
               }
             }
             None => ()

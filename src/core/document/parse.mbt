@@ -346,9 +346,16 @@ fn parse_callout_kind(
 
 ///|
 /// Parse one block object.
+///
+/// When `recovery` is `Some(counter)` the caller is using the recovering entry
+/// point: a Mermaid source that fails the restricted parser is degraded to an
+/// inert warning callout (never dropped silently) and `counter[0]` is
+/// incremented so the caller can report the degradation. The strict entry
+/// point passes `None` and therefore keeps rejecting the block.
 fn parse_block(
   value : JsonValue,
   path : String,
+  recovery : Array[Int32]?,
 ) -> Result[Block, DocumentError] {
   let fields = match object_fields(value, path) {
     Ok(f) => f
@@ -470,20 +477,49 @@ fn parse_block(
     if has_multiline_control_char(source) {
       return Err(InvalidText(path + ".source"))
     }
-    let diagram = match parse_mermaid(source) {
-      Ok(d) => d
-      Err(e) => return Err(e)
+    match parse_mermaid(source) {
+      Ok(diagram) => {
+        let ids_value = match required_field(fields, "evidence_ids", path) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let evidence_ids = match
+          parse_evidence_ids(ids_value, path + ".evidence_ids") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        Ok(Mermaid(MermaidBlock::{ diagram, evidence_ids, }))
+      }
+      Err(e) =>
+        match recovery {
+          None => Err(e)
+          Some(counter) => {
+            // `parse_mermaid` already trims lines and drops blank lines, so a
+            // second normalization pass cannot change the verdict. Degrade
+            // exactly once, keeping the model's original evidence ids so
+            // nothing is fabricated.
+            let ids_value = match required_field(fields, "evidence_ids", path) {
+              Ok(v) => v
+              Err(e) => return Err(e)
+            }
+            let evidence_ids = match
+              parse_evidence_ids(ids_value, path + ".evidence_ids") {
+              Ok(v) => v
+              Err(e) => return Err(e)
+            }
+            counter[0] = counter[0] + 1
+            Ok(
+              Callout(CalloutBlock::{
+                kind: CalloutKind::Warning,
+                text: "[Mermaid diagram omitted: " +
+                mermaid_failure_label(e) +
+                "]",
+                evidence_ids,
+              }),
+            )
+          }
+        }
     }
-    let ids_value = match required_field(fields, "evidence_ids", path) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    let evidence_ids = match
-      parse_evidence_ids(ids_value, path + ".evidence_ids") {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    Ok(Mermaid(MermaidBlock::{ diagram, evidence_ids, }))
   } else if block_type == "table" {
     match
       reject_unknown_fields(
@@ -685,10 +721,65 @@ fn parse_block(
 }
 
 ///|
+/// Preserve the source of a degraded Mermaid block as literal text: a plain
+/// `text` fenced block carrying the model's original source and evidence ids.
+/// Returns `None` when there is no non-empty source to preserve.
+fn degraded_mermaid_literal(value : JsonValue) -> CodeBlock? {
+  match value {
+    JObject(fields) => {
+      let mut source = ""
+      let evidence_ids : Array[String] = []
+      for pair in fields {
+        if pair.0 == "source" {
+          match pair.1 {
+            JString(text) => source = text
+            _ => ()
+          }
+        } else if pair.0 == "evidence_ids" {
+          match pair.1 {
+            JArray(items) =>
+              for item in items {
+                match item {
+                  JString(id) => evidence_ids.push(id)
+                  _ => ()
+                }
+              }
+            _ => ()
+          }
+        }
+      }
+      if source.length() == 0 {
+        None
+      } else {
+        Some(CodeBlock::{ language: "text", text: source, evidence_ids, })
+      }
+    }
+    _ => None
+  }
+}
+
+///|
+/// Content-free label for a rejected Mermaid source. The label never echoes the
+/// model's diagram text.
+fn mermaid_failure_label(error : DocumentError) -> String {
+  match error {
+    MermaidUnsupportedKind(_) => "unsupported diagram kind"
+    MermaidForbidden(_) => "restricted diagram syntax"
+    MermaidEmpty => "empty diagram"
+    _ => "invalid diagram"
+  }
+}
+
+///|
 /// Parse the `blocks` array in model order.
+///
+/// In recovering mode a degraded Mermaid block keeps its original source as a
+/// trailing literal `text` block, so the information is preserved without
+/// emitting an invalid diagram fence.
 fn parse_blocks(
   value : JsonValue,
   path : String,
+  recovery : Array[Int32]?,
 ) -> Result[Array[Block], DocumentError] {
   match value {
     JArray(items) => {
@@ -696,11 +787,25 @@ fn parse_blocks(
       let mut index = 0
       for item in items {
         let block_path = path + "[" + index.to_string() + "]"
-        let block = match parse_block(item, block_path) {
+        let before = match recovery {
+          Some(counter) => counter[0]
+          None => 0
+        }
+        let block = match parse_block(item, block_path, recovery) {
           Ok(b) => b
           Err(e) => return Err(e)
         }
         out.push(block)
+        match recovery {
+          Some(counter) =>
+            if counter[0] > before {
+              match degraded_mermaid_literal(item) {
+                Some(literal) => out.push(Code(literal))
+                None => ()
+              }
+            }
+          None => ()
+        }
         index = index + 1
       }
       Ok(out)
@@ -710,22 +815,13 @@ fn parse_blocks(
 }
 
 ///|
-/// Parse a model response into a `PageIr`.
-///
-/// Strictness rules (architecture §5.3):
-/// - the input must be exactly one JSON object with no trailing content;
-/// - duplicate object keys are rejected by the reader;
-/// - only `schema_version`, `page_id`, `confidence` and `blocks` are allowed at
-///   the root, and only the documented keys inside each block;
-/// - `schema_version` must be `1`, `page_id` must be non-empty, `confidence`
-///   must be `high`, `medium` or `low`;
-/// - heading levels must be in `1..=6`; every text field must be a non-empty
-///   single printable line; `evidence_ids` entries must be non-empty;
-/// - JSON container nesting is capped at 64, so adversarial input yields a
-///   `JsonSyntax` error instead of exhausting the process stack.
-///
-/// The function never panics: every failure is a `DocumentError`.
-pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
+/// Shared strict reader for both entry points. `recovery = None` is the frozen
+/// strict behaviour; `Some(counter)` only relaxes invalid Mermaid sources (see
+/// `parse_block`) and records how many were degraded.
+fn parse_json_impl(
+  text : String,
+  recovery : Array[Int32]?,
+) -> Result[PageIr, DocumentError] {
   let root = match parse_json_strict(text) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -788,9 +884,76 @@ pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let blocks = match parse_blocks(blocks_value, "blocks") {
+  let blocks = match parse_blocks(blocks_value, "blocks", recovery) {
     Ok(b) => b
     Err(e) => return Err(e)
   }
   Ok(PageIr::{ schema_version, page_id, confidence, blocks, })
+}
+
+///|
+/// Parse a model response into a `PageIr`.
+///
+/// Strictness rules (architecture §5.3):
+/// - the input must be exactly one JSON object with no trailing content;
+/// - duplicate object keys are rejected by the reader;
+/// - only `schema_version`, `page_id`, `confidence` and `blocks` are allowed at
+///   the root, and only the documented keys inside each block;
+/// - `schema_version` must be `1`, `page_id` must be non-empty, `confidence`
+///   must be `high`, `medium` or `low`;
+/// - heading levels must be in `1..=6`; every text field must be a non-empty
+///   single printable line; `evidence_ids` entries must be non-empty;
+/// - JSON container nesting is capped at 64, so adversarial input yields a
+///   `JsonSyntax` error instead of exhausting the process stack.
+///
+/// The function never panics: every failure is a `DocumentError`.
+pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
+  parse_json_impl(text, None)
+}
+
+///|
+/// Outcome of a recovering parse (`PageIr::parse_json_recovering`).
+///
+/// `page` is always a strictly valid `PageIr` (it serializes and re-parses
+/// through the strict entry point). A degraded diagram keeps the model's
+/// original evidence ids and its original source as a literal `text` block, so
+/// recovery never fabricates structure or sources.
+#derive(Eq, Debug)
+pub struct PageIrRecovery {
+  page : PageIr
+  degraded_diagrams : Int32
+}
+
+///|
+/// The recovered, strictly re-parseable page.
+pub fn PageIrRecovery::page(self : PageIrRecovery) -> PageIr {
+  self.page
+}
+
+///|
+/// Number of Mermaid blocks degraded to inert text (0 when no recovery was
+/// needed).
+pub fn PageIrRecovery::degraded_diagrams(self : PageIrRecovery) -> Int32 {
+  self.degraded_diagrams
+}
+
+///|
+/// Additive recovering entry point for model output that is a strict PageIr
+/// except for Mermaid sources rejected by the restricted parser.
+///
+/// Every other strictness rule is unchanged: schema fields, block shapes,
+/// heading levels, text/evidence-id validation and the root envelope all still
+/// yield a `DocumentError`. Each invalid Mermaid block is degraded exactly once
+/// (no repair loop): the block becomes a warning callout and its original
+/// source is preserved as a literal `text` block. A diagram without evidence
+/// ids is not "fixed" here; the page contract still rejects it.
+pub fn PageIr::parse_json_recovering(
+  text : String,
+) -> Result[PageIrRecovery, DocumentError] {
+  let counter : Array[Int32] = [0]
+  let page = match parse_json_impl(text, Some(counter)) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  Ok(PageIrRecovery::{ page, degraded_diagrams: counter[0], })
 }

@@ -42,6 +42,15 @@ fn template_kind_title(doc_kind : DocKind) -> String {
 }
 
 ///|
+/// Prefix of the paragraph the renderer injects for a required section the
+/// model did not fill. It is a detectable contract: `validate_page_contract`
+/// excludes such paragraphs from the body length minimum and reports them as
+/// `ContractPlaceholderSections` warnings.
+pub fn placeholder_paragraph_prefix() -> String {
+  "待补充："
+}
+
+///|
 /// Deterministic Mermaid skeleton for a document kind that requires a diagram.
 /// The model may replace/expand it, but the renderer always provides a valid
 /// baseline diagram even when the model omitted one.
@@ -121,7 +130,9 @@ pub fn apply_page_template(
     if !found {
       blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
       blocks.push(
-        Paragraph(ParagraphBlock::{ text: "待补充：" + required + "。", }),
+        Paragraph(ParagraphBlock::{
+          text: placeholder_paragraph_prefix() + required + "。",
+        }),
       )
     }
   }

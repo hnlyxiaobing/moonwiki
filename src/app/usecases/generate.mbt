@@ -2322,9 +2322,19 @@ fn process_page_output(
         Err(reason) => return Err("source-links: " + reason)
       }
       let citation_allowed = citation_allowed_hrefs(evidence, resolver)
-      let parsed_ir = match @document.PageIr::parse_json(body) {
-        Ok(value) => value
-        Err(_) => return Err("malformed-json")
+      // L2-6 alignment: a single invalid Mermaid source must not withhold the
+      // whole page. The strict entry runs first; only when it fails solely on
+      // Mermaid sources does the additive recovering entry degrade each one
+      // once (inert callout + literal source). Every other strictness rule is
+      // unchanged, so a forged evidence id still fails reference validation.
+      let (parsed_ir, degraded_diagrams) = match
+        @document.PageIr::parse_json(body) {
+        Ok(value) => (value, 0)
+        Err(_) =>
+          match @document.PageIr::parse_json_recovering(body) {
+            Ok(recovery) => (recovery.page(), recovery.degraded_diagrams())
+            Err(_) => return Err("malformed-json")
+          }
       }
       // L1-5: the renderer guarantees the DocKind skeleton (title, TOC,
       // required section headings and a grounded skeleton diagram) before the
@@ -2362,6 +2372,13 @@ fn process_page_output(
       }
       let mut markdown = initial_markdown
       let output_warnings : Array[String] = []
+      if degraded_diagrams > 0 {
+        output_warnings.push(
+          "mermaid diagram degraded to text after validation failure (" +
+          degraded_diagrams.to_string() +
+          ")",
+        )
+      }
       match repair_mermaid_blocks(markdown) {
         None => ()
         Some(outcome) => {
@@ -2540,10 +2557,21 @@ fn output_withhold_reason(
     return Some("oversized-output")
   }
   match output_format {
-    @document.OutputFormat::PageJson =>
-      match @document.PageIr::parse_json(body) {
-        Err(_) => Some("malformed-json")
-        Ok(ir) =>
+    @document.OutputFormat::PageJson => {
+      // A body is malformed only when it is not a strict PageIr even after the
+      // bounded Mermaid degradation; invalid references still withhold.
+      let parsed : @document.PageIr? = match
+        @document.PageIr::parse_json(body) {
+        Ok(ir) => Some(ir)
+        Err(_) =>
+          match @document.PageIr::parse_json_recovering(body) {
+            Ok(recovery) => Some(recovery.page())
+            Err(_) => None
+          }
+      }
+      match parsed {
+        None => Some("malformed-json")
+        Some(ir) =>
           if !@document.validate_references_with_available_sources(
               ir, snapshot, evidence, available_sources,
             ).is_ok() {
@@ -2552,6 +2580,7 @@ fn output_withhold_reason(
             None
           }
       }
+    }
     @document.OutputFormat::Markdown => {
       // Raw HTML (including a bare <script>) and image syntax are never allowed
       // in rendered output; the link validator reports them as UnsafeLink.

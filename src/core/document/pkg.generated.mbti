@@ -15,6 +15,8 @@ pub fn doc_kind_for_tree_path(String) -> DocKind?
 
 pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
 
+pub fn placeholder_paragraph_prefix() -> String
+
 pub fn relative_source_prefix(Int32, Int32) -> String
 
 pub fn render_contract_check(PageIr, DocKind) -> ValidationReport
@@ -279,10 +281,19 @@ pub fn PageIr::confidence(Self) -> Confidence
 pub fn PageIr::from_blocks(String, Confidence, Array[Block]) -> Result[Self, DocumentError]
 pub fn PageIr::page_id(Self) -> String
 pub fn PageIr::parse_json(String) -> Result[Self, DocumentError]
+pub fn PageIr::parse_json_recovering(String) -> Result[PageIrRecovery, DocumentError]
 pub fn PageIr::render_body(Self) -> String
 pub fn PageIr::render_body_with_citations(Self, LinkResolver, Array[@model.Evidence]) -> Result[String, DocumentError]
 pub fn PageIr::schema_version(Self) -> Int32
 pub fn PageIr::to_json(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct PageIrRecovery {
+  page : PageIr
+  degraded_diagrams : Int32
+}
+pub fn PageIrRecovery::degraded_diagrams(Self) -> Int32
+pub fn PageIrRecovery::page(Self) -> PageIr
 
 #derive(Eq, @debug.Debug)
 pub struct ParagraphBlock {
@@ -370,6 +381,7 @@ pub(all) enum ValidationCode {
   ContractTooShort
   ContractMissingToc
   ContractTocMismatch
+  ContractPlaceholderSections
 }
 pub fn ValidationCode::severity(Self) -> ValidationSeverity
 pub fn ValidationCode::to_string(Self) -> String

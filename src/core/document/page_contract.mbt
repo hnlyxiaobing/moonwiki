@@ -187,6 +187,34 @@ fn contract_char_count(text : String) -> Int32 {
 }
 
 ///|
+/// True when a paragraph is a renderer-injected placeholder section body
+/// (`待补充：<章节>。`). A placeholder is a detected content gap, never prose.
+fn contract_is_placeholder_paragraph(text : String) -> Bool {
+  let trimmed = text.trim().to_owned()
+  trimmed.has_prefix(placeholder_paragraph_prefix())
+}
+
+///|
+/// Render the page body with renderer placeholder paragraphs removed, so a
+/// placeholder can never pad a page up to the minimum character count.
+fn contract_body_without_placeholders(page : PageIr) -> String {
+  let blocks : Array[Block] = []
+  for block in page.blocks() {
+    match block {
+      Paragraph(paragraph) =>
+        if !contract_is_placeholder_paragraph(paragraph.text()) {
+          blocks.push(block)
+        }
+      _ => blocks.push(block)
+    }
+  }
+  match PageIr::from_blocks(page.page_id(), page.confidence(), blocks) {
+    Ok(filtered) => filtered.render_body()
+    Err(_) => page.render_body()
+  }
+}
+
+///|
 /// True when a heading text satisfies a required section, accepting the
 /// canonical Chinese name or a small set of common English equivalents.
 fn heading_matches_required(text : String, required : String) -> Bool {
@@ -328,8 +356,14 @@ fn contract_distinct_sources(
 ///   caller supplies `available_sources` below that target (a small page scope
 ///   with fewer usable source files), the target is lowered to that available
 ///   count, mirroring the documented `SourcesWaived` exemption;
-/// - the rendered body has at least `min_chars` Unicode characters;
+/// - the rendered body has at least `min_chars` Unicode characters, counted
+///   with renderer placeholder paragraphs excluded (a `待补充：<章节>。` gap can
+///   never pad a page up to the minimum);
 /// - a `toc` block is present.
+///
+/// Renderer placeholder paragraphs are reported as a non-blocking
+/// `ContractPlaceholderSections` warning naming the affected sections; the
+/// detail carries only counts and section names, never model prose.
 ///
 /// When `markdown` (the complete rendered page) is supplied:
 /// - the rendered TOC must match the page headings (`ContractTocMismatch`);
@@ -349,6 +383,9 @@ pub fn validate_page_contract(
   let errors : Array[ValidationIssue] = []
   let headings : Array[String] = []
   let all_headings : Array[HeadingBlock] = []
+  let placeholder_sections : Array[String] = []
+  let mut placeholder_count = 0
+  let mut current_section = ""
   let mut diagram_count = 0
   let mut has_toc = false
   let blocks = page.blocks()
@@ -356,9 +393,17 @@ pub fn validate_page_contract(
   while block_index < blocks.length() {
     match blocks[block_index] {
       Heading(heading) => {
-        headings.push(heading.text().trim().to_owned())
+        current_section = heading.text().trim().to_owned()
+        headings.push(current_section)
         all_headings.push(heading)
       }
+      Paragraph(paragraph) =>
+        if contract_is_placeholder_paragraph(paragraph.text()) {
+          placeholder_count = placeholder_count + 1
+          if current_section.length() > 0 {
+            contract_push_unique(placeholder_sections, current_section)
+          }
+        }
       Mermaid(mermaid) => {
         diagram_count = diagram_count + 1
         if mermaid.evidence_ids().length() == 0 {
@@ -435,7 +480,7 @@ pub fn validate_page_contract(
       ),
     )
   }
-  let body = page.render_body()
+  let body = contract_body_without_placeholders(page)
   let chars = contract_char_count(body)
   let min_chars = doc_kind.min_chars()
   if chars < min_chars {
@@ -461,9 +506,30 @@ pub fn validate_page_contract(
       ),
     )
   }
+  let warnings : Array[ValidationIssue] = []
+  if placeholder_count > 0 {
+    let mut names = ""
+    for section in placeholder_sections {
+      if names.length() > 0 {
+        names = names + "、"
+      }
+      names = names + section
+    }
+    let suffix = if names.length() > 0 { ": " + names } else { "" }
+    warnings.push(
+      ValidationIssue::make(
+        ContractPlaceholderSections,
+        "blocks",
+        "page contains " +
+        placeholder_count.to_string() +
+        " placeholder section paragraph(s)" +
+        suffix,
+      ),
+    )
+  }
   let mut report = ValidationReport::{
     errors,
-    warnings: [],
+    warnings,
     source_exemption: None,
   }
   match markdown {

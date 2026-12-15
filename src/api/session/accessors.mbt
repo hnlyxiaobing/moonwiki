@@ -794,7 +794,8 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     | @document.ContractInsufficientSources
     | @document.ContractTooShort
     | @document.ContractMissingToc
-    | @document.ContractTocMismatch => "contract"
+    | @document.ContractTocMismatch
+    | @document.ContractPlaceholderSections => "contract"
   }
 }
 
@@ -899,29 +900,29 @@ fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
     | @document.ContractInsufficientSources
     | @document.ContractTooShort
     | @document.ContractMissingToc
-    | @document.ContractTocMismatch => true
+    | @document.ContractTocMismatch
+    | @document.ContractPlaceholderSections => true
     _ => false
   }
 }
 
 ///|
-/// Contract diagnostics for one content page under strict validation.
+/// Run the page contract for one content page under strict validation.
 ///
 /// The document kind is derived deterministically from the output-tree page
 /// path (falling back to the IR page id for legacy flat layouts); source
 /// availability is computed from the page's package-root scope in the evidence
 /// pool so tiny packages are measured against what they can honestly cite.
-/// Only contract-family findings are returned; frontmatter/link/Mermaid
-/// findings stay with their dedicated validators.
-pub fn page_contract_errors(
+/// Returns `None` when the sidecar is not parseable as strict PageIr.
+fn page_contract_report(
   page_path : String,
   markdown : String,
   ir_json : String,
   evidence : Array[@model.Evidence],
-) -> Array[String] {
+) -> @document.ValidationReport? {
   let ir = match @document.PageIr::parse_json(ir_json) {
     Ok(value) => value
-    Err(_) => return []
+    Err(_) => return None
   }
   let doc_kind = match @document.doc_kind_for_tree_path(page_path) {
     Some(kind) => kind
@@ -934,15 +935,63 @@ pub fn page_contract_errors(
   }
   let root = contract_page_root(page_path, ir.page_id())
   let available = contract_available_sources(evidence, root)
-  let report = @document.validate_page_contract(
-    ir,
-    doc_kind,
-    markdown~,
-    evidence~,
-    available_sources=available,
+  Some(
+    @document.validate_page_contract(
+      ir,
+      doc_kind,
+      markdown~,
+      evidence~,
+      available_sources=available,
+    ),
   )
+}
+
+///|
+/// Contract diagnostics for one content page under strict validation.
+///
+/// Only contract-family blocking findings are returned; frontmatter/link/
+/// Mermaid findings stay with their dedicated validators.
+pub fn page_contract_errors(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  let report = match
+    page_contract_report(page_path, markdown, ir_json, evidence) {
+    Some(value) => value
+    None => return []
+  }
   let out : Array[String] = []
   for issue in report.errors() {
+    if is_page_contract_code(issue.code()) {
+      out.push(issue.detail())
+    }
+  }
+  out
+}
+
+///|
+/// Non-blocking contract warnings for one content page under strict validation
+/// (additive accessor; `page_contract_errors` keeps its frozen behaviour).
+///
+/// `mw validate --strict` treats these warnings as failures (exit 6) while a
+/// normal generate/validate run only records them, so a page that is complete
+/// except for renderer placeholder sections is published with a warning but
+/// never accepted as strict-valid.
+pub fn page_contract_warnings(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  let report = match
+    page_contract_report(page_path, markdown, ir_json, evidence) {
+    Some(value) => value
+    None => return []
+  }
+  let out : Array[String] = []
+  for issue in report.warnings() {
     if is_page_contract_code(issue.code()) {
       out.push(issue.detail())
     }

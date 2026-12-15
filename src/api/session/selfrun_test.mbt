@@ -270,7 +270,11 @@ fn selfrun_json_page(user : String) -> String {
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body. " +
     selfrun_contract_padding() +
-    "\"}"
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Core components.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Quick start.\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {

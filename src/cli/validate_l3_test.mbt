@@ -115,7 +115,58 @@ fn vl3_contract_padding() -> String {
 }
 
 ///|
+/// Every required section of every DocKind, so a generated fixture page is
+/// complete (no renderer placeholder paragraphs) whichever kind its output
+/// path maps to.
+fn vl3_all_required_sections() -> Array[String] {
+  [
+    "项目概览", "核心组件", "快速开始", "架构概览", "组件边界",
+    "依赖方向", "关键流程", "定位与职责", "组成模块", "依赖关系",
+    "文件与符号", "依赖与被依赖", "常见改动点", "排障", "流程概述",
+    "参与组件", "执行步骤", "接口概览", "公开类型", "公开函数",
+    "配置项", "默认值", "安全约束", "构建", "运行", "测试分层",
+    "运行方式", "质量门禁", "术语表", "常见问题", "覆盖率概览",
+    "未覆盖文件", "目录",
+  ]
+}
+
+///|
 fn vl3_json_page(user : String) -> String {
+  let bindings = vl3_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Strict validation fixture body. " +
+    vl3_contract_padding() +
+    "\"}"
+  for section in vl3_all_required_sections() {
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}"
+  }
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited source " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      pair.0 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"" +
+  vl3_page_id(user) +
+  "\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+/// A page that cites five sources and is long enough but fills none of the
+/// required sections, so the renderer injects placeholder paragraphs.
+fn vl3_placeholder_page(user : String) -> String {
   let bindings = vl3_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Strict validation fixture body. " +
@@ -175,6 +226,50 @@ impl @spi.ModelProvider for Vl3JsonModel with fn[T : @spi.CancellationToken] com
   Ok(
     @spi.ModelResponse::make(
       vl3_json_page(user),
+      @spi.FinishReason::Stop,
+      usage,
+      false,
+    ),
+  )
+}
+
+///|
+/// Offline provider whose pages are valid PageIr but leave every required
+/// section unfilled, so the renderer emits placeholder paragraphs.
+struct Vl3PlaceholderModel {
+  caps : @spi.ModelCapabilities
+}
+
+///|
+impl @spi.ModelProvider for Vl3PlaceholderModel with fn capabilities(
+  self : Vl3PlaceholderModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for Vl3PlaceholderModel with fn[
+  T : @spi.CancellationToken,
+] complete(self : Vl3PlaceholderModel, request : @spi.ModelRequest, cancel : T) -> Result[
+  @spi.ModelResponse,
+  @spi.SpiError,
+] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let _ = self.caps
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  Ok(
+    @spi.ModelResponse::make(
+      vl3_placeholder_page(user),
       @spi.FinishReason::Stop,
       usage,
       false,
@@ -380,5 +475,79 @@ test "validate --strict reports page contract failures with exit 6" {
   )
   assert_true(ac_lines_contain(out, "is_ok: false"), msg=ac_dump(out))
   assert_true(ac_lines_contain(out, "error_pages: 1"), msg=ac_dump(out))
+  session.close()
+}
+
+///|
+test "validate --strict fails a generated placeholder page with exit 6" {
+  // Generation itself is not blocked: the placeholder page publishes with a
+  // contract warning. `--strict` is the gate that refuses it.
+  let session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "en"),
+    vl3_git(),
+    Vl3PlaceholderModel::{ caps: vl3_caps(), },
+    @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
+  )
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, gen_err) = @cli.capturing_stdio()
+  let gen_flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+  ])
+  let gen = @cli.run_generate_persist_fake(gen_flags, session, fs, io)
+  assert_true(
+    @cli.exit_code_of(gen) == 0,
+    msg="generate publishes a placeholder page, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      ac_dump(gen_err),
+  )
+  assert_true(
+    ac_find(files, "wiki/overview/overview.md") is Some(_),
+    msg="placeholder page artifact present",
+  )
+  // Normal validation accepts it (warning only)...
+  let (io1, out1, err1) = @cli.capturing_stdio()
+  let normal = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
+    fs,
+    session,
+    io1,
+  )
+  assert_true(
+    @cli.exit_code_of(normal) == 0,
+    msg="normal validate keeps placeholders advisory, got exit " +
+      @cli.exit_code_of(normal).to_string() +
+      " out=" +
+      ac_dump(out1) +
+      " err=" +
+      ac_dump(err1),
+  )
+  // ...while strict mode fails with the placeholder contract finding.
+  let (io2, out2, err2) = @cli.capturing_stdio()
+  let strict = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
+    fs,
+    session,
+    io2,
+  )
+  assert_true(
+    @cli.exit_code_of(strict) == 6,
+    msg="placeholder page fails strict with exit 6, got " +
+      @cli.exit_code_of(strict).to_string() +
+      " out=" +
+      ac_dump(out2) +
+      " err=" +
+      ac_dump(err2),
+  )
+  assert_true(
+    ac_lines_contain(err2, "error: contract:"),
+    msg="contract finding is reported: " + ac_dump(err2),
+  )
+  assert_true(
+    ac_lines_contain(err2, "placeholder section"),
+    msg="placeholder sections are named: " + ac_dump(err2),
+  )
+  assert_true(ac_lines_contain(out2, "is_ok: false"), msg=ac_dump(out2))
+  assert_true(ac_lines_contain(out2, "error_pages: 1"), msg=ac_dump(out2))
   session.close()
 }

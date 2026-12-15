@@ -440,3 +440,136 @@ test "tree path maps deterministically to doc kind and available sources can wai
     msg="without the available-source waiver five sources stay required",
   )
 }
+
+///|
+/// True when the report carries a warning with `code`.
+fn pc_has_warning(
+  report : @document.ValidationReport,
+  code : @document.ValidationCode,
+) -> Bool {
+  for issue in report.warnings() {
+    if issue.code() == code {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Module page whose required headings all exist but one section body is only
+/// the renderer placeholder paragraph, with `pad_chars` characters of real
+/// prose elsewhere.
+fn pc_page_with_placeholder(pad_chars : Int32) -> @document.PageIr {
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"},{\"type\":\"toc\"}"
+  for section in pc_module_sections() {
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}"
+  }
+  if pad_chars > 0 {
+    let mut pad = ""
+    let mut i = 0
+    while i < pad_chars {
+      pad = pad + "文"
+      i = i + 1
+    }
+    blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
+  }
+  blocks = blocks +
+    ",{\"type\":\"paragraph\",\"text\":\"" +
+    @document.placeholder_paragraph_prefix() +
+    "排障。\"}" +
+    ",{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev_1\"]}"
+  let mut index = 0
+  while index < 5 {
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源 " +
+      index.to_string() +
+      "。\",\"evidence_ids\":[\"ev_" +
+      (index + 1).to_string() +
+      "\"]}"
+    index = index + 1
+  }
+  pc_parse(
+    "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"high\",\"blocks\":[" +
+    blocks +
+    "]}",
+  )
+}
+
+///|
+test "page contract flags placeholder sections and excludes them from the length minimum" {
+  // A page whose only body content is the placeholder must still be too short:
+  // the placeholder never pads the character count.
+  let placeholder_only = pc_page_with_placeholder(0)
+  let short_report = @document.validate_page_contract(
+    placeholder_only,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(short_report, @document.ValidationCode::ContractTooShort),
+    msg="placeholder text does not count toward min_chars: " +
+      short_report.render(),
+  )
+  assert_true(
+    pc_has_warning(
+      short_report,
+      @document.ValidationCode::ContractPlaceholderSections,
+    ),
+    msg="placeholder sections are reported: " + short_report.render(),
+  )
+  let mut detail = ""
+  for issue in short_report.warnings() {
+    if issue.code() == @document.ValidationCode::ContractPlaceholderSections {
+      detail = issue.detail()
+    }
+  }
+  assert_true(
+    detail.contains("排障"),
+    msg="detail names the section: " + detail,
+  )
+  assert_true(
+    detail.contains("1"),
+    msg="detail carries the placeholder count: " + detail,
+  )
+  assert_true(
+    detail.length() < 120,
+    msg="detail never echoes model prose: " + detail,
+  )
+  // Placeholders are advisory, not blocking: a page that still satisfies every
+  // real rule passes the contract.
+  let padded = pc_page_with_placeholder(4200)
+  let padded_report = @document.validate_page_contract(
+    padded,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(padded_report.is_ok(), msg=padded_report.render())
+  assert_true(
+    pc_has_warning(
+      padded_report,
+      @document.ValidationCode::ContractPlaceholderSections,
+    ),
+    msg="warning survives on an otherwise complete page: " +
+      padded_report.render(),
+  )
+}
+
+///|
+test "page contract stays warning-free for a fully populated page" {
+  let report = @document.validate_page_contract(
+    pc_valid_module_page(),
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(report.warnings().length() == 0, msg=report.render())
+  assert_true(
+    !pc_has_warning(
+      report,
+      @document.ValidationCode::ContractPlaceholderSections,
+    ),
+    msg=report.render(),
+  )
+}

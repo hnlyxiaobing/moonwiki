@@ -122,7 +122,7 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
   - `none`：保留可读的 `path:Lx-Ly` 文本。
 - 渲染位置：页首引用文件块；claim/callout 行内引用；`mermaid` 后 `**图表来源**：`、`table` 后 `**表格来源**：`、`citation` block 的 `**来源**：`；H1/H2 边界与页末 `**本节来源**：`。
 - `PageJson` 链接白名单只接受 resolver 生成的 href；模型不能制造链接或 HTML。
-- **Mermaid 修复/降级**：对渲染后的 Markdown fence 做一次确定性规范化（去空行、修剪、补围栏），仍不合法则替换为文字说明并写 warning。PageJson 中非法 Mermaid 更早在解析阶段被拒，按整个页面扣留处理。
+- **Mermaid 修复/降级**：对渲染后的 Markdown fence 做一次确定性规范化（去空行、修剪、补围栏），仍不合法则替换为文字说明并写 warning。PageJson 路径对齐同一语义（P0-2）：严格解析失败且失败点仅为 Mermaid 源时，`PageIr::parse_json_recovering`（additive，严格入口 `parse_json` 行为不变）对每个非法图**最多降级一次**——替换为 `callout(warning)` 说明并把模型原始图源保留为 `text` fenced 块，同时写 `mermaid diagram degraded to text after validation failure (N)` warning；页面不再因单个非法图被整页扣留。降级不伪造结构、不补证据：原 `evidence_ids` 原样保留，其它严格规则（未知字段、越界值、臆造 evidence_id）仍按原样失败/扣留。
 - `PageIr::to_json()` 提供确定性序列化，供 `.moonwiki/ir/` 侧车持久化与往返测试。
 - **Markdown 降级的安全门**：显式 Markdown 路径使用纯 Markdown 输出契约；若严格输出门仅因 `unsafe-markup` 失败，只做**一次有界修复**（违规标记降级为惰性文本，最多 64 处，不改 fenced code block），再通过同一严格门；仍失败或由其它原因失败则整页扣留。PageJson 路径不做此修复，解析/引用/安全门失败直接扣留。
 
@@ -151,16 +151,18 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 - 必需章节存在（中文规范 + 英文别名）；
 - 最小图数，且每个 Mermaid 图至少携带 1 个 evidence id；
 - 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）；
-- 正文最小字符数（按 Unicode 标量值计数）；
+- 正文最小字符数（按 Unicode 标量值计数），**统计时剔除渲染器占位段落**（`待补充：<章节>。`），占位不能用来凑字数；
+- 占位段落单独产出非阻断 warning `contract_placeholder_sections`（detail 只含数量与章节名，不含模型正文）；它进入生成侧 `validation.items`（`generate` 成功、写 warning），但 `--strict` 视为失败；
 - `toc` block 存在，且渲染 TOC 与页面实际标题一致；
 - 提供 `markdown`/`context` 时校验渲染出的 frontmatter。
 
-错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch`。
+错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch`；warning 码：`contract_placeholder_sections`。
 
 ### 5.3 `mw validate` 与 `--strict`
 
 - 默认 `validate`：检查链接与 Mermaid；若页面带 frontmatter 则做 shape 校验（缺失不报错）；有 snapshot/evidence/可解析 IR 侧车时执行引用校验；无法执行引用的页面标记 `unverified`（不谎称通过）。
 - `--strict` 额外要求：warnings 为 0、无 `unverified` 页面、内容页 frontmatter 形状合法、**每个有可解析 IR 侧车的内容页通过页面契约**。
+- 页面契约的非阻断 warning 也纳入 strict：`@session.page_contract_warnings`（additive accessor，`page_contract_errors` 行为不变）返回占位段落等契约 warning，strict 将其与契约错误一同记为 `error: contract:` 并计 `error_pages`（exit 6）。因此 `generate` 不阻断、`--strict` 阻断的语义对占位页成立。
 - strict 下 `DocKind` 由树路径确定性推导（`overview`→Overview、`modules/**`→Module、`architecture/**`→Architecture、`layers/flows/api/config/ops/testing/glossary/faq/coverage/index` 同步映射；旧扁平页回退 IR `page_id`：`overview`→Overview，其余→Module）。
 - 失败输出 `error: contract: <page>: <detail>`，计入 `error_pages` 并以 **exit 6** 结束。`SUMMARY.md`、`coverage.md`、`wiki.md` 与目录索引页不算内容页（跳过页面级校验，但仍可出现在链接允许清单中）。
 - 契约失败页的 `validation_items` 保留原文；strict validate 从 `.moonwiki/ir/` 侧车与重建的证据池计算可用源数。

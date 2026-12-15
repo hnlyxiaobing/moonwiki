@@ -236,3 +236,104 @@ test "forged evidence ids are rejected by the evidence whitelist" {
     msg=report2.render(),
   )
 }
+
+///|
+/// A strict PageIr body whose only defect is one Mermaid source the restricted
+/// parser rejects (unsupported kind).
+fn recovering_mermaid_json() -> String {
+  "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"high\",\"blocks\":[" +
+  "{\"type\":\"heading\",\"level\":1,\"text\":\"P\"}," +
+  "{\"type\":\"paragraph\",\"text\":\"正文\"}," +
+  "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"ev-1\"]}," +
+  "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"事实\",\"evidence_ids\":[\"ev-1\"]}]}"
+}
+
+///|
+test "recovering parse degrades one invalid Mermaid block and keeps its source" {
+  // The strict entry point is unchanged: the same body stays rejected.
+  let strict_error = expect_parse_error(recovering_mermaid_json())
+  assert_true(
+    strict_error.message().contains("mermaid"),
+    msg=strict_error.message(),
+  )
+  let recovery = match
+    @document.PageIr::parse_json_recovering(recovering_mermaid_json()) {
+    Ok(value) => value
+    Err(e) => abort("recovering parse failed: " + e.message())
+  }
+  assert_true(
+    recovery.degraded_diagrams() == 1,
+    msg="exactly one degraded diagram: " +
+      recovery.degraded_diagrams().to_string(),
+  )
+  let page = recovery.page()
+  assert_true(page.blocks().length() == 5, msg="callout + literal kept")
+  let callout_text = match page.blocks()[2] {
+    @document.Block::Callout(callout) => callout.text()
+    _ => abort("degraded block must be a callout")
+  }
+  assert_true(
+    callout_text.contains("Mermaid diagram omitted"),
+    msg="callout explains the omission: " + callout_text,
+  )
+  assert_true(
+    callout_text.contains("unsupported diagram kind"),
+    msg="callout names the reason: " + callout_text,
+  )
+  let literal = match page.blocks()[3] {
+    @document.Block::Code(code) => code
+    _ => abort("degraded source must be preserved as a text block")
+  }
+  assert_true(literal.language() == "text", msg="literal block is plain text")
+  assert_true(
+    literal.text() == "html TD\n  A --> B",
+    msg="original source preserved: " + literal.text(),
+  )
+  assert_true(
+    literal.evidence_ids().length() == 1 && literal.evidence_ids()[0] == "ev-1",
+    msg="original evidence ids preserved, nothing fabricated",
+  )
+  // The recovered page is still a strictly parseable IR with no Mermaid block.
+  let serialized = page.to_json()
+  let reparsed = match @document.PageIr::parse_json(serialized) {
+    Ok(p) => p
+    Err(e) => abort("recovered page must re-parse strictly: " + e.message())
+  }
+  assert_true(reparsed == page, msg="recovered page round-trips")
+  for block in page.blocks() {
+    match block {
+      @document.Block::Mermaid(_) =>
+        abort("no invalid Mermaid block may survive recovery")
+      _ => ()
+    }
+  }
+}
+
+///|
+test "recovering parse does not relax any other strictness rule" {
+  let unknown_field = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"ok\",\"extra\":true}]}"
+  match @document.PageIr::parse_json_recovering(unknown_field) {
+    Ok(_) => abort("unknown block fields must stay rejected")
+    Err(e) =>
+      assert_true(e.message().contains("unknown field"), msg=e.message())
+  }
+  let bad_level = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"heading\",\"level\":7,\"text\":\"x\"}]}"
+  match @document.PageIr::parse_json_recovering(bad_level) {
+    Ok(_) => abort("out-of-range heading levels must stay rejected")
+    Err(e) => assert_true(e.message().contains("1..=6"), msg=e.message())
+  }
+  // A legal page parses identically through both entry points.
+  let legal = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev-1\"]}]}"
+  let recovery = match @document.PageIr::parse_json_recovering(legal) {
+    Ok(value) => value
+    Err(e) => abort("legal page must recover cleanly: " + e.message())
+  }
+  assert_true(recovery.degraded_diagrams() == 0, msg="no degradation")
+  match @document.PageIr::parse_json(legal) {
+    Ok(strict) => assert_true(strict == recovery.page(), msg="same page")
+    Err(e) => abort("strict parse failed on a legal page: " + e.message())
+  }
+}

@@ -85,6 +85,9 @@ pub(all) enum ValidationCode {
   ContractMissingToc
   /// The rendered table of contents does not match the page headings.
   ContractTocMismatch
+  /// A required section is present only as a renderer placeholder paragraph
+  /// (`待补充：<章节>。`) and carries no real content.
+  ContractPlaceholderSections
 }
 
 ///|
@@ -113,6 +116,7 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     ContractTooShort => "contract_too_short"
     ContractMissingToc => "contract_missing_toc"
     ContractTocMismatch => "contract_toc_mismatch"
+    ContractPlaceholderSections => "contract_placeholder_sections"
   }
 }
 
@@ -120,7 +124,7 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
 /// The severity that always applies to a code.
 pub fn ValidationCode::severity(self : ValidationCode) -> ValidationSeverity {
   match self {
-    SourcesWaived => Warning
+    SourcesWaived | ContractPlaceholderSections => Warning
     _ => Blocking
   }
 }

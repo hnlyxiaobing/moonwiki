@@ -187,30 +187,97 @@ fn contract_char_count(text : String) -> Int32 {
 }
 
 ///|
-/// True when a paragraph is a renderer-injected placeholder section body
-/// (`待补充：<章节>。`). A placeholder is a detected content gap, never prose.
-fn contract_is_placeholder_paragraph(text : String) -> Bool {
-  let trimmed = text.trim().to_owned()
-  trimmed.has_prefix(placeholder_paragraph_prefix())
+/// One H2 section collected while checking a page against its contract.
+priv struct ContractSection {
+  title : String
+  blocks : Array[Block]
 }
 
 ///|
-/// Render the page body with renderer placeholder paragraphs removed, so a
-/// placeholder can never pad a page up to the minimum character count.
-fn contract_body_without_placeholders(page : PageIr) -> String {
-  let blocks : Array[Block] = []
+/// Position of the required section matching `text`, if any.
+fn contract_required_position(
+  required : Array[String],
+  text : String,
+) -> Int32? {
+  let mut index = 0
+  while index < required.length() {
+    if heading_matches_required(text, required[index]) {
+      return Some(index)
+    }
+    index = index + 1
+  }
+  None
+}
+
+///|
+/// Split a page into its H2 sections. The H1 title and `toc` block are
+/// structural and belong to no section; nested headings (level >= 3) stay with
+/// the H2 section they appear under.
+fn contract_sections(page : PageIr) -> Array[ContractSection] {
+  let sections : Array[ContractSection] = []
+  let mut current : Int32? = None
   for block in page.blocks() {
     match block {
-      Paragraph(paragraph) =>
-        if !contract_is_placeholder_paragraph(paragraph.text()) {
-          blocks.push(block)
+      Heading(heading) =>
+        if heading.level() == 1 {
+          ()
+        } else if heading.level() == 2 {
+          sections.push(ContractSection::{
+            title: heading.text().trim().to_owned(),
+            blocks: [],
+          })
+          current = Some(sections.length() - 1)
+        } else {
+          match current {
+            Some(index) => sections[index].blocks.push(block)
+            None => ()
+          }
         }
-      _ => blocks.push(block)
+      Toc => ()
+      _ =>
+        match current {
+          Some(index) => sections[index].blocks.push(block)
+          None => ()
+        }
     }
+  }
+  sections
+}
+
+///|
+/// Render the text that counts toward the length minimum: only the body of the
+/// required sections, with renderer placeholder paragraphs removed. The H1,
+/// `toc`, preamble and `补充说明` appendix never count.
+fn contract_required_body(
+  page : PageIr,
+  sections : Array[ContractSection],
+  required : Array[String],
+  body_limit : Int32,
+) -> String {
+  let blocks : Array[Block] = []
+  let mut index = 0
+  while index < body_limit {
+    let section = sections[index]
+    match contract_required_position(required, section.title) {
+      Some(_) => {
+        blocks.push(Heading(HeadingBlock::{ level: 2, text: section.title, }))
+        for block in section.blocks {
+          match block {
+            Paragraph(paragraph) =>
+              if !is_placeholder_paragraph(paragraph.text()) {
+                blocks.push(block)
+              }
+            _ => blocks.push(block)
+          }
+        }
+      }
+      None => ()
+    }
+    index = index + 1
   }
   match PageIr::from_blocks(page.page_id(), page.confidence(), blocks) {
     Ok(filtered) => filtered.render_body()
-    Err(_) => page.render_body()
+    Err(_) => ""
   }
 }
 
@@ -346,8 +413,15 @@ fn contract_distinct_sources(
 /// Validate one page against its document-kind contract.
 ///
 /// Always checks:
-/// - every required section for `doc_kind` appears as a heading (canonical
-///   Chinese name or an accepted English alias);
+/// - every required section for `doc_kind` appears as an H2 heading in the page
+///   body (canonical Chinese name or an accepted English alias); a heading that
+///   only exists inside the `补充说明` appendix does not satisfy it;
+/// - the body H2 sequence matches `required_sections()` exactly: missing
+///   sections (`ContractMissingSection`), out-of-order sections
+///   (`ContractSectionOrder`) and extra sections outside the appendix
+///   (`ContractUnexpectedSection`) are blocking;
+/// - the `补充说明` appendix, when present, is the single final H2 group
+///   (`ContractAppendixMisplaced`);
 /// - a kind that requires diagrams has at least `min_diagrams` Mermaid blocks,
 ///   and every Mermaid block carries at least one evidence id (a diagram
 ///   without a source is blocking for every kind);
@@ -356,9 +430,10 @@ fn contract_distinct_sources(
 ///   caller supplies `available_sources` below that target (a small page scope
 ///   with fewer usable source files), the target is lowered to that available
 ///   count, mirroring the documented `SourcesWaived` exemption;
-/// - the rendered body has at least `min_chars` Unicode characters, counted
-///   with renderer placeholder paragraphs excluded (a `待补充：<章节>。` gap can
-///   never pad a page up to the minimum);
+/// - the body text inside required sections has at least `min_chars` Unicode
+///   characters. The H1 title, `toc`, preamble and appendix do not count, and
+///   renderer placeholder paragraphs are always excluded (a `待补充：<章节>。`
+///   gap can never pad a page up to the minimum);
 /// - a `toc` block is present.
 ///
 /// Renderer placeholder paragraphs are reported as a non-blocking
@@ -381,7 +456,6 @@ pub fn validate_page_contract(
   available_sources? : Int32,
 ) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
-  let headings : Array[String] = []
   let all_headings : Array[HeadingBlock] = []
   let placeholder_sections : Array[String] = []
   let mut placeholder_count = 0
@@ -394,11 +468,10 @@ pub fn validate_page_contract(
     match blocks[block_index] {
       Heading(heading) => {
         current_section = heading.text().trim().to_owned()
-        headings.push(current_section)
         all_headings.push(heading)
       }
       Paragraph(paragraph) =>
-        if contract_is_placeholder_paragraph(paragraph.text()) {
+        if is_placeholder_paragraph(paragraph.text()) {
           placeholder_count = placeholder_count + 1
           if current_section.length() > 0 {
             contract_push_unique(placeholder_sections, current_section)
@@ -421,7 +494,36 @@ pub fn validate_page_contract(
     }
     block_index = block_index + 1
   }
-  for required in doc_kind.required_sections() {
+  let required_sections = doc_kind.required_sections()
+  let sections = contract_sections(page)
+  let appendix_title = appendix_section_title()
+  let mut appendix_count = 0
+  let mut first_appendix = -1
+  let mut section_index = 0
+  while section_index < sections.length() {
+    if sections[section_index].title == appendix_title {
+      appendix_count = appendix_count + 1
+      if first_appendix < 0 {
+        first_appendix = section_index
+      }
+    }
+    section_index = section_index + 1
+  }
+  let mut body_limit = sections.length()
+  let mut appendix_misplaced = false
+  if appendix_count > 0 {
+    body_limit = first_appendix
+    if appendix_count > 1 || first_appendix != sections.length() - 1 {
+      appendix_misplaced = true
+    }
+  }
+  let headings : Array[String] = []
+  let mut body_index = 0
+  while body_index < body_limit {
+    headings.push(sections[body_index].title)
+    body_index = body_index + 1
+  }
+  for required in required_sections {
     let mut found = false
     for heading in headings {
       if heading_matches_required(heading, required) {
@@ -441,6 +543,67 @@ pub fn validate_page_contract(
         ),
       )
     }
+  }
+  let matched : Array[Int32] = []
+  let unexpected : Array[String] = []
+  for heading in headings {
+    match contract_required_position(required_sections, heading) {
+      Some(position) => matched.push(position)
+      None => contract_push_unique(unexpected, heading)
+    }
+  }
+  let present_expected : Array[Int32] = []
+  let mut required_index = 0
+  while required_index < required_sections.length() {
+    let mut present = false
+    for position in matched {
+      if position == required_index {
+        present = true
+        break
+      }
+    }
+    if present {
+      present_expected.push(required_index)
+    }
+    required_index = required_index + 1
+  }
+  let mut order_ok = matched.length() == present_expected.length()
+  let mut order_index = 0
+  while order_ok && order_index < matched.length() {
+    if matched[order_index] != present_expected[order_index] {
+      order_ok = false
+    }
+    order_index = order_index + 1
+  }
+  if !order_ok {
+    errors.push(
+      ValidationIssue::make(
+        ContractSectionOrder,
+        "headings",
+        "sections do not follow the required order for " + doc_kind.to_string(),
+      ),
+    )
+  }
+  for heading in unexpected {
+    errors.push(
+      ValidationIssue::make(
+        ContractUnexpectedSection,
+        "headings",
+        "section outside the appendix is not required for " +
+        doc_kind.to_string() +
+        ": " +
+        heading,
+      ),
+    )
+  }
+  if appendix_misplaced {
+    errors.push(
+      ValidationIssue::make(
+        ContractAppendixMisplaced,
+        "headings",
+        "the " + appendix_title + " appendix must be the single final H2 group",
+      ),
+    )
   }
   let required_diagrams = doc_kind.min_diagrams()
   if diagram_count < required_diagrams {
@@ -480,7 +643,9 @@ pub fn validate_page_contract(
       ),
     )
   }
-  let body = contract_body_without_placeholders(page)
+  let body = contract_required_body(
+    page, sections, required_sections, body_limit,
+  )
   let chars = contract_char_count(body)
   let min_chars = doc_kind.min_chars()
   if chars < min_chars {

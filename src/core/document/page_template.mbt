@@ -51,6 +51,21 @@ pub fn placeholder_paragraph_prefix() -> String {
 }
 
 ///|
+/// True when a paragraph is a renderer-injected placeholder section body
+/// (`待补充：<章节>。`). A placeholder is a detected content gap, never prose.
+pub fn is_placeholder_paragraph(text : String) -> Bool {
+  let trimmed = text.trim().to_owned()
+  trimmed.has_prefix(placeholder_paragraph_prefix())
+}
+
+///|
+/// Title of the appendix that collects model-added sections which do not
+/// belong to the DocKind skeleton. The appendix is a single, final H2 group.
+pub fn appendix_section_title() -> String {
+  "补充说明"
+}
+
+///|
 /// Deterministic Mermaid skeleton for a document kind that requires a diagram.
 /// The model may replace/expand it, but the renderer always provides a valid
 /// baseline diagram even when the model omitted one.
@@ -62,81 +77,208 @@ pub fn template_diagram_source(doc_kind : DocKind) -> String {
 }
 
 ///|
-/// Ensure `page` satisfies the DocKind skeleton contract before rendering:
-/// - an H1 title exists;
-/// - a `Toc` block exists immediately after the first heading;
-/// - every required section heading for `doc_kind` exists (missing sections
-///   are appended with a placeholder paragraph);
+/// One H2 section collected while normalizing a page against its DocKind
+/// skeleton. `title` is already canonicalized (a required section uses the
+/// canonical Chinese name; an extra section keeps its trimmed model text).
+priv struct TemplateSection {
+  title : String
+  blocks : Array[Block]
+}
+
+///|
+/// Position of an already-collected section with `title`, if any.
+fn template_section_position(
+  sections : Array[TemplateSection],
+  title : String,
+) -> Int32? {
+  let mut index = 0
+  while index < sections.length() {
+    if sections[index].title == title {
+      return Some(index)
+    }
+    index = index + 1
+  }
+  None
+}
+
+///|
+/// Canonical required-section title matching `text` (exact or accepted
+/// English alias), or `None` when the heading is an extra section.
+fn template_required_title(doc_kind : DocKind, text : String) -> String? {
+  for required in doc_kind.required_sections() {
+    if heading_matches_required(text, required) {
+      return Some(required)
+    }
+  }
+  None
+}
+
+///|
+/// System title used when the model omitted its H1.
+fn template_fallback_title(page_id : String, doc_kind : DocKind) -> String {
+  match @model.RepoPath::parse(page_id) {
+    Ok(_) => page_id
+    Err(_) => template_kind_title(doc_kind)
+  }
+}
+
+///|
+/// One heading demoted by one level (capped at H6), used for extra sections
+/// that move inside the final `补充说明` appendix so the appendix stays the
+/// last H2 group.
+fn template_demoted_heading(heading : HeadingBlock) -> Block {
+  let level = if heading.level() < 6 { heading.level() + 1 } else { 6 }
+  Heading(HeadingBlock::{ level, text: heading.text(), })
+}
+
+///|
+/// Demote a heading block by one level; other blocks are returned unchanged.
+fn template_demoted_block(block : Block) -> Block {
+  match block {
+    Heading(heading) => template_demoted_heading(heading)
+    _ => block
+  }
+}
+
+///|
+/// True when `blocks` contains a Mermaid diagram.
+fn template_has_mermaid(blocks : Array[Block]) -> Bool {
+  for block in blocks {
+    match block {
+      Mermaid(_) => return true
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+/// Normalize `page` to the deterministic DocKind skeleton before rendering
+/// (ADR-008 plan C1):
+/// - the first H1 is the page title; a missing title is synthesized, and any
+///   further H1 is downgraded to an H2 section;
+/// - exactly one `Toc` block follows the H1;
+/// - blocks before the first H2 are preserved as the page preamble;
+/// - required sections appear in `required_sections()` order with the canonical
+///   title; a missing section gets a placeholder paragraph; same-name sections
+///   merge into their first occurrence;
+/// - every extra section (including downgraded H1s) moves into a single final
+///   `补充说明` appendix in first-appearance order as an H3 subsection (so the
+///   appendix stays the last H2 group); a model-provided `补充说明` is merged
+///   into that appendix instead of duplicating it;
 /// - a validated Mermaid skeleton is added when the kind requires a diagram
-///   and the page has none (grounded in `evidence_id` when supplied).
+///   and the page has none (grounded in `evidence_id` when supplied). Diagram
+///   priority stays a C2 concern.
 pub fn apply_page_template(
   page : PageIr,
   doc_kind : DocKind,
   evidence_id? : String,
   diagram_source? : String,
 ) -> Result[PageIr, DocumentError] {
-  let blocks : Array[Block] = []
-  let mut has_h1 = false
-  let mut has_toc = false
-  let mut has_diagram = false
+  let mut title : String? = None
+  let preamble : Array[Block] = []
+  let sections : Array[TemplateSection] = []
+  let mut current : Int32? = None
   for block in page.blocks {
     match block {
-      Heading(heading) => if heading.level() == 1 { has_h1 = true }
-      Toc => has_toc = true
-      Mermaid(_) => has_diagram = true
-      _ => ()
+      Toc => ()
+      Heading(heading) =>
+        if heading.level() == 1 && title is None {
+          title = Some(heading.text())
+        } else if heading.level() <= 2 {
+          let raw = heading.text()
+          let name = match template_required_title(doc_kind, raw) {
+            Some(required) => required
+            None => raw.trim().to_owned()
+          }
+          match template_section_position(sections, name) {
+            Some(index) => current = Some(index)
+            None => {
+              sections.push(TemplateSection::{ title: name, blocks: [], })
+              current = Some(sections.length() - 1)
+            }
+          }
+        } else {
+          match current {
+            Some(index) => sections[index].blocks.push(block)
+            None => preamble.push(block)
+          }
+        }
+      _ =>
+        match current {
+          Some(index) => sections[index].blocks.push(block)
+          None => preamble.push(block)
+        }
     }
+  }
+  let title_text = match title {
+    Some(value) => value
+    None => template_fallback_title(page.page_id, doc_kind)
+  }
+  let blocks : Array[Block] = []
+  blocks.push(Heading(HeadingBlock::{ level: 1, text: title_text, }))
+  blocks.push(Toc)
+  for block in preamble {
     blocks.push(block)
   }
-  if !has_h1 {
-    let title = match @model.RepoPath::parse(page.page_id) {
-      Ok(_) => page.page_id
-      Err(_) => template_kind_title(doc_kind)
-    }
-    blocks.insert(0, Heading(HeadingBlock::{ level: 1, text: title, }))
-  }
-  if !has_toc {
-    let mut insert_at = 0
-    let mut found_heading = false
-    let mut i = 0
-    while i < blocks.length() {
-      match blocks[i] {
-        Heading(_) => {
-          insert_at = i + 1
-          found_heading = true
-          break
+  let required_sections = doc_kind.required_sections()
+  for required in required_sections {
+    match template_section_position(sections, required) {
+      Some(index) => {
+        blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
+        for block in sections[index].blocks {
+          blocks.push(block)
         }
-        _ => ()
       }
-      i = i + 1
-    }
-    if !found_heading {
-      insert_at = 0
-    }
-    blocks.insert(insert_at, Toc)
-  }
-  for required in doc_kind.required_sections() {
-    let mut found = false
-    for block in blocks {
-      match block {
-        Heading(heading) =>
-          if heading_matches_required(heading.text(), required) {
-            found = true
-            break
-          }
-        _ => ()
+      None => {
+        blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
+        blocks.push(
+          Paragraph(ParagraphBlock::{
+            text: placeholder_paragraph_prefix() + required + "。",
+          }),
+        )
       }
     }
-    if !found {
-      blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
-      blocks.push(
-        Paragraph(ParagraphBlock::{
-          text: placeholder_paragraph_prefix() + required + "。",
-        }),
-      )
+  }
+  let extras : Array[Int32] = []
+  let mut section_index = 0
+  while section_index < sections.length() {
+    let section_title = sections[section_index].title
+    let mut is_required = false
+    for required in required_sections {
+      if section_title == required {
+        is_required = true
+        break
+      }
+    }
+    if !is_required {
+      extras.push(section_index)
+    }
+    section_index = section_index + 1
+  }
+  if extras.length() > 0 {
+    let appendix_title = appendix_section_title()
+    blocks.push(Heading(HeadingBlock::{ level: 2, text: appendix_title, }))
+    for index in extras {
+      let section = sections[index]
+      if section.title == appendix_title {
+        for block in section.blocks {
+          blocks.push(block)
+        }
+      } else {
+        blocks.push(
+          template_demoted_heading(HeadingBlock::{
+            level: 2,
+            text: section.title,
+          }),
+        )
+        for block in section.blocks {
+          blocks.push(template_demoted_block(block))
+        }
+      }
     }
   }
-  if doc_kind.min_diagrams() > 0 && !has_diagram {
+  if doc_kind.min_diagrams() > 0 && !template_has_mermaid(blocks) {
     let source = match diagram_source {
       Some(value) =>
         if value.length() > 0 {

@@ -573,3 +573,236 @@ test "page contract stays warning-free for a fully populated page" {
     msg=report.render(),
   )
 }
+
+///|
+/// A module page whose required sections appear in a non-canonical order.
+fn pc_out_of_order_page() -> @document.PageIr {
+  pc_parse(
+    pc_page_json(
+      [
+        "定位与职责", "依赖与被依赖", "文件与符号", "关键流程",
+        "常见改动点", "排障",
+      ],
+      true,
+      true,
+      true,
+      5,
+      4200,
+    ),
+  )
+}
+
+///|
+test "page contract rejects a non-canonical section order" {
+  let report = @document.validate_page_contract(
+    pc_out_of_order_page(),
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractSectionOrder),
+    msg="out-of-order sections are named: " + report.render(),
+  )
+  assert_true(
+    !pc_has_error(report, @document.ValidationCode::ContractMissingSection),
+    msg="all required sections are present: " + report.render(),
+  )
+  assert_true(
+    !pc_has_error(report, @document.ValidationCode::ContractUnexpectedSection),
+    msg="no extra section is reported for a permutation: " + report.render(),
+  )
+}
+
+///|
+test "page contract rejects an extra section outside the appendix" {
+  let page = pc_parse(
+    pc_page_json(
+      [
+        "定位与职责", "文件与符号", "依赖与被依赖", "关键流程",
+        "常见改动点", "排障", "背景",
+      ],
+      true,
+      true,
+      true,
+      5,
+      4200,
+    ),
+  )
+  let report = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractUnexpectedSection),
+    msg="extra section is named: " + report.render(),
+  )
+  let mut detail = ""
+  for issue in report.errors() {
+    if issue.code() == @document.ValidationCode::ContractUnexpectedSection {
+      detail = issue.detail()
+    }
+  }
+  assert_true(
+    detail.contains("背景"),
+    msg="detail names the section: " + detail,
+  )
+}
+
+///|
+test "page contract rejects an appendix that is not the final section" {
+  let page = pc_parse(
+    pc_page_json(
+      [
+        "定位与职责", "文件与符号", "依赖与被依赖", "关键流程",
+        "常见改动点", "排障", "补充说明", "背景",
+      ],
+      true,
+      true,
+      true,
+      5,
+      4200,
+    ),
+  )
+  let report = @document.validate_page_contract(
+    page,
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractAppendixMisplaced),
+    msg="misplaced appendix is named: " + report.render(),
+  )
+}
+
+///|
+/// A module page whose required sections contain only renderer placeholders,
+/// with a long paragraph after the appendix so appendix text cannot pad the
+/// required-section count.
+fn pc_placeholder_with_appendix_page() -> @document.PageIr {
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"},{\"type\":\"toc\"}"
+  for section in pc_module_sections() {
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}" +
+      ",{\"type\":\"paragraph\",\"text\":\"" +
+      @document.placeholder_paragraph_prefix() +
+      section +
+      "。\"}"
+  }
+  blocks = blocks +
+    ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+    @document.appendix_section_title() +
+    "\"}"
+  let mut pad = ""
+  let mut i = 0
+  while i < 4200 {
+    pad = pad + "文"
+    i = i + 1
+  }
+  blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
+  blocks = blocks +
+    ",{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev_1\"]}"
+  let mut cited = 0
+  while cited < 5 {
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源 " +
+      cited.to_string() +
+      "。\",\"evidence_ids\":[\"ev_" +
+      (cited + 1).to_string() +
+      "\"]}"
+    cited = cited + 1
+  }
+  pc_parse(
+    "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"high\",\"blocks\":[" +
+    blocks +
+    "]}",
+  )
+}
+
+///|
+test "page contract excludes placeholder and appendix text from the minimum" {
+  let report = @document.validate_page_contract(
+    pc_placeholder_with_appendix_page(),
+    @document.DocKind::Module,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractTooShort),
+    msg="appendix prose may not pad required sections: " + report.render(),
+  )
+  assert_true(
+    !pc_has_error(report, @document.ValidationCode::ContractAppendixMisplaced),
+    msg="a final appendix is well placed: " + report.render(),
+  )
+  assert_true(
+    !pc_has_error(report, @document.ValidationCode::ContractUnexpectedSection),
+    msg="the appendix heading is not an unexpected section: " + report.render(),
+  )
+  assert_true(
+    pc_has_warning(
+      report,
+      @document.ValidationCode::ContractPlaceholderSections,
+    ),
+    msg="placeholders remain a warning: " + report.render(),
+  )
+}
+
+///|
+test "page contract pins diagram thresholds and evidence requirements" {
+  assert_true(
+    @document.DocKind::Architecture.min_diagrams() == 1,
+    msg="architecture requires one diagram",
+  )
+  assert_true(
+    @document.DocKind::Module.min_diagrams() == 1,
+    msg="module requires one diagram",
+  )
+  assert_true(
+    @document.DocKind::Overview.min_diagrams() == 0 &&
+    @document.DocKind::Glossary.min_diagrams() == 0,
+    msg="other kinds do not force a diagram",
+  )
+  let no_diagram = pc_parse(
+    pc_page_json(
+      ["架构概览", "组件边界", "依赖方向", "关键流程"],
+      true,
+      false,
+      true,
+      5,
+      9000,
+    ),
+  )
+  let report = @document.validate_page_contract(
+    no_diagram,
+    @document.DocKind::Architecture,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(report, @document.ValidationCode::ContractMissingDiagram),
+    msg="architecture without a diagram fails: " + report.render(),
+  )
+  let unsourced = pc_parse(
+    pc_page_json(
+      ["架构概览", "组件边界", "依赖方向", "关键流程"],
+      true,
+      true,
+      false,
+      5,
+      9000,
+    ),
+  )
+  let unsourced_report = @document.validate_page_contract(
+    unsourced,
+    @document.DocKind::Architecture,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(
+      unsourced_report,
+      @document.ValidationCode::ContractDiagramWithoutEvidence,
+    ),
+    msg="model diagrams must carry evidence: " + unsourced_report.render(),
+  )
+}

@@ -795,7 +795,10 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     | @document.ContractTooShort
     | @document.ContractMissingToc
     | @document.ContractTocMismatch
-    | @document.ContractPlaceholderSections => "contract"
+    | @document.ContractPlaceholderSections
+    | @document.ContractSectionOrder
+    | @document.ContractUnexpectedSection
+    | @document.ContractAppendixMisplaced => "contract"
   }
 }
 
@@ -901,7 +904,10 @@ fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
     | @document.ContractTooShort
     | @document.ContractMissingToc
     | @document.ContractTocMismatch
-    | @document.ContractPlaceholderSections => true
+    | @document.ContractPlaceholderSections
+    | @document.ContractSectionOrder
+    | @document.ContractUnexpectedSection
+    | @document.ContractAppendixMisplaced => true
     _ => false
   }
 }

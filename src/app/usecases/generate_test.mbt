@@ -1487,9 +1487,24 @@ fn protocol_evidence_bindings(user : String) -> Array[(String, String)] {
 fn protocol_json_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
     gen_contract_padding() +
-    "\"}"
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Positioning. " +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {
@@ -1554,7 +1569,9 @@ fn protocol_json_extended_page(user : String) -> String {
   let id2 = ids[2]
   let id3 = ids[3]
   let id4 = ids[4]
-  let blocks = "{\"type\":\"toc\"}," +
+  let blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"" +
     gen_contract_padding() +
     "\"}," +
@@ -1673,9 +1690,24 @@ fn protocol_json_invalid_mermaid_page(user : String, forged : Bool) -> String {
   let bindings = protocol_evidence_bindings(user)
   let id0 = if bindings.length() > 0 { bindings[0].1 } else { "ev-missing" }
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
     gen_contract_padding() +
     "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Positioning. " +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}," +
     "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"" +
     id0 +
     "\"]}"
@@ -2411,7 +2443,8 @@ test "generate renders extended blocks with resolver-generated citations" {
   assert_true(markdown.contains("| 解析器 |  |"), msg=markdown)
   assert_true(markdown.contains("**表格来源**："), msg=markdown)
   assert_true(markdown.contains("**目录**"), msg=markdown)
-  assert_true(markdown.contains("  - 架构\n  - 实现"), msg=markdown)
+  // Model-added H2 sections are appendix subsections (H3) after normalization.
+  assert_true(markdown.contains("    - 架构\n    - 实现"), msg=markdown)
   assert_true(
     markdown.contains("````moonbit\n```\nfn a() -> Int {\n  1\n}\n````"),
     msg=markdown,
@@ -2429,6 +2462,150 @@ test "generate renders extended blocks with resolver-generated citations" {
       msg="frontmatter source for binding " + i.to_string(),
     )
   }
+}
+
+///|
+/// Strict PageIr page whose required sections are shuffled and which carries an
+/// extra H2; the renderer must normalize it to the canonical order plus a final
+/// appendix.
+fn protocol_json_shuffled_page(user : String) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"背景\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"extra context\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"intro\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"core\"}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited claim " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      pair.1 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+struct ShuffledPageModel {
+  caps : @spi.ModelCapabilities
+}
+
+///|
+impl @spi.ModelProvider for ShuffledPageModel with fn capabilities(
+  self : ShuffledPageModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for ShuffledPageModel with fn[
+  T : @spi.CancellationToken,
+] complete(self : ShuffledPageModel, request : @spi.ModelRequest, cancel : T) -> Result[
+  @spi.ModelResponse,
+  @spi.SpiError,
+] {
+  let _ = self.caps
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  Ok(
+    @spi.ModelResponse::make(
+      protocol_json_shuffled_page(user),
+      @spi.FinishReason::Stop,
+      usage,
+      false,
+    ),
+  )
+}
+
+///|
+test "generate normalizes shuffled PageJson sections into the template order" {
+  let model = ShuffledPageModel::{ caps: model_caps(), }
+  let services = @usecases.Services::make(
+    protocol_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "shuffled page generates",
+  )
+  let page = report.pages[0]
+  assert_true(page.success, msg="page succeeded")
+  assert_true(page.validation_ok, msg="page validated: " + page.markdown)
+  let ir_json = match page.ir_json {
+    Some(value) => value
+    None => abort("normalized page keeps its IR sidecar")
+  }
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(e) => abort("normalized IR parses: " + e.message())
+  }
+  let titles : Array[String] = []
+  for block in ir.blocks() {
+    match block {
+      @document.Block::Heading(heading) =>
+        if heading.level() == 2 {
+          titles.push(heading.text())
+        }
+      _ => ()
+    }
+  }
+  let expected = [
+    "项目概览", "核心组件", "快速开始", "补充说明",
+  ]
+  assert_true(
+    titles.length() == expected.length(),
+    msg="section count: " + titles.length().to_string(),
+  )
+  for i in 0..<expected.length() {
+    assert_true(
+      titles[i] == expected[i],
+      msg="section " + i.to_string() + ": " + titles[i],
+    )
+  }
+  let mut previous : Int32 = -1
+  for title in expected {
+    let at = gen_index_of(page.markdown, "## " + title)
+    assert_true(
+      at > previous,
+      msg="rendered order for " + title + ": " + page.markdown,
+    )
+    previous = at
+  }
+  let extra = gen_index_of(page.markdown, "### 背景")
+  assert_true(
+    extra > previous,
+    msg="extra section sits inside the final appendix: " + page.markdown,
+  )
 }
 
 ///|

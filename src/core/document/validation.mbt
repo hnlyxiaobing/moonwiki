@@ -88,6 +88,15 @@ pub(all) enum ValidationCode {
   /// A required section is present only as a renderer placeholder paragraph
   /// (`待补充：<章节>。`) and carries no real content.
   ContractPlaceholderSections
+  /// The body section sequence does not follow the fixed required order for
+  /// the document kind.
+  ContractSectionOrder
+  /// A body heading outside the appendix is not a required section for the
+  /// document kind (extra content belongs in the appendix).
+  ContractUnexpectedSection
+  /// The `补充说明` appendix is present more than once or is not the final H2
+  /// group.
+  ContractAppendixMisplaced
 }
 
 ///|
@@ -117,6 +126,9 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     ContractMissingToc => "contract_missing_toc"
     ContractTocMismatch => "contract_toc_mismatch"
     ContractPlaceholderSections => "contract_placeholder_sections"
+    ContractSectionOrder => "contract_section_order"
+    ContractUnexpectedSection => "contract_unexpected_section"
+    ContractAppendixMisplaced => "contract_appendix_misplaced"
   }
 }
 

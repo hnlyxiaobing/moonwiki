@@ -10,6 +10,92 @@ fn template_json(page_id : String, blocks : String) -> String {
 }
 
 ///|
+fn template_page(page_id : String, blocks : String) -> @document.PageIr {
+  match @document.PageIr::parse_json(template_json(page_id, blocks)) {
+    Ok(page) => page
+    Err(e) => abort("fixture parse: " + e.message())
+  }
+}
+
+///|
+fn template_apply(
+  page : @document.PageIr,
+  doc_kind : @document.DocKind,
+) -> @document.PageIr {
+  match @document.apply_page_template(page, doc_kind) {
+    Ok(result) => result
+    Err(e) => abort("template failed: " + e.message())
+  }
+}
+
+///|
+fn template_titles_at_level(
+  page : @document.PageIr,
+  level : Int32,
+) -> Array[String] {
+  let out : Array[String] = []
+  for block in page.blocks() {
+    match block {
+      @document.Block::Heading(heading) =>
+        if heading.level() == level {
+          out.push(heading.text())
+        }
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+fn template_h2_titles(page : @document.PageIr) -> Array[String] {
+  template_titles_at_level(page, 2)
+}
+
+///|
+fn template_h3_titles(page : @document.PageIr) -> Array[String] {
+  template_titles_at_level(page, 3)
+}
+
+///|
+fn template_level_one_count(page : @document.PageIr) -> Int32 {
+  let mut count = 0
+  for block in page.blocks() {
+    match block {
+      @document.Block::Heading(heading) =>
+        if heading.level() == 1 {
+          count = count + 1
+        }
+      _ => ()
+    }
+  }
+  count
+}
+
+///|
+fn template_title_count(page : @document.PageIr, title : String) -> Int32 {
+  let mut count = 0
+  for value in template_h2_titles(page) {
+    if value == title {
+      count = count + 1
+    }
+  }
+  count
+}
+
+///|
+fn template_has_error(
+  report : @document.ValidationReport,
+  code : @document.ValidationCode,
+) -> Bool {
+  for issue in report.errors() {
+    if issue.code() == code {
+      return true
+    }
+  }
+  false
+}
+
+///|
 test "template guarantees title, toc and every required section for Module" {
   let page = match
     @document.PageIr::parse_json(
@@ -106,11 +192,194 @@ test "template is deterministic and preserves existing sections and diagrams" {
     Err(e) => abort("template failed: " + e.message())
   }
   assert_true(first == second, msg="template deterministic")
+  // A compliant page (title, TOC, every required section in order, no extra H2)
+  // keeps exactly its original block sequence, so rendered bytes are unchanged.
+  assert_true(first == page, msg="compliant page is byte-stable")
   assert_true(
     first.blocks().length() == page.blocks().length(),
     msg="complete page keeps its blocks: " +
       first.blocks().length().to_string() +
       " vs " +
       page.blocks().length().to_string(),
+  )
+}
+
+///|
+test "template reorders shuffled sections into the required order" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"trouble\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"position\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  let titles = template_h2_titles(templated)
+  let required = @document.DocKind::Module.required_sections()
+  assert_true(titles.length() == required.length(), msg="no extra H2 heading")
+  for i in 0..<required.length() {
+    assert_true(
+      titles[i] == required[i],
+      msg="position " + i.to_string() + ": " + titles[i],
+    )
+  }
+  let report = @document.validate_page_contract(
+    templated,
+    @document.DocKind::Module,
+  )
+  assert_true(
+    !template_has_error(report, @document.ValidationCode::ContractSectionOrder),
+    msg="templated page is in canonical order: " + report.render(),
+  )
+  assert_true(
+    !template_has_error(
+      report,
+      @document.ValidationCode::ContractUnexpectedSection,
+    ),
+    msg="templated page has no stray sections: " + report.render(),
+  )
+}
+
+///|
+test "template fills a missing section at its canonical position" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"position\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  let markdown = templated.render_body()
+  assert_true(
+    markdown.contains("## 文件与符号\n\n待补充：文件与符号。"),
+    msg="placeholder sits right after its heading: " + markdown,
+  )
+  assert_true(
+    markdown.contains("## 定位与职责\n\nposition\n\n## 文件与符号"),
+    msg="existing section content is preserved: " + markdown,
+  )
+}
+
+///|
+test "template moves extra H2 sections into the final appendix" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"背景\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"background\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  let titles = template_h2_titles(templated)
+  let required = @document.DocKind::Module.required_sections()
+  assert_true(
+    titles.length() == required.length() + 1,
+    msg="required sections plus one appendix heading: " +
+      titles.length().to_string(),
+  )
+  assert_true(
+    titles[titles.length() - 1] == "补充说明",
+    msg="appendix heading is the final H2 group",
+  )
+  let extra_titles = template_h3_titles(templated)
+  assert_true(
+    extra_titles.length() == 1 && extra_titles[0] == "背景",
+    msg="extra section is an H3 inside the appendix",
+  )
+  assert_true(
+    templated
+    .render_body()
+    .contains("## 补充说明\n\n### 背景\n\nbackground"),
+    msg="extra section keeps its content in the appendix",
+  )
+}
+
+///|
+test "template downgrades extra H1 headings into appendix H2 sections" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"背景\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"background\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  assert_true(
+    template_level_one_count(templated) == 1,
+    msg="exactly one H1 survives",
+  )
+  let titles = template_h2_titles(templated)
+  assert_true(
+    titles[titles.length() - 1] == "补充说明",
+    msg="appendix is the final H2 group",
+  )
+  let extra_titles = template_h3_titles(templated)
+  assert_true(
+    extra_titles.length() == 1 && extra_titles[0] == "背景",
+    msg="extra H1 becomes an H3 appendix subsection",
+  )
+}
+
+///|
+test "template merges a model-provided appendix without duplicating it" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"补充说明\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"first note\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"其他\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"second note\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  assert_true(
+    template_title_count(templated, "补充说明") == 1,
+    msg="appendix heading is not duplicated",
+  )
+  let extra_titles = template_h3_titles(templated)
+  assert_true(
+    extra_titles.length() == 1 && extra_titles[0] == "其他",
+    msg="other extra sections stay inside the appendix",
+  )
+  assert_true(
+    templated
+    .render_body()
+    .contains("## 补充说明\n\nfirst note\n\n### 其他\n\nsecond note"),
+    msg="model appendix content is merged in place",
+  )
+}
+
+///|
+test "template merges duplicate H2 sections at their first position" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"first\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"middle\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"second\"}",
+  )
+  let templated = template_apply(page, @document.DocKind::Module)
+  assert_true(
+    template_title_count(templated, "定位与职责") == 1,
+    msg="duplicate section heading is merged",
+  )
+  assert_true(
+    templated
+    .render_body()
+    .contains("## 定位与职责\n\nfirst\n\nsecond\n\n## 文件与符号"),
+    msg="merged content keeps first-appearance order and position",
   )
 }

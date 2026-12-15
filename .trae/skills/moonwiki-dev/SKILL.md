@@ -57,7 +57,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使�
 
 ## 当前生效的生成结构裁决（改 `core/document`、`core/plan` 前必读）
 
-- **ADR-008（已采纳，方案 C 分层决定权）**：H1、TOC、必需章节集合与**固定顺序**、章节标题由系统决定；模型新增 H2 只能进页末"补充说明"附录；字数统计剔除占位段落。**C1 尚未落地**——现状仍是"模板只兜底、契约不查章节顺序、不区分图来源"，改动模板/契约前先确认 C1 状态与 ADR-008 的落地工作包，避免与在途实现冲突。
+- **ADR-008（已采纳，方案 C 分层决定权）**：H1、TOC、必需章节集合与**固定顺序**、章节标题由系统决定；模型新增 H2 只能进页末"补充说明"附录（作为 H3 子节，附录是最后一个 H2 分组）；字数只统计必需章节并剔除占位段落。**C1 已落地（2026-12-15）**：模板归一 + 附录容器 + 顺序/额外章节/附录边界 issue code；C2（系统图升主图）未启动，系统图仍只作兜底。
 - **ADR-003**：默认 `OutputFormat::PageJson`（`page-json@1`）；`markdown` 是显式降级并强制 warning；契约 blocking 失败扣留页面（占位、保留 `validation_items`、不写 IR 侧车）。
 - **ADR-005**：13 种 `DocKind` 已定义，规划器目前只产出 Overview / Architecture / Module；根清单仓库根页固定映射为 Overview（无独立 Architecture 页）；占位检测、旧扁平 `wiki/` 迁移均未做。
 

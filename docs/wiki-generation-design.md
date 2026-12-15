@@ -78,7 +78,12 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 
 ### 2.5 页面模板与两阶段合成
 
-- `core/document/page_template.mbt` 的 `apply_page_template` 在渲染前保证：H1、紧随 H1 的 `Toc`、当前 DocKind 的全部必需章节（缺失时追加 `待补充：<章节>。` 占位段落）、需图类型（Architecture/Module/Flow）缺失时的兜底 Mermaid 骨架（若页面有 evidence，会绑定首个 evidence id）。生成的 IR 侧车保存的是**模板应用后的 IR**，保证 `validate --strict` 校验与实际渲染一致。
+- `core/document/page_template.mbt` 的 `apply_page_template` 在渲染前把页面归一为确定性结构（ADR-008 方案 C1）：
+  - 第一个 H1 作为页标题；缺失时按 `page_id`/DocKind 合成，模型的额外 H1 降级为 H2 章节；`Toc` 紧随 H1（仅保留一个）。
+  - H1/TOC 之后按 H2 分区：首个 H2 之前的内容作为**前言**原样保留；必需章节按 `DocKind::required_sections()` 的**固定顺序**输出，标题规范化为系统名称，同名章节合并到首次出现位置，缺失章节补 `待补充：<章节>。` 占位段落。
+  - 额外章节（含降级 H1）一律移入页末唯一的 `补充说明` 附录，按首次出现顺序成为 H3 子节，保证附录是最后一个 H2 分组；模型自带的 `补充说明` 直接合并进该容器，不产生第二个同名附录。
+  - Mermaid 图随其所属章节移动；需图类型完全无图时仍追加兜底骨架（若页面有 evidence，会绑定首个 evidence id）。“系统图升主图”的图来源优先级属 C2，本次未改。
+  - 生成的 IR 侧车保存的是**模板应用后的 IR**，保证 `validate --strict` 校验与实际渲染一致。
 - **两阶段合成**（L1-6）：`generate.mbt` 的 `synthesis_rank` 在就绪节点间重排：Module/Layer 先于 Architecture，最后 Overview（不破坏 DAG、不因模块失败阻塞架构页）；`module_page_summary` 从已接受页面提取最多 3 行 / 240 字符的确定性摘要；`phase_context_for_page` 向 Architecture 注入模块摘要与依赖边、向 Overview 注入模块/架构摘要与依赖边。`generate` 与 `update` 两条路径共用。
 - 根清单仓库的根包固定为 `Overview`，因此这类仓库当前不产出独立 Architecture 页。
 
@@ -148,15 +153,17 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 
 `validate_page_contract(page, doc_kind, markdown?, context?, evidence?, available_sources?)`（`core/document/page_contract.mbt`）检查：
 
-- 必需章节存在（中文规范 + 英文别名）；
-- 最小图数，且每个 Mermaid 图至少携带 1 个 evidence id；
+- 必需章节以 **H2** 出现在正文（中文规范 + 英文别名）；只出现在 `补充说明` 附录内的章节不算满足；
+- 正文 H2 序列与 `DocKind::required_sections()` 完全一致：缺失 → `contract_missing_section`，顺序不符 → `contract_section_order`，附录之外的额外章节 → `contract_unexpected_section`；
+- `补充说明` 附录存在时必须是**唯一且最后**的 H2 分组，否则 `contract_appendix_misplaced`；
+- 最小图数（Architecture/Module/Flow ≥1，其余 0），且每个 Mermaid 图至少携带 1 个 evidence id；“Architecture 必须系统图”属 C2；
 - 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）；
-- 正文最小字符数（按 Unicode 标量值计数），**统计时剔除渲染器占位段落**（`待补充：<章节>。`），占位不能用来凑字数；
+- 正文字数下限（按 Unicode 标量值计数）：**只统计必需章节内的文本**，H1/TOC/前言/附录不计入，且剔除渲染器占位段落（`待补充：<章节>。`），占位不能用来凑字数；
 - 占位段落单独产出非阻断 warning `contract_placeholder_sections`（detail 只含数量与章节名，不含模型正文）；它进入生成侧 `validation.items`（`generate` 成功、写 warning），但 `--strict` 视为失败；
 - `toc` block 存在，且渲染 TOC 与页面实际标题一致；
 - 提供 `markdown`/`context` 时校验渲染出的 frontmatter。
 
-错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch`；warning 码：`contract_placeholder_sections`。
+错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch / contract_section_order / contract_unexpected_section / contract_appendix_misplaced`；warning 码：`contract_placeholder_sections`。新增 code 均为 blocking，并已接入 `api:session.is_page_contract_code` 与 strict 诊断分类（`api:session` 仅 additive）。
 
 ### 5.3 `mw validate` 与 `--strict`
 
@@ -164,7 +171,7 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 - `--strict` 额外要求：warnings 为 0、无 `unverified` 页面、内容页 frontmatter 形状合法、**每个有可解析 IR 侧车的内容页通过页面契约**。
 - 页面契约的非阻断 warning 也纳入 strict：`@session.page_contract_warnings`（additive accessor，`page_contract_errors` 行为不变）返回占位段落等契约 warning，strict 将其与契约错误一同记为 `error: contract:` 并计 `error_pages`（exit 6）。因此 `generate` 不阻断、`--strict` 阻断的语义对占位页成立。
 - strict 下 `DocKind` 由树路径确定性推导（`overview`→Overview、`modules/**`→Module、`architecture/**`→Architecture、`layers/flows/api/config/ops/testing/glossary/faq/coverage/index` 同步映射；旧扁平页回退 IR `page_id`：`overview`→Overview，其余→Module）。
-- 失败输出 `error: contract: <page>: <detail>`，计入 `error_pages` 并以 **exit 6** 结束。`SUMMARY.md`、`coverage.md`、`wiki.md` 与目录索引页不算内容页（跳过页面级校验，但仍可出现在链接允许清单中）。
+- 失败输出 `error: contract: <page>: <detail>`，计入 `error_pages` 并以 **exit 6** 结束。章节顺序/附录边界等新增契约 code 与既有契约错误走同一诊断路径。`SUMMARY.md`、`coverage.md`、`wiki.md` 与目录索引页不算内容页（跳过页面级校验，但仍可出现在链接允许清单中）。
 - 契约失败页的 `validation_items` 保留原文；strict validate 从 `.moonwiki/ir/` 侧车与重建的证据池计算可用源数。
 
 ## 6. 产物与报告扩展

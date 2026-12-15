@@ -268,13 +268,28 @@ fn selfrun_contract_padding() -> String {
 fn selfrun_json_page(user : String) -> String {
   let bindings = selfrun_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body. " +
     selfrun_contract_padding() +
     "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Core components.\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Quick start.\"}"
+    "{\"type\":\"paragraph\",\"text\":\"Quick start.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Positioning and responsibilities. " +
+    selfrun_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {

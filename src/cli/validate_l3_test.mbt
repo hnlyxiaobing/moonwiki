@@ -115,6 +115,19 @@ fn vl3_contract_padding() -> String {
 }
 
 ///|
+/// Per-section filler so every required heading carries enough body text for
+/// the largest kind minimum after templating.
+fn vl3_section_padding() -> String {
+  let mut out = ""
+  let mut i = 0
+  while i < 2200 {
+    out = out + "x"
+    i = i + 1
+  }
+  out
+}
+
+///|
 /// Every required section of every DocKind, so a generated fixture page is
 /// complete (no renderer placeholder paragraphs) whichever kind its output
 /// path maps to.
@@ -133,14 +146,14 @@ fn vl3_all_required_sections() -> Array[String] {
 ///|
 fn vl3_json_page(user : String) -> String {
   let bindings = vl3_evidence_bindings(user)
-  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Strict validation fixture body. " +
-    vl3_contract_padding() +
-    "\"}"
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}"
   for section in vl3_all_required_sections() {
     blocks = blocks +
       ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
       section +
+      "\"}" +
+      ",{\"type\":\"paragraph\",\"text\":\"" +
+      vl3_section_padding() +
       "\"}"
   }
   let mut cited = 0
@@ -169,6 +182,7 @@ fn vl3_json_page(user : String) -> String {
 fn vl3_placeholder_page(user : String) -> String {
   let bindings = vl3_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Strict validation fixture body. " +
     vl3_contract_padding() +
     "\"}"
@@ -549,5 +563,71 @@ test "validate --strict fails a generated placeholder page with exit 6" {
   )
   assert_true(ac_lines_contain(out2, "is_ok: false"), msg=ac_dump(out2))
   assert_true(ac_lines_contain(out2, "error_pages: 1"), msg=ac_dump(out2))
+  session.close()
+}
+
+///|
+test "validate --strict reports a page whose sections are out of order" {
+  let session = vl3_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let body = "# P\n\n**目录**\n\n- P\n  - 核心组件\n  - 项目概览\n  - 快速开始\n\nBody.\n"
+  files.push(
+    ("wiki/overview/overview.md", VL3_CANONICAL_FRONTMATTER + "\n" + body),
+  )
+  let mut pad = ""
+  let mut i = 0
+  while i < 4200 {
+    pad = pad + "文"
+    i = i + 1
+  }
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"P\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    pad +
+    "\"}"
+  let mut cited = 0
+  while cited < 5 {
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源 " +
+      cited.to_string() +
+      "。\",\"evidence_ids\":[\"ev_" +
+      (cited + 1).to_string() +
+      "\"]}"
+    cited = cited + 1
+  }
+  files.push(
+    (
+      ".moonwiki/ir/overview/overview.json",
+      "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+      blocks +
+      "]}",
+    ),
+  )
+  let (io, out, err) = @cli.capturing_stdio()
+  let strict = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
+    fs,
+    session,
+    io,
+  )
+  assert_true(
+    @cli.exit_code_of(strict) == 6,
+    msg="out-of-order contract failure maps to exit 6, got " +
+      @cli.exit_code_of(strict).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "error: contract:"),
+    msg="contract failure is reported explicitly: " + ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "required order"),
+    msg="section order failure is named: " + ac_dump(err),
+  )
+  assert_true(ac_lines_contain(out, "is_ok: false"), msg=ac_dump(out))
   session.close()
 }

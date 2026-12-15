@@ -5,14 +5,14 @@
 ## 1. 快照
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.4**；mooncakes `hnlyxiaobing/moonwiki@0.1.4` 已发布（registry 200 OK，提交 `8913687`）。
-- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1703 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1716 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档整理后重跑）：exit 0，`eligible_files=736`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility 18/25 (72%)` 警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
 
 ## 2. 已实现能力
 
 - **生成协议**：默认 `OutputFormat::PageJson`（`page-json@1`，发送 `PAGE_IR_SCHEMA` 与严格提示词）；显式 `--output-format markdown` 才降级（强制告警，`references/frontmatter/contract` 记 `not_run`）。
-- **页面模型**：13 种 `DocKind`；页面模板保证 H1/Toc/必需章节/兜底图；页面提示词按页注入证据作用域、include reason 与两阶段合成摘要。
+- **页面模型**：13 种 `DocKind`；页面模板（ADR-008 C1）把 H1/TOC、必需章节固定顺序、`补充说明` 附录与兜底图归一为确定性结构，额外 H2/H1 只进附录；页面提示词按页注入证据作用域、include reason 与两阶段合成摘要。
 - **文档树与布局**：`overview`、`architecture/<root>`、`modules/<root>` 树形页面；嵌套 `SUMMARY.md`、目录索引页、`--single-file` 的 `wiki.md`；`.moonwiki/ir/` 侧车镜像树路径。
 - **证据与引用**：按页作用域 + BM25/结构排序 + 来源多样性；围栏证据头含 `id/path/lines/lang/symbol`；`LinkResolver` 支持 `relative/remote/none` 并由系统注入链接；frontmatter 9 字段系统注入；敏感扫描在选块后执行并按文件聚合分级。
 - **校验门禁**：PageJson 分支真实执行 links/references/mermaid/frontmatter/contract 五类校验；blocking 失败扣留页面（占位 + warning + 保留 `validation_items`）；占位章节段落产出非阻断 `contract_placeholder_sections` warning（字数下限剔除占位），生成不阻断、`--strict` 阻断；PageJson 单个非法 Mermaid 由 additive `PageIr::parse_json_recovering` 单图降级（warning + 原文保留），不再整页扣留；`mw validate --strict` 执行引用/frontmatter/页面契约校验并在失败时 exit 6；`report.json` 含 `validation.contract` 与 `not_run`。
@@ -32,7 +32,7 @@
 | L1-3 / L1-4 / L1-5 / L1-6 / L1-7 | **已完成** | DocKind；路径式文档树与嵌套 SUMMARY；页面模板；两阶段合成（模块摘要 + 依赖边注入 Architecture/Overview）；8 类 role 分类与过滤 |
 | L1-8 | **部分完成** | thin 包合并（≤1 文件、≤4 KiB）与 `max_deep_packages` 生效、计入 `package_visibility`；**厚包按子目录/符号簇拆分未实现**，thin 阈值未配置化 |
 | L2-1～L2-4、L2-6、L2-7 | **已完成** | 默认 PageJson；PageIr 10 种 block 严格解析；LinkResolver 引用渲染；9 字段 frontmatter 严格/shape 校验；坏图修复/降级；TOC/嵌套导航/目录索引 |
-| L2-5 / L2-8 | **部分完成** | 结构图仅作兜底骨架（模型自带合法图仍保留）；证据 `symbol=` 头 + 代码符号边界切块；**长文档未按章节/符号切块**，无符号表/引用图抽取 |
+| L2-5 / L2-8 | **部分完成** | C1 已完成：页内章节固定顺序 + `补充说明` 附录 + 字数剔除占位与附录；**C2 系统图升主图未启动**（结构图仍仅作兜底骨架，模型自带合法图仍保留）；证据 `symbol=` 头 + 代码符号边界切块；**长文档未按章节/符号切块**，无符号表/引用图抽取 |
 | L3-1～L3-6 | **已完成** | 校验进入生成门禁 + `validate --strict`；契约校验接入真实门禁（生成扣留 + strict exit 6）；占位段落检测（warning + 字数剔除 + strict 阻断）；documented 覆盖；包可见性；引用质量指标（仅报告，不设阈值门禁）；warning_groups 与 coverage.md 降噪 |
 | L4-1～L4-4 | **未开始** | rubric 入门禁、固定基准集、repowiki 同口径对比、人工抽样 |
 
@@ -40,11 +40,12 @@
 
 **离线验证（当前代码，2026-12-15）**
 
-- `moon test` 1703 passed；`gate.mbtx` PASS；依赖审计 24 packages/0 violations。
+- `moon test` 1716 passed；`gate.mbtx` PASS；依赖审计 24 packages/0 violations。
 - 离线 dry-run 见 §1；`--out wiki/v2` 嵌套输出生成 + `mw validate --out wiki/v2 --strict` 通过；绝对/外部 `--out` 在默认 `relative` 链接下 exit 2 拒绝（`--source-links none` 可放宽，`remote` 当前 CLI 会被拒绝）。
 - PageJson 契约失败页被扣留回归（占位、warning、`validation_items` 含 `contract_too_short`、原正文不发布）；`validate --strict` 契约失败 exit 6 回归。
 - P0-1 回归（2026-12-15）：占位页生成成功且 `validation_items` 含 `contract_placeholder_sections`（Warning）、正文过短判定的字符数剔除占位；`mw validate --strict` 对占位页 exit 6、普通 `validate` 仍 exit 0。
 - P0-2 回归（2026-12-15）：PageJson 单个非法 Mermaid → 页面 success + `mermaid diagram degraded to text after validation failure (1)` warning + callout/`text` fence 保留原文，页面内无非法 mermaid 围栏，IR 侧车仍可严格解析；非法图叠加臆造 evidence id 仍以 `invalid-references` 整页扣留；合法图页面输出不变。
+- C1 回归（ADR-008，2026-12-15）：乱序/缺章/额外 H2/H1 的 PageJson 经模板归一为固定章节顺序，额外章节进入末尾 `补充说明`（H3 子节）；契约新增 `contract_section_order / contract_unexpected_section / contract_appendix_misplaced`，字数只统计必需章节（不含 H1/TOC/前言/附录，剔除占位）；乱序 IR 侧车在 `mw validate --strict` 下 exit 6 并输出 `error: contract:`。
 - 性能第一批（2026-12-14）：`normalize_newlines` 4.7 MB LF 实测 4.65 ms；1.96 MB 夹具 `index rebuild` 1053.26 s → 1.80 s（≈585x），产物字节一致；本仓库 530 文件约 50 s，剩余瓶颈为逐文件 git 子进程。
 
 **历史真实链路证据（v0.1.0/v0.1.1 时期，早于 PageJson 默认协议与契约门禁，不能作为当前真实模型质量证明）**
@@ -62,6 +63,7 @@
 - 规划器当前只产出 `Overview` / `Architecture` / `Module`；Flow/Api/Config/Ops/Testing/Glossary/Faq/Coverage/Index 仅枚举/契约/模板就绪，未由规划器生成。
 - 根清单仓库根页固定映射为 `Overview`，不产出独立 `Architecture` 页。
 - 模板会在模型缺章节时补 `待补充：…` 占位段落；契约现在检测占位段落（warning `contract_placeholder_sections`，字数下限剔除占位，`--strict` 阻断），但尚未设置占位占比阈值或逐章节内容最低要求。
+- 页内结构（C1）已是系统决定：必需章节固定顺序、额外章节只进末尾 `补充说明`（H3 子节）、字数只统计必需章节；**C2 未启动**——系统依赖图仍只作兜底骨架，模型自带合法图优先。结构变化会改变渲染字节，**已存在工作区需一次性全量重生成**（如 `mw update --force` 或重建 state），否则未失效旧页会与新契约/新结构混存。
 - 厚包不拆页；thin 阈值固定为 1 文件/4 KiB；`role` 为路径启发式，不消费 `.moonwiki.toml` 角色语义开关。
 - 包可见性 <100% 只告警不阻断；默认 auto 18 页下自仓为 18/25（72%），需 `--max-pages 30` 才 25/25。
 

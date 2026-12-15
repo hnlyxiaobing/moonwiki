@@ -6,11 +6,23 @@
 - [src/api/spi/fake_run_control.mbt](file://src/api/spi/fake_run_control.mbt)
 - [src/api/session/run_control.mbt](file://src/api/session/run_control.mbt)
 - [src/cli/json.mbt](file://src/cli/json.mbt)
+- [src/cli/progress.mbt](file://src/cli/progress.mbt)
+- [src/cli/warnings.mbt](file://src/cli/warnings.mbt)
 - [src/app/usecases/pipeline.mbt](file://src/app/usecases/pipeline.mbt)
-- [src/app/usecases/update.mbt](file://src/app/usecases/update.mbt)
-- [src/app/usecases/index.mbt](file://src/app/usecases/index.mbt)
-- [docs/icr-gitaccess-cancel.md](file://docs/icr-gitaccess-cancel.md)
+- [src/app/usecases/generate.mbt](file://src/app/usecases/generate.mbt)
+- [docs/optimization/generate-status-feedback-plan.md](file://docs/optimization/generate-status-feedback-plan.md)
+- [docs/optimization/generate-status-feedback-delivery.md](file://docs/optimization/generate-status-feedback-delivery.md)
 </cite>
+
+## 更新摘要
+
+RunControl SPI 的文档已根据“增强进度报告能力、结构化状态反馈、JSON 事件流和长运行操作错误处理”的实际落地代码更新：
+
+- `RunEventPayload` 仍保持文本、阶段、用量、指标和错误五种负载，但应用层现在通过共享单调序列计数器发出大量新增 `generate.phase.*`、`page.start/done/failed`、`generate.metric`、`update.*`、`index.export.progress` 等稳定 `kind`。
+- CLI 不再只实现 `JsonProgressSink`；人类模式使用 `HumanProgressSink` 把事件渲染为带 `elapsed`、ETA、页面 k/N 和重试信息的里程碑行，并通过独立 `Stdio.status` 通道输出。
+- `--json` 路径由 `JsonProgressSink` 注入纳秒时间戳并防御性重编号 `seq`，使同一 `run_id` 内 NDJSON 的 `ts` 非空、`seq` 严格单调。
+- 取消语义、`CancellationToken`、`CancelRegistration` 与 `RunControl[P, C]` 包契约未发生破坏性变化，但取消检查点被显式放在快照收集、清单读取、分块读取和模型尝试等关键位置。
+- 告警与敏感扫描从逐条 warning 降级为聚合计数，CLI 提供 `WarningClass`、`visible_warnings`、`emit_warnings` 和 `emit_sensitive_verbose_line`，保证可操作告警恰好打印一次。
 
 ## 目录
 
@@ -28,11 +40,11 @@
 
 RunControl SPI 是 MoonBit Wiki 生成与索引流程中“运行控制”的契约边界。它把三类能力解耦为可替换、可测试、可审计的接口：
 
-- **进度事件**：以 `RunEvent` 和 `ProgressSink` 描述单调递增的运行进度、模型用量、指标、错误和阶段结束等关键事件。
+- **进度事件**：以 `RunEvent` 和 `RunEventPayload` 描述单调递增的运行进度、模型用量、指标、错误、阶段边界和页面生命周期；`ProgressSink` 负责把这些事件交给具体运行时。
 - **取消令牌**：以 `CancellationToken` 和 `CancelRegistration` 表达一次运行的生命周期取消、回调注册与幂等注销。
 - **运行控制包**：以 `RunControl[P, C]` 把“本次运行应该向哪里发送进度”和“如何取消本次运行”组合成一个按运行隔离的句柄。
 
-该接口的目标是让 CLI、Web UI、后台服务以及离线评测都能实现自己的进度输出、取消传播和资源监控，同时保证关键事件不会静默丢失、取消语义清晰、状态同步可验证。
+当前仓库已经实现了两条消费路径：`--json` 模式下通过 `JsonProgressSink` 输出结构化 NDJSON 事件流，人类模式下通过 `HumanProgressSink` 输出带耗时、ETA 和页面进度的里程碑行。两者都遵守同一个 SPI，因此 CLI、Web UI、后台服务以及离线评测可以各自实现自己的进度输出、取消传播和资源监控，同时保证关键事件不会静默丢失、取消语义清晰、状态同步可验证。
 
 ## 项目结构
 
@@ -43,38 +55,43 @@ RunControl 相关代码分布在四个职责清晰的层次：
 | SPI 契约层 | `src/api/spi/run_control.mbt` | 定义 `RunEvent`、`RunEventPayload`、`ProgressSink`、`CancellationToken`、`CancelRegistration` |
 | SPI 假实现层 | `src/api/spi/fake_run_control.mbt` | 提供 `FakeCancellationToken` 和 `RecordingProgressSink`，用于离线测试 |
 | Session 适配层 | `src/api/session/run_control.mbt` | 定义按运行隔离的 `RunControl[P, C]` 包 |
-| 消费方实现 | `src/cli/json.mbt`、`src/app/usecases/pipeline.mbt` 等 | 实现进度输出、取消检查、预算与资源纪律 |
+| CLI 与用例实现 | `src/cli/json.mbt`、`src/cli/progress.mbt`、`src/cli/warnings.mbt`、`src/app/usecases/pipeline.mbt`、`src/app/usecases/generate.mbt` | 实现 JSON 事件流、人类状态渲染、告警分类、取消检查点和结构化进度事件 |
 
 ```mermaid
 graph TB
 SPI["SPI 契约<br/>src/api/spi/run_control.mbt"]
 Fake["SPI 假实现<br/>src/api/spi/fake_run_control.mbt"]
 Session["Session 运行控制包<br/>src/api/session/run_control.mbt"]
-Pipeline["用例管道<br/>src/app/usecases/pipeline.mbt"]
-Update["更新用例<br/>src/app/usecases/update.mbt"]
-Index["索引用例<br/>src/app/usecases/index.mbt"]
-CLI["CLI NDJSON 输出<br/>src/cli/json.mbt"]
+Pipeline["共享管道<br/>src/app/usecases/pipeline.mbt"]
+Generate["生成用例<br/>src/app/usecases/generate.mbt"]
+JsonSink["JSON 事件流<br/>src/cli/json.mbt"]
+HumanSink["人类状态渲染器<br/>src/cli/progress.mbt"]
+Warnings["告警分类与单点输出<br/>src/cli/warnings.mbt"]
 SPI --> Session
 SPI --> Pipeline
-SPI --> Update
-SPI --> Index
-SPI --> CLI
+SPI --> Generate
+SPI --> JsonSink
+SPI --> HumanSink
 Fake --> SPI
 Session --> Pipeline
-Session --> Update
-Session --> Index
-CLI --> SPI
+Session --> Generate
+Pipeline --> JsonSink
+Pipeline --> HumanSink
+Pipeline --> Warnings
 ```
 
 **图表来源**
 - [src/api/spi/run_control.mbt:1-138](file://src/api/spi/run_control.mbt#L1-L138)
 - [src/api/spi/fake_run_control.mbt:1-179](file://src/api/spi/fake_run_control.mbt#L1-L179)
 - [src/api/session/run_control.mbt:1-31](file://src/api/session/run_control.mbt#L1-L31)
-- [src/cli/json.mbt:1-264](file://src/cli/json.mbt#L1-L264)
-- [src/app/usecases/pipeline.mbt:1-396](file://src/app/usecases/pipeline.mbt#L1-L396)
+- [src/cli/json.mbt:1-329](file://src/cli/json.mbt#L1-L329)
+- [src/cli/progress.mbt:1-635](file://src/cli/progress.mbt#L1-L635)
+- [src/cli/warnings.mbt:1-152](file://src/cli/warnings.mbt#L1-L152)
+- [src/app/usecases/pipeline.mbt:1-578](file://src/app/usecases/pipeline.mbt#L1-L578)
+- [src/app/usecases/generate.mbt:1-200](file://src/app/usecases/generate.mbt#L1-L200)
 
 **章节来源**
-- [src/api/spi/run_control.mbt:1-138](file://src/api/spi/run_control.mbt#L1-L138)
+- [src/api/spi/run_control.mbt:1-138](file://src/api/sppi/run_control.mbt#L1-L138)
 - [src/api/spi/fake_run_control.mbt:1-179](file://src/api/spi/fake_run_control.mbt#L1-L179)
 - [src/api/session/run_control.mbt:1-31](file://src/api/session/run_control.mbt#L1-L31)
 
@@ -146,7 +163,7 @@ RunControl SPI 处于领域逻辑与外部运行时之间。领域层通过 `api
 ```mermaid
 graph TB
 subgraph "调用方"
-CLI["CLI<br/>src/cli/json.mbt"]
+CLI["CLI<br/>src/cli/json.mbt / src/cli/progress.mbt / src/cli/warnings.mbt"]
 Web["Web UI 或后台服务<br/>未在本仓库直接实现"]
 Test["离线测试<br/>src/api/spi/fake_run_control.mbt"]
 end
@@ -175,14 +192,15 @@ Pipeline --> Runner
 **图表来源**
 - [src/api/spi/run_control.mbt:1-138](file://src/api/spi/run_control.mbt#L1-L138)
 - [src/api/session/run_control.mbt:1-31](file://src/api/session/run_control.mbt#L1-L31)
-- [src/cli/json.mbt:1-264](file://src/cli/json.mbt#L1-L264)
-- [src/app/usecases/pipeline.mbt:1-396](file://src/app/usecases/pipeline.mbt#L1-L396)
+- [src/cli/json.mbt:1-329](file://src/cli/json.mbt#L1-L329)
+- [src/cli/progress.mbt:1-635](file://src/cli/progress.mbt#L1-L635)
+- [src/app/usecases/pipeline.mbt:1-578](file://src/app/usecases/pipeline.mbt#L1-L578)
 
 ## 详细组件分析
 
 ### 进度事件的生命周期
 
-进度事件从领域逻辑产生，经过 `ProgressSink` 到达具体输出。CLI 使用 `JsonProgressSink` 把每个事件序列化为一条 NDJSON 行；测试使用 `RecordingProgressSink` 记录事件并可选择在指定位置注入失败。
+进度事件从领域逻辑产生，经过 `ProgressSink` 到达具体输出。CLI 使用 `JsonProgressSink` 把每个事件序列化为一条 NDJSON 行；人类模式使用 `HumanProgressSink` 渲染里程碑行；测试使用 `RecordingProgressSink` 记录事件并可选择在指定位置注入失败。
 
 ```mermaid
 flowchart TD
@@ -202,20 +220,50 @@ Abort --> End
 **图表来源**
 - [src/api/spi/run_control.mbt:42-59](file://src/api/spi/run_control.mbt#L42-L59)
 - [src/api/spi/run_control.mbt:90-100](file://src/api/spi/run_control.mbt#L90-L100)
-- [src/cli/json.mbt:103-140](file://src/cli/json.mbt#L103-L140)
-- [src/cli/json.mbt:246-264](file://src/cli/json.mbt#L246-L264)
+- [src/cli/json.mbt:103-159](file://src/cli/json.mbt#L103-L159)
+- [src/cli/json.mbt:305-328](file://src/cli/json.mbt#L305-L328)
+- [src/cli/progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [src/api/spi/fake_run_control.mbt:159-179](file://src/api/spi/fake_run_control.mbt#L159-L179)
 
-#### CLI 中的进度输出
+#### CLI 中的 JSON 事件流
 
 CLI 的 `--json` 模式要求标准输出只包含 NDJSON 行，诊断和警告走标准错误。`ndjson_of_event` 把 `RunEvent` 转换为 JSON 对象，包含 `kind`、`run_id`、`seq`、`ts` 和 `payload`。
 
-`JsonProgressSink` 同步写出每条事件。同步写意味着慢消费者会产生背压，失败写入会暴露给调用方，关键事件不会被静默丢弃。
+`JsonProgressSink` 同步写出每条事件，并在内部做防御性序列号重编号：如果收到重复或回退的 `sequence`，就把它提升到 `last_seq + 1`。生产构建还会把毫秒时钟换算成纳秒时间戳，使 `ts` 不再是恒定的 `null`。
 
 **章节来源**
 - [src/cli/json.mbt:1-10](file://src/cli/json.mbt#L1-L10)
-- [src/cli/json.mbt:103-140](file://src/cli/json.mbt#L103-L140)
-- [src/cli/json.mbt:246-264](file://src/cli/json.mbt#L246-L264)
+- [src/cli/json.mbt:103-159](file://src/cli/json.mbt#L103-L159)
+- [src/cli/json.mbt:281-328](file://src/cli/json.mbt#L281-L328)
+
+#### 人类模式中的结构化状态反馈
+
+`HumanProgressSink` 是 `ProgressSink` 的人类可读实现。它维护当前阶段、计划页数、当前页序号、已完成页数、最近最多三个页面耗时样本和索引导出总数，并把事件渲染为带 `elapsed`、ETA 和页面 k/N 的里程碑行。
+
+它识别的稳定事件包括：
+
+- `generate.phase.start` / `generate.phase.done` 与 `update.phase.start` / `update.phase.done`；
+- `generate.metric` / `update.metric`，例如 `pages_total`、`eligible_files`、`chunks_total`、`files_total`、`files_done`；
+- `index.export.start`、`index.export.done`、`index.export.progress`；
+- `page.start`、`page.done`、`page.failed` 及其 `update.*` 变体；
+- `model.retry` 和 `model.failed`，解析稳定的 `key=value` 文本。
+
+ETA 遵循诚实规则：没有完成页样本时显示 `remaining: estimating`，有样本且仍有剩余页面时显示基于最近三个页面的近似剩余时间，全部完成后不再显示 ETA。
+
+**章节来源**
+- [src/cli/progress.mbt:203-258](file://src/cli/progress.mbt#L203-L258)
+- [src/cli/progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [src/cli/progress.mbt:436-558](file://src/cli/progress.mbt#L436-L558)
+- [src/cli/progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
+
+#### 告警分类与单点输出
+
+`warnings.mbt` 把 warning 分为 `Actionable`、`VerboseOnly` 和 `InternalOnly` 三类。敏感扫描逐条命中、空白行和控制字符行归为 `InternalOnly`；`pricing:` 和 `config:` 诊断归为 `VerboseOnly`；其余可操作告警归为 `Actionable`。
+
+`visible_warnings` 执行过滤、去重并保持首次出现顺序；`emit_warnings` 是唯一向 stderr 输出告警的入口；`emit_sensitive_verbose_line` 在 `--verbose` 下输出一行仅含计数的敏感扫描汇总，不携带证据 id、路径、偏移或密钥。
+
+**章节来源**
+- [src/cli/warnings.mbt:1-152](file://src/cli/warnings.mbt#L1-L152)
 
 #### 测试中的进度记录
 
@@ -258,23 +306,23 @@ stateDiagram-v2
 
 **章节来源**
 - [src/app/usecases/pipeline.mbt:15-40](file://src/app/usecases/pipeline.mbt#L15-L40)
-- [src/app/usecases/pipeline.mbt:66-99](file://src/app/usecases/pipeline.mbt#L66-L99)
-- [src/app/usecases/pipeline.mbt:197-227](file://src/app/usecases/pipeline.mbt#L197-L227)
-- [src/app/usecases/pipeline.mbt:257-312](file://src/app/usecases/pipeline.mbt#L257-L312)
-- [src/app/usecases/pipeline.mbt:343-379](file://src/app/usecases/pipeline.mbt#L343-L379)
+- [src/app/usecases/pipeline.mbt:248-281](file://src/app/usecases/pipeline.mbt#L248-L281)
+- [src/app/usecases/pipeline.mbt:379-409](file://src/app/usecases/pipeline.mbt#L379-L409)
+- [src/app/usecases/pipeline.mbt:439-494](file://src/app/usecases/pipeline.mbt#L439-L494)
+- [src/app/usecases/pipeline.mbt:525-561](file://src/app/usecases/pipeline.mbt#L525-L561)
 
 #### 取消与预算的关系
 
 模型尝试遵循“预留、调用、结算或取消预留”的预算纪律。如果模型调用失败或被取消，预留的 token 和成本会被释放，避免账本泄漏。
 
 **章节来源**
-- [src/app/usecases/pipeline.mbt:323-379](file://src/app/usecases/pipeline.mbt#L323-L379)
+- [src/app/usecases/pipeline.mbt:525-561](file://src/app/usecases/pipeline.mbt#L525-L561)
 
 ### 状态同步机制
 
 RunControl 的状态同步主要通过三种机制完成：
 
-1. **单调序列号**：`RunEvent.sequence` 在同一 `run_id` 内单调递增，消费者可以据此判断事件顺序。
+1. **单调序列号**：`RunEvent.sequence` 在同一 `run_id` 内单调递增。生成用例使用共享可变 `seq` 数组，阶段、指标、页面开始、页面终态、重试和失败事件都从同一计数器分配。
 2. **取消状态查询**：`is_cancelled` 是纯查询，调用方在合适位置轮询，避免强耦合异步通知。
 3. **结果传播**：`ProgressSink::emit` 返回 `Result`，关键事件失败时立即向上传播，而不是吞掉错误。
 
@@ -283,18 +331,28 @@ RunControl 的状态同步主要通过三种机制完成：
 **章节来源**
 - [src/api/spi/run_control.mbt:27-59](file://src/api/spi/run_control.mbt#L27-L59)
 - [src/app/usecases/pipeline.mbt:27-40](file://src/app/usecases/pipeline.mbt#L27-L40)
+- [src/app/usecases/generate.mbt:48-58](file://src/app/usecases/generate.mbt#L48-L58)
 
 ### 不同运行环境的实现示例
 
 #### CLI 环境
 
-CLI 通过 `JsonProgressSink` 把 `RunEvent` 转为 NDJSON。它不实现业务规则，只做事件呈现。最终摘要如 `generate_finished_json`、`validate_finished_json`、`search_finished_json`、`index_finished_json` 也通过同一通道输出。
+CLI 同时提供两种进度输出：
+
+- `--json` 模式使用 `JsonProgressSink`，把 `RunEvent` 转为 NDJSON，并注入纳秒时间戳、防御性重编号 `seq`；
+- 人类模式使用 `HumanProgressSink`，把事件渲染为带 `elapsed`、ETA、页面 k/N 和重试信息的里程碑行，输出到 `Stdio.status`；
+- 告警统一通过 `emit_warnings` 输出，敏感扫描详情默认不进入终端，`--verbose` 下只输出聚合计数。
+
+最终摘要如 `generate_finished_json`、`validate_finished_json`、`search_finished_json`、`index_finished_json` 也通过同一 JSON 通道输出。
 
 **章节来源**
 - [src/cli/json.mbt:1-10](file://src/cli/json.mbt#L1-L10)
-- [src/cli/json.mbt:103-140](file://src/cli/json.mbt#L103-L140)
-- [src/cli/json.mbt:146-240](file://src/cli/json.mbt#L146-L240)
-- [src/cli/json.mbt:246-264](file://src/cli/json.mbt#L246-L264)
+- [src/cli/json.mbt:103-159](file://src/cli/json.mbt#L103-L159)
+- [src/cli/json.mbt:165-259](file://src/cli/json.mbt#L165-L259)
+- [src/cli/json.mbt:281-328](file://src/cli/json.mbt#L281-L328)
+- [src/cli/progress.mbt:203-424](file://src/cli/progress.mbt#L203-L424)
+- [src/cli/progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
+- [src/cli/warnings.mbt:106-152](file://src/cli/warnings.mbt#L106-L152)
 
 #### Web UI 或后台服务
 
@@ -324,42 +382,30 @@ SPI["src/api/spi/run_control.mbt"]
 Fake["src/api/spi/fake_run_control.mbt"]
 Session["src/api/session/run_control.mbt"]
 Pipeline["src/app/usecases/pipeline.mbt"]
-Update["src/app/usecases/update.mbt"]
-Index["src/app/usecases/index.mbt"]
-CLI["src/cli/json.mbt"]
+Generate["src/app/usecases/generate.mbt"]
+JsonSink["src/cli/json.mbt"]
+HumanSink["src/cli/progress.mbt"]
+Warnings["src/cli/warnings.mbt"]
 SPI --> Session
 Fake --> SPI
 Session --> Pipeline
-Session --> Update
-Session --> Index
+Session --> Generate
 SPI --> Pipeline
-SPI --> Update
-SPI --> Index
-SPI --> CLI
+SPI --> Generate
+SPI --> JsonSink
+SPI --> HumanSink
+SPI --> Warnings
 ```
 
 **图表来源**
 - [src/api/spi/run_control.mbt:1-138](file://src/api/spi/run_control.mbt#L1-L138)
 - [src/api/spi/fake_run_control.mbt:1-179](file://src/api/spi/fake_run_control.mbt#L1-L179)
 - [src/api/session/run_control.mbt:1-31](file://src/api/session/run_control.mbt#L1-L31)
-- [src/app/usecases/pipeline.mbt:1-396](file://src/app/usecases/pipeline.mbt#L1-L396)
-- [src/app/usecases/update.mbt:347-371](file://src/app/usecases/update.mbt#L347-L371)
-- [src/app/usecases/index.mbt:55-88](file://src/app/usecases/index.mbt#L55-L88)
-- [src/cli/json.mbt:1-264](file://src/cli/json.mbt#L1-L264)
-
-### 取消能力的已知边界
-
-根据 ICR 裁决记录，`api:spi@v2` 的 `GitAccess` 中：
-
-- `prepare(source, policy, cancel)` 已携带取消令牌；
-- `manifest(snapshot)` 返回有界拉取流，消费者可在批次间检查取消；
-- `read(snapshot, path, byte_limit)` 有字节上限，消费者可在文件循环中检查取消；
-- `compare(previous, current)` 和 `churn(snapshot, window)` 不带取消参数。
-
-这意味着 Ctrl-C 在 `compare` 或 `churn` 的底层 git plumbing 调用期间可能无法打断子进程。当前策略是保持 v2 契约冻结，通过 app/platform 层的非契约手段缓解，而不是升级 SPI。
-
-**章节来源**
-- [docs/icr-gitaccess-cancel.md:1-20](file://docs/icr-gitaccess-cancel.md#L1-L20)
+- [src/app/usecases/pipeline.mbt:1-578](file://src/app/usecases/pipeline.mbt#L1-L578)
+- [src/app/usecases/generate.mbt:1-200](file://src/app/usecases/generate.mbt#L1-L200)
+- [src/cli/json.mbt:1-329](file://src/cli/json.mbt#L1-L329)
+- [src/cli/progress.mbt:1-635](file://src/cli/progress.mbt#L1-L635)
+- [src/cli/warnings.mbt:1-152](file://src/cli/warnings.mbt#L1-L152)
 
 ## 性能与并发考量
 
@@ -373,7 +419,18 @@ SPI --> CLI
 对于 CLI，这通常是期望行为：终端写入慢时应让上游减速，而不是堆积内存。对于 Web UI 或后台服务，建议把 `emit` 包装成非阻塞队列，并在队列满时返回错误或降级日志，避免阻塞主流程。
 
 **章节来源**
-- [src/cli/json.mbt:246-264](file://src/cli/json.mbt#L246-L264)
+- [src/cli/json.mbt:281-328](file://src/cli/json.mbt#L281-L328)
+
+### 人类状态渲染器的开销
+
+`HumanProgressSink` 每次 `emit` 都会读取注入时钟、计算 `elapsed`、维护最多三个页面耗时样本，并按事件 `kind` 分支渲染一行状态。它是每运行一次的新实例，状态完全来自事件流，不缓存跨运行数据。
+
+ETA 计算只涉及最近三个样本的求平均，复杂度恒定；页面标签超过 48 个字符时会中间省略，避免单行过长。
+
+**章节来源**
+- [src/cli/progress.mbt:203-258](file://src/cli/progress.mbt#L203-L258)
+- [src/cli/progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [src/cli/progress.mbt:490-558](file://src/cli/progress.mbt#L490-L558)
 
 ### 取消检查点的开销
 
@@ -386,9 +443,9 @@ SPI --> CLI
 
 **章节来源**
 - [src/app/usecases/pipeline.mbt:15-40](file://src/app/usecases/pipeline.mbt#L15-L40)
-- [src/app/usecases/pipeline.mbt:66-99](file://src/app/usecases/pipeline.mbt#L66-L99)
-- [src/app/usecases/pipeline.mbt:197-227](file://src/app/usecases/pipeline.mbt#L197-L227)
-- [src/app/usecases/pipeline.mbt:257-312](file://src/app/usecases/pipeline.mbt#L257-L312)
+- [src/app/usecases/pipeline.mbt:248-281](file://src/app/usecases/pipeline.mbt#L248-L281)
+- [src/app/usecases/pipeline.mbt:379-409](file://src/app/usecases/pipeline.mbt#L379-L409)
+- [src/app/usecases/pipeline.mbt:439-494](file://src/app/usecases/pipeline.mbt#L439-L494)
 
 ### 并发控制建议
 
@@ -416,7 +473,7 @@ RunControl 本身不直接限制 CPU、内存或网络带宽，但它提供了�
 
 **章节来源**
 - [src/api/spi/run_control.mbt:18-25](file://src/api/spi/run_control.mbt#L18-L25)
-- [src/app/usecases/pipeline.mbt:323-379](file://src/app/usecases/pipeline.mbt#L323-L379)
+- [src/app/usecases/pipeline.mbt:525-561](file://src/app/usecases/pipeline.mbt#L525-L561)
 
 ## 故障排查指南
 
@@ -435,6 +492,16 @@ SPI 注释明确要求：关键事件的 sink 写入失败必须作为 `Err` 暴
 - [src/api/spi/run_control.mbt:42-59](file://src/api/spi/run_control.mbt#L42-L59)
 - [src/api/spi/run_control.mbt:90-100](file://src/api/spi/run_control.mbt#L90-L100)
 
+### JSON 事件缺少时间戳或序列号回退
+
+如果 `--json` 输出中 `ts` 仍是 `null`，检查 `JsonProgressSink` 是否通过 `make_clocked` 注入时钟；如果 `seq` 出现重复或回退，说明上游事件未按共享 `seq` 计数器单调递增，或者 `index.export.*` 等旧路径硬编码了固定序列。
+
+`JsonProgressSink` 会在 sink 内部把回退序列提升到 `last_seq + 1`，因此 NDJSON 最终仍单调，但上游事件构造顺序仍需修复。
+
+**章节来源**
+- [src/cli/json.mbt:281-328](file://src/cli/json.mbt#L281-L328)
+- [src/app/usecases/generate.mbt:48-58](file://src/app/usecases/generate.mbt#L48-L58)
+
 ### 取消不生效
 
 如果取消看起来没有效果，检查：
@@ -442,11 +509,11 @@ SPI 注释明确要求：关键事件的 sink 写入失败必须作为 `Err` 暴
 1. 是否在长循环、I/O 流、模型调用前调用了 `check_cancel`；
 2. 是否调用了 `is_cancelled`；
 3. 是否误以为 `cancel` 会中断正在执行的系统调用；
-4. 是否使用了 `compare` 或 `churn` 这类当前不带取消参数的 API。
+4. 是否使用了当前不带取消参数的 API。
 
 **章节来源**
 - [src/app/usecases/pipeline.mbt:15-40](file://src/app/usecases/pipeline.mbt#L15-L40)
-- [docs/icr-gitaccess-cancel.md:1-20](file://docs/icr-gitaccess-cancel.md#L1-L20)
+- [src/app/usecases/pipeline.mbt:525-561](file://src/app/usecases/pipeline.mbt#L525-L561)
 
 ### 回调重复触发或不再触发
 
@@ -473,17 +540,37 @@ SPI 注释明确要求：关键事件的 sink 写入失败必须作为 `Err` 暴
 3. 重试逻辑是否为每次尝试使用唯一的 `reserve_id`。
 
 **章节来源**
-- [src/app/usecases/pipeline.mbt:323-379](file://src/app/usecases/pipeline.mbt#L323-L379)
+- [src/app/usecases/pipeline.mbt:525-561](file://src/app/usecases/pipeline.mbt#L525-L561)
+
+### 人类模式无进度或 ETA 不正确
+
+如果人类模式没有进度，检查装配层是否使用 `make_human_control` 而非 `RecordingProgressSink`，以及是否启用了 `--no-progress`。如果 ETA 一直显示 `estimating`，说明尚未收到任何 `page.done` 或 `page.failed` 样本；如果 ETA 显示负数或 NaN，应检查 `RunClock` 是否回退。
+
+**章节来源**
+- [src/cli/progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [src/cli/progress.mbt:490-558](file://src/cli/progress.mbt#L490-L558)
+- [src/cli/progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
+
+### 告警重复打印或敏感详情泄露
+
+如果告警重复打印，检查是否有多处调用 `print_warnings` 而没有统一走 `emit_warnings`。如果终端出现 `sensitive kind=` 或 `evidence=`、`path=`、`offset=` 行，说明敏感 finding 仍被塞入 warnings；`classify_warning` 和 `visible_warnings` 应将其归为 `InternalOnly` 并过滤。
+
+**章节来源**
+- [src/cli/warnings.mbt:44-75](file://src/cli/warnings.mbt#L44-L75)
+- [src/cli/warnings.mbt:77-117](file://src/cli/warnings.mbt#L77-L117)
+- [src/cli/warnings.mbt:119-152](file://src/cli/warnings.mbt#L119-L152)
 
 ## 结论
 
-RunControl SPI 用最小且稳定的契约，把运行控制拆分为进度、取消和按运行隔离的控制包。它的关键设计包括：
+RunControl SPI 用最小且稳定的契约，把运行控制拆分为进度、取消和按运行隔离的控制包。当前仓库的实际实现已经显著增强了进度报告能力：
 
-- 进度事件带单调序列号和结构化负载；
+- 进度事件带单调序列号和结构化负载，`RunEventPayload` 仍保持文本、阶段、用量、指标和错误五种变体；
+- 应用层通过共享 `seq` 计数器发出阶段边界、页面生命周期、指标和索引导出进度；
 - 进度写入返回 `Result`，关键错误不可静默丢弃；
 - 取消令牌支持幂等取消、一次性回调和幂等注销；
 - `RunControl[P, C]` 让 Session 与单次运行解耦；
-- CLI、测试和平台适配器都可以实现相同边界；
+- CLI 同时提供 `JsonProgressSink` 的 NDJSON 事件流和 `HumanProgressSink` 的结构化状态反馈；
+- 告警分类、去重和单点输出保证可操作告警恰好打印一次，敏感扫描详情降级为聚合计数；
 - 取消检查点放在 I/O、流和模型调用附近，而不是依赖全局异步运行时。
 
 对于 Web UI 和后台服务，建议在 `ProgressSink::emit` 中实现非阻塞输出，在 `CancellationToken` 中绑定请求或任务上下文，并通过 `RunEventPayload::Metric` 和 `RunEventPayload::Usage` 上报监控指标。对于调试，应优先使用 `RecordingProgressSink` 记录事件顺序，再切换到生产 sink。

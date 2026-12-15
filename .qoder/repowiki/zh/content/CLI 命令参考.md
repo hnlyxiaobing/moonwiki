@@ -10,7 +10,19 @@
 - [exit_codes.mbt](file://src/cli/exit_codes.mbt)
 - [project_config.mbt](file://src/cli/project_config.mbt)
 - [user_config.mbt](file://src/cli/user_config.mbt)
+- [progress.mbt](file://src/cli/progress.mbt)
+- [warnings.mbt](file://src/cli/warnings.mbt)
 </cite>
+
+## 更新摘要
+
+本次更新把新增的进度报告、结构化状态反馈、警告过滤与敏感信息扫描聚合能力纳入现有命令参考，重点补充：
+
+1. `--no-progress` 标志及其对 `generate`、`update` 人类可读状态通道的影响。
+2. `generate.phase.start`、`generate.phase.done`、`page.start`、`page.done`、`page.failed` 等事件在 JSON 模式下的机器可读语义。
+3. 人类可读状态行、ETA 估算、重试与模型失败提示的显示规则。
+4. 警告分类、去重、`--verbose` 行为以及敏感扫描聚合输出。
+5. 生成与更新命令在 JSON 模式下输出的 `run_finished` 字段和退出码判定依据。
 
 ## 目录
 
@@ -59,6 +71,8 @@ Commands --> Session["会话门面<br/>api/session"]
 Commands --> ProjectConfig["仓库配置<br/>project_config.mbt"]
 Commands --> UserConfig["用户配置<br/>user_config.mbt"]
 Commands --> ExitCodes["退出码映射<br/>exit_codes.mbt"]
+Commands --> Progress["人类进度渲染<br/>progress.mbt"]
+Commands --> Warnings["警告过滤与输出<br/>warnings.mbt"]
 ProjectConfig --> TrustDomain["信任域白名单<br/>api/session"]
 UserConfig --> TrustDomain
 Session --> Core["核心领域逻辑<br/>core/*"]
@@ -72,6 +86,8 @@ Session --> Platform["平台适配器<br/>platform/*"]
 - [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
 - [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
 - [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
+- [progress.mbt:200-258](file://src/cli/progress.mbt#L200-L258)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 
 ### 入口流程
 
@@ -126,6 +142,7 @@ Doctor --> MapExit
 - `--help`、`-h`、`help` 返回帮助命令。
 - `--version`、`-v`、`version` 返回版本命令。
 - 未知子命令返回解析错误，最终映射为退出码 2。
+- `--no-progress` 同时出现在 `GenerateFlags` 与 `UpdateFlags` 中，用于关闭人类可读状态通道。
 
 **本节来源**
 - [args.mbt:6-221](file://src/cli/args.mbt#L6-L221)
@@ -142,12 +159,87 @@ Doctor --> MapExit
 - 计算页面上限、成本上限与 token 上限。
 - 打印生成摘要、更新摘要与警告。
 - 将报告字段分类为 `CliOutcome`。
+- 在 `--json` 模式下构造带时间戳的 `JsonProgressSink`，在非 JSON 模式下构造 `HumanProgressSink`。
+- 在生成完成后统一调用 `print_warnings` 与敏感扫描聚合输出。
 
 **本节来源**
 - [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
 - [commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
 - [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
 - [commands.mbt:695-785](file://src/cli/commands.mbt#L695-L785)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [commands.mbt:861-961](file://src/cli/commands.mbt#L861-L961)
+- [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+
+### 进度与状态反馈层
+
+新增的人类进度渲染器位于 `progress.mbt`，实现 `@spi.ProgressSink`，把底层 `RunEvent` 转换为单行状态文本，并通过 `Stdio.status` 输出。生产环境中该通道仍写入标准错误，但语义独立于警告与错误通道；测试可通过 `capturing_stdio_with_status` 单独断言。
+
+当前支持的事件包括：
+
+| 事件 | 人类可读输出 | JSON 语义 |
+| --- | --- | --- |
+| `generate.phase.start` | `[phase] started (elapsed E)` | 阶段开始 |
+| `generate.phase.done` | `[phase] done (elapsed E)` | 阶段完成 |
+| `update.phase.start` | `[phase] started (elapsed E)` | 阶段开始 |
+| `update.phase.done` | `[phase] done (elapsed E)` | 阶段完成 |
+| `page.start` | `[phase] page k/N: id (elapsed E, remaining R)` | 页面开始处理 |
+| `page.done` | `[phase] page k/N: id done in X.Xs (elapsed E, remaining R)` | 页面成功完成 |
+| `page.failed` | `[phase] page k/N: id failed (elapsed E, remaining R)` | 页面处理失败 |
+| `model.retry` | `[phase] retry page id (attempt N, wait D, class=C, elapsed E)` | 模型重试 |
+| `model.failed` | `[phase] page failed: id (attempt N, class=C, elapsed E)` | 模型调用失败 |
+| `generate.metric` | 计划、快照、上下文、索引指标 | 数值指标 |
+| `update.metric` | 计划、快照、上下文、索引指标 | 数值指标 |
+| `index.export.progress` | `[index] exporting index chunks F/T (elapsed E)` | 索引导出进度 |
+| `index.export.start` | `[index] exporting index chunks (elapsed E)` | 索引导出开始 |
+| `index.export.done` | `[index] index export done (elapsed E)` | 索引导出完成 |
+
+人类通道遵循诚实 ETA 规则：
+
+- 没有已完成页面样本时显示 `remaining: estimating`。
+- 没有计划页数时不显示分母 `N`。
+- 所有页面完成后不再显示剩余时间。
+- 时钟回退时显示 `unknown`，从不输出负数。
+- 最近三次页面耗时作为 ETA 样本窗口。
+- 页面 ID 超过 48 个字符时进行中间省略截断。
+- `--no-progress` 关闭人类状态行，但不影响警告、错误、NDJSON 与终端摘要。
+- `--json` 隐含人类通道关闭。
+
+**本节来源**
+- [progress.mbt:1-18](file://src/cli/progress.mbt#L1-L18)
+- [progress.mbt:200-258](file://src/cli/progress.mbt#L200-L258)
+- [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [progress.mbt:435-558](file://src/cli/progress.mbt#L435-L558)
+- [progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
+
+### 警告管理与敏感信息扫描聚合层
+
+`warnings.mbt` 提供统一的警告过滤与输出接口：
+
+| 函数 | 行为 |
+| --- | --- |
+| `visible_warnings(warnings, verbose)` | 丢弃内部行，按需丢弃仅详细行，去除空白与控制字符，保留首次出现的重复项 |
+| `emit_warnings(warnings, verbose, io)` | 每个可操作警告恰好输出一行 `warning: ...` |
+| `emit_sensitive_verbose_line(scan, io)` | 仅在 `--verbose` 且存在敏感扫描结果时输出一条计数聚合行 |
+
+警告分类规则如下：
+
+| 类别 | 判断条件 | 默认输出 | `--verbose` 输出 |
+| --- | --- | --- | --- |
+| `InternalOnly` | 以 `sensitive kind=` 开头，或旧格式中包含 ` evidence=` 且含 ` path=` / ` offset=` | 丢弃 | 丢弃 |
+| `VerboseOnly` | 其他仅详细告警 | 丢弃 | 输出 |
+| `Actionable` | 其余告警 | 输出 | 输出 |
+
+敏感扫描聚合输出格式为：
+
+```text
+sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
+```
+
+该输出不包含证据 ID、文件路径、偏移量或密钥内容。若扫描结果为 `None` 或总数为 0，则不输出任何行。
+
+**本节来源**
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 
 ### 配置层
 
@@ -241,6 +333,8 @@ participant Shell as "终端"
 participant Main as "main.mbt"
 participant Args as "args.mbt"
 participant Cmd as "commands.mbt"
+participant Progress as "progress.mbt"
+participant Warnings as "warnings.mbt"
 participant Session as "api/session"
 participant Core as "core/*"
 participant Platform as "platform/*"
@@ -249,13 +343,15 @@ Shell->>Main : "mw generate https : //github.com/owner/repo"
 Main->>Args : "parse_args(argv)"
 Args-->>Main : "Command.Generate(flags)"
 Main->>Cmd : "run_generate_defaulted(flags, io)"
-Cmd->>Cmd : "应用仓库配置与用户配置"
+Cmd->>Progress : "make_human_control 或 JsonProgressSink"
 Cmd->>Session : "generate(options, run_control)"
 Session->>Core : "规划、索引、上下文打包、生成"
 Core->>Platform : "Git、模型、嵌入、文件系统"
 Platform-->>Core : "快照、响应、文件"
 Core-->>Session : "GenerationReport"
 Session-->>Cmd : "report"
+Cmd->>Warnings : "visible_warnings + emit_warnings"
+Cmd->>Progress : "status 通道里程碑行"
 Cmd->>Exit : "classify_generate_outcome(report)"
 Exit-->>Main : "退出码"
 Main-->>Shell : "NDJSON 或人类可读摘要"
@@ -263,7 +359,10 @@ Main-->>Shell : "NDJSON 或人类可读摘要"
 
 **图表来源**
 - [main.mbt:23-50](file://src/cli/main.mbt#L23-L50)
-- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [exit_codes.mbt:107-128](file://src/cli/exit_codes.mbt#L107-L128)
 
 ## 详细命令参考
@@ -374,6 +473,7 @@ mw generate <source> [标志]
 | `--force` | 关 | 覆盖人工修改页面 |
 | `--json` | 关 | 机器可读 NDJSON 输出 |
 | `--verbose` | 关 | 详细日志 |
+| `--no-progress` | 关 | 关闭人类可读进度状态行 |
 
 #### 行为说明
 
@@ -383,6 +483,9 @@ mw generate <source> [标志]
 - 页面少于 6 页时会输出内容可能不足的警告。
 - `--dry-run` 不写产物、不调用模型。
 - JSON 模式输出 NDJSON；人类可读模式输出 `run_id`、`pages`、`chunks_built`、`partial`、`tokens`、`cost_cents` 及警告。
+- 人类可读状态行通过 `Stdio.status` 输出，默认写入标准错误，但语义独立于警告与错误。
+- `--no-progress` 关闭人类可读状态行，不影响警告、错误、NDJSON 与终端摘要。
+- `--json` 隐含关闭人类可读状态通道。
 
 #### 产物
 
@@ -395,12 +498,36 @@ mw generate <source> [标志]
 | `.moonwiki/index/chunks.jsonl` | chunk 语料 |
 | `.moonwiki/index/manifest.json` | 索引清单 |
 
+#### JSON 模式输出
+
+`--json` 模式下，标准输出为 NDJSON 行。生成结束时输出 `run_finished` 事件，包含：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | 字符串 | 固定为 `run_finished` |
+| `run_id` | 字符串 | 本次运行标识 |
+| `command` | 字符串 | 固定为 `generate` |
+| `exit_code` | 整数 | 由 `classify_generate_outcome` 决定 |
+| `accepted` | 整数 | 成功生成的页面数 |
+| `failed` | 整数 | 失败的页面数 |
+| `chunks_built` | 整数 | 构建的 chunk 数量 |
+| `partial` | 布尔 | 是否因预算或范围产生部分结果 |
+| `committed_tokens` | 整数 | 已提交的 token 数 |
+| `committed_cost_cents` | 整数 | 已承诺的成本（美分） |
+| `planned_pages` | 整数 | 计划页数 |
+| `included_count` | 整数 | 实际纳入范围的文件或包数 |
+| `warnings` | 字符串数组 | 经过 `visible_warnings` 过滤后的可操作告警 |
+
 **本节来源**
 - [args.mbt:20-96](file://src/cli/args.mbt#L20-L96)
 - [args.mbt:311-602](file://src/cli/args.mbt#L311-L602)
 - [commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
 - [commands.mbt:533-592](file://src/cli/commands.mbt#L533-L592)
 - [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [README.md:180-208](file://README.md#L180-L208)
 - [product-spec.md:417-449](file://docs/product-spec.md#L417-L449)
 - [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
@@ -448,6 +575,7 @@ mw update [path] [标志]
 | `--force` | 关 | 覆盖人工修改页面 |
 | `--json` | 关 | 机器可读 NDJSON 输出 |
 | `--verbose` | 关 | 详细日志 |
+| `--no-progress` | 关 | 关闭人类可读进度状态行 |
 
 #### 行为说明
 
@@ -455,12 +583,18 @@ mw update [path] [标志]
 - 无变更时不会产生模型调用。
 - JSON 模式输出 `run_id`、`regenerated`、`carried_forward`、`chunks_built`、`partial`、`no_change`、`tokens`、`cost_cents` 及警告。
 - 人类可读模式输出 `run_id`、`regenerated`、`carried_forward`、`chunks_built`、`partial`、`no_change` 及警告。
+- 人类可读状态行通过 `Stdio.status` 输出，默认写入标准错误，但语义独立于警告与错误。
+- `--no-progress` 关闭人类可读状态行，不影响警告、错误、NDJSON 与终端摘要。
+- `--json` 隐含关闭人类可读状态通道。
 
 **本节来源**
 - [args.mbt:98-152](file://src/cli/args.mbt#L98-L152)
 - [args.mbt:604-800](file://src/cli/args.mbt#L604-L800)
 - [commands.mbt:695-785](file://src/cli/commands.mbt#L695-L785)
 - [commands.mbt:787-800](file://src/cli/commands.mbt#L787-L800)
+- [commands.mbt:861-961](file://src/cli/commands.mbt#L861-L961)
+- [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [README.md:157-167](file://README.md#L157-L167)
 
 ### `mw validate [path]`
@@ -577,6 +711,8 @@ Main --> Commands["commands.mbt"]
 Commands --> ExitCodes["exit_codes.mbt"]
 Commands --> ProjectConfig["project_config.mbt"]
 Commands --> UserConfig["user_config.mbt"]
+Commands --> Progress["progress.mbt"]
+Commands --> Warnings["warnings.mbt"]
 ProjectConfig --> Session["api/session"]
 UserConfig --> Session
 Commands --> Session
@@ -591,8 +727,10 @@ Session --> Platform["platform/*"]
 - [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
 - [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
 - [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
+- [progress.mbt:200-258](file://src/cli/progress.mbt#L200-L258)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 
-CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`platform` 交互。配置层通过信任域白名单与钳制逻辑保证仓库配置只能收窄系统限制，不能放宽。
+CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`platform` 交互。配置层通过信任域白名单与钳制逻辑保证仓库配置只能收窄系统限制，不能放宽。进度渲染与警告过滤属于展示层，不参与领域决策。
 
 **本节来源**
 - [README.md:23-52](file://README.md#L23-L52)
@@ -609,10 +747,18 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - `--allow-large-repo` 只能由命令行显式传入，仓库配置不能放宽仓库限制。
 - `report.json` 的 `generated_at` 是确定性占位时间戳，不读取时钟，以保证产物可复现。
 - `mw search` 每次从源码重建 BM25 索引；`--json` 只返回摘要。
+- 人类可读进度行只在非 JSON 模式且未设置 `--no-progress` 时输出。
+- JSON 模式下的 `run_finished` 事件包含过滤后的警告列表，便于脚本解析。
+- 敏感扫描聚合行只在 `--verbose` 且存在命中时输出，且不包含证据细节。
 
 **本节来源**
 - [commands.mbt:418-498](file://src/cli/commands.mbt#L418-L498)
 - [commands.mbt:533-559](file://src/cli/commands.mbt#L533-L559)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [progress.mbt:1-18](file://src/cli/progress.mbt#L1-L18)
+- [progress.mbt:513-558](file://src/cli/progress.mbt#L513-L558)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [project_config.mbt:650-677](file://src/cli/project_config.mbt#L650-L677)
 - [README.md:180-219](file://README.md#L180-L219)
 - [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
@@ -630,6 +776,26 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 | 6 | 链接、Mermaid、frontmatter 或引用校验失败 | 运行 `mw validate`，修复 broken link 与 frontmatter |
 | 7 | 模型调用失败且无法重试 | 检查 `--provider`、`--base-url`、`--token-env`、代理与 CA |
 | 8 | 内部错误、取消、会话关闭 | 查看 `--verbose` 输出，收集完整错误栈 |
+
+### 进度与状态排查
+
+| 现象 | 可能原因 | 建议操作 |
+| --- | --- | --- |
+| 没有任何进度行 | 使用了 `--json` 或 `--no-progress` | 移除 `--no-progress`，或在脚本中解析 NDJSON |
+| ETA 一直显示 `estimating` | 尚未完成首个页面 | 等待首个 `page.done` 或 `page.failed` |
+| 页面编号不连续 | 页面按阶段并发调度 | 这是预期行为，应以 `run_finished.accepted` 与 `failed` 为准 |
+| 长页面 ID 被截断 | 人类显示上限为 48 个字符 | 查看 JSON 事件中的完整 page id |
+| 模型重试频繁 | 网络抖动或配额限制 | 结合 `model.retry` 事件中的 attempt、delay_ms 与 class 排查 |
+| 模型调用失败 | 认证、代理、base_url 或配额问题 | 检查 `model.failed` 事件与 `--verbose` 输出 |
+
+### 警告与敏感信息排查
+
+| 现象 | 可能原因 | 建议操作 |
+| --- | --- | --- |
+| 终端看不到敏感扫描明细 | 明细被归类为 `InternalOnly` | 查看 `report.json.sensitive_scan` 或添加 `--verbose` |
+| `--verbose` 仍无敏感扫描行 | 扫描结果为 `None` 或总数为 0 | 确认上游是否附加了敏感扫描摘要 |
+| 同一警告出现多次 | 原始警告列表未去重 | CLI 的 `visible_warnings` 已去重；脚本应解析 JSON 而非正则匹配 stderr |
+| 预算告警被过滤 | 告警被标记为仅详细或内部 | 使用 `--verbose` 或检查 `run_finished.warnings` |
 
 ### 凭据相关排查
 
@@ -649,6 +815,9 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 **本节来源**
 - [exit_codes.mbt:31-99](file://src/cli/exit_codes.mbt#L31-L99)
 - [commands.mbt:418-460](file://src/cli/commands.mbt#L418-L460)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [progress.mbt:513-558](file://src/cli/progress.mbt#L513-L558)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [user_config.mbt:150-186](file://src/cli/user_config.mbt#L150-L186)
 - [user_config.mbt:410-433](file://src/cli/user_config.mbt#L410-L433)
 - [project_config.mbt:428-470](file://src/cli/project_config.mbt#L428-L470)
@@ -658,6 +827,13 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
 
+新增的进度与警告体系进一步分离了机器通道、人类通道与安全通道：
+
+- `--json` 输出稳定的 `run_finished` NDJSON 事件，包含 accepted、failed、partial、tokens、cost_cents、planned_pages、included_count 与过滤后的 warnings。
+- 人类可读状态通道通过 `Stdio.status` 输出 `generate.phase.start`、`generate.phase.done`、`page.start`、`page.done`、`page.failed`、`model.retry`、`model.failed` 等里程碑行。
+- `--no-progress` 可关闭人类可读状态行，但不影响警告、错误与 JSON 输出。
+- `visible_warnings` 与 `emit_sensitive_verbose_line` 确保敏感扫描明细不进入终端，仅以计数形式出现在 `--verbose` 输出与报告中。
+
 对于生产环境，建议：
 
 1. 使用 `mw init` 初始化仓库配置与价格表模板。
@@ -666,10 +842,15 @@ MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`comm
 4. 使用 `--max-tokens` 或 `--max-cost` 保护预算。
 5. 用 `mw validate` 和 `--json` 接入自动化门禁。
 6. 根据退出码区分参数错误、仓库访问失败、范围收缩、预算耗尽、校验失败与模型失败。
+7. 在长时间运行的生成任务中，优先解析 `--json` 的 `run_finished` 事件；人类可读状态行更适合交互式调试。
+8. 使用 `--no-progress` 抑制终端刷屏，但仍保留 JSON 与警告通道。
 
 **本节来源**
 - [README.md:155-221](file://README.md#L155-L221)
 - [product-spec.md:401-569](file://docs/product-spec.md#L401-L569)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 
 ## 附录：常用命令序列
 
@@ -689,6 +870,18 @@ mw generate https://github.com/owner/repo
 
 ```text
 mw generate https://github.com/owner/repo --dry-run --json
+```
+
+### 交互式生成并观察进度
+
+```text
+mw generate https://github.com/owner/repo --json
+```
+
+### 抑制人类进度行，仅保留 JSON 与警告
+
+```text
+mw generate https://github.com/owner/repo --json --no-progress
 ```
 
 ### 增量更新
@@ -735,3 +928,6 @@ echo $?
 - [README.md:96-153](file://README.md#L96-L153)
 - [README.md:155-221](file://README.md#L155-L221)
 - [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+- [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
+- [progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
+- [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)

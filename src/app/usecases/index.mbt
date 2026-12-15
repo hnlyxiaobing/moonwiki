@@ -53,11 +53,12 @@ pub fn[
   //    case has no search consumer and the exit layer serializes chunks
   //    directly. No publish transaction is opened — index rebuild must not
   //    advance page-generation state (§6.3).
-  let (chunks, skipped) = match
+  let (chunks, skipped_records) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let skipped = skipped_records.length()
   let eligible = eligible_paths(snapshot).length()
   let files_indexed = eligible - skipped
   let partial = skipped > 0

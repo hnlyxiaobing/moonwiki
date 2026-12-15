@@ -294,7 +294,7 @@ wiki/
 
 #### 包识别
 
-- 清单文件：`package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`pom.xml`、`build.gradle(.kts)`、`*.csproj`、`moon.mod.json`、`composer.json`、`Gemfile`、`mix.exs`。
+- 清单文件：`package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`pom.xml`、`build.gradle(.kts)`、`*.csproj`、`moon.mod`、`moon.mod.json`、`moon.pkg`、`composer.json`、`Gemfile`、`mix.exs`。
 - 工作区标记：`pnpm-workspace.yaml`、`lerna.json`、`nx.json`、`turbo.json`、`go.work`、Cargo `[workspace]`。
 - 识别深度 ≤4；跳过 `node_modules`、`vendor`、`dist`、构建产物。
 - 无法识别包时，降级为“顶层目录”作为范围单位，并在报告中标注低置信度。

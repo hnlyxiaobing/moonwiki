@@ -197,3 +197,128 @@ test "several manifests in one directory count as one package" {
     None => assert_true(false, msg="node missing")
   }
 }
+
+///|
+test "moon.pkg directories are package roots sharing one module identity" {
+  let graph = test_graph(
+    [
+      "moon.mod", "src/core/graph/moon.pkg", "src/core/graph/analyze.mbt", "src/app/usecases/moon.pkg",
+      "src/app/usecases/generate.mbt",
+    ],
+    [
+      test_manifest("moon.mod", "name = \"demo/engine\"\n"),
+      test_manifest("src/core/graph/moon.pkg", ""),
+      test_manifest("src/app/usecases/moon.pkg", ""),
+    ],
+  )
+  assert_true(
+    test_roots(graph) == ["", "src/app/usecases", "src/core/graph"],
+    msg="module root plus moon.pkg package roots",
+  )
+  for root in ["", "src/app/usecases", "src/core/graph"] {
+    match test_node(graph, root) {
+      Some(node) =>
+        assert_true(
+          node.module_id() == Some("demo/engine"),
+          msg="shared moon module identity for " + root,
+        )
+      None => assert_true(false, msg="node missing for " + root)
+    }
+  }
+  match test_node(graph, "src/core/graph") {
+    Some(node) =>
+      assert_true(
+        node.manifest() == Some(@graph.ManifestKind::MoonPkg),
+        msg="nested node uses moon.pkg dialect",
+      )
+    None => assert_true(false, msg="nested node missing")
+  }
+}
+
+///|
+test "moon.pkg wins same-directory precedence and keeps the module identity" {
+  let graph = test_graph(["moon.mod", "moon.pkg"], [
+    test_manifest("moon.mod", "name = \"demo/rootpkg\"\n"),
+    test_manifest("moon.pkg", ""),
+  ])
+  assert_true(test_roots(graph) == [""], msg="one root package")
+  match test_node(graph, "") {
+    Some(node) => {
+      assert_true(
+        node.manifest() == Some(@graph.ManifestKind::MoonPkg),
+        msg="moon.pkg outranks moon.mod in one directory",
+      )
+      assert_true(
+        node.module_id() == Some("demo/rootpkg"),
+        msg="module identity read from the sibling moon.mod",
+      )
+    }
+    None => assert_true(false, msg="root node missing")
+  }
+}
+
+///|
+test "moon.pkg and nested moon.mod under fixtures are skipped" {
+  let paths = [
+    "moon.mod", "src/lib/moon.pkg", "testdata/demo/moon.mod", "testdata/demo/a/moon.pkg",
+    ".dsh/demo/moon.pkg",
+  ]
+  let graph = test_graph(paths, [
+    test_manifest("moon.mod", "name = \"demo/product\"\n"),
+    test_manifest("src/lib/moon.pkg", ""),
+    test_manifest("testdata/demo/moon.mod", "name = \"demo/fixture\"\n"),
+    test_manifest("testdata/demo/a/moon.pkg", ""),
+    test_manifest(".dsh/demo/moon.pkg", ""),
+  ])
+  assert_true(test_roots(graph) == ["", "src/lib"], msg="only product packages")
+  match test_node(graph, "src/lib") {
+    Some(node) =>
+      assert_true(
+        node.module_id() == Some("demo/product"),
+        msg="fixture module never leaks into the product module",
+      )
+    None => assert_true(false, msg="src/lib missing")
+  }
+  let skipped = @graph.skipped_package_manifests(test_snapshot(paths))
+  assert_true(skipped.length() == 3, msg="three skipped fixture roots")
+  assert_true(
+    skipped[0].0 == ".dsh/demo" &&
+    skipped[1].0 == "testdata/demo" &&
+    skipped[2].0 == "testdata/demo/a",
+    msg="fixture and tool roots listed in sorted order",
+  )
+}
+
+///|
+test "manifests in testdata, fixture, archive and tool directories are skipped" {
+  let paths = [
+    "package.json", "scripts/testdata/audit_deps/package.json", "fixtures/demo/package.json",
+    "docs/tasks/old/Cargo.toml", ".dsh/skills/demo/package.json",
+  ]
+  let graph = test_graph(paths, [
+    test_manifest("package.json", "{}"),
+    test_manifest("scripts/testdata/audit_deps/package.json", "{}"),
+    test_manifest("fixtures/demo/package.json", "{}"),
+    test_manifest("docs/tasks/old/Cargo.toml", "[package]\nname = \"old\"\n"),
+    test_manifest(".dsh/skills/demo/package.json", "{}"),
+  ])
+  assert_true(
+    test_roots(graph) == [""],
+    msg="only the root manifest is a package candidate",
+  )
+  let skipped = @graph.skipped_package_manifests(test_snapshot(paths))
+  assert_true(skipped.length() == 4, msg="four skipped manifest roots")
+  let expected = [
+    ".dsh/skills/demo", "docs/tasks/old", "fixtures/demo", "scripts/testdata/audit_deps",
+  ]
+  let mut i = 0
+  while i < expected.length() {
+    assert_true(skipped[i].0 == expected[i], msg="skipped root " + expected[i])
+    assert_true(
+      skipped[i].1 ==
+      "test/fixture/archive directory excluded from package recognition",
+      msg="stable exclusion reason",
+    )
+    i = i + 1
+  }
+}

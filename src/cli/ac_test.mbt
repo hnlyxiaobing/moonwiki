@@ -300,6 +300,7 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -317,7 +318,7 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   for line in err {
     if ac_str_contains(line, "content may be insufficient") {
       saw_insufficient = true
-    } else {
+    } else if !ac_str_contains(line, "output format markdown fallback") {
       unexpected = unexpected + 1
     }
   }
@@ -390,6 +391,7 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
   let (io, _out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--single-file",
+    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="single-file run exits 0")
@@ -453,7 +455,7 @@ test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
   let (io, out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--token-env",
-    token_env,
+    token_env, "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="run succeeds")
@@ -488,7 +490,7 @@ test "AC-5: budget cap stops via exit 5, keeps finished pages, writes report" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--max-tokens",
-    "150000",
+    "150000", "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 5, msg="budget cap maps to exit 5")
@@ -518,7 +520,8 @@ test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="generate exits 0")
@@ -855,7 +858,8 @@ test "generate --json emits NDJSON progress events plus one run_finished line" {
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--json",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--json", "--output-format",
+    "markdown",
   ])
   let (outcome, lines) = @cli.run_generate_persist_json_capture_fake(
     flags, session, fs, io,

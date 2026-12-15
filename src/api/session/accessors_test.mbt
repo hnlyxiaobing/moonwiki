@@ -181,3 +181,90 @@ test "coverage artifacts render deterministically from one report" {
     msg="scope.json is deterministic",
   )
 }
+
+///|
+test "scope artifacts explain skipped fixture manifests" {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "moon.mod.json",
+      content: @encoding/utf8.encode(
+        "{\"name\": \"scope-demo\", \"version\": \"0.1.0\"}\n",
+      ).to_array(),
+    },
+    @spi.FakeFile::{
+      path: "README.md",
+      content: @encoding/utf8.encode("# Demo\n\nBody.\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "scripts/testdata/audit_deps/package.json",
+      content: @encoding/utf8.encode("{}\n").to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = @spi.RecordingModelProvider::make(model_caps(), [
+    model_resp("# Overview\n\nbody"),
+  ])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
+  let session = @session.Session::open(cfg, git, model, embedding)
+  let opts = base_opts("run-skipped-fixture-scope")
+  let report = must(session.generate(opts, rc()), "generate ok")
+  let artifacts = match @session.coverage_artifacts(opts, report) {
+    Ok(a) => a
+    Err(e) => abort("coverage artifacts: " + e.message())
+  }
+  let scope_json = @session.coverage_artifacts_scope_json(artifacts)
+  assert_true(
+    scope_json.contains(
+      "\"excluded_packages\":[{\"package\":\"scripts/testdata/audit_deps\",\"reason\":\"test/fixture/archive directory excluded from package recognition\"}]",
+    ),
+    msg="scope.json records the skipped fixture manifest with reason: " +
+      scope_json,
+  )
+  session.close()
+}
+
+///|
+test "with_output_format parses json and markdown and rejects unknown" {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let base = @session.GenerateOptions::default(
+    "run-format", source, policy, "m", "p", "en", "1970-01-01T00:00:00Z",
+  )
+  assert_true(
+    base.output_format == @session.OutputFormat::PageJson,
+    msg="default is PageJson",
+  )
+  let json = match @session.with_output_format(base, "json") {
+    Ok(o) => o
+    Err(e) => abort("json: " + e.message())
+  }
+  assert_true(
+    json.output_format == @session.OutputFormat::PageJson,
+    msg="json parses to PageJson",
+  )
+  let markdown = match @session.with_output_format(base, "markdown") {
+    Ok(o) => o
+    Err(e) => abort("markdown: " + e.message())
+  }
+  assert_true(
+    markdown.output_format == @session.OutputFormat::Markdown,
+    msg="markdown parses to Markdown",
+  )
+  assert_true(
+    markdown.run_id == base.run_id && markdown.generated_at == base.generated_at,
+    msg="other options preserved",
+  )
+  match @session.with_output_format(base, "yaml") {
+    Err(@session.SessionError::InvalidInput(msg)) =>
+      assert_true(
+        msg.contains("output format must be json or markdown"),
+        msg="rejection names allowed formats: " + msg,
+      )
+    Ok(_) => abort("unknown format must be rejected")
+    Err(other) => abort("expected InvalidInput, got " + other.kind())
+  }
+}

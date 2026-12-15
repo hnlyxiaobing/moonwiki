@@ -323,3 +323,97 @@ test "a moon.mod manifest without dependencies produces no warnings" {
     None => assert_true(false, msg="node missing")
   }
 }
+
+///|
+test "moon.pkg internal imports create edges and skip conditional blocks" {
+  let graph = test_graph(
+    [
+      "moon.mod", "src/core/model/moon.pkg", "src/core/graph/moon.pkg", "src/core/graph/analyze.mbt",
+    ],
+    [
+      test_manifest("moon.mod", "name = \"demo/engine\"\n"),
+      test_manifest("src/core/model/moon.pkg", ""),
+      test_manifest(
+        "src/core/graph/moon.pkg", "// package dependencies\nimport {\n  \"demo/engine/src/core/model\", // model package\n  \"moonbitlang/core/encoding/utf8\" @encoding/utf8,\n}\n\nimport {\n  \"demo/engine/src/missing\"\n} for \"test\"\n",
+      ),
+    ],
+  )
+  assert_true(
+    test_edges(graph) == ["src/core/graph->src/core/model"],
+    msg="only the runtime internal import is an edge",
+  )
+  assert_true(
+    has_warning_code(graph, "external_dependencies"),
+    msg="stdlib import counted external",
+  )
+  assert_true(
+    !has_warning_code(graph, "unresolved_dependency"),
+    msg="conditional test import is not resolved",
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="valid import syntax",
+  )
+}
+
+///|
+test "moon.pkg import of an unknown package in the module is unresolved" {
+  let graph = test_graph(["moon.mod", "src/a/moon.pkg"], [
+    test_manifest("moon.mod", "name = \"demo/engine\"\n"),
+    test_manifest(
+      "src/a/moon.pkg", "import {\n  \"demo/engine/src/missing\"\n}\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    has_warning_code(graph, "unresolved_dependency"),
+    msg="unresolved internal import",
+  )
+  let message = warning_message(graph, "unresolved_dependency")
+  assert_true(
+    message.contains("demo/engine/src/missing"),
+    msg="unresolved reference named",
+  )
+  assert_true(
+    warning_path(graph, "unresolved_dependency") == "src/a",
+    msg="warning points at the importing package root",
+  )
+}
+
+///|
+test "moon.pkg malformed import syntax emits a malformed_manifest warning" {
+  let graph = test_graph(["moon.mod", "src/a/moon.pkg"], [
+    test_manifest("moon.mod", "name = \"demo/engine\"\n"),
+    test_manifest("src/a/moon.pkg", "import \"demo/engine/src/b\"\n"),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    has_warning_code(graph, "malformed_manifest"),
+    msg="malformed manifest warning",
+  )
+  assert_true(
+    warning_path(graph, "malformed_manifest") == "src/a/moon.pkg",
+    msg="warning path",
+  )
+  assert_true(
+    warning_message(graph, "malformed_manifest").contains(
+      "import must be followed by `{`",
+    ),
+    msg="reason names the missing brace",
+  )
+}
+
+///|
+test "moon.pkg unterminated import block emits a malformed_manifest warning" {
+  let graph = test_graph(["moon.mod", "src/a/moon.pkg"], [
+    test_manifest("moon.mod", "name = \"demo/engine\"\n"),
+    test_manifest("src/a/moon.pkg", "import {\n  \"demo/engine/src/b\"\n"),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    warning_message(graph, "malformed_manifest").contains(
+      "unterminated import block",
+    ),
+    msg="unterminated block named",
+  )
+}

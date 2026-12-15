@@ -69,8 +69,10 @@ pub fn EntryPoint::path(self : EntryPoint) -> String {
 ///
 /// `root` is the package root, `manifest` names the dialect that produced the
 /// node (`None` for degraded directory nodes), `workspace` is the nearest
-/// enclosing workspace root when a workspace marker exists, and `entry` is the
-/// single deterministically chosen entry point.
+/// enclosing workspace root when a workspace marker exists, `module_id` is the
+/// enclosing MoonBit module name for `moon.mod` / `moon.pkg` packages (all
+/// packages of one module share it), and `entry` is the single
+/// deterministically chosen entry point.
 #derive(Eq, Debug)
 pub struct PackageNode {
   root : PackagePath
@@ -79,6 +81,7 @@ pub struct PackageNode {
   confidence : Confidence
   entry : EntryPoint?
   workspace : PackagePath?
+  module_id : String?
 }
 
 ///|
@@ -115,6 +118,14 @@ pub fn PackageNode::entry(self : PackageNode) -> EntryPoint? {
 /// The nearest enclosing workspace root, if a workspace marker applies.
 pub fn PackageNode::workspace(self : PackageNode) -> PackagePath? {
   self.workspace
+}
+
+///|
+/// The enclosing MoonBit module name for `moon.mod` / `moon.pkg` packages.
+/// Packages of the same module share this identity; other dialects carry
+/// `None`.
+pub fn PackageNode::module_id(self : PackageNode) -> String? {
+  self.module_id
 }
 
 ///|
@@ -179,6 +190,9 @@ pub enum GraphWarning {
   /// A package references registry/version dependencies that are not part of
   /// this snapshot; recorded as a per-package count.
   ExternalDependencies(String, Int32)
+  /// A recognised manifest could not be parsed for dependencies; the payload is
+  /// `(manifest path, reason)`.
+  MalformedManifest(String, String)
 }
 
 ///|
@@ -190,6 +204,7 @@ pub fn GraphWarning::code(self : GraphWarning) -> String {
     MissingManifestText(_) => "missing_manifest_text"
     UnresolvedDependency(_, _) => "unresolved_dependency"
     ExternalDependencies(_, _) => "external_dependencies"
+    MalformedManifest(_, _) => "malformed_manifest"
   }
 }
 
@@ -202,6 +217,7 @@ pub fn GraphWarning::path(self : GraphWarning) -> String? {
     MissingManifestText(path) => Some(path)
     UnresolvedDependency(root, _) => Some(root)
     ExternalDependencies(root, _) => Some(root)
+    MalformedManifest(path, _) => Some(path)
   }
 }
 
@@ -224,6 +240,8 @@ pub fn GraphWarning::message(self : GraphWarning) -> String {
       " external dependency reference(s) in `" +
       root +
       "` were not turned into internal edges"
+    MalformedManifest(path, reason) =>
+      "manifest `" + path + "` could not be parsed for dependencies: " + reason
   }
 }
 

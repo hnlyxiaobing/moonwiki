@@ -52,11 +52,12 @@ pub fn[
   }
   // 2. Chunk (tracked so partial status is visible), then build the BM25 index
   //    explicitly — search is the only consumer of the in-memory index.
-  let (chunks, skipped) = match
+  let (chunks, skipped_records) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let skipped = skipped_records.length()
   let index = build_bm25_index(chunks)
   let partial = skipped > 0
   // 3. Tokenize + search. Query is tokenized with the same default policy used

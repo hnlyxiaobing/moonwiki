@@ -51,6 +51,7 @@ pub fn CoverageSkip::reason(self : CoverageSkip) -> String {
 pub struct CoverageInput {
   analyzed : Array[@model.RepoPath]
   skipped : Array[CoverageSkip]
+  indexed : Array[@model.RepoPath]
 }
 
 ///|
@@ -61,13 +62,28 @@ pub fn CoverageInput::make(
   analyzed : Array[@model.RepoPath],
   skipped : Array[CoverageSkip],
 ) -> CoverageInput {
-  CoverageInput::{ analyzed: analyzed.copy(), skipped: skipped.copy(), }
+  CoverageInput::{
+    analyzed: analyzed.copy(),
+    skipped: skipped.copy(),
+    indexed: [],
+  }
 }
 
 ///|
-/// A coverage input with no analyzed and no skipped paths.
+/// Attach the indexed-path set (paths that were chunked/indexed successfully)
+/// to a coverage input. Additive: the two-argument constructor keeps its
+/// meaning with an empty indexed set.
+pub fn CoverageInput::with_indexed(
+  self : CoverageInput,
+  indexed : Array[@model.RepoPath],
+) -> CoverageInput {
+  { ..self, indexed: indexed.copy(), }
+}
+
+///|
+/// A coverage input with no analyzed, skipped or indexed paths.
 pub fn CoverageInput::empty() -> CoverageInput {
-  CoverageInput::{ analyzed: [], skipped: [], }
+  CoverageInput::{ analyzed: [], skipped: [], indexed: [], }
 }
 
 ///|
@@ -82,6 +98,14 @@ pub fn CoverageInput::analyzed(
 /// The skipped records (as injected, possibly containing duplicates).
 pub fn CoverageInput::skipped(self : CoverageInput) -> ArrayView[CoverageSkip] {
   self.skipped.clamped_view()
+}
+
+///|
+/// The indexed paths (as injected, possibly containing duplicates).
+pub fn CoverageInput::indexed(
+  self : CoverageInput,
+) -> ArrayView[@model.RepoPath] {
+  self.indexed.clamped_view()
 }
 
 ///|
@@ -105,6 +129,27 @@ pub fn ReasonCount::count(self : ReasonCount) -> Int32 {
 }
 
 ///|
+/// One eligible path that is not analyzed and not explicitly skipped, together
+/// with the deterministic reason why it is uncovered.
+#derive(Eq, Debug)
+pub struct CoverageUncovered {
+  path : @model.RepoPath
+  reason : String
+}
+
+///|
+/// The uncovered path.
+pub fn CoverageUncovered::path(self : CoverageUncovered) -> @model.RepoPath {
+  self.path
+}
+
+///|
+/// Why the path is uncovered.
+pub fn CoverageUncovered::reason(self : CoverageUncovered) -> String {
+  self.reason
+}
+
+///|
 /// The deterministic coverage summary.
 ///
 /// Invariants enforced by `from_input`:
@@ -122,9 +167,12 @@ pub struct CoverageSummary {
   analyzed : Int32
   skipped : Int32
   uncovered : Int32
+  indexed : Int32
   analyzed_paths : Array[@model.RepoPath]
+  indexed_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
+  uncovered_entries : Array[CoverageUncovered]
 }
 
 ///|
@@ -184,17 +232,63 @@ pub fn CoverageSummary::from_input(
       skipped_entries.push(skip)
     }
   }
+  let indexed_sorted = input.indexed.copy()
+  indexed_sorted.sort_by(fn(a, b) { a.compare(b) })
+  let unique_indexed : Array[@model.RepoPath] = []
+  for path in indexed_sorted {
+    match snapshot.find_entry(path) {
+      None => return Err(UnknownCoveragePath(path.to_string()))
+      Some(entry) =>
+        if !entry.eligible() {
+          return Err(IneligibleCoveragePath(path.to_string()))
+        }
+    }
+    let last = unique_indexed.length() - 1
+    if last < 0 || unique_indexed[last] != path {
+      unique_indexed.push(path)
+    }
+  }
+  let indexed_paths : Array[@model.RepoPath] = []
+  for path in unique_indexed {
+    if !skip_contains_path(skipped_entries, path) {
+      indexed_paths.push(path)
+    }
+  }
+  let eligible_paths : Array[@model.RepoPath] = []
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      eligible_paths.push(entry.path())
+    }
+  }
+  eligible_paths.sort_by(fn(a, b) { a.compare(b) })
+  let uncovered_entries : Array[CoverageUncovered] = []
+  for path in eligible_paths {
+    if contains_path(analyzed_paths, path) ||
+      skip_contains_path(skipped_entries, path) {
+      continue
+    }
+    let reason = if contains_path(indexed_paths, path) {
+      "indexed but not cited by generated pages"
+    } else {
+      "not indexed or cited by generated pages"
+    }
+    uncovered_entries.push(CoverageUncovered::{ path, reason, })
+  }
   let analyzed_count = analyzed_paths.length()
   let skipped_count = skipped_entries.length()
+  let indexed_count = indexed_paths.length()
   let skipped_reasons = aggregate_reasons(skipped_entries)
   Ok(CoverageSummary::{
     eligible,
     analyzed: analyzed_count,
     skipped: skipped_count,
     uncovered: eligible - analyzed_count - skipped_count,
+    indexed: indexed_count,
     analyzed_paths,
+    indexed_paths,
     skipped_entries,
     skipped_reasons,
+    uncovered_entries,
   })
 }
 
@@ -223,6 +317,12 @@ pub fn CoverageSummary::uncovered(self : CoverageSummary) -> Int32 {
 }
 
 ///|
+/// The number of distinct eligible paths that were indexed (chunked).
+pub fn CoverageSummary::indexed(self : CoverageSummary) -> Int32 {
+  self.indexed
+}
+
+///|
 /// Analyzed paths in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::analyzed_paths(
   self : CoverageSummary,
@@ -236,6 +336,22 @@ pub fn CoverageSummary::skipped_entries(
   self : CoverageSummary,
 ) -> ArrayView[CoverageSkip] {
   self.skipped_entries.clamped_view()
+}
+
+///|
+/// Indexed paths in `RepoPath::compare` order (duplicates removed).
+pub fn CoverageSummary::indexed_paths(
+  self : CoverageSummary,
+) -> ArrayView[@model.RepoPath] {
+  self.indexed_paths.clamped_view()
+}
+
+///|
+/// Uncovered paths in `RepoPath::compare` order, each with a reason.
+pub fn CoverageSummary::uncovered_entries(
+  self : CoverageSummary,
+) -> ArrayView[CoverageUncovered] {
+  self.uncovered_entries.clamped_view()
 }
 
 ///|
@@ -269,6 +385,20 @@ fn contains_path(
     Some(_) => true
     None => false
   }
+}
+
+///|
+/// Whether one of the sorted skip records refers to `path`.
+fn skip_contains_path(
+  skips : Array[CoverageSkip],
+  path : @model.RepoPath,
+) -> Bool {
+  for skip in skips {
+    if skip.path == path {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -373,6 +503,30 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
     first = false
     out = out + json_string(path.to_string())
   }
+  out = out + "],\"indexed\":" + self.indexed.to_string()
+  out = out + ",\"indexed_files\":["
+  first = true
+  for path in self.indexed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out = out + "],\"uncovered_files\":["
+  first = true
+  for entry in self.uncovered_entries {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"path\":" +
+      json_string(entry.path.to_string()) +
+      ",\"reason\":" +
+      json_string(entry.reason) +
+      "}"
+  }
   out + "]}"
 }
 
@@ -389,6 +543,7 @@ pub fn coverage_markdown(
   let mut out = "# Coverage\n\n"
   out = out + "- eligible: " + coverage.eligible.to_string() + "\n"
   out = out + "- analyzed: " + coverage.analyzed.to_string() + "\n"
+  out = out + "- indexed: " + coverage.indexed.to_string() + "\n"
   out = out + "- skipped: " + coverage.skipped.to_string() + "\n"
   out = out + "- uncovered: " + coverage.uncovered.to_string() + "\n"
   match scope {
@@ -441,6 +596,12 @@ pub fn coverage_markdown(
     out = out + "\n## Skipped files\n\n"
     for skip in coverage.skipped_entries {
       out = out + "- `" + skip.path.to_string() + "`: " + skip.reason + "\n"
+    }
+  }
+  if coverage.uncovered_entries.length() > 0 {
+    out = out + "\n## Uncovered files\n\n"
+    for entry in coverage.uncovered_entries {
+      out = out + "- `" + entry.path.to_string() + "`: " + entry.reason + "\n"
     }
   }
   out

@@ -388,7 +388,7 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_manifest_texts(
       continue
     }
     let path_str = entry.path().to_string()
-    let kind = @graph.ManifestKind::from_file_name(path_str)
+    let kind = @graph.ManifestKind::from_path(path_str)
     match kind {
       None => continue
       Some(_) => ()
@@ -441,10 +441,13 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
   handle : @spi.SnapshotHandle,
   snapshot : @model.Snapshot,
   cancel : C,
-) -> Result[(Array[@retrieval.Chunk], Int32), UseCaseError] {
+) -> Result[
+  (Array[@retrieval.Chunk], Array[@reporting.CoverageSkip]),
+  UseCaseError,
+] {
   let chunks : Array[@retrieval.Chunk] = []
+  let skipped : Array[@reporting.CoverageSkip] = []
   let policy = @retrieval.ChunkPolicy::default()
-  let mut skipped : Int32 = 0
   for entry in snapshot.entries() {
     if !entry.eligible() {
       continue
@@ -454,10 +457,11 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
       _ => ()
     }
     match git.read(handle, entry.path().to_string(), 1048576) {
-      Err(_) => {
-        skipped = skipped + 1
-        continue
-      }
+      Err(_) =>
+        match record_chunk_skip(skipped, entry.path(), "read_failed") {
+          Err(e) => return Err(e)
+          Ok(_) => continue
+        }
       Ok(view) => {
         let text = decode_text(view.content())
         // ChunkInput::make takes a RepoPath (first arg) and returns Result
@@ -471,26 +475,45 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
             entry.content_hash(),
             text,
           ) {
-          Err(_) => {
-            skipped = skipped + 1
-            continue
-          }
+          Err(_) =>
+            match
+              record_chunk_skip(skipped, entry.path(), "invalid_chunk_input") {
+              Err(e) => return Err(e)
+              Ok(_) => continue
+            }
           Ok(input) =>
             match @retrieval.chunk_file(input, policy) {
               Ok(more) =>
                 for c in more {
                   chunks.push(c)
                 }
-              Err(_) => {
-                skipped = skipped + 1
-                continue
-              }
+              Err(_) =>
+                match record_chunk_skip(skipped, entry.path(), "chunk_failed") {
+                  Err(e) => return Err(e)
+                  Ok(_) => continue
+                }
             }
         }
       }
     }
   }
   Ok((chunks, skipped))
+}
+
+///|
+/// Record one skipped eligible path with a stable reason.
+fn record_chunk_skip(
+  out : Array[@reporting.CoverageSkip],
+  path : @model.RepoPath,
+  reason : String,
+) -> Result[Unit, UseCaseError] {
+  match @reporting.CoverageSkip::make(path, reason) {
+    Ok(record) => {
+      out.push(record)
+      Ok(())
+    }
+    Err(e) => Err(from_reporting(e))
+  }
 }
 
 ///|

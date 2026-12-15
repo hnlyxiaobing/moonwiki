@@ -86,6 +86,21 @@ fn base_opts(run_id : String) -> @usecases.GenerateOptions {
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
     "policy",
   )
+  let opts = @usecases.GenerateOptions::default(
+    run_id, source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
+  )
+  // Legacy fake scripts emit Markdown prose; they exercise the explicit
+  // Markdown fallback. JSON-protocol tests build options via json_opts().
+  { ..opts, output_format: @document.OutputFormat::Markdown, }
+}
+
+///|
+fn json_opts(run_id : String) -> @usecases.GenerateOptions {
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
   @usecases.GenerateOptions::default(
     run_id, source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
   )
@@ -181,6 +196,8 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     source_link_mode: o.source_link_mode,
     source_link_commit: o.source_link_commit,
     source_link_remote_base: o.source_link_remote_base,
+    output_format: o.output_format,
+    tool_version: o.tool_version,
   }
 }
 
@@ -431,4 +448,81 @@ test "rebuild_index facade short-circuits a pre-cancelled run" {
     model.recorded_count() == 0,
     msg="no model call when rebuild_index is pre-cancelled",
   )
+}
+
+///|
+test "default JSON generate sends schema and records page-json state protocol" {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "README.md",
+      content: @encoding/utf8.encode("# Demo\n\nA single-page repo.\n").to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Grounded summary.\"}]}"
+  let model = @spi.RecordingModelProvider::make(model_caps(), [model_resp(ir)])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
+  let session = @session.Session::open(cfg, git, model, embedding)
+  let report = must(
+    session.generate(json_opts("run-json-protocol"), rc()),
+    "JSON generate ok",
+  )
+  assert_true(
+    report.output_format == @session.OutputFormat::PageJson,
+    msg="default report records PageJson",
+  )
+  let mut saw_fallback = false
+  for warning in report.warnings {
+    if warning.contains("output format markdown fallback") {
+      saw_fallback = true
+    }
+  }
+  assert_true(!saw_fallback, msg="no fallback warning in JSON mode")
+  assert_true(report.accepted_count() == 1, msg="single page accepted")
+  let page = report.pages[0]
+  assert_true(page.success && page.validation_ok, msg="page valid")
+  assert_true(page.references_checked, msg="references machine-checked")
+  assert_true(page.ir_json is Some(_), msg="IR JSON retained")
+  let request = model.recorded_requests()[0]
+  assert_true(
+    request.schema() == Some(@document.PAGE_IR_SCHEMA),
+    msg="request carries PageIr schema",
+  )
+  assert_true(
+    request.messages()[0]
+    .content()
+    .contains("Output exactly one strict PageIr JSON object"),
+    msg="request uses PageJson system prompt",
+  )
+  assert_true(
+    request.messages()[1].content().contains("strict PageIr JSON only"),
+    msg="user prompt states strict JSON protocol",
+  )
+  let state = match
+    @session.generate_workspace_state(
+      report,
+      "model-x",
+      "provider-x",
+      "en",
+      None,
+    ) {
+    Ok(s) => s
+    Err(e) => abort("state build failed: " + e.message())
+  }
+  assert_true(
+    state.prompt_version == "page-json@1",
+    msg="state prompt_version matches PageJson protocol",
+  )
+  assert_true(
+    state.generation_policy_hash ==
+    @usecases.generation_policy_hash_for(
+      @session.OutputFormat::PageJson,
+      "model-x",
+      "provider-x",
+      "en",
+    ),
+    msg="state policy hash uses the PageJson protocol",
+  )
+  session.close()
 }

@@ -7,20 +7,28 @@ priv struct Candidate {
 }
 
 ///|
+/// A MoonBit module declaration found in the snapshot.
+priv struct MoonModule {
+  root : String
+  name : String
+}
+
+///|
 /// Deterministic precedence when several manifests share one directory.
 fn manifest_precedence(kind : ManifestKind) -> Int32 {
   match kind {
     Cargo => 0
     Npm => 1
     GoMod => 2
-    MoonMod => 3
-    Pyproject => 4
-    Maven => 5
-    Gradle => 6
-    Csproj => 7
-    Composer => 8
-    Gemfile => 9
-    Mix => 10
+    MoonPkg => 3
+    MoonMod => 4
+    Pyproject => 5
+    Maven => 6
+    Gradle => 7
+    Csproj => 8
+    Composer => 9
+    Gemfile => 10
+    Mix => 11
   }
 }
 
@@ -94,6 +102,101 @@ fn discover_packages(entries : ArrayView[@model.FileEntry]) -> Array[Candidate] 
   }
   candidates.sort_by(fn(a, b) { compare_path_strings(a.root, b.root) })
   candidates
+}
+
+///|
+/// Discover the MoonBit module declarations in the snapshot (recognised
+/// `moon.mod` / `moon.mod.json` manifests with readable text). Manifests in
+/// skipped test/fixture/archive directories never become module identities.
+fn discover_moon_modules(texts : ArrayView[ManifestText]) -> Array[MoonModule] {
+  let modules : Array[MoonModule] = []
+  for manifest in texts {
+    let path = manifest.path.to_string()
+    let segments = split_path(path)
+    if segments.length() == 0 {
+      continue
+    }
+    let name = segments[segments.length() - 1]
+    if name != "moon.mod" && name != "moon.mod.json" {
+      continue
+    }
+    let dir_count = segments.length() - 1
+    if dir_count > 4 || has_skipped_directory(segments, dir_count) {
+      continue
+    }
+    let root = join_path(take_prefix(segments, dir_count))
+    let mut seen = false
+    for existing in modules {
+      if existing.root == root {
+        seen = true
+        break
+      }
+    }
+    if seen {
+      continue
+    }
+    match manifest_name(MoonMod, manifest.text) {
+      Some(module_name) =>
+        if module_name.length() > 0 {
+          modules.push(MoonModule::{ root, name: module_name, })
+        }
+      None => ()
+    }
+  }
+  modules.sort_by(fn(a, b) { compare_path_strings(a.root, b.root) })
+  modules
+}
+
+///|
+/// The nearest enclosing MoonBit module declaration (longest matching root).
+fn nearest_moon_module(
+  root : String,
+  modules : Array[MoonModule],
+) -> MoonModule? {
+  let mut best : MoonModule? = None
+  for moon_mod in modules {
+    let inside = if moon_mod.root.length() == 0 {
+      true
+    } else {
+      root == moon_mod.root || root.has_prefix(moon_mod.root + "/")
+    }
+    if inside {
+      match best {
+        None => best = Some(moon_mod)
+        Some(current) =>
+          if moon_mod.root.length() > current.root.length() {
+            best = Some(moon_mod)
+          }
+      }
+    }
+  }
+  best
+}
+
+///|
+/// The module-qualified package identity used by `moon.pkg` import paths
+/// (`<module>/<relative package directory>`; the module root package is just
+/// `<module>`).
+fn moon_package_identity(root : String, moon_mod : MoonModule) -> String {
+  if root == moon_mod.root {
+    moon_mod.name
+  } else if moon_mod.root.length() == 0 {
+    moon_mod.name + "/" + root
+  } else {
+    moon_mod.name + "/" + root[moon_mod.root.length() + 1:].to_owned()
+  }
+}
+
+///|
+/// Whether a `moon.pkg` import path names a package of a module present in this
+/// snapshot, whether or not that package root was recognised.
+fn is_snapshot_module_path(path : String, modules : Array[MoonModule]) -> Bool {
+  for moon_mod in modules {
+    if path == moon_mod.name || path.has_prefix(moon_mod.name + "/") {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -175,6 +278,7 @@ fn build_nodes(
   entries : ArrayView[@model.FileEntry],
   texts : ArrayView[ManifestText],
   workspace_roots : Array[String],
+  modules : Array[MoonModule],
 ) -> Array[PackageNode] {
   let nodes : Array[PackageNode] = []
   for candidate in candidates {
@@ -191,6 +295,14 @@ fn build_nodes(
       Some(_) => High
       None => Medium
     }
+    let module_id = match candidate.kind {
+      MoonPkg | MoonMod =>
+        match nearest_moon_module(candidate.root, modules) {
+          Some(moon_mod) => Some(moon_mod.name)
+          None => None
+        }
+      _ => None
+    }
     nodes.push(PackageNode::{
       root: package_path_unchecked(candidate.root),
       kind: Manifest,
@@ -198,6 +310,7 @@ fn build_nodes(
       confidence,
       entry,
       workspace: nearest_workspace(candidate.root, workspace_roots),
+      module_id,
     })
   }
   nodes
@@ -247,6 +360,7 @@ fn build_degraded_nodes(
       confidence: Low,
       entry: detect_entry_by_name(entries, scope),
       workspace: nearest_workspace(scope, workspace_roots),
+      module_id: None,
     })
   }
   nodes
@@ -305,18 +419,61 @@ pub fn analyze(input : GraphInput) -> PackageGraph {
       warnings,
     }
   }
-  let nodes = build_nodes(candidates, entries, texts, workspace_roots)
+  let modules = discover_moon_modules(texts)
+  let nodes = build_nodes(candidates, entries, texts, workspace_roots, modules)
   let roots : Array[String] = []
   for candidate in candidates {
     roots.push(candidate.root)
   }
-  let names = build_name_map(candidates, texts)
+  let names = build_name_map(candidates, nodes, texts, modules)
   let warnings : Array[GraphWarning] = []
-  let edges = build_edges(candidates, nodes, texts, roots, names, warnings)
+  let edges = build_edges(
+    candidates, nodes, texts, roots, names, modules, warnings,
+  )
   PackageGraph::{
     nodes,
     edges,
     fan_in: compute_fan_in(nodes, edges),
     warnings,
   }
+}
+
+///|
+/// Manifest-bearing directories that package recognition deliberately skips
+/// (test, fixture, example, build-output and archive directories), sorted by
+/// root. Each pair is `(root, reason)`; the entry layer records them as
+/// explicit scope exclusions so skipped fixture packages are never silently
+/// dropped from the scope explanation.
+pub fn skipped_package_manifests(
+  snapshot : @model.Snapshot,
+) -> Array[(String, String)] {
+  let roots : Array[String] = []
+  for entry in snapshot.entries() {
+    let path = entry.path().to_string()
+    let segments = split_path(path)
+    if segments.length() == 0 {
+      continue
+    }
+    let name = segments[segments.length() - 1]
+    match ManifestKind::from_file_name(name) {
+      None => ()
+      Some(_) => {
+        let dir_count = segments.length() - 1
+        if dir_count <= 4 && has_skipped_directory(segments, dir_count) {
+          let root = join_path(take_prefix(segments, dir_count))
+          if !contains_string(roots, root) {
+            roots.push(root)
+          }
+        }
+      }
+    }
+  }
+  let sorted = sort_dedup(roots)
+  let out : Array[(String, String)] = []
+  for root in sorted {
+    out.push(
+      (root, "test/fixture/archive directory excluded from package recognition"),
+    )
+  }
+  out
 }

@@ -9,6 +9,10 @@ import {
 // Values
 pub fn analyze(GraphInput) -> PackageGraph
 
+pub fn is_skipped_evidence_path(String) -> Bool
+
+pub fn skipped_package_manifests(@model.Snapshot) -> Array[(String, String)]
+
 // Errors
 
 // Types and methods
@@ -75,6 +79,7 @@ pub enum GraphWarning {
   MissingManifestText(String)
   UnresolvedDependency(String, String)
   ExternalDependencies(String, Int32)
+  MalformedManifest(String, String)
 }
 pub fn GraphWarning::code(Self) -> String
 pub fn GraphWarning::message(Self) -> String
@@ -90,12 +95,14 @@ pub(all) enum ManifestKind {
   Gradle
   Csproj
   MoonMod
+  MoonPkg
   Composer
   Gemfile
   Mix
 }
 pub fn ManifestKind::file_name(Self) -> String
 pub fn ManifestKind::from_file_name(String) -> Self?
+pub fn ManifestKind::from_path(String) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub struct ManifestText {
@@ -135,11 +142,13 @@ pub struct PackageNode {
   confidence : Confidence
   entry : EntryPoint?
   workspace : PackagePath?
+  module_id : String?
 }
 pub fn PackageNode::confidence(Self) -> Confidence
 pub fn PackageNode::entry(Self) -> EntryPoint?
 pub fn PackageNode::kind(Self) -> PackageKind
 pub fn PackageNode::manifest(Self) -> ManifestKind?
+pub fn PackageNode::module_id(Self) -> String?
 pub fn PackageNode::root(Self) -> PackagePath
 pub fn PackageNode::workspace(Self) -> PackagePath?
 

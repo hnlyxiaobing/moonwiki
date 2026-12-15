@@ -68,6 +68,9 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  /// `--output-format <json|markdown>`: lexical only, validated at the api
+  /// boundary. Default is the strict PageIr JSON protocol.
+  output_format : String
   /// Repeatable `--include <glob>` (inventory include patterns).
   include_globs : Array[String]
   /// Repeatable `--exclude <glob>` (inventory exclude patterns).
@@ -138,6 +141,8 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_cost : String?
   scope : String?
+  /// `--output-format <json|markdown>` (lexical; validated at the api boundary).
+  output_format : String
   /// True when `--lang` appeared on the command line (CLI > repo-config).
   lang_set : Bool
   /// Repeatable `--package <glob>` (force-include scope packages).
@@ -354,6 +359,7 @@ fn parse_generate(
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
+  let mut output_format = "json"
   let include_globs : Array[String] = []
   let exclude_globs : Array[String] = []
   let packages : Array[String] = []
@@ -538,6 +544,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--output-format" {
+      match take_value(argv, i, "--output-format") {
+        Ok(v) => output_format = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--dry-run" {
       dry_run = true
     } else if a == "--allow-partial" {
@@ -595,6 +607,7 @@ fn parse_generate(
     max_cost,
     scope,
     source_links,
+    output_format,
     include_globs,
     exclude_globs,
     packages,
@@ -645,6 +658,7 @@ fn parse_update(
   let mut max_tokens : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
+  let mut output_format = "json"
   let packages : Array[String] = []
   let exclude_packages : Array[String] = []
   let mut allow_large_repo = false
@@ -780,6 +794,12 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--output-format" {
+      match take_value(argv, i, "--output-format") {
+        Ok(v) => output_format = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--package" {
       match take_value(argv, i, "--package") {
         Ok(v) => packages.push(v)
@@ -842,6 +862,7 @@ fn parse_update(
     max_tokens,
     max_cost,
     scope,
+    output_format,
     lang_set,
     packages,
     exclude_packages,

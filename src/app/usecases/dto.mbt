@@ -124,6 +124,12 @@ pub(all) struct GenerateOptions {
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?
+  /// Model output protocol: strict PageIr JSON by default; Markdown is only an
+  /// explicit degradation whose references are not machine-verified.
+  output_format : @document.OutputFormat
+  /// Tool version recorded in `report.json` (`moonwiki <version>`), injected
+  /// by the entry layer so the report never claims a milestone placeholder.
+  tool_version : String
 }
 
 ///|
@@ -157,6 +163,8 @@ pub fn GenerateOptions::default(
     source_link_mode: @document.SourceLinkMode::Relative,
     source_link_commit: None,
     source_link_remote_base: None,
+    output_format: @document.OutputFormat::PageJson,
+    tool_version: "moonwiki 0.1.4",
   }
 }
 
@@ -184,6 +192,15 @@ pub(all) struct GeneratedPage {
   validation_ok : Bool
   success : Bool
   ir_json : String?
+  /// Evidence ids the page's own context pack contained (sorted/deduped by
+  /// reporting), plus the effective selector budget used to build it.
+  evidence_ids : Array[String]
+  evidence_top_k : Int32
+  evidence_budget_chars : Int32
+  /// Real validation findings recorded for the page and whether reference
+  /// validation actually ran (false for plain-Markdown fallback pages).
+  validation_items : Array[@reporting.ValidationItem]
+  references_checked : Bool
 }
 
 ///|
@@ -203,6 +220,7 @@ pub(all) struct GenerateReport {
   partial : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 
 ///|
@@ -300,6 +318,7 @@ pub(all) struct UpdateReport {
   no_change : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 
 ///|

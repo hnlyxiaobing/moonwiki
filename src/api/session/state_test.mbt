@@ -302,6 +302,27 @@ test "a complete generate builds a complete, deterministic canonical state" {
   assert_true(state.last_complete_commit == None, msg="local dir has no commit")
   assert_true(state.commit == None, msg="local dir has no commit")
   assert_true(
+    state.prompt_version == "markdown-fallback@1",
+    msg="Markdown fallback state records its own protocol version",
+  )
+  assert_true(
+    state.generation_policy_hash ==
+    @usecases.generation_policy_hash_for(
+      @session.OutputFormat::Markdown,
+      "model-x",
+      "provider-x",
+      "en",
+    ),
+    msg="Markdown fallback policy hash is format-aware",
+  )
+  let mut saw_fallback = false
+  for warning in report.warnings {
+    if warning.contains("output format markdown fallback") {
+      saw_fallback = true
+    }
+  }
+  assert_true(saw_fallback, msg="Markdown fallback run warns explicitly")
+  assert_true(
     state.snapshot_id == report.snapshot.snapshot_id(),
     msg="snapshot id",
   )

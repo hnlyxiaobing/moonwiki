@@ -260,6 +260,10 @@ test "parse: generate applies defaults and flags" {
       assert_true(f.allow_partial, msg="allow_partial parsed")
       assert_true(f.subdir == "src", msg="subdir parsed")
       assert_true(f.out == "wiki", msg="out default")
+      assert_true(
+        f.output_format == "json",
+        msg="output format defaults to json",
+      )
     }
     Err(e) => abort("expected Ok generate: " + e)
     _ => abort("expected Generate")
@@ -276,6 +280,7 @@ test "parse: update parses --snapshot and --model" {
       assert_true(f.source == Some("/tmp/repo"), msg="source parsed")
       assert_true(f.snapshot == Some("prev"), msg="snapshot parsed")
       assert_true(f.model == "gpt-4o", msg="model parsed")
+      assert_true(f.output_format == "json", msg="update defaults to json")
     }
     Err(e) => abort("expected Ok update: " + e)
     _ => abort("expected Update")
@@ -1157,7 +1162,8 @@ test "price table makes --max-cost a real hard cap (exit 5, pages preserved)" {
   let (session, model) = budget_session()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = must_generate([
-    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.5",
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.5", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_with_context_fake(
     flags, session, fs, io,
@@ -1261,4 +1267,56 @@ test "parse: --timeout-ms is carried for generate and update" {
     Err(_) => ()
     _ => abort("expected Err when --timeout-ms lacks a value")
   }
+}
+
+///|
+test "parse: --output-format is carried for generate and update" {
+  match
+    @cli.parse_args([
+      "mw", "generate", "/tmp/repo", "--output-format", "markdown",
+    ]) {
+    Ok(@cli.Command::Generate(f)) =>
+      assert_true(
+        f.output_format == "markdown",
+        msg="generate output format parsed",
+      )
+    _ => abort("expected Generate")
+  }
+  match
+    @cli.parse_args(["mw", "update", "/tmp/repo", "--output-format", "markdown"]) {
+    Ok(@cli.Command::Update(f)) =>
+      assert_true(
+        f.output_format == "markdown",
+        msg="update output format parsed",
+      )
+    _ => abort("expected Update")
+  }
+  match @cli.parse_args(["mw", "generate", "/tmp/repo", "--output-format"]) {
+    Err(_) => ()
+    _ => abort("expected Err when --output-format lacks a value")
+  }
+}
+
+///|
+test "generate rejects an unknown --output-format with exit 2" {
+  let (session, model) = fake_session()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let outcome = @cli.run_generate(
+    must_generate([
+      "mw", "generate", "/tmp/repo", "--output-format", "yaml", "--dry-run",
+    ]),
+    session,
+    io,
+    @cli.default_control(),
+  )
+  session.close()
+  assert_true(
+    code_of(outcome) == 2,
+    msg="unknown output format is an argument error",
+  )
+  assert_true(
+    any_contains(err, "output format must be json or markdown"),
+    msg="stderr names allowed formats: " + err.join("\n"),
+  )
+  assert_true(model.recorded_count() == 0, msg="no model call on arg error")
 }

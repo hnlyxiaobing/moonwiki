@@ -26,11 +26,14 @@ pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 pub struct CoverageInput {
   analyzed : Array[@model.RepoPath]
   skipped : Array[CoverageSkip]
+  indexed : Array[@model.RepoPath]
 }
 pub fn CoverageInput::analyzed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::empty() -> Self
+pub fn CoverageInput::indexed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::make(Array[@model.RepoPath], Array[CoverageSkip]) -> Self
 pub fn CoverageInput::skipped(Self) -> ArrayView[CoverageSkip]
+pub fn CoverageInput::with_indexed(Self, Array[@model.RepoPath]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct CoverageSkip {
@@ -47,19 +50,33 @@ pub struct CoverageSummary {
   analyzed : Int32
   skipped : Int32
   uncovered : Int32
+  indexed : Int32
   analyzed_paths : Array[@model.RepoPath]
+  indexed_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
+  uncovered_entries : Array[CoverageUncovered]
 }
 pub fn CoverageSummary::analyzed(Self) -> Int32
 pub fn CoverageSummary::analyzed_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::eligible(Self) -> Int32
 pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
+pub fn CoverageSummary::indexed(Self) -> Int32
+pub fn CoverageSummary::indexed_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::skipped(Self) -> Int32
 pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]
 pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
 pub fn CoverageSummary::to_json(Self) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
+pub fn CoverageSummary::uncovered_entries(Self) -> ArrayView[CoverageUncovered]
+
+#derive(Eq, @debug.Debug)
+pub struct CoverageUncovered {
+  path : @model.RepoPath
+  reason : String
+}
+pub fn CoverageUncovered::path(Self) -> @model.RepoPath
+pub fn CoverageUncovered::reason(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct IndexManifest {
@@ -104,6 +121,20 @@ pub fn PackageScore::package_path(Self) -> String
 pub fn PackageScore::score_basis_points(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
+pub struct PageEvidence {
+  page_id : String
+  evidence_ids : Array[String]
+  top_k : Int32
+  budget_chars : Int32
+}
+pub fn PageEvidence::budget_chars(Self) -> Int32
+pub fn PageEvidence::evidence_ids(Self) -> ArrayView[String]
+pub fn PageEvidence::make(String, Array[String]) -> Result[Self, ReportingError]
+pub fn PageEvidence::page_id(Self) -> String
+pub fn PageEvidence::top_k(Self) -> Int32
+pub fn PageEvidence::with_budget(Self, Int32, Int32) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
 pub struct PageOutcome {
   page_id : String
   status : PageOutcomeStatus
@@ -128,11 +159,14 @@ pub struct PageReport {
   written : Array[String]
   failed : Array[String]
   page_outcomes : Array[PageOutcome]
+  evidence : Array[PageEvidence]
 }
+pub fn PageReport::evidence(Self) -> ArrayView[PageEvidence]
 pub fn PageReport::failed(Self) -> ArrayView[String]
 pub fn PageReport::make(Array[String], Array[String], Array[String]) -> Result[Self, ReportingError]
 pub fn PageReport::page_outcomes(Self) -> ArrayView[PageOutcome]
 pub fn PageReport::planned(Self) -> ArrayView[String]
+pub fn PageReport::with_page_evidence(Self, Array[PageEvidence]) -> Result[Self, ReportingError]
 pub fn PageReport::with_page_outcomes(Self, Array[PageOutcome]) -> Result[Self, ReportingError]
 pub fn PageReport::written(Self) -> ArrayView[String]
 
@@ -167,11 +201,13 @@ pub struct Report {
   schema_version : Int32
   input : ReportInput
   commit : String?
+  commit_reason : String?
   snapshot_id : String
   coverage : CoverageSummary
   report_hash : String
 }
 pub fn Report::commit(Self) -> String?
+pub fn Report::commit_reason(Self) -> String?
 pub fn Report::cost_capped(Self) -> Bool
 pub fn Report::coverage(Self) -> CoverageSummary
 pub fn Report::errors(Self) -> ArrayView[String]
@@ -350,13 +386,17 @@ pub struct ValidationSummary {
   mermaid : ValidationCounts
   frontmatter : ValidationCounts
   items : Array[ValidationItem]
+  not_run : Array[ValidationCategory]
 }
 pub fn ValidationSummary::counts(Self, ValidationCategory) -> ValidationCounts
 pub fn ValidationSummary::empty() -> Self
+pub fn ValidationSummary::is_not_run(Self, ValidationCategory) -> Bool
 pub fn ValidationSummary::items(Self) -> ArrayView[ValidationItem]
 pub fn ValidationSummary::make(Array[ValidationItem]) -> Result[Self, ReportingError]
+pub fn ValidationSummary::not_run(Self) -> ArrayView[ValidationCategory]
 pub fn ValidationSummary::total_errors(Self) -> Int64
 pub fn ValidationSummary::total_warnings(Self) -> Int64
+pub fn ValidationSummary::with_not_run(Self, Array[ValidationCategory]) -> Self
 
 // Type aliases
 

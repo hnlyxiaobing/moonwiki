@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"page_id\",\"confidence\",\"blocks\"],\"properties\":{\"schema_version\":{\"const\":1},\"page_id\":{\"type\":\"string\",\"minLength\":1},\"confidence\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"]},\"blocks\":{\"type\":\"array\",\"items\":{\"oneOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"level\",\"text\"],\"properties\":{\"type\":{\"const\":\"heading\"},\"level\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6},\"text\":{\"type\":\"string\",\"minLength\":1}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"kind\",\"text\",\"evidence_ids\"],\"properties\":{\"type\":{\"const\":\"claim\"},\"kind\":{\"type\":\"string\",\"enum\":[\"fact\",\"inference\"]},\"text\":{\"type\":\"string\",\"minLength\":1},\"evidence_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}}}},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"type\",\"text\"],\"properties\":{\"type\":{\"const\":\"paragraph\"},\"text\":{\"type\":\"string\",\"minLength\":1}}}]}}}}"
+
 pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
 
 pub fn validate_frontmatter(FrontmatterDraft, RenderContext) -> ValidationReport
@@ -14,6 +16,8 @@ pub fn validate_frontmatter(FrontmatterDraft, RenderContext) -> ValidationReport
 pub fn validate_markdown_links(String, Array[String]) -> ValidationReport
 
 pub fn validate_references(PageIr, @model.Snapshot, Array[@model.Evidence]) -> ValidationReport
+
+pub fn validate_references_with_available_sources(PageIr, @model.Snapshot, Array[@model.Evidence], Int32) -> ValidationReport
 
 // Errors
 
@@ -84,6 +88,7 @@ pub enum DocumentError {
   EmptyModel
   EmptyLanguage
   InvalidLinkMode(String)
+  InvalidOutputFormat(String)
   RemoteLinkRequiresCommit
   UnsafeLink(String)
   MermaidEmpty
@@ -144,6 +149,15 @@ pub(all) enum MermaidKind {
   Er
 }
 pub fn MermaidKind::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum OutputFormat {
+  PageJson
+  Markdown
+}
+pub fn OutputFormat::parse(String) -> Result[Self, DocumentError]
+pub fn OutputFormat::protocol_version(Self) -> String
+pub fn OutputFormat::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct PageIr {

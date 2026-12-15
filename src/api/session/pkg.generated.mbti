@@ -5,6 +5,7 @@ import {
   "hnlyxiaobing/moonwiki/src/api/spi",
   "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/app/usecases",
+  "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "moonbitlang/core/debug",
 }
@@ -117,6 +118,8 @@ pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.Generat
 pub fn with_cost_budget(@usecases.GenerateOptions, Int64, Int64, Double) -> @usecases.GenerateOptions
 
 pub fn with_max_pages(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
+
+pub fn with_output_format(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
 pub fn with_package_filters(@usecases.GenerateOptions, Array[String], Array[String]) -> @usecases.GenerateOptions
 
@@ -366,6 +369,8 @@ pub using @usecases {type IndexReport}
 pub using @runner {type JournalMilestone}
 
 pub using @usecases {type ModelPrice}
+
+pub using @document {type OutputFormat}
 
 pub using @usecases {type PricingTable}
 

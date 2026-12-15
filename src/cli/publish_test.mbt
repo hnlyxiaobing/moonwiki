@@ -105,7 +105,8 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -253,7 +254,8 @@ test "generate recovers an interrupted publish before writing through the transa
   let session = pub_session(ac_fixture_git())
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(
@@ -388,7 +390,8 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -415,6 +418,14 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
     msg="a full fake generate claims complete=true: " + state_text,
   )
   assert_true(state.pages.length() > 0, msg="every generated page is recorded")
+  assert_true(
+    state.prompt_version == "markdown-fallback@1",
+    msg="explicit Markdown fallback is recorded in the state: " + state_text,
+  )
+  assert_true(
+    ac_lines_contain(err, "output format markdown fallback"),
+    msg="Markdown fallback warns on stderr: " + ac_dump(err),
+  )
   // report.json is still produced as an ordinary artifact (only the terminal
   // marker moved to the state).
   assert_true(
@@ -429,13 +440,92 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
 }
 
 ///|
+test "default generate publishes PageJson state and renders JSON pages without fallback warning" {
+  let ir = "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"paragraph\",\"text\":\"Offline JSON body.\"}]}"
+  let script : Array[@spi.ModelResponse] = []
+  for _ in 0..<6 {
+    script.push(ac_resp(ir, 100, 50))
+  }
+  let model = @spi.RecordingModelProvider::make(ac_caps(), script)
+  let embedding = @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), [])
+  let session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "en"),
+    ac_fixture_git(),
+    model,
+    embedding,
+  )
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
+  assert_true(
+    @cli.exit_code_of(outcome) == 0,
+    msg="default JSON generate exits 0, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_false(
+    ac_lines_contain(err, "output format markdown fallback"),
+    msg="default JSON generate emits no Markdown fallback warning: " +
+      ac_dump(err),
+  )
+  let state_text = match ac_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("the default generate publish must write state.json")
+  }
+  let state = match @session.parse_workspace_state(state_text) {
+    Ok(state) => state
+    Err(e) => abort("published state must decode: " + e.message())
+  }
+  assert_true(
+    state.prompt_version == "page-json@1",
+    msg="default generate records page-json@1 in state: " + state_text,
+  )
+  assert_true(
+    state.complete,
+    msg="default JSON generate writes a complete state",
+  )
+  let report = match ac_find(files, "wiki/report.json") {
+    Some(content) => content
+    None => abort("report.json is missing")
+  }
+  assert_true(
+    ac_str_contains(report, "\"not_run\":[\"mermaid\",\"frontmatter\"]"),
+    msg="references are machine-checked in default JSON mode: " + report,
+  )
+  let pages = ac_page_files(files, "wiki")
+  assert_true(pages.length() > 0, msg="at least one page published")
+  let mut rendered = false
+  let mut raw_ir = false
+  for page in pages {
+    if ac_str_contains(page, "Offline JSON body") {
+      rendered = true
+      if ac_str_contains(page, "\"schema_version\":1") {
+        raw_ir = true
+      }
+    }
+  }
+  assert_true(rendered, msg="rendered Markdown page carries the IR body")
+  assert_false(raw_ir, msg="raw PageIr JSON is never published as Markdown")
+  assert_true(
+    model.recorded_count() > 0,
+    msg="the model was invoked through the default JSON protocol",
+  )
+  session.close()
+}
+
+///|
 test "real generate publishes a canonical state file alongside the report and index" {
   let root = pub_temp_root("moonwiki-task2-state-publish")
   let fs = @cli.real_file_system()
   let session = pub_session(ac_fixture_git())
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(
@@ -471,6 +561,14 @@ test "real generate publishes a canonical state file alongside the report and in
   assert_true(
     state.to_json() == state_text,
     msg="the on-disk state is the canonical form",
+  )
+  assert_true(
+    state.prompt_version == "markdown-fallback@1",
+    msg="explicit Markdown fallback is recorded in the on-disk state",
+  )
+  assert_true(
+    ac_lines_contain(err, "output format markdown fallback"),
+    msg="Markdown fallback warns on stderr: " + ac_dump(err),
   )
   // report.json and the index manifest are still produced.
   assert_true(
@@ -508,7 +606,8 @@ test "a corrupt state stops generate before any artifact write and names the reb
   let session = pub_session(ac_fixture_git())
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(

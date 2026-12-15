@@ -59,6 +59,8 @@ pub enum DocumentError {
   EmptyLanguage
   /// A source-link mode is not one of `relative`, `remote` or `none`.
   InvalidLinkMode(String)
+  /// An output format is not one of `json` or `markdown`.
+  InvalidOutputFormat(String)
   /// `remote` source links require the caller-resolved commit.
   RemoteLinkRequiresCommit
   /// A link target is unsafe: it is empty, carries control characters or raw
@@ -107,6 +109,8 @@ pub fn DocumentError::message(self : DocumentError) -> String {
     EmptyLanguage => "frontmatter language must not be empty"
     InvalidLinkMode(value) =>
       "source link mode must be relative, remote or none; got: " + value
+    InvalidOutputFormat(value) =>
+      "output format must be json or markdown; got: " + value
     RemoteLinkRequiresCommit =>
       "remote source links require the resolved commit"
     UnsafeLink(detail) => "unsafe link: " + detail

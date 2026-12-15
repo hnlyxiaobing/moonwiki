@@ -213,7 +213,8 @@ fn provenance_from_plan(
     for (path, hash) in deps {
       prim.push((path.to_string(), hash))
     }
-    let fingerprint = @usecases.page_generation_fingerprint(
+    let fingerprint = @usecases.page_generation_fingerprint_for(
+      report.output_format,
       "model-x",
       "provider-x",
       "en",
@@ -1063,7 +1064,8 @@ fn assert_outcomes_match_plan(
     for (path, hash) in deps {
       prim.push((path.to_string(), hash))
     }
-    let fingerprint = @usecases.page_generation_fingerprint(
+    let fingerprint = @usecases.page_generation_fingerprint_for(
+      report.output_format,
       "model-x",
       "provider-x",
       "en",

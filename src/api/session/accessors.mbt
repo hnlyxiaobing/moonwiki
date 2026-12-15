@@ -416,6 +416,24 @@ fn coverage_artifacts_of(
     }
     i = i + 1
   }
+  // Fixture/test/archive manifests are skipped by package recognition; record
+  // them explicitly in the scope explanation instead of dropping them silently.
+  for pair in @graph.skipped_package_manifests(snapshot) {
+    let fixture_root = scope_package_path(pair.0)
+    let mut already = false
+    for existing in excluded {
+      if existing == fixture_root {
+        already = true
+      }
+    }
+    if !already {
+      excluded.push(fixture_root)
+      match @reporting.ScopeExclusion::make(fixture_root, pair.1) {
+        Ok(record) => exclusions.push(record)
+        Err(e) => return Err(InvalidInput(e.message()))
+      }
+    }
+  }
   let mode = match options.scope {
     @plan.ScopePolicy::IncludeList(_) => @reporting.ScopeMode::Packages
     @plan.ScopePolicy::Filtered(_, includes, _) =>
@@ -514,6 +532,19 @@ pub fn with_source_links(
     source_link_commit: commit,
     source_link_remote_base: remote_base,
   })
+}
+
+///|
+/// Apply the `--output-format` policy (`json` default PageIr protocol or
+/// explicit `markdown` fallback). Invalid values are an input error.
+pub fn with_output_format(
+  options : GenerateOptions,
+  spec : String,
+) -> Result[GenerateOptions, SessionError] {
+  match @document.OutputFormat::parse(spec) {
+    Ok(format) => Ok({ ..options, output_format: format, })
+    Err(e) => Err(InvalidInput(e.message()))
+  }
 }
 
 // ---------------------------------------------------------------------------

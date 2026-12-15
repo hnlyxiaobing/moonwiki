@@ -108,6 +108,51 @@ test "generate root-manifest repository uses canonical overview page id" {
     report.publish_phase == @runner.PublishPhase::StateCommitted,
     msg="clean root-manifest run commits state",
   )
+  let evidence = rendered.pages().evidence()
+  assert_true(evidence.length() == 1, msg="one evidence record")
+  let entry = evidence[0]
+  assert_true(entry.page_id() == "overview", msg="evidence page id")
+  assert_true(entry.top_k() == 32, msg="architecture page top_k budget")
+  assert_true(
+    entry.budget_chars() == 48000,
+    msg="architecture page char budget",
+  )
+  assert_true(
+    entry.evidence_ids().length() >= 2,
+    msg="root evidence cites README and the src file",
+  )
+  assert_true(
+    rendered.tool_version() == "moonwiki 0.1.4",
+    msg="report records the CLI tool version",
+  )
+  assert_true(rendered.commit() == None, msg="local directory has no commit")
+  assert_true(
+    rendered.commit_reason() == Some("local-directory-no-commit"),
+    msg="missing commit reason is explicit",
+  )
+  let validation = rendered.validation()
+  assert_true(
+    validation.is_not_run(@reporting.ValidationCategory::References),
+    msg="plain Markdown fallback did not verify references",
+  )
+  assert_true(
+    validation.is_not_run(@reporting.ValidationCategory::Mermaid),
+    msg="mermaid validation not run",
+  )
+  assert_true(
+    validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
+    msg="frontmatter validation not run",
+  )
+  assert_true(
+    !validation.is_not_run(@reporting.ValidationCategory::Links),
+    msg="links were checked",
+  )
+  assert_true(
+    rendered
+    .to_json()
+    .contains("\"not_run\":[\"references\",\"mermaid\",\"frontmatter\"]"),
+    msg="report JSON carries the not-run families",
+  )
 }
 
 ///|

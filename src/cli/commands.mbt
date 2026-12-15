@@ -119,6 +119,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_cost: None,
     scope: None,
     source_links: None,
+    output_format: "json",
     include_globs: [],
     exclude_globs: [],
     packages: [],
@@ -173,6 +174,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_tokens: None,
     max_cost: None,
     scope: None,
+    output_format: "json",
     lang_set: false,
     packages: [],
     exclude_packages: [],
@@ -453,7 +455,11 @@ fn build_generate_options_for_source(
     f.lang,
     generated_at,
   )
-  let mut opts = @session.GenerateOptions::{ ..base, dry_run: f.dry_run, }
+  let mut opts = @session.GenerateOptions::{
+    ..base,
+    dry_run: f.dry_run,
+    tool_version: "moonwiki " + CLI_VERSION,
+  }
   // Hard caps (product-spec §6.2/§6.5/§10.2):
   //   * --max-tokens is always available and does not depend on a price table;
   //   * --max-cost requires a user-maintained price table. The table is loaded
@@ -531,6 +537,10 @@ fn build_generate_options_for_source(
         Err(e) => return Err(SessionFailed(e))
       }
     None => ()
+  }
+  match @session.with_output_format(opts, f.output_format) {
+    Ok(o) => opts = o
+    Err(e) => return Err(ArgError(e.message()))
   }
   Ok(opts)
 }
@@ -1013,6 +1023,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: None,
+    output_format: f.output_format,
     include_globs: [],
     exclude_globs: [],
     packages: f.packages,
@@ -1084,6 +1095,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("FLAGS (generate/update):")
   io.err("  --out <dir>         output directory (default: wiki)")
   io.err("  --lang <zh|en>      language (default: zh)")
+  io.err(
+    "  --output-format <json|markdown>  output protocol (default: json; markdown disables reference verification)",
+  )
   io.err("  --dry-run           do not write files")
   io.err("  --allow-partial     allow a partial/scope-contracted run")
   io.err("  --subdir <path>     subdirectory inside the source")

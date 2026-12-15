@@ -51,6 +51,8 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @s
 
 pub fn generation_policy_hash(String, String, String) -> String
 
+pub fn generation_policy_hash_for(@document.OutputFormat, String, String, String) -> String
+
 pub fn make_model_price(String, Int64, Int64) -> Result[ModelPrice, String]
 
 pub fn make_pricing_table(String, String, Array[ModelPrice]) -> PricingTable
@@ -61,11 +63,15 @@ pub fn page_dependency_files(@model.Snapshot, String) -> Array[(@model.RepoPath,
 
 pub fn page_generation_fingerprint(String, String, String, String, String, String, Array[(String, String)]) -> String
 
+pub fn page_generation_fingerprint_for(@document.OutputFormat, String, String, String, String, String, String, Array[(String, String)]) -> String
+
 pub let page_index_schema_version : Int32
 
 pub fn page_kind_token(@plan.PageKind) -> String
 
 pub let page_protocol_version : String
+
+pub fn page_protocol_version_for(@document.OutputFormat) -> String
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
@@ -200,6 +206,8 @@ pub(all) struct GenerateOptions {
   source_link_mode : @document.SourceLinkMode
   source_link_commit : String?
   source_link_remote_base : String?
+  output_format : @document.OutputFormat
+  tool_version : String
 }
 pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
 
@@ -216,6 +224,7 @@ pub(all) struct GenerateReport {
   partial : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 pub fn GenerateReport::accepted_count(Self) -> Int32
 pub fn GenerateReport::failed_count(Self) -> Int32
@@ -229,6 +238,11 @@ pub(all) struct GeneratedPage {
   validation_ok : Bool
   success : Bool
   ir_json : String?
+  evidence_ids : Array[String]
+  evidence_top_k : Int32
+  evidence_budget_chars : Int32
+  validation_items : Array[@reporting.ValidationItem]
+  references_checked : Bool
 }
 
 pub(all) struct IncrementalPageProvenance {
@@ -272,6 +286,7 @@ pub(all) struct IncrementalUpdateReport {
   no_change : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
 
@@ -389,6 +404,7 @@ pub(all) struct UpdateReport {
   no_change : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 pub fn UpdateReport::regenerated_count(Self) -> Int32
 

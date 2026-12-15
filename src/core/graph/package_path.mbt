@@ -111,7 +111,19 @@ fn is_skipped_segment(segment : String) -> Bool {
   segment == "build" ||
   segment == "target" ||
   segment == "out" ||
-  segment == "_build"
+  segment == "_build" ||
+  segment == "testdata" ||
+  segment == "fixtures" ||
+  segment == "test" ||
+  segment == "tests" ||
+  segment == "__tests__" ||
+  segment == "examples" ||
+  segment == "samples" ||
+  segment == "benchmarks" ||
+  segment == "docs/tasks" ||
+  segment == ".github" ||
+  segment == ".dsh" ||
+  segment == ".trae"
 }
 
 ///|
@@ -122,9 +134,31 @@ fn has_skipped_directory(segments : Array[String], dir_count : Int32) -> Bool {
     if is_skipped_segment(segments[i]) {
       return true
     }
+    // Multi-segment archive/spec directory `docs/tasks`: both segments must be
+    // directory segments (not the file name itself).
+    if i + 1 < dir_count &&
+      i + 1 < segments.length() &&
+      segments[i] == "docs" &&
+      segments[i + 1] == "tasks" {
+      return true
+    }
     i = i + 1
   }
   false
+}
+
+///|
+/// Whether a repository-relative file path lives inside a directory that the
+/// graph excludes from package recognition and page evidence (test, fixture,
+/// example, benchmark, build-output, VCS/agent and archived-task directories).
+/// The final segment is the file name itself and is never treated as a
+/// directory segment.
+pub fn is_skipped_evidence_path(path : String) -> Bool {
+  let segments = split_path(path)
+  if segments.length() == 0 {
+    return false
+  }
+  has_skipped_directory(segments, segments.length() - 1)
 }
 
 ///|

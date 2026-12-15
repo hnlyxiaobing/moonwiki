@@ -1703,11 +1703,12 @@ fn state_plan_projection(report : GenerateReport) -> String {
 /// (architecture section 6.2 rule 9). The projection and its hash live in
 /// app:usecases next to the per-page fingerprint so both always agree.
 fn state_policy_projection(
+  format : @document.OutputFormat,
   model_name : String,
   provider : String,
   language : String,
 ) -> String {
-  @usecases.generation_policy_hash(model_name, provider, language)
+  @usecases.generation_policy_hash_for(format, model_name, provider, language)
 }
 
 ///|
@@ -1823,7 +1824,8 @@ pub fn generate_workspace_state(
     }
     let fingerprint = if page.success {
       Some(
-        @usecases.page_generation_fingerprint(
+        @usecases.page_generation_fingerprint_for(
+          report.output_format,
           model_name,
           provider,
           language,
@@ -1867,8 +1869,13 @@ pub fn generate_workspace_state(
     last_complete_commit,
     complete,
     state_plan_projection(report),
-    state_policy_projection(model_name, provider, language),
-    workspace_state_prompt_version,
+    state_policy_projection(
+      report.output_format,
+      model_name,
+      provider,
+      language,
+    ),
+    @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
   )
@@ -2136,8 +2143,13 @@ pub fn workspace_state_from_update(
     last_complete_commit,
     complete,
     @usecases.plan_structural_hash(report.plan),
-    @usecases.generation_policy_hash(model_name, provider, language),
-    workspace_state_prompt_version,
+    @usecases.generation_policy_hash_for(
+      report.output_format,
+      model_name,
+      provider,
+      language,
+    ),
+    @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
   )

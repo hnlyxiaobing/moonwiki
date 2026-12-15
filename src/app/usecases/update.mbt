@@ -131,10 +131,13 @@ pub fn[
   for w in @plan.page_count_warnings(plan_result) {
     warnings.push(w)
   }
+  if base.output_format is @document.OutputFormat::Markdown {
+    warnings.push(markdown_fallback_warning())
+  }
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
   if no_change || base.dry_run {
-    let coverage = match build_coverage(snapshot) {
+    let coverage = match build_coverage(snapshot, [], [], []) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
@@ -155,16 +158,16 @@ pub fn[
       no_change,
       chunks_built: 0,
       warnings,
+      output_format: base.output_format,
     })
   }
 
   // 7. Invalidated page-id set: everything outside it is carried forward.
   let invalidated = invalidated_ids(change_report)
 
-  // 8. Budget ledger + retrieval side-product + evidence / context.
+  // 8. Budget ledger + retrieval side-product + per-page evidence / context.
   let ledger = @runner.BudgetLedger::make(base.budget)
-  // Chunks only: update never consumes the in-memory BM25 index.
-  let (chunks, _skipped) = match
+  let (chunks, skipped_chunks) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -173,10 +176,18 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  // Pre-send sensitive scan (product-spec §10.3): behaviour unchanged; the
-  // findings are aggregated (counts only) — per-finding lines never enter
-  // warnings (G-REPORT ruling).
-  let (ctx_pack, sensitive_stats) = match build_context_pack_checked(chunks) {
+  let bm25 = build_bm25_index(chunks)
+  // Per-page evidence scope: every planned page is ranked and sanitized
+  // against its own package root before any request is built.
+  let (page_contexts, sensitive_stats) = match
+    build_page_contexts(
+      plan_result,
+      chunks,
+      bm25,
+      graph,
+      snapshot,
+      base.output_format,
+    ) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -208,6 +219,7 @@ pub fn[
   // 10. Drive the DAG: non-invalidated pages are marked settled (carried
   //     forward, no model call); only invalidated pages run the model attempt.
   let regenerated : Array[GeneratedPage] = []
+  let analyzed_paths : Array[@model.RepoPath] = []
   let mut carried : Int32 = 0
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
@@ -262,8 +274,15 @@ pub fn[
       }
       // Reserve ids are unique per *attempt* (the retry helper appends
       // `:attempt-<n>` and issues a fresh reserve/settle per attempt).
+      let page_ctx = match page_contexts.get(root_str) {
+        Some(value) => value
+        None =>
+          return Err(
+            InvalidInput("missing context for planned page: " + root_str),
+          )
+      }
       let reserve_id_base = base.run_id + ":" + node_id.id()
-      let request = match build_model_request(base, page_plan, ctx_pack) {
+      let request = match build_model_request(base, page_plan, page_ctx.pack) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -338,8 +357,15 @@ pub fn[
           // bounded-repair-then-gate path as generate. A malformed or abusive
           // model body is withheld and replaced by an explicit placeholder; the
           // raw content never becomes an artifact.
+          let page_evidence = page_scoped_evidence(evidence, page_ctx)
           let prepared = match
-            prepare_model_output(resp.text(), snapshot, evidence) {
+            prepare_model_output(
+              resp.text(),
+              snapshot,
+              page_evidence,
+              page_ctx.available_sources,
+              base.output_format,
+            ) {
             Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
@@ -379,7 +405,9 @@ pub fn[
             process_page_output(
               prepared.body,
               snapshot,
-              evidence,
+              page_evidence,
+              page_ctx.available_sources,
+              base.output_format,
               base,
               page_plan,
             ) {
@@ -417,7 +445,15 @@ pub fn[
             validation_ok: processed.validation_ok,
             success: true,
             ir_json: processed.ir_json,
+            evidence_ids: page_ctx.evidence_ids.copy(),
+            evidence_top_k: page_ctx.top_k,
+            evidence_budget_chars: page_ctx.budget_chars,
+            validation_items: processed.validation_items,
+            references_checked: processed.references_checked,
           })
+          for evidence_path in page_ctx.evidence_paths {
+            push_source_if_new(analyzed_paths, evidence_path)
+          }
           match scheduler.dag().mark_settled(node_id) {
             Err(e) => return Err(from_runner(e))
             Ok(_) => ()
@@ -441,7 +477,12 @@ pub fn[
   let partial = cancelled_run || failed_count > 0 || cost_capped
 
   // 11. Coverage.
-  let coverage = match build_coverage(snapshot) {
+  let indexed_paths = match chunk_paths(chunks) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let coverage = match
+    build_coverage(snapshot, analyzed_paths, skipped_chunks, indexed_paths) {
     Ok(c) => c
     Err(e) => return Err(e)
   }
@@ -538,6 +579,7 @@ pub fn[
     no_change,
     chunks_built: chunks.length(),
     warnings,
+    output_format: base.output_format,
   })
 }
 
@@ -613,6 +655,14 @@ fn build_update_report(
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
+  let evidence_entries = match page_evidence_for(regenerated) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let page_report = match page_report.with_page_evidence(evidence_entries) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
   let phases = match @reporting.PhaseTiming::make("update", 0L) {
     Ok(p) => [p]
     Err(e) => return Err(from_reporting(e))
@@ -623,14 +673,17 @@ fn build_update_report(
     Ok(u) => u
     Err(e) => return Err(from_reporting(e))
   }
-  let validation = @reporting.ValidationSummary::empty()
-  let coverage_input = @reporting.CoverageInput::make(
-    coverage.analyzed_paths().to_owned(),
-    [],
-  )
+  let validation = match validation_summary_from_pages(regenerated) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let coverage_input = match coverage_input_from_summary(coverage) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let report_input = match
     @reporting.ReportInput::make(
-      "moonwiki-m1",
+      base.tool_version,
       base.model_name,
       base.provider,
       base.language,
@@ -799,6 +852,42 @@ pub fn page_generation_fingerprint(
 }
 
 ///|
+/// Page protocol token for an explicit output format: JSON stays on
+/// `page-json@1`; explicit Markdown fallback uses `markdown-fallback@1`.
+pub fn page_protocol_version_for(format : @document.OutputFormat) -> String {
+  format.protocol_version()
+}
+
+///|
+/// Format-aware per-page generation fingerprint. The payload is identical to
+/// the JSON default except the protocol token reflects the output format, so a
+/// switch between JSON and Markdown fallback invalidates generations without
+/// changing the default JSON fingerprint.
+pub fn page_generation_fingerprint_for(
+  format : @document.OutputFormat,
+  model_name : String,
+  provider : String,
+  language : String,
+  page_id : String,
+  kind_token : String,
+  include_reason : String,
+  deps : Array[(String, String)],
+) -> String {
+  let mut payload = "moonwiki-page-fingerprint@1"
+  payload = payload + "\u{1E}" + page_protocol_version_for(format)
+  payload = payload + "\u{1E}" + model_name
+  payload = payload + "\u{1E}" + provider
+  payload = payload + "\u{1E}" + language
+  payload = payload + "\u{1E}" + page_id
+  payload = payload + "\u{1E}" + kind_token
+  payload = payload + "\u{1E}" + include_reason
+  for (path, hash) in deps {
+    payload = payload + "\u{1F}" + path + "\u{1E}" + hash
+  }
+  @context.stable_hash(payload)
+}
+
+///|
 /// Deterministic structural hash of a plan (the state `plan_hash`).
 ///
 /// The frozen PlanResult exposes no hash of its own, so this records the plan's
@@ -841,9 +930,27 @@ pub fn generation_policy_hash(
   provider : String,
   language : String,
 ) -> String {
+  generation_policy_hash_for(
+    @document.OutputFormat::PageJson,
+    model_name,
+    provider,
+    language,
+  )
+}
+
+///|
+/// Format-aware generation-policy hash. The output format's protocol token is
+/// part of the policy identity, so switching between PageIr JSON and Markdown
+/// fallback invalidates every page while preserving the JSON default hash.
+pub fn generation_policy_hash_for(
+  format : @document.OutputFormat,
+  model_name : String,
+  provider : String,
+  language : String,
+) -> String {
   let payload = "moonwiki-generation-policy@1" +
     "\n" +
-    page_protocol_version +
+    page_protocol_version_for(format) +
     "\n" +
     page_index_schema_version.to_string() +
     "\n" +
@@ -984,6 +1091,7 @@ pub(all) struct IncrementalUpdateReport {
   no_change : Bool
   chunks_built : Int32
   warnings : Array[String]
+  output_format : @document.OutputFormat
 }
 
 ///|
@@ -1063,7 +1171,8 @@ fn current_page_infos(
     let root = page.package_root().to_string()
     let page_id = canonical_page_id(root)
     let deps = page_dependency_files(snapshot, root)
-    let fingerprint = page_generation_fingerprint(
+    let fingerprint = page_generation_fingerprint_for(
+      base.output_format,
       base.model_name,
       base.provider,
       base.language,
@@ -1522,13 +1631,16 @@ pub fn[
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",
     )
   }
-  let coverage = match build_coverage(snapshot) {
-    Ok(c) => c
-    Err(e) => return Err(e)
+  if base.output_format is @document.OutputFormat::Markdown {
+    warnings.push(markdown_fallback_warning())
   }
   let ledger = @runner.BudgetLedger::make(base.budget)
 
   if no_change || base.dry_run {
+    let coverage = match build_coverage(snapshot, [], [], []) {
+      Ok(c) => c
+      Err(e) => return Err(e)
+    }
     let outcomes : Array[UpdatePageOutcome] = []
     let preserved : Array[String] = []
     for info in infos {
@@ -1584,11 +1696,12 @@ pub fn[
       no_change,
       chunks_built: 0,
       warnings,
+      output_format: base.output_format,
     })
   }
 
-  // 5. Retrieval side product + global validation evidence.
-  let (chunks, _skipped) = match
+  // 5. Retrieval side product + validation evidence + per-page context.
+  let (chunks, skipped_chunks) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -1597,6 +1710,7 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let bm25 = build_bm25_index(chunks)
 
   // 6. Build the runner DAG from the full current plan behind the write lock.
   let scheduler = match @runner.Scheduler::make(base.run_id, 1024) {
@@ -1617,6 +1731,7 @@ pub fn[
   // 7. Drive the DAG: only invalidated pages call the model; every other page
   //    is carried forward untouched.
   let regenerated : Array[GeneratedPage] = []
+  let analyzed_paths : Array[@model.RepoPath] = []
   let preserved : Array[String] = []
   let manual_preserved : Array[String] = []
   let failed : Array[String] = []
@@ -1701,14 +1816,25 @@ pub fn[
         }
         continue
       }
-      // Regenerate: the page's own evidence scope (its recorded dependency set).
-      let (page_pack, page_scan_stats) = match
-        build_context_pack_checked_for(chunks, root_str, page_id) {
-        Ok(v) => v
+      // Regenerate: the page's own BM25-ranked evidence scope under its root.
+      let page_ctx = match
+        build_page_context(
+          page_plan,
+          chunks,
+          bm25,
+          graph,
+          page_id,
+          snapshot,
+          base.output_format,
+        ) {
+        Ok(value) => value
         Err(e) => return Err(e)
       }
-      sensitive_stats = sensitive_stats_merge(sensitive_stats, page_scan_stats)
-      let request = match build_model_request(base, page_plan, page_pack) {
+      sensitive_stats = sensitive_stats_merge(
+        sensitive_stats,
+        page_ctx.scan_stats,
+      )
+      let request = match build_model_request(base, page_plan, page_ctx.pack) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -1773,8 +1899,15 @@ pub fn[
           // explicit failure placeholder; the raw content never becomes an
           // artifact. This is the incremental path's copy of the gate wired
           // into generate.mbt.
+          let page_evidence = page_scoped_evidence(evidence, page_ctx)
           let prepared = match
-            prepare_model_output(resp.text(), snapshot, evidence) {
+            prepare_model_output(
+              resp.text(),
+              snapshot,
+              page_evidence,
+              page_ctx.available_sources,
+              base.output_format,
+            ) {
             Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
@@ -1811,7 +1944,9 @@ pub fn[
             process_page_output(
               prepared.body,
               snapshot,
-              evidence,
+              page_evidence,
+              page_ctx.available_sources,
+              base.output_format,
               base,
               page_plan,
             ) {
@@ -1843,7 +1978,15 @@ pub fn[
             validation_ok: processed.validation_ok,
             success: true,
             ir_json: processed.ir_json,
+            evidence_ids: page_ctx.evidence_ids.copy(),
+            evidence_top_k: page_ctx.top_k,
+            evidence_budget_chars: page_ctx.budget_chars,
+            validation_items: processed.validation_items,
+            references_checked: processed.references_checked,
           })
+          for evidence_path in page_ctx.evidence_paths {
+            push_source_if_new(analyzed_paths, evidence_path)
+          }
           outcomes.push(UpdatePageOutcome::{
             page_id,
             status_token: "generated",
@@ -1882,7 +2025,19 @@ pub fn[
   let failed_count = count_failures(regenerated)
   let partial = cancelled_run || failed_count > 0 || cost_capped
 
-  // 8. Publish (state last): only advance the transaction when at least one
+  // 8. Coverage: analyzed = eligible paths cited by at least one regenerated
+  //    page's evidence scope; indexed = successfully chunked paths.
+  let indexed_paths = match chunk_paths(chunks) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let coverage = match
+    build_coverage(snapshot, analyzed_paths, skipped_chunks, indexed_paths) {
+    Ok(c) => c
+    Err(e) => return Err(e)
+  }
+
+  // 8b. Publish (state last): only advance the transaction when at least one
   //    page was regenerated successfully. The ledger is the real spending one,
   //    so the no-in-flight-budget guard is preserved (ICR ruling).
   let mut publish_phase = @runner.PublishPhase::Idle
@@ -1984,6 +2139,7 @@ pub fn[
     no_change: false,
     chunks_built: chunks.length(),
     warnings,
+    output_format: base.output_format,
   })
 }
 
@@ -2059,6 +2215,14 @@ fn build_incremental_report(
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
+  let evidence_entries = match page_evidence_for(regenerated) {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  let page_report = match page_report.with_page_evidence(evidence_entries) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
   let phases = match @reporting.PhaseTiming::make("update", 0L) {
     Ok(p) => [p]
     Err(e) => return Err(from_reporting(e))
@@ -2069,14 +2233,17 @@ fn build_incremental_report(
     Ok(u) => u
     Err(e) => return Err(from_reporting(e))
   }
-  let validation = @reporting.ValidationSummary::empty()
-  let coverage_input = @reporting.CoverageInput::make(
-    coverage.analyzed_paths().to_owned(),
-    [],
-  )
+  let validation = match validation_summary_from_pages(regenerated) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let coverage_input = match coverage_input_from_summary(coverage) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let report_input = match
     @reporting.ReportInput::make(
-      "moonwiki-m1",
+      base.tool_version,
       base.model_name,
       base.provider,
       base.language,

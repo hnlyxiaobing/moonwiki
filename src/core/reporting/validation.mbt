@@ -193,6 +193,9 @@ pub struct ValidationSummary {
   mermaid : ValidationCounts
   frontmatter : ValidationCounts
   items : Array[ValidationItem]
+  /// Validation families that were not executed for this run (their zero
+  /// counts must not be read as a clean pass).
+  not_run : Array[ValidationCategory]
 }
 
 ///|
@@ -278,6 +281,7 @@ pub fn ValidationSummary::make(
       warnings: frontmatter_warnings,
     },
     items: merged,
+    not_run: [],
   }
   Ok(summary)
 }
@@ -291,6 +295,7 @@ pub fn ValidationSummary::empty() -> ValidationSummary {
     mermaid: ValidationCounts::{ errors: 0, warnings: 0, },
     frontmatter: ValidationCounts::{ errors: 0, warnings: 0, },
     items: [],
+    not_run: [],
   }
 }
 
@@ -306,6 +311,60 @@ pub fn ValidationSummary::counts(
     Mermaid => self.mermaid
     Frontmatter => self.frontmatter
   }
+}
+
+///|
+/// Attach the validation families that were not executed (sorted in canonical
+/// category order, de-duplicated). Additive: summaries built with `make` or
+/// `empty` have an empty `not_run` list and keep their previous serialization
+/// apart from the appended `"not_run":[]` member.
+pub fn ValidationSummary::with_not_run(
+  self : ValidationSummary,
+  categories : Array[ValidationCategory],
+) -> ValidationSummary {
+  let sorted = categories.copy()
+  sorted.sort_by(fn(a, b) {
+    let ra = a.rank()
+    let rb = b.rank()
+    if ra < rb {
+      -1
+    } else if ra > rb {
+      1
+    } else {
+      0
+    }
+  })
+  let unique : Array[ValidationCategory] = []
+  for category in sorted {
+    let last = unique.length() - 1
+    if last < 0 || unique[last] != category {
+      unique.push(category)
+    }
+  }
+  { ..self, not_run: unique, }
+}
+
+///|
+/// Validation families that were not executed for this run.
+pub fn ValidationSummary::not_run(
+  self : ValidationSummary,
+) -> ArrayView[ValidationCategory] {
+  self.not_run.clamped_view()
+}
+
+///|
+/// Whether a validation family was not executed (its zero counts are not a
+/// clean-pass signal).
+pub fn ValidationSummary::is_not_run(
+  self : ValidationSummary,
+  category : ValidationCategory,
+) -> Bool {
+  for item in self.not_run {
+    if item == category {
+      return true
+    }
+  }
+  false
 }
 
 ///|

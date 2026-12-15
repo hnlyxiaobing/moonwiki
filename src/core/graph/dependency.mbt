@@ -5,6 +5,8 @@ priv enum DepRef {
   ByName(String)
   /// A local dependency addressed by a relative path.
   ByRelative(String)
+  /// A `moon.pkg` import addressed by its module-qualified package identity.
+  MoonImport(String)
 }
 
 ///|
@@ -20,6 +22,7 @@ priv enum JsonDialect {
 priv struct DepParse {
   refs : Array[DepRef]
   externals : Int32
+  malformed : String?
 }
 
 ///|
@@ -149,7 +152,7 @@ fn parse_json_dependencies(text : String, dialect : JsonDialect) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals: 0, }
+  DepParse::{ refs, externals: 0, malformed: None, }
 }
 
 ///|
@@ -202,7 +205,7 @@ fn parse_cargo_dependencies(text : String) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals: 0, }
+  DepParse::{ refs, externals: 0, malformed: None, }
 }
 
 ///|
@@ -267,7 +270,7 @@ fn parse_go_dependencies(text : String) -> DepParse {
       parse_go_replace(refs, trimmed)
     }
   }
-  DepParse::{ refs, externals: 0, }
+  DepParse::{ refs, externals: 0, malformed: None, }
 }
 
 ///|
@@ -295,7 +298,7 @@ fn parse_pyproject_dependencies(text : String) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals: 0, }
+  DepParse::{ refs, externals: 0, malformed: None, }
 }
 
 ///|
@@ -319,7 +322,7 @@ fn parse_maven_dependencies(text : String) -> DepParse {
       externals = externals + 1
     }
   }
-  DepParse::{ refs, externals, }
+  DepParse::{ refs, externals, malformed: None, }
 }
 
 ///|
@@ -335,7 +338,7 @@ fn parse_csproj_dependencies(text : String) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals: 0, }
+  DepParse::{ refs, externals: 0, malformed: None, }
 }
 
 ///|
@@ -363,7 +366,7 @@ fn parse_gemfile_dependencies(text : String) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals, }
+  DepParse::{ refs, externals, malformed: None, }
 }
 
 ///|
@@ -408,7 +411,278 @@ fn parse_mix_dependencies(text : String) -> DepParse {
       }
     }
   }
-  DepParse::{ refs, externals, }
+  DepParse::{ refs, externals, malformed: None, }
+}
+
+///|
+/// Token emitted by the `moon.pkg` scanner (comments and whitespace skipped).
+priv enum MoonPkgToken {
+  MoonWord(String)
+  MoonString(String)
+  MoonLBrace
+  MoonRBrace
+  MoonAt
+  MoonComma
+}
+
+///|
+/// Keep the first malformed-syntax reason.
+fn first_problem(current : String?, reason : String) -> String? {
+  match current {
+    Some(_) => current
+    None => Some(reason)
+  }
+}
+
+///|
+/// Whether a `moon.pkg` token is a bare word.
+fn moon_token_is_word(token : MoonPkgToken) -> Bool {
+  match token {
+    MoonWord(_) => true
+    _ => false
+  }
+}
+
+///|
+/// Tokenize a `moon.pkg` file, skipping `//` and `/* ... */` comments.
+/// Returns the tokens plus the first lexical problem, if any.
+fn tokenize_moon_pkg(text : String) -> (Array[MoonPkgToken], String?) {
+  let tokens : Array[MoonPkgToken] = []
+  let n = text.length()
+  let mut i = 0
+  let mut problem : String? = None
+  while i < n {
+    let c = text.at(i).to_int()
+    if c == 32 || c == 9 || c == 10 || c == 13 {
+      i = i + 1
+      continue
+    }
+    if c == 47 && i + 1 < n {
+      let next = text.at(i + 1).to_int()
+      if next == 47 {
+        i = i + 2
+        while i < n && text.at(i).to_int() != 10 {
+          i = i + 1
+        }
+        continue
+      }
+      if next == 42 {
+        i = i + 2
+        let mut closed = false
+        while i + 1 < n {
+          if text.at(i).to_int() == 42 && text.at(i + 1).to_int() == 47 {
+            i = i + 2
+            closed = true
+            break
+          }
+          i = i + 1
+        }
+        if !closed {
+          problem = first_problem(problem, "unterminated block comment")
+          i = n
+        }
+        continue
+      }
+    }
+    if c == 34 {
+      i = i + 1
+      let start = i
+      let mut closed = false
+      while i < n {
+        let ch = text.at(i).to_int()
+        if ch == 92 {
+          i = i + 2
+          continue
+        }
+        if ch == 34 {
+          closed = true
+          break
+        }
+        if ch == 10 {
+          break
+        }
+        i = i + 1
+      }
+      if !closed {
+        problem = first_problem(problem, "unterminated string literal")
+        i = n
+      } else {
+        tokens.push(MoonString(text[start:i].to_owned()))
+        i = i + 1
+      }
+      continue
+    }
+    if c == 123 {
+      tokens.push(MoonLBrace)
+      i = i + 1
+      continue
+    }
+    if c == 125 {
+      tokens.push(MoonRBrace)
+      i = i + 1
+      continue
+    }
+    if c == 64 {
+      tokens.push(MoonAt)
+      i = i + 1
+      continue
+    }
+    if c == 44 {
+      tokens.push(MoonComma)
+      i = i + 1
+      continue
+    }
+    let start = i
+    while i < n {
+      let ch = text.at(i).to_int()
+      if ch == 32 ||
+        ch == 9 ||
+        ch == 10 ||
+        ch == 13 ||
+        ch == 123 ||
+        ch == 125 ||
+        ch == 64 ||
+        ch == 44 ||
+        ch == 34 {
+        break
+      }
+      if ch == 47 && i + 1 < n {
+        let next = text.at(i + 1).to_int()
+        if next == 47 || next == 42 {
+          break
+        }
+      }
+      i = i + 1
+    }
+    if i == start {
+      i = i + 1
+    } else {
+      tokens.push(MoonWord(text[start:i].to_owned()))
+    }
+  }
+  (tokens, problem)
+}
+
+///|
+/// Parse `moon.pkg` import blocks: `import { "module/pkg/path" @alias, ... }`.
+/// Test/wbtest conditional blocks (`... for "test"` / `for "wbtest"`) do not
+/// create runtime package dependencies. A malformed file produces an explicit
+/// warning reason rather than a silent empty dependency set.
+fn parse_moon_pkg_imports(text : String) -> DepParse {
+  let (tokens, token_problem) = tokenize_moon_pkg(text)
+  let refs : Array[DepRef] = []
+  let mut problem = token_problem
+  let n = tokens.length()
+  let mut i = 0
+  while i < n {
+    match tokens[i] {
+      MoonWord(word) =>
+        if word == "import" {
+          i = i + 1
+          if i >= n {
+            problem = first_problem(problem, "import block is missing `{`")
+          } else {
+            match tokens[i] {
+              MoonLBrace => {
+                i = i + 1
+                let paths : Array[String] = []
+                let mut closed = false
+                while i < n {
+                  match tokens[i] {
+                    MoonRBrace => {
+                      closed = true
+                      i = i + 1
+                      break
+                    }
+                    MoonComma => i = i + 1
+                    MoonString(path) => {
+                      paths.push(path)
+                      i = i + 1
+                      if i < n {
+                        match tokens[i] {
+                          MoonAt =>
+                            if i + 1 < n && moon_token_is_word(tokens[i + 1]) {
+                              i = i + 2
+                            } else {
+                              problem = first_problem(
+                                problem, "import alias is missing a name",
+                              )
+                              i = i + 1
+                            }
+                          MoonComma => ()
+                          MoonRBrace => ()
+                          _ => {
+                            problem = first_problem(
+                              problem, "unexpected token after import path",
+                            )
+                            i = i + 1
+                          }
+                        }
+                      }
+                    }
+                    _ => {
+                      problem = first_problem(
+                        problem, "unexpected token in import block",
+                      )
+                      i = i + 1
+                    }
+                  }
+                }
+                if !closed {
+                  problem = first_problem(problem, "unterminated import block")
+                } else {
+                  let mut conditional = false
+                  if i < n {
+                    match tokens[i] {
+                      MoonWord(after) =>
+                        if after == "for" {
+                          conditional = true
+                          i = i + 1
+                          if i < n {
+                            match tokens[i] {
+                              MoonString(_) => i = i + 1
+                              _ =>
+                                problem = first_problem(
+                                  problem, "conditional import is missing its target",
+                                )
+                            }
+                          } else {
+                            problem = first_problem(
+                              problem, "conditional import is missing its target",
+                            )
+                          }
+                        }
+                      _ => ()
+                    }
+                  }
+                  if !conditional {
+                    for path in paths {
+                      if path.length() > 0 {
+                        refs.push(MoonImport(path))
+                      } else {
+                        problem = first_problem(
+                          problem, "import path must not be empty",
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+              _ => {
+                problem = first_problem(
+                  problem, "import must be followed by `{`",
+                )
+                i = i + 1
+              }
+            }
+          }
+        } else {
+          i = i + 1
+        }
+      _ => i = i + 1
+    }
+  }
+  DepParse::{ refs, externals: 0, malformed: problem, }
 }
 
 ///|
@@ -423,9 +697,10 @@ fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
     GoMod => parse_go_dependencies(text)
     Pyproject => parse_pyproject_dependencies(text)
     Maven => parse_maven_dependencies(text)
-    Gradle => DepParse::{ refs: [], externals: 0, }
+    Gradle => DepParse::{ refs: [], externals: 0, malformed: None, }
     Csproj => parse_csproj_dependencies(text)
-    MoonMod => DepParse::{ refs: [], externals: 0, }
+    MoonMod => DepParse::{ refs: [], externals: 0, malformed: None, }
+    MoonPkg => parse_moon_pkg_imports(text)
     Composer => {
       let parsed = parse_json_dependencies(text, ComposerDialect)
       let refs = parsed.refs
@@ -441,7 +716,7 @@ fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
           }
         }
       }
-      DepParse::{ refs, externals: parsed.externals, }
+      DepParse::{ refs, externals: parsed.externals, malformed: None, }
     }
     Gemfile => parse_gemfile_dependencies(text)
     Mix => parse_mix_dependencies(text)
@@ -521,6 +796,7 @@ fn manifest_name(kind : ManifestKind, text : String) -> String? {
         None => toml_section_value(text, "[tool.poetry]", "name")
       }
     MoonMod => toml_flat_value(text, "name")
+    MoonPkg => None
     Composer => json_string_field(text, "name")
     Maven => None
     Gradle => None
@@ -572,21 +848,41 @@ fn find_name(names : Array[NameEntry], name : String) -> String? {
 /// name.
 fn build_name_map(
   candidates : Array[Candidate],
+  nodes : Array[PackageNode],
   texts : ArrayView[ManifestText],
+  modules : Array[MoonModule],
 ) -> Array[NameEntry] {
   let names : Array[NameEntry] = []
-  for candidate in candidates {
-    match find_manifest_text(texts, candidate.manifest_path) {
-      Some(text) =>
-        match manifest_name(candidate.kind, text) {
-          Some(name) =>
-            if name.length() > 0 && !has_name(names, name) {
-              names.push(NameEntry::{ name, root: candidate.root, })
-            }
-          None => ()
+  let mut i = 0
+  while i < candidates.length() && i < nodes.length() {
+    let candidate = candidates[i]
+    let node = nodes[i]
+    let resolved_name = match candidate.kind {
+      MoonPkg =>
+        match nearest_moon_module(candidate.root, modules) {
+          Some(moon_mod) =>
+            Some(moon_package_identity(candidate.root, moon_mod))
+          None => None
+        }
+      MoonMod =>
+        match node.module_id() {
+          Some(id) => Some(id)
+          None => None
+        }
+      _ =>
+        match find_manifest_text(texts, candidate.manifest_path) {
+          Some(text) => manifest_name(candidate.kind, text)
+          None => None
+        }
+    }
+    match resolved_name {
+      Some(name) =>
+        if name.length() > 0 && !has_name(names, name) {
+          names.push(NameEntry::{ name, root: candidate.root, })
         }
       None => ()
     }
+    i = i + 1
   }
   names
 }
@@ -624,6 +920,7 @@ fn resolve_dep(
   reference : DepRef,
   roots : Array[String],
   names : Array[NameEntry],
+  modules : Array[MoonModule],
   warnings : Array[GraphWarning],
 ) -> DepOutcome {
   match reference {
@@ -631,6 +928,17 @@ fn resolve_dep(
       match find_name(names, name) {
         Some(root) => if root == from_root { SelfRef } else { Target(root) }
         None => External
+      }
+    MoonImport(name) =>
+      match find_name(names, name) {
+        Some(root) => if root == from_root { SelfRef } else { Target(root) }
+        None =>
+          if is_snapshot_module_path(name, modules) {
+            warnings.push(UnresolvedDependency(from_root, name))
+            Unresolved
+          } else {
+            External
+          }
       }
     ByRelative(spec) =>
       match resolve_relative(split_path(from_root), spec) {
@@ -673,6 +981,7 @@ fn build_edges(
   texts : ArrayView[ManifestText],
   roots : Array[String],
   names : Array[NameEntry],
+  modules : Array[MoonModule],
   warnings : Array[GraphWarning],
 ) -> Array[DependencyEdge] {
   let edges : Array[DependencyEdge] = []
@@ -683,9 +992,22 @@ fn build_edges(
     match find_manifest_text(texts, candidate.manifest_path) {
       Some(text) => {
         let parsed = parse_dependencies(candidate.kind, text)
+        match parsed.malformed {
+          Some(reason) =>
+            warnings.push(MalformedManifest(candidate.manifest_path, reason))
+          None => ()
+        }
         let mut external = parsed.externals
         for reference in parsed.refs {
-          match resolve_dep(candidate.root, reference, roots, names, warnings) {
+          match
+            resolve_dep(
+              candidate.root,
+              reference,
+              roots,
+              names,
+              modules,
+              warnings,
+            ) {
             Target(target) =>
               push_edge(edges, node.root, package_path_unchecked(target))
             SelfRef => ()

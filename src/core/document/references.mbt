@@ -73,6 +73,26 @@ pub fn validate_references(
   snapshot : @model.Snapshot,
   evidence_pool : Array[@model.Evidence],
 ) -> ValidationReport {
+  validate_references_with_available_sources(
+    page,
+    snapshot,
+    evidence_pool,
+    eligible_entry_count(snapshot),
+  )
+}
+
+///|
+/// Validate citations with an explicit count of source files naturally
+/// available to the page's scope. The distinct-source requirement is waived
+/// (with `SourceExemption`) only when the page's own available scope has fewer
+/// than five eligible files; a page with plenty of available files still fails
+/// with `InsufficientSources` if it cites too few.
+pub fn validate_references_with_available_sources(
+  page : PageIr,
+  snapshot : @model.Snapshot,
+  evidence_pool : Array[@model.Evidence],
+  available_sources : Int32,
+) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
   let warnings : Array[ValidationIssue] = []
   let distinct_paths : Array[String] = []
@@ -80,56 +100,10 @@ pub fn validate_references(
   let mut block_index = 0
   while block_index < blocks.length() {
     match blocks[block_index] {
-      Claim(claim) => {
-        let ids = claim.evidence_ids()
-        let block_location = "blocks[" + block_index.to_string() + "]"
-        if claim.kind() == Fact && ids.length() == 0 {
-          errors.push(
-            ValidationIssue::make(
-              FactWithoutEvidence,
-              block_location,
-              "fact claim must carry at least one evidence id",
-            ),
-          )
-        }
-        let mut id_index = 0
-        while id_index < ids.length() {
-          let evidence_id = ids[id_index]
-          let location = block_location +
-            ".evidence_ids[" +
-            id_index.to_string() +
-            "]"
-          match find_evidence(evidence_pool, evidence_id) {
-            None =>
-              errors.push(
-                ValidationIssue::make(
-                  UnknownEvidenceId,
-                  location,
-                  "evidence id is not in the supplied evidence pool: " +
-                  evidence_id,
-                ),
-              )
-            Some(evidence) =>
-              match snapshot.check_evidence(evidence) {
-                Ok(_) => {
-                  let path = evidence.path().to_string()
-                  if !contains_path(distinct_paths, path) {
-                    distinct_paths.push(path)
-                  }
-                }
-                Err(e) =>
-                  errors.push(
-                    ValidationIssue::make(
-                      EvidenceRejected,
-                      location,
-                      e.message(),
-                    ),
-                  )
-              }
-          }
-          id_index = id_index + 1
-        }
-      }
+      Claim(claim) =>
+        validate_claim_block(
+          claim, block_index, snapshot, evidence_pool, distinct_paths, errors,
+        )
       _ => ()
     }
     block_index = block_index + 1
@@ -137,10 +111,9 @@ pub fn validate_references(
   let cited = distinct_paths.length()
   let mut exemption : SourceExemption? = None
   if cited < min_distinct_sources {
-    let available = eligible_entry_count(snapshot)
-    if available < min_distinct_sources {
+    if available_sources < min_distinct_sources {
       exemption = Some(
-        SourceExemption::make(cited, min_distinct_sources, available),
+        SourceExemption::make(cited, min_distinct_sources, available_sources),
       )
       warnings.push(
         ValidationIssue::make(
@@ -150,8 +123,8 @@ pub fn validate_references(
           cited.to_string() +
           " of " +
           min_distinct_sources.to_string() +
-          ", snapshot has only " +
-          available.to_string() +
+          ", page scope has only " +
+          available_sources.to_string() +
           " eligible files",
         ),
       )
@@ -164,12 +137,67 @@ pub fn validate_references(
           cited.to_string() +
           " distinct source files, required " +
           min_distinct_sources.to_string() +
-          " (snapshot has " +
-          available.to_string() +
+          " (page scope has " +
+          available_sources.to_string() +
           " eligible files)",
         ),
       )
     }
   }
   ValidationReport::{ errors, warnings, source_exemption: exemption, }
+}
+
+///|
+/// Validate one claim block's ids and collect its accepted distinct paths.
+fn validate_claim_block(
+  claim : ClaimBlock,
+  block_index : Int32,
+  snapshot : @model.Snapshot,
+  evidence_pool : Array[@model.Evidence],
+  distinct_paths : Array[String],
+  errors : Array[ValidationIssue],
+) -> Unit {
+  let ids = claim.evidence_ids()
+  let block_location = "blocks[" + block_index.to_string() + "]"
+  if claim.kind() == Fact && ids.length() == 0 {
+    errors.push(
+      ValidationIssue::make(
+        FactWithoutEvidence,
+        block_location,
+        "fact claim must carry at least one evidence id",
+      ),
+    )
+  }
+  let mut id_index = 0
+  while id_index < ids.length() {
+    let evidence_id = ids[id_index]
+    let location = block_location +
+      ".evidence_ids[" +
+      id_index.to_string() +
+      "]"
+    match find_evidence(evidence_pool, evidence_id) {
+      None =>
+        errors.push(
+          ValidationIssue::make(
+            UnknownEvidenceId,
+            location,
+            "evidence id is not in the supplied evidence pool: " + evidence_id,
+          ),
+        )
+      Some(evidence) =>
+        match snapshot.check_evidence(evidence) {
+          Ok(_) => {
+            let path = evidence.path().to_string()
+            if !contains_path(distinct_paths, path) {
+              distinct_paths.push(path)
+            }
+          }
+          Err(e) =>
+            errors.push(
+              ValidationIssue::make(EvidenceRejected, location, e.message()),
+            )
+        }
+    }
+    id_index = id_index + 1
+  }
 }

@@ -344,6 +344,7 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  output_format : String
   include_globs : Array[String]
   exclude_globs : Array[String]
   packages : Array[String]
@@ -489,6 +490,7 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_cost : String?
   scope : String?
+  output_format : String
   lang_set : Bool
   packages : Array[String]
   exclude_packages : Array[String]

@@ -349,6 +349,86 @@ pub fn PageOutcome::status(self : PageOutcome) -> PageOutcomeStatus {
 }
 
 ///|
+/// Per-page evidence id selection recorded for `report.json` (additive
+/// schema-v1 member `pages.evidence`). The ids are the evidence ids the page's
+/// context pack actually contained; they are sorted and de-duplicated.
+#derive(Eq, Debug)
+pub struct PageEvidence {
+  page_id : String
+  evidence_ids : Array[String]
+  top_k : Int32
+  budget_chars : Int32
+}
+
+///|
+/// Build a validated page-evidence record.
+pub fn PageEvidence::make(
+  page_id : String,
+  evidence_ids : Array[String],
+) -> Result[PageEvidence, ReportingError] {
+  match require_text(page_id, "pages.evidence.page_id") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if !is_page_id_shape(page_id) {
+    return Err(InvalidPageId(page_id))
+  }
+  for id in evidence_ids {
+    match require_text(id, "pages.evidence.evidence_ids") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(PageEvidence::{
+    page_id,
+    evidence_ids: sort_and_dedupe(evidence_ids),
+    top_k: 0,
+    budget_chars: 0,
+  })
+}
+
+///|
+/// Attach the page's selector budget (top_k and max_chars). Both must be
+/// positive; the values are the effective policy actually used for the page.
+pub fn PageEvidence::with_budget(
+  self : PageEvidence,
+  top_k : Int32,
+  budget_chars : Int32,
+) -> Result[PageEvidence, ReportingError] {
+  if top_k <= 0 {
+    return Err(NegativeValue("pages.evidence.top_k"))
+  }
+  if budget_chars <= 0 {
+    return Err(NegativeValue("pages.evidence.budget_chars"))
+  }
+  Ok({ ..self, top_k, budget_chars, })
+}
+
+///|
+/// The per-page selector top-K cap (0 when not recorded).
+pub fn PageEvidence::top_k(self : PageEvidence) -> Int32 {
+  self.top_k
+}
+
+///|
+/// The per-page selector character budget (0 when not recorded).
+pub fn PageEvidence::budget_chars(self : PageEvidence) -> Int32 {
+  self.budget_chars
+}
+
+///|
+/// The page identity.
+pub fn PageEvidence::page_id(self : PageEvidence) -> String {
+  self.page_id
+}
+
+///|
+/// The sorted, de-duplicated evidence ids.
+pub fn PageEvidence::evidence_ids(self : PageEvidence) -> ArrayView[String] {
+  self.evidence_ids.clamped_view()
+}
+
+///|
 /// Planned pages and their actual outcome.
 ///
 /// Each list is sorted, duplicate-free and must not contain blank page ids.
@@ -369,6 +449,9 @@ pub struct PageReport {
   /// Structured per-page dispositions, sorted by page id. Empty unless the
   /// caller attaches them with [PageReport::with_page_outcomes].
   page_outcomes : Array[PageOutcome]
+  /// Per-page evidence scope, sorted by page id. Empty unless attached with
+  /// [PageReport::with_page_evidence].
+  evidence : Array[PageEvidence]
 }
 
 ///|
@@ -395,7 +478,7 @@ pub fn PageReport::make(
       return Err(PageStatusConflict(page))
     }
   }
-  Ok(PageReport::{ planned, written, failed, page_outcomes: [], })
+  Ok(PageReport::{ planned, written, failed, page_outcomes: [], evidence: [], })
 }
 
 ///|
@@ -420,6 +503,33 @@ pub fn PageReport::failed(self : PageReport) -> ArrayView[String] {
 /// The structured per-page dispositions, sorted by page id.
 pub fn PageReport::page_outcomes(self : PageReport) -> ArrayView[PageOutcome] {
   self.page_outcomes[:]
+}
+
+///|
+/// The per-page evidence ids, sorted by page id.
+pub fn PageReport::evidence(self : PageReport) -> ArrayView[PageEvidence] {
+  self.evidence.clamped_view()
+}
+
+///|
+/// Attach per-page evidence ids (additive schema-v1 member `pages.evidence`).
+/// Page ids are validated like `planned`/`written`/`failed`; duplicate page
+/// ids are rejected.
+pub fn PageReport::with_page_evidence(
+  self : PageReport,
+  entries : Array[PageEvidence],
+) -> Result[PageReport, ReportingError] {
+  let sorted = entries.copy()
+  sorted.sort_by(fn(a, b) { a.page_id.lexical_compare(b.page_id) })
+  let unique : Array[PageEvidence] = []
+  for entry in sorted {
+    let last = unique.length() - 1
+    if last >= 0 && unique[last].page_id == entry.page_id {
+      return Err(DuplicatePageOutcome(entry.page_id))
+    }
+    unique.push(entry)
+  }
+  Ok({ ..self, evidence: unique, })
 }
 
 ///|
@@ -585,6 +695,7 @@ pub struct Report {
   schema_version : Int32
   input : ReportInput
   commit : String?
+  commit_reason : String?
   snapshot_id : String
   coverage : CoverageSummary
   report_hash : String
@@ -606,6 +717,7 @@ pub fn Report::make(
     schema_version: REPORT_SCHEMA_VERSION,
     input,
     commit: snapshot.commit(),
+    commit_reason: snapshot_commit_reason(snapshot),
     snapshot_id: snapshot.snapshot_id(),
     coverage,
     report_hash,
@@ -660,6 +772,14 @@ pub fn Report::run_id(self : Report) -> String {
 /// The analyzed commit, or `None` for a local-directory snapshot.
 pub fn Report::commit(self : Report) -> String? {
   self.commit
+}
+
+///|
+/// Why `commit` is absent, or `None` when a commit is present. A local
+/// directory snapshot has no commit by construction and records
+/// `local-directory-no-commit` instead of a bare unexplained null.
+pub fn Report::commit_reason(self : Report) -> String? {
+  self.commit_reason
 }
 
 ///|
@@ -787,7 +907,22 @@ pub fn Report::to_json(self : Report) -> String {
   // order.
   out = out + ",\"pricing\":" + pricing_json(input.pricing)
   out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
+  out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
   out + "}"
+}
+
+///|
+/// Derive the explicit reason a snapshot has no commit. Never fabricates a
+/// commit: a local directory is commit-less by definition.
+fn snapshot_commit_reason(snapshot : @model.Snapshot) -> String? {
+  match snapshot.commit() {
+    Some(_) => None
+    None =>
+      match snapshot.source_kind() {
+        @model.SourceKind::LocalDirectory => Some("local-directory-no-commit")
+        @model.SourceKind::Git => Some("git-commit-missing")
+      }
+  }
 }
 
 ///|
@@ -811,6 +946,9 @@ fn hash_payload(
   out = out + ",\"language\":" + json_string(input.language)
   out = out + ",\"commit\":" + json_optional_string(snapshot.commit())
   out = out + ",\"snapshot_id\":" + json_string(snapshot.snapshot_id())
+  out = out +
+    ",\"commit_reason\":" +
+    json_optional_string(snapshot_commit_reason(snapshot))
   out = out + ",\"pages\":" + pages_json(input.pages)
   out = out +
     ",\"usage\":{\"input_tokens\":" +
@@ -849,7 +987,47 @@ fn pages_json(pages : PageReport) -> String {
       json_string(outcome.status.token()) +
       "}"
   }
-  out + "]}"
+  out = out + "]"
+  if pages.evidence.length() > 0 {
+    out = out + ",\"evidence\":["
+    let mut ev_first = true
+    for entry in pages.evidence {
+      if !ev_first {
+        out = out + ","
+      }
+      ev_first = false
+      out = out +
+        "{\"page_id\":" +
+        json_string(entry.page_id) +
+        ",\"evidence_ids\":[" +
+        json_string_array_view(entry.evidence_ids) +
+        "]"
+      if entry.top_k > 0 {
+        out = out + ",\"top_k\":" + entry.top_k.to_string()
+      }
+      if entry.budget_chars > 0 {
+        out = out + ",\"budget_chars\":" + entry.budget_chars.to_string()
+      }
+      out = out + "}"
+    }
+    out = out + "]"
+  }
+  out + "}"
+}
+
+///|
+/// Serialize an array view of strings as a JSON array.
+fn json_string_array_view(items : ArrayView[String]) -> String {
+  let mut out = "["
+  let mut first = true
+  for item in items {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(item)
+  }
+  out + "]"
 }
 
 ///|
@@ -937,6 +1115,15 @@ fn validation_json(summary : ValidationSummary) -> String {
       item.count.to_string() +
       "}"
   }
+  out = out + "],\"not_run\":["
+  let mut nr_first = true
+  for category in summary.not_run {
+    if !nr_first {
+      out = out + ","
+    }
+    nr_first = false
+    out = out + json_string(category.to_string())
+  }
   out + "]}"
 }
 
@@ -948,6 +1135,7 @@ fn coverage_json(summary : CoverageSummary) -> String {
   out = out + ",\"analyzed\":" + summary.analyzed.to_string()
   out = out + ",\"skipped\":" + summary.skipped.to_string()
   out = out + ",\"uncovered\":" + summary.uncovered.to_string()
+  out = out + ",\"indexed\":" + summary.indexed.to_string()
   out = out + ",\"skipped_reasons\":["
   let mut first = true
   for reason in summary.skipped_reasons {
@@ -960,6 +1148,29 @@ fn coverage_json(summary : CoverageSummary) -> String {
       json_string(reason.reason) +
       ",\"count\":" +
       reason.count.to_string() +
+      "}"
+  }
+  out = out + "],\"indexed_files\":["
+  first = true
+  for path in summary.indexed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out = out + "],\"uncovered_files\":["
+  first = true
+  for entry in summary.uncovered_entries {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"path\":" +
+      json_string(entry.path.to_string()) +
+      ",\"reason\":" +
+      json_string(entry.reason) +
       "}"
   }
   out + "]}"
@@ -991,6 +1202,29 @@ fn coverage_paths_json(summary : CoverageSummary) -> String {
       json_string(skip.path.to_string()) +
       ",\"reason\":" +
       json_string(skip.reason) +
+      "}"
+  }
+  out = out + "],\"indexed\":["
+  first = true
+  for path in summary.indexed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out = out + "],\"uncovered\":["
+  first = true
+  for entry in summary.uncovered_entries {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"path\":" +
+      json_string(entry.path.to_string()) +
+      ",\"reason\":" +
+      json_string(entry.reason) +
       "}"
   }
   out + "]}"

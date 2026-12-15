@@ -81,6 +81,29 @@ test "moon manifests are recognised" {
     Some(@graph.ManifestKind::MoonMod),
     msg="moon.mod.json",
   )
+  assert_true(
+    @graph.ManifestKind::from_file_name("moon.pkg") ==
+    Some(@graph.ManifestKind::MoonPkg),
+    msg="moon.pkg",
+  )
+}
+
+///|
+test "manifest classification uses the final path segment" {
+  assert_true(
+    @graph.ManifestKind::from_path("src/core/graph/moon.pkg") ==
+    Some(@graph.ManifestKind::MoonPkg),
+    msg="nested moon.pkg recognized",
+  )
+  assert_true(
+    @graph.ManifestKind::from_path("moon.mod") ==
+    Some(@graph.ManifestKind::MoonMod),
+    msg="root moon.mod recognized",
+  )
+  assert_true(
+    @graph.ManifestKind::from_path("src/core/graph/README.md") == None,
+    msg="non-manifest nest rejected",
+  )
 }
 
 ///|
@@ -127,5 +150,9 @@ test "manifest file names round-trip" {
   assert_true(
     @graph.ManifestKind::Csproj.file_name() == "*.csproj",
     msg="csproj",
+  )
+  assert_true(
+    @graph.ManifestKind::MoonPkg.file_name() == "moon.pkg",
+    msg="moon.pkg",
   )
 }

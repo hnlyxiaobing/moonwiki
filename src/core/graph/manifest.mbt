@@ -21,6 +21,8 @@ pub(all) enum ManifestKind {
   Csproj
   /// `moon.mod` or `moon.mod.json`.
   MoonMod
+  /// `moon.pkg`.
+  MoonPkg
   /// `composer.json`.
   Composer
   /// `Gemfile`.
@@ -44,6 +46,7 @@ pub fn ManifestKind::from_file_name(name : String) -> ManifestKind? {
     "build.gradle.kts" => Some(Gradle)
     "moon.mod" => Some(MoonMod)
     "moon.mod.json" => Some(MoonMod)
+    "moon.pkg" => Some(MoonPkg)
     "composer.json" => Some(Composer)
     "Gemfile" => Some(Gemfile)
     "mix.exs" => Some(Mix)
@@ -68,10 +71,27 @@ pub fn ManifestKind::file_name(self : ManifestKind) -> String {
     Gradle => "build.gradle"
     Csproj => "*.csproj"
     MoonMod => "moon.mod"
+    MoonPkg => "moon.pkg"
     Composer => "composer.json"
     Gemfile => "Gemfile"
     Mix => "mix.exs"
   }
+}
+
+///|
+/// Classify the final path segment of a repository-relative path as a
+/// recognised manifest, or `None` when it is not a manifest.
+pub fn ManifestKind::from_path(path : String) -> ManifestKind? {
+  let n = path.length()
+  let mut start = 0
+  let mut i = 0
+  while i < n {
+    if path.at(i).to_int() == 47 {
+      start = i + 1
+    }
+    i = i + 1
+  }
+  ManifestKind::from_file_name(path[start:n].to_owned())
 }
 
 ///|

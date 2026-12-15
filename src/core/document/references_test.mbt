@@ -312,3 +312,62 @@ test "reference validation is deterministic for the same inputs" {
   assert_true(first == second, msg="same inputs must yield an Eq report")
   assert_true(first.render() == second.render(), msg="same rendered report")
 }
+
+///|
+test "page-scoped reference validation waives from the page scope, not the global snapshot" {
+  let pool = [ref_evidence("ev_0", 0), ref_evidence("ev_1", 1)]
+  let page = ref_page([("fact", ["ev_0"]), ("fact", ["ev_1"])])
+  let snapshot = ref_snapshot(6)
+  let waived = @document.validate_references_with_available_sources(
+    page, snapshot, pool, 2,
+  )
+  assert_true(waived.is_ok(), msg=waived.render())
+  assert_true(
+    ref_has_warning(waived, @document.ValidationCode::SourcesWaived),
+    msg="small page scope is waived",
+  )
+  match waived.source_exemption() {
+    Some(exemption) => {
+      assert_true(exemption.cited() == 2, msg="cited count")
+      assert_true(exemption.available() == 2, msg="page scope count")
+    }
+    None => assert_true(false, msg="waiver must carry a SourceExemption")
+  }
+  let failed = @document.validate_references_with_available_sources(
+    page, snapshot, pool, 6,
+  )
+  assert_true(
+    ref_has_error(failed, @document.ValidationCode::InsufficientSources),
+    msg="large page scope still requires five sources: " + failed.render(),
+  )
+  assert_true(
+    failed.source_exemption() is None,
+    msg="no exemption when the page scope has enough files",
+  )
+}
+
+///|
+test "page-scoped reference validation accepts five distinct paths in the page scope" {
+  let pool = [
+    ref_evidence("ev_0", 0),
+    ref_evidence("ev_1", 1),
+    ref_evidence("ev_2", 2),
+    ref_evidence("ev_3", 3),
+    ref_evidence("ev_4", 4),
+  ]
+  let page = ref_page([
+    ("fact", ["ev_0"]),
+    ("fact", ["ev_1"]),
+    ("fact", ["ev_2"]),
+    ("fact", ["ev_3"]),
+    ("fact", ["ev_4"]),
+  ])
+  let report = @document.validate_references_with_available_sources(
+    page,
+    ref_snapshot(6),
+    pool,
+    6,
+  )
+  assert_true(report.is_ok(), msg=report.render())
+  assert_true(report.source_exemption() is None, msg="no waiver needed")
+}

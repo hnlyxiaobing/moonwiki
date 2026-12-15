@@ -426,3 +426,31 @@ test "validate_param_value rejects mixed-case javascript and script probes" {
     Err(e) => assert_true(false, msg=e.message())
   }
 }
+
+///|
+test "fenced evidence header preserves literal lines and lang metadata" {
+  match
+    @context.EvidenceItem::make(
+      "ev-meta",
+      @context.Chunk,
+      sec_path("src/sample.mbt"),
+      0.5,
+      "fn sample() { () }",
+      ["lines=12-20", "language=moonbit"],
+    ) {
+    Ok(item) => {
+      let fenced = @context.fence_evidence_item(item)
+      assert_true(
+        fenced.contains(
+          "id=ev-meta path=src/sample.mbt lines=12-20 lang=moonbit",
+        ),
+        msg="header carries literal metadata: " + fenced,
+      )
+      assert_true(
+        !fenced.contains("lang=10911111111098105116"),
+        msg="metadata is not rendered as character codes",
+      )
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}

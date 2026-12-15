@@ -57,6 +57,11 @@ pub type IndexOptions = @usecases.IndexOptions
 /// Result of the `rebuild_index` use case (re-exported from app:usecases@v1).
 pub type IndexReport = @usecases.IndexReport
 
+///|
+/// Page output protocol format (re-exported from core:document@v1): PageIr JSON
+/// by default, explicit Markdown fallback on request.
+pub type OutputFormat = @document.OutputFormat
+
 // --- Error type -----------------------------------------------------------
 
 ///|

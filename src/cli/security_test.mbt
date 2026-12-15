@@ -127,6 +127,7 @@ test "cli generate rejects a traversal --out and escapes nothing" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "../moonwiki-task1-escape", "--model", "model-x",
+    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(
@@ -166,7 +167,8 @@ test "cli generate never persists NUL-bearing model content" {
   let session = ac_session_with(model)
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(

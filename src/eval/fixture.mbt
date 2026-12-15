@@ -93,12 +93,13 @@ pub fn make_options(
     Ok(source) =>
       match @spi.InventoryPolicy::make([], [], 100, 1_000_000) {
         Ok(policy) =>
-          Ok(
-            @usecases.GenerateOptions::default(
+          Ok(@usecases.GenerateOptions::{
+            ..@usecases.GenerateOptions::default(
               run_id, source, policy, fixture_model_name, fixture_provider, fixture_language,
               fixture_now,
             ),
-          )
+            output_format: @session.OutputFormat::Markdown,
+          })
         Err(e) => Err(InvalidFixture("inventory policy: " + e.message()))
       }
     Err(e) => Err(InvalidFixture("source: " + e.message()))

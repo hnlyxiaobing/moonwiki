@@ -82,3 +82,46 @@ test "PackagePath ordering is stable for equal paths" {
   assert_true(first.compare(second) == 0, msg="equal")
   assert_true(first == second, msg="Eq")
 }
+
+///|
+test "is_skipped_evidence_path skips test, fixture and archive directories" {
+  assert_true(
+    @graph.is_skipped_evidence_path("scripts/testdata/audit_deps/a.mbt"),
+    msg="testdata directory",
+  )
+  assert_true(
+    @graph.is_skipped_evidence_path("fixtures/pkg/src/a.ts"),
+    msg="fixtures directory",
+  )
+  assert_true(
+    @graph.is_skipped_evidence_path("tests/a_test.mbt"),
+    msg="tests directory",
+  )
+  assert_true(
+    @graph.is_skipped_evidence_path("docs/tasks/old/t1.md"),
+    msg="archived tasks directory",
+  )
+  assert_true(
+    @graph.is_skipped_evidence_path(".dsh/skills/x/SKILL.md"),
+    msg=".dsh directory",
+  )
+  assert_true(
+    !@graph.is_skipped_evidence_path("src/core/model/path.mbt"),
+    msg="src",
+  )
+  assert_true(!@graph.is_skipped_evidence_path("README.md"), msg="root file")
+  assert_true(!@graph.is_skipped_evidence_path(""), msg="empty path")
+}
+
+///|
+test "is_skipped_evidence_path never treats the file name as a directory" {
+  assert_true(!@graph.is_skipped_evidence_path("test"), msg="file named test")
+  assert_true(
+    !@graph.is_skipped_evidence_path("docs/tasks"),
+    msg="file named tasks under docs is not an archived directory",
+  )
+  assert_true(
+    @graph.is_skipped_evidence_path("docs/tasks/a.md"),
+    msg="tasks below docs is a directory",
+  )
+}

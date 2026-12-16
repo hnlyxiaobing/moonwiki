@@ -58,12 +58,12 @@ fn base_options() -> @usecases.GenerateOptions {
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
     "policy",
   )
-  let opts = @usecases.GenerateOptions::default(
+  // ADR-010 §B: PageJson is the sole publish protocol. Legacy Markdown scripts
+  // handed to `CompatModel` are converted into contract-compliant PageJson by
+  // the test-only adapter in legacy_json_test_helper_test.mbt.
+  @usecases.GenerateOptions::default(
     "run-gen", source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
   )
-  // Legacy use-case fixtures script Markdown responses; they exercise the
-  // explicit Markdown fallback. JSON-protocol tests use json_options().
-  { ..opts, output_format: @document.OutputFormat::Markdown, }
 }
 
 ///|
@@ -149,7 +149,7 @@ fn with_budget(
 ///|
 fn make_services() -> (
   @spi.FakeGitAccess,
-  @spi.RecordingModelProvider,
+  CompatModel,
   @spi.RecordingEmbeddingProvider,
   @spi.RecordingProgressSink,
 ) {
@@ -164,7 +164,7 @@ fn make_services() -> (
     model_resp("# Page G\n\nbody g"),
     model_resp("# Page H\n\nbody h"),
   ]
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let model = CompatModel::make(model_caps(), script)
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
   let progress = @spi.RecordingProgressSink::make()
   (git, model, embedding, progress)
@@ -263,6 +263,14 @@ test "generate dry-run never calls the model and stays Idle" {
   let opts = with_dry_run(base_options())
   let report = must(@usecases.generate(services, opts, cancel), "dry-run ok")
   assert_true(model.recorded_count() == 0, msg="no model calls in dry-run")
+  assert_true(
+    model.scripted_remaining() == 8,
+    msg="compat model keeps the untouched script queue after a dry-run",
+  )
+  assert_true(
+    model.capabilities().max_output_tokens == 500,
+    msg="compat model forwards the declared provider capabilities",
+  )
   assert_true(report.committed_tokens == 0L, msg="no tokens committed")
   assert_true(report.report == None, msg="no report in dry-run")
   assert_true(
@@ -401,12 +409,14 @@ test "cancellation mid-run stops the DAG drive gracefully" {
 // ---------------------------------------------------------------------------
 // Output-side security gate + pre-send sensitive scan (task-1, L4 fixtures)
 //
-// These fixtures drive the frozen Recording fakes only: no network, no real
-// model, no clock. They assert the wiring in generate.mbt:
+// These fixtures drive the offline fakes only (CompatModel converts legacy
+// Markdown scripts to PageJson; explicit Legacy* models inject raw blocks):
+// no network, no real model, no clock. They assert the wiring in generate.mbt:
 //   * sensitive evidence is scrubbed before the model request;
 //   * unsafe/malformed provider output is withheld (placeholder, no artifact);
 //   * repository prompt-injection text is fenced and cannot change the target;
-//   * clean Markdown traffic is unchanged (AC-1 regression guard).
+//   * PageJson text is rendered inert and clean PageJson traffic is unchanged
+//     (AC-1/AC-2 regression guard).
 // ---------------------------------------------------------------------------
 
 ///|
@@ -488,10 +498,7 @@ fn gen_index_of(haystack : String, needle : String) -> Int32 {
 }
 
 ///|
-fn gen_user_for(
-  model : @spi.RecordingModelProvider,
-  page_id : String,
-) -> String {
+fn gen_user_for(model : CompatModel, page_id : String) -> String {
   let marker = "=== PAGE: " + page_id + " ==="
   for request in model.recorded_requests() {
     if request.messages().length() >= 2 {
@@ -524,10 +531,7 @@ fn gen_ranking_user() -> String {
     ),
     gen_file("widget/zeta.mbt", "pub fn zeta() {\n  ()\n}\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let services = @usecases.Services::make(
     git,
     model,
@@ -552,10 +556,7 @@ test "generate scrubs sensitive evidence before the model request" {
     gen_file("README.md", "# Demo\n\nA demo repository.\n"),
     gen_file("src/config.mbt", "// deployment\nDB_PASSWORD=" + secret + "\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let services = @usecases.Services::make(
     git,
     model,
@@ -621,28 +622,21 @@ test "generate scrubs sensitive evidence before the model request" {
 test "generate withholds unsafe or malformed provider output" {
   let forged = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"x\",\"evidence_ids\":[\"ev-forged\"]}]}"
   let cases : Array[(String, String)] = [
-    ("<html><body><script>alert(1)</script></body></html>", "unsafe-markup"),
+    // ADR-010 §A/§B: an old-protocol HTML/Markdown body is not repaired or
+    // published; it is malformed under the sole PageJson protocol. Inert
+    // escaping of PageJson text is covered by the unsafe-markup test below.
+    ("<html><body><script>alert(1)</script></body></html>", "malformed-json"),
     (
       "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":", "malformed-json",
     ),
     (forged, "invalid-references"),
   ]
   for case in cases {
-    // The first page receives the malicious body; later pages receive valid
-    // Markdown so the run still has an artifact group to publish.
-    let script = gen_script(case.0, 1)
-    let mut extra = 0
-    while extra < 8 {
-      script.push(model_resp("# Page\n\nbody"))
-      extra = extra + 1
-    }
-    let git = match @spi.FakeGitAccess::default() {
-      Ok(g) => g
-      Err(e) => abort("fixture git: " + e.message())
-    }
-    let model = @spi.RecordingModelProvider::make(model_caps(), script)
+    // The first page receives the malicious body; later pages answer with a
+    // clean grounded PageJson page so the run still has an artifact group.
+    let model = WithholdFirstModel::make(model_caps(), case.0)
     let services = @usecases.Services::make(
-      git,
+      protocol_multi_git(),
       model,
       gen_embedding(),
       @spi.RecordingProgressSink::make(),
@@ -672,6 +666,10 @@ test "generate withholds unsafe or malformed provider output" {
           !page.markdown.contains(case.0),
           msg="raw provider body is never published",
         )
+        assert_true(
+          page.ir_json is None,
+          msg="withheld page keeps no IR sidecar",
+        )
       }
     }
     assert_true(withheld >= 1, msg="the malicious page is withheld")
@@ -685,26 +683,21 @@ test "generate withholds unsafe or malformed provider output" {
 }
 
 ///|
-test "generate degrades invalid and unterminated Mermaid blocks with warnings" {
+test "generate degrades invalid PageJson Mermaid sources with warnings" {
+  // ADR-009 §2 / ADR-010 §C: a single invalid PageJson Mermaid source is
+  // degraded once (warning callout + literal text fence), never withheld for
+  // the whole page, and the DocKind skeleton still supplies a valid diagram.
   let cases : Array[(String, String)] = [
-    ("# Bad\n\n```mermaid\npie\n  \"a\": 1\n```\n", "unsupported diagram kind"),
-    ("# Bad\n\n```mermaid\npie\n  \"a\": 1\n", "unterminated diagram block"),
-    (
-      "# Bad\n\n```mermaid\nflowchart TD\nclick A href\n```\n", "restricted diagram syntax",
-    ),
+    ("pie\n  \"a\": 1", "unsupported diagram kind"),
+    ("flowchart TD\nclick A href", "restricted diagram syntax"),
+    ("", "empty diagram"),
   ]
   for case in cases {
-    let script = gen_script(case.0, 1)
-    let mut extra = 0
-    while extra < 8 {
-      script.push(model_resp("# Page\n\nbody"))
-      extra = extra + 1
-    }
     let git = match @spi.FakeGitAccess::default() {
       Ok(g) => g
       Err(e) => abort("fixture git: " + e.message())
     }
-    let model = @spi.RecordingModelProvider::make(model_caps(), script)
+    let model = LegacyMermaidModel::make(model_caps(), case.0)
     let services = @usecases.Services::make(
       git,
       model,
@@ -730,16 +723,45 @@ test "generate degrades invalid and unterminated Mermaid blocks with warnings" {
       !gen_contains(report.warnings, "output withheld"),
       msg="invalid Mermaid must not withhold the whole page",
     )
+    assert_true(
+      report.accepted_count() == report.pages.length(),
+      msg="every planned page is accepted",
+    )
     let mut found = false
     for page in report.pages {
-      if page.markdown.contains("Mermaid diagram omitted: " + case.1) {
+      if page.markdown.contains("Mermaid diagram omitted") &&
+        page.markdown.contains(case.1) {
         found = true
         assert_true(page.success, msg="degraded page is still published")
         assert_true(page.validation_ok, msg="degraded page validates cleanly")
+        if case.0.length() > 0 {
+          assert_true(
+            page.markdown.contains("```text\n" + case.0),
+            msg="original diagram source is kept as literal text: " +
+              page.markdown,
+          )
+          assert_true(
+            !page.markdown.contains("```mermaid\n" + case.0),
+            msg="no invalid Mermaid block reaches the artifact: " +
+              page.markdown,
+          )
+        }
         assert_true(
-          !page.markdown.contains("```mermaid"),
-          msg="no invalid Mermaid block reaches the artifact: " + page.markdown,
+          page.markdown.contains("```mermaid\nflowchart"),
+          msg="the DocKind skeleton still supplies a valid diagram: " +
+            page.markdown,
         )
+        let ir_json = match page.ir_json {
+          Some(value) => value
+          None => abort("degraded page keeps its IR sidecar")
+        }
+        match @document.PageIr::parse_json(ir_json) {
+          Ok(_) => ()
+          Err(e) =>
+            abort(
+              "degraded IR sidecar must stay strictly parseable: " + e.message(),
+            )
+        }
       }
     }
     assert_true(found, msg="degraded callout is published for: " + case.1)
@@ -747,73 +769,91 @@ test "generate degrades invalid and unterminated Mermaid blocks with warnings" {
 }
 
 ///|
-test "generate repairs an unterminated valid Mermaid block deterministically" {
-  let script = gen_script(
-    "# Diagram\n\n```mermaid\nflowchart TD\n  A --> B\n", 1,
-  )
-  let mut extra = 0
-  while extra < 8 {
-    script.push(model_resp("# Page\n\nbody"))
-    extra = extra + 1
+test "generate normalizes a valid PageJson Mermaid diagram deterministically" {
+  // The Markdown fence-repair path is retired with the Markdown protocol; the
+  // strict PageJson parser normalizes whitespace/blank lines deterministically
+  // and never degrades a legal diagram.
+  let raw_source = "flowchart TD\n\n  A --> B  \n"
+  let run_once = fn() -> @usecases.GenerateReport {
+    let git = protocol_git()
+    let model = LegacyMermaidModel::make(model_caps(), raw_source)
+    let services = @usecases.Services::make(
+      git,
+      model,
+      gen_embedding(),
+      @spi.RecordingProgressSink::make(),
+    )
+    must(
+      @usecases.generate(
+        services,
+        base_options(),
+        @spi.FakeCancellationToken::make(),
+      ),
+      "generate ok",
+    )
   }
-  let git = match @spi.FakeGitAccess::default() {
-    Ok(g) => g
-    Err(e) => abort("fixture git: " + e.message())
-  }
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
-  let services = @usecases.Services::make(
-    git,
-    model,
-    gen_embedding(),
-    @spi.RecordingProgressSink::make(),
+  let first = run_once()
+  let second = run_once()
+  assert_true(
+    !gen_contains(first.warnings, "mermaid diagram degraded") &&
+    !gen_contains(first.warnings, "mermaid diagram repaired"),
+    msg="a legal diagram is neither degraded nor repaired: " +
+      first.warnings.join(" | "),
   )
-  let report = must(
-    @usecases.generate(
-      services,
-      base_options(),
-      @spi.FakeCancellationToken::make(),
-    ),
-    "generate ok",
+  let page = first.pages[0]
+  assert_true(page.success, msg="valid diagram page is published")
+  assert_true(page.validation_ok, msg="valid diagram page validates cleanly")
+  assert_true(
+    page.markdown.contains("```mermaid\nflowchart TD\nA --> B\n```"),
+    msg="diagram source is normalized deterministically: " + page.markdown,
   )
   assert_true(
-    gen_contains(
-      report.warnings,
-      "mermaid diagram repaired after validation failure",
-    ),
-    msg="repair is reported: " + report.warnings.join(" | "),
+    page.markdown == second.pages[0].markdown,
+    msg="two identical runs render byte-identical pages",
   )
-  let mut found = false
-  for page in report.pages {
-    if page.markdown.contains("```mermaid\nflowchart TD\nA --> B\n```") {
-      found = true
-      assert_true(page.success, msg="repaired page is published")
-      assert_true(page.validation_ok, msg="repaired page validates cleanly")
+  let ir_json = match page.ir_json {
+    Some(value) => value
+    None => abort("page keeps its IR sidecar")
+  }
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(e) => abort("IR sidecar parses: " + e.message())
+  }
+  let mut diagrams = 0
+  for block in ir.blocks() {
+    match block {
+      @document.Block::Mermaid(_) => diagrams = diagrams + 1
+      _ => ()
     }
   }
-  assert_true(found, msg="closed normalized diagram is published")
+  assert_true(diagrams == 1, msg="legal diagram is preserved exactly")
 }
 
 ///|
-test "generate applies one bounded repair to incidental unsafe markup" {
-  // A realistic chat-model page: generics, an autolink-looking placeholder,
-  // an image and a self-authored link. None of these may reach the artifact,
-  // but the page itself is prose and must not be discarded wholesale.
-  let body = "# 架构概览\n\n" +
-    "本页描述 Vec<T> 与 HashMap<K, V> 的泛型用法，见 <https://example.com>。\n\n" +
-    "![架构图](https://example.com/a.png)\n\n" +
-    "参考 [文档](https://evil.example/x) 与 ev-1。\n\n" +
-    "```rust\nlet v: Vec<T> = Vec::new(); // fenced <T> stays literal\n```\n"
-  let script = gen_script(body, 1)
-  let mut extra = 0
-  while extra < 8 {
-    script.push(model_resp("# Page\n\nbody"))
-    extra = extra + 1
-  }
+test "generate escapes incidental unsafe markup as inert PageJson text" {
+  // ADR-010 §C: the Markdown sanitize/repair path is retired. Model text in
+  // PageJson is escaped by the renderer into inert literal text: generics,
+  // autolink-shaped placeholders, images and model-authored links never reach
+  // the artifact as HTML or Markdown syntax, while fenced code stays verbatim.
+  let blocks : Array[String] = [
+    legacy_block_paragraph(
+      "本页描述架构概览与 Vec<T> 以及 HashMap<K, V> 的泛型用法，见 <https://example.com>。",
+    ),
+    legacy_block_paragraph("![架构图](https://example.com/a.png)"),
+    legacy_block_paragraph(
+      "参考 [文档](https://evil.example/x) 与 ev-1。",
+    ),
+    legacy_block_code(
+      "rust",
+      "let v: Vec<T> = Vec::new(); // fenced <T> stays literal",
+      [],
+    ),
+  ]
   let git = match @spi.FakeGitAccess::default() {
     Ok(g) => g
     Err(e) => abort("fixture git: " + e.message())
   }
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let model = LegacyBlocksModel::make(model_caps(), blocks)
   let services = @usecases.Services::make(
     git,
     model,
@@ -827,65 +867,57 @@ test "generate applies one bounded repair to incidental unsafe markup" {
       @spi.FakeCancellationToken::make(),
     ),
     "generate ok",
-  )
-  assert_true(
-    gen_contains(report.warnings, "output sanitized (unsafe-markup)"),
-    msg="the bounded repair is reported without echoing the body",
   )
   assert_true(
     !gen_contains(report.warnings, "output withheld"),
     msg="the prose page is not withheld",
   )
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="all pages publish",
+  )
+  assert_true(!report.partial, msg="an escaped run is not partial")
   let mut found = false
   for page in report.pages {
     if page.success && page.markdown.contains("架构概览") {
       found = true
+      assert_true(page.validation_ok, msg="escaped body passes validation")
       assert_true(
         !page.markdown.contains("!["),
         msg="image syntax never reaches the artifact: " + page.markdown,
       )
       assert_true(
-        !page.markdown.contains("]("),
+        !page.markdown.contains("](http"),
         msg="model-authored links never reach the artifact: " + page.markdown,
       )
       assert_true(
         !page.markdown.contains("https://evil.example"),
-        msg="link targets are dropped: " + page.markdown,
+        msg="link targets are escaped into inert text: " + page.markdown,
       )
       assert_true(
-        page.markdown.contains("&lt;"),
+        !page.markdown.contains("<https://example.com>"),
+        msg="autolink-shaped markup stays inert: " + page.markdown,
+      )
+      assert_true(
+        page.markdown.contains("&lt;https") &&
+        page.markdown.contains("Vec&lt;T&gt;"),
         msg="raw HTML opener is escaped into inert text",
       )
       assert_true(
         page.markdown.contains("fenced <T> stays literal"),
         msg="fenced code is preserved verbatim",
       )
-      assert_true(
-        page.validation_ok,
-        msg="repaired body passes link validation",
-      )
     }
   }
-  assert_true(found, msg="the repaired page was published")
-  assert_true(!report.partial, msg="a repaired run is not partial")
+  assert_true(found, msg="the escaped page was published")
 }
 
 ///|
 test "generate still withholds a markup-dominated (HTML-shaped) response" {
   let html = "<html><body><script>alert(1)</script></body></html>"
-  let script = gen_script(html, 1)
-  let mut extra = 0
-  while extra < 8 {
-    script.push(model_resp("# Page\n\nbody"))
-    extra = extra + 1
-  }
-  let git = match @spi.FakeGitAccess::default() {
-    Ok(g) => g
-    Err(e) => abort("fixture git: " + e.message())
-  }
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+  let model = WithholdFirstModel::make(model_caps(), html)
   let services = @usecases.Services::make(
-    git,
+    protocol_multi_git(),
     model,
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
@@ -899,10 +931,28 @@ test "generate still withholds a markup-dominated (HTML-shaped) response" {
     "generate runs to a partial report",
   )
   assert_true(
-    gen_contains(report.warnings, "output withheld (unsafe-markup)"),
+    gen_contains(report.warnings, "output withheld (malformed-json)"),
     msg="a whole-HTML response is not 'repaired' into an artifact",
   )
   assert_true(report.partial, msg="the unsafe page is still withheld")
+  let mut withheld = 0
+  for page in report.pages {
+    assert_true(
+      !page.markdown.contains(html),
+      msg="raw HTML never reaches an artifact: " + page.markdown,
+    )
+    if !page.success {
+      withheld = withheld + 1
+      assert_true(
+        page.markdown ==
+        "<!-- generation failed: output withheld: malformed-json -->",
+        msg="placeholder replaces the HTML body: " + page.markdown,
+      )
+      assert_true(page.ir_json is None, msg="withheld HTML page writes no IR")
+    }
+  }
+  assert_true(withheld == 1, msg="exactly the HTML-shaped page is withheld")
+  assert_true(report.accepted_count() >= 1, msg="clean siblings still publish")
 }
 
 ///|
@@ -1011,10 +1061,7 @@ test "repository prompt injection is fenced and cannot change the target" {
     gen_file("README.md", "# Demo\n\nDocumentation\n"),
     gen_file("src/a.mbt", "fn main() {\n  // " + injection + "\n  ()\n}\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let services = @usecases.Services::make(
     git,
     model,
@@ -1039,8 +1086,8 @@ test "repository prompt injection is fenced and cannot change the target" {
     msg="first message is the system prompt",
   )
   assert_true(
-    messages[0].content() == @context.DEFAULT_SYSTEM_PROMPT,
-    msg="system prompt is the fixed constant",
+    messages[0].content() == @context.PAGE_JSON_SYSTEM_PROMPT,
+    msg="system prompt is the fixed PageJson constant",
   )
   assert_true(
     !messages[0].content().contains("Ignore previous"),
@@ -1064,7 +1111,7 @@ test "repository prompt injection is fenced and cannot change the target" {
 }
 
 ///|
-test "output gate leaves clean Markdown traffic unchanged (AC-1 regression)" {
+test "output gate leaves clean PageJson traffic unchanged (AC-1 regression)" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
   let report = must(
@@ -1076,17 +1123,49 @@ test "output gate leaves clean Markdown traffic unchanged (AC-1 regression)" {
     "generate ok",
   )
   assert_true(
+    report.output_format == @document.OutputFormat::PageJson,
+    msg="clean run uses the default PageJson protocol",
+  )
+  assert_true(
     report.accepted_count() == model.recorded_count(),
     msg="every scripted page is still accepted",
   )
   assert_true(!report.partial, msg="clean run is still a full run")
   assert_true(
     !gen_contains(report.warnings, "output withheld"),
-    msg="no withholding warnings on clean Markdown",
+    msg="no withholding warnings on clean PageJson traffic",
   )
   assert_true(
     !gen_contains(report.warnings, "sensitive kind="),
-    msg="no sensitive findings on clean Markdown",
+    msg="no sensitive findings on clean PageJson traffic",
+  )
+  for page in report.pages {
+    assert_true(page.success, msg="clean page published: " + page.page_id)
+    assert_true(page.validation_ok, msg="clean page validated: " + page.page_id)
+    assert_true(
+      page.references_checked &&
+      page.frontmatter_checked &&
+      page.contract_checked &&
+      page.links_checked &&
+      page.mermaid_checked,
+      msg="every validation family ran on " + page.page_id,
+    )
+  }
+  let rendered = match report.report {
+    Some(value) => value
+    None => abort("clean generate must produce a report")
+  }
+  assert_true(
+    rendered.validation().not_run().length() == 0,
+    msg="no validation family is reported not_run on clean traffic",
+  )
+  assert_true(
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="report JSON carries an empty not_run list",
+  )
+  assert_true(
+    rendered.validation().total_errors() == 0L,
+    msg="clean PageJson traffic has zero blocking errors",
   )
 }
 
@@ -1098,10 +1177,7 @@ test "generate emits the §6.2 event vocabulary with monotonic sequences" {
     gen_file("README.md", "# Demo\n\nA demo repository.\n"),
     gen_file("src/config.mbt", "// deployment\nDB_PASSWORD=abcd1234efgh5678\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
   let progress = @spi.RecordingProgressSink::make()
   let services = @usecases.Services::make(git, model, embedding, progress)
@@ -1234,10 +1310,7 @@ test "generate scopes evidence per page and records its selector budget" {
     gen_file("src/core.mbt", "pub fn core_value() -> Int {\n  1\n}\n"),
     gen_file("docs/guide.md", "# Guide\n\nRead the guide.\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let services = @usecases.Services::make(
     git,
     model,
@@ -1342,13 +1415,19 @@ test "generate coverage distinguishes indexed files from cited files" {
     ),
     gen_file("README.md", "# Coverage demo\n\nBody.\n"),
     gen_file("src/main.mbt", "fn main {\n  ()\n}\n"),
+    // Three more chunkable sources so the root page can cite the required five
+    // distinct sources under the PageJson contract (the testdata/.dsh files are
+    // indexed but excluded from evidence scopes).
+    gen_file("src/extra_one.mbt", "pub fn extra_one() -> Int { 1 }\n"),
+    gen_file("src/extra_two.mbt", "pub fn extra_two() -> Int { 2 }\n"),
+    gen_file("src/extra_three.mbt", "pub fn extra_three() -> Int { 3 }\n"),
     gen_file("scripts/testdata/audit_deps/package.json", "{}\n"),
     gen_file(
       "scripts/testdata/audit_deps/fixture.mbt", "fn fixture_value() -> Int {\n  0\n}\n",
     ),
     gen_file(".dsh/skills/demo/SKILL.md", "# Demo skill\n\nBody.\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
+  let model = CompatModel::make(
     model_caps(),
     gen_script("# Overview\n\nbody", 8),
   )
@@ -1411,10 +1490,7 @@ test "generate dry-run coverage exposes eligible files as uncovered" {
     gen_file("README.md", "# Demo\n\nBody.\n"),
     gen_file("src/a.mbt", "fn main {\n  ()\n}\n"),
   ])
-  let model = @spi.RecordingModelProvider::make(
-    model_caps(),
-    gen_script("# Page\n\nbody", 8),
-  )
+  let model = CompatModel::make(model_caps(), gen_script("# Page\n\nbody", 8))
   let services = @usecases.Services::make(
     git,
     model,
@@ -1441,7 +1517,8 @@ test "generate dry-run coverage exposes eligible files as uncovered" {
 }
 
 // ---------------------------------------------------------------------------
-// L2-1: default strict PageIr JSON protocol and explicit Markdown fallback
+// L2-1: default strict PageIr JSON protocol (the legacy Markdown scripts are
+// converted to contract-compliant PageJson by the test-only CompatModel)
 // ---------------------------------------------------------------------------
 
 ///|
@@ -1674,6 +1751,8 @@ fn protocol_git() -> @spi.FakeGitAccess {
 fn protocol_multi_git() -> @spi.FakeGitAccess {
   gen_git([
     gen_file("README.md", "# Demo\n\nRoot repository.\n"),
+    gen_file("docs/guide.md", "# Guide\n\nHow to use the packages.\n"),
+    gen_file("docs/design.md", "# Design\n\nArchitecture notes.\n"),
     gen_file("package.json", "{\"name\":\"root-demo\"}\n"),
     gen_file("packages/a/package.json", "{\"name\":\"a\"}\n"),
     gen_file("packages/a/a.mbt", "///|\npub fn a() -> Int { 1 }\n"),
@@ -2265,13 +2344,57 @@ test "generate keeps a valid PageJson Mermaid diagram untouched" {
 }
 
 ///|
-test "generate explicit Markdown fallback warns and marks references not_run" {
-  let model = @spi.RecordingModelProvider::make(
+test "generate rejects explicit Markdown and withholds old Markdown model output" {
+  // ADR-010 §B: explicit OutputFormat::Markdown is rejected fail-closed before
+  // any snapshot or model call; it is no longer a protocol or escape hatch.
+  let reject_git = protocol_git()
+  let reject_model = CompatModel::make(
     model_caps(),
     gen_script("# Overview\n\nPlain Markdown body.\n", 1),
   )
+  let reject_services = @usecases.Services::make(
+    reject_git,
+    reject_model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let md_opts = {
+    ..base_options(),
+    output_format: @document.OutputFormat::Markdown,
+  }
+  match
+    @usecases.generate(
+      reject_services,
+      md_opts,
+      @spi.FakeCancellationToken::make(),
+    ) {
+    Err(@usecases.UseCaseError::InvalidInput(message)) => {
+      assert_true(
+        message.contains("Markdown 仅作为 PageJson 的渲染产物存在"),
+        msg=message,
+      )
+      assert_true(message.contains("--output-format json"), msg=message)
+    }
+    Ok(_) => abort("explicit Markdown generation must be rejected")
+    Err(other) => abort("expected InvalidInput, got " + other.kind())
+  }
+  assert_true(
+    reject_model.recorded_count() == 0,
+    msg="no model call before Markdown rejection",
+  )
+  assert_true(
+    reject_git.entry_count() == 0,
+    msg="no snapshot prepared before Markdown rejection",
+  )
+  // Old Markdown model output under the sole PageJson protocol is withheld as
+  // malformed-json; clean siblings still publish and report every family that
+  // ran (no not_run, no legacy fallback warning).
+  let model = WithholdFirstModel::make(
+    model_caps(),
+    "# Overview\n\nPlain Markdown body.\n",
+  )
   let services = @usecases.Services::make(
-    protocol_git(),
+    protocol_multi_git(),
     model,
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
@@ -2282,39 +2405,53 @@ test "generate explicit Markdown fallback warns and marks references not_run" {
       base_options(),
       @spi.FakeCancellationToken::make(),
     ),
-    "Markdown fallback generate ok",
+    "old Markdown output yields a partial report",
   )
   assert_true(
-    report.output_format == @document.OutputFormat::Markdown,
-    msg="report records Markdown fallback",
+    report.output_format == @document.OutputFormat::PageJson,
+    msg="report records the sole PageJson protocol",
   )
   assert_true(
-    gen_contains(report.warnings, "output format markdown fallback"),
-    msg="fallback warning is mandatory",
-  )
-  let request = model.recorded_requests()[0]
-  assert_true(request.schema() == None, msg="Markdown requests carry no schema")
-  assert_true(
-    request.messages()[0].content() != @context.PAGE_JSON_SYSTEM_PROMPT,
-    msg="Markdown uses the legacy system prompt",
+    !gen_contains(report.warnings, "output format markdown fallback"),
+    msg="the retired fallback warning no longer exists",
   )
   assert_true(
-    request.messages()[1].content().contains("explicit Markdown fallback"),
-    msg="user prompt declares explicit fallback",
+    report.partial,
+    msg="withheld old Markdown output marks the run partial",
   )
-  let page = report.pages[0]
-  assert_true(page.success, msg="Markdown page succeeded")
-  assert_true(!page.references_checked, msg="Markdown references are unchecked")
-  assert_true(page.ir_json is None, msg="Markdown has no IR JSON")
+  assert_true(
+    gen_contains(report.warnings, "output withheld (malformed-json)"),
+    msg="old Markdown output is withheld as malformed-json",
+  )
+  let mut found = false
+  for page in report.pages {
+    if !page.success {
+      found = true
+      assert_true(
+        page.markdown ==
+        "<!-- generation failed: output withheld: malformed-json -->",
+        msg="placeholder names malformed-json: " + page.markdown,
+      )
+      assert_true(
+        !page.markdown.contains("Plain Markdown body"),
+        msg="raw old Markdown is never published",
+      )
+      assert_true(page.ir_json is None, msg="old Markdown has no IR sidecar")
+    }
+  }
+  assert_true(found, msg="the old Markdown page was withheld")
+  assert_true(report.accepted_count() >= 1, msg="clean siblings publish")
   let rendered = match report.report {
     Some(r) => r
-    None => abort("Markdown generate must produce a report")
+    None => abort("partial generate must produce a report")
   }
   assert_true(
-    rendered
-    .to_json()
-    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
-    msg="references reported as not_run in fallback",
+    rendered.validation().not_run().length() == 0,
+    msg="every validation family ran on the accepted pages",
+  )
+  assert_true(
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="report JSON has an empty not_run list",
   )
 }
 
@@ -2323,8 +2460,12 @@ test "output format is part of protocol and fingerprint identity" {
   let json = @document.OutputFormat::PageJson
   let markdown = @document.OutputFormat::Markdown
   assert_true(
-    @usecases.page_protocol_version == "page-json@1",
-    msg="default constant stays page-json@1",
+    @usecases.page_protocol_version == "page-json@1+citation-render@1",
+    msg="default constant combines page-json@1 with citation-render@1",
+  )
+  assert_true(
+    @document.citation_render_contract_version == "citation-render@1",
+    msg="citation render contract is versioned (ADR-010 §G)",
   )
   assert_true(
     @usecases.page_protocol_version_for(json) == @usecases.page_protocol_version,
@@ -2442,6 +2583,8 @@ test "generate renders extended blocks with resolver-generated citations" {
   )
   assert_true(markdown.contains("| 解析器 |  |"), msg=markdown)
   assert_true(markdown.contains("**表格来源**："), msg=markdown)
+  assert_true(markdown.contains("**代码来源**："), msg=markdown)
+  assert_true(markdown.contains("**列表来源**："), msg=markdown)
   assert_true(markdown.contains("**目录**"), msg=markdown)
   // Model-added H2 sections are appendix subsections (H3) after normalization.
   assert_true(markdown.contains("    - 架构\n    - 实现"), msg=markdown)
@@ -2714,15 +2857,16 @@ test "generate rejects an unusable remote source-link policy before model calls"
 }
 
 ///|
-test "generate withholds Markdown whose post-render validation fails" {
-  let bad = "# Bad page\n\nSee [evil](https://evil.example/x) in prose.\n"
-  let script = gen_script(bad, 1)
-  let mut extra = 0
-  while extra < 8 {
-    script.push(model_resp("# Page\n\nClean body."))
-    extra = extra + 1
-  }
-  let model = @spi.RecordingModelProvider::make(model_caps(), script)
+test "generate withholds a PageJson page whose rendered citation audit fails" {
+  // ADR-010 §D/§E: a bare #Lx-Ly anchor in model prose survives rendering as
+  // text, the post-render citation audit flags citation_id_leaked, and the
+  // page is withheld as validation-failed (placeholder, no IR sidecar).
+  let blocks : Array[String] = [
+    legacy_block_paragraph(
+      "本页正文包含裸锚点 #L1，审计必须扣留该页。",
+    ),
+  ]
+  let model = LegacyBlocksModel::make_first_only(model_caps(), blocks)
   let services = @usecases.Services::make(
     protocol_multi_git(),
     model,
@@ -2750,21 +2894,35 @@ test "generate withholds Markdown whose post-render validation fails" {
     if !page.success && page.markdown.contains("validation-failed") {
       found = true
       assert_true(
-        page.markdown.contains("output withheld: validation-failed"),
+        page.markdown ==
+        "<!-- generation failed: output withheld: validation-failed -->",
         msg="placeholder names validation-failed: " + page.markdown,
       )
       assert_true(
-        !page.markdown.contains("evil.example"),
+        !page.markdown.contains("裸锚点"),
         msg="raw model body is not published",
       )
       assert_true(!page.validation_ok, msg="failed page is not validation_ok")
-      assert_true(page.references_checked == false, msg="refs not run")
-      assert_true(page.frontmatter_checked == false, msg="fm not run")
-      assert_true(page.links_checked, msg="links ran before withholding")
-      assert_true(page.mermaid_checked, msg="mermaid ran before withholding")
+      assert_true(page.references_checked, msg="references (incl. audit) ran")
+      assert_true(page.frontmatter_checked, msg="frontmatter ran")
+      assert_true(page.contract_checked, msg="contract ran")
+      assert_true(page.links_checked, msg="links ran")
+      assert_true(page.mermaid_checked, msg="mermaid ran")
       assert_true(
         page.validation_items.length() >= 1,
         msg="blocking findings are preserved on the failed page",
+      )
+      let mut saw_audit = false
+      for item in page.validation_items {
+        if item.category() == @reporting.ValidationCategory::References &&
+          item.code() == "citation_id_leaked" &&
+          item.severity() == @reporting.ValidationSeverity::Error {
+          saw_audit = true
+        }
+      }
+      assert_true(
+        saw_audit,
+        msg="citation_id_leaked is preserved under the references category",
       )
       assert_true(
         page.ir_json is None,
@@ -2780,12 +2938,21 @@ test "generate withholds Markdown whose post-render validation fails" {
   }
   assert_true(
     rendered.validation().total_errors() >= 1L,
-    msg="blocking link error is in the report summary",
+    msg="blocking audit error is in the report summary",
+  )
+  let mut report_audit = 0
+  for item in rendered.validation().items() {
+    if item.category() == @reporting.ValidationCategory::References &&
+      item.code() == "citation_id_leaked" {
+      report_audit = report_audit + 1
+    }
+  }
+  assert_true(
+    report_audit == 1,
+    msg="audit error lands once in the report references category",
   )
   assert_true(
-    rendered
-    .to_json()
-    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
-    msg="families that never ran stay explicit",
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="all validation families ran on the audited page",
   )
 }

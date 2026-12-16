@@ -58,7 +58,34 @@ impl @spi.ModelProvider for ScriptedModelProvider with fn[
   if i >= self.script.length() {
     return Err(@spi.SpiError::ScriptExhausted("scripted provider exhausted"))
   }
-  self.script[i]
+  // ADR-010 §B: fixture bodies are written as legacy Markdown; convert them
+  // into contract-compliant PageJson for the request (JSON bodies pass
+  // through untouched). Usage/finish metadata stays byte-identical so the
+  // retry/budget accounting assertions remain exact.
+  match self.script[i] {
+    Ok(resp) => {
+      let raw = resp.text()
+      let converted = if raw.trim().to_owned().has_prefix("{") {
+        raw
+      } else {
+        let user = if req.messages().length() >= 2 {
+          req.messages()[1].content()
+        } else {
+          ""
+        }
+        legacy_json_page_from_markdown(user, raw)
+      }
+      Ok(
+        @spi.ModelResponse::make(
+          converted,
+          resp.finish_reason(),
+          resp.usage(),
+          resp.usage_estimated(),
+        ),
+      )
+    }
+    Err(e) => Err(e)
+  }
 }
 
 ///|

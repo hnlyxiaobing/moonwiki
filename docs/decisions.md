@@ -118,3 +118,139 @@
   2. **单图降级**：新增 additive 入口 `PageIr::parse_json_recovering`（严格入口 `parse_json` 行为与 `page-json@1` schema、块类型集合不变）；严格解析失败且失败点仅为 Mermaid 源时，每个非法图**最多降级一次**——替换为 `callout(warning)` 说明，并把模型原始图源保留为 `text` fenced 块、原 `evidence_ids` 原样保留；写 `mermaid diagram degraded to text after validation failure (N)` warning。降级不伪造结构/证据；未知字段、越界值、臆造 evidence_id 或降级后仍不满足契约（无证据图）照旧失败/扣留。
 - **影响面**：`src/core/document/{validation,page_template,page_contract,parse}.mbt`；`src/api/session/accessors.mbt`（additive）；`src/cli/commands.mbt`（strict 汇总）；`src/app/usecases/generate.mbt`（解析/扣留门）。`api:spi@v2`、预算与重试语义不变；冻结文档不修改。
 - **不做什么**：不设占位占比阈值/逐章节内容最低要求；不新增 DocKind 规划产出；不做厚包拆分；不触碰真实 provider 验收。
+
+## ADR-010：引用可核对硬约束——唯一发布协议、渲染产物审计与旧协议失效
+
+- **日期**：2026-12-16
+- **状态**：已采纳（2026-12-16，WP0 先行落盘；实现结论在 WP5 更新）
+- **背景**：MoonWiki 报名 MoonBit 官方黑客松的初审驳回理由为：(1) MVP 尚未实现申报承诺的源码出处核对与行号输出；(2) 默认 Markdown 生成分支直接发布未经核验的证据编号；(3) JSON 分支渲染时又丢弃逐条引用的行号。现状核查：`LinkResolver` 已能生成 `path:Lx-Ly` 标签与 `#Lx-Ly` anchor，但发布路径没有对**实际渲染产物**做引用核对；`code` / `list` 块携带 `evidence_ids` 时渲染器静默丢弃来源；显式 `--output-format markdown` 走独立分支且 `references / frontmatter / contract` 记 `not_run`、成功页可发布；生成协议/指纹未包含渲染引用契约版本，旧协议产物可能被 `update` 保留。
+- **裁定**：A–H 全部采纳，作为本轮唯一发布约束；不延伸到 L4 评测、DocKind 规划器、性能、embedding、VS Code 插件。
+
+### A. 唯一发布协议（不可绕过）
+
+所有可发布页面（`generate` / `update` 的完整路径与增量路径）必须统一经过：
+
+`PageJson 严格解析（含 P0-2 单图降级）→ 确定模板 → 系统渲染（frontmatter + resolver 引用）→ links / references / rendered-citation-audit / mermaid / frontmatter / contract 校验 → 发布`。
+
+- 模型原始 Markdown 不得成为发布产物；不存在绕过引用/契约校验的发布分支。
+- `validate_rendered_citations` 是发布前的硬门禁：失败页面扣留为既有 placeholder，不写正文、不写 IR 侧车，计入 `partial`，成功页 `references_checked = true`。
+- 现有五类校验语义保持不变；审计失败项并入报告 `references` 类别（不新增报告类别，`not_run` 不包含已执行类别）。
+
+### B. `--output-format markdown` 最终选择：拒绝（不再作为协议/逃生舱）
+
+- **CLI**：`mw generate|update --output-format markdown` 在参数预检阶段拒绝，**exit 2**，错误信息包含：`Markdown 仅作为 PageJson 的渲染产物存在`，并提示使用默认 `--output-format json`。不得发起模型调用、不得写任何产物。
+- **api:session / app**：`with_output_format("markdown")` 返回 `InvalidInput`；`generate` / `update` 入口对 `OutputFormat::Markdown` 在快照与模型调用前返回 `InvalidInput`（fail closed）。`process_page_output` 的 Markdown 分支删除，若被内部误调用则返回固定拒绝原因，永不进入发布事务。
+- **兼容面**：保留公开枚举 `OutputFormat::Markdown` 与 `OutputFormat::parse("markdown")` / `protocol_version()` 以维持源码编译兼容与旧 state 识别（历史值 `markdown-fallback@1`）；任何新生成都不可能再产生 Markdown 协议状态。
+- **测试迁移**：原以 `OutputFormat::Markdown` 驱动旧 Markdown 夹具的测试，全部迁移为 PageJson 夹具或改为断言拒绝/扣留；不得删除测试或弱化断言。使用 Markdown 的特殊行为测试（旧 `unsafe-markup` 修复、Markdown Mermaid 修复、Markdown fallback `not_run` 等）改写为 PageJson 等价安全/门禁断言（例如 PageJson 文本转义为惰性文本、非法 Mermaid 单图降级、旧 Markdown 模型输出被 `malformed-json` 扣留、`--output-format markdown` exit 2）。测试侧允许引入**仅存在于 `*_test.mbt` 的 PageJson 夹具适配器**（不进入产品代码、不改变生产协议），把旧测试脚本转换为满足契约的 PageJson；`src/eval` 夹具迁移到 PageJson。
+
+### C. 渲染契约（所有 evidence-bearing block 必须有可见来源）
+
+| block | 渲染形式（`evidence_ids` 非空时） |
+|---|---|
+| `claim` | `base + 行内引用`（多个引用以单空格分隔；fact/inference 前缀不变；无 evidence_id 的 inference 保留 `> 推断：`，不视为 evidence-bearing） |
+| `callout` | `> 注意：文本[引用]`（行内，同 claim） |
+| `mermaid` | 围栏 + 空行 + `**图表来源**：<引用列表>` |
+| `table` | 表格 + 空行 + `**表格来源**：<引用列表>` |
+| `citation` | `**来源**：<引用列表>` |
+| `code` | 围栏 + 空行 + `**代码来源**：<引用列表>`（本轮新增） |
+| `list` | 列表 + 空行 + `**列表来源**：<引用列表>`（本轮新增） |
+
+- 每个引用 = `[path:Lstart-Lend](href)`：label 永远含 `path:Lstart-Lend`；`relative` href 为 `<prefix><path>#Lstart-Lend`；`remote` href 为 `<base>/<commit>/<path>#Lstart-Lend`；`none` 保留纯文本 `path:Lstart-Lend`（无 `](`）。
+- 保留页首 `> **本文引用的文件**：…`（按路径去重）与每个 section 末尾 `**本节来源**：…`。
+- 渲染产物中不得出现裸 evidence id（如 `path#L1-L2` 或池内 evidence id 文本）；代码围栏内为字面量，不按引用审计；模型文本由渲染器转义，不产生链接/HTML。
+- 无 evidence 的 block（`heading`、`paragraph`、`toc` 及空 `evidence_ids` 的 block）不要求来源；fact claim 无证据仍由 references 校验阻断。
+- `PageIr::render_body` / `RenderContext::render_page` 保留为不注入引用的低层诊断/测试渲染器（非发布路径）；发布路径只允许 `render_page_with_citations` 经审计后发布。
+
+### D. 产物级引用审计（`core:document`，冻结签名）
+
+```moonbit
+pub fn validate_rendered_citations(
+  page : PageIr,
+  markdown : String,
+  evidence_pool : Array[@model.Evidence],
+  resolver : LinkResolver,
+) -> ValidationReport
+```
+
+输入是**实际渲染产物** `markdown`（完整页面 Markdown），`page` 为模板化 IR，`evidence_pool` 为页面证据白名单，`resolver` 为与渲染一致的链接策略。纯函数、确定性、无 fs/网络/时钟/env。
+
+新增 additive `ValidationCode`（全部 `Blocking`，`to_string()` 拼写冻结）：
+
+| 构造子 | 字符串 | 触发条件（blocking） |
+|---|---|---|
+| `CitationMissing` | `citation_missing` | IR 中某 evidence 引用在渲染产物中没有对应引用；某个 evidence-bearing block 缺少可见来源；IR evidence id 不在证据池中无法核对 |
+| `CitationLineMissing` | `citation_line_missing` | 引用标签或 href 缺少行号范围（`:Lx-Ly` / `#Lx-Ly`），如 `[path](../path)`、`[path:L1-L2](../path)`、`[path](../path#L1-L2)`；相对/remote 模式下仅有裸 label 而缺 anchor |
+| `CitationMismatch` | `citation_mismatch` | 行号与证据不符、label 与 anchor 不一致、anchor 与证据不符、路径错配、resolver 无法产生的 href、无 IR 依据的伪造引用（含池内但未被 IR 引用的来源） |
+| `CitationIdLeaked` | `citation_id_leaked` | 在非代码围栏、非合法链接目标、非 frontmatter 的渲染文本中出现裸 evidence id 或 `…#Lx-Ly` 形式 |
+
+审计规则（实现可复用渲染器的转义/fence 助手，但期望 label/anchor 必须**直接由 evidence + resolver 推导**，不得与渲染器输出做同源互证而放过缺行号）：
+
+1. **忽略**：frontmatter、围栏代码内容、普通导航链接（非 citation 形状且不是证据路径，如 `[Overview](overview/overview.md)`、`SUMMARY.md` 链接）、合法的页首/节末来源重复。
+2. **期望集合**：对 IR 每个 `cited_evidence_ids()` 去重后的 id，用 `evidence_pool` 取证据并经 `resolver` 生成期望 label 与 href（`none` 无 href）；期望 label 恒为 `path:Lstart-Lend`，href 恒以 `#Lstart-Lend` 结尾（relative/remote）。
+3. **逐 token 校验**：扫描实际 Markdown 的引用形状 token（链接 `[label](target)`；`none` 模式下的裸 `path:Lx-Ly`）。对每个 token：
+   - 缺行号 → `citation_line_missing`；
+   - 与任一期望完全一致（label 与 href/anchor 均匹配；`none` 仅 label 匹配）→ 有效；
+   - 否则（错行号、错 anchor、label/anchor 不一致、错路径、伪造来源、resolver 之外 href）→ `citation_mismatch`；
+   - 重复出现的有效引用合法（页首/节末/块级来源）。
+4. **逐 block 可见性**：按 IR 顺序定位每个 evidence-bearing block 的渲染块（claim/callout 行内；mermaid/table/code/list 的原块后来源行；citation 的来源行），要求该块 `evidence_ids` 的每个 id 在对应位置都有引用 token：完全缺失 → `citation_missing`；有 token 但行号/anchor 错 → 由规则 3 报 `citation_line_missing` / `citation_mismatch`（不重复归为缺失）。
+5. **全局覆盖**：每个 IR 引用在渲染产物中至少有对应期望引用（缺失 → `citation_missing`）；每个 citation 形状 token 都必须有 IR/证据池依据（无依据 → `citation_mismatch`）。
+6. **裸 id**：对去除 frontmatter、围栏代码、合法链接目标后的文本，扫描池内/IR evidence id 字符串与 `#Lx-Ly` 模式；命中 → `citation_id_leaked`。
+7. 输出确定性：errors 按“token 扫描顺序 → block 顺序”稳定追加，warnings 为空；`location` 使用稳定定位（如 `markdown:citation[<label>]`、`blocks[i].evidence_ids[j]`），`detail` 指出期望 `path:Lstart-Lend` 与实际引用/缺行号/裸 id 类别，不回声模型正文。
+
+审计**不替代** `validate_references`：二者都必须在发布门禁执行（references 管 fact 证据、白名单、来源数；审计管实际渲染产物的逐条可见来源、行号/anchor 与裸 id）。
+
+### E. 生成/更新门禁 fail closed
+
+- `process_page_output`：模板化 IR → `render_page_with_citations` → Mermaid 修复/降级（既有语义）→ 对**最终** Markdown 执行 `validate_rendered_citations`，并入 `validation_ok`；审计错误与既有校验一起收集到 `validation_items`（`references` 类别）；审计失败时按既有机制扣留为 `failed_validation_page`（占位、warning、保留 items、不发布正文、不写 IR 侧车）。
+- `GeneratedPage.references_checked = true`（PageJson 成功/失败页均真实执行）；成功页与报告不得出现 `references / frontmatter / contract` 的 `not_run`。
+- `update` 完整路径与 `update_incremental` 增量路径共用 `process_page_output` 与同一门禁；扣留语义一致。
+
+### F. `mw validate --strict` 复跑同一审计
+
+- `api:session` 新增 additive accessor：对带可解析 IR 侧车的内容页，用 `.moonwiki/ir/` 侧车 + 重建的 snapshot/evidence 组装 resolver（`relative` 用与生成相同的 `relative_source_prefix(out_depth, page_dir_depth)`；页面仅含裸 label 时用 `none`；混合按 `relative`；remote 链接 CLI 无法重建 base/commit，fail closed 报告）并调用 `validate_rendered_citations`；返回 `ValidationReport` 错误摘要（含 `citation_*` code、location、detail）。
+- CLI：对每个有 IR 侧车的内容页执行审计；默认 `validate` 与 `--strict` 均接入（失败即 exit 6，诊断 `error: citation: <page>: ...`），`--strict` 额外保持现有 warnings/unverified/frontmatter/contract 规则；成功页 exit 0。
+- 诊断/汇总接入新 ValidationCode：`api/session.validation_code_category` 将 4 个 `citation_*` 映射为 `citation`；审计项同时进入发布报告 references 类别（code 保留 `citation_*`）。
+
+### G. 引用渲染契约版本进入协议/指纹；旧 state 不得静默保留
+
+- 新增 `citation_render_contract_version = "citation-render@1"`；`page_protocol_version` 改为 `"page-json@1+citation-render@1"`（`page-json@1` 保留为 schema 版本语义），并写入 `generation_policy_hash`、`page_generation_fingerprint(_for)`、`state.prompt_version`。
+- 旧 state（`prompt_version` 为 `page-json@1` / `markdown-fallback@1`）在新协议下：所有页面的当前 fingerprint 与旧记录不同 → 非人工修改页自动失效并重生成；不得 `no_change` 静默跳过。
+- **人工修改的旧协议页**：CLI `generate` / `update` 持久化路径检测 `state.prompt_version != workspace_state_prompt_version`；若存在将被保留的人工修改页且未传 `--force`，返回明确错误（exit 2）要求 `mw update --force`（`generate` 同规则），不得静默保留旧协议产物；传 `--force` 时按新协议重生成。无人工修改时明确告警并自动重生成。
+- state schema v1 不变，旧 state 仍可解析以支持升级路径；新 state 只写新协议 token。
+
+### H. 版本、文档与发布候选
+
+- 版本 bump 到 **0.1.5**：`moon.mod` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 同步；所有测试/文档中的版本字面量同步（`tool_version` 断言等）。
+- 更新 `docs/wiki-generation-design.md` §4.1/§4.3/§5.1/§5.3、`docs/project-status.md`、`README.md`、`docs/development-guide.md`（仅测试数与门禁命令漂移）；删除“`--output-format markdown` 不核验引用”的旧表述；状态如实记录验证与 `unverified`。
+- 准备 release 候选（本地 `scripts/release.mbtx` 校验）与 300–500 字黑客松补充材料草稿，逐条对应驳回三点；**不执行** `moon publish` / GitHub Release 上传，等待用户授权。
+
+### 写域与工作包（单写者）
+
+| WP | 内容 | 写域 | 备注 |
+|---|---|---|---|
+| WP0 | 本 ADR | `docs/decisions.md` | Lead，先行提交 |
+| WP1 | 渲染契约 + 审计 + ValidationCode + L0 测试 | `src/core/document/**` | 不改 app/api/cli/docs |
+| WP2 | 发布门禁、Markdown 拒绝、审计并入报告、协议/指纹、update 门禁、app 测试（含旧夹具迁移） | `src/app/usecases/{generate,update,dto}.mbt` 与其测试文件（`generate_test/update_test/page_id_test/facades_test/report_budget_test/synthesis_test/retry_test`） | 不改 core/cli/api/docs |
+| WP3 | strict validate 审计、CLI/session、`--output-format` 拒绝、旧 state `--force` 门、CLI/api 测试（含旧夹具迁移）、eval 夹具迁移 | `src/app/usecases/validate.mbt`、`src/api/session/**`、`src/cli/**`、`src/eval/**` 测试/夹具 | 不改 core/document、generate/update；`moon.mod`/`commands.mbt` 版本号行留给 WP5 |
+| WP4 | 离线验收夹具 + 端到端回归 + README 30 秒 demo 输入 | `scripts/testdata/citation_acceptance/**`、`src/app/usecases/citation_acceptance_test.mbt` | 新夹具与端到端测试，不改其他源码/断言 |
+| WP5 | ADR 落地结论、设计/状态/README 文档、版本 0.1.5、release 候选、补充材料草稿 | `README.md`、`docs/{decisions,wiki-generation-design,project-status,development-guide}.md`、`moon.mod`、`src/cli/commands.mbt` 版本行、版本字面量同步 | 代码与测试合并、Reviewer PASS 后执行；不改产品逻辑/冻结文档 |
+| WP6 | 独立只读评审 | 只读（可写 `review.md` 于临时目录，不入库） | FAIL 阻止合并/收尾 |
+
+### 验收矩阵映射（AC1–AC9）
+
+| AC | 验收点 | 主要证据 |
+|---|---|---|
+| AC1 | 默认 `generate` 成功页每条 claim 有 `[path:Lx-Ly](...#Lx-Ly)`，无裸 evidence id | WP1 L0 渲染/审计测试；WP4 端到端夹具断言；WP2 门禁测试 |
+| AC2 | `--output-format markdown` 不能发布未校验页；成功页无 `references/frontmatter/contract` `not_run` | WP3 CLI exit 2 测试；WP2 拒绝/无 Markdown 分支测试 + 报告 `not_run:[]` 断言 |
+| AC3 | relative/remote/none 三模式标签都有行号，none 保留纯文本 | WP1 三模式 L0 渲染 + 审计测试 |
+| AC4 | 渲染后审计拒绝缺行号/错配/anchor 错配/引用缺失/裸 evidence id/伪造引用 | WP1 负例测试（4 个新 code）；WP4 篡改端到端 |
+| AC5 | `mw validate --strict` 对上述失败 exit 6、正常页 exit 0 | WP3 strict 集成测试（篡改 label/anchor/删引用）；WP4 端到端 |
+| AC6 | 旧协议产物不会被 `update` 静默保留 | WP2 fingerprint/protocol 测试；WP3 旧 state 升级/`--force` 测试；WP4 e2e |
+| AC7 | 新增与原测试全过、gate PASS、依赖审计 0 violations | 最终 `moon run scripts/gate.mbtx`（隔离 TEMP）+ `audit_deps`；WP6 复核无删测试/弱化断言 |
+| AC8 | 文档不再宣称/保留未核验 Markdown 分支，状态如实更新 | WP5 文档 diff；WP6 逐条核对 |
+| AC9 | 离线可复现 demo + 输出片段；未验证项如实标注 | WP4 夹具+复现命令；WP5 README/状态/补充材料；WP6 复核 |
+
+### 不做什么
+
+不做 L4 评测基准、DocKind 规划器扩展、性能优化、embedding、VS Code 插件、MCP；不修改冻结文档 `docs/product-spec.md`、`docs/system-architecture.md`、`docs/moonwiki-application.md`；不改 `api:spi@v2`；不 `moon publish` / 不创建 GitHub Release。
+

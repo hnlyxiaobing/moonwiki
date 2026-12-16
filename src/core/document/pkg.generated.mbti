@@ -13,6 +13,8 @@ pub fn appendix_section_title() -> String
 
 pub fn apply_page_template(PageIr, DocKind, evidence_id? : String, diagram_source? : String) -> Result[PageIr, DocumentError]
 
+pub let citation_render_contract_version : String
+
 pub fn doc_kind_for_tree_path(String) -> DocKind?
 
 pub fn is_placeholder_paragraph(String) -> Bool
@@ -40,6 +42,8 @@ pub fn validate_page_contract(PageIr, DocKind, markdown? : String, context? : Re
 pub fn validate_references(PageIr, @model.Snapshot, Array[@model.Evidence]) -> ValidationReport
 
 pub fn validate_references_with_available_sources(PageIr, @model.Snapshot, Array[@model.Evidence], Int32) -> ValidationReport
+
+pub fn validate_rendered_citations(PageIr, String, Array[@model.Evidence], LinkResolver) -> ValidationReport
 
 pub fn validate_rendered_frontmatter(String, RenderContext) -> ValidationReport
 
@@ -389,6 +393,10 @@ pub(all) enum ValidationCode {
   ContractSectionOrder
   ContractUnexpectedSection
   ContractAppendixMisplaced
+  CitationMissing
+  CitationLineMissing
+  CitationMismatch
+  CitationIdLeaked
 }
 pub fn ValidationCode::severity(Self) -> ValidationSeverity
 pub fn ValidationCode::to_string(Self) -> String

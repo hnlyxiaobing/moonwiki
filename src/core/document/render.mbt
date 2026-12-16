@@ -317,6 +317,12 @@ fn render_citation_list(
 
 ///|
 /// Render one block with resolver-generated citations.
+///
+/// Every evidence-carrying block gets a visible source: claims and callouts
+/// append inline citations; `mermaid` / `table` / `code` / `list` append a
+/// source line after the original block (`**图表来源**` / `**表格来源**` /
+/// `**代码来源**` / `**列表来源**`); a `citation` block renders `**来源**`.
+/// Blocks without evidence ids keep their plain rendering unchanged.
 fn render_block_with_citations(
   block : Block,
   headings : Array[HeadingBlock],
@@ -360,8 +366,28 @@ fn render_block_with_citations(
         }
       }
     }
-    Code(block) => Ok(render_code_fence(block.language, block.text))
-    List(block) => Ok(render_list(block.ordered, block.items))
+    Code(block) => {
+      let fence = render_code_fence(block.language, block.text)
+      if block_ids.length() == 0 {
+        Ok(fence)
+      } else {
+        match render_citation_list(block_ids, pool, resolver, false) {
+          Ok(sources) => Ok(fence + "\n\n**代码来源**：" + sources)
+          Err(e) => Err(e)
+        }
+      }
+    }
+    List(block) => {
+      let rendered = render_list(block.ordered, block.items)
+      if block_ids.length() == 0 {
+        Ok(rendered)
+      } else {
+        match render_citation_list(block_ids, pool, resolver, false) {
+          Ok(sources) => Ok(rendered + "\n\n**列表来源**：" + sources)
+          Err(e) => Err(e)
+        }
+      }
+    }
     Callout(block) => {
       let base = callout_prefix(block.kind) + escape_text(block.text)
       match render_inline_citations(block_ids, pool, resolver) {
@@ -383,11 +409,17 @@ fn render_block_with_citations(
 ///
 /// Citation links never come from the model: every `evidence_id` is looked up
 /// in `pool` and resolved through `resolver` (`relative`, `remote` or `none`).
-/// In addition to inline citations on claims/callouts and `**图表来源**` /
-/// `**表格来源**` lines, the renderer emits a page-header cited-files line
-/// (`> **本文引用的文件**：...`) and a `**本节来源**：...` line at the end of
-/// every section that cited at least one evidence id (flushed before each
-/// H1/H2 heading and at the end of the page). The output is deterministic.
+/// Every evidence-bearing block therefore has a visible source: inline
+/// citations on claims/callouts; `**图表来源**` / `**表格来源**` /
+/// `**代码来源**` / `**列表来源**` lines after the original `mermaid` / `table`
+/// / `code` / `list` block; and `**来源**` for a standalone `citation` block.
+/// The renderer also emits a page-header cited-files line
+/// (`> **本文引用的文件**：...`, de-duplicated by source path) and a
+/// `**本节来源**：...` line at the end of every section that cited at least one
+/// evidence id (flushed before each H1/H2 heading and at the end of the page).
+/// The output is deterministic and never contains a bare evidence id: model
+/// text is escaped, and every source appears as a resolver-generated
+/// `[path:Lstart-Lend](href)` citation (or the plain label in `none` mode).
 pub fn PageIr::render_body_with_citations(
   self : PageIr,
   resolver : LinkResolver,

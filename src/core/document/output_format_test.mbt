@@ -12,8 +12,16 @@ test "output format parse, spelling and protocol version are explicit" {
   )
   assert_true(json.to_string() == "json", msg="json canonical spelling")
   assert_true(
-    json.protocol_version() == "page-json@1",
-    msg="json protocol version matches workspace state",
+    json.protocol_version() == "page-json@1+citation-render@1",
+    msg="json protocol version combines page-json@1 with the citation render contract (ADR-010 §G)",
+  )
+  assert_true(
+    @document.citation_render_contract_version == "citation-render@1",
+    msg="citation render contract version token is frozen",
+  )
+  assert_true(
+    json.protocol_version().contains(@document.citation_render_contract_version),
+    msg="PageJson protocol version carries the citation render contract version",
   )
   let markdown = match @document.OutputFormat::parse("markdown") {
     Ok(value) => value

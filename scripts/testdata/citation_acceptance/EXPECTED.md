@@ -135,6 +135,6 @@ Get-Content wiki/overview/overview.md
 | AC6 | 旧协议指纹不被静默沿用；无人工修改自动重生成；人工修改旧协议页需 `--force`（update 与 generate 同规则） | app（update_incremental 语义）+ CLI（持久化门禁） |
 | AC9 | 离线可复现 demo + 固定片段 | 本文件 + `expected/overview.md` |
 
-> 最终状态：WP1 + WP2 + WP3 已合并（ADR-010 引用可核对硬约束已落地）：唯一发布协议为
-> PageJson + 渲染后引用审计；`--output-format markdown` 退役为仅渲染产物；旧协议 state 由
-> `prompt_version` 门禁与 `--force` 升级。完整门禁以 `moon run scripts/gate.mbtx` 为准。
+> 最终状态：ADR-010 引用可核对硬约束已全部落地（WP1–WP4、WP2b/WP3b/WP3c 测试迁移、WP3 follow-up 真实入口预检与 WP5 文档/版本 0.1.5 均已合并；实现结论见 `docs/decisions.md`）。唯一发布协议为
+> PageJson + 渲染后引用审计；`--output-format markdown` 退役（CLI 真实入口预检 exit 2），Markdown 仅作为 PageJson 渲染产物；旧协议 state 由
+> `prompt_version` 门禁与 `--force` 升级；0.1.5 为本地发布候选、尚未发布。完整门禁以 `moon run scripts/gate.mbtx` 为准。

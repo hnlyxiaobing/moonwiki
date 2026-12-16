@@ -109,7 +109,7 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 - **Markdown 退役**：`--output-format markdown` 不再作为输出协议或逃生舱。CLI `generate` / `update` 在真实入口预检阶段（`src/cli/assembly.mbt`）以 **exit 2** 拒绝，错误信息含「Markdown 仅作为 PageJson 的渲染产物存在」并提示 `--output-format json`，不发起模型调用、不写任何产物；`api:session.with_output_format` 与 app `generate` / `update` 入口 fail closed；`process_page_output` 的 Markdown 分支已删除（内部误调用返回固定原因 `markdown-protocol-retired`，永不进入发布事务）。
 - **兼容面**：保留公开枚举 `OutputFormat::Markdown` 与 `OutputFormat::parse("markdown")` / `protocol_version()`（历史值 `markdown-fallback@1`）仅用于源码编译兼容与旧 state 识别；任何新生成都不可能再产生 Markdown 协议状态。
 - **协议进入指纹**：`prompt_version`、`page_protocol_version`、`generation_policy_hash` 与逐页 generation fingerprint 均携带 `page-json@1+citation-render@1`，不再固定伪装成 `page-json@1`；旧 state（`page-json@1` / `markdown-fallback@1`）的页面指纹全部失效（升级与 `--force` 门禁见 §6）。
-- **报告口径**：PageJson 成功页真实执行 `links / references / mermaid / frontmatter / contract`（`references` 含渲染引用审计）；`not_run` 不包含已执行类别，成功页为 `[]`；`references_checked` 对成功/失败页均为 `true`。
+- **报告口径**：PageJson 成功页真实执行 `links / references / mermaid / frontmatter / contract`（`references` 含渲染引用审计）；`not_run` 不包含已执行类别，成功页为 `[]`；`references_checked` 对进入渲染后校验的成功页与 validation-failed 扣留页为 `true`；预渲染扣留页（malformed-json / invalid-references / provider 失败等）为 `false`，整批均未执行该类别时如实记入 `not_run`。
 
 ### 4.2 Block 与严格解析（10 种）
 
@@ -157,7 +157,7 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 
 - 任一 blocking 错误（含 4 个 `citation_*` 审计错误）→ `validation_ok = false`，页面按既有机制扣留为 `failed_validation_page`：写入占位 Markdown（`<!-- generation failed: output withheld: validation-failed -->`）、产生 `model output withheld (validation-failed)` warning、保留 `validation_items`（供报告 `validation.items` 使用，审计项并入 `references` 类别且保留 `citation_*` code）、不发布模型原正文、不写 IR 侧车；同批其它页面继续发布。
 - 审计与 `validate_references` 并存：references 管 fact 证据、白名单与来源数；审计管实际渲染产物的逐条可见来源、行号/anchor 与裸 id。
-- `GeneratedPage` / `ProcessedPage` 携带各校验类别的 `*_checked` 标记（含 `contract_checked`；PageJson 成功/失败页 `references_checked = true`）；`validation_summary_from_pages` 只对整批都未执行的类别写 `not_run`（固定顺序 `references / links / mermaid / frontmatter / contract`）。成功页与报告不出现 `references / frontmatter / contract` 的 `not_run`。
+- `GeneratedPage` / `ProcessedPage` 携带各校验类别的 `*_checked` 标记（含 `contract_checked`；进入渲染后校验的成功/validation-failed 扣留页 `references_checked = true`（预渲染扣留页为 `false`））；`validation_summary_from_pages` 只对整批都未执行的类别写 `not_run`（固定顺序 `references / links / mermaid / frontmatter / contract`）。成功页与报告不出现 `references / frontmatter / contract` 的 `not_run`。
 - `update` 完整路径、增量路径与 `update_incremental` 共用 `process_page_output` 与同样的扣留/报告语义；增量路径的扣留页记为 `failed` 并写入 `failed` outcome（避免被兜底循环降级为 `pending`），计入 `partial`。
 - Markdown 发布分支已删除：`--output-format markdown` 在入口即 exit 2；旧 Markdown 模型输出按 `malformed-json` 扣留。
 

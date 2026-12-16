@@ -1082,24 +1082,24 @@ fn budget_fixture_git() -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
-      content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
+      path: "packages/a/src/a.mbt",
+      content: @encoding/utf8.encode("pub fn a() -> Int { 1 }\n").to_array(),
     },
     @spi.FakeFile::{
       path: "packages/b/package.json",
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
-      content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
+      path: "packages/b/src/b.mbt",
+      content: @encoding/utf8.encode("pub fn b() -> Int { 2 }\n").to_array(),
     },
     @spi.FakeFile::{
       path: "packages/c/package.json",
       content: @encoding/utf8.encode("{\"name\":\"c\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/c/src/c.ts",
-      content: @encoding/utf8.encode("export const c = 3;\n").to_array(),
+      path: "packages/c/src/c.mbt",
+      content: @encoding/utf8.encode("pub fn c() -> Int { 3 }\n").to_array(),
     },
   ]
   must_spi(@spi.FakeGitAccess::make(files, None, None), "budget fixture git")
@@ -1135,21 +1135,22 @@ fn budget_script(n : Int32) -> Array[@spi.ModelResponse] {
 fn budget_session() -> (
   @session.Session[
     @spi.FakeGitAccess,
-    @spi.RecordingModelProvider,
+    LjCompatModel,
     @spi.RecordingEmbeddingProvider,
   ],
-  @spi.RecordingModelProvider,
+  LjCompatModel,
 ) {
   let git = budget_fixture_git()
   let model = @spi.RecordingModelProvider::make(model_caps(), budget_script(8))
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let compat = LjCompatModel::make(model)
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git,
-    model,
+    compat,
     embedding,
   )
-  (session, model)
+  (session, compat)
 }
 
 ///|
@@ -1163,8 +1164,7 @@ test "price table makes --max-cost a real hard cap (exit 5, pages preserved)" {
   let (session, model) = budget_session()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = must_generate([
-    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.5", "--output-format",
-    "markdown",
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.5",
   ])
   let outcome = @cli.run_generate_persist_with_context_fake(
     flags, session, fs, io,
@@ -1320,4 +1320,89 @@ test "generate rejects an unknown --output-format with exit 2" {
     msg="stderr names allowed formats: " + err.join("\n"),
   )
   assert_true(model.recorded_count() == 0, msg="no model call on arg error")
+}
+
+///|
+test "legacy PageJson compat wrapper preserves recording and script observability" {
+  let inner = @spi.RecordingModelProvider::make(model_caps(), [
+    model_resp("# Page\n\nbody"),
+    model_resp("# Page 2\n\nbody"),
+  ])
+  let compat = LjCompatModel::make(inner)
+  assert_true(
+    compat.recorded_count() == 0,
+    msg="nothing recorded before a call",
+  )
+  assert_true(
+    compat.recorded_requests().length() == 0,
+    msg="recorded request view starts empty",
+  )
+  assert_true(
+    compat.scripted_remaining() == 2,
+    msg="scripted responses are still visible through the wrapper",
+  )
+  assert_true(
+    compat.capabilities() == model_caps(),
+    msg="declared capabilities pass through unchanged",
+  )
+}
+
+///|
+test "generate and update reject --output-format markdown with exit 2 before any work" {
+  // ADR-010 §B: Markdown is only a rendering product of PageJson. The CLI must
+  // reject the retired protocol before a model call or any artifact write.
+  let (session, model) = fake_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, out, err) = @cli.capturing_stdio()
+  let gen_flags = must_generate([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
+    "markdown",
+  ])
+  let gen_outcome = @cli.run_generate_persist_fake(gen_flags, session, fs, io)
+  assert_true(
+    @cli.exit_code_of(gen_outcome) == 2,
+    msg="generate --output-format markdown maps to exit 2, got " +
+      @cli.exit_code_of(gen_outcome).to_string(),
+  )
+  assert_true(
+    any_contains(err, "Markdown 仅作为 PageJson 的渲染产物存在"),
+    msg="stderr explains Markdown is only a PageJson rendering product: " +
+      err.join("\n"),
+  )
+  assert_true(
+    any_contains(err, "--output-format json"),
+    msg="stderr points at the default json protocol: " + err.join("\n"),
+  )
+  assert_true(model.recorded_count() == 0, msg="no model call before refusal")
+  assert_true(files.length() == 0, msg="no artifact written before refusal")
+  assert_true(out.length() == 0, msg="no success summary printed")
+  let upd_flags = match
+    @cli.parse_args([
+      "mw", "update", ".", "--model", "model-x", "--output-format", "markdown",
+    ]) {
+    Ok(@cli.Command::Update(f)) => f
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update: " + e)
+  }
+  let (io2, out2, err2) = @cli.capturing_stdio()
+  let upd_outcome = @cli.run_update_persist_fake(upd_flags, session, fs, io2)
+  assert_true(
+    @cli.exit_code_of(upd_outcome) == 2,
+    msg="update --output-format markdown maps to exit 2, got " +
+      @cli.exit_code_of(upd_outcome).to_string(),
+  )
+  assert_true(
+    any_contains(err2, "Markdown 仅作为 PageJson 的渲染产物存在"),
+    msg="update rejection explains the retirement: " + err2.join("\n"),
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="update makes no model call before refusal",
+  )
+  assert_true(
+    files.length() == 0,
+    msg="update writes no artifact before refusal",
+  )
+  assert_true(out2.length() == 0, msg="update prints no success summary")
+  session.close()
 }

@@ -48,8 +48,7 @@ test "cli generate persists the price-table provenance and the 80% warning" {
   // settled page reaches the 80% threshold (80 cents) and the next attempt is
   // refused by the ledger (graceful exit 5).
   let flags = must_generate([
-    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.0", "--output-format",
-    "markdown",
+    "mw", "generate", ".", "--model", "model-x", "--max-cost", "1.0",
   ])
   let outcome = @cli.run_generate_persist_with_context_fake(
     flags, session, fs, io,
@@ -93,9 +92,7 @@ test "cli generate without a price table writes an explicit null provenance" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (session, _model) = budget_session()
   let (io, _out, _err) = @cli.capturing_stdio()
-  let flags = must_generate([
-    "mw", "generate", ".", "--model", "model-x", "--output-format", "markdown",
-  ])
+  let flags = must_generate(["mw", "generate", ".", "--model", "model-x"])
   let outcome = @cli.run_generate_persist_with_context_fake(
     flags, session, fs, io,
   )

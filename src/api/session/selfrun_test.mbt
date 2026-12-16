@@ -1,11 +1,12 @@
 // Offline self-run regression on the moonwiki repository itself.
 //
 // Uses the real local GitCliAccess snapshot of the current worktree and an
-// offline RecordingModelProvider: no network, no real model, no artifact
-// writes. It locks the self-run contracts over the recognised MoonBit package
-// graph: a multi-page plan (overview plus module pages), per-page evidence
-// headers, honest coverage/validation/version/commit reason, and no fixture or
-// archive files in any rendered context.
+// offline dynamic PageJson model provider grounded in each request's fenced
+// evidence (ADR-010: Markdown is retired as an output protocol): no network, no
+// real model, no artifact writes. It locks the self-run contracts over the
+// recognised MoonBit package graph: a multi-page plan (overview plus module
+// pages), per-page evidence headers, honest coverage/validation/version/commit
+// reason, and no fixture or archive files in any rendered context.
 
 ///|
 test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
@@ -18,12 +19,16 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     @spi.InventoryPolicy::make([], [], 20_000, 200_000_000),
     "policy",
   )
-  let opts = @usecases.GenerateOptions::{
-    ..@usecases.GenerateOptions::default(
-      "selfrun-phase0", source, policy, "fake-model", "fake-provider", "zh", "2026-12-15T00:00:00Z",
-    ),
-    output_format: @document.OutputFormat::Markdown,
-  }
+  // ADR-010: the only publishable protocol is PageJson; the legacy Markdown
+  // fixture migrates to the dynamic PageJson self-run model (evidence-grounded
+  // Overview/Module pages, contract-compliant).
+  let opts = @usecases.GenerateOptions::default(
+    "selfrun-phase0", source, policy, "fake-model", "fake-provider", "zh", "2026-12-15T00:00:00Z",
+  )
+  assert_true(
+    opts.output_format == @document.OutputFormat::PageJson,
+    msg="self-run defaults to the PageJson protocol",
+  )
   let caps = @spi.ModelCapabilities::{
     max_input_tokens: 1_000_000,
     max_output_tokens: 100_000,
@@ -31,17 +36,7 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     supports_tools: true,
     supports_structured_output: false,
   }
-  let usage = must_spi(@spi.Usage::make(100, 50, 150), "usage")
-  let response = @spi.ModelResponse::make(
-    "# Overview\n\nOffline self-run body.\n",
-    @spi.FinishReason::Stop,
-    usage,
-    false,
-  )
-  let model = @spi.RecordingModelProvider::make(
-    caps,
-    scripted_responses(response),
-  )
+  let model = SelfrunJsonModel::make(caps)
   let session = @session.Session::open(
     @session.SessionConfig::make("fake-model", "fake-provider", "zh"),
     @git.GitCliAccess::system(),
@@ -100,7 +95,7 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     overview_evidence.evidence_ids().length() > 0,
     msg="root page records selected evidence ids",
   )
-  let requests = model.recorded_requests()
+  let requests = model.recorded
   assert_true(
     requests.length() == included,
     msg="one offline model request per included page",
@@ -163,19 +158,43 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   )
   let validation = rendered.validation()
   assert_true(validation.total_errors() == 0L, msg="no validation errors")
+  // Under PageJson every validation family runs on every page. Packages whose
+  // own scope offers fewer than five usable sources honestly record the
+  // documented sources_waived warning; every other code/severity is forbidden,
+  // so a real validation regression cannot hide behind the exemption.
+  let mut waived_pages = 0
+  for item in validation.items() {
+    assert_true(
+      item.code() == "sources_waived",
+      msg="only the documented source waiver warning is allowed, got " +
+        item.code(),
+    )
+    assert_true(
+      item.category() == @reporting.ValidationCategory::References,
+      msg="source waiver belongs to the references family",
+    )
+    assert_true(
+      item.severity() == @reporting.ValidationSeverity::Warning,
+      msg="source waiver is an advisory warning, never an error",
+    )
+    assert_true(item.count() >= 1, msg="waiver count is a real page count")
+    waived_pages = waived_pages + item.count()
+  }
   assert_true(
-    validation.total_warnings() == 0L,
-    msg="plain Markdown fixture has no validation warnings",
+    validation.total_warnings() == waived_pages.to_int64(),
+    msg="every reported warning is an accounted-for source waiver",
   )
   assert_true(
-    rendered
-    .to_json()
-    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
-    msg="unrun validation families are explicit",
+    waived_pages >= 1,
+    msg="small package scopes record the documented source waiver instead of fabricating sources",
   )
   assert_true(
-    rendered.tool_version() == "moonwiki 0.1.4",
-    msg="tool version matches CLI_VERSION",
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="all validation families ran under PageJson",
+  )
+  assert_true(
+    rendered.tool_version() == "moonwiki 0.1.5",
+    msg="default tool version matches the 0.1.5 release candidate",
   )
   assert_true(rendered.commit() == None, msg="local source has no commit")
   assert_true(
@@ -183,18 +202,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     msg="missing commit has an explicit reason",
   )
   session.close()
-}
-
-///|
-/// Script one response per planned page up to the planner hard cap.
-fn scripted_responses(
-  response : @spi.ModelResponse,
-) -> Array[@spi.ModelResponse] {
-  let out : Array[@spi.ModelResponse] = []
-  for _ in 0..<32 {
-    out.push(response)
-  }
-  out
 }
 
 ///|
@@ -481,6 +488,25 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     report.output_format == @document.OutputFormat::PageJson,
     msg="report records PageJson",
   )
+  let state = match
+    @session.generate_workspace_state(
+      report,
+      "fake-model",
+      "fake-provider",
+      "zh",
+      None,
+    ) {
+    Ok(s) => s
+    Err(e) => abort("self-run state build failed: " + e.message())
+  }
+  assert_true(
+    state.prompt_version == "page-json@1+citation-render@1",
+    msg="self-run state records the PageJson + citation-render protocol token",
+  )
+  assert_true(
+    state.prompt_version == @session.workspace_state_prompt_version,
+    msg="self-run state token matches the workspace state protocol constant",
+  )
   let mut saw_fallback = false
   for warning in report.warnings {
     if warning.contains("output format markdown fallback") {
@@ -610,7 +636,11 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
   assert_true(validation.total_errors() == 0L, msg="no validation errors")
   assert_true(
     rendered.to_json().contains("\"not_run\":[]"),
-    msg="all four validation families ran",
+    msg="all five validation families ran",
+  )
+  assert_true(
+    rendered.tool_version() == "moonwiki 0.1.5",
+    msg="default tool version matches the 0.1.5 release candidate",
   )
   let cov = rendered.coverage()
   assert_true(

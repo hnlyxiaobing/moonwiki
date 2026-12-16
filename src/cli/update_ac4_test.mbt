@@ -1,7 +1,8 @@
 // End-to-end AC-4 tests for the incremental `mw update` path (task-5).
 //
 // Offline only: every phase uses an spi `FakeGitAccess` snapshot (no real
-// repository, no network), a scripted `RecordingModelProvider` (no real model),
+// repository, no network), a scripted `RecordingModelProvider` wrapped by
+// `LjCompatModel` (ADR-010 PageJson fixture adapter; no real model),
 // the in-memory `FakeFileSystem` (no real disk writes) and captured stdio.
 // Run ids and `generated_at` are fixed constants in the cli, so the output is
 // deterministic across runs.
@@ -34,7 +35,9 @@ fn u4_update_flags(args : Array[String]) -> @cli.UpdateFlags {
 
 ///|
 /// A three-package fixture repository (the same shape the AC-1 tests use) with
-/// an optional replacement for `packages/a/src/a.ts` and optional extra files.
+/// an optional replacement for `packages/a/src/a.mbt` and optional extra files.
+/// The `.mbt` sources are what give FakeGitAccess a chunkable language, so each
+/// page has real PageJson evidence under ADR-010.
 fn u4_git(
   a_content : String,
   extra : Array[@spi.FakeFile],
@@ -42,11 +45,11 @@ fn u4_git(
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
     ac_file("packages/a/package.json", "{\"name\":\"a\"}"),
-    ac_file("packages/a/src/a.ts", a_content),
+    ac_file("packages/a/src/a.mbt", a_content),
     ac_file("packages/b/package.json", "{\"name\":\"b\"}"),
-    ac_file("packages/b/src/b.ts", "export function b() { return 2; }\n"),
+    ac_file("packages/b/src/b.mbt", "pub fn b() -> Int { 2 }\n"),
     ac_file("packages/c/package.json", "{\"name\":\"c\"}"),
-    ac_file("packages/c/src/c.ts", "export function c() { return 3; }\n"),
+    ac_file("packages/c/src/c.mbt", "pub fn c() -> Int { 3 }\n"),
   ]
   for file in extra {
     files.push(file)
@@ -93,7 +96,6 @@ test "AC-4: update reads state, makes zero model calls on no change and only reg
   let (fs, files, _dirs) = @cli.fake_file_system()
   let base_args = [
     "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ]
   // ---- Phase 1: no state -> explicit full rebuild -------------------------
   let model1 = @spi.RecordingModelProvider::make(ac_caps(), ac_script(6))
@@ -102,7 +104,7 @@ test "AC-4: update reads state, makes zero model calls on no change and only reg
   let session1 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git1,
-    model1,
+    LjCompatModel::make(model1),
     embedding1,
   )
   let (io1, _out1, err1) = @cli.capturing_stdio()
@@ -145,7 +147,7 @@ test "AC-4: update reads state, makes zero model calls on no change and only reg
   let session2 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git2,
-    model2,
+    LjCompatModel::make(model2),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io2, out2, err2) = @cli.capturing_stdio()
@@ -189,7 +191,7 @@ test "AC-4: update reads state, makes zero model calls on no change and only reg
   let session3 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git3,
-    model3,
+    LjCompatModel::make(model3),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io3, out3, err3) = @cli.capturing_stdio()
@@ -244,7 +246,7 @@ test "AC-4: update reads state, makes zero model calls on no change and only reg
   let session4 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git4,
-    model4,
+    LjCompatModel::make(model4),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io4, out4, err4) = @cli.capturing_stdio()
@@ -278,7 +280,6 @@ test "AC-4: a manually edited page is preserved by default and reviewed, --force
   let (fs, files, _dirs) = @cli.fake_file_system()
   let base_args = [
     "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ]
   // First run: full rebuild.
   let model1 = @spi.RecordingModelProvider::make(ac_caps(), ac_script(6))
@@ -286,7 +287,7 @@ test "AC-4: a manually edited page is preserved by default and reviewed, --force
   let session1 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git1,
-    model1,
+    LjCompatModel::make(model1),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io1, _out1, err1) = @cli.capturing_stdio()
@@ -329,7 +330,7 @@ test "AC-4: a manually edited page is preserved by default and reviewed, --force
   let session2 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git2,
-    model2,
+    LjCompatModel::make(model2),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io2, out2, err2) = @cli.capturing_stdio()
@@ -382,14 +383,14 @@ test "AC-4: a manually edited page is preserved by default and reviewed, --force
   let session3 = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git3,
-    model3,
+    LjCompatModel::make(model3),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io3, out3, err3) = @cli.capturing_stdio()
   let outcome3 = @cli.run_update_persist_fake(
     u4_update_flags([
       "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
-      "--force", "--output-format", "markdown",
+      "--force",
     ]),
     session3,
     fs,
@@ -429,14 +430,13 @@ test "AC-4: a corrupt workspace state stops update before any model call and is 
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git,
-    model,
+    LjCompatModel::make(model),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (io, _out, err) = @cli.capturing_stdio()
   let outcome = @cli.run_update_persist_fake(
     u4_update_flags([
       "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
-      "--output-format", "markdown",
     ]),
     session,
     fs,
@@ -479,14 +479,13 @@ test "AC-4: a wiki generated by mw generate updates with zero model calls when n
   let generate_session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     u4_git("export function a() { return 1; }\n", []),
-    generate_model,
+    LjCompatModel::make(generate_model),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (gen_io, _gen_out, gen_err) = @cli.capturing_stdio()
   let gen_flags = match
     @cli.parse_args([
-      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
-      "markdown",
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
     ]) {
     Ok(@cli.Command::Generate(f)) => f
     Ok(_) => abort("expected Generate command")
@@ -507,14 +506,13 @@ test "AC-4: a wiki generated by mw generate updates with zero model calls when n
   let update_session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     u4_git("export function a() { return 1; }\n", []),
-    update_model,
+    LjCompatModel::make(update_model),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (upd_io, upd_out, upd_err) = @cli.capturing_stdio()
   let outcome = @cli.run_update_persist_fake(
     u4_update_flags([
       "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
-      "--output-format", "markdown",
     ]),
     update_session,
     fs,

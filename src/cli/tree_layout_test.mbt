@@ -68,14 +68,13 @@ test "nested tree layout writes tree paths and nested SUMMARY" {
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     tree_layout_git(),
-    model,
+    LjCompatModel::make(model),
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(

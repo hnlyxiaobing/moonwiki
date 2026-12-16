@@ -53,13 +53,19 @@ fn model_resp(text : String) -> @spi.ModelResponse {
 }
 
 ///|
+/// Open the shared fixture session with the legacy Markdown script wrapped by
+/// `LjCompatModel`: under ADR-010 the only publishable protocol is PageJson, so
+/// the wrapper converts each scripted prose response into a contract-compliant
+/// PageJson page grounded in the request's evidence headers. The inner
+/// RecordingModelProvider is wrapped by `LjCompatModel`, which forwards the
+/// recording/script observation methods so tests can still assert call counts.
 fn fake_session() -> (
   @session.Session[
     @spi.FakeGitAccess,
-    @spi.RecordingModelProvider,
+    LjCompatModel,
     @spi.RecordingEmbeddingProvider,
   ],
-  @spi.RecordingModelProvider,
+  LjCompatModel,
 ) {
   let git = must_spi(@spi.FakeGitAccess::default(), "fake git")
   let script : Array[@spi.ModelResponse] = [
@@ -75,8 +81,9 @@ fn fake_session() -> (
   let model = @spi.RecordingModelProvider::make(model_caps(), script)
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
   let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
-  let session = @session.Session::open(cfg, git, model, embedding)
-  (session, model)
+  let compat = LjCompatModel::make(model)
+  let session = @session.Session::open(cfg, git, compat, embedding)
+  (session, compat)
 }
 
 ///|
@@ -86,12 +93,12 @@ fn base_opts(run_id : String) -> @usecases.GenerateOptions {
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
     "policy",
   )
-  let opts = @usecases.GenerateOptions::default(
+  // ADR-010 §B: PageJson is the only publishable protocol; the legacy Markdown
+  // scripts are adapted to PageJson by LjCompatModel rather than requesting the
+  // retired Markdown fallback.
+  @usecases.GenerateOptions::default(
     run_id, source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
   )
-  // Legacy fake scripts emit Markdown prose; they exercise the explicit
-  // Markdown fallback. JSON-protocol tests build options via json_opts().
-  { ..opts, output_format: @document.OutputFormat::Markdown, }
 }
 
 ///|
@@ -133,6 +140,15 @@ test "generate passes through to usecases and drives the model" {
   assert_true(
     model.recorded_count() >= 1,
     msg="model provider was invoked through the facade",
+  )
+  assert_true(
+    model.recorded_requests().length() == model.recorded_count(),
+    msg="compat wrapper forwards recorded requests in call order",
+  )
+  assert_true(
+    model.scripted_remaining() < 8 && model.scripted_remaining() >= 0,
+    msg="compat wrapper forwards scripted_remaining after consuming responses: " +
+      model.scripted_remaining().to_string(),
   )
   assert_true(
     report.chunks_built >= 1,
@@ -537,8 +553,12 @@ test "default JSON generate sends schema and records page-json state protocol" {
     Err(e) => abort("state build failed: " + e.message())
   }
   assert_true(
-    state.prompt_version == "page-json@1",
-    msg="state prompt_version matches PageJson protocol",
+    state.prompt_version == "page-json@1+citation-render@1",
+    msg="state prompt_version records the combined PageJson + citation-render protocol",
+  )
+  assert_true(
+    state.prompt_version == @session.workspace_state_prompt_version,
+    msg="state prompt_version matches the workspace state protocol constant",
   )
   assert_true(
     state.generation_policy_hash ==

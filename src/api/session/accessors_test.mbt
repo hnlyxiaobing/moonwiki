@@ -201,9 +201,11 @@ test "scope artifacts explain skipped fixture manifests" {
     },
   ]
   let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
-  let model = @spi.RecordingModelProvider::make(model_caps(), [
-    model_resp("# Overview\n\nbody"),
-  ])
+  let model = LjCompatModel::make(
+    @spi.RecordingModelProvider::make(model_caps(), [
+      model_resp("# Overview\n\nbody"),
+    ]),
+  )
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
   let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
   let session = @session.Session::open(cfg, git, model, embedding)
@@ -225,7 +227,7 @@ test "scope artifacts explain skipped fixture manifests" {
 }
 
 ///|
-test "with_output_format parses json and markdown and rejects unknown" {
+test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B)" {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
   let policy = must_spi(
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
@@ -246,17 +248,48 @@ test "with_output_format parses json and markdown and rejects unknown" {
     json.output_format == @session.OutputFormat::PageJson,
     msg="json parses to PageJson",
   )
-  let markdown = match @session.with_output_format(base, "markdown") {
-    Ok(o) => o
-    Err(e) => abort("markdown: " + e.message())
+  assert_true(
+    json.run_id == base.run_id && json.generated_at == base.generated_at,
+    msg="other options preserved",
+  )
+  // ADR-010 §B: Markdown is retired as an independent output protocol; the
+  // lexical parser still recognizes it for source/old-state compatibility, but
+  // the policy accessor rejects it before any model call or artifact write.
+  match @session.with_output_format(base, "markdown") {
+    Err(@session.SessionError::InvalidInput(msg)) => {
+      assert_true(
+        msg.contains("Markdown 仅作为 PageJson 的渲染产物存在"),
+        msg="markdown rejection explains the retirement: " + msg,
+      )
+      assert_true(
+        msg.contains("--output-format json"),
+        msg="markdown rejection names the default json protocol: " + msg,
+      )
+    }
+    Ok(_) => abort("markdown must be rejected as an output protocol")
+    Err(other) => abort("expected InvalidInput, got " + other.kind())
+  }
+  // Compatibility surface: the enum, parser and historical token stay readable
+  // so old state can still be recognized; the current token is the combined
+  // page-json + citation-render protocol.
+  match @document.OutputFormat::parse("markdown") {
+    Ok(@document.OutputFormat::Markdown) => ()
+    Ok(_) => abort("lexical markdown parse must yield Markdown")
+    Err(e) => abort("lexical markdown parse failed: " + e.message())
   }
   assert_true(
-    markdown.output_format == @session.OutputFormat::Markdown,
-    msg="markdown parses to Markdown",
+    @session.OutputFormat::Markdown.protocol_version() == "markdown-fallback@1",
+    msg="historical markdown token preserved for old-state recognition",
   )
   assert_true(
-    markdown.run_id == base.run_id && markdown.generated_at == base.generated_at,
-    msg="other options preserved",
+    @session.OutputFormat::PageJson.protocol_version() ==
+    "page-json@1+citation-render@1",
+    msg="PageJson protocol combines schema and citation-render contract",
+  )
+  assert_true(
+    @session.workspace_state_prompt_version ==
+    @session.OutputFormat::PageJson.protocol_version(),
+    msg="state protocol is the PageJson protocol",
   )
   match @session.with_output_format(base, "yaml") {
     Err(@session.SessionError::InvalidInput(msg)) =>

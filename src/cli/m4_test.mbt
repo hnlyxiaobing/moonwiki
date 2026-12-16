@@ -33,7 +33,6 @@ test "M4: generate writes coverage.md, coverage.json and .moonwiki/scope.json" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -90,7 +89,6 @@ test "M4 exit 7: every page failing on the model maps to the provider code" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -129,7 +127,7 @@ test "M4: --scope changed prints an explicit degradation warning" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--model", "model-x", "--provider", "openai-compatible",
-    "--scope", "changed", "--output-format", "markdown",
+    "--scope", "changed",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="changed still runs as auto")

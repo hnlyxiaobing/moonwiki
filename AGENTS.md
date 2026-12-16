@@ -1,6 +1,6 @@
 # MoonWiki — Agent 速读入口
 
-本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/README.md](docs/README.md)（文档索引）、[docs/system-architecture.md](docs/system-architecture.md) v2.0（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.0、[docs/wiki-generation-design.md](docs/wiki-generation-design.md)（现行生成设计）、[docs/development-guide.md](docs/development-guide.md)（开发与门禁）与 [docs/project-status.md](docs/project-status.md)（当前状态、边界与未验证清单）。
+本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/README.md](docs/README.md)（文档索引）、[docs/system-architecture.md](docs/system-architecture.md) v2.0（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.0、[docs/wiki-generation-design.md](docs/wiki-generation-design.md)（现行生成设计）、[docs/development-guide.md](docs/development-guide.md)（开发与门禁）与 [docs/project-status.md](docs/project-status.md)（当前状态、边界与未验证清单）；黑客松补充材料草稿见 [docs/hackathon-supplement.md](docs/hackathon-supplement.md)。
 
 ## 这是什么
 
@@ -40,15 +40,16 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.dsh/skills/` | DSH 项目技能（`moonwiki-dev`） |
 
-## 当前状态（2026-12-15，v0.1.4）
+## 当前状态（2026-12-16，v0.1.5 本地发布候选）
 
-- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1694 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
-- M0–M4 已收口；2026-12 生成质量优化批次完成：默认 PageJson（显式 Markdown 降级）、PageIr 10 种 block、DocKind/页面模板/树形布局、证据按页作用域与排序、页面契约接入生成门禁与 `mw validate --strict`（exit 6）、`--out` 深度单一规则、敏感告警聚合与状态反馈通道。
+- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1786 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- 版本与发布：`moon.mod` / `CLI_VERSION` = `0.1.5`（本地发布候选，**尚未发布**）；mooncakes 最近已发布版本为 `0.1.4`（提交 `8913687`）；`moon publish` 与 GitHub Release 上传仍需用户授权，本轮未执行。
+- M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已落地：唯一发布协议 PageJson（`page-json@1+citation-render@1`）+ 模板 + 系统渲染（`claim`/`callout` 行内引用；`mermaid`/`table`/`code`/`list` 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 的 `**来源**`；无裸 evidence id）+ 产物级审计 `validate_rendered_citations`（4 个 `citation_*` Blocking code）；`--output-format markdown` 退役（CLI 真实入口预检 exit 2）；`mw validate` 默认与 `--strict` 均复跑审计（exit 6）；旧协议 state 自动重生成/人工修改 `--force` 门；离线验收夹具 `scripts/testdata/citation_acceptance/`（app 11 + CLI 8 测试）。
 - 部分完成/未做：L1-8 厚包拆分、L2-5 结构图强编排、L2-8 长文档分块、L4 评测基准；规划器目前只产出 Overview/Architecture/Module。
-- 详细能力清单、已验证证据、已知限制与 `unverified` 清单见 [docs/project-status.md](docs/project-status.md)；下一步路线图见该文档 §7。
+- 详细能力清单、已验证证据、已知限制与 `unverified` 清单见 [docs/project-status.md](docs/project-status.md)；下一步路线图见该文档 §7；对外补充材料草稿见 [docs/hackathon-supplement.md](docs/hackathon-supplement.md)。
 - 工程坑位（新会话必读）：
   - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
-  - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP：`$env:TEMP="$PWD/_build/tmp-xxx"`；`_build` 有文件锁，多个 agent 不要并发构建/测试。
+  - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP（推荐独立外部目录，如 `$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"`）；把 TEMP 放在仓库 `_build` 内可能受 TGitCache 干扰真实 git 测试；`_build` 有文件锁，多个 agent 不要并发构建/测试。
   - 同步 provider/HTTP 桥**不得**在 `async` 上下文调用（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）。
   - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键即可恢复默认。
   - CI 安装用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。

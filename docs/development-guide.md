@@ -56,7 +56,7 @@ moon run scripts/gate.mbtx --coverage-max 1000   # 可选：uncovered 上限棘�
 moon fmt                                   # 先格式化；判据是下一行
 moon fmt --check                           # 必须项目级、不带路径参数
 moon check --deny-warn                     # 警告即错误
-moon test                                  # 全仓离线测试（当前 1694 passed）
+moon test                                  # 全仓离线测试（当前 1786 passed）
 moon test --target native
 moon run scripts/audit_deps.mbtx           # packages=24 violations=0
 moon bench -p benchmarks --release         # 性能微基准
@@ -64,12 +64,15 @@ moon bench -p benchmarks --release         # 性能微基准
 
 - 版本同步：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致（`scripts/gate.mbtx` 首先检查）。
 
-- **Windows 必须设隔离 TEMP**（避免 `_build` 锁与 WER 干扰）：
+- **Windows 必须设隔离 TEMP**（避免 `_build` 锁与 WER 干扰；推荐独立外部目录，例如 PowerShell）：
 
-```bash
-export TEMP="$(pwd -W)/_build/tmp-dev" TMP="$(pwd -W)/_build/tmp-dev"
-mkdir -p _build/tmp-dev
+```powershell
+$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
+
+  把 TEMP 放在仓库 `_build` 内可能受 TGitCache 干扰真实 git 测试（尤其在共享工作区/杀毒扫描开启时）；独立外部目录更稳妥。
 
 - 不要并发运行多个 `moon` 构建/测试（`_build` 有文件锁）。
 - `moon fmt --check` 不要带包路径：scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口门禁。
@@ -81,6 +84,7 @@ mkdir -p _build/tmp-dev
 - 开发期只写/运行 L0/L1 测试；新行为必须有回归测试，修 bug 先补失败用例。
 - **不得删测试、放宽断言或改夹具期望来“变绿”**；若规格/契约确有变更，必须显式记录理由并在评审中确认。
 - PageJson 页面受真实页面契约约束：测试夹具需提供满足字数、章节、图、5 个不同来源（或小作用域可用源豁免）的响应；相关夹具调整必须保持原有断言强度。
+- 默认发布协议为 PageJson，渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）在生成门禁与 `mw validate`（默认与 `--strict`）均执行；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`，旧 Markdown 夹具已迁移为 PageJson 或“拒绝/扣留”断言（PageJson 适配器仅存在于 `*_test.mbt`）。
 - 期望失败走 `Result`/`error`，不用 `abort`/`panic` 表示预期失败；公共 `.mbti` 与关键行为变更要更新契约测试。
 - 无法实测的结论一律标注 `unverified`，不宣称质量/成本/延迟数字。
 

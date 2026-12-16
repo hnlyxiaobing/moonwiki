@@ -20,7 +20,7 @@
 ## ADR-003：默认 PageJson 协议与页面契约进入真实门禁
 
 - **日期**：2026-12-15
-- **状态**：已采纳
+- **状态**：已采纳（其中“显式 `--output-format markdown` 逃生舱”条款已由 ADR-010 取代；其余裁定继续有效）
 - **背景**：Markdown 自由输出无法执行 `evidence_id` 严格校验；L2-1 起默认协议切到结构化 PageIr；L3-2 契约最初仅作为告警，无法阻断缺章节/缺图/来源不足的页面。
 - **裁定**：
   - 默认 `OutputFormat::PageJson`（协议 `page-json@1`），严格解析并白名单校验后由系统渲染；显式 `--output-format markdown` 是逃生舱，强制 warning 且 `references/frontmatter/contract` 记 `not_run`。
@@ -122,7 +122,7 @@
 ## ADR-010：引用可核对硬约束——唯一发布协议、渲染产物审计与旧协议失效
 
 - **日期**：2026-12-16
-- **状态**：已采纳（2026-12-16，WP0 先行落盘；实现结论在 WP5 更新）
+- **状态**：已采纳并已落地（2026-12-16 实现完成；WP1–WP4 与测试迁移合并、离线验收与本地发布候选见文末「实现结论（2026-12-16）」）
 - **背景**：MoonWiki 报名 MoonBit 官方黑客松的初审驳回理由为：(1) MVP 尚未实现申报承诺的源码出处核对与行号输出；(2) 默认 Markdown 生成分支直接发布未经核验的证据编号；(3) JSON 分支渲染时又丢弃逐条引用的行号。现状核查：`LinkResolver` 已能生成 `path:Lx-Ly` 标签与 `#Lx-Ly` anchor，但发布路径没有对**实际渲染产物**做引用核对；`code` / `list` 块携带 `evidence_ids` 时渲染器静默丢弃来源；显式 `--output-format markdown` 走独立分支且 `references / frontmatter / contract` 记 `not_run`、成功页可发布；生成协议/指纹未包含渲染引用契约版本，旧协议产物可能被 `update` 保留。
 - **裁定**：A–H 全部采纳，作为本轮唯一发布约束；不延伸到 L4 评测、DocKind 规划器、性能、embedding、VS Code 插件。
 
@@ -253,4 +253,46 @@ pub fn validate_rendered_citations(
 ### 不做什么
 
 不做 L4 评测基准、DocKind 规划器扩展、性能优化、embedding、VS Code 插件、MCP；不修改冻结文档 `docs/product-spec.md`、`docs/system-architecture.md`、`docs/moonwiki-application.md`；不改 `api:spi@v2`；不 `moon publish` / 不创建 GitHub Release。
+
+### 实现结论（2026-12-16）
+
+**最终选择（全部落地，无回退）**
+
+- **唯一发布协议**：PageJson 严格解析（含 P0-2 单图降级）→ 模板 → 系统渲染（frontmatter + resolver 引用）→ links / references / 渲染引用审计 / mermaid / frontmatter / contract → 发布。`--output-format markdown` 已退役：`OutputFormat::Markdown` 枚举、`OutputFormat::parse("markdown")` 与历史 token `markdown-fallback@1` 仅保留用于源码兼容与旧 state 识别；CLI `generate` / `update` 在真实入口预检阶段以 **exit 2** 拒绝（错误信息含「Markdown 仅作为 PageJson 的渲染产物存在」并提示 `--output-format json`），不发起模型调用、不写产物；`api:session` 的 `with_output_format` 与 app `generate` / `update` 入口 fail closed，`process_page_output` 的 Markdown 分支已删除（内部误调用返回固定原因 `markdown-protocol-retired`）。
+- **渲染契约**：`claim` / `callout` 行内引用；`mermaid` / `table` / `code` / `list` 原块后分别输出 `**图表来源**` / `**表格来源**` / `**代码来源**` / `**列表来源**`；`citation` 输出 `**来源**`；保留页首 `**本文引用的文件**` 与节末 `**本节来源**`。标签恒为 `path:Lstart-Lend`，relative/remote href 恒以 `#Lstart-Lend` 结尾，none 保留纯文本；`PageIr::render_body` / `RenderContext::render_page` 仅作低层诊断/测试渲染器，不进入发布路径。
+- **产物级审计**：`validate_rendered_citations(page, markdown, evidence_pool, resolver)` 冻结签名落地于 `src/core/document/rendered_citations.mbt`；期望 label/anchor 由 `evidence_pool` 证据坐标独立推导、href 由 `resolver` 推导，不信任渲染器输出；逐 token、逐 block、全局覆盖与泄漏扫描；忽略 frontmatter、围栏代码内容、普通导航链接与合法重复引用。新增 4 个 `Blocking` 的 `ValidationCode`：`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`（`to_string()` 拼写冻结）；审计错误并入报告 `references` 类别，不新增报告类别。
+- **生成/更新门禁**：审计在 Mermaid 修复/降级之后对**最终** Markdown 执行，并入 `validation_ok`；失败页按既有机制扣留（占位、warning、保留 `validation_items`、不发布正文、不写 IR 侧车），计入 `partial`；成功/失败页 `references_checked = true`，成功页与报告不出现 `references / frontmatter / contract` 的 `not_run`。`update` 完整路径、增量路径与 `update_incremental` 共用 `process_page_output`；扣留页统一记为 `failed` 并写入 `failed` outcome（不再落到 `pending`）。
+- **`mw validate`**：默认与 `--strict` 均对带可解析 IR 侧车的内容页复跑同一审计；失败 exit 6，stderr 输出 `error: citation: <page>: <code> at <location>: <detail>`，计入 `error_pages`，JSON 汇总 `is_ok: false`。`api:session` 新增 additive accessor（含 `rendered_citation_errors_for_page`）；`validation_code_category` 将 4 个 `citation_*` 映射为 `citation`。
+- **协议/指纹与旧 state**：新增 `citation_render_contract_version = "citation-render@1"`；`page_protocol_version = "page-json@1+citation-render@1"`，写入 `generation_policy_hash`、页面 generation fingerprint 与 `state.prompt_version`。旧 state（`page-json@1` / `markdown-fallback@1`）下所有页面指纹失效：非人工修改页自动重生成并告警；人工修改的旧协议页在 `generate` / `update` 持久化路径未传 `--force` 时 exit 2（模型 0 调用、人工内容与旧 state 原样保留），传 `--force` 后按新协议重生成。state schema v1 不变。
+- **版本**：`moon.mod` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` = **0.1.5**（本地发布候选，**尚未发布**）；`0.1.4` 为最近已发布到 mooncakes 的版本。`moon publish` 与 GitHub Release 上传仍待用户授权，本轮未执行。
+
+**Lead 裁决（2026-12-16，实现期补充）**
+
+- 审计**忽略**“证据池内但未被 IR 引用的无行号裸路径链接”（例如 `[src/c.mbt](src/c.mbt)`）：它不构成引用形状，按普通导航链接处理；但带 `:L` 或 `#L` 的伪造引用（包括池内未 IR 引用的 `path:L1-L2` / `#L1-L2`）仍判 `citation_mismatch`；若用这种链接替换 IR 要求的真实引用，则对应 block 可见性与全局覆盖判 `citation_missing`。
+- CLI `--output-format markdown` 在**真实入口预检阶段**拒绝（WP3 follow-up：`src/cli/assembly.mbt` + `src/cli/citation_strict_test.mbt`），不再依赖持久化层/API 边界兜底；仍保持 exit 2、模型 0 调用、无产物。
+- 旧协议升级门禁按 §G 原文执行：`generate` 与 `update` 同规则（人工修改且无 `--force` 即 exit 2）；无人工修改时告警并全量重生成。
+
+**落地文件与提交范围**
+
+- WP0：`00e51f1`（本 ADR）。
+- WP1：`7b4224d`（merge `6c67283`）：`src/core/document/{render,rendered_citations,validation,output_format}.mbt`、3 个审计测试文件（约 1,389 行 L0 用例）与 `.mbti`；`rendered_citations.mbt` 2,491 行。
+- WP2：`6607911` + follow-up `6a847c9`（merges `b639804`、`521fa86`）：`src/app/usecases/{generate,update,dto}.mbt`、`publish_gate_test.mbt` 等；WP2b `09ec651`（merge `718f986`）迁移 app 旧 Markdown 夹具。
+- WP3：`8344e43`（merge `eee652d`）：`src/api/session/{accessors,state}.mbt`、`src/cli/{commands,persist,args}.mbt`、`citation_audit_test.mbt`、`citation_strict_test.mbt`；WP3b `8aab093`（merge `69191a0`）迁移 CLI/api/session 夹具；WP3c `9a3dd35`（merge `e3355d6`）迁移 `src/eval/{fixture,recording}.mbt` 与 eval 夹具/回放；注释清理 `d637b29`；WP3 follow-up（CLI 真实入口 markdown 预检，`src/cli/assembly.mbt` + `citation_strict_test.mbt`）`4a8b95f`（merge `96c5aee`）。
+- WP4：`98f3c7c`、`656d1b9`、`28144df`、`e73a0a0`（merges `92e661d`、`6f90e85`）：`scripts/testdata/citation_acceptance/**`、`src/app/usecases/citation_acceptance_test.mbt`、`src/cli/citation_acceptance_test.mbt`。
+- WP5：本提交（文档、版本 0.1.5、release 候选记录、黑客松补充材料）。截至 `69191a0`（WP3b 合并），ADR-010 实现 + 测试迁移累计 61 个文件（+14,919/−1,201，不含 WP5 与 WP3 follow-up）。
+
+**验证证据（离线，2026-12-16）**
+
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1786 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 验收夹具：`moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize` → **11 passed**；`moon test -p src/cli -f "*citation acceptance*" --no-parallelize` → **8 passed**；`expected/overview.md` 96 行 / 6,238 字节，默认 generate 页面逐字节复现；干净页 strict/普通 validate 均 exit 0；`not_run: []`。
+- 审计负例：label 行号错配 / anchor 错配 / 池内未 IR 引用的带行号伪造引用 → `citation_mismatch`；label 缺行号 → `citation_line_missing`；删 claim 引用、删全部引用、替换真实引用 → `citation_missing`；正文裸 evidence id 或 `#Lx-Ly` → `citation_id_leaked`；CLI 6 类“links/references/contract 仍通过、仅渲染审计拒绝”的篡改与 anchor 篡改在 strict 与普通 validate 均 exit 6 且输出 `error: citation:`。
+- 协议/状态：`--output-format markdown` 在 generate/update 均 exit 2、模型 0 调用、无产物；旧协议 state 无人工修改时 update/generate 自动重生成并写新 token；人工修改旧协议页未 `--force` 时 exit 2、内容保留，`--force` 后重生成；审计失败页（含 `update_incremental`）扣留并记 `failed` outcome。
+- 发布候选（本地，不发布）：`moon run scripts/release.mbtx -- all` PASS → 归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`），自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`、未写 fixture）；详见 [project-status.md](project-status.md) §4。
+- 测试迁移：WP2b/WP3b/WP3c 将旧 Markdown 夹具迁移为 PageJson 或“拒绝/扣留”断言；PageJson 测试适配器仅存在于 `*_test.mbt`，不进入产品代码；WP6 复核无删测试/弱化断言。旧 `unsafe-markup` 修复、Markdown Mermaid 修复、Markdown fallback `not_run` 等断言改写为 PageJson 等价安全/门禁断言（文本转义为惰性文本、非法 Mermaid 单图降级、旧 Markdown 模型输出被 `malformed-json` 扣留、`--output-format markdown` exit 2）。
+
+**取代与边界**
+
+- 本裁决**取代 ADR-003 中“显式 Markdown 逃生舱（强制 warning + references/frontmatter/contract 记 not_run）”条款**；ADR-003 的其余裁定（默认 PageJson、五类校验与扣留、strict 契约、来源阈值不降低）继续有效。ADR-009（占位检测、P0-2 单图降级）继续有效。
+- 已知边界：CLI `mw validate` 因 state schema v1 未记录 `--source-links` 原始策略，按页面形状推断 resolver（仅裸 label → `none`；含引用链接 → `relative`；remote 或混合形状 fail closed 记 mismatch）；`--source-links remote` 在 CLI 仍因缺少 commit/base 被拒（API 层可用）；审计不单独强制页首/节末来源行存在（只强制逐 block 可见来源与全局覆盖）；正文（非围栏、非 frontmatter、非合法链接目标）出现 `#L<digit>` 形状文本会触发 `citation_id_leaked`；手工修改页面若删改引用，`validate --strict` 与普通 `validate` 可能报 `citation_missing` 等（需保留有效引用或重新生成）；审计性能/超大页面未基准；测试夹具适配器补齐契约不代表真实模型通过率。
+- 仍为 `unverified`：真实模型在 PageJson + 渲染引用审计契约下的契约通过率、审计通过率、行号准确率、成本与延迟；remote 产物 `validate` 的真实链路；三平台 0.1.5 release CI 与 GitHub Release 附件；macOS arm64 本地复核；审计性能与大规模页面。完整清单见 [project-status.md](project-status.md) §6。
 

@@ -1,12 +1,12 @@
 # MoonWiki 运行、部署与发布维护
 
-面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前版本源码为 `moon.mod` 的 `0.1.4`，`mw version` 输出 `moonwiki 0.1.4`。
+面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码版本为 `moon.mod` 的 `0.1.5`（本地发布候选，**尚未发布**到 mooncakes / GitHub Releases；最近已发布版本为 `0.1.4`），`mw version` 输出 `moonwiki 0.1.5`。
 
 ## 1. 安装与运行环境
 
 - 运行要求：支持的操作系统为 Windows x86_64、Linux x86_64、macOS arm64（macOS x86_64 因官方 MoonBit 工具链不支持 `Darwin x86_64` 暂不提供产物）；系统需安装 `git` 并可在 `PATH` 调用；工具链版本 `moon 0.1.20261207` 或更新。
-- 预编译二进制：从 GitHub Releases 下载对应归档（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压，把 `mw` / `mw.exe` 放入 `PATH`。归档只包含一个可执行文件。
-- Mooncakes 安装：`moon install hnlyxiaobing/moonwiki/src/mw`（`src/mw` 是薄入口包，安装产物名为 `mw`）；本地开发可用 `moon install ./src/mw --bin <dir>`。
+- 预编译二进制：从 GitHub Releases 下载对应归档（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压，把 `mw` / `mw.exe` 放入 `PATH`。归档只包含一个可执行文件。已发布附件以 Releases 页面为准（最近发布为 `0.1.4`）；`0.1.5` 归档为本地候选、尚未上传。
+- Mooncakes 安装：`moon install hnlyxiaobing/moonwiki/src/mw`（`src/mw` 是薄入口包，安装产物名为 `mw`）；本地开发可用 `moon install ./src/mw --bin <dir>`。mooncakes 上最近已发布版本为 `0.1.4`；`0.1.5` 需用户授权后执行 `moon publish`。
 - 作为库依赖：`moon add hnlyxiaobing/moonwiki`。
 - 离线特性：构建、生成与验证默认不访问网络，只有远程 source、模型 provider 和显式发布动作会联网；`--embed` 在 v0.1 确定性拒绝（exit 2），不产生虚假的 hybrid 声明。
 
@@ -42,7 +42,7 @@
 | `mw init` | 写 `.moonwiki.toml`、`.moonwiki/pricing.toml`、`.moonwiki/.gitignore`（已存在则跳过并提示）；不修改仓库根 `.gitignore` |
 | `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与成本估算，不调用模型、不写工作树 |
 | `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新；输出固定为当前目录 `wiki/`；无变化时 0 次模型调用 |
-| `mw validate [source]` | 校验链接、Mermaid、frontmatter（存在时）；有 snapshot/evidence/IR 侧车时校验引用；`--strict` 额外检查严格 frontmatter 与页面契约（失败 exit 6）；`--out` 默认 `wiki` |
+| `mw validate [source]` | 校验链接、Mermaid、frontmatter（存在时）；有 snapshot/evidence/IR 侧车时校验引用并对内容页复跑渲染引用审计（默认与 `--strict` 均执行）；`--strict` 额外检查严格 frontmatter 与页面契约（失败 exit 6）；`--out` 默认 `wiki` |
 | `mw search <query> [source]` | 本地 BM25 检索（从源码重建，`--limit` 默认 10；`--json` 只输出摘要） |
 | `mw index rebuild [source]` | 重建索引（默认 `.moonwiki/index/`，`--index <dir>` 可改目录）；`--embed` 在 v0.1 被拒绝（exit 2） |
 | `mw config list/get/set` | 管理仓库配置；`--user` 读写用户级可信配置；`mw config pricing init/set/list` 管理价格表（`--pricing-path` 可改路径） |
@@ -51,18 +51,20 @@
 
 `[source]` 在 `validate` / `search` / `index rebuild` 中默认 `.`，且必须是本地 Git 仓库（非 Git 目录 exit 7）；上述命令也支持 `--subdir`、`--json`、`--verbose`（`validate` 另有 `--lang`、`--out`、`--strict`；`search` 另有 `--limit`；`index rebuild` 另有 `--index`、`--embed`）。
 
-`generate` 常用参数：`--out <dir>`（默认 `wiki`）、`--lang zh|en`、`--output-format json|markdown`（默认 `json`）、`--source-links relative|none|remote`（默认 `relative`；CLI 下 `remote` 因缺少 commit/base 会 exit 2）、`--dry-run`、`--allow-partial`、`--max-pages <n|auto>`、`--max-tokens`、`--max-cost`、`--scope auto|all|changed|packages:<glob>`、`--package` / `--exclude-package`（排除优先）、`--include` / `--exclude`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、`--model` / `--provider` / `--base-url`、`--token-env` / `--source-token-env`、`--proxy` / `--no-proxy` / `--ca-bundle`、`--timeout-ms`、`--api-version` / `--deployment`（Azure）、`--force`、`--single-file`、`--index <dir>`、`--json` / `--no-progress` / `--verbose`。
+`generate` 常用参数：`--out <dir>`（默认 `wiki`）、`--lang zh|en`、`--output-format json`（默认且唯一发布协议；`markdown` 已退役，传入在真实入口预检 exit 2）、`--source-links relative|none|remote`（默认 `relative`；CLI 下 `remote` 因缺少 commit/base 会 exit 2）、`--dry-run`、`--allow-partial`、`--max-pages <n|auto>`、`--max-tokens`、`--max-cost`、`--scope auto|all|changed|packages:<glob>`、`--package` / `--exclude-package`（排除优先）、`--include` / `--exclude`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、`--model` / `--provider` / `--base-url`、`--token-env` / `--source-token-env`、`--proxy` / `--no-proxy` / `--ca-bundle`、`--timeout-ms`、`--api-version` / `--deployment`（Azure）、`--force`、`--single-file`、`--index <dir>`、`--json` / `--no-progress` / `--verbose`。
 
-`update` 常用参数：`--lang`、`--output-format`、`--dry-run`、`--allow-partial`、`--max-tokens`、`--max-cost`、`--scope`、`--package` / `--exclude-package`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、模型/网络/凭据参数（同上）、`--force`、`--json` / `--no-progress` / `--verbose`。`update` **不支持** `--out`、`--max-pages`、`--single-file`、`--include` / `--exclude`、`--source-links`；`project.max_pages` 与仓库配置的 include/exclude 仍会生效。
+`update` 常用参数：`--lang`、`--output-format`（仅 `json`；`markdown` 同 generate 被拒）、`--dry-run`、`--allow-partial`、`--max-tokens`、`--max-cost`、`--scope`、`--package` / `--exclude-package`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、模型/网络/凭据参数（同上）、`--force`、`--json` / `--no-progress` / `--verbose`。`update` **不支持** `--out`、`--max-pages`、`--single-file`、`--include` / `--exclude`、`--source-links`；`project.max_pages` 与仓库配置的 include/exclude 仍会生效。
+
+旧协议 state 升级：`generate` / `update` 检测到 `state.prompt_version` 与当前 `page-json@1+citation-render@1` 不同（旧值 `page-json@1` / `markdown-fallback@1`）时，无人工修改则告警并全量重生成；存在人工修改且未传 `--force` 时 exit 2（模型 0 调用、人工内容与旧 state 保留），传 `--force` 后覆盖并按新协议重写 state。
 
 | 退出码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、绝对/外部 `--out` 与 `relative` 链接冲突、`--embed`、`--source-links remote`、`--max-cost` 缺价格表、doctor 发现 blocking 问题等） |
+| 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、绝对/外部 `--out` 与 `relative` 链接冲突、`--embed`、`--output-format markdown`（已退役）、旧协议 state 有人工修改且未传 `--force`、`--source-links remote`、`--max-cost` 缺价格表、doctor 发现 blocking 问题等） |
 | 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
 | 4 | 仓库限制（文件数/总字节/单文件大小），或 Monorepo 规划收缩且未传 `--allow-partial` |
 | 5 | 超出成本/token 上限，保留部分输出 |
-| 6 | 校验失败（引用/链接/Mermaid/frontmatter/契约，或 `validate --strict` 失败） |
+| 6 | 校验失败（引用/渲染引用审计 `citation_*`/链接/Mermaid/frontmatter/页面契约，或 `validate --strict` 失败）；stderr 输出 `error: citation: <page>: <code> at <location>: <detail>`、`error: contract:` 等 |
 | 7 | 模型调用失败（含全部页面失败/全部被扣留），或非 Git 本地目录 |
 | 8 | 内部错误（含发布事务锁被占用、取消、状态损坏等） |
 
@@ -81,7 +83,7 @@ wiki/
   report.json
   wiki.md                       # 仅 --single-file
 .moonwiki/
-  state.json                    # schema v1：页面 provenance、生成指纹、complete 等
+  state.json                    # schema v1：页面 provenance、生成指纹、prompt_version = page-json@1+citation-render@1、complete 等
   scope.json                    # 范围、评分代理、selected/deep/thin/excluded 包与原因
   ir/<...>.json                 # 模板化后的 PageIr 侧车（validate 使用）
   index/chunks.jsonl
@@ -89,8 +91,9 @@ wiki/
   txn/                          # 发布事务 journal/staging/backup/lock（运行期）
 ```
 
-- **提交建议**：`wiki/` 与 `.moonwiki/state.json` 建议提交；若要在其他机器/CI 上运行 `mw validate --strict`（引用与契约校验依赖 IR 侧车），建议一并提交 `.moonwiki/ir/`；`.moonwiki/cache/` 不提交；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）；`pricing.toml` 与临时文件不提交。
+- **提交建议**：`wiki/` 与 `.moonwiki/state.json` 建议提交；`mw validate` 的引用审计与页面契约依赖 `.moonwiki/ir/` 侧车，若要在其他机器/CI 上复跑完整校验（含 `--strict`），建议一并提交 `.moonwiki/ir/`；`.moonwiki/cache/` 不提交；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）；`pricing.toml` 与临时文件不提交。
 - **`--out` 规则**：相对路径支持嵌套（如 `--out wiki/v2`），相对引用前缀按实际目录深度计算；绝对路径/盘符/仓库外路径仅允许配合 `--source-links none`（CLI 下 `remote` 因缺少 commit/base 会以 exit 2 拒绝），默认 `relative` 会在调用模型前以 exit 2 拒绝；使用绝对 `--out` 时 `.moonwiki/` 等状态产物落在该绝对父目录下。`UNC`、`C:relative`、`..` 与保留设备名被拒绝。
+- **旧协议 state**：`state.json` 的 `prompt_version` 若为 `page-json@1` 或 `markdown-fallback@1`，下一次 `generate` / `update` 不会静默沿用：无人工修改时自动全量重生成并告警；存在人工修改页时须显式 `--force`，否则 exit 2（模型 0 调用、人工内容与旧 state 保留）。新 state 只写 `page-json@1+citation-render@1`。
 - **旧扁平布局**：旧版 `wiki/00-*.md` 产物不会被新布局自动清理或迁移；升级后请人工清理旧文件或重新生成。
 
 ## 5. 反馈通道与可观测性
@@ -105,7 +108,9 @@ wiki/
 
 ## 6. 发布流程（维护者）
 
-**版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。
+**版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。当前两者均为 `0.1.5`。
+
+**当前发布状态（2026-12-16）**：`0.1.4` 已发布到 mooncakes（提交 `8913687` 记录 registry 200 OK 与校验和）；`0.1.5` 为本地发布候选（含 ADR-010 引用契约），已完成本地 `moon run scripts/release.mbtx -- all` 构建/自检（当前平台 Windows x86_64；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`），自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 dry-run `exit_status=0, plan_total=2`；`SHA256SUMS` 内容为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`），**尚未** `moon publish`、打 tag、运行三平台 release CI 或上传 GitHub Release 附件；这些动作均需用户授权。
 
 发布脚本 `scripts/release.mbtx`（无网络、无模型调用、无凭据）：
 
@@ -120,10 +125,10 @@ wiki/
 发布步骤：
 
 1. 确保门禁全绿，工作树干净；更新 `moon.mod` 与 `CLI_VERSION`（同步任何版本相关文档）。
-2. 本地验证（当前平台）：`moon run scripts/release.mbtx -- all`；产物位于 `_build/release/dist/`（`mw-<version>-<os>-<arch>.zip` 或 `.tar.gz` + `SHA256SUMS`）。
+2. 本地验证（当前平台）：`moon run scripts/release.mbtx -- all`；产物位于 `_build/release/dist/`（`mw-<version>-<os>-<arch>.zip` 或 `.tar.gz` + `SHA256SUMS`）。可另行复验：`moon run scripts/release.mbtx -- verify --archive _build/release/dist/<archive> --sha256sums _build/release/dist/SHA256SUMS` 与 `moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 1`。
 3. 推送 tag `v<version>`（必须与 `moon.mod` 一致）或手动触发 `.github/workflows/release.yml`。CI 在三平台 runner（`linux-x86_64` / `windows-x86_64` / `macos-arm64`）执行 build+verify，再由 assemble job 合并 `SHA256SUMS --expect 3` 并上传 `mw-release` artifact（保留 7 天）。
 4. GitHub Release 附件为**人工步骤**：下载 `mw-release` artifact 后用 `gh release create <tag> --title ... mw-<version>-*.zip mw-<version>-*.tar.gz SHA256SUMS` 上传。
-5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.4` 已发布到 mooncakes（提交 `8913687` 记录 registry 200 OK 与校验和）。
+5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.4` 已发布到 mooncakes（提交 `8913687` 记录 registry 200 OK 与校验和）；`0.1.5` 尚未发布，待用户授权后执行（本轮仅做本地 release 候选校验，未 `moon publish`）。
 
 发布约束与已知限制：
 
@@ -137,22 +142,23 @@ wiki/
 
 **日常维护**
 
-- 代码变更后运行 `mw update <source>`：系统按 manifest/fingerprint 判断受影响页面；无变化时 `no_change: true`、0 次模型调用、`preserved` 页面保持原样。`update` 对人工修改页默认保留并写入 `pending_regeneration`/`needs_review` 与报告 warnings；`generate` 在已有 state 时同样保留人工修改页并在控制台告警。确需覆盖用 `update --force` 或 `generate --force`。
-- 状态/产物异常：`mw validate --strict` 逐页检查（含契约）；`mw doctor` 检查环境；`mw index rebuild` 重建索引不调用模型。
+- 代码变更后运行 `mw update <source>`：系统按 manifest/fingerprint 判断受影响页面；无变化时 `no_change: true`、0 次模型调用、`preserved` 页面保持原样。`update` 对人工修改页默认保留并写入 `pending_regeneration`/`needs_review` 与报告 warnings；`generate` 在已有 state 时同样保留人工修改页并在控制台告警。确需覆盖用 `update --force` 或 `generate --force`。若 state 来自旧协议（`page-json@1` / `markdown-fallback@1`），无人工修改时自动全量重生成；有人工修改页时必须 `--force` 才会升级（见 §4）。
+- 状态/产物异常：`mw validate --strict` 逐页检查（含渲染引用审计与契约）；`mw doctor` 检查环境；`mw index rebuild` 重建索引不调用模型。
 - 发布事务：先写 staging/journal，校验后提交产物，最后写 state terminal marker；中断后的下一次运行会按 journal 前滚/恢复（见 [system-architecture.md](system-architecture.md) §7.1）。
 
 **典型故障**
 
 | 现象 | 处理 |
 |---|---|
-| exit 2：配置/参数错误 | 查看 stderr 的可操作提示；仓库内 `.moonwiki.toml` 写了禁止键时改用 `mw config set --user` 或 CLI flag；绝对/外部 `--out` 需改用 `--source-links none` 或仓库内相对 `--out`（`--source-links remote` 当前 CLI 不可用） |
+| exit 2：配置/参数错误 | 查看 stderr 的可操作提示；仓库内 `.moonwiki.toml` 写了禁止键时改用 `mw config set --user` 或 CLI flag；绝对/外部 `--out` 需改用 `--source-links none` 或仓库内相对 `--out`（`--source-links remote` 当前 CLI 不可用）；`--output-format markdown` 已退役，改用默认 `json`；旧协议 state 有人工修改时按提示加 `--force`（会覆盖人工修改） |
 | exit 3：无法访问仓库 | 检查 URL、网络、权限；私有仓库用 `--source-token-env` 指向含 token 的环境变量（只保存变量名） |
 | exit 4：仓库限制或规划收缩 | 收敛范围（`--include/--exclude/--package/--exclude-package`，其中 `--include/--exclude` 仅 `generate` CLI）、提高 `--max-pages`（仅 `generate`，最多 30）、或确认接受部分生成后传 `--allow-partial`（`--scope all` 需 `--allow-large-repo`） |
 | exit 5：预算耗尽 | 提高 `--max-tokens` / `--max-cost`，或缩小范围；报告 `cost_capped`/`partial` 会标出 |
-| exit 6：校验失败 | 看 `mw validate --strict` 的 `error: contract:`/frontmatter/引用/Mermaid 信息；可用 `--output-format markdown` 仅作显式降级（引用不做机器校验） |
-| exit 7：模型失败、全部页面被扣留或非 Git 目录 | 检查模型端点/凭据/代理；`--verbose` 查看 `unsafe-markup`、`malformed-json`、契约或引用失败原因；`report.json` 的 `validation.items` 保留失败 finding；`validate`/`search`/`index rebuild` 需本地 Git 仓库源 |
+| exit 6：校验失败 | 看 `mw validate` / `--strict` 的 `error: citation:`（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`error: contract:`、frontmatter、引用或 Mermaid 信息；审计核对实际渲染页面，手工改坏引用也会触发；`--output-format markdown` 已退役（exit 2），不再提供跳过引用校验的降级路径 |
+| exit 7：模型失败、全部页面被扣留或非 Git 目录 | 检查模型端点/凭据/代理；`--verbose` 查看 `malformed-json`、`mermaid_invalid`、契约或引用/审计失败原因；`report.json` 的 `validation.items` 保留失败 finding；`validate`/`search`/`index rebuild` 需本地 Git 仓库源 |
 | exit 8：锁冲突/状态损坏 | 确认没有另一个 `mw` 正在写同一工作区（错误会提示 `publish transaction lock error`）；释放后重试；state schema 不可信时会停止而非静默覆盖；恢复流程见架构 §7 |
 | 模型返回 401/403 | 确认模型凭据环境变量在当前终端可见；用户级配置只保存变量名，不保存值；不要把模型 key 配成 git 凭据 |
-| 产物为空/页面被扣留 | `--output-format markdown` 会跳过引用校验（有强制告警）；否则页可能因引用/契约/Mermaid 校验失败被扣留，查 `report.json` |
+| 产物为空/页面被扣留 | 页可能因引用、渲染引用审计（`citation_*`）、契约、Mermaid 或 frontmatter 校验失败被扣留；查 `report.json` 的 `validation.items` / `page_outcomes`。`--output-format markdown` 已退役（exit 2），没有跳过引用校验的发布分支 |
+| 提示 `workspace state protocol ... is retired` | 无人工修改会自动全量重生成（告警）；若列出人工修改页并 exit 2，确认可覆盖后加 `--force`；升级语义见 §4 |
 
 更多未验证项与当前已知边界见 [project-status.md](project-status.md)。

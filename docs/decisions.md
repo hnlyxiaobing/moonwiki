@@ -279,7 +279,7 @@ pub fn validate_rendered_citations(
 - WP2：`6607911` + follow-up `6a847c9`（merges `b639804`、`521fa86`）：`src/app/usecases/{generate,update,dto}.mbt`、`publish_gate_test.mbt` 等；WP2b `09ec651`（merge `718f986`）迁移 app 旧 Markdown 夹具。
 - WP3：`8344e43`（merge `eee652d`）：`src/api/session/{accessors,state}.mbt`、`src/cli/{commands,persist,args}.mbt`、`citation_audit_test.mbt`、`citation_strict_test.mbt`；WP3b `8aab093`（merge `69191a0`）迁移 CLI/api/session 夹具；WP3c `9a3dd35`（merge `e3355d6`）迁移 `src/eval/{fixture,recording}.mbt` 与 eval 夹具/回放；注释清理 `d637b29`；WP3 follow-up（CLI 真实入口 markdown 预检，`src/cli/assembly.mbt` + `citation_strict_test.mbt`）`4a8b95f`（merge `96c5aee`）。
 - WP4：`98f3c7c`、`656d1b9`、`28144df`、`e73a0a0`（merges `92e661d`、`6f90e85`）：`scripts/testdata/citation_acceptance/**`、`src/app/usecases/citation_acceptance_test.mbt`、`src/cli/citation_acceptance_test.mbt`。
-- WP5：本提交（文档、版本 0.1.5、release 候选记录、黑客松补充材料）。截至 `69191a0`（WP3b 合并），ADR-010 实现 + 测试迁移累计 61 个文件（+14,919/−1,201，不含 WP5 与 WP3 follow-up）。
+- WP5：`ad59006`（文档、版本 0.1.5、release 候选记录、黑客松补充材料）。截至 `d637b29`（WP3b 合并 + 注释清理），ADR-010 实现 + 测试迁移累计 61 个文件（+14,919/−1,201，不含 WP5 与 WP3 follow-up）；含 WP3 follow-up（`96c5aee`）为 62 个文件（+15,070/−1,201）。
 
 **验证证据（离线，2026-12-16）**
 

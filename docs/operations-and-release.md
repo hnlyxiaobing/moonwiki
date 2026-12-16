@@ -127,7 +127,7 @@ wiki/
 1. 确保门禁全绿，工作树干净；更新 `moon.mod` 与 `CLI_VERSION`（同步任何版本相关文档）。
 2. 本地验证（当前平台）：`moon run scripts/release.mbtx -- all`；产物位于 `_build/release/dist/`（`mw-<version>-<os>-<arch>.zip` 或 `.tar.gz` + `SHA256SUMS`）。可另行复验：`moon run scripts/release.mbtx -- verify --archive _build/release/dist/<archive> --sha256sums _build/release/dist/SHA256SUMS` 与 `moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 1`。
 3. 推送 tag `v<version>`（必须与 `moon.mod` 一致）或手动触发 `.github/workflows/release.yml`。CI 在三平台 runner（`linux-x86_64` / `windows-x86_64` / `macos-arm64`）执行 build+verify，再由 assemble job 合并 `SHA256SUMS --expect 3` 并上传 `mw-release` artifact（保留 7 天）。
-4. GitHub Release 附件为**人工步骤**：下载 `mw-release` artifact 后用 `gh release create <tag> --title ... mw-<version>-*.zip mw-<version>-*.tar.gz SHA256SUMS` 上传。
+4. **tag 推送会自动发布 GitHub Release**：`.github/workflows/release.yml` 的 `publish` job 下载 `mw-release`、复算 `SHA256SUMS`，然后用内置 `GITHUB_TOKEN`（job 级 `contents: write`）执行 `gh release create`；若 Release 已存在则用 `gh release upload --clobber` 更新附件并刷新 notes。上传内容为三个平台归档 + `SHA256SUMS`。手动触发 `workflow_dispatch` 只构建并上传 `mw-release` artifact，不会创建或修改 Release。需要人工补齐时仍可下载 artifact 后执行 `gh release upload <tag> mw-<version>-*.zip mw-<version>-*.tar.gz SHA256SUMS --clobber`（无 Release 时用 `gh release create <tag> --verify-tag --title ...`）。
 5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.5` 已发布到 mooncakes（2026-12-16，registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`0.1.4` 为上一版本）；GitHub Release 附件/标签与三平台 release CI 仍待用户授权。
 
 发布约束与已知限制：
@@ -136,7 +136,7 @@ wiki/
 - POSIX 暂存/解压后必须 `chmod +x`；Windows runner 已装 MoonBit 时安装脚本跳过替换 `~/.moon/bin`。
 - macOS Intel（x86_64）不提供产物（官方工具链不支持）；恢复需等上游支持。
 - 不做代码签名/notarization、包管理器分发（Scoop/Homebrew 等）；不声明 bit-for-bit 可复现构建（归档含 mtime）；二进制兼容性只在 Windows 10.0.26300 与 CI 的 Linux/macOS runner 上验证过（macOS arm64 仅 CI 实跑）。
-- 发布 workflow 不需要仓库 secret（唯一网络访问为工具链安装与 GitHub artifact 服务）。
+- 发布 workflow 不需要仓库 secret：构建只访问官方工具链下载与 GitHub artifact 服务，GitHub Release 由内置 `GITHUB_TOKEN` 创建（仅 `publish` job 声明 `contents: write`）。
 
 ## 7. 维护、恢复与排障
 

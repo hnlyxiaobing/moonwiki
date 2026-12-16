@@ -11,9 +11,11 @@ name: Release
 # is re-enabled when upstream publishes an Intel macOS toolchain.
 #
 # Triggers are a version tag (v<version>, must match moon.mod) or a manual
-# workflow_dispatch. Nothing is published to GitHub Releases automatically;
-# attaching the artifacts to a release is a manual, documented step (see
-# docs/operations-and-release.md), so no token or repository secret is needed.
+# workflow_dispatch. A tag push builds and verifies all three archives, then
+# creates/updates the matching GitHub Release and attaches the three archives
+# plus SHA256SUMS using the workflow's built-in GITHUB_TOKEN (contents: write
+# on the publish job only). workflow_dispatch stops at the mw-release workflow
+# artifact, so maintainers can dry-run the matrix without publishing a Release.
 #
 # Offline / no-secret guarantee: the build and verification steps never call a
 # model provider, an embedding service or any external API. The only network
@@ -173,3 +175,65 @@ jobs:
           path: _build/release/dist/*
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: publish-github-release
+    needs: assemble
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: mw-release
+          path: dist
+
+      - name: Verify the downloaded archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l dist
+          test -f dist/SHA256SUMS
+          (
+            cd dist
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "MoonWiki ${TAG} precompiled binaries."
+            echo
+            echo "Platforms: Windows x86_64, macOS arm64, Linux x86_64."
+            echo
+            echo "Verify downloads with the attached SHA256SUMS:"
+            echo "- POSIX: sha256sum -c SHA256SUMS"
+            echo "- Windows: certutil -hashfile <file> SHA256 (compare the digest)"
+            echo
+            echo "Installation and platform limits: https://github.com/${GH_REPO}/blob/main/docs/operations-and-release.md"
+            echo
+            echo "SHA256SUMS:"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } > "$notes"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/mw-*.zip dist/mw-*.tar.gz dist/SHA256SUMS \
+              --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" \
+              --title "MoonWiki $TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" \
+              dist/mw-*.zip dist/mw-*.tar.gz dist/SHA256SUMS \
+              --repo "$GH_REPO" --verify-tag \
+              --title "MoonWiki $TAG" --notes-file "$notes"
+          fi

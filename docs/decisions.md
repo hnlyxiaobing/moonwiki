@@ -309,7 +309,7 @@ pub fn validate_rendered_citations(
 
 - **提示词声明契约**：`build_model_request` 在用户消息中由 `page_contract_prompt` 声明当前 `DocKind` 的页内契约（H1/TOC 由系统注入、必需 H2 及固定顺序、额外内容只进末尾 `补充说明` 的 H3、必需章节字数下限、Mermaid 必须带 evidence_id、证据含 ≥5 个不同路径时至少引用 5 个不同源文件）。契约必须在提示词中可见，门禁才具备可达性；不降低任何既有 blocking 阈值、不修改冻结文档。
 - **扣留诊断**：`validation-failed` warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，按 links → references → mermaid → frontmatter → contract 收集顺序），只含稳定分类/code/计数，不含模型正文、路径或行号；`generate` 与 `update`（完整/增量）共用。占位 Markdown `<!-- generation failed: output withheld: validation-failed -->` 与原 warning 子串保持不变，报告与状态语义不变。
-- **版本**：`moon.mod` / `CLI_VERSION` = **0.1.6**，作为补丁版本发布到 mooncakes；`0.1.5` 保持为 ADR-010 引用契约版本。
+- **版本**：`moon.mod` / `CLI_VERSION` = **0.1.6**，已作为补丁版本发布到 mooncakes（2026-12-16，`Server status: 200 OK`；registry 200 OK，version `0.1.6`、PUBLIC、checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；`moon install ...@0.1.6` 验证 `moonwiki 0.1.6`）；`0.1.5` 保持为 ADR-010 引用契约版本。
 
 ### 影响与证据
 

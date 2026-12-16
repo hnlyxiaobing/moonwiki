@@ -79,7 +79,7 @@ tar -xzf mw-0.1.6-linux-x86_64.tar.gz
 ./mw version
 ```
 
-> 当前源码版本 `0.1.6` 已于 2026-12-16 发布到 mooncakes（上一版本 `0.1.5`，含 ADR-010 引用契约；`0.1.6` 为生成提示词页内契约声明与扣留诊断修复）；GitHub Releases 侧二进制归档仍需推送 `v*` tag 由 release workflow 自动构建与发布（见 [运行与发布维护](docs/operations-and-release.md) §6）。
+> 当前源码版本 `0.1.6` 已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；上一版本 `0.1.5`，含 ADR-010 引用契约；`0.1.6` 为生成提示词页内契约声明与扣留诊断修复）；GitHub Releases 侧二进制归档仍需推送 `v*` tag 由 release workflow 自动构建与发布（见 [运行与发布维护](docs/operations-and-release.md) §6）。
 
 > macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持  
 > Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见  
@@ -93,7 +93,7 @@ mw version
 ```
 
 `src/mw` 是薄入口包，安装产物名为 `mw`；实现位于 `src/cli`（本地开发可用  
-`moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。mooncakes 当前已发布版本为 `0.1.6`（2026-12-16；上一版本 `0.1.5`）。
+`moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。mooncakes 当前已发布版本为 `0.1.6`（2026-12-16，registry 200 OK，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；上一版本 `0.1.5`）。
 
 ### 作为库依赖
 

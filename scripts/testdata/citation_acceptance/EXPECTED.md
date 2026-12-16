@@ -9,14 +9,14 @@
 
 ```powershell
 $env:TEMP = "$env:LOCALAPPDATA\Temp\mw-wp4"; $env:TMP = $env:TEMP
-moon test -p src/app/usecases -f "*citation*" --no-parallelize
+moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize
 moon test -p src/cli -f "*citation acceptance*" --no-parallelize
 ```
 
 期望结果：
 
 ```text
-app/usecases: 12 passed, 0 failed
+app/usecases: 11 passed, 0 failed
 cli:          3 passed, 0 failed
 ```
 

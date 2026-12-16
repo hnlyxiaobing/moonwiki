@@ -426,6 +426,14 @@ fn PgPageModel::make_leaky_package(
 }
 
 ///|
+/// Leaky model for the single-page root fixture (its package root is "").
+fn PgPageModel::make_leaky_overview(
+  caps : @spi.ModelCapabilities,
+) -> PgPageModel {
+  PgPageModel::{ caps, recorded: [], leak_root: Some(""), markdown_root: None, }
+}
+
+///|
 fn PgPageModel::make_markdown_package(
   caps : @spi.ModelCapabilities,
   root : String,
@@ -1269,5 +1277,138 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
   assert_true(
     outcome.status_token == "failed",
     msg="outcome is failed: " + outcome.status_token,
+  )
+}
+
+///|
+test "publish gate: incremental update records audit-withheld pages as failed outcomes" {
+  let baseline = pg_dry_run_report()
+  // Stale protocol fingerprint forces the incremental path to regenerate the
+  // root page; the model then returns a leaky PageIr whose rendered-citation
+  // audit fails, so the page must be withheld as a failed outcome.
+  let provenance = pg_provenance_from_plan(baseline, Some("page-json@1:old"))
+  let model = PgPageModel::make_leaky_overview(pg_model_caps())
+  let services = @usecases.Services::make(
+    pg_git(pg_repo_files()),
+    model,
+    pg_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let options = @usecases.IncrementalUpdateOptions::make(
+    pg_options(),
+    provenance,
+    Some(@usecases.plan_structural_hash(baseline.plan)),
+    true,
+    false,
+  )
+  let report = pg_must(
+    @usecases.update_incremental(
+      services,
+      options,
+      @spi.FakeCancellationToken::make(),
+    ),
+    "audit-withheld incremental update",
+  )
+  assert_true(model.recorded.length() == 1, msg="exactly one model call")
+  assert_true(!report.no_change, msg="the audit-withheld run is not a no-op")
+  assert_true(report.partial, msg="a withheld page makes the run partial")
+  assert_true(
+    pg_contains(report.failed, "overview"),
+    msg="report.failed records the audit-withheld page",
+  )
+  assert_true(
+    report.failed.length() == 1,
+    msg="the withheld page is recorded once in report.failed",
+  )
+  assert_true(
+    !pg_contains(report.preserved, "overview"),
+    msg="the audit-withheld page is not preserved",
+  )
+  assert_true(
+    !pg_contains(report.manual_preserved, "overview"),
+    msg="the audit-withheld page is not kept as a manual edit",
+  )
+  assert_true(
+    report.regenerated.length() == 1,
+    msg="the attempted page is in regenerated",
+  )
+  let page = report.regenerated[0]
+  assert_true(page.page_id == "overview", msg="the root page was attempted")
+  assert_true(!page.success, msg="audit-withheld page is not accepted")
+  assert_true(!page.validation_ok, msg="audit failure clears validation_ok")
+  assert_true(
+    page.markdown ==
+    "<!-- generation failed: output withheld: validation-failed -->",
+    msg="placeholder replaces the raw body: " + page.markdown,
+  )
+  assert_true(
+    !page.markdown.contains("本仓库是发布门禁测试夹具"),
+    msg="model prose is not published",
+  )
+  assert_true(page.ir_json is None, msg="withheld page writes no IR sidecar")
+  assert_true(page.references_checked, msg="references (incl. audit) ran")
+  assert_true(page.contract_checked, msg="contract ran before withholding")
+  let mut saw_audit_error = false
+  for item in page.validation_items {
+    if item.category() == @reporting.ValidationCategory::References &&
+      item.code() == "citation_id_leaked" &&
+      item.severity() == @reporting.ValidationSeverity::Error {
+      saw_audit_error = true
+    }
+  }
+  assert_true(
+    saw_audit_error,
+    msg="citation_id_leaked is preserved in validation_items",
+  )
+  // The outcome is recorded once as failed by the withholding branch; the
+  // trailing fallback loop must not append a second pending outcome.
+  let mut overview_outcomes = 0
+  let mut outcome_status = ""
+  for outcome in report.page_outcomes {
+    if outcome.page_id == "overview" {
+      overview_outcomes = overview_outcomes + 1
+      outcome_status = outcome.status_token
+    }
+  }
+  assert_true(
+    overview_outcomes == 1,
+    msg="exactly one outcome is recorded for the withheld page: " +
+      overview_outcomes.to_string(),
+  )
+  assert_true(
+    outcome_status == "failed",
+    msg="the withheld page outcome is failed, not pending: " + outcome_status,
+  )
+  assert_true(
+    report.page_outcomes.length() == report.included.length(),
+    msg="one outcome per included page",
+  )
+  assert_true(
+    pg_contains(report.warnings, "model output withheld (validation-failed)"),
+    msg="the incremental gate reports validation-failed",
+  )
+  let rendered = match report.report {
+    Some(r) => r
+    None => abort("audit-withheld update must produce a report")
+  }
+  let validation = rendered.validation()
+  assert_true(
+    validation.not_run().length() == 0,
+    msg="all validation families executed on the withheld page",
+  )
+  assert_true(
+    validation.counts(@reporting.ValidationCategory::References).errors() >= 1,
+    msg="the audit leak is counted under references in report.json",
+  )
+  let mut report_audit_items = 0
+  for item in validation.items() {
+    if item.code() == "citation_id_leaked" &&
+      item.category() == @reporting.ValidationCategory::References {
+      report_audit_items = report_audit_items + 1
+    }
+  }
+  assert_true(
+    report_audit_items >= 1,
+    msg="citation_id_leaked reaches the report validation items",
   )
 }

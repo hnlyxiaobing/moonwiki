@@ -2103,11 +2103,20 @@ pub fn[
             Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
-                root_str + ": model output withheld (" + reason + ")",
+                page_label(page_plan) +
+                ": model output withheld (" +
+                reason +
+                ")",
               )
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
               )
+              // ADR-010 §E: every withheld page is recorded as failed, exactly
+              // like the pre-render withhold branch above, so report.failed
+              // carries it and the final fallback loop cannot downgrade the
+              // outcome to pending.
+              failed.push(page_id)
+              outcomes.push(incomplete_outcome(page_id, "failed", prov))
               emit_progress(
                 services.progress,
                 run_event("page.failed", base.run_id, seq[0], page_id),
@@ -2126,6 +2135,12 @@ pub fn[
               ": model output withheld (validation-failed)",
             )
             regenerated.push(failed_validation_page(page_plan, processed))
+            // ADR-010 §E: a page withheld by the post-render gate (contract,
+            // audit, ...) is a failed page for report.failed and for the state
+            // outcome; otherwise the final fallback loop would record it as
+            // pending instead of failed.
+            failed.push(page_id)
+            outcomes.push(incomplete_outcome(page_id, "failed", prov))
             emit_progress(
               services.progress,
               run_event("page.failed", base.run_id, seq[0], page_id),

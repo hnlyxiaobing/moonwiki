@@ -7,11 +7,19 @@
 // writer (--record) and the reader (--replay) of this format; parse failures
 // surface as EvalError::RecordingFile. JSON (de)serialization uses the stdlib
 // @json derive; parse/decode errors are caught and converted to Result.
+//
+// ADR-010: under the sole PageJson protocol the recorded response text is a
+// strict PageIr JSON body. The on-disk field keeps its historical name
+// `markdown` for format compatibility; a legacy Markdown body still parses,
+// but replay can never publish it: its request key misses (ReplayMiss) or the
+// PageJson gate withholds it as malformed-json, so record/replay fail closed.
 
 ///|
 #derive(@json.FromJson, @json.ToJson, Eq)
 struct RecordingEntry {
   key : String
+  /// Raw model response text (strict PageIr JSON under ADR-010); historical
+  /// field name kept for on-disk recording compatibility.
   markdown : String
   finish_reason : String
   input_tokens : Int32

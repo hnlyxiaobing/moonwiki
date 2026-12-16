@@ -41,6 +41,12 @@ pub fn[
   if base.run_id.length() == 0 {
     return Err(InvalidInput("run_id must not be empty"))
   }
+  // ADR-010 §B: the explicit Markdown generation protocol is retired. Markdown
+  // exists only as the rendering product of PageJson; fail closed before any
+  // snapshot or model call so no unchecked page can be produced.
+  if base.output_format is @document.OutputFormat::Markdown {
+    return Err(InvalidInput(markdown_output_format_rejection()))
+  }
   emit_progress(
     services.progress,
     run_event("update.start", base.run_id, 0, "snapshot"),
@@ -141,9 +147,6 @@ pub fn[
   for w in @plan.package_visibility_warnings(plan_result) {
     warnings.push(w)
   }
-  if base.output_format is @document.OutputFormat::Markdown {
-    warnings.push(markdown_fallback_warning())
-  }
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
   if no_change || base.dry_run {
@@ -190,14 +193,7 @@ pub fn[
   // Per-page evidence scope: every planned page is ranked and sanitized
   // against its own package root before any request is built.
   let (page_contexts, sensitive_stats) = match
-    build_page_contexts(
-      plan_result,
-      chunks,
-      bm25,
-      graph,
-      snapshot,
-      base.output_format,
-    ) {
+    build_page_contexts(plan_result, chunks, bm25, graph, snapshot) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -397,19 +393,19 @@ pub fn[
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
           // Pre-publish output gate (architecture section 9.3, task-1): the same
-          // bounded-repair-then-gate path as generate. A malformed or abusive
-          // model body is withheld and replaced by an explicit placeholder; the
-          // raw content never becomes an artifact.
+          // gate as generate. A malformed or unreferenceable model body is
+          // withheld and replaced by an explicit placeholder; the raw content
+          // never becomes an artifact. PageJson is the sole protocol
+          // (ADR-010 §A), so no Markdown body can bypass this gate.
           let page_evidence = page_scoped_evidence(evidence, page_ctx)
-          let prepared = match
-            prepare_model_output(
+          match
+            output_withhold_reason(
               resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
-              base.output_format,
             ) {
-            Err(reason) => {
+            Some(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
                 page_label(page_plan) +
@@ -432,21 +428,11 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
-            Ok(p) => p
-          }
-          match prepared.sanitized_reason {
-            Some(reason) =>
-              warnings.push(
-                page_label(page_plan) +
-                ": model output sanitized (" +
-                reason +
-                ")",
-              )
             None => ()
           }
           let processed = match
             process_page_output(
-              prepared.body,
+              resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
@@ -879,9 +865,14 @@ fn build_update_report(
 
 ///|
 /// Page-generation protocol version recorded in state and in the per-page
-/// generation fingerprint. The api state module re-exports this value so the
-/// schema constant and the fingerprint protocol can never drift apart.
-pub let page_protocol_version : String = "page-json@1"
+/// generation fingerprint. It combines the PageIr schema version
+/// (`page-json@1`) with the citation rendering contract version
+/// (`citation-render@1`, ADR-010 §G) and equals
+/// `@document.OutputFormat::PageJson.protocol_version()`. The api state module
+/// re-exports this value as the state prompt version, so a page from an older
+/// protocol (`page-json@1` or `markdown-fallback@1`) can never keep the same
+/// fingerprint and be preserved silently.
+pub let page_protocol_version : String = "page-json@1+citation-render@1"
 
 ///|
 /// Index schema version recorded with a generation (product-spec section 8.4).
@@ -966,17 +957,20 @@ pub fn page_generation_fingerprint(
 }
 
 ///|
-/// Page protocol token for an explicit output format: JSON stays on
-/// `page-json@1`; explicit Markdown fallback uses `markdown-fallback@1`.
+/// Page protocol token for an output format: `PageJson` is the sole publish
+/// protocol and carries `page-json@1+citation-render@1` (ADR-010 §G).
+/// `OutputFormat::Markdown` keeps only its historical `markdown-fallback@1`
+/// token so old state can be recognised and invalidated; no new run can
+/// produce it.
 pub fn page_protocol_version_for(format : @document.OutputFormat) -> String {
   format.protocol_version()
 }
 
 ///|
 /// Format-aware per-page generation fingerprint. The payload is identical to
-/// the JSON default except the protocol token reflects the output format, so a
-/// switch between JSON and Markdown fallback invalidates generations without
-/// changing the default JSON fingerprint.
+/// the JSON default except the protocol token reflects the output format, so
+/// the historical Markdown token and any pre-citation-render `page-json@1`
+/// fingerprint never match the current PageJson fingerprint.
 pub fn page_generation_fingerprint_for(
   format : @document.OutputFormat,
   model_name : String,
@@ -1054,8 +1048,9 @@ pub fn generation_policy_hash(
 
 ///|
 /// Format-aware generation-policy hash. The output format's protocol token is
-/// part of the policy identity, so switching between PageIr JSON and Markdown
-/// fallback invalidates every page while preserving the JSON default hash.
+/// part of the policy identity, so the current PageJson protocol token
+/// (`page-json@1+citation-render@1`) differs from both the historical Markdown
+/// token and any pre-citation-render `page-json@1` policy hash.
 pub fn generation_policy_hash_for(
   format : @document.OutputFormat,
   model_name : String,
@@ -1600,6 +1595,12 @@ pub fn[
   if base.run_id.length() == 0 {
     return Err(InvalidInput("run_id must not be empty"))
   }
+  // ADR-010 §B: the explicit Markdown generation protocol is retired. Markdown
+  // exists only as the rendering product of PageJson; fail closed before any
+  // snapshot or model call so no unchecked page can be produced.
+  if base.output_format is @document.OutputFormat::Markdown {
+    return Err(InvalidInput(markdown_output_format_rejection()))
+  }
   emit_progress(
     services.progress,
     run_event("update.start", base.run_id, 0, "snapshot"),
@@ -1754,9 +1755,6 @@ pub fn[
     warnings.push(
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",
     )
-  }
-  if base.output_format is @document.OutputFormat::Markdown {
-    warnings.push(markdown_fallback_warning())
   }
   let ledger = @runner.BudgetLedger::make(base.budget)
 
@@ -1982,15 +1980,7 @@ pub fn[
       }
       // Regenerate: the page's own BM25-ranked evidence scope under its root.
       let page_ctx = match
-        build_page_context(
-          page_plan,
-          chunks,
-          bm25,
-          graph,
-          page_id,
-          snapshot,
-          base.output_format,
-        ) {
+        build_page_context(page_plan, chunks, bm25, graph, page_id, snapshot) {
         Ok(value) => value
         Err(e) => return Err(e)
       }
@@ -2062,21 +2052,19 @@ pub fn[
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
           // Pre-publish output gate (architecture section 9.3, task-1): the
-          // same bounded-repair-then-gate path as generate / update_incremental.
-          // A malformed or abusive model body is withheld and replaced by an
-          // explicit failure placeholder; the raw content never becomes an
-          // artifact. This is the incremental path's copy of the gate wired
-          // into generate.mbt.
+          // same gate as generate / update. A malformed or unreferenceable
+          // model body is withheld and replaced by an explicit failure
+          // placeholder; the raw content never becomes an artifact. PageJson is
+          // the sole protocol (ADR-010 §A).
           let page_evidence = page_scoped_evidence(evidence, page_ctx)
-          let prepared = match
-            prepare_model_output(
+          match
+            output_withhold_reason(
               resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
-              base.output_format,
             ) {
-            Err(reason) => {
+            Some(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
                 page_label(page_plan) +
@@ -2096,21 +2084,11 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
-            Ok(p) => p
-          }
-          match prepared.sanitized_reason {
-            Some(reason) =>
-              warnings.push(
-                page_label(page_plan) +
-                ": model output sanitized (" +
-                reason +
-                ")",
-              )
             None => ()
           }
           let processed = match
             process_page_output(
-              prepared.body,
+              resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,

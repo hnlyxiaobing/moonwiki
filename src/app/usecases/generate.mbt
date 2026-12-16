@@ -45,6 +45,12 @@ pub fn[
   if options.run_id.length() == 0 {
     return Err(InvalidInput("run_id must not be empty"))
   }
+  // ADR-010 §B: the explicit Markdown generation protocol is retired. Markdown
+  // exists only as the rendering product of PageJson; fail closed before any
+  // snapshot or model call so no unchecked page can be produced.
+  if options.output_format is @document.OutputFormat::Markdown {
+    return Err(InvalidInput(markdown_output_format_rejection()))
+  }
   // Shared run-event sequence counter (mutable holder: MoonBit passes scalars
   // by value and the retry loop emits terminal/retry events from a helper).
   // Every event in this run — phases, metrics, page start/terminal, retries —
@@ -267,12 +273,7 @@ pub fn[
   }
   let bm25 = build_bm25_index(chunks)
   let contexts_r = build_page_contexts(
-    plan_result,
-    chunks,
-    bm25,
-    graph,
-    snapshot,
-    options.output_format,
+    plan_result, chunks, bm25, graph, snapshot,
   )
   let (page_contexts, sensitive_stats) = match contexts_r {
     Ok(v) => v
@@ -494,19 +495,56 @@ pub fn[
         Ok(resp) => {
           total_input = total_input + resp.usage().input_tokens().to_int64()
           total_output = total_output + resp.usage().output_tokens().to_int64()
-          // Pre-publish output gate (architecture §9.3): one bounded repair is
-          // attempted before a malformed or abusive model body is withheld and
-          // replaced by an explicit failure placeholder. The raw content never
-          // becomes an artifact.
+          // Pre-publish output gate (architecture §9.3): a malformed or
+          // unreferenceable model body is withheld and replaced by an explicit
+          // failure placeholder. The raw content never becomes an artifact.
+          // PageJson is the sole protocol (ADR-010 §A), so no Markdown body can
+          // bypass this gate.
           let page_evidence = page_scoped_evidence(evidence, page_ctx)
           match
-            prepare_model_output(
+            output_withhold_reason(
+              resp.text(),
+              snapshot,
+              page_evidence,
+              page_ctx.available_sources,
+            ) {
+            Some(reason) => {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                page_label(page_plan) +
+                ": model output withheld (" +
+                reason +
+                ")",
+              )
+              pages.push(failed_page(page_plan, "output withheld: " + reason))
+              emit_progress(
+                services.progress,
+                run_event(
+                  "page.failed",
+                  options.run_id,
+                  seq[0],
+                  canonical_page_id(page_plan.package_root().to_string()),
+                ),
+              )
+              seq[0] = seq[0] + 1
+              continue
+            }
+            None => ()
+          }
+          let processed = match
+            process_page_output(
               resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
               options.output_format,
+              options,
+              page_plan,
+              diagram_source=structure_diagram_for_page(
+                graph, snapshot, page_plan,
+              ),
             ) {
+            Ok(value) => value
             Err(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
               warnings.push(
@@ -528,132 +566,81 @@ pub fn[
               seq[0] = seq[0] + 1
               continue
             }
-            Ok(prepared) => {
-              match prepared.sanitized_reason {
-                Some(reason) =>
-                  warnings.push(
-                    page_label(page_plan) +
-                    ": model output sanitized (" +
-                    reason +
-                    ")",
-                  )
-                None => ()
-              }
-              let processed = match
-                process_page_output(
-                  prepared.body,
-                  snapshot,
-                  page_evidence,
-                  page_ctx.available_sources,
-                  options.output_format,
-                  options,
-                  page_plan,
-                  diagram_source=structure_diagram_for_page(
-                    graph, snapshot, page_plan,
-                  ),
-                ) {
-                Ok(value) => value
-                Err(reason) => {
-                  let _ = scheduler.dag().cancel_node(node_id)
-                  warnings.push(
-                    page_label(page_plan) +
-                    ": model output withheld (" +
-                    reason +
-                    ")",
-                  )
-                  pages.push(
-                    failed_page(page_plan, "output withheld: " + reason),
-                  )
-                  emit_progress(
-                    services.progress,
-                    run_event(
-                      "page.failed",
-                      options.run_id,
-                      seq[0],
-                      canonical_page_id(page_plan.package_root().to_string()),
-                    ),
-                  )
-                  seq[0] = seq[0] + 1
-                  continue
-                }
-              }
-              for note in processed.output_warnings {
-                warnings.push(page_label(page_plan) + ": " + note)
-              }
-              if !processed.validation_ok {
-                let _ = scheduler.dag().cancel_node(node_id)
-                warnings.push(
-                  page_label(page_plan) +
-                  ": model output withheld (validation-failed)",
-                )
-                pages.push(failed_validation_page(page_plan, processed))
-                emit_progress(
-                  services.progress,
-                  run_event(
-                    "page.failed",
-                    options.run_id,
-                    seq[0],
-                    canonical_page_id(page_plan.package_root().to_string()),
-                  ),
-                )
-                seq[0] = seq[0] + 1
-                continue
-              }
-              let fingerprint = @context.stable_hash(processed.markdown)
-              pages.push(GeneratedPage::{
-                page_id: canonical_page_id(root_str),
-                package_root: root_str,
-                markdown: processed.markdown,
-                fingerprint,
-                validation_ok: processed.validation_ok,
-                success: true,
-                ir_json: processed.ir_json,
-                evidence_ids: page_ctx.evidence_ids.copy(),
-                evidence_top_k: page_ctx.top_k,
-                evidence_budget_chars: page_ctx.budget_chars,
-                validation_items: processed.validation_items,
-                links_checked: processed.links_checked,
-                references_checked: processed.references_checked,
-                mermaid_checked: processed.mermaid_checked,
-                frontmatter_checked: processed.frontmatter_checked,
-                contract_checked: processed.contract_checked,
-              })
-              let summary = module_page_summary(processed.markdown)
-              match page_plan.doc_kind() {
-                @document.DocKind::Overview => ()
-                @document.DocKind::Architecture =>
-                  architecture_summaries.push(
-                    (canonical_page_id(root_str), summary),
-                  )
-                _ =>
-                  module_summaries.push((canonical_page_id(root_str), summary))
-              }
-              for evidence_path in page_ctx.evidence_paths {
-                push_source_if_new(analyzed_paths, evidence_path)
-              }
-              for source in processed.cited_sources {
-                push_source_if_new(documented_paths, source)
-              }
-              match processed.citation_metrics {
-                Some(metrics) => citation_pages.push(metrics)
-                None => ()
-              }
-              match scheduler.dag().mark_settled(node_id) {
-                Err(e) => return Err(from_runner(e))
-                Ok(_) => ()
-              }
-              emit_progress(
-                services.progress,
-                run_event(
-                  "page.done",
-                  options.run_id,
-                  seq[0],
-                  canonical_page_id(node_id.id()),
-                ),
-              )
-              seq[0] = seq[0] + 1
-            }
           }
+          for note in processed.output_warnings {
+            warnings.push(page_label(page_plan) + ": " + note)
+          }
+          if !processed.validation_ok {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": model output withheld (validation-failed)",
+            )
+            pages.push(failed_validation_page(page_plan, processed))
+            emit_progress(
+              services.progress,
+              run_event(
+                "page.failed",
+                options.run_id,
+                seq[0],
+                canonical_page_id(page_plan.package_root().to_string()),
+              ),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+          let fingerprint = @context.stable_hash(processed.markdown)
+          pages.push(GeneratedPage::{
+            page_id: canonical_page_id(root_str),
+            package_root: root_str,
+            markdown: processed.markdown,
+            fingerprint,
+            validation_ok: processed.validation_ok,
+            success: true,
+            ir_json: processed.ir_json,
+            evidence_ids: page_ctx.evidence_ids.copy(),
+            evidence_top_k: page_ctx.top_k,
+            evidence_budget_chars: page_ctx.budget_chars,
+            validation_items: processed.validation_items,
+            links_checked: processed.links_checked,
+            references_checked: processed.references_checked,
+            mermaid_checked: processed.mermaid_checked,
+            frontmatter_checked: processed.frontmatter_checked,
+            contract_checked: processed.contract_checked,
+          })
+          let summary = module_page_summary(processed.markdown)
+          match page_plan.doc_kind() {
+            @document.DocKind::Overview => ()
+            @document.DocKind::Architecture =>
+              architecture_summaries.push(
+                (canonical_page_id(root_str), summary),
+              )
+            _ => module_summaries.push((canonical_page_id(root_str), summary))
+          }
+          for evidence_path in page_ctx.evidence_paths {
+            push_source_if_new(analyzed_paths, evidence_path)
+          }
+          for source in processed.cited_sources {
+            push_source_if_new(documented_paths, source)
+          }
+          match processed.citation_metrics {
+            Some(metrics) => citation_pages.push(metrics)
+            None => ()
+          }
+          match scheduler.dag().mark_settled(node_id) {
+            Err(e) => return Err(from_runner(e))
+            Ok(_) => ()
+          }
+          emit_progress(
+            services.progress,
+            run_event(
+              "page.done",
+              options.run_id,
+              seq[0],
+              canonical_page_id(node_id.id()),
+            ),
+          )
+          seq[0] = seq[0] + 1
         }
       }
     }
@@ -766,10 +753,6 @@ pub fn[
     ) {
     warnings.push(warning)
   }
-  if options.output_format is @document.OutputFormat::Markdown {
-    warnings.push(markdown_fallback_warning())
-  }
-
   // 11. Reporting.
   let sensitive_summary = match sensitive_summary_of(sensitive_stats) {
     Ok(value) => Some(value)
@@ -1216,9 +1199,12 @@ fn page_scoped_evidence(
 }
 
 ///|
-/// Mandatory warning for the explicit Markdown fallback protocol.
-fn markdown_fallback_warning() -> String {
-  "output format markdown fallback: PageIr JSON disabled; references are not machine-verified"
+/// Fixed rejection message for the retired explicit Markdown output protocol
+/// (ADR-010 §B). Markdown exists only as the rendering product of PageJson;
+/// `generate`, `update` and `update_incremental` fail closed with this message
+/// before any snapshot or model call. It never echoes caller or model content.
+fn markdown_output_format_rejection() -> String {
+  "Markdown 仅作为 PageJson 的渲染产物存在；请使用默认 --output-format json"
 }
 
 ///|
@@ -1246,7 +1232,6 @@ fn build_page_context(
   graph : @graph.PackageGraph,
   page_id : String,
   snapshot : @model.Snapshot,
-  output_format : @document.OutputFormat,
 ) -> Result[PageContext, UseCaseError] {
   let package_root = page_plan.package_root().to_string()
   let query_text = page_plan.package_root().to_string() +
@@ -1419,15 +1404,12 @@ fn build_page_context(
       None => ()
     }
   }
-  let (system_prompt, style_constraint) = match output_format {
-    @document.OutputFormat::PageJson =>
-      (@context.PAGE_JSON_SYSTEM_PROMPT, @context.PAGE_JSON_STYLE_CONSTRAINT)
-    @document.OutputFormat::Markdown =>
-      (@context.DEFAULT_SYSTEM_PROMPT, @context.DEFAULT_STYLE_CONSTRAINT)
-  }
   Ok(PageContext::{
     pack: @context.ContextPack::from_selected(
-      page_id, system_prompt, clean_items, style_constraint,
+      page_id,
+      @context.PAGE_JSON_SYSTEM_PROMPT,
+      clean_items,
+      @context.PAGE_JSON_STYLE_CONSTRAINT,
     ),
     evidence_ids,
     evidence_paths,
@@ -1447,7 +1429,6 @@ fn build_page_contexts(
   bm25 : @retrieval.Bm25Index,
   graph : @graph.PackageGraph,
   snapshot : @model.Snapshot,
-  output_format : @document.OutputFormat,
 ) -> Result[
   (@hashmap.HashMap[String, PageContext], SensitiveScanStats),
   UseCaseError,
@@ -1466,9 +1447,7 @@ fn build_page_contexts(
     let root = page.package_root().to_string()
     let page_id = canonical_page_id(root)
     let context = match
-      build_page_context(
-        page, chunks, bm25, graph, page_id, snapshot, output_format,
-      ) {
+      build_page_context(page, chunks, bm25, graph, page_id, snapshot) {
       Ok(value) => value
       Err(e) => return Err(e)
     }
@@ -1636,20 +1615,12 @@ fn build_model_request(
   phase_context : String,
 ) -> Result[@spi.ModelRequest, UseCaseError] {
   let request_id = options.run_id + ":" + page_plan.package_root().to_string()
-  let (protocol_text, schema) = match options.output_format {
-    @document.OutputFormat::PageJson =>
-      (
-        "\nOutput protocol: strict PageIr JSON only. Return exactly one JSON object matching this schema (no Markdown fences or extra text):\n" +
-        @document.PAGE_IR_SCHEMA +
-        "\n",
-        Some(@document.PAGE_IR_SCHEMA),
-      )
-    @document.OutputFormat::Markdown =>
-      (
-        "\nOutput protocol: explicit Markdown fallback (references are not machine-verified).\n",
-        None,
-      )
-  }
+  // PageJson is the sole output protocol (ADR-010 §A/§B): every request
+  // carries the strict PageIr schema and protocol declaration.
+  let protocol_text = "\nOutput protocol: strict PageIr JSON only. Return exactly one JSON object matching this schema (no Markdown fences or extra text):\n" +
+    @document.PAGE_IR_SCHEMA +
+    "\n"
+  let schema = Some(@document.PAGE_IR_SCHEMA)
   let user_text = "Generate the wiki page for package: " +
     page_plan.package_root().to_string() +
     "\nPage kind: " +
@@ -1707,8 +1678,8 @@ priv struct ProcessedPage {
   cited_sources : Array[@model.RepoPath]
   /// Deterministic L2-6 repair/degrade diagnostics, one line per event.
   output_warnings : Array[String]
-  /// Per-page L3-5 citation-quality metrics (`None` for Markdown fallback
-  /// pages whose citations are not machine-verified).
+  /// Per-page L3-5 citation-quality metrics computed from the templated IR and
+  /// the evidence whitelist.
   citation_metrics : @reporting.CitationPageMetrics?
 }
 
@@ -2287,13 +2258,18 @@ fn structure_diagram_for_page(
 }
 
 ///|
-/// Process one model response into a publishable page (audit P0-1/P0-3).
+/// Process one model response into a publishable page (ADR-010 §A/§E).
 ///
-/// A strict PageIr JSON body is validated against the evidence whitelist and
-/// rendered through `RenderContext::render_page`, so the artifact is Markdown
-/// with frontmatter and source citations -- never the raw provider JSON. An
-/// explicit Markdown fallback body passes through after link validation with
-/// `ir_json = None` and references left unverified.
+/// PageJson is the sole publish protocol. A strict PageIr JSON body is
+/// validated against the evidence whitelist, templated and rendered with
+/// resolver-generated source citations; the **final** rendered Markdown is then
+/// audited by `validate_rendered_citations` in addition to the links /
+/// references / mermaid / frontmatter / contract checks. No raw provider text
+/// can reach the published artifact.
+///
+/// An explicit `OutputFormat::Markdown` call fails closed (`Err`); the public
+/// entry points already reject that protocol before any snapshot or model call,
+/// so this branch only guards against an internal mis-call and never publishes.
 ///
 /// Returns `Err(reason)` when a parseable IR cannot be rendered; the caller
 /// withholds that page (a malformed/unsafe body is never published).
@@ -2307,229 +2283,190 @@ fn process_page_output(
   page_plan : @plan.PagePlan,
   diagram_source? : String,
 ) -> Result[ProcessedPage, String] {
-  let allowed = eligible_paths(snapshot)
+  // ADR-010 §B: the Markdown publish branch is deleted. An internal mis-call
+  // with the retired protocol is rejected with a fixed reason so it can never
+  // enter the publish transaction.
+  if output_format is @document.OutputFormat::Markdown {
+    return Err("markdown-protocol-retired")
+  }
   let refs_must_pass = options.require_citations
   let mermaid_must_pass = options.require_mermaid_check
-  match output_format {
-    @document.OutputFormat::PageJson => {
-      let resolver = match
-        link_resolver_for(
-          options,
-          snapshot,
-          relative_prefix=page_relative_prefix(options, page_plan),
-        ) {
-        Ok(r) => r
-        Err(reason) => return Err("source-links: " + reason)
+  let resolver = match
+    link_resolver_for(
+      options,
+      snapshot,
+      relative_prefix=page_relative_prefix(options, page_plan),
+    ) {
+    Ok(r) => r
+    Err(reason) => return Err("source-links: " + reason)
+  }
+  let citation_allowed = citation_allowed_hrefs(evidence, resolver)
+  // L2-6 alignment: a single invalid Mermaid source must not withhold the
+  // whole page. The strict entry runs first; only when it fails solely on
+  // Mermaid sources does the additive recovering entry degrade each one
+  // once (inert callout + literal source). Every other strictness rule is
+  // unchanged, so a forged evidence id still fails reference validation.
+  let (parsed_ir, degraded_diagrams) = match
+    @document.PageIr::parse_json(body) {
+    Ok(value) => (value, 0)
+    Err(_) =>
+      match @document.PageIr::parse_json_recovering(body) {
+        Ok(recovery) => (recovery.page(), recovery.degraded_diagrams())
+        Err(_) => return Err("malformed-json")
       }
-      let citation_allowed = citation_allowed_hrefs(evidence, resolver)
-      // L2-6 alignment: a single invalid Mermaid source must not withhold the
-      // whole page. The strict entry runs first; only when it fails solely on
-      // Mermaid sources does the additive recovering entry degrade each one
-      // once (inert callout + literal source). Every other strictness rule is
-      // unchanged, so a forged evidence id still fails reference validation.
-      let (parsed_ir, degraded_diagrams) = match
-        @document.PageIr::parse_json(body) {
-        Ok(value) => (value, 0)
-        Err(_) =>
-          match @document.PageIr::parse_json_recovering(body) {
-            Ok(recovery) => (recovery.page(), recovery.degraded_diagrams())
-            Err(_) => return Err("malformed-json")
-          }
-      }
-      // L1-5: the renderer guarantees the DocKind skeleton (title, TOC,
-      // required section headings and a grounded skeleton diagram) before the
-      // model's content is rendered; the model only fills content.
-      let template_evidence = if evidence.length() > 0 {
-        Some(evidence[0].evidence_id())
-      } else {
-        None
-      }
-      let ir = match
-        @document.apply_page_template(
-          parsed_ir,
-          page_plan.doc_kind(),
-          evidence_id?=template_evidence,
-          diagram_source?,
-        ) {
-        Ok(value) => value
-        Err(e) => return Err("template: " + e.message())
-      }
-      let (initial_markdown, render_context) = match
-        render_ir_page(ir, snapshot, evidence, options, page_plan, resolver) {
-        Ok(value) => value
-        Err(reason) => return Err(reason)
-      }
-      let cited = accepted_sources(ir, snapshot, evidence)
-      let citation_metrics = match
-        citation_metrics_of(
-          ir,
-          snapshot,
-          evidence,
-          canonical_page_id(page_plan.package_root().to_string()),
-        ) {
-        Ok(value) => Some(value)
-        Err(e) => return Err("citation-metrics: " + e.message())
-      }
-      let mut markdown = initial_markdown
-      let output_warnings : Array[String] = []
-      if degraded_diagrams > 0 {
+  }
+  // L1-5: the renderer guarantees the DocKind skeleton (title, TOC,
+  // required section headings and a grounded skeleton diagram) before the
+  // model's content is rendered; the model only fills content.
+  let template_evidence = if evidence.length() > 0 {
+    Some(evidence[0].evidence_id())
+  } else {
+    None
+  }
+  let ir = match
+    @document.apply_page_template(
+      parsed_ir,
+      page_plan.doc_kind(),
+      evidence_id?=template_evidence,
+      diagram_source?,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err("template: " + e.message())
+  }
+  let (initial_markdown, render_context) = match
+    render_ir_page(ir, snapshot, evidence, options, page_plan, resolver) {
+    Ok(value) => value
+    Err(reason) => return Err(reason)
+  }
+  let cited = accepted_sources(ir, snapshot, evidence)
+  let citation_metrics = match
+    citation_metrics_of(
+      ir,
+      snapshot,
+      evidence,
+      canonical_page_id(page_plan.package_root().to_string()),
+    ) {
+    Ok(value) => Some(value)
+    Err(e) => return Err("citation-metrics: " + e.message())
+  }
+  let mut markdown = initial_markdown
+  let output_warnings : Array[String] = []
+  if degraded_diagrams > 0 {
+    output_warnings.push(
+      "mermaid diagram degraded to text after validation failure (" +
+      degraded_diagrams.to_string() +
+      ")",
+    )
+  }
+  match repair_mermaid_blocks(markdown) {
+    None => ()
+    Some(outcome) => {
+      markdown = outcome.markdown
+      if outcome.repaired > 0 {
         output_warnings.push(
-          "mermaid diagram degraded to text after validation failure (" +
-          degraded_diagrams.to_string() +
+          "mermaid diagram repaired after validation failure (" +
+          outcome.repaired.to_string() +
           ")",
         )
       }
-      match repair_mermaid_blocks(markdown) {
-        None => ()
-        Some(outcome) => {
-          markdown = outcome.markdown
-          if outcome.repaired > 0 {
-            output_warnings.push(
-              "mermaid diagram repaired after validation failure (" +
-              outcome.repaired.to_string() +
-              ")",
-            )
-          }
-          if outcome.degraded > 0 {
-            output_warnings.push(
-              "mermaid diagram degraded to text after validation failure (" +
-              outcome.degraded.to_string() +
-              ")",
-            )
-          }
-        }
+      if outcome.degraded > 0 {
+        output_warnings.push(
+          "mermaid diagram degraded to text after validation failure (" +
+          outcome.degraded.to_string() +
+          ")",
+        )
       }
-      let link_report = @document.validate_markdown_links(
-        markdown, citation_allowed,
-      )
-      let ref_report = @document.validate_references_with_available_sources(
-        ir, snapshot, evidence, available_sources,
-      )
-      let mermaid_report = @document.validate_markdown_mermaid(markdown)
-      let frontmatter_report = @document.validate_rendered_frontmatter(
-        markdown, render_context,
-      )
-      let items : Array[@reporting.ValidationItem] = []
-      collect_validation_items(
-        items,
-        link_report,
-        @reporting.ValidationCategory::Links,
-        true,
-      )
-      collect_validation_items(
-        items,
-        ref_report,
-        @reporting.ValidationCategory::References,
-        refs_must_pass,
-      )
-      collect_validation_items(
-        items,
-        mermaid_report,
-        @reporting.ValidationCategory::Mermaid,
-        mermaid_must_pass,
-      )
-      collect_validation_items(
-        items,
-        frontmatter_report,
-        @reporting.ValidationCategory::Frontmatter,
-        true,
-      )
-      // L3-2 gate: the page contract (required sections, diagram/diagram
-      // sources, distinct sources, minimum length, TOC consistency and
-      // frontmatter) is blocking for the PageJson protocol. A tiny page scope
-      // (<5 usable source files) lowers the source target to what the scope
-      // can honestly offer, mirroring the SourcesWaived exemption.
-      let usable_sources = evidence_distinct_source_count(evidence)
-      let contract_report = @document.validate_page_contract(
-        ir,
-        page_plan.doc_kind(),
-        markdown~,
-        context=render_context,
-        evidence~,
-        available_sources=usable_sources,
-      )
-      collect_validation_items(
-        items,
-        contract_report,
-        @reporting.ValidationCategory::Contract,
-        true,
-      )
-      let validation_ok = link_report.is_ok() &&
-        (!refs_must_pass || ref_report.is_ok()) &&
-        (!mermaid_must_pass || mermaid_report.is_ok()) &&
-        frontmatter_report.is_ok() &&
-        contract_report.is_ok()
-      Ok(ProcessedPage::{
-        markdown,
-        validation_ok,
-        ir_json: Some(ir.to_json()),
-        validation_items: items,
-        links_checked: true,
-        references_checked: true,
-        mermaid_checked: true,
-        frontmatter_checked: true,
-        contract_checked: true,
-        cited_sources: cited,
-        output_warnings,
-        citation_metrics,
-      })
-    }
-    @document.OutputFormat::Markdown => {
-      let mut body = body
-      let output_warnings : Array[String] = []
-      match repair_mermaid_blocks(body) {
-        None => ()
-        Some(outcome) => {
-          body = outcome.markdown
-          if outcome.repaired > 0 {
-            output_warnings.push(
-              "mermaid diagram repaired after validation failure (" +
-              outcome.repaired.to_string() +
-              ")",
-            )
-          }
-          if outcome.degraded > 0 {
-            output_warnings.push(
-              "mermaid diagram degraded to text after validation failure (" +
-              outcome.degraded.to_string() +
-              ")",
-            )
-          }
-        }
-      }
-      let link_report = @document.validate_markdown_links(body, allowed)
-      let mermaid_report = @document.validate_markdown_mermaid(body)
-      let items : Array[@reporting.ValidationItem] = []
-      collect_validation_items(
-        items,
-        link_report,
-        @reporting.ValidationCategory::Links,
-        true,
-      )
-      collect_validation_items(
-        items,
-        mermaid_report,
-        @reporting.ValidationCategory::Mermaid,
-        mermaid_must_pass,
-      )
-      let validation_ok = link_report.is_ok() &&
-        (!mermaid_must_pass || mermaid_report.is_ok())
-      Ok(ProcessedPage::{
-        markdown: body,
-        validation_ok,
-        ir_json: None,
-        validation_items: items,
-        links_checked: true,
-        references_checked: false,
-        mermaid_checked: true,
-        frontmatter_checked: false,
-        contract_checked: false,
-        cited_sources: [],
-        output_warnings,
-        citation_metrics: None,
-      })
     }
   }
+  let link_report = @document.validate_markdown_links(
+    markdown, citation_allowed,
+  )
+  let ref_report = @document.validate_references_with_available_sources(
+    ir, snapshot, evidence, available_sources,
+  )
+  // ADR-010 §D/§E: audit the final rendered Markdown (after Mermaid repair /
+  // degradation) against the templated IR and the page evidence whitelist.
+  // The audit is always blocking, independent of `require_citations`.
+  let audit_report = @document.validate_rendered_citations(
+    ir, markdown, evidence, resolver,
+  )
+  let mermaid_report = @document.validate_markdown_mermaid(markdown)
+  let frontmatter_report = @document.validate_rendered_frontmatter(
+    markdown, render_context,
+  )
+  let items : Array[@reporting.ValidationItem] = []
+  collect_validation_items(
+    items,
+    link_report,
+    @reporting.ValidationCategory::Links,
+    true,
+  )
+  collect_validation_items(
+    items,
+    ref_report,
+    @reporting.ValidationCategory::References,
+    refs_must_pass,
+  )
+  // ADR-010 §A: audit findings join the existing `references` category (no
+  // new report category); they are always blocking.
+  collect_validation_items(
+    items,
+    audit_report,
+    @reporting.ValidationCategory::References,
+    true,
+  )
+  collect_validation_items(
+    items,
+    mermaid_report,
+    @reporting.ValidationCategory::Mermaid,
+    mermaid_must_pass,
+  )
+  collect_validation_items(
+    items,
+    frontmatter_report,
+    @reporting.ValidationCategory::Frontmatter,
+    true,
+  )
+  // L3-2 gate: the page contract (required sections, diagram/diagram
+  // sources, distinct sources, minimum length, TOC consistency and
+  // frontmatter) is blocking for the PageJson protocol. A tiny page scope
+  // (<5 usable source files) lowers the source target to what the scope
+  // can honestly offer, mirroring the SourcesWaived exemption.
+  let usable_sources = evidence_distinct_source_count(evidence)
+  let contract_report = @document.validate_page_contract(
+    ir,
+    page_plan.doc_kind(),
+    markdown~,
+    context=render_context,
+    evidence~,
+    available_sources=usable_sources,
+  )
+  collect_validation_items(
+    items,
+    contract_report,
+    @reporting.ValidationCategory::Contract,
+    true,
+  )
+  let validation_ok = link_report.is_ok() &&
+    (!refs_must_pass || ref_report.is_ok()) &&
+    audit_report.is_ok() &&
+    (!mermaid_must_pass || mermaid_report.is_ok()) &&
+    frontmatter_report.is_ok() &&
+    contract_report.is_ok()
+  Ok(ProcessedPage::{
+    markdown,
+    validation_ok,
+    ir_json: Some(ir.to_json()),
+    validation_items: items,
+    links_checked: true,
+    references_checked: true,
+    mermaid_checked: true,
+    frontmatter_checked: true,
+    contract_checked: true,
+    cited_sources: cited,
+    output_warnings,
+    citation_metrics,
+  })
 }
 
 ///|
@@ -2540,243 +2477,43 @@ const MAX_GENERATED_PAGE_CHARS : Int32 = 1_048_576
 
 ///|
 /// Classify a model response body before it may become a published artifact
-/// (architecture §9.3: "一次有界修复，否则占位或文字回退；坏内容不发布").
+/// (architecture §9.3; ADR-010 §A/§E).
 ///
-/// Plain Markdown remains a valid text fallback (the pre-M2 behaviour and the
-/// offline AC fixtures); only unsafe or structurally broken bodies are
-/// withheld. The returned reason is a fixed label -- **never** body content --
+/// Under the sole PageJson protocol a body must be a strict PageIr (with the
+/// bounded Mermaid degradation) whose references already pass the evidence
+/// whitelist; anything else is withheld before rendering. The rendered
+/// citation audit runs later in `process_page_output` on the actual rendered
+/// Markdown. The returned reason is a fixed label -- **never** body content --
 /// so the warning/report can record what happened without echoing the payload.
 fn output_withhold_reason(
   body : String,
   snapshot : @model.Snapshot,
   evidence : Array[@model.Evidence],
   available_sources : Int32,
-  output_format : @document.OutputFormat,
 ) -> String? {
   if body.length() > MAX_GENERATED_PAGE_CHARS {
     return Some("oversized-output")
   }
-  match output_format {
-    @document.OutputFormat::PageJson => {
-      // A body is malformed only when it is not a strict PageIr even after the
-      // bounded Mermaid degradation; invalid references still withhold.
-      let parsed : @document.PageIr? = match
-        @document.PageIr::parse_json(body) {
-        Ok(ir) => Some(ir)
-        Err(_) =>
-          match @document.PageIr::parse_json_recovering(body) {
-            Ok(recovery) => Some(recovery.page())
-            Err(_) => None
-          }
+  // A body is malformed only when it is not a strict PageIr even after the
+  // bounded Mermaid degradation; invalid references still withhold.
+  let parsed : @document.PageIr? = match @document.PageIr::parse_json(body) {
+    Ok(ir) => Some(ir)
+    Err(_) =>
+      match @document.PageIr::parse_json_recovering(body) {
+        Ok(recovery) => Some(recovery.page())
+        Err(_) => None
       }
-      match parsed {
-        None => Some("malformed-json")
-        Some(ir) =>
-          if !@document.validate_references_with_available_sources(
-              ir, snapshot, evidence, available_sources,
-            ).is_ok() {
-            Some("invalid-references")
-          } else {
-            None
-          }
-      }
-    }
-    @document.OutputFormat::Markdown => {
-      // Raw HTML (including a bare <script>) and image syntax are never allowed
-      // in rendered output; the link validator reports them as UnsafeLink.
-      let link_report = @document.validate_markdown_links(body, [])
-      for issue in link_report.errors() {
-        match issue.code() {
-          @document.UnsafeLink =>
-            if issue.detail().contains("raw HTML") ||
-              issue.detail().contains("image syntax") {
-              return Some("unsafe-markup")
-            }
-          _ => ()
-        }
-      }
-      // Mermaid blocks are repaired/degraded deterministically in
-      // process_page_output (L2-6); never withhold the whole page here.
-      // A JSON-shaped body must parse as strict PageIr; malformed provider JSON
-      // is never published as page content.
-      let trimmed = body.trim()
-      if trimmed.has_prefix("{") {
-        match @document.PageIr::parse_json(body) {
-          Err(_) => return Some("malformed-json")
-          Ok(ir) =>
-            if !@document.validate_references_with_available_sources(
-                ir, snapshot, evidence, available_sources,
-              ).is_ok() {
-              return Some("invalid-references")
-            }
-        }
-      }
-      None
-    }
   }
-}
-
-// ---------------------------------------------------------------------------
-// One bounded repair before the pre-publish gate (architecture §9.3)
-//
-// The gate is deliberately strict: rendered output must never contain raw HTML,
-// image syntax or model-authored links (the evidence-id whitelist owns links).
-// A general-purpose chat model writing a technical wiki page nevertheless emits
-// those constructs routinely -- `<T>` generics, `<br>`, `![architecture](...)`,
-// `[text](url)` -- so "reject the whole page" turns a sound safety rule into a
-// systematic generation failure with no visible cause.
-//
-// The repair therefore does NOT relax the gate. It rewrites only the unsafe
-// *markup* into inert plain text and then re-runs the exact same strict gate;
-// anything still unsafe (or a body that is markup-dominated rather than prose)
-// is withheld as before. Fenced code is literal and is never rewritten. The
-// number of rewrites is bounded, so an injection-shaped response cannot be
-// smuggled through by sheer volume.
-// ---------------------------------------------------------------------------
-
-///|
-/// Rewrite unsafe markup on one non-fenced line into inert Markdown text.
-fn sanitize_markup_line(line : String) -> String {
-  // Copy the original text in slices: `String::at` yields a UTF-16 code unit
-  // whose `to_string` renders the decimal code point, so rebuilding the line
-  // character by character would corrupt non-ASCII prose.
-  let mut out = ""
-  let n = line.length()
-  let mut copy_from = 0
-  let mut i = 0
-  while i < n {
-    let code = line.at(i).to_int()
-    // A raw HTML opener (`<` + letter / `/` / `!`) becomes a text entity.
-    if code == 60 && i + 1 < n {
-      let next = line.at(i + 1).to_int()
-      let is_letter = (next >= 65 && next <= 90) || (next >= 97 && next <= 122)
-      if is_letter || next == 47 || next == 33 {
-        out = out + line[copy_from:i].to_owned() + "&lt;"
-        i = i + 1
-        copy_from = i
-        continue
+  match parsed {
+    None => Some("malformed-json")
+    Some(ir) =>
+      if !@document.validate_references_with_available_sources(
+          ir, snapshot, evidence, available_sources,
+        ).is_ok() {
+        Some("invalid-references")
+      } else {
+        None
       }
-    }
-    // Image syntax `![` is downgraded to a plain bracket.
-    if code == 33 && i + 1 < n && line.at(i + 1).to_int() == 91 {
-      out = out + line[copy_from:i].to_owned()
-      i = i + 1
-      copy_from = i
-      continue
-    }
-    // A link target `](...)` is dropped: the model may never author links.
-    if code == 93 && i + 1 < n && line.at(i + 1).to_int() == 40 {
-      let mut j = i + 2
-      let mut close = -1
-      while j < n {
-        let cj = line.at(j).to_int()
-        if cj == 41 {
-          close = j
-          break
-        }
-        if cj == 10 || cj == 13 {
-          break
-        }
-        j = j + 1
-      }
-      out = out + line[copy_from:i].to_owned() + "]"
-      i = if close >= 0 { close + 1 } else { j }
-      copy_from = i
-      continue
-    }
-    i = i + 1
-  }
-  out + line[copy_from:n].to_owned()
-}
-
-///|
-/// A bounded, deterministic repair of unsafe markup. `None` means the body is
-/// not prose-shaped (or the repair is unbounded), so no repair is attempted.
-fn sanitize_model_markdown(body : String) -> String? {
-  let trimmed = body.trim()
-  // A leading `<` is an HTML document / injection attempt, not a wiki page.
-  if trimmed.length() < 20 || trimmed.at(0).to_int() == 60 {
-    return None
-  }
-  let mut out = ""
-  let mut in_fence = false
-  let mut fixes = 0
-  let mut first = true
-  for raw in body.split("\n") {
-    let line = raw.to_owned()
-    if !first {
-      out = out + "\n"
-    }
-    first = false
-    let t = line.trim()
-    if t.has_prefix("```") || t.has_prefix("~~~") {
-      in_fence = !in_fence
-      out = out + line
-    } else if in_fence {
-      out = out + line
-    } else {
-      let fixed = sanitize_markup_line(line)
-      if fixed != line {
-        fixes = fixes + 1
-      }
-      out = out + fixed
-    }
-  }
-  if fixes == 0 || fixes > 64 {
-    return None
-  }
-  if out.trim().length() < 20 {
-    return None
-  }
-  Some(out)
-}
-
-///|
-/// A model body that passed the strict gate, possibly after one bounded repair.
-priv struct PreparedOutput {
-  body : String
-  /// Set when a repair happened, for a content-free diagnostic line.
-  sanitized_reason : String?
-}
-
-///|
-/// Prepare a model body for publication: strict gate first, then one bounded
-/// repair restricted to `unsafe-markup`, then the strict gate again. The return
-/// value carries the body that is actually published; `Err` is a fixed withhold
-/// reason and never echoes the payload.
-fn prepare_model_output(
-  body : String,
-  snapshot : @model.Snapshot,
-  evidence : Array[@model.Evidence],
-  available_sources : Int32,
-  output_format : @document.OutputFormat,
-) -> Result[PreparedOutput, String] {
-  match
-    output_withhold_reason(
-      body, snapshot, evidence, available_sources, output_format,
-    ) {
-    None => Ok(PreparedOutput::{ body, sanitized_reason: None, })
-    Some(reason) => {
-      if reason != "unsafe-markup" ||
-        output_format is @document.OutputFormat::PageJson {
-        return Err(reason)
-      }
-      match sanitize_model_markdown(body) {
-        None => Err(reason)
-        Some(fixed) =>
-          match
-            output_withhold_reason(
-              fixed, snapshot, evidence, available_sources, output_format,
-            ) {
-            Some(other) => Err(other)
-            None =>
-              Ok(PreparedOutput::{
-                body: fixed,
-                sanitized_reason: Some(reason),
-              })
-          }
-      }
-    }
   }
 }
 

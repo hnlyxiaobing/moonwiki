@@ -97,6 +97,18 @@ pub(all) enum ValidationCode {
   /// The `补充说明` appendix is present more than once or is not the final H2
   /// group.
   ContractAppendixMisplaced
+  /// A citation required by the page IR is absent from the rendered Markdown,
+  /// or an evidence-bearing block has no visible source line (ADR-010 §D).
+  CitationMissing
+  /// A rendered citation label or href lacks its `path:Lstart-Lend` line
+  /// range or `#Lstart-Lend` anchor (ADR-010 §D).
+  CitationLineMissing
+  /// A rendered citation contradicts the evidence (line range, anchor, label,
+  /// path, resolver policy) or has no IR/evidence-pool basis (ADR-010 §D).
+  CitationMismatch
+  /// A bare evidence id or `#Lx-Ly` source anchor leaked into rendered text
+  /// outside code fences, frontmatter and valid link targets (ADR-010 §D).
+  CitationIdLeaked
 }
 
 ///|
@@ -129,6 +141,10 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     ContractSectionOrder => "contract_section_order"
     ContractUnexpectedSection => "contract_unexpected_section"
     ContractAppendixMisplaced => "contract_appendix_misplaced"
+    CitationMissing => "citation_missing"
+    CitationLineMissing => "citation_line_missing"
+    CitationMismatch => "citation_mismatch"
+    CitationIdLeaked => "citation_id_leaked"
   }
 }
 

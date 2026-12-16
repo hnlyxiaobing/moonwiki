@@ -1861,7 +1861,7 @@ test "generate default options select strict PageJson protocol" {
     msg="GenerateOptions::default uses PageJson",
   )
   assert_true(
-    opts.output_format.protocol_version() == "page-json@1",
+    opts.output_format.protocol_version() == "page-json@1+citation-render@1",
     msg="default protocol version",
   )
 }

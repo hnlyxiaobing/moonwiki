@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.5 本地发布候选，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。门禁 `moon run scripts/gate.mbtx` 通过、**1786 项测试通过**、依赖审计 24 packages / 0 violations。版本 `0.1.5` 为本地发布候选，**尚未发布**；mooncakes 最近已发布版本为 `0.1.4`。已验证/未验证清单与已知限制见 [项目状态](docs/project-status.md)，现行设计见 [生成设计](docs/wiki-generation-design.md)，对外补充材料见 [黑客松补充材料](docs/hackathon-supplement.md)。
+> **项目状态（v0.1.5 本地发布候选，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。门禁 `moon run scripts/gate.mbtx` 通过、**1786 项测试通过**、依赖审计 24 packages / 0 violations。版本 `0.1.5` 为本地发布候选，**尚未发布**；mooncakes 最近已发布版本为 `0.1.4`。已验证/未验证清单与已知限制见 [项目状态](docs/project-status.md)，现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -315,7 +315,6 @@ moon bench
 - [项目状态与路线图](docs/project-status.md)
 - [决策记录（ADR）](docs/decisions.md)
 - [项目申报书](docs/moonwiki-application.md)
-- [黑客松补充材料（草稿）](docs/hackathon-supplement.md)
 
 ## 路线图
 

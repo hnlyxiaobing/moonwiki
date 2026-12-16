@@ -56,6 +56,18 @@
 - 发布候选（本地，不发布）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`；整合后主工作区重跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`，zip 含构建时间戳、摘要随重建变化，以实际 `SHA256SUMS` 为准）；解压自检 `extracted version: moonwiki 0.1.5`、fixture 上离线 `generate --dry-run --json` 通过（`exit_status=0, plan_total=2`）且未写 fixture。
 - 测试迁移（WP2b/WP3b/WP3c）：旧 Markdown 夹具迁移为 PageJson 或“拒绝/扣留”断言；PageJson 夹具适配器仅存在于 `*_test.mbt`；eval 离线 fixture/replay 迁移到 PageJson 与审计协议；未删除测试或弱化断言（WP6 复核）。
 
+**初审驳回三点对账（ADR-010，2026-12-16）**
+
+| 初审意见 | 本轮落地 | 证据位置 |
+|---|---|---|
+| (1) MVP 未实现申报承诺的源码出处核对与行号输出 | PageJson 是唯一发布协议；系统按证据坐标渲染 `[path:Lstart-Lend](...#Lstart-Lend)`；每个带证据 block 有可见来源（claim/callout 行内；mermaid/table/code/list 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；citation 的 `**来源**`；页首/节末来源）；正文不出现裸 evidence id | `src/core/document/{render,rendered_citations}.mbt`；[ADR-010](decisions.md) §C/§D；[生成设计](wiki-generation-design.md) §4.3/§5.4 |
+| (2) 默认 Markdown 生成分支发布未经核验的证据编号 | Markdown 未核验分支已退役：CLI 真实入口预检 `--output-format markdown` 以 exit 2 拒绝（模型 0 调用、无产物）；API/app 入口 fail closed；发布链路唯一为 PageJson → 模板 → 系统渲染 → 审计 → 发布；旧协议 state 不静默沿用（自动重生成 / 人工修改 `--force` 门） | `src/cli/assembly.mbt`、`src/cli/{persist,commands}.mbt`、`src/app/usecases/{generate,update}.mbt`、`src/api/session/accessors.mbt`；[ADR-010](decisions.md) §A/§B/§E/§G |
+| (3) JSON 分支渲染时丢弃逐条引用行号、不可核对 | 渲染契约保留每条引用行号与锚点（含 code/list 来源行）；产物级审计 `validate_rendered_citations(page, markdown, evidence_pool, resolver)` 对**实际渲染产物**逐 token/逐 block/全局核对，期望 label/anchor 独立由证据坐标推导；4 个 Blocking code（`citation_missing`/`citation_line_missing`/`citation_mismatch`/`citation_id_leaked`）阻断发布；`mw validate` 默认与 `--strict` 均复跑审计并 exit 6 | `src/core/document/rendered_citations.mbt`、`src/api/session/accessors.mbt`、`src/cli/commands.mbt`；[ADR-010](decisions.md) §D/§F；[生成设计](wiki-generation-design.md) §5.3/§5.4 |
+
+> **对外说明要点（约 390 字，供答辩/提交复用）**：针对初审提出的三点，本轮已按 ADR-010 完成引用可核对硬约束改造。一、源码出处核对与逐条行号：所有事实性声明与带证据的图表、表格、代码、列表块均由系统按证据坐标渲染为 `[path:Lstart-Lend](...#Lstart-Lend)` 并附可见来源行，页首与每节末尾亦有来源汇总，模型无法自行制造路径、行号或链接，正文不出现裸 evidence id；发布前由产物级审计 `validate_rendered_citations` 对实际写入的 Markdown 逐 token、逐块与全局核对标签、行号、锚点与证据一致性，`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked` 任一命中即扣留页面。二、默认 Markdown 未核验分支已退役：`--output-format markdown` 在 CLI 真实入口预检阶段以 exit 2 拒绝，不调用模型、不写产物；发布链路唯一为 PageJson 严格解析、模板、系统渲染、审计、发布，不存在绕过校验的发布分支；旧协议 state 也不会被静默沿用，无人工修改自动重生成，存在人工修改须显式 `--force`。三、JSON 分支不再丢弃行号：渲染契约保证每条引用保留行号与锚点（含代码来源、列表来源等），审计以实际渲染产物为对象验证，缺行号、错锚点、不一致或删改引用都会阻断发布；`mw validate` 默认与 `--strict` 均复跑该审计，离线夹具 [expected/overview.md](../scripts/testdata/citation_acceptance/expected/overview.md) 固定展示 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`，可直接核对。离线复现：app 11 项与 CLI 8 项验收测试全部通过，完整门禁 PASS、1786 项测试通过；真实模型在新契约下的通过率与行号准确率仍待 L4 实测，不作夸大。
+
+版本、分支与关键提交范围见 [decisions.md](decisions.md) 文末「实现结论（2026-12-16）」；离线复现命令与固定输出片段见 [README.md](../README.md) 的「30 秒验证引用契约（离线）」与 [EXPECTED.md](../scripts/testdata/citation_acceptance/EXPECTED.md)；发布候选与边界见本文 §1/§4 与 [operations-and-release.md](operations-and-release.md) §6。
+
 **既有离线证据（2026-12-15 及之前，仍有效）**
 
 - 离线 dry-run 见 §1；`--out wiki/v2` 嵌套输出生成 + `mw validate --out wiki/v2 --strict` 通过；绝对/外部 `--out` 在默认 `relative` 链接下 exit 2 拒绝（`--source-links none` 可放宽，`remote` 当前 CLI 会被拒绝）。

@@ -11,10 +11,9 @@
 | [wiki-generation-design.md](wiki-generation-design.md) | **现行生成设计**：DocKind、页面模板、文档树、PageIr block、引用与链接、渲染引用契约与产物级审计（ADR-010）、证据上下文、校验门禁、strict validate、`--out` 深度、报告指标 | 修改生成、校验、产物格式前必读 |
 | [development-guide.md](development-guide.md) | 开发指南：依赖红线摘要、DSH 协作方式、门禁命令、测试与提交纪律、Windows 工程坑位 | 开始任何代码改动前 |
 | [operations-and-release.md](operations-and-release.md) | 运行与维护：安装、配置信任域与凭据、产物与状态布局、反馈通道、退出码、发布流程、恢复与排障 | 部署、发布、排障、容器/CI 集成 |
-| [project-status.md](project-status.md) | 当前状态：已实现能力、已验证证据、已知偏差/边界、`unverified` 清单、下一步路线图 | 需要知道“现在做到哪、还剩什么” |
+| [project-status.md](project-status.md) | 当前状态：已实现能力、已验证证据、初审驳回三点对账与对外说明要点、已知偏差/边界、`unverified` 清单、下一步路线图 | 需要知道“现在做到哪、还剩什么” |
 | [decisions.md](decisions.md) | 已裁决决策记录（ADR 摘要）：embedding 推迟、SPI 冻结、默认 PageJson、契约门禁、`--out` 深度、发布矩阵、ADR-010 引用可核对硬约束（渲染契约/审计/旧协议失效）等 | 需要理解某个设计为何如此 |
 | [moonwiki-application.md](moonwiki-application.md) | 项目申报书：项目背景、生态位、应用场景与参考项目取舍 | 对外介绍或申报材料 |
-| [hackathon-supplement.md](hackathon-supplement.md) | 黑客松补充材料草稿：逐条回应初审三点（源码出处与行号、Markdown 分支退役、JSON 分支逐条行号与产物级审计）、离线复现与发布候选说明 | 对外提交补充材料或核对 AC8/AC9 口径 |
 
 ## 冻结文档说明
 

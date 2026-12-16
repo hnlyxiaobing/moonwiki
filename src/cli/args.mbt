@@ -68,8 +68,10 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
-  /// `--output-format <json|markdown>`: lexical only, validated at the api
-  /// boundary. Default is the strict PageIr JSON protocol.
+  /// `--output-format <json>`: lexical only, validated at the api boundary.
+  /// Default and only publishable protocol is PageIr JSON; `markdown` is
+  /// rejected there (ADR-010 §B) because Markdown exists only as the rendering
+  /// product of PageJson.
   output_format : String
   /// Repeatable `--include <glob>` (inventory include patterns).
   include_globs : Array[String]
@@ -147,7 +149,8 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_cost : String?
   scope : String?
-  /// `--output-format <json|markdown>` (lexical; validated at the api boundary).
+  /// `--output-format <json>` (lexical; validated at the api boundary; `markdown`
+  /// is rejected there per ADR-010 §B).
   output_format : String
   /// True when `--lang` appeared on the command line (CLI > repo-config).
   lang_set : Bool

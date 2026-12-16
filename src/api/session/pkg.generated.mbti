@@ -118,6 +118,8 @@ pub fn relative_citation_hrefs_at_depth(Array[@model.Evidence], Int32) -> Array[
 
 pub fn relative_citation_hrefs_for_page(Array[@model.Evidence], Int32, Int32) -> Array[String]
 
+pub fn rendered_citation_errors_for_page(String, String, String, Array[@model.Evidence], Int32, Int32) -> Array[String]
+
 pub fn report_json(@usecases.GenerateReport) -> String?
 
 pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan

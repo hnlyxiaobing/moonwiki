@@ -403,6 +403,27 @@ pub fn[
       Err(c) => return c
     }
   }
+  // ADR-010 §G: a state written under a retired protocol token (for example
+  // `page-json@1` or `markdown-fallback@1`) must never be carried forward
+  // silently. Without --force, manual edits would be preserved under the old
+  // contract: that is a configuration error reported before any model call or
+  // artifact write. Otherwise generate already regenerates every page; the
+  // warning makes the protocol upgrade explicit.
+  match previous_state {
+    Some(previous) =>
+      if previous.prompt_version != @session.workspace_state_prompt_version {
+        let published = published_page_index(fs, f.out, workspace_root)
+        let manual = state_manual_edit_pages(
+          fs, previous, published, workspace_root,
+        )
+        match
+          state_protocol_gate(previous.prompt_version, manual, f.force, io) {
+          Ok(_) => ()
+          Err(c) => return c
+        }
+      }
+    None => ()
+  }
   match session.generate(opts, rc) {
     Ok(report) => {
       let mut accepted : Int32 = 0
@@ -867,6 +888,79 @@ fn[FS : FileSystem] published_page_body(
 }
 
 ///|
+/// Manual-edit page ids among a persisted state's pages: a page whose current
+/// on-disk artifact digest differs from its recorded `last_generated_hash`
+/// (the same manual-edit base the preservation logic uses). A page without a
+/// recorded hash or without an on-disk artifact is not a manual edit.
+fn[FS : FileSystem] state_manual_edit_pages(
+  fs : FS,
+  state : @session.WorkspaceState,
+  published : Array[(String, String)],
+  workspace_root : String,
+) -> Array[String] {
+  let out : Array[String] = []
+  for page in state.pages {
+    match page.last_generated_hash {
+      Some(expected) =>
+        match published_page_hash(fs, published, page.page_id, workspace_root) {
+          Some(hash) => if hash != expected { out.push(page.page_id) }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// ADR-010 §G state-protocol gate for the persisting generate/update paths.
+///
+/// A previous workspace state whose `prompt_version` differs from
+/// `@session.workspace_state_prompt_version` (for example `page-json@1` or
+/// `markdown-fallback@1`) was produced before the citation-render contract
+/// and must never be carried forward silently:
+///   * manual edits that would otherwise be preserved under the retired
+///     protocol are a configuration error (exit 2) unless `--force` is
+///     passed, reported before any model call or artifact write;
+///   * otherwise every page is regenerated under the current protocol and a
+///     warning names the old and new tokens.
+fn state_protocol_gate(
+  retired_prompt_version : String,
+  manual_edit_pages : Array[String],
+  force : Bool,
+  io : Stdio,
+) -> Result[Unit, CliOutcome] {
+  let current = @session.workspace_state_prompt_version
+  if manual_edit_pages.length() > 0 && !force {
+    let mut names = ""
+    for page_id in manual_edit_pages {
+      if names.length() > 0 {
+        names = names + ", "
+      }
+      names = names + page_id
+    }
+    let outcome = ArgError(
+      "workspace state protocol " +
+      retired_prompt_version +
+      " is retired (current protocol: " +
+      current +
+      "); manual edit(s) cannot be preserved under the current citation-render protocol for page(s): " +
+      names +
+      ". Pass --force to regenerate every page under the current protocol (manual edits will be overwritten).",
+    )
+    report_outcome(outcome, io)
+    return Err(outcome)
+  }
+  io.err(
+    "warning: workspace state protocol " +
+    retired_prompt_version +
+    " is retired; regenerating all pages under " +
+    current,
+  )
+  Ok(())
+}
+
+///|
 /// Print the human summary of one incremental update run. Orphan warnings are
 /// printed here because the app layer records them only as report data; the
 /// other warnings (including manual-edit preservation) come from the report's
@@ -1055,8 +1149,9 @@ pub fn[
   // The manual-edit base is the artifact currently on disk, so it must be read
   // before the run (the run may overwrite it).
   let current_hashes : Array[(String, String?)] = []
+  let mut retired_protocol = false
   match previous_state {
-    Some(state) =>
+    Some(state) => {
       for page in state.pages {
         current_hashes.push(
           (
@@ -1065,11 +1160,36 @@ pub fn[
           ),
         )
       }
+      // ADR-010 §G: a state written under a retired protocol token must never
+      // be used as an incremental baseline. Manual edits cannot be preserved
+      // under the retired protocol without --force (exit 2, before any model
+      // call or artifact write); otherwise every planned page is regenerated
+      // under the current protocol via fresh options while previous_state
+      // still feeds the last_complete_commit provenance.
+      if state.prompt_version != @session.workspace_state_prompt_version {
+        let manual = state_manual_edit_pages(
+          fs, state, published, workspace_root,
+        )
+        match state_protocol_gate(state.prompt_version, manual, f.force, io) {
+          Ok(_) => retired_protocol = true
+          Err(c) => return c
+        }
+      }
+    }
     None => ()
   }
   let opts = match previous_state {
     Some(state) =>
-      @session.incremental_update_options(base, state, current_hashes, f.force)
+      if retired_protocol {
+        @session.fresh_incremental_update_options(base, f.force)
+      } else {
+        @session.incremental_update_options(
+          base,
+          state,
+          current_hashes,
+          f.force,
+        )
+      }
     None => @session.fresh_incremental_update_options(base, f.force)
   }
   match session.update_incremental(opts, rc) {

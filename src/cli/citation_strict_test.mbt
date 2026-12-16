@@ -649,6 +649,115 @@ test "cs: --output-format markdown exits 2 for generate and update with no model
 }
 
 ///|
+test "cs: real generate/update entrypoints refuse markdown before credential or repo errors" {
+  // Remote source + an unset token env var: without the entrypoint preflight,
+  // trusted git access assembly would fail on the missing credential env var
+  // before build options ever reached with_output_format. A dry run keeps any
+  // regression from writing artifacts, running publish recovery or calling a
+  // real model.
+  let missing_env = "MOONWIKI_WP3_PRECHECK_TOKEN_DOES_NOT_EXIST"
+  let remote = "https://example.invalid/moonwiki/wp3.git"
+  // generate: real defaulted entrypoint.
+  let gen_flags = match
+    @cli.parse_args([
+      "mw", "generate", remote, "--dry-run", "--model", "model-x", "--provider",
+      "openai-compatible", "--token-env", missing_env, "--output-format", "markdown",
+    ]) {
+    Ok(@cli.Command::Generate(f)) => f
+    Ok(_) => abort("expected Generate command")
+    Err(e) => abort("parse generate: " + e)
+  }
+  assert_true(
+    gen_flags.output_format == "markdown",
+    msg="generate flags carry markdown",
+  )
+  assert_true(gen_flags.dry_run, msg="generate test stays side-effect free")
+  let (gen_io, gen_out, gen_err) = @cli.capturing_stdio()
+  let gen_code = @cli.run_generate_defaulted(gen_flags, gen_io)
+  assert_true(
+    gen_code == 2,
+    msg="real generate markdown exits 2, got " +
+      gen_code.to_string() +
+      " err=" +
+      cs_dump(gen_err),
+  )
+  assert_true(
+    gen_err.length() == 1 &&
+    gen_err[0].has_prefix(
+      "error: Markdown 仅作为 PageJson 的渲染产物存在",
+    ),
+    msg="only the markdown preflight diagnostic is emitted: " + cs_dump(gen_err),
+  )
+  assert_true(
+    cs_lines_contain(gen_err, "--output-format json"),
+    msg="generate preflight points at the default json flag: " +
+      cs_dump(gen_err),
+  )
+  assert_true(
+    !cs_lines_contain(gen_err, "environment variable " + missing_env),
+    msg="markdown preflight precedes the credential error: " + cs_dump(gen_err),
+  )
+  assert_true(
+    !cs_lines_contain(gen_err, "is not set"),
+    msg="no credential diagnostic before the markdown refusal: " +
+      cs_dump(gen_err),
+  )
+  assert_true(
+    gen_out.length() == 0,
+    msg="generate preflight writes nothing to stdout: " + cs_dump(gen_out),
+  )
+  // update: real defaulted entrypoint (recovery is skipped by dry-run and the
+  // preflight returns before any workspace/publish handling).
+  let upd_flags = match
+    @cli.parse_args([
+      "mw", "update", remote, "--dry-run", "--model", "model-x", "--provider", "openai-compatible",
+      "--token-env", missing_env, "--output-format", "markdown",
+    ]) {
+    Ok(@cli.Command::Update(f)) => f
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update: " + e)
+  }
+  assert_true(
+    upd_flags.output_format == "markdown",
+    msg="update flags carry markdown",
+  )
+  assert_true(upd_flags.dry_run, msg="update test stays side-effect free")
+  let (upd_io, upd_out, upd_err) = @cli.capturing_stdio()
+  let upd_code = @cli.run_update_defaulted(upd_flags, upd_io)
+  assert_true(
+    upd_code == 2,
+    msg="real update markdown exits 2, got " +
+      upd_code.to_string() +
+      " err=" +
+      cs_dump(upd_err),
+  )
+  assert_true(
+    upd_err.length() == 1 &&
+    upd_err[0].has_prefix(
+      "error: Markdown 仅作为 PageJson 的渲染产物存在",
+    ),
+    msg="only the markdown preflight diagnostic is emitted: " + cs_dump(upd_err),
+  )
+  assert_true(
+    cs_lines_contain(upd_err, "--output-format json"),
+    msg="update preflight points at the default json flag: " + cs_dump(upd_err),
+  )
+  assert_true(
+    !cs_lines_contain(upd_err, "environment variable " + missing_env),
+    msg="markdown preflight precedes the credential error: " + cs_dump(upd_err),
+  )
+  assert_true(
+    !cs_lines_contain(upd_err, "is not set"),
+    msg="no credential diagnostic before the markdown refusal: " +
+      cs_dump(upd_err),
+  )
+  assert_true(
+    upd_out.length() == 0,
+    msg="update preflight writes nothing to stdout: " + cs_dump(upd_out),
+  )
+}
+
+///|
 test "cs: --help documents json-only output, retired markdown and the citation audit" {
   let (io, _out, err) = @cli.capturing_stdio()
   @cli.print_usage(io)

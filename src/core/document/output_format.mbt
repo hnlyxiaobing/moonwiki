@@ -5,6 +5,14 @@
 // verified and the state records a distinct protocol version).
 
 ///|
+/// Version token of the citation rendering contract (ADR-010 §G).
+///
+/// It is part of the page protocol version, the generation policy hash and
+/// the page fingerprint, so artifacts rendered before the citation provenance
+/// hardening can never be reused silently as if they were current.
+pub let citation_render_contract_version : String = "citation-render@1"
+
+///|
 /// Output protocol requested for generated pages.
 #derive(Eq, Debug)
 pub(all) enum OutputFormat {
@@ -39,9 +47,14 @@ pub fn OutputFormat::to_string(self : OutputFormat) -> String {
 
 ///|
 /// Protocol version recorded in workspace state and page fingerprints.
+///
+/// `PageJson` combines the PageIr schema version (`page-json@1`) with the
+/// citation rendering contract version (`citation-render@1`); `Markdown`
+/// keeps its historical `markdown-fallback@1` value so old state can still be
+/// recognised and invalidated.
 pub fn OutputFormat::protocol_version(self : OutputFormat) -> String {
   match self {
-    PageJson => "page-json@1"
+    PageJson => "page-json@1+" + citation_render_contract_version
     Markdown => "markdown-fallback@1"
   }
 }

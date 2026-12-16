@@ -495,7 +495,6 @@ pub impl @spi.ModelProvider for AmRetryProbe with fn[T : @spi.CancellationToken]
   request : @spi.ModelRequest,
   cancel : T,
 ) -> Result[@spi.ModelResponse, @spi.SpiError] {
-  let _ = request
   if cancel.is_cancelled() {
     return Err(@spi.SpiError::Cancelled)
   }
@@ -503,7 +502,9 @@ pub impl @spi.ModelProvider for AmRetryProbe with fn[T : @spi.CancellationToken]
   if self.calls[0] == 1 {
     Err(@spi.SpiError::Provider("retryable_rate_limit|429|0|slow down"))
   } else {
-    Ok(model_resp("# Page\n\nbody"))
+    // A publishable page under ADR-010 must be PageJson; adapt the legacy
+    // body against the request evidence so the retried page validates.
+    Ok(model_resp(lj_compat_body(request, "# Page\n\nbody")))
   }
 }
 

@@ -67,23 +67,31 @@ fn ac_resp(
 /// `packages/c`, so the deterministic plan yields three pages (package roots
 /// are non-empty page identities; a manifest at the repository root is avoided
 /// because the frozen reporting contract rejects a blank page id).
+///
+/// ADR-010 migration: the fake Git provider only assigns a language (and hence
+/// a chunk/evidence) to `.mbt` and `.md` files, so each package carries
+/// chunkable `.mbt` sources alongside its manifest. Packages stay below five
+/// eligible files, which legitimately exercises the page-scoped
+/// `sources_waived` exemption rather than fabricating sources.
 fn ac_fixture_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
     ac_file("packages/a/package.json", "{\"name\":\"a\"}"),
-    ac_file("packages/a/index.js", "module.exports = { a: 1 };\n"),
-    ac_file("packages/a/src/a.ts", "export function a() { return 1; }\n"),
+    ac_file("packages/a/index.mbt", "pub fn a_index() -> Int { 0 }\n"),
+    ac_file("packages/a/src/a.mbt", "pub fn a() -> Int { 1 }\n"),
     ac_file("packages/b/package.json", "{\"name\":\"b\"}"),
-    ac_file("packages/b/src/b.ts", "export function b() { return 2; }\n"),
+    ac_file("packages/b/src/b.mbt", "pub fn b() -> Int { 2 }\n"),
     ac_file("packages/c/package.json", "{\"name\":\"c\"}"),
-    ac_file("packages/c/src/c.ts", "export function c() { return 3; }\n"),
+    ac_file("packages/c/src/c.mbt", "pub fn c() -> Int { 3 }\n"),
   ]
   ac_must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
 }
 
 ///|
-/// A scripted page body with a resolvable source citation and a valid Mermaid
-/// diagram so link + Mermaid validation pass (AC-1/AC-3/AC-7 contrast).
+/// A legacy Markdown scripted page body (kept as the compat fixture under
+/// ADR-010: `LjCompatModel` converts it to a contract-compliant PageJson page
+/// grounded in the request evidence). Still used directly by the validate
+/// tests that seed hand-written wiki pages without a PageIr sidecar.
 fn ac_page(index : Int32) -> String {
   "# Page " +
   index.to_string() +
@@ -116,9 +124,13 @@ fn ac_budget_script(count : Int32) -> Array[@spi.ModelResponse] {
 }
 
 ///|
+/// Open the standard AC fixture session. ADR-010 retires the Markdown output
+/// protocol, so the legacy Markdown script is adapted to PageJson by
+/// `LjCompatModel`; tests that hold the inner RecordingModelProvider can still
+/// observe recorded call counts.
 fn ac_session() -> @session.Session[
   @spi.FakeGitAccess,
-  @spi.RecordingModelProvider,
+  LjCompatModel,
   @spi.RecordingEmbeddingProvider,
 ] {
   let git = ac_fixture_git()
@@ -127,7 +139,7 @@ fn ac_session() -> @session.Session[
   @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git,
-    model,
+    LjCompatModel::make(model),
     embedding,
   )
 }
@@ -137,7 +149,7 @@ fn ac_session_with(
   model : @spi.RecordingModelProvider,
 ) -> @session.Session[
   @spi.FakeGitAccess,
-  @spi.RecordingModelProvider,
+  LjCompatModel,
   @spi.RecordingEmbeddingProvider,
 ] {
   let git = ac_fixture_git()
@@ -145,7 +157,7 @@ fn ac_session_with(
   @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     git,
-    model,
+    LjCompatModel::make(model),
     embedding,
   )
 }
@@ -232,6 +244,113 @@ fn ac_lines_contain(lines : Array[String], needle : String) -> Bool {
 }
 
 ///|
+/// True when `page` contains at least one resolver-shaped citation link:
+/// `[path:Lx-Ly](<prefix>path#Lx-Ly)` (label and anchor both carry the line
+/// range). Escaped model text (`\]\(`) is never treated as a link opener.
+fn ac_has_sourced_citation(page : String) -> Bool {
+  for raw in page.split("\n") {
+    let line = raw.to_owned()
+    let n = line.length()
+    let mut i = 0
+    while i + 1 < n {
+      if line.at(i) == '#' && line.at(i + 1) == 'L' {
+        let mut open = -1
+        let mut j = i - 1
+        while j >= 1 {
+          if line.at(j) == ')' {
+            break
+          }
+          if line.at(j) == '(' &&
+            line.at(j - 1) == ']' &&
+            (j < 2 || line.at(j - 2) != '\\') {
+            open = j
+            break
+          }
+          j = j - 1
+        }
+        let mut close = -1
+        let mut k = i + 2
+        while k < n {
+          if line.at(k) == ')' {
+            close = k
+            break
+          }
+          k = k + 1
+        }
+        if open > 1 && close > i + 2 {
+          let mut lb = open - 2
+          while lb >= 0 && line.at(lb) != '[' {
+            lb = lb - 1
+          }
+          if lb >= 0 && (lb == 0 || line.at(lb - 1) != '\\') {
+            let label = line[lb + 1:open - 1].to_owned()
+            let target = line[open + 1:close].to_owned()
+            if label.contains(":L") &&
+              target.contains("#L") &&
+              label.contains("-L") {
+              return true
+            }
+          }
+        }
+        if close < 0 {
+          i = i + 2
+        } else {
+          i = close + 1
+        }
+      } else {
+        i = i + 1
+      }
+    }
+  }
+  false
+}
+
+///|
+/// True when a rendered page leaks a bare `#Lx-Ly` anchor outside an unescaped
+/// citation link target `](...)` (ADR-010 §C: no bare evidence ids in output).
+fn ac_has_bare_line_ref(page : String) -> Bool {
+  for raw in page.split("\n") {
+    let line = raw.to_owned()
+    let n = line.length()
+    let mut i = 0
+    while i + 1 < n {
+      if line.at(i) == '#' && line.at(i + 1) == 'L' {
+        let mut open = -1
+        let mut j = i - 1
+        while j >= 1 {
+          if line.at(j) == ')' {
+            break
+          }
+          if line.at(j) == '(' &&
+            line.at(j - 1) == ']' &&
+            (j < 2 || line.at(j - 2) != '\\') {
+            open = j
+            break
+          }
+          j = j - 1
+        }
+        let mut close = -1
+        let mut k = i + 2
+        while k < n {
+          if line.at(k) == ')' {
+            close = k
+            break
+          }
+          k = k + 1
+        }
+        if open < 0 || close < 0 {
+          return true
+        }
+        i = close + 1
+      } else {
+        i = i + 1
+      }
+    }
+  }
+  false
+}
+
+///|
 fn ac_find(files : Array[(String, String)], path : String) -> String? {
   for (candidate, content) in files {
     if candidate == path {
@@ -302,7 +421,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(
@@ -314,14 +432,14 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   )
   // Product-spec §5.2 mandates a "content may be insufficient" warning when the
   // plan has fewer than six pages; this fixture is a small repository, so that
-  // one warning is expected and every other diagnostic is not.
+  // one warning is expected and every other diagnostic is not. The retired
+  // Markdown-fallback warning must never appear under the PageJson protocol.
   let mut unexpected = 0
   let mut saw_insufficient = false
   for line in err {
     if ac_str_contains(line, "content may be insufficient") {
       saw_insufficient = true
-    } else if !ac_str_contains(line, "output format markdown fallback") &&
-      !ac_str_contains(line, "below configured threshold") &&
+    } else if !ac_str_contains(line, "below configured threshold") &&
       !ac_str_contains(line, "missing required doc kind") {
       unexpected = unexpected + 1
     }
@@ -330,6 +448,11 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   assert_true(
     saw_insufficient,
     msg="the spec-mandated <6-page warning is emitted",
+  )
+  assert_false(
+    ac_lines_contain(err, "markdown fallback"),
+    msg="default PageJson generate emits no Markdown fallback warning: " +
+      ac_dump(err),
   )
   assert_true(
     ac_page_file_count(files, "wiki") >= 3,
@@ -359,18 +482,39 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
     msg="report has schema_version",
   )
   assert_true(ac_str_contains(report, "\"partial\":false"), msg="full run")
-  // Citations and Mermaid fences are materialized unchanged.
+  // ADR-010 §C: every evidence-bearing block renders a resolver-generated
+  // citation with a line range (label `path:Lx-Ly`, href `...#Lx-Ly`), pages
+  // carry the cited-files header and per-section source lines, and no bare
+  // evidence id / bare `#Lx-Ly` token leaks into the rendered text.
   let mut cited = false
   let mut mermaid = false
+  let mut header_sources = false
+  let mut section_sources = false
+  let mut bare = false
   for content in ac_page_files(files, "wiki") {
-    if ac_str_contains(content, "[README.md](README.md)") {
+    if ac_has_sourced_citation(content) {
       cited = true
+    }
+    if ac_str_contains(content, "> **本文引用的文件**：") {
+      header_sources = true
+    }
+    if ac_str_contains(content, "**本节来源**：") {
+      section_sources = true
+    }
+    if ac_has_bare_line_ref(content) {
+      bare = true
     }
     if ac_str_contains(content, "```mermaid") {
       mermaid = true
     }
   }
-  assert_true(cited, msg="source citation present")
+  assert_true(cited, msg="resolver-generated line-range citations present")
+  assert_true(header_sources, msg="page-header cited-files block present")
+  assert_true(section_sources, msg="per-section source lines present")
+  assert_false(
+    bare,
+    msg="no bare evidence id or bare #Lx-Ly anchor in rendered pages",
+  )
   assert_true(mermaid, msg="Mermaid fence present")
   // `mw validate` accepts the generated wiki (exit 0).
   let validate_flags = ac_validate_flags([
@@ -395,7 +539,6 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
   let (io, _out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--single-file",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="single-file run exits 0")
@@ -414,9 +557,23 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
       msg="single file contains every page body verbatim",
     )
   }
+  // ADR-010 §C: merged pages keep resolver-generated line-range citations and
+  // per-section source lines, without leaking a bare `#Lx-Ly` token.
   assert_true(
-    ac_str_contains(merged, "[README.md](README.md)"),
-    msg="citation preserved",
+    ac_has_sourced_citation(merged),
+    msg="single file preserves line-range source citations",
+  )
+  assert_true(
+    ac_str_contains(merged, "**本节来源**："),
+    msg="single file preserves the per-section source lines",
+  )
+  assert_true(
+    ac_str_contains(merged, "> **本文引用的文件**："),
+    msg="single file preserves the cited-files header block",
+  )
+  assert_false(
+    ac_has_bare_line_ref(merged),
+    msg="single file contains no bare evidence id / bare #Lx-Ly anchor",
   )
   assert_true(ac_str_contains(merged, "```mermaid"), msg="Mermaid preserved")
   session.close()
@@ -459,7 +616,7 @@ test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
   let (io, out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--token-env",
-    token_env, "--output-format", "markdown",
+    token_env,
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="run succeeds")
@@ -494,7 +651,7 @@ test "AC-5: budget cap stops via exit 5, keeps finished pages, writes report" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--max-tokens",
-    "150000", "--output-format", "markdown",
+    "150000",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 5, msg="budget cap maps to exit 5")
@@ -524,8 +681,7 @@ test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
-    "markdown",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
   assert_true(@cli.exit_code_of(outcome) == 0, msg="generate exits 0")
@@ -862,8 +1018,7 @@ test "generate --json emits NDJSON progress events plus one run_finished line" {
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, out, _err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--json", "--output-format",
-    "markdown",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--json",
   ])
   let (outcome, lines) = @cli.run_generate_persist_json_capture_fake(
     flags, session, fs, io,

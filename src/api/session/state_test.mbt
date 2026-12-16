@@ -80,8 +80,13 @@ test "workspace state contract constants are stable and agree across zones" {
   )
   assert_true(@session.workspace_state_schema_version == 1, msg="schema v1")
   assert_true(
-    @session.workspace_state_prompt_version == "page-json@1",
-    msg="prompt version",
+    @session.workspace_state_prompt_version == "page-json@1+citation-render@1",
+    msg="prompt version combines PageJson schema + citation-render contract",
+  )
+  assert_true(
+    @session.workspace_state_prompt_version ==
+    @session.OutputFormat::PageJson.protocol_version(),
+    msg="workspace state protocol is derived from the PageJson protocol",
   )
   assert_true(@session.workspace_state_index_schema == 1, msg="index schema v1")
 }
@@ -302,18 +307,22 @@ test "a complete generate builds a complete, deterministic canonical state" {
   assert_true(state.last_complete_commit == None, msg="local dir has no commit")
   assert_true(state.commit == None, msg="local dir has no commit")
   assert_true(
-    state.prompt_version == "markdown-fallback@1",
-    msg="Markdown fallback state records its own protocol version",
+    report.output_format == @session.OutputFormat::PageJson,
+    msg="the default generate runs the PageJson protocol",
+  )
+  assert_true(
+    state.prompt_version == "page-json@1+citation-render@1",
+    msg="PageJson state records the combined page-json + citation-render protocol",
   )
   assert_true(
     state.generation_policy_hash ==
     @usecases.generation_policy_hash_for(
-      @session.OutputFormat::Markdown,
+      @session.OutputFormat::PageJson,
       "model-x",
       "provider-x",
       "en",
     ),
-    msg="Markdown fallback policy hash is format-aware",
+    msg="state policy hash uses the PageJson protocol",
   )
   let mut saw_fallback = false
   for warning in report.warnings {
@@ -321,7 +330,10 @@ test "a complete generate builds a complete, deterministic canonical state" {
       saw_fallback = true
     }
   }
-  assert_true(saw_fallback, msg="Markdown fallback run warns explicitly")
+  assert_true(
+    !saw_fallback,
+    msg="PageJson run emits no retired Markdown-fallback warning",
+  )
   assert_true(
     state.snapshot_id == report.snapshot.snapshot_id(),
     msg="snapshot id",
@@ -385,16 +397,16 @@ fn state_multi_package_git() -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
-      content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
+      path: "packages/a/src/a.mbt",
+      content: @encoding/utf8.encode("pub fn a() -> Int { 1 }\n").to_array(),
     },
     @spi.FakeFile::{
       path: "packages/b/package.json",
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
-      content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
+      path: "packages/b/src/b.mbt",
+      content: @encoding/utf8.encode("pub fn b() -> Int { 2 }\n").to_array(),
     },
   ]
   match @spi.FakeGitAccess::make(files, None, None) {
@@ -415,7 +427,7 @@ test "an incomplete generate records pending pages and keeps the last complete c
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "provider-x", "en"),
     git,
-    model,
+    LjCompatModel::make(model),
     embedding,
   )
   let report = must(

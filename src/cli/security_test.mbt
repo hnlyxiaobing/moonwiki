@@ -4,8 +4,8 @@
 //     restricted Mermaid) with exit 6 and writes no files;
 //   * a traversal `--out` is rejected by the real write-out layer (durable
 //     publish transaction) and escapes nothing;
-//   * a NUL-bearing model page is rejected by the write-out layer, so bad
-//     provider content never reaches disk.
+//   * a NUL-bearing model page is withheld as malformed PageJson (ADR-010) so
+//     bad provider content never reaches disk and is never persisted.
 //
 // All fixtures are offline: scripted @spi fakes, in-memory FakeFileSystem for
 // validate, and a fixed system temp directory for the real publish path (no
@@ -127,7 +127,6 @@ test "cli generate rejects a traversal --out and escapes nothing" {
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "../moonwiki-task1-escape", "--model", "model-x",
-    "--output-format", "markdown",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(
@@ -146,12 +145,44 @@ test "cli generate rejects a traversal --out and escapes nothing" {
 }
 
 // ---------------------------------------------------------------------------
-// 3. NUL-bearing provider content is rejected by the write-out layer
+// 3. NUL-bearing provider content is withheld before publication
 // ---------------------------------------------------------------------------
 
 ///|
+/// Recursively verify no persisted file under `dir` contains a NUL byte
+/// (returns the offending path, or the empty string when clean).
+fn sec_cli_nul_path_under(
+  fs : @cli.RealFileSystem,
+  dir : String,
+  depth : Int32,
+) -> String {
+  if depth > 8 {
+    return ""
+  }
+  for name in @cli.real_fs_list_dir(fs, dir) {
+    let path = dir + "/" + name
+    if @cli.real_fs_exists(fs, path) {
+      match @cli.real_fs_read(fs, path) {
+        Some(content) => if content.contains("\u{0}") { return path }
+        None => ()
+      }
+    }
+    let nested = sec_cli_nul_path_under(fs, path, depth + 1)
+    if nested.length() > 0 {
+      return nested
+    }
+  }
+  ""
+}
+
+///|
 test "cli generate never persists NUL-bearing model content" {
-  let root = sec_cli_temp_root("moonwiki-task1-cli-nul")
+  // ADR-010 §A: the only publish path is strict PageJson. A NUL-bearing model
+  // body is JSON-escaped by the test adapter and then rejected by the PageJson
+  // parser (control character), so the page is withheld as malformed JSON; an
+  // all-withheld run is an unretryable model failure (exit 7), publishes no
+  // page artifact and never persists NUL content.
+  let root = sec_cli_temp_root("moonwiki-task1-cli-nul-pagejson")
   let fs = @cli.real_file_system()
   assert_true(
     @cli.real_fs_mkdir_p(fs, root),
@@ -165,22 +196,42 @@ test "cli generate never persists NUL-bearing model content" {
   }
   let model = @spi.RecordingModelProvider::make(ac_caps(), script)
   let session = ac_session_with(model)
-  let (io, _out, err) = @cli.capturing_stdio()
+  let (io, out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
-    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--output-format",
-    "markdown",
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
   ])
   let outcome = @cli.run_generate_persist_real(flags, session, fs, io, root)
   assert_true(
-    @cli.exit_code_of(outcome) == 2,
-    msg="NUL content is rejected as invalid publish input, got " +
+    @cli.exit_code_of(outcome) == 7,
+    msg="NUL content is withheld as malformed JSON; all-withheld maps to exit 7, got " +
       @cli.exit_code_of(outcome).to_string() +
       " err=" +
       ac_dump(err),
   )
   assert_true(
+    ac_lines_contain(err, "malformed-json"),
+    msg="the withheld page reason names the malformed PageJson: " + ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "withheld"),
+    msg="withholding is reported on stderr: " + ac_dump(err),
+  )
+  assert_true(
     @cli.real_fs_list_dir(fs, root + "/wiki").length() == 0,
     msg="no page artifacts were written",
+  )
+  assert_false(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/state.json"),
+    msg="an all-withheld run publishes no workspace state",
+  )
+  assert_true(
+    out.length() == 0,
+    msg="no success summary is printed for an all-withheld run: " + ac_dump(out),
+  )
+  assert_true(
+    sec_cli_nul_path_under(fs, root, 0).length() == 0,
+    msg="no persisted file contains NUL content: " +
+      sec_cli_nul_path_under(fs, root, 0),
   )
   session.close()
 }

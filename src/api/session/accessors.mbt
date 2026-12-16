@@ -799,6 +799,12 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     | @document.ContractSectionOrder
     | @document.ContractUnexpectedSection
     | @document.ContractAppendixMisplaced => "contract"
+    // ADR-010 rendered-citation audit codes (additive; WP3 owns the strict
+    // diagnostic path in this file, Lead integration prep for WP1 compile).
+    @document.CitationMissing
+    | @document.CitationLineMissing
+    | @document.CitationMismatch
+    | @document.CitationIdLeaked => "citation"
   }
 }
 

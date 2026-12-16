@@ -1156,7 +1156,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  generate <source>       generate a wiki from a source repo")
   io.err("  update <source>         incrementally update an existing wiki")
   io.err(
-    "  validate [source]       validate the generated wiki (exit 6 on issues)",
+    "  validate [source]       validate the generated wiki including citation audit (exit 6 on issues)",
   )
   io.err("  search <query> [source] search the indexed wiki")
   io.err("  index rebuild [source]  rebuild the local chunk index")
@@ -1170,10 +1170,13 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --out <dir>         output directory (default: wiki)")
   io.err("  --lang <zh|en>      language (default: zh)")
   io.err(
-    "  --output-format <json|markdown>  output protocol (default: json; markdown disables reference verification)",
+    "  --output-format <json>  output protocol (default: json; Markdown exists only as the rendering product of PageJson and is retired as an output protocol)",
   )
   io.err("  --dry-run           do not write files")
   io.err("  --allow-partial     allow a partial/scope-contracted run")
+  io.err(
+    "  --force             regenerate every page (required to overwrite manual edits when a workspace state protocol is retired)",
+  )
   io.err("  --subdir <path>     subdirectory inside the source")
   io.err("  --model, --provider override model/provider")
   io.err("  --json              machine-parseable NDJSON output (stdout)")
@@ -1181,7 +1184,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --no-progress       suppress human progress status lines")
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
   io.err(
-    "  validate --strict   fail on warnings, unverified pages or missing/invalid frontmatter",
+    "  validate --strict   fail on warnings, unverified pages, missing/invalid frontmatter, page contract or citation audit",
   )
   io.err("")
   io.err(
@@ -1895,6 +1898,35 @@ pub fn[
       }
     }
   }
+  // ADR-010 §F: re-run the rendered-citation audit over every content page
+  // that carries a parseable PageIr sidecar. Default validate and --strict
+  // both run it; a failure blocks with exit 6 and a citation diagnostic.
+  // Pages without a sidecar are already handled by the unverified/contract
+  // paths (default: unverified; --strict: exit 6).
+  let citation_errors : Array[String] = []
+  let citation_failed_pages : Array[String] = []
+  for pair in page_pairs {
+    match find_page_ir(ir_by_page, pair.0) {
+      Some(ir_json) => {
+        let page_dir_depth = validate_file_dir_depth(pair.0)
+        let details = @session.rendered_citation_errors_for_page(
+          pair.0,
+          pair.1,
+          ir_json,
+          index_report.evidence,
+          out_depth,
+          page_dir_depth,
+        )
+        if details.length() > 0 {
+          citation_failed_pages.push(pair.0)
+          for detail in details {
+            citation_errors.push(pair.0 + ": " + detail)
+          }
+        }
+      }
+      None => ()
+    }
+  }
   // Product-spec §8.3: Mermaid fence validation and rendered frontmatter
   // shape validation now run inside the validate use case and are merged into
   // its report. The entry layer only formats diagnostics and enforces
@@ -1985,7 +2017,9 @@ pub fn[
           strict_frontmatter_errors.length() > 0 ||
           strict_contract_errors.length() > 0
         )
-      let effective_ok = report.is_ok && !strict_failed
+      let effective_ok = report.is_ok &&
+        !strict_failed &&
+        citation_errors.length() == 0
       let outcome = classify_validate_outcome(effective_ok)
       let mut error_pages : Int32 = 0
       for pr in report.page_results {
@@ -2005,12 +2039,20 @@ pub fn[
             }
           }
         }
+        for name in citation_failed_pages {
+          if name == pr.page_id {
+            bad = true
+          }
+        }
         if bad {
           error_pages = error_pages + 1
         }
       }
       for message in error_messages {
         io.err("error: " + message)
+      }
+      for message in citation_errors {
+        io.err("error: citation: " + message)
       }
       for message in strict_frontmatter_errors {
         io.err("error: frontmatter: " + message)

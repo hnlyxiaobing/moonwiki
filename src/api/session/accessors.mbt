@@ -738,14 +738,30 @@ pub fn with_source_links(
 }
 
 ///|
-/// Apply the `--output-format` policy (`json` default PageIr protocol or
-/// explicit `markdown` fallback). Invalid values are an input error.
+/// Apply the `--output-format` policy (ADR-010 §B).
+///
+/// PageIr JSON is the only page output protocol: Markdown now exists only as
+/// the rendering product of PageJson and can never be requested as an
+/// unchecked fallback. `markdown` is therefore an input error (CLI exit 2),
+/// rejected before any model call or artifact write; unknown values keep the
+/// core parser's diagnostic. `OutputFormat::parse("markdown")` is retained
+/// for source compatibility and old-state recognition only.
 pub fn with_output_format(
   options : GenerateOptions,
   spec : String,
 ) -> Result[GenerateOptions, SessionError] {
   match @document.OutputFormat::parse(spec) {
-    Ok(format) => Ok({ ..options, output_format: format, })
+    Ok(format) =>
+      match format {
+        @document.OutputFormat::PageJson =>
+          Ok({ ..options, output_format: @document.OutputFormat::PageJson, })
+        @document.OutputFormat::Markdown =>
+          Err(
+            InvalidInput(
+              "Markdown 仅作为 PageJson 的渲染产物存在，已退役为独立输出协议；请使用默认的 --output-format json（或省略该参数）。",
+            ),
+          )
+      }
     Err(e) => Err(InvalidInput(e.message()))
   }
 }
@@ -1023,6 +1039,354 @@ pub fn frontmatter_shape_errors(markdown : String) -> Array[String] {
   }
   for issue in report.warnings() {
     out.push(issue.detail())
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// Rendered-citation audit (ADR-010 §F, additive)
+// ---------------------------------------------------------------------------
+
+///|
+/// True when `text` contains `marker` without a preceding backslash escape.
+///
+/// Used only to classify rendered link labels/hrefs, so model text that the
+/// renderer escaped can never fake a citation shape.
+fn citation_contains_unescaped(text : String, marker : String) -> Bool {
+  let n = text.length()
+  let m = marker.length()
+  if m == 0 || n < m {
+    return false
+  }
+  let mut i = 0
+  while i + m <= n {
+    let mut matched = true
+    let mut j = 0
+    while j < m {
+      if text.at(i + j) != marker.at(j) {
+        matched = false
+        break
+      }
+      j = j + 1
+    }
+    if matched && (i == 0 || text.at(i - 1) != '\\') {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+/// True when `line[colon:]` starts with the line-range shape
+/// `:L<digits>-L<digits>`.
+fn citation_range_at(line : String, colon : Int32) -> Bool {
+  let n = line.length()
+  if colon < 0 ||
+    colon + 1 >= n ||
+    line.at(colon) != ':' ||
+    line.at(colon + 1) != 'L' {
+    return false
+  }
+  let mut i = colon + 2
+  let mut digits = 0
+  while i < n && line.at(i) >= '0' && line.at(i) <= '9' {
+    i = i + 1
+    digits = digits + 1
+  }
+  if digits == 0 || i + 1 >= n || line.at(i) != '-' || line.at(i + 1) != 'L' {
+    return false
+  }
+  i = i + 2
+  digits = 0
+  while i < n && line.at(i) >= '0' && line.at(i) <= '9' {
+    i = i + 1
+    digits = digits + 1
+  }
+  digits > 0
+}
+
+///|
+/// Text shape of one rendered body line for resolver inference:
+/// `(has_citation_link, has_bare_label)`.
+///
+/// A citation-shaped link is `[label](target)` whose label carries an
+/// unescaped `:L` or whose target carries an unescaped `#L` (relative,
+/// remote or malformed citation shapes). A bare label is `path:Lstart-Lend`
+/// outside every link span.
+fn citation_line_shape(line : String) -> (Bool, Bool) {
+  let n = line.length()
+  let spans : Array[(Int32, Int32)] = []
+  let mut has_citation_link = false
+  let mut cursor = 0
+  while cursor < n {
+    let mut sep = -1
+    let mut i = cursor
+    while i + 1 < n {
+      if line.at(i) == ']' && line.at(i + 1) == '(' {
+        sep = i
+        break
+      }
+      i = i + 1
+    }
+    if sep < 0 {
+      break
+    }
+    let mut open = -1
+    let mut j = sep - 1
+    while j >= cursor {
+      if line.at(j) == '[' && !(j > 0 && line.at(j - 1) == '\\') {
+        open = j
+        break
+      }
+      j = j - 1
+    }
+    if open < 0 {
+      cursor = sep + 2
+      continue
+    }
+    let label = line[open + 1:sep].to_owned()
+    let target_start = sep + 2
+    let mut close = -1
+    let mut k = target_start
+    while k < n {
+      if line.at(k) == ')' {
+        close = k
+        break
+      }
+      k = k + 1
+    }
+    let mut target = ""
+    let mut end = n
+    if close >= 0 {
+      target = line[target_start:close].to_owned()
+      end = close + 1
+    } else {
+      target = line[target_start:n].to_owned()
+    }
+    if citation_contains_unescaped(label, ":L") ||
+      citation_contains_unescaped(target, "#L") {
+      has_citation_link = true
+    }
+    spans.push((open, end))
+    cursor = if end > open { end } else { open + 1 }
+  }
+  let mut has_bare_label = false
+  let mut bi = 0
+  while bi < n && !has_bare_label {
+    let mut in_span = false
+    for (start, end) in spans {
+      if bi >= start && bi < end {
+        in_span = true
+        break
+      }
+    }
+    if !in_span &&
+      line.at(bi) == ':' &&
+      (bi == 0 || line.at(bi - 1) != '\\') &&
+      citation_range_at(line, bi) {
+      has_bare_label = true
+    }
+    bi = bi + 1
+  }
+  (has_citation_link, has_bare_label)
+}
+
+///|
+/// The fence opening run at the start of a trimmed line:
+/// `(fence_char, run_length)`, or `(0, 0)` when the line does not open a
+/// fenced code block. Mirrors the audit's `build_markdown_view` rule.
+fn citation_fence_open(trimmed : String) -> (Int32, Int32) {
+  let n = trimmed.length()
+  if n < 3 {
+    return (0, 0)
+  }
+  let first = trimmed.at(0).to_int()
+  if first != 96 && first != 126 {
+    return (0, 0)
+  }
+  let mut run = 0
+  while run < n && trimmed.at(run).to_int() == first {
+    run = run + 1
+  }
+  if run < 3 {
+    return (0, 0)
+  }
+  (first, run)
+}
+
+///|
+/// CommonMark fence closure: only a run of the same fence character with at
+/// least the opening length (and only whitespace after it) closes the fence.
+/// A literal triple-backtick line inside a four-backtick code block therefore
+/// never toggles the fence.
+fn citation_fence_closes(
+  trimmed : String,
+  fence_char : Int32,
+  fence_len : Int32,
+) -> Bool {
+  let n = trimmed.length()
+  let mut run = 0
+  while run < n && trimmed.at(run).to_int() == fence_char {
+    run = run + 1
+  }
+  if run < fence_len {
+    return false
+  }
+  let mut rest = run
+  while rest < n {
+    let code = trimmed.at(rest).to_int()
+    if code != 32 && code != 9 {
+      return false
+    }
+    rest = rest + 1
+  }
+  true
+}
+
+///|
+/// Rendered body lines of `markdown`: the leading frontmatter block and every
+/// fenced code block are dropped, matching what the citation audit ignores.
+///
+/// Fences are tracked by character and opening length (CommonMark rule), so a
+/// code block whose literal text contains ``` lines (rendered by the system
+/// with a longer fence) never leaks its interior into resolver inference.
+fn citation_body_lines(markdown : String) -> Array[String] {
+  let lines : Array[String] = []
+  for raw in markdown.split("\n") {
+    lines.push(raw.to_owned())
+  }
+  let out : Array[String] = []
+  let mut i = 0
+  if lines.length() > 0 && lines[0].trim().to_owned() == "---" {
+    let mut close = -1
+    let mut fm = 1
+    while fm < lines.length() {
+      if lines[fm].trim().to_owned() == "---" {
+        close = fm
+        break
+      }
+      fm = fm + 1
+    }
+    // An unterminated leading fence is not frontmatter for the audit either:
+    // only a closed block is skipped.
+    if close >= 0 {
+      i = close + 1
+    }
+  }
+  let mut in_fence = false
+  let mut fence_char = 0
+  let mut fence_len = 0
+  while i < lines.length() {
+    let trimmed = lines[i].trim().to_owned()
+    if !in_fence {
+      let (ch, run) = citation_fence_open(trimmed)
+      if run >= 3 {
+        in_fence = true
+        fence_char = ch
+        fence_len = run
+      } else {
+        out.push(lines[i])
+      }
+    } else if citation_fence_closes(trimmed, fence_char, fence_len) {
+      in_fence = false
+      fence_char = 0
+      fence_len = 0
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// Resolver used to audit one rendered page when the workspace does not record
+/// the original `--source-links` policy (state schema v1 has no such field).
+///
+/// ADR-010 §F page shapes:
+///   * only bare `path:Lstart-Lend` labels: `none` (`--source-links none`);
+///   * at least one citation-shaped link: `relative` with the depth-aware
+///     prefix the generator used. Remote links and mixed bare/link pages fail
+///     closed here because the CLI cannot reconstruct a remote base/commit and
+///     cannot audit mixed shapes as clean;
+///   * no citation token at all: `relative` (the audit then reports missing
+///     sources for any IR citation).
+fn citation_audit_resolver_for_page(
+  markdown : String,
+  out_dir_depth : Int32,
+  page_dir_depth : Int32,
+) -> Result[@document.LinkResolver, @document.DocumentError] {
+  let mut has_citation_link = false
+  let mut has_bare_label = false
+  for line in citation_body_lines(markdown) {
+    let (link, bare) = citation_line_shape(line)
+    if link {
+      has_citation_link = true
+    }
+    if bare {
+      has_bare_label = true
+    }
+  }
+  if !has_citation_link && has_bare_label {
+    @document.LinkResolver::make(@document.SourceLinkMode::NoLinks)
+  } else {
+    let prefix = @document.relative_source_prefix(out_dir_depth, page_dir_depth)
+    @document.LinkResolver::make(
+      @document.SourceLinkMode::Relative,
+      relative_prefix=prefix,
+    )
+  }
+}
+
+///|
+/// Rendered-citation audit errors for one content page (ADR-010 §F, additive).
+///
+/// Rebuilds the check from the page IR sidecar, the rendered Markdown and the
+/// caller's evidence pool, and returns one stable
+/// `"<code> at <location>: <detail>"` line per blocking finding in the
+/// audit's deterministic order (empty when the page is clean). Warnings are
+/// ignored.
+///
+/// The resolver is inferred from the rendered page
+/// ([citation_audit_resolver_for_page]) because workspace state schema v1 does
+/// not record the original `--source-links` policy; remote links cannot be
+/// reconstructed by the CLI and therefore fail closed as mismatches. An
+/// unparseable IR sidecar returns `[]`: that page is already reported
+/// `unverified` by the reference/frontmatter paths.
+///
+/// `out_dir_depth` is the `--out` depth and `page_dir_depth` the page
+/// file's directory depth below that root, so relative citations are checked
+/// against exactly the prefix the generator rendered with. `page_path` is the
+/// caller's output-tree page identity (the CLI prefixes diagnostics with it).
+pub fn rendered_citation_errors_for_page(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  out_dir_depth : Int32,
+  page_dir_depth : Int32,
+) -> Array[String] {
+  let _ = page_path
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(_) => return []
+  }
+  let resolver = match
+    citation_audit_resolver_for_page(markdown, out_dir_depth, page_dir_depth) {
+    Ok(value) => value
+    Err(_) => return []
+  }
+  let report = @document.validate_rendered_citations(
+    ir, markdown, evidence, resolver,
+  )
+  let out : Array[String] = []
+  for issue in report.errors() {
+    out.push(
+      issue.code().to_string() +
+      " at " +
+      issue.location() +
+      ": " +
+      issue.detail(),
+    )
   }
   out
 }

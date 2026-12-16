@@ -46,11 +46,14 @@ pub let workspace_state_schema_version : Int32 = 1
 ///|
 /// The page-generation protocol version recorded in state.
 ///
-/// The page IR / generation prompt protocol is versioned as page-json@1
-/// (architecture section 5.2 / 7.1). It is part of the generation-policy hash
-/// so a protocol change invalidates the recorded provenance without touching
-/// the state schema major.
-pub let workspace_state_prompt_version : String = @usecases.page_protocol_version
+/// The PageIr schema (page-json@1) combined with the rendered-citation
+/// contract (citation-render@1) is the only publishable page protocol
+/// (ADR-010 §G); it is part of the generation-policy hash and every page
+/// fingerprint, so a protocol change invalidates the recorded provenance
+/// without touching the state schema major. Historical tokens
+/// (`page-json@1`, `markdown-fallback@1`) still decode so the CLI can gate
+/// upgrades explicitly, but no new state is ever written with them.
+pub let workspace_state_prompt_version : String = @document.OutputFormat::PageJson.protocol_version()
 
 ///|
 /// The index schema version recorded in state (product-spec section 8.4).

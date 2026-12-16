@@ -475,7 +475,8 @@ pub fn[
             let _ = scheduler.dag().cancel_node(node_id)
             warnings.push(
               page_label(page_plan) +
-              ": model output withheld (validation-failed)",
+              ": model output withheld (validation-failed)" +
+              blocking_validation_diagnostic(processed.validation_items),
             )
             regenerated.push(failed_validation_page(page_plan, processed))
             emit_progress(
@@ -2132,7 +2133,8 @@ pub fn[
             let _ = scheduler.dag().cancel_node(node_id)
             warnings.push(
               page_label(page_plan) +
-              ": model output withheld (validation-failed)",
+              ": model output withheld (validation-failed)" +
+              blocking_validation_diagnostic(processed.validation_items),
             )
             regenerated.push(failed_validation_page(page_plan, processed))
             // ADR-010 §E: a page withheld by the post-render gate (contract,

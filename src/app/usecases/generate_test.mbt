@@ -1408,6 +1408,40 @@ test "generate ranks relevant evidence first with deterministic fenced headers" 
 }
 
 ///|
+test "generate prompt declares the page contract the gate enforces" {
+  // Regression guard for the all-withheld real-model run: the DocKind skeleton
+  // (H1/TOC, required H2 sections and order, appendix container, minimum body
+  // length, diagram evidence) is system-enforced. A prompt that stays silent
+  // about it makes the model invent its own headings, the template moves that
+  // content into the appendix and the required sections keep placeholders, so
+  // the counted body is ~0 and every page is withheld by `contract_too_short`.
+  // The fixture repository root is planned as the Architecture page.
+  let user = gen_ranking_user()
+  assert_true(
+    user.contains("Page structure contract"),
+    msg="prompt declares the page structure contract",
+  )
+  for section in @document.DocKind::Architecture.required_sections() {
+    assert_true(
+      user.contains(section),
+      msg="prompt names the required architecture section: " + section,
+    )
+  }
+  assert_true(
+    user.contains(@document.DocKind::Architecture.min_chars().to_string()),
+    msg="prompt states the architecture minimum body length",
+  )
+  assert_true(
+    user.contains(@document.appendix_section_title()),
+    msg="prompt names the appendix container for extra content",
+  )
+  assert_true(
+    user.contains("every mermaid block must carry at least one evidence_id"),
+    msg="prompt states the diagram evidence rule",
+  )
+}
+
+///|
 test "generate coverage distinguishes indexed files from cited files" {
   let git = gen_git([
     gen_file(
@@ -2126,6 +2160,37 @@ test "generate withholds a PageJson page that fails the page contract" {
   assert_true(
     rendered.validation().total_errors() >= 1L,
     msg="contract error appears in the report summary",
+  )
+}
+
+///|
+test "withheld page warning names the blocking validation code" {
+  // The bare `validation-failed` label is undiagnosable: the all-failed run
+  // surfaces only the LAST warning as its provider-error detail, so the
+  // blocking code must travel with the warning itself. Codes only -- never
+  // model prose, paths or line numbers.
+  let model = WithholdFirstModel::make_short_contract_first(model_caps())
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "contract failure on one page still yields a partial report",
+  )
+  assert_true(
+    gen_contains(
+      report.warnings,
+      "output withheld (validation-failed) [contract:contract_too_short",
+    ),
+    msg="withhold warning carries the blocking code: " +
+      report.warnings.join(" | "),
   )
 }
 

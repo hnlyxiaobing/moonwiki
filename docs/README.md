@@ -12,7 +12,7 @@
 | [development-guide.md](development-guide.md) | 开发指南：依赖红线摘要、DSH 协作方式、门禁命令、测试与提交纪律、Windows 工程坑位 | 开始任何代码改动前 |
 | [operations-and-release.md](operations-and-release.md) | 运行与维护：安装、配置信任域与凭据、产物与状态布局、反馈通道、退出码、发布流程、恢复与排障 | 部署、发布、排障、容器/CI 集成 |
 | [project-status.md](project-status.md) | 当前状态：已实现能力、已验证证据、初审驳回三点对账与对外说明要点、已知偏差/边界、`unverified` 清单、下一步路线图 | 需要知道“现在做到哪、还剩什么” |
-| [decisions.md](decisions.md) | 已裁决决策记录（ADR 摘要）：embedding 推迟、SPI 冻结、默认 PageJson、契约门禁、`--out` 深度、发布矩阵、ADR-010 引用可核对硬约束（渲染契约/审计/旧协议失效）等 | 需要理解某个设计为何如此 |
+| [decisions.md](decisions.md) | 已裁决决策记录（ADR 摘要）：embedding 推迟、SPI 冻结、默认 PageJson、契约门禁、`--out` 深度、发布矩阵、ADR-010 引用可核对硬约束（渲染契约/审计/旧协议失效）、ADR-011 提示词页内契约与扣留诊断等 | 需要理解某个设计为何如此 |
 | [moonwiki-application.md](moonwiki-application.md) | 项目申报书：项目背景、生态位、应用场景与参考项目取舍 | 对外介绍或申报材料 |
 
 ## 冻结文档说明

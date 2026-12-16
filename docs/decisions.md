@@ -296,3 +296,30 @@ pub fn validate_rendered_citations(
 - 已知边界：CLI `mw validate` 因 state schema v1 未记录 `--source-links` 原始策略，按页面形状推断 resolver（仅裸 label → `none`；含引用链接 → `relative`；remote 或混合形状 fail closed 记 mismatch）；`--source-links remote` 在 CLI 仍因缺少 commit/base 被拒（API 层可用）；审计不单独强制页首/节末来源行存在（只强制逐 block 可见来源与全局覆盖）；正文（非围栏、非 frontmatter、非合法链接目标）出现 `#L<digit>` 形状文本会触发 `citation_id_leaked`；手工修改页面若删改引用，`validate --strict` 与普通 `validate` 可能报 `citation_missing` 等（需保留有效引用或重新生成）；审计性能/超大页面未基准；测试夹具适配器补齐契约不代表真实模型通过率。
 - 仍为 `unverified`：真实模型在 PageJson + 渲染引用审计契约下的契约通过率、审计通过率、行号准确率、成本与延迟；remote 产物 `validate` 的真实链路；三平台 0.1.5 release CI 与 GitHub Release 附件；macOS arm64 本地复核；审计性能与大规模页面。完整清单见 [project-status.md](project-status.md) §6。
 
+## ADR-011：提示词声明页内契约与扣留诊断（v0.1.6）
+
+### 背景
+
+2026-12-16 首次用真实 provider（deepseek-chat）对默认 PageJson 协议运行 `mw generate`，结果整批 0 成功页，唯一终端输出是 `error: spi: provider error: src/core/retrieval: model output withheld (validation-failed)`；不落 report，无法知道命中了哪条门禁。代码级根因有两个：
+
+1. **契约不可见**：`DocKind` 的必需 H2 章节与顺序、`补充说明` 附录容器、必需章节字数下限、来源数与图证据要求全部由系统模板与 `validate_page_contract` 强制执行，但请求只下发 PageIr schema，从未在提示词中声明这些规则。模型自造章节被 `apply_page_template` 整体迁入附录，必需章节只剩 `待补充：…` 占位且占位/附录都不计字数，`contract_too_short` 对每个 Module/Architecture 页必然命中；离线 self-run 假模型写死规范章节，掩盖了该信息缺口。
+2. **扣留不可诊断**：`validation-failed` warning 只有固定标签；整批全失败时 `generate`/CLI 以最后一条 warning 作为 provider error detail，且 `validation_items` 只留在内存对象中（`return Err` 早于 report/发布），终端看不到 code。
+
+### 裁定
+
+- **提示词声明契约**：`build_model_request` 在用户消息中由 `page_contract_prompt` 声明当前 `DocKind` 的页内契约（H1/TOC 由系统注入、必需 H2 及固定顺序、额外内容只进末尾 `补充说明` 的 H3、必需章节字数下限、Mermaid 必须带 evidence_id、证据含 ≥5 个不同路径时至少引用 5 个不同源文件）。契约必须在提示词中可见，门禁才具备可达性；不降低任何既有 blocking 阈值、不修改冻结文档。
+- **扣留诊断**：`validation-failed` warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，按 links → references → mermaid → frontmatter → contract 收集顺序），只含稳定分类/code/计数，不含模型正文、路径或行号；`generate` 与 `update`（完整/增量）共用。占位 Markdown `<!-- generation failed: output withheld: validation-failed -->` 与原 warning 子串保持不变，报告与状态语义不变。
+- **版本**：`moon.mod` / `CLI_VERSION` = **0.1.6**，作为补丁版本发布到 mooncakes；`0.1.5` 保持为 ADR-010 引用契约版本。
+
+### 影响与证据
+
+- 离线：新增 2 项回归（提示词声明契约、扣留 warning 携带 blocking code），`moon test` **1789 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**、依赖审计 24 packages / 0 violations。
+- 真实链路（deepseek-chat，2026-12-16）：25 页计划下 11 个 package 页落盘并通过 links/references（含审计）/mermaid/frontmatter/contract；6 页扣留并带诊断后缀（`malformed-json`×3、`[references:citation_id_leaked x1]`×2、`[contract:contract_too_short x1]`×1）；8 页因预算上限未尝试（`cost_capped`）。修复前该仓库整批 0 成功页。
+- 设计细节同步见 [wiki-generation-design.md](wiki-generation-design.md) §4.1/§5.1；状态与残余失败模式见 [project-status.md](project-status.md) §4/§5/§6。
+
+### 边界与未验证
+
+- `malformed-json` 尚未区分“真实非法 JSON”与“单次输出上限截断”：请求不发送 `max_tokens`，provider 默认上限生效，适配器声明的 caps 仍为保守占位值；截断诊断与按页面契约设置可配置输出预算是下一步（见 project-status §7）。
+- `citation_id_leaked`、`contract_too_short` 在真实模型上仍会偶发；全量 25 页真实通过率、重复运行稳定性与审计误报/漏报率仍为 `unverified`。
+- 提示词文本变更不进入 `prompt_version`/`generation_policy_hash`：已存在工作区不会因本版本自动失效旧页（`generate` 全量重生成不受影响）；如需强制统一，使用 `mw update --force` 或重建 state。
+

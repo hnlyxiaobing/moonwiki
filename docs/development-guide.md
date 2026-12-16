@@ -56,7 +56,7 @@ moon run scripts/gate.mbtx --coverage-max 1000   # 可选：uncovered 上限棘�
 moon fmt                                   # 先格式化；判据是下一行
 moon fmt --check                           # 必须项目级、不带路径参数
 moon check --deny-warn                     # 警告即错误
-moon test                                  # 全仓离线测试（当前 1787 passed）
+moon test                                  # 全仓离线测试（当前 1789 passed）
 moon test --target native
 moon run scripts/audit_deps.mbtx           # packages=24 violations=0
 moon bench -p benchmarks --release         # 性能微基准

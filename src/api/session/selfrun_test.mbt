@@ -193,8 +193,8 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     msg="all validation families ran under PageJson",
   )
   assert_true(
-    rendered.tool_version() == "moonwiki 0.1.5",
-    msg="default tool version matches the 0.1.5 release candidate",
+    rendered.tool_version() == "moonwiki 0.1.6",
+    msg="default tool version matches the 0.1.6 release candidate",
   )
   assert_true(rendered.commit() == None, msg="local source has no commit")
   assert_true(
@@ -639,8 +639,8 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     msg="all five validation families ran",
   )
   assert_true(
-    rendered.tool_version() == "moonwiki 0.1.5",
-    msg="default tool version matches the 0.1.5 release candidate",
+    rendered.tool_version() == "moonwiki 0.1.6",
+    msg="default tool version matches the 0.1.6 release candidate",
   )
   let cov = rendered.coverage()
   assert_true(

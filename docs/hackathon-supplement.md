@@ -65,7 +65,7 @@ Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之�
 
 ## 发布候选与边界
 
-- 本地候选校验：`moon run scripts/release.mbtx -- all` PASS；归档 `_build/release/dist/mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`；解压自检 `mw version` 输出 `moonwiki 0.1.5`，并在本地 git fixture 上离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。
+- 本地候选校验：`moon run scripts/release.mbtx -- all` PASS；归档 `_build/release/dist/mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次构建；整合后主工作区重跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`；zip 含构建时间戳，摘要随重建变化，以实际 `SHA256SUMS` 为准）；解压自检 `mw version` 输出 `moonwiki 0.1.5`，并在本地 git fixture 上离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。
 - 尚未执行：`moon publish`、打 tag `v0.1.5`、三平台 release CI、GitHub Release 附件上传（均需用户授权）。本文不宣称 0.1.5 已发布。
 - 不夸大：离线证据（门禁、验收夹具、审计负例、旧 state 升级、markdown exit 2）证明契约与门禁逻辑；真实模型在 PageJson + 审计契约下的契约通过率、审计通过率与行号准确率尚未实测，已在 [project-status.md](project-status.md) §6 标为 `unverified`。
 - 完整实现结论与提交范围见 [decisions.md](decisions.md) 文末“实现结论（2026-12-16）”；能力、限制与下一步见 [project-status.md](project-status.md)。

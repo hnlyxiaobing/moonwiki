@@ -6,7 +6,7 @@
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.5**（**本地发布候选，尚未发布**：未 `moon publish`、未打 tag、未上传 GitHub Release 附件；发布需用户授权）。mooncakes 最近已发布版本为 **0.1.4**（`hnlyxiaobing/moonwiki@0.1.4`，registry 200 OK，提交 `8913687`）。
 - 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1786 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
-- 发布候选（本地，当前平台 Windows x86_64）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。
+- 发布候选（本地，当前平台 Windows x86_64）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次本地构建；整合后主工作区复跑 `release.mbtx -- all` 再次 PASS，归档大小相同、`SHA256SUMS` 为 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6  mw-0.1.5-windows-x86_64.zip`；zip 条目含构建时间戳，摘要随重建变化，发布/核对以实际 `SHA256SUMS` 为准）；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档写入后重跑）：exit 0，`eligible_files=635`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility` 覆盖不足警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
 - ADR-010 引用契约迭代（2026-12-16）已落地：唯一 PageJson + 渲染后引用审计 + Markdown 退役 + 旧协议 state 升级/`--force` 门；WP1–WP4、WP2b/WP3b/WP3c 测试迁移与 WP5 文档/版本/发布候选见 [decisions.md](decisions.md) 文末“实现结论（2026-12-16）”。
@@ -53,7 +53,7 @@
 - 审计负例（4 个 `citation_*` code）：label 行号错配 → `citation_mismatch`；label 去行号 → `citation_line_missing`；anchor 错配 → `citation_mismatch`；删 claim 引用 / 删全部引用 / 用伪造引用替换真实引用 → `citation_missing`；池内未 IR 引用带行号来源 / fake 路径 → `citation_mismatch`；正文裸 evidence id 或 `#L` 锚点 → `citation_id_leaked`。
 - CLI 审计专属负例：6 类“links/references/contract/mermaid/frontmatter 全部仍通过、仅渲染审计拒绝”的篡改（label 行号错配、label 去行号、删 claim 行内引用、删全部引用、正文裸 evidence id、伪造池内未 IR 引用）与 anchor 篡改（`#L12-L18` → `#L12-L19`）在 `mw validate --strict` 与普通 `mw validate` 均 **exit 6**，stderr 含 `error: citation: overview/overview.md: <code> at <location>: <detail>`，JSON `is_ok: false` / `error_pages: 1`；恢复干净页后 strict exit 0。
 - Markdown 退役与旧 state：`--output-format markdown` 在 generate/update 均 **exit 2**、模型 0 调用、无产物（含 WP3 follow-up 的真实入口预检）；旧协议 state（`prompt_version = "page-json@1"`）无人工修改时 update/generate 自动重生成并写 `page-json@1+citation-render@1`；人工修改旧协议页未 `--force` 时 update/generate 均 exit 2、模型 0 调用、人工内容与旧 state 保留，`--force` 后重生成；审计失败页在生成/增量更新中扣留并记 `failed` outcome。
-- 发布候选（本地，不发布）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`）；解压自检 `extracted version: moonwiki 0.1.5`、fixture 上离线 `generate --dry-run --json` 通过（`exit_status=0, plan_total=2`）且未写 fixture。
+- 发布候选（本地，不发布）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`；整合后主工作区重跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`，zip 含构建时间戳、摘要随重建变化，以实际 `SHA256SUMS` 为准）；解压自检 `extracted version: moonwiki 0.1.5`、fixture 上离线 `generate --dry-run --json` 通过（`exit_status=0, plan_total=2`）且未写 fixture。
 - 测试迁移（WP2b/WP3b/WP3c）：旧 Markdown 夹具迁移为 PageJson 或“拒绝/扣留”断言；PageJson 夹具适配器仅存在于 `*_test.mbt`；eval 离线 fixture/replay 迁移到 PageJson 与审计协议；未删除测试或弱化断言（WP6 复核）。
 
 **既有离线证据（2026-12-15 及之前，仍有效）**
@@ -113,6 +113,7 @@
 **版本与发布**
 
 - `0.1.5` 仅为本地发布候选：只在当前平台（Windows x86_64）完成本地 `release.mbtx -- all`；尚未 `moon publish`、未打 tag、未运行三平台 release CI、未上传 GitHub Release 附件；mooncakes 最近已发布版本为 `0.1.4`。
+- 本地 release 归档为 zip（含条目时间戳）：0.1.5 两次本地构建的 `SHA256SUMS` 摘要不同（`c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f` 与 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`，归档同为 1,126,923 字节）；跨构建字节摘要不保证一致，发布/核对以随附 `SHA256SUMS` 为准。
 - macOS x86_64 无预编译产物（官方工具链不支持 `Darwin x86_64`）；无代码签名/notarization/包管理器分发；不声明 bit-for-bit 可复现构建。
 - 发布 workflow 只产出 artifact（保留 7 天）；GitHub Release 附件上传为人工步骤，仓库文档中没有 v0.1.4 附件上传完成记录，v0.1.5 附件尚未上传。
 - VS Code 插件（v0.2）与 MCP（v0.3）未实现；embedding/hybrid 推迟到 v0.2（`--embed` 确定性拒绝 exit 2）。

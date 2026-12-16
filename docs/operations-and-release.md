@@ -110,7 +110,7 @@ wiki/
 
 **版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。当前两者均为 `0.1.5`。
 
-**当前发布状态（2026-12-16）**：`0.1.4` 已发布到 mooncakes（提交 `8913687` 记录 registry 200 OK 与校验和）；`0.1.5` 为本地发布候选（含 ADR-010 引用契约），已完成本地 `moon run scripts/release.mbtx -- all` 构建/自检（当前平台 Windows x86_64；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`），自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 dry-run `exit_status=0, plan_total=2`；`SHA256SUMS` 内容为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`），**尚未** `moon publish`、打 tag、运行三平台 release CI 或上传 GitHub Release 附件；这些动作均需用户授权。
+**当前发布状态（2026-12-16）**：`0.1.4` 已发布到 mooncakes（提交 `8913687` 记录 registry 200 OK 与校验和）；`0.1.5` 为本地发布候选（含 ADR-010 引用契约），已完成本地 `moon run scripts/release.mbtx -- all` 构建/自检（当前平台 Windows x86_64；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节）；WP5 首次构建 `SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`，整合后主工作区复跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`——zip 含构建时间戳、摘要随重建变化，以实际 `SHA256SUMS` 为准；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 dry-run `exit_status=0, plan_total=2`），**尚未** `moon publish`、打 tag、运行三平台 release CI 或上传 GitHub Release 附件；这些动作均需用户授权。
 
 发布脚本 `scripts/release.mbtx`（无网络、无模型调用、无凭据）：
 

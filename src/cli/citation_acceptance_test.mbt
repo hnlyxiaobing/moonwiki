@@ -12,13 +12,16 @@
 // generated_at (1970-01-01T00:00:00Z), in-memory FakeFileSystem, captured stdio
 // and a scripted replay model. No clock, network, real provider or temp file.
 //
-// Wave 1: on-disk fixture manifest, default PageJson generate publishing the
-// expected page, no bare evidence id, report not_run empty, state prompt
-// version, strict validate exit 0 and a tampered anchor failing with exit 6.
-// Wave 2 (after WP1/WP2/WP3 merge; tracked on task-2): --output-format markdown
-// exit 2 with zero model calls / zero artifacts, tampered label line and removed
-// citation failing strict validate with exit 6 + error: citation: diagnostics,
-// and the old-protocol state gate (auto-regenerate without manual edits; exit 2
+// Wave 1/2a: on-disk fixture manifest, default PageJson generate publishing the
+// expected page (including **代码来源** / **列表来源**), no bare evidence id,
+// report not_run empty, state prompt token page-json@1+citation-render@1, strict
+// validate exit 0 and a tampered anchor failing with exit 6.
+// Wave 2b (after WP2/WP3 merge; tracked on task-2): --output-format markdown
+// exit 2 with zero model calls / zero artifacts; audit-specific tamper cases
+// that keep links/references valid and fail only the rendered-citation audit
+// (label line, label without range, removed block citation, bare evidence id,
+// forged pool/fake citation) with error: citation: diagnostics and exit 6; and
+// the old-protocol state gate (auto-regenerate without manual edits; exit 2
 // requiring --force when a manual edit would otherwise preserve a stale page).
 
 // ---------------------------------------------------------------------------
@@ -32,10 +35,10 @@ const CA_CLI_BASE : String = "scripts/testdata/citation_acceptance/"
 const CA_CLI_LEDGER_LINK : String = "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)"
 
 ///|
-const CA_CLI_EXPECTED_CHECKSUM : String = "776457485"
+const CA_CLI_EXPECTED_CHECKSUM : String = "198429724"
 
 ///|
-const CA_CLI_EXPECTED_BODY_CHECKSUM : String = "497567921"
+const CA_CLI_EXPECTED_BODY_CHECKSUM : String = "245299594"
 
 ///|
 fn ca_cli_repo_files() -> Array[String] {
@@ -459,16 +462,16 @@ test "citation acceptance CLI: on-disk fixture and expected page match the fixed
   }
   let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
   assert_true(
-    ca_cli_count_lines(expected) == 92,
+    ca_cli_count_lines(expected) == 96,
     msg="expected page line count " +
       ca_cli_count_lines(expected).to_string() +
-      " != 92",
+      " != 96",
   )
   assert_true(
-    ca_cli_bytes(expected).length() == 6104,
+    ca_cli_bytes(expected).length() == 6238,
     msg="expected page bytes " +
       ca_cli_bytes(expected).length().to_string() +
-      " != 6104",
+      " != 6238",
   )
   assert_true(
     ca_cli_checksum(expected) == CA_CLI_EXPECTED_CHECKSUM,
@@ -536,6 +539,18 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     msg="citation source line present",
   )
   assert_true(
+    page.contains(
+      "**代码来源**：[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)",
+    ),
+    msg="code source line present (ADR-010 C)",
+  )
+  assert_true(
+    page.contains(
+      "**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)",
+    ),
+    msg="list source line present (ADR-010 C)",
+  )
+  assert_true(
     page.contains("generated_at: \"1970-01-01T00:00:00Z\""),
     msg="generated_at is the deterministic placeholder",
   )
@@ -575,9 +590,13 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     state.pages[0].page_id == "overview",
     msg="state page id is overview",
   )
+  // ADR-010 §G: the page protocol token carries the citation render contract
+  // version; new state never records the old page-json@1 / markdown-fallback@1
+  // token again.
   assert_true(
-    state.prompt_version == @session.workspace_state_prompt_version,
-    msg="state prompt_version matches the current workspace protocol",
+    state.prompt_version == "page-json@1+citation-render@1",
+    msg="state prompt_version records page-json@1+citation-render@1, got " +
+      state.prompt_version,
   )
   // Strict validate over the published wiki exits 0.
   let (io2, out2, err2) = @cli.capturing_stdio()
@@ -662,11 +681,22 @@ test "citation acceptance CLI: tampered anchor fails strict validate with exit 6
 }
 
 // ---------------------------------------------------------------------------
-// Wave 2 additions (after WP1/WP2/WP3 merge; tracked on task-2):
+// Wave 2b additions (after WP2/WP3 merge; tracked on task-2). Each tamper keeps
+// links + references + page contract passing, so only the rendered-citation
+// audit can reject it; assert exit 6 and stderr containing error: citation:
+// (plus the citation_* code when the CLI prints it):
+//   * label line mismatch: [src/ledger.mbt:L1-L11](../../src/ledger.mbt#L12-L18)
+//     (href stays allowlisted) -> citation_mismatch;
+//   * label without line range: [src/ledger.mbt](../../src/ledger.mbt#L12-L18)
+//     -> citation_line_missing;
+//   * removed claim inline citation (header/section sources kept) and removed
+//     all citations -> citation_missing;
+//   * bare evidence id / #Lx-Ly anchor injected in non-fenced body text
+//     -> citation_id_leaked;
+//   * forged citation to pool-only evidence (src/ledger.mbt:L1-L11) or to
+//     src/fake.mbt -> citation_mismatch.
 //   * --output-format markdown: parse/run rejects with exit 2, message
 //     "Markdown 仅作为 PageJson 的渲染产物存在", zero model calls, empty FS;
-//   * tampered label line (href unchanged) and deleted inline citation: strict
-//     validate exits 6 with error: citation: diagnostics;
 //   * old-protocol state (state.prompt_version rewritten to page-json@1 plus
 //     stale page fingerprints): no manual edit auto-regenerates under the new
 //     protocol; a manual edit without --force exits 2 and asks for

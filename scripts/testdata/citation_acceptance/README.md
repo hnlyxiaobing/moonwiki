@@ -55,7 +55,7 @@ scripts/testdata/citation_acceptance/
 | `src/storage.mbt` | 30 | 516 | `607652512` |
 | `src/report.mbt` | 18 | 468 | `431926559` |
 | `src/entry.mbt` | 12 | 335 | `545367464` |
-| `expected/overview.md` | 92 | 6104 | `776457485`（正文 `497567921`） |
+| `expected/overview.md` | 96 | 6238 | `198429724`（正文 `245299594`） |
 
 校验和为多项式滚动哈希：对每个 Unicode 标量值 `h = (h * 131 + (code + 128)) mod 1_000_000_007`。
 
@@ -63,10 +63,17 @@ scripts/testdata/citation_acceptance/
 
 - `src/app/usecases/citation_acceptance_test.mbt`：app 包的 blackbox 测试无法 import
   文件系统，因此内嵌了 `repo/` 的逐行镜像，并用上表断言行数/字节/校验和；渲染正文的
-  校验和必须等于 `expected/overview.md` 的正文校验和。
+  校验和必须等于 `expected/overview.md` 的正文校验和。除生成/回放/旧协议用例之外，该
+  测试还直接调用 `@document.validate_rendered_citations`，对生成页做正向审计并覆盖
+  label 行号错配、label 缺行号、anchor 错配、删引用、伪造引用与裸 evidence id 负例。
 - `src/cli/citation_acceptance_test.mbt`：CLI 测试进程 cwd 为模块根，直接读取磁盘上的
   `repo/`、`replay/overview.json` 与 `expected/overview.md`，断言同一份清单校验和，
-  并断言默认 generate 生成的页面与 `expected/overview.md` 逐字节一致。
+  并断言默认 generate 生成的页面与 `expected/overview.md` 逐字节一致、严格校验退出码 0、
+  篡改 anchor 后严格校验退出码 6。仅渲染审计能拒绝的 CLI 负例（label 行号、缺行号、删引用、
+  裸 id、伪造引用）与旧协议 state 的 `--force` 门禁在 WP2/WP3 合并后补齐（Wave 2b）。
+- `expected/overview.md` 含全部 evidence-bearing block 的可见来源：claim/callout 行内引用、
+  mermaid/table/code/list 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`、
+  citation 的 `**来源**`，以及页首 `**本文引用的文件**` 与每节末尾 `**本节来源**`。
 - 两端共同锚定同一份内容：修改夹具必须同时更新镜像、replay 响应、expected 页面与文档。
 
 ## 维护规则

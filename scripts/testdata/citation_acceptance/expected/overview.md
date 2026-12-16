@@ -72,6 +72,8 @@ fn main {
 }
 ```
 
+**代码来源**：[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)
+
 > 警告：本仓库只用于离线验收：不要写入真实凭据或私有源码，也不要把夹具输出当作真实项目文档。[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)
 
 **本节来源**：[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)
@@ -86,6 +88,8 @@ fn main {
 2. 运行生成命令，默认输出协议为 PageJson，产物落在本地 wiki 目录。
 3. 运行严格校验命令，正常情况下期望退出码 0。
 4. 篡改页面中的引用行号或删除引用后再次运行严格校验，期望退出码 6。
+
+**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)
 
 **来源**：[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 

@@ -14,13 +14,17 @@
 // old-protocol generation fingerprint must never be carried forward silently.
 //
 // Wave 1 covers the fixture mirror and chunk invariants, default PageJson
-// generation, visible line-range citations for the blocks rendered at HEAD, no
-// bare evidence id, report not_run, replay byte determinism, legacy Markdown
-// output being withheld as malformed-json, stale-protocol regeneration, manual
-// edit preservation/--force and the validate use case. Rendered-citation audit
-// tamper cases (label line, anchor, removed citation), code/list source lines
-// and OutputFormat::Markdown rejection are added in Wave 2 once WP1/WP2/WP3
-// are merged; the CLI acceptance file carries the matching CLI-side cases.
+// generation, visible line-range citations, no bare evidence id, report not_run,
+// replay byte determinism, legacy Markdown output being withheld as
+// malformed-json, stale-protocol regeneration, manual edit preservation/--force
+// and the validate use case.
+// Wave 2a (WP1 merged) adds code/list source lines (ADR-010 C) and direct
+// @document.validate_rendered_citations positive + negative cases: label line
+// mismatch, label without a range, anchor mismatch, removed claim citation, bare
+// evidence id/anchor leak, and forged (pool-only / fake-path) citations.
+// Wave 2b (after WP2/WP3 merge) adds OutputFormat::Markdown rejection and the
+// CLI-level audit-specific / old-protocol state gate cases in
+// src/cli/citation_acceptance_test.mbt.
 
 // ---------------------------------------------------------------------------
 // Fixed acceptance identity and expected citation links
@@ -1191,6 +1195,19 @@ test "citation acceptance: default PageJson generate renders verified line-range
   )
   assert_true(
     markdown.contains(
+      "```moonbit\n" + CA_CODE + "\n```\n\n**代码来源**：" + CA_ENTRY_LINK,
+    ),
+    msg="code block renders **代码来源** with its citation (ADR-010 C)",
+  )
+  assert_true(
+    markdown.contains(
+      "4. 篡改页面中的引用行号或删除引用后再次运行严格校验，期望退出码 6。\n\n**列表来源**：" +
+      CA_README_LINK,
+    ),
+    msg="list block renders **列表来源** with its citation (ADR-010 C)",
+  )
+  assert_true(
+    markdown.contains(
       "**来源**：" + CA_REPORT_LINK + "、" + CA_FORMATTER_LINK,
     ),
     msg="citation block renders **来源** with both citations",
@@ -1257,7 +1274,7 @@ test "citation acceptance: default PageJson generate renders verified line-range
     msg="the L12-L18 citation repeats legally in header, claim, figure source and section summaries",
   )
   assert_true(
-    ca_checksum(ca_strip_frontmatter(markdown)) == "497567921",
+    ca_checksum(ca_strip_frontmatter(markdown)) == "245299594",
     msg="rendered body matches scripts/testdata/citation_acceptance/expected/overview.md",
   )
   // No bare evidence id (or anchor-shaped text) outside link targets, code fences
@@ -1575,6 +1592,11 @@ test "citation acceptance: stale-protocol provenance is regenerated, not carried
 }
 
 ///|
+/// App-level semantics for an old-protocol page with a manual edit: the
+/// incremental engine preserves the user's edit (pending regeneration + warning)
+/// unless --force is passed. The CLI persistence layer additionally refuses to
+/// carry an old-protocol manual edit forward without --force (exit 2); that gate
+/// is covered in src/cli/citation_acceptance_test.mbt (Wave 2b).
 test "citation acceptance: a manual edit on stale provenance is preserved unless --force" {
   let (baseline, _) = ca_run_live("acc-baseline-manual")
   let stale = "page-json@1:legacy-fingerprint"
@@ -1752,14 +1774,355 @@ test "citation acceptance: validate use case accepts the page and rejects a tamp
 }
 
 // ---------------------------------------------------------------------------
-// Wave 2 additions (after WP1/WP2/WP3 merge; tracked on task-2):
-//   * code/list blocks render **代码来源** / **列表来源** and the rendered
-//     citation audit accepts the generated page;
-//   * direct @document.validate_rendered_citations tamper cases: label line
-//     number, anchor line number, removed citation and bare evidence id;
-//   * OutputFormat::Markdown is rejected by generate/update (InvalidInput);
-//   * new protocol token carries citation-render@1 and page_protocol_version
-//     reflects it; page_dependency/fingerprint assertions follow WP2.
-// The CLI-level exit 2 / exit 6 / old-state cases live in
+// Wave 2: rendered-citation audit (ADR-010 §D) against the acceptance page
+//
+// The audit is a pure function of the templated PageIr, the actual rendered
+// Markdown, the page evidence pool and the resolver. Every tamper below is
+// applied to ONE claim citation so the page keeps legal links, valid IR
+// references and a full contract; only the audit can reject it.
+// ---------------------------------------------------------------------------
+
+///|
+fn ca_audit(
+  ir : @document.PageIr,
+  markdown : String,
+  pool : Array[@model.Evidence],
+  resolver : @document.LinkResolver,
+) -> @document.ValidationReport {
+  @document.validate_rendered_citations(ir, markdown, pool, resolver)
+}
+
+///|
+fn ca_audit_count(
+  report : @document.ValidationReport,
+  code : @document.ValidationCode,
+) -> Int32 {
+  let mut n = 0
+  for issue in report.errors() {
+    if issue.code() == code {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// Load the generated acceptance page's templated IR, markdown, evidence pool
+/// and relative resolver for direct audit tests.
+fn ca_audit_base() -> (
+  @document.PageIr,
+  String,
+  Array[@model.Evidence],
+  @document.LinkResolver,
+) {
+  let (report, _) = ca_run_live("acc-audit-base")
+  let page = report.pages[0]
+  let ir_json = match page.ir_json {
+    Some(value) => value
+    None => abort("acceptance page must carry IR")
+  }
+  let ir = match @document.PageIr::parse_json(ir_json) {
+    Ok(value) => value
+    Err(e) => abort("acceptance IR must parse: " + e.message())
+  }
+  let pool = ca_evidence_pool(report.snapshot)
+  let resolver = ca_resolver()
+  (ir, page.markdown, pool, resolver)
+}
+
+///|
+test "citation acceptance: rendered-citation audit accepts the generated page" {
+  let (ir, markdown, pool, resolver) = ca_audit_base()
+  let audit = ca_audit(ir, markdown, pool, resolver)
+  assert_true(
+    audit.is_ok(),
+    msg="clean acceptance page passes the rendered-citation audit: " +
+      audit.render(),
+  )
+  assert_true(
+    audit.errors().length() == 0,
+    msg="clean page has zero audit errors: " + audit.render(),
+  )
+  assert_true(
+    audit.warnings().length() == 0,
+    msg="the audit emits no warnings: " + audit.render(),
+  )
+  // Deterministic: the same inputs yield the same report.
+  let again = ca_audit(ir, markdown, pool, resolver)
+  assert_true(again == audit, msg="audit is deterministic for the same inputs")
+}
+
+///|
+test "citation acceptance: rendered-citation audit rejects label and anchor tampering" {
+  let (ir, markdown, pool, resolver) = ca_audit_base()
+  let claim = CA_C1 + CA_LEDGER_LINK
+  assert_true(markdown.contains(claim), msg="fixture claim citation is present")
+  // (1) Label line numbers changed while the href stays the legal L12-L18 anchor.
+  let wrong_label = markdown.replace_all(
+    old=claim,
+    new=CA_C1 + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L12-L18)",
+  )
+  assert_true(wrong_label != markdown, msg="wrong-label tamper applied")
+  let wrong_label_report = ca_audit(ir, wrong_label, pool, resolver)
+  assert_true(
+    !wrong_label_report.is_ok(),
+    msg="label line mismatch fails the audit: " + wrong_label_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      wrong_label_report,
+      @document.ValidationCode::CitationMismatch,
+    ) ==
+    1,
+    msg="label-only mismatch is citation_mismatch: " +
+      wrong_label_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      wrong_label_report,
+      @document.ValidationCode::CitationMissing,
+    ) ==
+    0,
+    msg="a wrong-but-present inline token is not reported missing: " +
+      wrong_label_report.render(),
+  )
+  assert_true(
+    wrong_label_report.errors().length() == 1,
+    msg="exactly one audit error for the label tamper: " +
+      wrong_label_report.render(),
+  )
+  assert_true(
+    wrong_label_report.errors()[0].location() ==
+    "markdown:citation[src/ledger.mbt:L1-L11]",
+    msg=wrong_label_report.errors()[0].location(),
+  )
+  // (2) Label loses its line range while the href keeps #L12-L18.
+  let no_range = markdown.replace_all(
+    old=claim,
+    new=CA_C1 + "[src/ledger.mbt](../../src/ledger.mbt#L12-L18)",
+  )
+  assert_true(no_range != markdown, msg="no-range-label tamper applied")
+  let no_range_report = ca_audit(ir, no_range, pool, resolver)
+  assert_true(
+    !no_range_report.is_ok(),
+    msg="label without line range fails the audit: " + no_range_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      no_range_report,
+      @document.ValidationCode::CitationLineMissing,
+    ) ==
+    1,
+    msg="label without :Lx-Ly is citation_line_missing: " +
+      no_range_report.render(),
+  )
+  assert_true(
+    ca_audit_count(no_range_report, @document.ValidationCode::CitationMismatch) ==
+    0 &&
+    ca_audit_count(no_range_report, @document.ValidationCode::CitationMissing) ==
+    0,
+    msg="missing line range is neither a mismatch nor a missing citation: " +
+      no_range_report.render(),
+  )
+  assert_true(
+    no_range_report.errors().length() == 1,
+    msg="exactly one audit error for the missing line range: " +
+      no_range_report.render(),
+  )
+  assert_true(
+    no_range_report.errors()[0].location() ==
+    "markdown:citation[src/ledger.mbt]",
+    msg=no_range_report.errors()[0].location(),
+  )
+  // (3) Anchor line numbers changed while the label stays L12-L18.
+  let wrong_anchor = markdown.replace_all(
+    old=claim,
+    new=CA_C1 + "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L19)",
+  )
+  assert_true(wrong_anchor != markdown, msg="wrong-anchor tamper applied")
+  let wrong_anchor_report = ca_audit(ir, wrong_anchor, pool, resolver)
+  assert_true(
+    !wrong_anchor_report.is_ok(),
+    msg="anchor line mismatch fails the audit: " + wrong_anchor_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      wrong_anchor_report,
+      @document.ValidationCode::CitationMismatch,
+    ) ==
+    1,
+    msg="anchor mismatch is citation_mismatch: " + wrong_anchor_report.render(),
+  )
+  assert_true(
+    wrong_anchor_report.errors().length() == 1,
+    msg="exactly one audit error for the anchor tamper: " +
+      wrong_anchor_report.render(),
+  )
+}
+
+///|
+test "citation acceptance: rendered-citation audit rejects removed and forged citations" {
+  let (ir, markdown, pool, resolver) = ca_audit_base()
+  // (4) Delete the claim's inline citation; header/section sources still cite it.
+  let removed = markdown.replace_all(old=CA_C1 + CA_LEDGER_LINK, new=CA_C1)
+  assert_true(removed != markdown, msg="claim-citation removal applied")
+  let removed_report = ca_audit(ir, removed, pool, resolver)
+  assert_true(
+    !removed_report.is_ok(),
+    msg="removed block citation fails the audit: " + removed_report.render(),
+  )
+  assert_true(
+    ca_audit_count(removed_report, @document.ValidationCode::CitationMissing) ==
+    1,
+    msg="removed inline citation is citation_missing: " +
+      removed_report.render(),
+  )
+  assert_true(
+    removed_report.errors().length() == 1,
+    msg="exactly one audit error for the removed citation: " +
+      removed_report.render(),
+  )
+  assert_true(
+    removed_report.errors()[0].location() == "blocks[4].evidence_ids[0]",
+    msg=removed_report.errors()[0].location(),
+  )
+  let anchor_text = "并重新运行完整门禁。"
+  assert_true(
+    markdown.contains(anchor_text),
+    msg="forgery insertion anchor present",
+  )
+  // (5a) Forged citation: pool evidence (L1-L11) that the page IR never cites.
+  let forged_pool = markdown.replace_all(
+    old=anchor_text,
+    new=anchor_text + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L1-L11)",
+  )
+  assert_true(forged_pool != markdown, msg="pool-not-cited forgery applied")
+  let forged_pool_report = ca_audit(ir, forged_pool, pool, resolver)
+  assert_true(
+    !forged_pool_report.is_ok(),
+    msg="forged pool citation fails the audit: " + forged_pool_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      forged_pool_report,
+      @document.ValidationCode::CitationMismatch,
+    ) ==
+    1,
+    msg="pool-but-not-IR citation is citation_mismatch: " +
+      forged_pool_report.render(),
+  )
+  assert_true(
+    forged_pool_report.errors().length() == 1,
+    msg="exactly one audit error for the forged pool citation: " +
+      forged_pool_report.render(),
+  )
+  // L1-L11 is offered to the model (it is in the evidence pool) but the page IR
+  // only cites L12-L18, so the valid-looking pool link is a mismatch for the
+  // same path; the link is not treated as a missing citation.
+  assert_true(
+    forged_pool_report.errors()[0]
+    .detail()
+    .contains("does not match the evidence") &&
+    forged_pool_report.errors()[0]
+    .detail()
+    .contains("expected src/ledger.mbt:L12-L18"),
+    msg=forged_pool_report.errors()[0].detail(),
+  )
+  // (5b) Forged citation to a path that is not in the evidence pool at all.
+  let forged_fake = markdown.replace_all(
+    old=anchor_text,
+    new=anchor_text + "[src/fake.mbt:L1-L2](../../src/fake.mbt#L1-L2)",
+  )
+  assert_true(forged_fake != markdown, msg="fake-path forgery applied")
+  let forged_fake_report = ca_audit(ir, forged_fake, pool, resolver)
+  assert_true(
+    !forged_fake_report.is_ok(),
+    msg="forged fake-path citation fails the audit: " +
+      forged_fake_report.render(),
+  )
+  assert_true(
+    ca_audit_count(
+      forged_fake_report,
+      @document.ValidationCode::CitationMismatch,
+    ) ==
+    1,
+    msg="fake-path citation is citation_mismatch: " +
+      forged_fake_report.render(),
+  )
+  assert_true(
+    forged_fake_report.errors()[0]
+    .detail()
+    .contains("does not match any evidence cited by the page IR"),
+    msg=forged_fake_report.errors()[0].detail(),
+  )
+}
+
+///|
+test "citation acceptance: rendered-citation audit rejects leaked evidence ids" {
+  let (ir, markdown, pool, resolver) = ca_audit_base()
+  let anchor_text = "并重新运行完整门禁。"
+  // (6) A bare evidence id in the body (not a fence, not a link target, not frontmatter).
+  let leaked_id = markdown.replace_all(
+    old=anchor_text,
+    new=anchor_text + "裸 src/ledger.mbt#L12-L18。",
+  )
+  assert_true(leaked_id != markdown, msg="bare-id injection applied")
+  let leaked_id_report = ca_audit(ir, leaked_id, pool, resolver)
+  assert_true(
+    !leaked_id_report.is_ok(),
+    msg="leaked evidence id fails the audit: " + leaked_id_report.render(),
+  )
+  assert_true(
+    ca_audit_count(leaked_id_report, @document.ValidationCode::CitationIdLeaked) ==
+    1,
+    msg="bare evidence id is citation_id_leaked: " + leaked_id_report.render(),
+  )
+  assert_true(
+    leaked_id_report.errors().length() == 1,
+    msg="exactly one audit error for the leaked id: " +
+      leaked_id_report.render(),
+  )
+  assert_true(
+    leaked_id_report.errors()[0].location() ==
+    "markdown:leak[src/ledger.mbt#L12-L18]",
+    msg=leaked_id_report.errors()[0].location(),
+  )
+  // (7) A bare anchor-shaped fragment in body text is also a leak.
+  let leaked_anchor = markdown.replace_all(
+    old=anchor_text,
+    new=anchor_text + "裸 #L12-L18 同样不应出现。",
+  )
+  let leaked_anchor_report = ca_audit(ir, leaked_anchor, pool, resolver)
+  assert_true(
+    ca_audit_count(
+      leaked_anchor_report,
+      @document.ValidationCode::CitationIdLeaked,
+    ) ==
+    1,
+    msg="bare #Lx-Ly anchor is citation_id_leaked: " +
+      leaked_anchor_report.render(),
+  )
+  assert_true(
+    leaked_anchor_report.errors().length() == 1,
+    msg="exactly one audit error for the leaked anchor: " +
+      leaked_anchor_report.render(),
+  )
+  assert_true(
+    leaked_anchor_report.errors()[0].location() == "markdown:leak[#L12-L18]",
+    msg=leaked_anchor_report.errors()[0].location(),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2b (after WP2/WP3 merge; tracked on task-2):
+//   * OutputFormat::Markdown is rejected by generate/update (InvalidInput) and
+//     the CLI rejects --output-format markdown with exit 2 before model/fs;
+//   * CLI strict validate wires this audit and emits error: citation:
+//     diagnostics; tamper cases (label line, label without range, removed
+//     citation, bare id, forged pool/fake citation) assert exit 6;
+//   * old-protocol state gate: auto-regenerate without manual edits; exit 2
+//     requiring --force when a manual edit would preserve a stale page.
+// App-level stale-protocol/manual-edit tests above keep the update_incremental
+// semantics (manual edit preserved + warning); the CLI --force gate lives in
 // src/cli/citation_acceptance_test.mbt.
 // ---------------------------------------------------------------------------

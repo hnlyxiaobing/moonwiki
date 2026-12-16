@@ -130,3 +130,64 @@ test "report to_json is flat and machine-parseable" {
   assert_true(j.contains("\"page_count\":"), msg="has page_count field")
   assert_true(j.contains("\"failures\":[]"), msg="has failures array")
 }
+
+///|
+/// ADR-010 migration: the builtin fixture must exercise the real PageJson
+/// publish gates, not merely produce deterministic placeholder pages. Every
+/// planned default-fixture page must be accepted with its PageJson IR sidecar,
+/// references + page-contract gates executed, and line-anchored citations
+/// rendered from the evidence ids that page's request actually offered.
+/// (`assess` alone would still see a half-withheld run as deterministic, so
+/// this test pins the migration's gate success.)
+test "builtin PageJson fixture publishes every planned page with audited citations" {
+  let opts = must_ok(@eval.make_options("eval-gates"), "opts")
+  let out = must_ok(@eval.run_recording(@eval.builtin_script(), opts), "run")
+  let report = out.report
+  assert_true(report.pages.length() >= 1, msg="planned pages produced")
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="every planned page passes the PageJson gates: " +
+      report.warnings.join(" | "),
+  )
+  assert_true(report.failed_count() == 0, msg="no withheld or failed pages")
+  assert_true(!report.partial, msg="a clean fixture run is not partial")
+  for page in report.pages {
+    assert_true(page.success, msg="page " + page.page_id + " succeeded")
+    assert_true(
+      page.validation_ok,
+      msg="page " + page.page_id + " passed validation",
+    )
+    assert_true(
+      page.references_checked && page.contract_checked,
+      msg="page " + page.page_id + " ran references + contract gates",
+    )
+    match page.ir_json {
+      Some(_) => ()
+      None => abort("page " + page.page_id + " keeps its PageJson IR sidecar")
+    }
+    let expected = if page.package_root == "src" {
+      "src/a.mbt#L1-L3"
+    } else if page.package_root == "docs" {
+      "docs/b.md#L1-L1"
+    } else {
+      ""
+    }
+    assert_true(
+      expected.length() > 0,
+      msg="unexpected planned page: " + page.package_root,
+    )
+    assert_true(
+      page.markdown.contains(expected),
+      msg="rendered citations carry path#Lx-Ly for " +
+        page.page_id +
+        ": " +
+        page.markdown,
+    )
+  }
+  for warning in report.warnings {
+    assert_true(
+      !warning.contains("output withheld"),
+      msg="no page output is withheld: " + warning,
+    )
+  }
+}

@@ -1,11 +1,11 @@
 # MoonWiki 运行、部署与发布维护
 
-面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码版本为 `moon.mod` 的 `0.1.5`（已于 2026-12-16 发布到 mooncakes；GitHub Releases 最近发布为 `0.1.4`，`0.1.5` 归档/标签待授权上传），`mw version` 输出 `moonwiki 0.1.5`。
+面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码版本为 `moon.mod` 的 `0.1.5`（已于 2026-12-16 发布到 mooncakes；GitHub Releases 尚无 `0.1.5` 附件，推送 `v*` tag 后由 release workflow 自动发布），`mw version` 输出 `moonwiki 0.1.5`。
 
 ## 1. 安装与运行环境
 
 - 运行要求：支持的操作系统为 Windows x86_64、Linux x86_64、macOS arm64（macOS x86_64 因官方 MoonBit 工具链不支持 `Darwin x86_64` 暂不提供产物）；系统需安装 `git` 并可在 `PATH` 调用；工具链版本 `moon 0.1.20261207` 或更新。
-- 预编译二进制：从 GitHub Releases 下载对应归档（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压，把 `mw` / `mw.exe` 放入 `PATH`。归档只包含一个可执行文件。已发布附件以 Releases 页面为准（最近发布为 `0.1.4`）；`0.1.5` 归档为本地候选、尚未上传（需用户授权后上传 GitHub Release）。
+- 预编译二进制：从 GitHub Releases 下载对应归档（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压，把 `mw` / `mw.exe` 放入 `PATH`。归档只包含一个可执行文件。已发布附件以 Releases 页面为准；`0.1.5` 归档尚未上传（推送 `v0.1.5` tag 后由 release workflow 自动构建并上传；三平台 release dry run 已通过 run 49795075522）。
 - Mooncakes 安装：`moon install hnlyxiaobing/moonwiki/src/mw`（`src/mw` 是薄入口包，安装产物名为 `mw`）；本地开发可用 `moon install ./src/mw --bin <dir>`。mooncakes 当前已发布版本为 `0.1.5`（2026-12-16，registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；上一版本 `0.1.4`）。
 - 作为库依赖：`moon add hnlyxiaobing/moonwiki`。
 - 离线特性：构建、生成与验证默认不访问网络，只有远程 source、模型 provider 和显式发布动作会联网；`--embed` 在 v0.1 确定性拒绝（exit 2），不产生虚假的 hybrid 声明。
@@ -110,7 +110,7 @@ wiki/
 
 **版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。当前两者均为 `0.1.5`。
 
-**当前发布状态（2026-12-16）**：`0.1.5` 已发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry 200 OK：version `0.1.5`、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 安装验证 `mw version` = `moonwiki 0.1.5`）；`0.1.4` 为上一已发布版本。发布前已完成本地 `moon run scripts/release.mbtx -- all` 构建/自检（当前平台 Windows x86_64；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节）；WP5 首次构建 `SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`，整合后主工作区复跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`——zip 含构建时间戳、大小与摘要可能随重建变化，以实际 `SHA256SUMS` 为准；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 dry-run `exit_status=0, plan_total=2`）。**尚未**打 tag、运行三平台 release CI 或上传 GitHub Release 附件；这些动作仍待用户授权。
+**当前发布状态（2026-12-16）**：`0.1.5` 已发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry 200 OK：version `0.1.5`、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 安装验证 `mw version` = `moonwiki 0.1.5`）；`0.1.4` 为上一已发布版本。发布前已完成本地 `moon run scripts/release.mbtx -- all` 构建/自检（当前平台 Windows x86_64；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节）；WP5 首次构建 `SHA256SUMS` 摘要 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`，整合后主工作区复跑摘要 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`——zip 含构建时间戳、大小与摘要可能随重建变化，以实际 `SHA256SUMS` 为准；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 dry-run `exit_status=0, plan_total=2`）。**尚未**打 tag 或上传 GitHub Release 附件；2026-12-16 已通过 `workflow_dispatch` 完成三平台 release 构建/自检 dry run（run 49795075522，`publish` job 跳过，`mw-release` artifact 已生成），tag 推送后将由 `publish` job 自动上传。
 
 发布脚本 `scripts/release.mbtx`（无网络、无模型调用、无凭据）：
 
@@ -128,7 +128,7 @@ wiki/
 2. 本地验证（当前平台）：`moon run scripts/release.mbtx -- all`；产物位于 `_build/release/dist/`（`mw-<version>-<os>-<arch>.zip` 或 `.tar.gz` + `SHA256SUMS`）。可另行复验：`moon run scripts/release.mbtx -- verify --archive _build/release/dist/<archive> --sha256sums _build/release/dist/SHA256SUMS` 与 `moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 1`。
 3. 推送 tag `v<version>`（必须与 `moon.mod` 一致）或手动触发 `.github/workflows/release.yml`。CI 在三平台 runner（`linux-x86_64` / `windows-x86_64` / `macos-arm64`）执行 build+verify，再由 assemble job 合并 `SHA256SUMS --expect 3` 并上传 `mw-release` artifact（保留 7 天）。
 4. **tag 推送会自动发布 GitHub Release**：`.github/workflows/release.yml` 的 `publish` job 下载 `mw-release`、复算 `SHA256SUMS`，然后用内置 `GITHUB_TOKEN`（job 级 `contents: write`）执行 `gh release create`；若 Release 已存在则用 `gh release upload --clobber` 更新附件并刷新 notes。上传内容为三个平台归档 + `SHA256SUMS`。手动触发 `workflow_dispatch` 只构建并上传 `mw-release` artifact，不会创建或修改 Release。需要人工补齐时仍可下载 artifact 后执行 `gh release upload <tag> mw-<version>-*.zip mw-<version>-*.tar.gz SHA256SUMS --clobber`（无 Release 时用 `gh release create <tag> --verify-tag --title ...`）。
-5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.5` 已发布到 mooncakes（2026-12-16，registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`0.1.4` 为上一版本）；GitHub Release 附件/标签与三平台 release CI 仍待用户授权。
+5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.5` 已发布到 mooncakes（2026-12-16，registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`0.1.4` 为上一版本）；GitHub Release 附件/标签待执行（tag 推送自动发布）；三平台 release 构建 dry run 已通过（run 49795075522）。
 
 发布约束与已知限制：
 

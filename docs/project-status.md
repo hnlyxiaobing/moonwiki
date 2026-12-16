@@ -4,8 +4,8 @@
 
 ## 1. 快照
 
-- 版本：`moon.mod` / `CLI_VERSION` = **0.1.5**；已于 2026-12-16 发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry `/api/v0/registry/modules/hnlyxiaobing/moonwiki` 返回 200 OK：version `0.1.5`、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 验证 `mw version` = `moonwiki 0.1.5`）。上一已发布版本为 0.1.4（提交 `8913687`）。尚未打 tag、未运行三平台 0.1.5 release CI、未上传 GitHub Release 附件（均待用户授权）。
-- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1786 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 版本：`moon.mod` / `CLI_VERSION` = **0.1.5**；已于 2026-12-16 发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry `/api/v0/registry/modules/hnlyxiaobing/moonwiki` 返回 200 OK：version `0.1.5`、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 验证 `mw version` = `moonwiki 0.1.5`）。上一已发布版本为 0.1.4（提交 `8913687`）。尚未打 tag、未上传 GitHub Release 附件；2026-12-16 已通过 `workflow_dispatch` 跑通三平台 release 构建/自检 dry run（run `49795075522`：`build-linux-x86_64` / `build-macos-arm64` / `build-windows-x86_64` / `checksums` 成功，`publish` 按设计跳过），tag 推送后由 `publish` job 自动创建/更新 Release。
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1787 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
 - 本地发布候选归档（当前平台 Windows x86_64；已随 0.1.5 mooncakes 发布验证）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次本地构建；整合后主工作区复跑 `release.mbtx -- all` 再次 PASS，`SHA256SUMS` 为 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6  mw-0.1.5-windows-x86_64.zip`；zip 条目含构建时间戳，归档大小与摘要均可能随重建略有变化（已观测 1,126,923/1,126,924 字节），发布/核对以实际产物与 `SHA256SUMS` 为准）；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture；mooncakes 安装验证见 §1。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档写入后重跑）：exit 0，`eligible_files=636`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility` 覆盖不足警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
@@ -45,7 +45,7 @@
 
 **本轮离线证据（当前代码，2026-12-16，ADR-010 引用契约）**
 
-- 门禁（隔离 TEMP）：`moon test` **1786 passed / 0 failed**；`moon run scripts/gate.mbtx` **PASS**；`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- 门禁（隔离 TEMP）：`moon test` **1787 passed / 0 failed**；`moon run scripts/gate.mbtx` **PASS**；`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
 - 离线验收夹具 `scripts/testdata/citation_acceptance/`（固定输入、零模型、零网络）：
   - `moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize` → **11 passed**；`moon test -p src/cli -f "*citation acceptance*" --no-parallelize` → **8 passed**；
   - 默认 generate 页面与 `expected/overview.md` 逐字节一致（96 行 / 6,238 字节）；页面含 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`、`**图表来源**` / `**表格来源**` / `**代码来源**` / `**列表来源**` / `**来源**` 与页首/节末来源；正文无裸 evidence id 或 `#L` 锚点形状；
@@ -64,7 +64,7 @@
 | (2) 默认 Markdown 生成分支发布未经核验的证据编号 | Markdown 未核验分支已退役：CLI 真实入口预检 `--output-format markdown` 以 exit 2 拒绝（模型 0 调用、无产物）；API/app 入口 fail closed；发布链路唯一为 PageJson → 模板 → 系统渲染 → 审计 → 发布；旧协议 state 不静默沿用（自动重生成 / 人工修改 `--force` 门） | `src/cli/assembly.mbt`、`src/cli/{persist,commands}.mbt`、`src/app/usecases/{generate,update}.mbt`、`src/api/session/accessors.mbt`；[ADR-010](decisions.md) §A/§B/§E/§G |
 | (3) JSON 分支渲染时丢弃逐条引用行号、不可核对 | 渲染契约保留每条引用行号与锚点（含 code/list 来源行）；产物级审计 `validate_rendered_citations(page, markdown, evidence_pool, resolver)` 对**实际渲染产物**逐 token/逐 block/全局核对，期望 label/anchor 独立由证据坐标推导；4 个 Blocking code（`citation_missing`/`citation_line_missing`/`citation_mismatch`/`citation_id_leaked`）阻断发布；`mw validate` 默认与 `--strict` 均复跑审计并 exit 6 | `src/core/document/rendered_citations.mbt`、`src/api/session/accessors.mbt`、`src/cli/commands.mbt`；[ADR-010](decisions.md) §D/§F；[生成设计](wiki-generation-design.md) §5.3/§5.4 |
 
-> **对外说明要点（约 390 字，供答辩/提交复用）**：针对初审提出的三点，本轮已按 ADR-010 完成引用可核对硬约束改造。一、源码出处核对与逐条行号：所有事实性声明与带证据的图表、表格、代码、列表块均由系统按证据坐标渲染为 `[path:Lstart-Lend](...#Lstart-Lend)` 并附可见来源行，页首与每节末尾亦有来源汇总，模型无法自行制造路径、行号或链接，正文不出现裸 evidence id；发布前由产物级审计 `validate_rendered_citations` 对实际写入的 Markdown 逐 token、逐块与全局核对标签、行号、锚点与证据一致性，`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked` 任一命中即扣留页面。二、默认 Markdown 未核验分支已退役：`--output-format markdown` 在 CLI 真实入口预检阶段以 exit 2 拒绝，不调用模型、不写产物；发布链路唯一为 PageJson 严格解析、模板、系统渲染、审计、发布，不存在绕过校验的发布分支；旧协议 state 也不会被静默沿用，无人工修改自动重生成，存在人工修改须显式 `--force`。三、JSON 分支不再丢弃行号：渲染契约保证每条引用保留行号与锚点（含代码来源、列表来源等），审计以实际渲染产物为对象验证，缺行号、错锚点、不一致或删改引用都会阻断发布；`mw validate` 默认与 `--strict` 均复跑该审计，离线夹具 [expected/overview.md](../scripts/testdata/citation_acceptance/expected/overview.md) 固定展示 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`，可直接核对。离线复现：app 11 项与 CLI 8 项验收测试全部通过，完整门禁 PASS、1786 项测试通过；真实模型在新契约下的通过率与行号准确率仍待 L4 实测，不作夸大。
+> **对外说明要点（约 390 字，供答辩/提交复用）**：针对初审提出的三点，本轮已按 ADR-010 完成引用可核对硬约束改造。一、源码出处核对与逐条行号：所有事实性声明与带证据的图表、表格、代码、列表块均由系统按证据坐标渲染为 `[path:Lstart-Lend](...#Lstart-Lend)` 并附可见来源行，页首与每节末尾亦有来源汇总，模型无法自行制造路径、行号或链接，正文不出现裸 evidence id；发布前由产物级审计 `validate_rendered_citations` 对实际写入的 Markdown 逐 token、逐块与全局核对标签、行号、锚点与证据一致性，`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked` 任一命中即扣留页面。二、默认 Markdown 未核验分支已退役：`--output-format markdown` 在 CLI 真实入口预检阶段以 exit 2 拒绝，不调用模型、不写产物；发布链路唯一为 PageJson 严格解析、模板、系统渲染、审计、发布，不存在绕过校验的发布分支；旧协议 state 也不会被静默沿用，无人工修改自动重生成，存在人工修改须显式 `--force`。三、JSON 分支不再丢弃行号：渲染契约保证每条引用保留行号与锚点（含代码来源、列表来源等），审计以实际渲染产物为对象验证，缺行号、错锚点、不一致或删改引用都会阻断发布；`mw validate` 默认与 `--strict` 均复跑该审计，离线夹具 [expected/overview.md](../scripts/testdata/citation_acceptance/expected/overview.md) 固定展示 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`，可直接核对。离线复现：app 11 项与 CLI 8 项验收测试全部通过，完整门禁 PASS、1787 项测试通过；真实模型在新契约下的通过率与行号准确率仍待 L4 实测，不作夸大。
 
 版本、分支与关键提交范围见 [decisions.md](decisions.md) 文末「实现结论（2026-12-16）」；离线复现命令与固定输出片段见 [README.md](../README.md) 的「30 秒验证引用契约（离线）」与 [EXPECTED.md](../scripts/testdata/citation_acceptance/EXPECTED.md)；发布候选与边界见本文 §1/§4 与 [operations-and-release.md](operations-and-release.md) §6。
 
@@ -124,10 +124,10 @@
 
 **版本与发布**
 
-- `0.1.5` 已于 2026-12-16 发布到 mooncakes（`moon publish` `Server status: 200 OK`；registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install ...@0.1.5` 验证通过）；本地归档仅在当前平台（Windows x86_64）完成 `release.mbtx -- all` 构建/自检；尚未打 tag、未运行三平台 release CI、未上传 GitHub Release 附件（均待用户授权）；上一已发布版本为 `0.1.4`。
+- `0.1.5` 已于 2026-12-16 发布到 mooncakes（`moon publish` `Server status: 200 OK`；registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install ...@0.1.5` 验证通过）；本地归档仅在当前平台（Windows x86_64）完成 `release.mbtx -- all` 构建/自检；三平台 release 构建/自检已由 `workflow_dispatch` dry run（run `49795075522`）验证并生成合并 `SHA256SUMS`，`publish` job 按设计跳过；尚未打 tag、未上传 GitHub Release 附件；上一已发布版本为 `0.1.4`。
 - 本地 release 归档为 zip（含条目时间戳）：0.1.5 两次本地构建的 `SHA256SUMS` 摘要不同（`c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f` 与 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`；归档大小亦可能略有变化，已观测 1,126,923 与 1,126,924 字节）；跨构建字节摘要不保证一致，发布/核对以随附 `SHA256SUMS` 为准。
 - macOS x86_64 无预编译产物（官方工具链不支持 `Darwin x86_64`）；无代码签名/notarization/包管理器分发；不声明 bit-for-bit 可复现构建。
-- 发布 workflow 只产出 artifact（保留 7 天）；GitHub Release 附件上传为人工步骤，仓库文档中没有 v0.1.4 附件上传完成记录，v0.1.5 附件尚未上传。
+- 发布 workflow 在 tag 推送时自动创建/更新 GitHub Release（`publish` job 用内置 `GITHUB_TOKEN`，`contents: write`，上传三平台归档 + `SHA256SUMS`；已存在则 `gh release upload --clobber`）；`workflow_dispatch` 只产出 `mw-release` artifact（保留 7 天）。tag 自动发布路径本身尚未实跑；v0.1.5 附件尚未上传，仓库文档中没有 v0.1.4 附件上传完成记录。
 - VS Code 插件（v0.2）与 MCP（v0.3）未实现；embedding/hybrid 推迟到 v0.2（`--embed` 确定性拒绝 exit 2）。
 
 ## 6. 未验证（unverified）
@@ -138,13 +138,13 @@
 - 企业代理 + 自定义 CA（AC-10 网络分支）与三平台真实网络路径（L2 为直连）。
 - L3 rubric 质量分与断言支持度（eval 尚未接受外部页面）；同口径基准（质量/成本/延迟/失败率）；真实 provider 账单金额（未配置价格表时只记录 token）。
 - remote 产物 `mw validate` 的真实链路（CLI 无法重建 remote base/commit，当前 fail closed；API 层 remote 仅 L0/L1 测试）。
-- 三平台 0.1.5 release CI 构建/自检、GitHub Release 附件/标签上传（待用户授权）；GitHub Release 附件状态。
-- macOS arm64 本地复核（仅历史 CI 实跑，0.1.5 未跑）；审计性能与大规模页面/超大 Markdown 的耗时与内存；3000+ 非索引语言文件下 `index rebuild` 的耗时/partial 语义。
+- GitHub Release 自动发布 job（tag 路径）尚未实跑；v0.1.5 GitHub Release 附件/标签上传待执行。
+- macOS arm64 本地复核（仅 CI 实跑，含 0.1.5 dry run #49795075522；未在 macOS 本地手工复核）；审计性能与大规模页面/超大 Markdown 的耗时与内存；3000+ 非索引语言文件下 `index rebuild` 的耗时/partial 语义。
 - 性能第二批方案的收益（尚未实施，见 §7）。
 
 ## 7. 下一步（按优先级）
 
-1. **0.1.5 发布收尾（P1）**：mooncakes 0.1.5 已于 2026-12-16 发布（registry 200 OK、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`、`moon install` 验证通过）；剩余待用户授权：打 `v0.1.5` tag 触发三平台 release CI、上传 GitHub Release 附件；发布后/升级前在干净环境复跑 `moon run scripts/gate.mbtx` 与 `moon run scripts/release.mbtx -- all`。
+1. **0.1.5 发布收尾（P1）**：mooncakes 0.1.5 已于 2026-12-16 发布（registry 200 OK、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`、`moon install` 验证通过）；三平台 release 构建/自检 dry run 已通过（run 49795075522）；剩余：打 tag 触发三平台 release CI 与自动 GitHub Release 发布——当前 `moon.mod` 仍为 `0.1.5` 且该版本已发布到 mooncakes，若 GitHub 二进制需包含本次 CLI 文件系统修复，需先评估 bump 补丁版本并同步 `CLI_VERSION`/mooncakes；发布后/升级前在干净环境复跑 `moon run scripts/gate.mbtx` 与 `moon run scripts/release.mbtx -- all`。
 2. **L4 真实基准（P0）**：固定 3 个仓库（含本仓库）×固定 commit×固定模型，跑 `mw generate` 与 `mw validate --strict`，度量页面契约通过率、渲染引用审计通过率、引用行号准确率、质量 rubric、断言支持度、成本与延迟；同步把这些指标纳入发布候选门槛。
 3. **契约与规划器增强（P0/P1，需产品裁决）**：章节内容最低要求与占位占比阈值；Architecture 在根清单仓库的产出方式；Flow/Api/Config/Ops/Testing/Glossary/Faq/Coverage/Index 规划器；`mw validate --strict` 接入 CI 发布流程。
 4. **结构与证据增强（P1）**：厚包按子目录/符号簇拆分；长文档按章节/符号边界切块与符号表/引用图抽取；结构图从“兜底”升级为系统定结构、模型填标签；P-22/P-23/P-27 清单/配置过滤规则。

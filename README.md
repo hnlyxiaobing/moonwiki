@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.5 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。门禁 `moon run scripts/gate.mbtx` 通过、**1786 项测试通过**、依赖审计 24 packages / 0 violations。版本 `0.1.5` 已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`0.1.4` 为上一版本）；GitHub Release 附件/标签与三平台 0.1.5 CI 尚未执行（待用户授权）。已验证/未验证清单与已知限制见 [项目状态](docs/project-status.md)，现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
+> **项目状态（v0.1.5 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。门禁 `moon run scripts/gate.mbtx` 通过、**1787 项测试通过**、依赖审计 24 packages / 0 violations。版本 `0.1.5` 已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`0.1.4` 为上一版本）；GitHub Release 附件/标签尚未上传；三平台 0.1.5 release 构建与校验已通过 `workflow_dispatch` dry run（run 49795075522），推送 `v*` tag 会自动发布。已验证/未验证清单与已知限制见 [项目状态](docs/project-status.md)，现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -73,13 +73,13 @@ src/
 若 Releases 页面暂无附件，可直接使用下方 Mooncakes 安装；发布与附件状态见 [项目状态](docs/project-status.md)。
 
 ```bash
-# macOS / Linux 示例：归档名按当前源码版本 0.1.5 书写；mooncakes 已发布 0.1.5，GitHub Releases 最近发布为 0.1.4（0.1.5 归档待授权上传）
+# macOS / Linux 示例：归档名按当前源码版本 0.1.5 书写；mooncakes 已发布 0.1.5，GitHub Releases 的 0.1.5 归档尚未上传（推送 v0.1.5 tag 会自动发布）
 sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf mw-0.1.5-linux-x86_64.tar.gz
 ./mw version
 ```
 
-> 当前源码版本 `0.1.5` 已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；上一版本 `0.1.4`）；GitHub Releases 侧 `0.1.5` 归档尚未上传（需用户授权；见 [运行与发布维护](docs/operations-and-release.md) §6）。
+> 当前源码版本 `0.1.5` 已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；上一版本 `0.1.4`）；GitHub Releases 侧 `0.1.5` 归档尚未上传（推送 `v0.1.5` tag 后由 release workflow 自动构建三平台归档并发布；见 [运行与发布维护](docs/operations-and-release.md) §6）。
 
 > macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持  
 > Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见  
@@ -326,7 +326,7 @@ moon bench
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
 | M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.5 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，2026-12-16；上一版本 0.1.4）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
 | 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计 | L0～L3 与 ADR-010 已完成；厚包拆分/长文档分块/结构图强编排部分完成；L4 评测未开始，详见 [项目状态](docs/project-status.md) |
-| 下一步 | GitHub Release 附件/标签与三平台 CI 发布（待用户授权）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
+| 下一步 | GitHub Release 标签/附件发布（推送 tag 自动上传；三平台构建 dry run 已通过）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证
 

@@ -42,8 +42,8 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 
 ## 当前状态（2026-12-16，v0.1.5 已发布到 mooncakes）
 
-- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1786 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
-- 版本与发布：`moon.mod` / `CLI_VERSION` = `0.1.5`，已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 验证 `mw version` = `moonwiki 0.1.5`；上一版本 `0.1.4`）；GitHub Release 附件/标签与三平台 CI 仍需用户授权，未执行。
+- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1787 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- 版本与发布：`moon.mod` / `CLI_VERSION` = `0.1.5`，已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 验证 `mw version` = `moonwiki 0.1.5`；上一版本 `0.1.4`）；三平台 release 构建与校验已通过 `workflow_dispatch` dry run（run 49795075522，`publish` 跳过）；GitHub Release 附件/标签尚未上传（推送 `v*` tag 会自动发布）。
 - M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已落地：唯一发布协议 PageJson（`page-json@1+citation-render@1`）+ 模板 + 系统渲染（`claim`/`callout` 行内引用；`mermaid`/`table`/`code`/`list` 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 的 `**来源**`；无裸 evidence id）+ 产物级审计 `validate_rendered_citations`（4 个 `citation_*` Blocking code）；`--output-format markdown` 退役（CLI 真实入口预检 exit 2）；`mw validate` 默认与 `--strict` 均复跑审计（exit 6）；旧协议 state 自动重生成/人工修改 `--force` 门；离线验收夹具 `scripts/testdata/citation_acceptance/`（app 11 + CLI 8 测试）。
 - 部分完成/未做：L1-8 厚包拆分、L2-5 结构图强编排、L2-8 长文档分块、L4 评测基准；规划器目前只产出 Overview/Architecture/Module。
 - 详细能力清单、已验证证据、已知限制与 `unverified` 清单见 [docs/project-status.md](docs/project-status.md)；下一步路线图见该文档 §7；初审三点对账与对外说明要点见 [docs/project-status.md](docs/project-status.md) §4。

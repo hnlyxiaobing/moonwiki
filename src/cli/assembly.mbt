@@ -313,6 +313,28 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
 }
 
 ///|
+/// ADR-010 §B parameter preflight for the real generate/update entrypoints.
+///
+/// The page output protocol is PageJson only: Markdown exists solely as its
+/// rendering product and `--output-format markdown` is retired. This check runs
+/// before any trust-config read, output-path resolution, git access, credential
+/// lookup, workspace recovery or session/model assembly, so the refusal
+/// (exit 2) can neither be pre-empted by a credential/repository error nor
+/// trigger a model call, artifact write or publish recovery. The wording stays
+/// aligned with `@session.with_output_format`.
+fn markdown_output_format_precheck(format : String) -> CliOutcome? {
+  if format == "markdown" {
+    Some(
+      ArgError(
+        "Markdown 仅作为 PageJson 的渲染产物存在，已退役为独立输出协议；请使用默认的 --output-format json（或省略该参数）。",
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
 /// The real `mw generate` path: assemble the Session and drive the persisting
 /// runner. A dry run uses the offline model (no network, no writes) but the
 /// real git access for the snapshot.
@@ -322,6 +344,16 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
 /// milestone lines on the status channel unless `--no-progress` suppresses
 /// them. Both clocks are presentation-layer only.
 pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
+  // ADR-010 §B parameter preflight: refuse the retired Markdown output protocol
+  // before any trust-config read, path resolution, git access, credential
+  // lookup, workspace recovery or model/session assembly.
+  match markdown_output_format_precheck(f.output_format) {
+    Some(c) => {
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+    None => ()
+  }
   let clock = RunClock::real()
   // Trusted project context first (task-7): repo config safe values with CLI
   // precedence + trust warnings, then the user price table for --max-cost.
@@ -447,6 +479,16 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
 /// whole artifact group transactionally (state last). A dry run keeps the
 /// historical zero-write, zero-model behaviour.
 pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
+  // ADR-010 §B parameter preflight: refuse the retired Markdown output protocol
+  // before any trust-config read, path resolution, git access, credential
+  // lookup, workspace recovery or model/session assembly.
+  match markdown_output_format_precheck(f.output_format) {
+    Some(c) => {
+      report_outcome(c, io)
+      return exit_code_of(c)
+    }
+    None => ()
+  }
   let clock = RunClock::real()
   let f = resolve_update_trusted_flags(f, real_file_system(), io)
   let root = match f.source {

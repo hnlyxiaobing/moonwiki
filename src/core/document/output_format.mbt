@@ -1,8 +1,10 @@
 // Page output protocol selection (L2-1).
 //
-// The default protocol is strict PageIr JSON; Markdown is an explicit
-// degradation that must be reported honestly (references are not machine
-// verified and the state records a distinct protocol version).
+// Strict PageIr JSON is the sole publishable protocol (ADR-010): pages are
+// rendered by the system template and audited on the actual Markdown before
+// publication. The Markdown enum variant is kept only for source compatibility
+// and legacy state recognition; generation rejects it before any model call,
+// and Markdown exists only as the rendering product of PageJson.
 
 ///|
 /// Version token of the citation rendering contract (ADR-010 §G).
@@ -18,12 +20,17 @@ pub let citation_render_contract_version : String = "citation-render@1"
 pub(all) enum OutputFormat {
   /// Strict PageIr JSON validated and rendered by `core/document`.
   PageJson
-  /// Explicit legacy Markdown fallback (references are not verified).
+  /// Retired standalone Markdown protocol (ADR-010 §B): retained for source
+  /// compatibility and legacy state recognition only; generation rejects it and
+  /// Markdown is never published without the PageJson render + audit chain.
   Markdown
 }
 
 ///|
-/// Parse the CLI spelling `json` or `markdown`.
+/// Lexically parse the CLI spelling `json` or `markdown`.
+///
+/// `markdown` still parses so old state and legacy flags remain recognisable,
+/// but the api/CLI policy layer rejects it as a generation protocol (ADR-010 §B).
 pub fn OutputFormat::parse(
   input : String,
 ) -> Result[OutputFormat, DocumentError] {

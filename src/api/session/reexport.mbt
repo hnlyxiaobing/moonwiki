@@ -58,8 +58,10 @@ pub type IndexOptions = @usecases.IndexOptions
 pub type IndexReport = @usecases.IndexReport
 
 ///|
-/// Page output protocol format (re-exported from core:document@v1): PageIr JSON
-/// by default, explicit Markdown fallback on request.
+/// Page output protocol format (re-exported from core:document@v1). PageIr
+/// JSON is the sole publishable protocol (ADR-010); the Markdown variant is a
+/// retired legacy token kept for source compatibility and old-state
+/// recognition, rejected by `with_output_format` before any model call.
 pub type OutputFormat = @document.OutputFormat
 
 // --- Error type -----------------------------------------------------------

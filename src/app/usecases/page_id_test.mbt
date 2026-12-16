@@ -50,12 +50,12 @@ fn page_id_root_manifest_git() -> @spi.FakeGitAccess {
 /// (the fixture plans exactly one root page).
 fn page_id_root_manifest_services() -> (
   @spi.FakeGitAccess,
-  @spi.RecordingModelProvider,
+  CompatModel,
   @spi.RecordingEmbeddingProvider,
   @spi.RecordingProgressSink,
 ) {
   let git = page_id_root_manifest_git()
-  let model = @spi.RecordingModelProvider::make(model_caps(), [
+  let model = CompatModel::make(model_caps(), [
     model_resp("# Root package\n\nbody"),
   ])
   let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
@@ -122,9 +122,14 @@ test "generate root-manifest repository uses canonical overview page id" {
     msg="root evidence cites README and the src file",
   )
   assert_true(
-    rendered.tool_version() == "moonwiki 0.1.4",
+    rendered.tool_version() == "moonwiki 0.1.5",
     msg="report records the CLI tool version",
   )
+  assert_true(page.references_checked, msg="references were machine-checked")
+  assert_true(page.frontmatter_checked, msg="frontmatter was checked")
+  assert_true(page.contract_checked, msg="page contract was checked")
+  assert_true(page.links_checked, msg="links were checked")
+  assert_true(page.mermaid_checked, msg="mermaid was checked")
   assert_true(rendered.commit() == None, msg="local directory has no commit")
   assert_true(
     rendered.commit_reason() == Some("local-directory-no-commit"),
@@ -132,26 +137,32 @@ test "generate root-manifest repository uses canonical overview page id" {
   )
   let validation = rendered.validation()
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::References),
-    msg="plain Markdown fallback did not verify references",
+    !validation.is_not_run(@reporting.ValidationCategory::References),
+    msg="PageJson page verified references",
   )
   assert_true(
     !validation.is_not_run(@reporting.ValidationCategory::Mermaid),
     msg="mermaid checked",
   )
   assert_true(
-    validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
-    msg="frontmatter validation not run",
+    !validation.is_not_run(@reporting.ValidationCategory::Frontmatter),
+    msg="frontmatter validation ran",
   )
   assert_true(
     !validation.is_not_run(@reporting.ValidationCategory::Links),
     msg="links were checked",
   )
   assert_true(
-    rendered
-    .to_json()
-    .contains("\"not_run\":[\"references\",\"frontmatter\",\"contract\"]"),
-    msg="report JSON carries the not-run families",
+    !validation.is_not_run(@reporting.ValidationCategory::Contract),
+    msg="page contract validation ran",
+  )
+  assert_true(
+    validation.not_run().length() == 0,
+    msg="successful PageJson page reports no not_run families",
+  )
+  assert_true(
+    rendered.to_json().contains("\"not_run\":[]"),
+    msg="report JSON carries an empty not_run list",
   )
 }
 

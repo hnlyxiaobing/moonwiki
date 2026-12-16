@@ -38,7 +38,7 @@ fn fingerprint_changed_page(page_id : String) -> @change.PageState {
 fn prev_via_dry_run(
   services : @usecases.Services[
     @spi.FakeGitAccess,
-    @spi.RecordingModelProvider,
+    CompatModel,
     @spi.RecordingEmbeddingProvider,
     @spi.RecordingProgressSink,
   ],
@@ -247,7 +247,7 @@ fn inc_git(a_content : String) -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
+      path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode(a_content).to_array(),
     },
     @spi.FakeFile::{
@@ -255,7 +255,7 @@ fn inc_git(a_content : String) -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
     },
   ]
@@ -272,13 +272,13 @@ fn inc_services(
   script : Array[@spi.ModelResponse],
 ) -> @usecases.Services[
   @spi.FakeGitAccess,
-  @spi.RecordingModelProvider,
+  CompatModel,
   @spi.RecordingEmbeddingProvider,
   @spi.RecordingProgressSink,
 ] {
   @usecases.Services::make(
     git,
-    @spi.RecordingModelProvider::make(model_caps(), script),
+    CompatModel::make(model_caps(), script),
     @spi.RecordingEmbeddingProvider::make(emb_caps(), []),
     @spi.RecordingProgressSink::make(),
   )
@@ -306,7 +306,7 @@ test "incremental update with unchanged provenance makes zero model calls" {
   )
   assert_true(report.no_change, msg="nothing changed -> no_change")
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 0,
+    services.model.recorded_count() == 0,
     msg="no model call on a no-change incremental update",
   )
   assert_true(report.regenerated.length() == 0, msg="nothing regenerated")
@@ -342,7 +342,7 @@ test "incremental update regenerates only the affected page after one file chang
   )
   assert_true(!report.no_change, msg="a changed file is not a no-change run")
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 1,
+    services.model.recorded_count() == 1,
     msg="only the affected page calls the model",
   )
   assert_true(
@@ -392,7 +392,7 @@ test "incremental update preserves a manual edit and --force overwrites it" {
     "manual-edit update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 0,
+    services.model.recorded_count() == 0,
     msg="a preserved manual edit does not call the model",
   )
   assert_true(
@@ -427,7 +427,7 @@ test "incremental update preserves a manual edit and --force overwrites it" {
     "forced update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(forced_services.model) == 2,
+    forced_services.model.recorded_count() == 2,
     msg="--force regenerates the manually edited pages",
   )
   assert_true(
@@ -496,7 +496,7 @@ test "incremental update regenerates a missing page artifact and a pending page"
     "recovery update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 2,
+    services.model.recorded_count() == 2,
     msg="the missing artifact and the pending page are both regenerated",
   )
   assert_true(report.regenerated.length() == 2, msg="two pages regenerated")
@@ -518,7 +518,7 @@ test "incremental update regenerates a newly planned page and carries the rest" 
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
+      path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
     },
     @spi.FakeFile::{
@@ -526,7 +526,7 @@ test "incremental update regenerates a newly planned page and carries the rest" 
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
     },
     @spi.FakeFile::{
@@ -534,7 +534,7 @@ test "incremental update regenerates a newly planned page and carries the rest" 
       content: @encoding/utf8.encode("{\"name\":\"c\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/c/src/c.ts",
+      path: "packages/c/src/c.mbt",
       content: @encoding/utf8.encode("export const c = 3;\n").to_array(),
     },
   ]
@@ -555,7 +555,7 @@ test "incremental update regenerates a newly planned page and carries the rest" 
     "new page update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 1,
+    services.model.recorded_count() == 1,
     msg="only the new page is generated",
   )
   assert_true(
@@ -580,7 +580,7 @@ test "incremental update regenerates a newly planned page and carries the rest" 
 }
 
 ///|
-test "incremental update withholds unsafe model output (task-1 gate)" {
+test "incremental update withholds a page whose rendered citation audit fails (task-1 gate)" {
   let prev_services = inc_services(inc_git("export const a = 1;\n"), [])
   let cancel = @spi.FakeCancellationToken::make()
   let prev = must(
@@ -588,11 +588,20 @@ test "incremental update withholds unsafe model output (task-1 gate)" {
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  let unsafe_body = "<html><body><script>alert(1)</script></body></html>"
-  let services = inc_services(inc_git("export const a = 2;\n"), [
-    model_resp(unsafe_body),
-    model_resp("# B\n\nbody"),
-  ])
+  // ADR-010 §E: the incremental path runs the exact same post-render citation
+  // audit as generate/update. A bare #L1 anchor in model prose yields
+  // citation_id_leaked and withholds the page as the placeholder.
+  let leak_blocks : Array[String] = [
+    legacy_block_paragraph(
+      "本页正文包含裸锚点 #L1，增量门禁必须扣留。",
+    ),
+  ]
+  let services = @usecases.Services::make(
+    inc_git("export const a = 2;\n"),
+    LegacyBlocksModel::make_first_only(model_caps(), leak_blocks),
+    @spi.RecordingEmbeddingProvider::make(emb_caps(), []),
+    @spi.RecordingProgressSink::make(),
+  )
   let options = @usecases.IncrementalUpdateOptions::make(
     base_options(),
     provenance,
@@ -602,24 +611,50 @@ test "incremental update withholds unsafe model output (task-1 gate)" {
   )
   let report = must(
     @usecases.update_incremental(services, options, cancel),
-    "unsafe update output",
+    "audit-failed update output",
+  )
+  assert_true(report.partial, msg="a withheld page makes the run partial")
+  assert_true(
+    has_warning(report, "output withheld (validation-failed)"),
+    msg="the incremental gate reports validation-failed: " +
+      report.warnings.join(" | "),
   )
   let mut withheld = false
   for page in report.regenerated {
     if !page.success {
       withheld = true
       assert_true(
-        page.markdown.contains("output withheld: unsafe-markup"),
-        msg="the incremental path applies the same pre-publish gate",
+        page.markdown ==
+        "<!-- generation failed: output withheld: validation-failed -->",
+        msg="the incremental path applies the same pre-publish gate: " +
+          page.markdown,
       )
       assert_true(
-        !page.markdown.contains(unsafe_body),
+        !page.markdown.contains("裸锚点"),
         msg="raw unsafe body is never published",
+      )
+      assert_true(!page.validation_ok, msg="withheld page is not validation_ok")
+      assert_true(
+        page.references_checked,
+        msg="references (incl. audit) ran before withholding",
+      )
+      assert_true(page.contract_checked, msg="contract ran before withholding")
+      assert_true(page.ir_json is None, msg="withheld page keeps no IR sidecar")
+      let mut saw_audit = false
+      for item in page.validation_items {
+        if item.category() == @reporting.ValidationCategory::References &&
+          item.code() == "citation_id_leaked" &&
+          item.severity() == @reporting.ValidationSeverity::Error {
+          saw_audit = true
+        }
+      }
+      assert_true(
+        saw_audit,
+        msg="citation_id_leaked is preserved in validation_items",
       )
     }
   }
   assert_true(withheld, msg="the unsafe page is withheld, not published")
-  assert_true(report.partial, msg="a withheld page makes the run partial")
 }
 
 ///|
@@ -638,11 +673,11 @@ test "incremental update detects an added file as added and invalidates its page
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
+      path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/added.ts",
+      path: "packages/a/src/added.mbt",
       content: @encoding/utf8.encode("export const added = 4;\n").to_array(),
     },
     @spi.FakeFile::{
@@ -650,7 +685,7 @@ test "incremental update detects an added file as added and invalidates its page
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
     },
   ]
@@ -675,7 +710,7 @@ test "incremental update detects an added file as added and invalidates its page
     msg="the added file is detected through the manifest comparison",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 1,
+    services.model.recorded_count() == 1,
     msg="the owning page is regenerated",
   )
   assert_true(
@@ -776,7 +811,7 @@ test "incremental update aggregates sensitive-scan findings in its report" {
       }
   }
   // The secret must also never reach the model request.
-  for request in @spi.RecordingModelProvider::recorded_requests(services.model) {
+  for request in services.model.recorded_requests() {
     for message in request.messages() {
       assert_true(
         !message.content().contains("abcd1234efgh5678"),
@@ -802,7 +837,7 @@ test "incremental update reports an orphan and drops it from the new state" {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
+      path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
     },
   ]
@@ -823,7 +858,7 @@ test "incremental update reports an orphan and drops it from the new state" {
     "orphan update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services.model) == 0,
+    services.model.recorded_count() == 0,
     msg="dropping a page is not a generation task",
   )
   assert_true(
@@ -939,7 +974,7 @@ fn matrix_run_with(
   provenance : Array[@usecases.IncrementalPageProvenance],
   previous_plan_hash : String?,
   force~ : Bool = false,
-) -> (@spi.RecordingModelProvider, @usecases.IncrementalUpdateReport) {
+) -> (CompatModel, @usecases.IncrementalUpdateReport) {
   let services = inc_services(git, [
     model_resp("# Page a\n\nbody a"),
     model_resp("# Page b\n\nbody b"),
@@ -969,7 +1004,7 @@ fn matrix_run(
   changed : Array[(String, Int32)],
   compare~ : @spi.ChangeCandidates? = None,
   force~ : Bool = false,
-) -> (@spi.RecordingModelProvider, @usecases.IncrementalUpdateReport) {
+) -> (CompatModel, @usecases.IncrementalUpdateReport) {
   matrix_run_with(
     matrix_git(changed, compare~),
     provenance_from_plan(baseline, "h-generated", "h-generated"),
@@ -1106,7 +1141,7 @@ test "change matrix 0%: an unchanged tree is a zero-model no-op that preserves e
   )
   let (model, report) = matrix_run(baseline, [])
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 0,
+    model.recorded_count() == 0,
     msg="0% change: zero generation model calls",
   )
   assert_true(report.no_change, msg="0% change: strict no-change run")
@@ -1131,7 +1166,7 @@ test "change matrix 1%: one changed file of 100 regenerates only its page" {
   let baseline = matrix_baseline(matrix_git([]))
   let (model, report) = matrix_run(baseline, [("packages/a", 0)])
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
+    model.recorded_count() == 1,
     msg="1% change: exactly one model call",
   )
   assert_page_set(regenerated_ids(report), ["packages/a"], "1% regenerated")
@@ -1164,7 +1199,7 @@ test "change matrix 5%: five changed files of 100 regenerate only the two owning
     ("packages/b", 1),
   ])
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 2,
+    model.recorded_count() == 2,
     msg="5% change: two affected pages call the model",
   )
   assert_page_set(
@@ -1191,7 +1226,7 @@ test "change matrix 20%: twenty changed files of 100 regenerate every page" {
   assert_true(changed.length() == 20, msg="20%: twenty changed files")
   let (model, report) = matrix_run(baseline, changed)
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 5,
+    model.recorded_count() == 5,
     msg="20% change: every page is recomputed",
   )
   assert_true(report.regenerated.length() == 5, msg="five pages regenerated")
@@ -1217,7 +1252,7 @@ test "rename: a moved file invalidates exactly the owning page (add + remove)" {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/renamed.ts",
+      path: "packages/a/src/renamed.mbt",
       content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
     },
     @spi.FakeFile::{
@@ -1225,7 +1260,7 @@ test "rename: a moved file invalidates exactly the owning page (add + remove)" {
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
     },
   ]
@@ -1239,7 +1274,7 @@ test "rename: a moved file invalidates exactly the owning page (add + remove)" {
     Some(@usecases.plan_structural_hash(baseline.plan)),
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
+    model.recorded_count() == 1,
     msg="rename: only the owning page calls the model",
   )
   assert_page_set(regenerated_ids(report), ["packages/a"], "rename regenerated")
@@ -1253,7 +1288,36 @@ test "rename: a moved file invalidates exactly the owning page (add + remove)" {
 
 ///|
 test "delete: removing a recorded file invalidates the owning page only" {
-  let baseline_services = inc_services(inc_git("export const a = 1;\n"), [])
+  // The baseline keeps two chunkable sources in packages/a (a.mbt + README.md)
+  // so removing one still leaves a citable evidence pool for the PageJson page.
+  let baseline_files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "packages/a/package.json",
+      content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/a/src/a.mbt",
+      content: @encoding/utf8.encode("export const a = 1;\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/a/README.md",
+      content: @encoding/utf8.encode("# Package A\n\nDocs for A.\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/b/package.json",
+      content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/b/src/b.mbt",
+      content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
+    },
+  ]
+  let baseline_git = match
+    @spi.FakeGitAccess::make(baseline_files, None, None) {
+    Ok(git) => git
+    Err(e) => abort("delete baseline git: " + e.message())
+  }
+  let baseline_services = inc_services(baseline_git, [])
   let cancel = @spi.FakeCancellationToken::make()
   let baseline = must(
     @usecases.generate(baseline_services, with_dry_run(base_options()), cancel),
@@ -1265,11 +1329,15 @@ test "delete: removing a recorded file invalidates the owning page only" {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
+      path: "packages/a/README.md",
+      content: @encoding/utf8.encode("# Package A\n\nDocs for A.\n").to_array(),
+    },
+    @spi.FakeFile::{
       path: "packages/b/package.json",
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode("export const b = 2;\n").to_array(),
     },
   ]
@@ -1283,7 +1351,7 @@ test "delete: removing a recorded file invalidates the owning page only" {
     Some(@usecases.plan_structural_hash(baseline.plan)),
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
+    model.recorded_count() == 1,
     msg="delete: the owning page is re-evaluated",
   )
   assert_page_set(regenerated_ids(report), ["packages/a"], "delete regenerated")
@@ -1307,7 +1375,7 @@ test "non-ancestor history: an empty compare hint cannot skip a real change" {
     compare=Some(empty),
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
+    model.recorded_count() == 1,
     msg="the manifest authority is not overridden by an unusable diff hint",
   )
   assert_page_set(
@@ -1328,7 +1396,7 @@ test "non-ancestor history: a stale compare hint cannot cause spurious regenerat
   }
   let (model, report) = matrix_run(baseline, [], compare=Some(stale))
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 0,
+    model.recorded_count() == 0,
     msg="an unchanged tree stays a zero-model run even with a stale diff hint",
   )
   assert_true(report.no_change, msg="stale hint does not fake a change")
@@ -1345,7 +1413,7 @@ test "replaced history: when every recorded dependency changed all pages are re-
   assert_true(changed.length() == 95, msg="95 changed files")
   let (model, report) = matrix_run(baseline, changed)
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 5,
+    model.recorded_count() == 5,
     msg="a wholly replaced tree regenerates every page",
   )
   assert_true(
@@ -1384,7 +1452,7 @@ test "recorded source commit is provenance, not an ancestry gate" {
     Some(@usecases.plan_structural_hash(baseline.plan)),
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
+    model.recorded_count() == 1,
     msg="an unresolvable recorded commit does not change the manifest verdict",
   )
   assert_page_set(regenerated_ids(report), ["packages/a"], "commit-agnostic")
@@ -1463,7 +1531,7 @@ fn inc_git_ab(a_content : String, b_content : String) -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"a\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/a/src/a.ts",
+      path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode(a_content).to_array(),
     },
     @spi.FakeFile::{
@@ -1471,7 +1539,7 @@ fn inc_git_ab(a_content : String, b_content : String) -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
     },
     @spi.FakeFile::{
-      path: "packages/b/src/b.ts",
+      path: "packages/b/src/b.mbt",
       content: @encoding/utf8.encode(b_content).to_array(),
     },
   ]
@@ -1517,7 +1585,7 @@ test "manual-edit matrix: preserve wins over a same-page code change and --force
     "manual-edit update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(edited_services.model) == 0,
+    edited_services.model.recorded_count() == 0,
     msg="a preserved manual edit never calls the model",
   )
   assert_page_set(report.manual_preserved, ["packages/a"], "manual preserved")
@@ -1554,7 +1622,7 @@ test "manual-edit matrix: preserve wins over a same-page code change and --force
     "forced update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(forced_services.model) == 1,
+    forced_services.model.recorded_count() == 1,
     msg="--force regenerates the manually edited page",
   )
   assert_page_set(regenerated_ids(forced), ["packages/a"], "forced regenerated")
@@ -1590,7 +1658,7 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     "first pending update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services1.model) == 1,
+    services1.model.recorded_count() == 1,
     msg="the changing page regenerates while the manual edit is preserved",
   )
   assert_page_set(
@@ -1616,7 +1684,7 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     "second pending update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services2.model) == 0,
+    services2.model.recorded_count() == 0,
     msg="a still-preserved manual edit still calls no model",
   )
   assert_page_set(
@@ -1652,7 +1720,7 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     "resolving update",
   )
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(services3.model) == 1,
+    services3.model.recorded_count() == 1,
     msg="--force resolves the pending manual edit",
   )
   assert_page_set(

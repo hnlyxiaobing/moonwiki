@@ -22,9 +22,9 @@
 // @document.validate_rendered_citations positive + negative cases: label line
 // mismatch, label without a range, anchor mismatch, removed claim citation, bare
 // evidence id/anchor leak, and forged (pool-only / fake-path) citations.
-// Wave 2b (after WP2/WP3 merge) adds OutputFormat::Markdown rejection and the
-// CLI-level audit-specific / old-protocol state gate cases in
-// src/cli/citation_acceptance_test.mbt.
+// Wave 2b (WP2/WP3 merged) lives in src/cli/citation_acceptance_test.mbt: CLI
+// audit-specific tamper cases, --output-format markdown refusal and the retired
+// workspace-state protocol gate (including --force).
 
 // ---------------------------------------------------------------------------
 // Fixed acceptance identity and expected citation links
@@ -2114,14 +2114,15 @@ test "citation acceptance: rendered-citation audit rejects leaked evidence ids" 
 }
 
 // ---------------------------------------------------------------------------
-// Wave 2b (after WP2/WP3 merge; tracked on task-2):
-//   * OutputFormat::Markdown is rejected by generate/update (InvalidInput) and
-//     the CLI rejects --output-format markdown with exit 2 before model/fs;
-//   * CLI strict validate wires this audit and emits error: citation:
-//     diagnostics; tamper cases (label line, label without range, removed
-//     citation, bare id, forged pool/fake citation) assert exit 6;
-//   * old-protocol state gate: auto-regenerate without manual edits; exit 2
-//     requiring --force when a manual edit would preserve a stale page.
+// Wave 2b (implemented in src/cli/citation_acceptance_test.mbt; WP1+WP2+WP3):
+//   * CLI audit-only tamper cases keep links/references/contract passing and
+//     assert strict + plain validate exit 6 with error: citation: diagnostics;
+//   * --output-format markdown is refused by the persist runners with exit 2
+//     before any model call or artifact write (parse stays lexical);
+//   * retired workspace-state protocol gate: update/generate auto-regenerate
+//     without manual edits (warning names old + new tokens, state rewritten);
+//     a manual edit is refused with exit 2 requiring --force; --force
+//     regenerates and upgrades the state token.
 // App-level stale-protocol/manual-edit tests above keep the update_incremental
 // semantics (manual edit preserved + warning); the CLI --force gate lives in
 // src/cli/citation_acceptance_test.mbt.

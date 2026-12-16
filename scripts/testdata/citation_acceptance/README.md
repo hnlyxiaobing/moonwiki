@@ -61,16 +61,22 @@ scripts/testdata/citation_acceptance/
 
 ## 测试如何消费夹具
 
-- `src/app/usecases/citation_acceptance_test.mbt`：app 包的 blackbox 测试无法 import
-  文件系统，因此内嵌了 `repo/` 的逐行镜像，并用上表断言行数/字节/校验和；渲染正文的
-  校验和必须等于 `expected/overview.md` 的正文校验和。除生成/回放/旧协议用例之外，该
-  测试还直接调用 `@document.validate_rendered_citations`，对生成页做正向审计并覆盖
+- `src/app/usecases/citation_acceptance_test.mbt`（11 个测试）：app 包的 blackbox 测试无法
+  import 文件系统，因此内嵌了 `repo/` 的逐行镜像，并用上表断言行数/字节/校验和；渲染正文的
+  校验和必须等于 `expected/overview.md` 的正文校验和。除生成/回放/旧协议/validate 用例之外，
+  该测试直接调用 `@document.validate_rendered_citations`，对生成页做正向审计并覆盖
   label 行号错配、label 缺行号、anchor 错配、删引用、伪造引用与裸 evidence id 负例。
-- `src/cli/citation_acceptance_test.mbt`：CLI 测试进程 cwd 为模块根，直接读取磁盘上的
-  `repo/`、`replay/overview.json` 与 `expected/overview.md`，断言同一份清单校验和，
-  并断言默认 generate 生成的页面与 `expected/overview.md` 逐字节一致、严格校验退出码 0、
-  篡改 anchor 后严格校验退出码 6。仅渲染审计能拒绝的 CLI 负例（label 行号、缺行号、删引用、
-  裸 id、伪造引用）与旧协议 state 的 `--force` 门禁在 WP2/WP3 合并后补齐（Wave 2b）。
+- `src/cli/citation_acceptance_test.mbt`（8 个测试）：CLI 测试进程 cwd 为模块根，直接读取磁盘上的
+  `repo/`、`replay/overview.json` 与 `expected/overview.md`，断言同一份清单校验和；
+  覆盖默认 generate 页面与 `expected/overview.md` 逐字节一致、干净页 strict/普通 validate
+  exit 0、anchor 篡改 exit 6；6 类“links/references/contract 仍通过、仅渲染审计拒绝”的篡改
+  （label 行号错配、label 缺行号、删 claim 引用、删全部引用、正文裸 evidence id、伪造池内未
+  IR 引用）在 strict 与普通 validate 均 exit 6，stderr 含
+  `error: citation: overview/overview.md: <code> at <location>: <detail>`；
+  `--output-format markdown` 在 generate/update 均 exit 2、模型 0 调用、FakeFS 无产物；
+  旧协议 state（`prompt_version = "page-json@1"`）无人工修改时 update/generate 自动重生成并写
+  新 token，人工修改旧协议页未 `--force` 时 update/generate exit 2、模型 0 调用、人工内容保留，
+  `--force` 后重生成并写新 token。
 - `expected/overview.md` 含全部 evidence-bearing block 的可见来源：claim/callout 行内引用、
   mermaid/table/code/list 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`、
   citation 的 `**来源**`，以及页首 `**本文引用的文件**` 与每节末尾 `**本节来源**`。

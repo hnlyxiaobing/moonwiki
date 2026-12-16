@@ -12,17 +12,23 @@
 // generated_at (1970-01-01T00:00:00Z), in-memory FakeFileSystem, captured stdio
 // and a scripted replay model. No clock, network, real provider or temp file.
 //
-// Wave 1/2a: on-disk fixture manifest, default PageJson generate publishing the
-// expected page (including **代码来源** / **列表来源**), no bare evidence id,
-// report not_run empty, state prompt token page-json@1+citation-render@1, strict
-// validate exit 0 and a tampered anchor failing with exit 6.
-// Wave 2b (after WP2/WP3 merge; tracked on task-2): --output-format markdown
-// exit 2 with zero model calls / zero artifacts; audit-specific tamper cases
-// that keep links/references valid and fail only the rendered-citation audit
-// (label line, label without range, removed block citation, bare evidence id,
-// forged pool/fake citation) with error: citation: diagnostics and exit 6; and
-// the old-protocol state gate (auto-regenerate without manual edits; exit 2
-// requiring --force when a manual edit would otherwise preserve a stale page).
+// Coverage (8 tests):
+//   * on-disk fixture manifest, default PageJson generate publishing the expected
+//     page (including **代码来源** / **列表来源**), no bare evidence id, report
+//     not_run empty, state prompt token page-json@1+citation-render@1, clean
+//     strict/plain validate exit 0 and a tampered anchor failing with exit 6;
+//   * audit-only tamper cases that keep links/references/contract valid and fail
+//     only the rendered-citation audit (label line mismatch, label without range,
+//     removed claim citation, all citations removed, bare evidence id leak,
+//     forged pool-only citation): strict and plain validate both exit 6 with
+//     "error: citation: overview/overview.md: <code> at <location>: <detail>";
+//   * --output-format markdown: parses lexically but persist runs refuse with
+//     exit 2, the required message and zero model calls / zero artifacts;
+//   * retired protocol state (prompt_version rewritten to page-json@1): update
+//     and generate auto-regenerate without manual edits (warning names both
+//     tokens, state rewritten); a manual edit is refused with exit 2 asking for
+//     --force (zero model calls, manual page and old state preserved), and
+//     --force regenerates and upgrades the state token.
 
 // ---------------------------------------------------------------------------
 // Fixture helpers (unique ca_ prefix: blackbox test files share one target)
@@ -677,28 +683,813 @@ test "citation acceptance CLI: tampered anchor fails strict validate with exit 6
     ca_cli_dump(err).contains("error:"),
     msg="tampered anchor emits an error diagnostic: " + ca_cli_dump(err),
   )
+  // The anchor tamper also trips the rendered-citation audit and the link
+  // allowlist; both strict and plain validate must report the citation code.
+  assert_true(
+    ca_cli_lines_contain(err, "error: citation: overview/overview.md:"),
+    msg="tampered anchor emits a citation diagnostic: " + ca_cli_dump(err),
+  )
+  assert_true(
+    ca_cli_lines_contain(err, "citation_mismatch"),
+    msg="tampered anchor reports citation_mismatch: " + ca_cli_dump(err),
+  )
+  let (io2, out2, err2) = @cli.capturing_stdio()
+  let normal = @cli.run_validate_fake(
+    ca_cli_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
+    fs,
+    session,
+    io2,
+  )
+  assert_true(
+    @cli.exit_code_of(normal) == 6,
+    msg="plain validate also exits 6 on a tampered anchor, got " +
+      @cli.exit_code_of(normal).to_string() +
+      " out=" +
+      ca_cli_dump(out2) +
+      " err=" +
+      ca_cli_dump(err2),
+  )
+  assert_true(
+    ca_cli_lines_contain(err2, "error: citation: overview/overview.md:"),
+    msg="plain validate emits the citation diagnostic: " + ca_cli_dump(err2),
+  )
+  assert_true(
+    ca_cli_lines_contain(err2, "citation_mismatch"),
+    msg="plain validate reports citation_mismatch: " + ca_cli_dump(err2),
+  )
   session.close()
 }
 
 // ---------------------------------------------------------------------------
-// Wave 2b additions (after WP2/WP3 merge; tracked on task-2). Each tamper keeps
-// links + references + page contract passing, so only the rendered-citation
-// audit can reject it; assert exit 6 and stderr containing error: citation:
-// (plus the citation_* code when the CLI prints it):
-//   * label line mismatch: [src/ledger.mbt:L1-L11](../../src/ledger.mbt#L12-L18)
-//     (href stays allowlisted) -> citation_mismatch;
-//   * label without line range: [src/ledger.mbt](../../src/ledger.mbt#L12-L18)
-//     -> citation_line_missing;
-//   * removed claim inline citation (header/section sources kept) and removed
-//     all citations -> citation_missing;
-//   * bare evidence id / #Lx-Ly anchor injected in non-fenced body text
-//     -> citation_id_leaked;
-//   * forged citation to pool-only evidence (src/ledger.mbt:L1-L11) or to
-//     src/fake.mbt -> citation_mismatch.
-//   * --output-format markdown: parse/run rejects with exit 2, message
-//     "Markdown 仅作为 PageJson 的渲染产物存在", zero model calls, empty FS;
-//   * old-protocol state (state.prompt_version rewritten to page-json@1 plus
-//     stale page fingerprints): no manual edit auto-regenerates under the new
-//     protocol; a manual edit without --force exits 2 and asks for
-//     mw update --force; with --force it regenerates and rewrites state.
+// Wave 2b helpers: audit-only tampering, retired protocol state, formatting
 // ---------------------------------------------------------------------------
+
+///|
+const CA_CLI_CLAIM_PREFIX : String = "Ledger 的公开算术入口位于第 12 至 18 行"
+
+///|
+const CA_CLI_MONEY_LINK : String = "[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)"
+
+///|
+const CA_CLI_FORMATTER_LINK : String = "[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)"
+
+///|
+const CA_CLI_STORAGE_LINK : String = "[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)"
+
+///|
+const CA_CLI_REPORT_LINK : String = "[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)"
+
+///|
+const CA_CLI_ENTRY_LINK : String = "[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)"
+
+///|
+const CA_CLI_README_LINK : String = "[README.md:L1-L20](../../README.md#L1-L20)"
+
+///|
+fn ca_cli_citation_links() -> Array[String] {
+  [
+    CA_CLI_LEDGER_LINK,
+    CA_CLI_MONEY_LINK,
+    CA_CLI_FORMATTER_LINK,
+    CA_CLI_STORAGE_LINK,
+    CA_CLI_REPORT_LINK,
+    CA_CLI_ENTRY_LINK,
+    CA_CLI_README_LINK,
+  ]
+}
+
+///|
+fn ca_cli_lines_contain(lines : Array[String], needle : String) -> Bool {
+  for line in lines {
+    if line.contains(needle) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn ca_cli_rejoin_lines(lines : Array[String]) -> String {
+  let buf = StringBuilder()
+  let mut i = 0
+  while i < lines.length() {
+    if i > 0 {
+      buf.write_string("\n")
+    }
+    buf.write_string(lines[i])
+    i = i + 1
+  }
+  buf.to_string()
+}
+
+///|
+/// Replace the first occurrence of `old` on the first line containing
+/// `line_contains`; abort when the anchor or token is missing.
+fn ca_cli_replace_in_line(
+  markdown : String,
+  line_contains : String,
+  old : String,
+  new : String,
+) -> String {
+  let out : Array[String] = []
+  let mut hit = false
+  for raw in markdown.split("\n") {
+    let line = raw.to_owned()
+    if !hit && line.contains(line_contains) && line.contains(old) {
+      out.push(line.replace_all(old~, new~))
+      hit = true
+    } else {
+      out.push(line)
+    }
+  }
+  if !hit {
+    abort("ca_cli_replace_in_line: anchor or token not found: " + line_contains)
+  }
+  ca_cli_rejoin_lines(out)
+}
+
+///|
+fn ca_cli_strip_citation_links(markdown : String) -> String {
+  let mut out = markdown
+  for link in ca_cli_citation_links() {
+    out = out.replace_all(old=link, new="")
+  }
+  out
+}
+
+///|
+fn ca_cli_update_flags(args : Array[String]) -> @cli.UpdateFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Update(f)) => f
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update: " + e)
+  }
+}
+
+///|
+/// Rewrite the state prompt token to the retired page-json@1 token.
+fn ca_cli_retire_state_token(state_text : String) -> String {
+  let current = @session.workspace_state_prompt_version
+  let old = "\"prompt_version\":\"" + current + "\""
+  let retired = "\"prompt_version\":\"page-json@1\""
+  let updated = state_text.replace_all(old~, new=retired)
+  if updated == state_text {
+    abort(
+      "state does not carry the current prompt token " +
+      current +
+      ": " +
+      state_text,
+    )
+  }
+  updated
+}
+
+///|
+fn ca_cli_validate_page_name(page_path : String) -> String {
+  if page_path.has_prefix("wiki/") {
+    page_path[5:page_path.length()].to_owned()
+  } else {
+    page_path
+  }
+}
+
+///|
+fn[G : @spi.GitAccess, M, E] ca_cli_run_validate(
+  fs : @cli.FakeFileSystem,
+  session : @session.Session[G, M, E],
+  args : Array[String],
+) -> (Int32, Array[String], Array[String]) {
+  let (io, out, err) = @cli.capturing_stdio()
+  let outcome = @cli.run_validate_fake(
+    ca_cli_validate_flags(args),
+    fs,
+    session,
+    io,
+  )
+  (@cli.exit_code_of(outcome), out, err)
+}
+
+///|
+/// Replace the acceptance page with an audit-only tamper and assert that both
+/// strict and plain validate exit 6 with `error: citation: <page>: <code>`,
+/// while links / references / contract / mermaid / frontmatter keep passing.
+fn[G : @spi.GitAccess, M, E] ca_cli_expect_citation_failure(
+  files : Array[(String, String)],
+  fs : @cli.FakeFileSystem,
+  session : @session.Session[G, M, E],
+  tampered : String,
+  code : String,
+  label : String,
+) -> Unit raise {
+  let page_path = "wiki/overview/overview.md"
+  ca_cli_replace_file(files, page_path, tampered)
+  let page_name = ca_cli_validate_page_name(page_path)
+  let (strict_code, strict_out, strict_err) = ca_cli_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki", "--strict",
+  ])
+  assert_true(
+    strict_code == 6,
+    msg=label +
+      " strict exit 6, got " +
+      strict_code.to_string() +
+      " err=" +
+      ca_cli_dump(strict_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(strict_err, "error: citation: " + page_name + ":"),
+    msg=label + " strict citation diagnostic: " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(strict_err, code),
+    msg=label + " strict code " + code + ": " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    !ca_cli_lines_contain(strict_err, "error: links:"),
+    msg=label + " links must pass: " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    !ca_cli_lines_contain(strict_err, "error: references:"),
+    msg=label + " references must pass: " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    !ca_cli_lines_contain(strict_err, "error: contract:"),
+    msg=label + " contract must pass: " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    !ca_cli_lines_contain(strict_err, "error: mermaid:") &&
+    !ca_cli_lines_contain(strict_err, "error: frontmatter:"),
+    msg=label + " mermaid/frontmatter must pass: " + ca_cli_dump(strict_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(strict_out, "is_ok: false") &&
+    ca_cli_lines_contain(strict_out, "error_pages: 1"),
+    msg=label + " strict summary: " + ca_cli_dump(strict_out),
+  )
+  let (normal_code, normal_out, normal_err) = ca_cli_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(
+    normal_code == 6,
+    msg=label +
+      " normal exit 6, got " +
+      normal_code.to_string() +
+      " err=" +
+      ca_cli_dump(normal_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(normal_err, "error: citation: " + page_name + ":"),
+    msg=label + " normal citation diagnostic: " + ca_cli_dump(normal_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(normal_err, code),
+    msg=label + " normal code " + code + ": " + ca_cli_dump(normal_err),
+  )
+  assert_true(
+    ca_cli_lines_contain(normal_out, "is_ok: false") &&
+    ca_cli_lines_contain(normal_out, "error_pages: 1"),
+    msg=label + " normal summary: " + ca_cli_dump(normal_out),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2b tests: audit-only tampering, json-only CLI, retired state gate
+// ---------------------------------------------------------------------------
+
+///|
+test "citation acceptance CLI: audit-only tampering fails strict and plain validate with exit 6" {
+  let rfs = @cli.real_file_system()
+  let (files, _gen_model, session, fs, _io) = ca_cli_generate_default(rfs)
+  let original = ca_cli_page_text(files)
+  let claim_prefix = CA_CLI_CLAIM_PREFIX
+  // (1) only the label line range is wrong; the href stays the allowlisted #L12-L18.
+  let label_mismatch = ca_cli_replace_in_line(
+    original,
+    claim_prefix,
+    CA_CLI_LEDGER_LINK,
+    "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L12-L18)",
+  )
+  assert_true(label_mismatch != original, msg="label-mismatch tamper applied")
+  ca_cli_expect_citation_failure(
+    files, fs, session, label_mismatch, "citation_mismatch", "label-line-mismatch",
+  )
+  // (2) the label loses its line range while the href keeps #L12-L18.
+  let label_no_range = ca_cli_replace_in_line(
+    original,
+    claim_prefix,
+    CA_CLI_LEDGER_LINK,
+    "[src/ledger.mbt](../../src/ledger.mbt#L12-L18)",
+  )
+  assert_true(label_no_range != original, msg="label-no-range tamper applied")
+  ca_cli_expect_citation_failure(
+    files, fs, session, label_no_range, "citation_line_missing", "label-no-range",
+  )
+  // (3) the claim inline citation is removed; header/section/other citations stay.
+  let claim_removed = ca_cli_replace_in_line(
+    original,
+    claim_prefix,
+    CA_CLI_LEDGER_LINK,
+    "",
+  )
+  assert_true(claim_removed != original, msg="claim-citation removal applied")
+  ca_cli_expect_citation_failure(
+    files, fs, session, claim_removed, "citation_missing", "claim-citation-removed",
+  )
+  // (4) every citation link is removed from the page.
+  let all_removed = ca_cli_strip_citation_links(original)
+  assert_true(
+    all_removed != original && !all_removed.contains("](../../"),
+    msg="all citation links stripped",
+  )
+  ca_cli_expect_citation_failure(
+    files, fs, session, all_removed, "citation_missing", "all-citations-removed",
+  )
+  // (5) a bare evidence id leaks into prose (non-fenced, non-link).
+  let leak_anchor = "并重新运行完整门禁。"
+  assert_true(
+    original.contains(leak_anchor),
+    msg="leak injection anchor present",
+  )
+  let leaked = original.replace_all(
+    old=leak_anchor,
+    new=leak_anchor + "裸 src/ledger.mbt#L12-L18。",
+  )
+  assert_true(leaked != original, msg="bare-id injection applied")
+  ca_cli_expect_citation_failure(
+    files, fs, session, leaked, "citation_id_leaked", "bare-evidence-id",
+  )
+  // (6) forged citation to evidence offered in the pool but never cited by the
+  // page IR; the href is allowlisted so links keep passing.
+  let forged = original.replace_all(
+    old=leak_anchor,
+    new=leak_anchor + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L1-L11)",
+  )
+  assert_true(forged != original, msg="forged pool citation applied")
+  ca_cli_expect_citation_failure(
+    files, fs, session, forged, "citation_mismatch", "forged-pool-citation",
+  )
+  // Restoring the clean page makes strict validate pass again.
+  ca_cli_replace_file(files, "wiki/overview/overview.md", original)
+  let (code, out, err) = ca_cli_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki", "--strict",
+  ])
+  assert_true(
+    code == 0,
+    msg="restored page passes strict validate, got " +
+      code.to_string() +
+      " err=" +
+      ca_cli_dump(err),
+  )
+  assert_true(
+    ca_cli_lines_contain(out, "is_ok: true"),
+    msg="restored page reports is_ok: true: " + ca_cli_dump(out),
+  )
+  session.close()
+}
+
+///|
+test "citation acceptance CLI: --output-format markdown is refused with exit 2 before model or artifacts" {
+  let rfs = @cli.real_file_system()
+  let body = ca_cli_trim_end(
+    ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
+  )
+  // The flag value still parses lexically (ca_cli_generate_flags aborts on a
+  // parse error); the persist runner refuses it before any model call/artifact.
+  // generate
+  let (gen_session, gen_model) = ca_cli_session(rfs, body)
+  let (gfs, gfiles, _gdirs) = @cli.fake_file_system()
+  let (gio, _gout, gerr) = @cli.capturing_stdio()
+  let gen = @cli.run_generate_persist_fake(
+    ca_cli_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible", "--output-format", "markdown",
+    ]),
+    gen_session,
+    gfs,
+    gio,
+  )
+  assert_true(
+    @cli.exit_code_of(gen) == 2,
+    msg="markdown generate exits 2, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      ca_cli_dump(gerr),
+  )
+  assert_true(
+    gen_model.recorded_count() == 0,
+    msg="no model call before the format refusal, got " +
+      gen_model.recorded_count().to_string(),
+  )
+  assert_true(
+    gfiles.length() == 0,
+    msg="no artifact written before the format refusal: " +
+      ca_cli_dump(gfiles.map(fn(p) { p.0 })),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      gerr, "Markdown 仅作为 PageJson 的渲染产物存在",
+    ),
+    msg="refusal says Markdown is only a PageJson rendering product: " +
+      ca_cli_dump(gerr),
+  )
+  assert_true(
+    ca_cli_lines_contain(gerr, "--output-format json"),
+    msg="refusal points at the default json flag: " + ca_cli_dump(gerr),
+  )
+  assert_true(
+    !ca_cli_lines_contain(gerr, "error: internal:"),
+    msg=ca_cli_dump(gerr),
+  )
+  gen_session.close()
+  // update
+  let (upd_session, upd_model) = ca_cli_session(rfs, body)
+  let (ufs, ufiles, _udirs) = @cli.fake_file_system()
+  let (uio, _uout, uerr) = @cli.capturing_stdio()
+  let upd = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+      "--output-format", "markdown",
+    ]),
+    upd_session,
+    ufs,
+    uio,
+  )
+  assert_true(
+    @cli.exit_code_of(upd) == 2,
+    msg="markdown update exits 2, got " +
+      @cli.exit_code_of(upd).to_string() +
+      " err=" +
+      ca_cli_dump(uerr),
+  )
+  assert_true(
+    upd_model.recorded_count() == 0,
+    msg="update makes no model call, got " +
+      upd_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ufiles.length() == 0,
+    msg="update writes no artifact: " + ca_cli_dump(ufiles.map(fn(p) { p.0 })),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      uerr, "Markdown 仅作为 PageJson 的渲染产物存在",
+    ),
+    msg="update refusal text: " + ca_cli_dump(uerr),
+  )
+  assert_true(
+    ca_cli_lines_contain(uerr, "--output-format json"),
+    msg="update refusal points at json: " + ca_cli_dump(uerr),
+  )
+  upd_session.close()
+}
+
+///|
+test "citation acceptance CLI: old-protocol state auto-regenerates all pages on update and generate" {
+  let rfs = @cli.real_file_system()
+  let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
+  let body = ca_cli_trim_end(
+    ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
+  )
+  let old_token = "page-json@1"
+  let new_token = @session.workspace_state_prompt_version
+  assert_true(
+    new_token == "page-json@1+citation-render@1",
+    msg="workspace_state_prompt_version carries the citation render contract: " +
+      new_token,
+  )
+  let (files, _gen_model, gen_session, fs, _gen_io) = ca_cli_generate_default(
+    rfs,
+  )
+  gen_session.close()
+  let state0 = ca_cli_state_text(files)
+  assert_true(
+    state0.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="baseline state carries the current token: " + state0,
+  )
+  ca_cli_replace_file(
+    files,
+    ".moonwiki/state.json",
+    ca_cli_retire_state_token(state0),
+  )
+  // update over the retired state without manual edits: warn + regenerate all pages.
+  let (upd_session, upd_model) = ca_cli_session(rfs, body)
+  let (uio, uout, uerr) = @cli.capturing_stdio()
+  let upd = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    upd_session,
+    fs,
+    uio,
+  )
+  assert_true(
+    @cli.exit_code_of(upd) == 0,
+    msg="retired-state update exits 0, got " +
+      @cli.exit_code_of(upd).to_string() +
+      " err=" +
+      ca_cli_dump(uerr),
+  )
+  assert_true(
+    upd_model.recorded_count() == 1,
+    msg="all planned pages regenerate, got " +
+      upd_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      uerr,
+      "warning: workspace state protocol " +
+      old_token +
+      " is retired; regenerating all pages under " +
+      new_token,
+    ),
+    msg="retired protocol warning names both tokens: " + ca_cli_dump(uerr),
+  )
+  assert_true(
+    ca_cli_lines_contain(uout, "no_change: false") &&
+    ca_cli_lines_contain(uout, "regenerated: 1") &&
+    ca_cli_lines_contain(uout, "preserved: 0"),
+    msg="retired-state update summary: " + ca_cli_dump(uout),
+  )
+  assert_true(
+    ca_cli_page_text(files) == expected,
+    msg="update regenerated the page to expected/overview.md",
+  )
+  let state1 = ca_cli_state_text(files)
+  assert_true(
+    state1.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="update state records the new token: " + state1,
+  )
+  assert_true(
+    !state1.contains("\"prompt_version\":\"" + old_token + "\""),
+    msg="retired token is gone from state: " + state1,
+  )
+  upd_session.close()
+  // generate over a retired state without manual edits: warn + regenerate.
+  ca_cli_replace_file(
+    files,
+    ".moonwiki/state.json",
+    ca_cli_retire_state_token(state1),
+  )
+  let (gen_session2, gen_model2) = ca_cli_session(rfs, body)
+  let (gio2, _gout2, gerr2) = @cli.capturing_stdio()
+  let gen2 = @cli.run_generate_persist_fake(
+    ca_cli_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible",
+    ]),
+    gen_session2,
+    fs,
+    gio2,
+  )
+  assert_true(
+    @cli.exit_code_of(gen2) == 0,
+    msg="retired-state generate exits 0, got " +
+      @cli.exit_code_of(gen2).to_string() +
+      " err=" +
+      ca_cli_dump(gerr2),
+  )
+  assert_true(
+    gen_model2.recorded_count() == 1,
+    msg="generate regenerates the page, got " +
+      gen_model2.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      gerr2,
+      "warning: workspace state protocol " +
+      old_token +
+      " is retired; regenerating all pages under " +
+      new_token,
+    ),
+    msg="generate retired-protocol warning names both tokens: " +
+      ca_cli_dump(gerr2),
+  )
+  assert_true(
+    ca_cli_page_text(files) == expected,
+    msg="generate refreshed the page to expected/overview.md",
+  )
+  let state2 = ca_cli_state_text(files)
+  assert_true(
+    state2.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="generate state records the new token: " + state2,
+  )
+  gen_session2.close()
+}
+
+///|
+test "citation acceptance CLI: old-protocol manual edit requires --force on update" {
+  let rfs = @cli.real_file_system()
+  let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
+  let body = ca_cli_trim_end(
+    ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
+  )
+  let old_token = "page-json@1"
+  let new_token = @session.workspace_state_prompt_version
+  let (files, _gen_model, gen_session, fs, _gen_io) = ca_cli_generate_default(
+    rfs,
+  )
+  gen_session.close()
+  let state0 = ca_cli_state_text(files)
+  ca_cli_replace_file(
+    files,
+    ".moonwiki/state.json",
+    ca_cli_retire_state_token(state0),
+  )
+  let manual = "# Hand edited\n\nMy own review notes for the Ledger demo.\n"
+  ca_cli_replace_file(files, "wiki/overview/overview.md", manual)
+  // Without --force: exit 2 before any model call; manual edit and old state stay.
+  let (blocked_session, blocked_model) = ca_cli_session(rfs, body)
+  let (bio, _bout, berr) = @cli.capturing_stdio()
+  let blocked = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    blocked_session,
+    fs,
+    bio,
+  )
+  assert_true(
+    @cli.exit_code_of(blocked) == 2,
+    msg="retired state + manual edit without --force exits 2, got " +
+      @cli.exit_code_of(blocked).to_string() +
+      " err=" +
+      ca_cli_dump(berr),
+  )
+  assert_true(
+    blocked_model.recorded_count() == 0,
+    msg="no model call before the retired-state gate, got " +
+      blocked_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(berr, "--force"),
+    msg="refusal requires --force: " + ca_cli_dump(berr),
+  )
+  assert_true(
+    ca_cli_lines_contain(berr, "retired"),
+    msg="refusal states the old protocol is retired: " + ca_cli_dump(berr),
+  )
+  assert_true(
+    ca_cli_lines_contain(berr, old_token) &&
+    ca_cli_lines_contain(berr, new_token),
+    msg="refusal names the old and new protocol tokens: " + ca_cli_dump(berr),
+  )
+  assert_true(
+    ca_cli_page_text(files) == manual,
+    msg="manual edit is untouched on refusal",
+  )
+  let state_blocked = ca_cli_state_text(files)
+  assert_true(
+    state_blocked.contains("\"prompt_version\":\"" + old_token + "\"") &&
+    !state_blocked.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="state is not rewritten on refusal: " + state_blocked,
+  )
+  blocked_session.close()
+  // With --force: exit 0, page regenerated, manual edit overwritten, new token.
+  let (forced_session, forced_model) = ca_cli_session(rfs, body)
+  let (fio, fout, ferr) = @cli.capturing_stdio()
+  let forced = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+      "--force",
+    ]),
+    forced_session,
+    fs,
+    fio,
+  )
+  assert_true(
+    @cli.exit_code_of(forced) == 0,
+    msg="forced update exits 0, got " +
+      @cli.exit_code_of(forced).to_string() +
+      " err=" +
+      ca_cli_dump(ferr),
+  )
+  assert_true(
+    forced_model.recorded_count() == 1,
+    msg="--force regenerates the page, got " +
+      forced_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      ferr,
+      "is retired; regenerating all pages under " + new_token,
+    ),
+    msg="forced run still warns about the retired protocol: " +
+      ca_cli_dump(ferr),
+  )
+  assert_true(
+    ca_cli_lines_contain(fout, "regenerated: 1") &&
+    ca_cli_lines_contain(fout, "no_change: false"),
+    msg="forced update summary: " + ca_cli_dump(fout),
+  )
+  assert_true(
+    ca_cli_page_text(files) == expected,
+    msg="--force overwrote the manual edit with the regenerated page",
+  )
+  let state_after = ca_cli_state_text(files)
+  assert_true(
+    state_after.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="forced update writes the new protocol token: " + state_after,
+  )
+  forced_session.close()
+}
+
+///|
+test "citation acceptance CLI: old-protocol manual edit gates generate too" {
+  let rfs = @cli.real_file_system()
+  let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
+  let body = ca_cli_trim_end(
+    ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
+  )
+  let old_token = "page-json@1"
+  let new_token = @session.workspace_state_prompt_version
+  let (files, _gen_model, gen_session, fs, _gen_io) = ca_cli_generate_default(
+    rfs,
+  )
+  gen_session.close()
+  let state0 = ca_cli_state_text(files)
+  ca_cli_replace_file(
+    files,
+    ".moonwiki/state.json",
+    ca_cli_retire_state_token(state0),
+  )
+  let manual = "# Hand edited\n\nMy own review notes for the Ledger demo.\n"
+  ca_cli_replace_file(files, "wiki/overview/overview.md", manual)
+  // generate without --force is refused before any model call or write.
+  let (blocked_session, blocked_model) = ca_cli_session(rfs, body)
+  let (bio, _bout, berr) = @cli.capturing_stdio()
+  let blocked = @cli.run_generate_persist_fake(
+    ca_cli_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible",
+    ]),
+    blocked_session,
+    fs,
+    bio,
+  )
+  assert_true(
+    @cli.exit_code_of(blocked) == 2,
+    msg="generate over retired state + manual edit exits 2, got " +
+      @cli.exit_code_of(blocked).to_string() +
+      " err=" +
+      ca_cli_dump(berr),
+  )
+  assert_true(
+    blocked_model.recorded_count() == 0,
+    msg="generate makes no model call before the gate, got " +
+      blocked_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(berr, "--force"),
+    msg="generate refusal requires --force: " + ca_cli_dump(berr),
+  )
+  assert_true(
+    ca_cli_lines_contain(berr, old_token) &&
+    ca_cli_lines_contain(berr, new_token),
+    msg="generate refusal names the old and new tokens: " + ca_cli_dump(berr),
+  )
+  assert_true(
+    ca_cli_page_text(files) == manual,
+    msg="manual edit is untouched on generate refusal",
+  )
+  blocked_session.close()
+  // generate --force regenerates everything under the new protocol.
+  let (forced_session, forced_model) = ca_cli_session(rfs, body)
+  let (fio, _fout, ferr) = @cli.capturing_stdio()
+  let forced = @cli.run_generate_persist_fake(
+    ca_cli_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible", "--force",
+    ]),
+    forced_session,
+    fs,
+    fio,
+  )
+  assert_true(
+    @cli.exit_code_of(forced) == 0,
+    msg="forced generate exits 0, got " +
+      @cli.exit_code_of(forced).to_string() +
+      " err=" +
+      ca_cli_dump(ferr),
+  )
+  assert_true(
+    forced_model.recorded_count() == 1,
+    msg="forced generate regenerates the page, got " +
+      forced_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      ferr,
+      "is retired; regenerating all pages under " + new_token,
+    ),
+    msg="forced generate warns about the retired protocol: " + ca_cli_dump(ferr),
+  )
+  assert_true(
+    ca_cli_page_text(files) == expected,
+    msg="forced generate overwrote the manual edit with the regenerated page",
+  )
+  let state_after = ca_cli_state_text(files)
+  assert_true(
+    state_after.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="forced generate writes the new protocol token: " + state_after,
+  )
+  forced_session.close()
+}

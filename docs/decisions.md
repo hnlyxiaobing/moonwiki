@@ -122,7 +122,7 @@
 ## ADR-010：引用可核对硬约束——唯一发布协议、渲染产物审计与旧协议失效
 
 - **日期**：2026-12-16
-- **状态**：已采纳并已落地（2026-12-16 实现完成；WP1–WP4 与测试迁移合并、离线验收与本地发布候选见文末「实现结论（2026-12-16）」）
+- **状态**：已采纳并已落地（2026-12-16 实现完成；WP1–WP4 与测试迁移合并、离线验收、本地发布候选与 mooncakes 0.1.5 发布见文末「实现结论（2026-12-16）」）
 - **背景**：MoonWiki 报名 MoonBit 官方黑客松的初审驳回理由为：(1) MVP 尚未实现申报承诺的源码出处核对与行号输出；(2) 默认 Markdown 生成分支直接发布未经核验的证据编号；(3) JSON 分支渲染时又丢弃逐条引用的行号。现状核查：`LinkResolver` 已能生成 `path:Lx-Ly` 标签与 `#Lx-Ly` anchor，但发布路径没有对**实际渲染产物**做引用核对；`code` / `list` 块携带 `evidence_ids` 时渲染器静默丢弃来源；显式 `--output-format markdown` 走独立分支且 `references / frontmatter / contract` 记 `not_run`、成功页可发布；生成协议/指纹未包含渲染引用契约版本，旧协议产物可能被 `update` 保留。
 - **裁定**：A–H 全部采纳，作为本轮唯一发布约束；不延伸到 L4 评测、DocKind 规划器、性能、embedding、VS Code 插件。
 
@@ -222,7 +222,7 @@ pub fn validate_rendered_citations(
 
 - 版本 bump 到 **0.1.5**：`moon.mod` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 同步；所有测试/文档中的版本字面量同步（`tool_version` 断言等）。
 - 更新 `docs/wiki-generation-design.md` §4.1/§4.3/§5.1/§5.3、`docs/project-status.md`、`README.md`、`docs/development-guide.md`（仅测试数与门禁命令漂移）；删除“`--output-format markdown` 不核验引用”的旧表述；状态如实记录验证与 `unverified`。
-- 准备 release 候选（本地 `scripts/release.mbtx` 校验）与 300–500 字黑客松补充材料草稿，逐条对应驳回三点；**不执行** `moon publish` / GitHub Release 上传，等待用户授权。
+- 准备 release 候选（本地 `scripts/release.mbtx` 校验）与 300–500 字黑客松补充材料草稿，逐条对应驳回三点；**不执行** `moon publish` / GitHub Release 上传，等待用户授权（后续经用户显式授权，已于 2026-12-16 执行 0.1.5 `moon publish`；GitHub Release/标签/三平台 CI 仍待授权）。
 
 ### 写域与工作包（单写者）
 
@@ -264,7 +264,7 @@ pub fn validate_rendered_citations(
 - **生成/更新门禁**：审计在 Mermaid 修复/降级之后对**最终** Markdown 执行，并入 `validation_ok`；失败页按既有机制扣留（占位、warning、保留 `validation_items`、不发布正文、不写 IR 侧车），计入 `partial`；进入渲染后校验的成功/validation-failed 扣留页 `references_checked = true`（预渲染扣留页为 `false`），成功页与报告不出现 `references / frontmatter / contract` 的 `not_run`。`update` 完整路径、增量路径与 `update_incremental` 共用 `process_page_output`；扣留页统一记为 `failed` 并写入 `failed` outcome（不再落到 `pending`）。
 - **`mw validate`**：默认与 `--strict` 均对带可解析 IR 侧车的内容页复跑同一审计；失败 exit 6，stderr 输出 `error: citation: <page>: <code> at <location>: <detail>`，计入 `error_pages`，JSON 汇总 `is_ok: false`。`api:session` 新增 additive accessor（含 `rendered_citation_errors_for_page`）；`validation_code_category` 将 4 个 `citation_*` 映射为 `citation`。
 - **协议/指纹与旧 state**：新增 `citation_render_contract_version = "citation-render@1"`；`page_protocol_version = "page-json@1+citation-render@1"`，写入 `generation_policy_hash`、页面 generation fingerprint 与 `state.prompt_version`。旧 state（`page-json@1` / `markdown-fallback@1`）下所有页面指纹失效：非人工修改页自动重生成并告警；人工修改的旧协议页在 `generate` / `update` 持久化路径未传 `--force` 时 exit 2（模型 0 调用、人工内容与旧 state 原样保留），传 `--force` 后按新协议重生成。state schema v1 不变。
-- **版本**：`moon.mod` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` = **0.1.5**（本地发布候选，**尚未发布**）；`0.1.4` 为最近已发布到 mooncakes 的版本。`moon publish` 与 GitHub Release 上传仍待用户授权，本轮未执行。
+- **版本**：`moon.mod` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` = **0.1.5**；已于 2026-12-16 发布到 mooncakes（`moon publish` `Server status: 200 OK`；registry 200 OK，version `0.1.5`、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；`moon install ...@0.1.5` 验证通过）。`0.1.4` 为上一发布版本；GitHub Release 附件/标签与三平台 release CI 仍待用户授权，未执行。
 
 **Lead 裁决（2026-12-16，实现期补充）**
 
@@ -279,7 +279,7 @@ pub fn validate_rendered_citations(
 - WP2：`6607911` + follow-up `6a847c9`（merges `b639804`、`521fa86`）：`src/app/usecases/{generate,update,dto}.mbt`、`publish_gate_test.mbt` 等；WP2b `09ec651`（merge `718f986`）迁移 app 旧 Markdown 夹具。
 - WP3：`8344e43`（merge `eee652d`）：`src/api/session/{accessors,state}.mbt`、`src/cli/{commands,persist,args}.mbt`、`citation_audit_test.mbt`、`citation_strict_test.mbt`；WP3b `8aab093`（merge `69191a0`）迁移 CLI/api/session 夹具；WP3c `9a3dd35`（merge `e3355d6`）迁移 `src/eval/{fixture,recording}.mbt` 与 eval 夹具/回放；注释清理 `d637b29`；WP3 follow-up（CLI 真实入口 markdown 预检，`src/cli/assembly.mbt` + `citation_strict_test.mbt`）`4a8b95f`（merge `96c5aee`）。
 - WP4：`98f3c7c`、`656d1b9`、`28144df`、`e73a0a0`（merges `92e661d`、`6f90e85`）：`scripts/testdata/citation_acceptance/**`、`src/app/usecases/citation_acceptance_test.mbt`、`src/cli/citation_acceptance_test.mbt`。
-- WP5：`ad59006`（文档、版本 0.1.5、release 候选记录、黑客松补充材料）+ docs-only follow-ups `53f0ed2`（ADR 统计修正）、`664e61d`（release 摘要随重建变化说明）与最终文档勘误提交。截至 `d637b29`（WP3b 合并 + 注释清理），ADR-010 实现 + 测试迁移累计 61 个文件（+14,919/−1,201，不含 WP5 与 WP3 follow-up）；含 WP3 follow-up（`96c5aee`）为 62 个文件（+15,070/−1,201）。
+- WP5：`ad59006`（文档、版本 0.1.5、release 候选记录、黑客松补充材料）+ docs-only follow-ups `53f0ed2`（ADR 统计修正）、`664e61d`（release 摘要随重建变化说明）、最终文档勘误提交与 `e33023f`（把补充材料并入 `project-status.md` §4 并删除独立草稿；0.1.5 发布时工作树）；0.1.5 mooncakes 发布后的状态更新见 git log。截至 `d637b29`（WP3b 合并 + 注释清理），ADR-010 实现 + 测试迁移累计 61 个文件（+14,919/−1,201，不含 WP5 与 WP3 follow-up）；含 WP3 follow-up（`96c5aee`）为 62 个文件（+15,070/−1,201）。
 
 **验证证据（离线，2026-12-16）**
 
@@ -287,7 +287,7 @@ pub fn validate_rendered_citations(
 - 验收夹具：`moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize` → **11 passed**；`moon test -p src/cli -f "*citation acceptance*" --no-parallelize` → **8 passed**；`expected/overview.md` 96 行 / 6,238 字节，默认 generate 页面逐字节复现；干净页 strict/普通 validate 均 exit 0；`not_run: []`。
 - 审计负例：label 行号错配 / anchor 错配 / 池内未 IR 引用的带行号伪造引用 → `citation_mismatch`；label 缺行号 → `citation_line_missing`；删 claim 引用、删全部引用、以池内未 IR 引用无行号裸路径或不同路径 token 替换真实引用 → `citation_missing`（同路径带行号伪造替换仅报 `citation_mismatch`，仍阻断）；正文裸 evidence id 或 `#Lx-Ly` → `citation_id_leaked`；CLI 6 类“links/references/contract 仍通过、仅渲染审计拒绝”的篡改与 anchor 篡改在 strict 与普通 validate 均 exit 6 且输出 `error: citation:`。
 - 协议/状态：`--output-format markdown` 在 generate/update 均 exit 2、模型 0 调用、无产物；旧协议 state 无人工修改时 update/generate 自动重生成并写新 token；人工修改旧协议页未 `--force` 时 exit 2、内容保留，`--force` 后重生成；审计失败页（含 `update_incremental`）扣留并记 `failed` outcome。
-- 发布候选（本地，不发布）：`moon run scripts/release.mbtx -- all` PASS → 归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要：WP5 首次构建 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`、整合后主工作区重跑 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`；zip 含构建时间戳，归档大小与摘要均可能随重建略有变化（另一次独立重建为 1,126,924 字节、摘要 `c68de96673a12f465bb5421325cd53cc4be5f5a0f1e4adaee598bef6d859202c`），以实际产物与 `SHA256SUMS` 为准），自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`、未写 fixture）；详见 [project-status.md](project-status.md) §4。
+- 发布候选与 mooncakes 发布（0.1.5 已发布）：`moon run scripts/release.mbtx -- all` PASS → 归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节；`SHA256SUMS` 摘要：WP5 首次构建 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f`、整合后主工作区重跑 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6`；zip 含构建时间戳，归档大小与摘要均可能随重建略有变化（另一次独立重建为 1,126,924 字节、摘要 `c68de96673a12f465bb5421325cd53cc4be5f5a0f1e4adaee598bef6d859202c`），以实际产物与 `SHA256SUMS` 为准），自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`、未写 fixture）。0.1.5 已通过 `moon publish` 发布到 mooncakes（2026-12-16，`Server status: 200 OK`；registry 200 OK，version 0.1.5、PUBLIC、checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`）；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.5` 安装验证 `moonwiki 0.1.5`；GitHub Release/标签/三平台 CI 尚未执行（待用户授权）。详见 [project-status.md](project-status.md) §4。
 - 测试迁移：WP2b/WP3b/WP3c 将旧 Markdown 夹具迁移为 PageJson 或“拒绝/扣留”断言；PageJson 测试适配器仅存在于 `*_test.mbt`，不进入产品代码；WP6 复核无删测试/弱化断言。旧 `unsafe-markup` 修复、Markdown Mermaid 修复、Markdown fallback `not_run` 等断言改写为 PageJson 等价安全/门禁断言（文本转义为惰性文本、非法 Mermaid 单图降级、旧 Markdown 模型输出被 `malformed-json` 扣留、`--output-format markdown` exit 2）。
 
 **取代与边界**

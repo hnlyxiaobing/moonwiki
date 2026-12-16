@@ -137,11 +137,13 @@ moonbit_bytes_t moonwiki_cli_fs_read_file(moonbit_bytes_t path,
     CloseHandle(h);
     return mw_empty_frame(MW_PATH_IO);
   }
-  int32_t n = (int32_t)size.QuadPart;
-  if (n < 0) {
+  /* The frame carries an int32 length; reject files that cannot be
+   * represented instead of truncating the size into a negative/short count. */
+  if (size.QuadPart < 0 || size.QuadPart > INT32_MAX) {
     CloseHandle(h);
     return mw_empty_frame(MW_PATH_IO);
   }
+  int32_t n = (int32_t)size.QuadPart;
   uint8_t *buf = (uint8_t *)malloc(n > 0 ? (size_t)n : 1);
   if (buf == NULL) {
     CloseHandle(h);
@@ -364,23 +366,27 @@ moonbit_bytes_t moonwiki_cli_fs_read_file(moonbit_bytes_t path,
     }
     return mw_empty_frame(MW_PATH_IO);
   }
-  if (fseek(f, 0, SEEK_END) != 0) {
+  /* On Linux, fopen() succeeds on a directory and fseek/ftell may report
+   * LONG_MAX. Casting that to int32_t produced -1, which made the fortified
+   * fread() see a huge request against a 1-byte buffer (SIGABRT). Reject
+   * non-regular files and unrepresentable sizes before touching the buffer. */
+  struct stat st;
+  if (fstat(fileno(f), &st) != 0) {
     fclose(f);
     return mw_empty_frame(MW_PATH_IO);
   }
-  long sz = ftell(f);
-  if (sz < 0) {
+  if (!S_ISREG(st.st_mode) || st.st_size < 0 ||
+      st.st_size > (off_t)INT32_MAX) {
     fclose(f);
     return mw_empty_frame(MW_PATH_IO);
   }
-  rewind(f);
-  int32_t n = (int32_t)sz;
+  int32_t n = (int32_t)st.st_size;
   uint8_t *buf = (uint8_t *)malloc(n > 0 ? (size_t)n : 1);
   if (buf == NULL) {
     fclose(f);
     return mw_empty_frame(MW_PATH_IO);
   }
-  size_t got = fread(buf, 1, (size_t)n, f);
+  size_t got = n > 0 ? fread(buf, 1, (size_t)n, f) : 0;
   fclose(f);
   moonbit_bytes_t r = mw_frame(MW_PATH_OK, buf, (int32_t)got);
   free(buf);

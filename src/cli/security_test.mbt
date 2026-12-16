@@ -235,3 +235,33 @@ test "cli generate never persists NUL-bearing model content" {
   )
   session.close()
 }
+
+// ---------------------------------------------------------------------------
+// 4. Real file-system reads reject non-regular files without aborting
+// ---------------------------------------------------------------------------
+
+///|
+test "cli real file system rejects reading a directory" {
+  // Regression: on ext4, fopen() succeeds on a directory and fseek/ftell
+  // reports LONG_MAX; the native read stub must return a clean error instead
+  // of feeding an int32-truncated size into fread().
+  let root = sec_cli_temp_root("moonwiki-real-fs-read-dir")
+  let fs = @cli.real_file_system()
+  assert_true(
+    @cli.real_fs_mkdir_p(fs, root + "/nested"),
+    msg="cannot prepare the temp directory",
+  )
+  assert_true(
+    @cli.real_fs_write(fs, root + "/note.txt", "ok"),
+    msg="cannot prepare the temp file",
+  )
+  match @cli.real_fs_read(fs, root + "/nested") {
+    None => ()
+    Some(_) => fail("reading a directory must fail cleanly")
+  }
+  match @cli.real_fs_read(fs, root + "/note.txt") {
+    Some("ok") => ()
+    Some(other) => fail("unexpected file content: " + other)
+    None => fail("regular file read failed")
+  }
+}

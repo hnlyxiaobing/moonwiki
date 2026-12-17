@@ -3,6 +3,7 @@
 <cite>
 **本文引用的文件**   
 - [src/mw/main.mbt](file://src/mw/main.mbt)
+- [src/cli/main.mbt](file://src/cli/main.mbt)
 - [README.md](file://README.md)
 - [src/cli/commands.mbt](file://src/cli/commands.mbt)
 - [src/app/usecases/generate.mbt](file://src/app/usecases/generate.mbt)
@@ -41,12 +42,13 @@
 
 ## 项目结构
 
-MoonWiki 按依赖方向划分为四层：`core` 提供纯领域逻辑；`app` 负责编排；`api` 暴露 SPI 与 Session 门面；`cli` 负责参数、输出与退出码。`src/mw` 是一个极薄的入口包，真正的主函数委托给 `cli`。
+MoonWiki 按依赖方向划分为四层：`core` 提供纯领域逻辑；`app` 负责编排；`api` 暴露 SPI 与 Session 门面；`cli` 负责参数、输出与退出码。`src/mw` 是唯一的可执行产品入口，其 `fn main` 直接委托给 `@cli.run_main()`；`src/cli` 则是一个库包，不再承担二进制命名职责。
 
 ```mermaid
 graph TB
-MW["mw 入口<br/>src/mw/main.mbt"] --> CLI["命令行层<br/>src/cli/commands.mbt"]
-CLI --> SESSION["Session 门面<br/>api/session"]
+MW["唯一可执行入口<br/>src/mw/main.mbt"] --> CLIMain["CLI 库入口<br/>src/cli/main.mbt"]
+CLIMain --> Commands["命令分发<br/>src/cli/commands.mbt"]
+Commands --> SESSION["Session 门面<br/>api/session"]
 SESSION --> USECASES["用例层<br/>app/usecases"]
 USECASES --> PIPELINE["管道原语<br/>app/usecases/pipeline.mbt"]
 USECASES --> CORE["核心领域<br/>core/*"]
@@ -57,13 +59,16 @@ SPI --> PLATFORM["平台实现<br/>platform/*"]
 
 **图表来源**
 - [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
 - [src/cli/commands.mbt:1-6](file://src/cli/commands.mbt#L1-L6)
 - [src/app/usecases/pipeline.mbt:1-10](file://src/app/usecases/pipeline.mbt#L1-L10)
 
-`src/mw/main.mbt` 不重复解析参数或处理退出码，只调用 `@cli.run_main()`。因此，`mw generate` 的行为由 `cli` 组装 Session、构造选项、驱动用例并格式化结果。
+`src/mw/main.mbt` 不重复解析参数、不处理标准 I/O，也不持有退出码映射，只调用 `@cli.run_main()`。真正的进程入口位于 `src/cli/main.mbt`：它解析 `argv`，分派到 `run_generate_defaulted`、`run_update_defaulted`、`run_validate_defaulted` 等命令函数，并在最后统一调用 `@env.exit(code)`。因此，`mw generate` 的行为由 `cli` 组装 Session、构造选项、驱动用例并格式化结果。
 
 **本节来源**
 - [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
+- [src/cli/main.mbt:21-48](file://src/cli/main.mbt#L21-L48)
 - [src/cli/commands.mbt:1-6](file://src/cli/commands.mbt#L1-L6)
 - [README.md:23-52](file://README.md#L23-L52)
 
@@ -73,6 +78,8 @@ SPI --> PLATFORM["平台实现<br/>platform/*"]
 
 | 组件 | 职责 | 主要位置 |
 |---|---|---|
+| 可执行入口 | 唯一产品二进制入口，委托给 CLI 库 | [src/mw/main.mbt](file://src/mw/main.mbt) |
+| CLI 进程入口 | 解析 argv、分派命令、统一退出码 | [src/cli/main.mbt](file://src/cli/main.mbt) |
 | CLI 命令层 | 解析参数、构建 Source、装配 Session、打印摘要、映射退出码 | [src/cli/commands.mbt](file://src/cli/commands.mbt) |
 | 生成用例 | 冷启动生成主流程、DAG 驱动、模型尝试、报告与发布事务 | [src/app/usecases/generate.mbt](file://src/app/usecases/generate.mbt) |
 | 管道原语 | 快照、清单、图、分块、上下文、模型尝试与预算边界 | [src/app/usecases/pipeline.mbt](file://src/app/usecases/pipeline.mbt) |
@@ -82,6 +89,8 @@ SPI --> PLATFORM["平台实现<br/>platform/*"]
 `generate` 用例是本次文档的核心。它对外暴露一个带泛型服务的 `generate` 函数，接收 Git 访问、模型提供者、进度 sink、取消令牌与可选扩展类型，返回 `GenerateReport`。
 
 **本节来源**
+- [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
 - [src/app/usecases/generate.mbt:29-44](file://src/app/usecases/generate.mbt#L29-L44)
 - [src/app/usecases/pipeline.mbt:1-10](file://src/app/usecases/pipeline.mbt#L1-L10)
 - [src/core/plan/pages.mbt:1-9](file://src/core/plan/pages.mbt#L1-L9)
@@ -102,7 +111,8 @@ SPI --> PLATFORM["平台实现<br/>platform/*"]
 
 ```mermaid
 flowchart TD
-Start["mw generate"] --> Parse["CLI 解析参数与 Source"]
+Start["mw generate"] --> MWMain["src/mw/main.mbt 调用 cli.run_main()"]
+MWMain --> Parse["CLI 解析参数与 Source"]
 Parse --> Prepare["Git 准备与清单流"]
 Prepare --> Snapshot["构建规范快照"]
 Snapshot --> Graph["读取 manifest 并分析包图"]
@@ -116,10 +126,12 @@ Drive --> Model["预算预留后调用模型"]
 Model --> Gate["输出安全门控与引用校验"]
 Gate --> Publish["写入产物并提交状态"]
 Publish --> Report["覆盖率、预算警告与报告"]
-Report --> End["输出摘要与退出码"]
+Report --> Exit["@env.exit 映射退出码"]
 ```
 
 **图表来源**
+- [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
 - [src/cli/commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
 - [src/app/usecases/generate.mbt:53-142](file://src/app/usecases/generate.mbt#L53-L142)
 - [src/app/usecases/pipeline.mbt:63-187](file://src/app/usecases/pipeline.mbt#L63-L187)
@@ -143,12 +155,16 @@ CLI 层不持有业务规则，主要负责：
 ```mermaid
 sequenceDiagram
 participant User as "用户"
+participant MW as "唯一可执行入口 src/mw"
+participant CLIMain as "CLI 库入口 src/cli/main"
 participant CLI as "CLI 命令层"
 participant Session as "Session 门面"
 participant UseCase as "generate 用例"
 participant Pipeline as "pipeline 原语"
 participant Runner as "调度与发布"
-User->>CLI : "mw generate <source> [flags]"
+User->>MW : "mw generate <source> [flags]"
+MW->>CLIMain : "@cli.run_main()"
+CLIMain->>CLI : "run_generate_defaulted(argv)"
 CLI->>CLI : "解析 flags 并构建 Source"
 CLI->>Session : "generate(GenerateOptions, RunControl)"
 Session->>UseCase : "generate(services, options, cancel)"
@@ -163,15 +179,23 @@ UseCase->>UseCase : "输出门控与渲染"
 UseCase->>Runner : "PublishTransaction"
 Runner-->>UseCase : "phase / committed spend"
 UseCase-->>CLI : "GenerateReport"
-CLI-->>User : "摘要、warnings 或 NDJSON"
+CLI-->>CLIMain : "CliOutcome"
+CLIMain-->>User : "摘要、warnings 或 NDJSON"
+CLIMain->>CLIMain : "@env.exit(mapped_code)"
 ```
 
 **图表来源**
+- [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
+- [src/cli/main.mbt:21-48](file://src/cli/main.mbt#L21-L48)
 - [src/cli/commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
 - [src/app/usecases/generate.mbt:29-473](file://src/app/usecases/generate.mbt#L29-L473)
 - [src/app/usecases/pipeline.mbt:327-379](file://src/app/usecases/pipeline.mbt#L327-L379)
 
 **本节来源**
+- [src/mw/main.mbt:1-8](file://src/mw/main.mbt#L1-L8)
+- [src/cli/main.mbt:1-18](file://src/cli/main.mbt#L1-L18)
+- [src/cli/main.mbt:21-48](file://src/cli/main.mbt#L21-L48)
 - [src/cli/commands.mbt:377-498](file://src/cli/commands.mbt#L377-L498)
 - [src/cli/commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
 
@@ -299,15 +323,15 @@ Settle --> Return["返回 ModelResponse"]
 ```
 
 **图表来源**
-- [src/app/usecases/pipeline.mbt:327-379](file://src/app/usecases/pipeline.mbt#L327-L379)
-- [src/app/usecases/generate.mbt:193-271](file://src/app/usecases/generate.mbt#L193-L271)
-- [src/app/usecases/generate.mbt:1202-1246](file://src/app/usecases/generate.mbt#L1202-L1246)
+- [src/app/usecases/pipeline.mbt:327-379](file://src/app/usecases/pipeline.mbt#L327-379)
+- [src/app/usecases/generate.mbt:193-271](file://src/app/usecases/generate.mbt#L193-271)
+- [src/app/usecases/generate.mbt:1202-1246](file://src/app/usecases/generate.mbt#L1202-1246)
 
 **本节来源**
 - [src/app/usecases/pipeline.mbt:15-40](file://src/app/usecases/pipeline.mbt#L15-L40)
-- [src/app/usecases/pipeline.mbt:327-379](file://src/app/usecases/pipeline.mbt#L327-L379)
-- [src/app/usecases/generate.mbt:193-271](file://src/app/usecases/generate.mbt#L193-L271)
-- [src/app/usecases/generate.mbt:435-448](file://src/app/usecases/generate.mbt#L435-L448)
+- [src/app/usecases/pipeline.mbt:327-379](file://src/app/usecases/pipeline.mbt#L327-379)
+- [src/app/usecases/generate.mbt:193-271](file://src/app/usecases/generate.mbt#L193-271)
+- [src/app/usecases/generate.mbt:435-448](file://src/app/usecases/generate.mbt#L435-448)
 - [src/api/spi/fake_run_control.mbt:1-10](file://src/api/spi/fake_run_control.mbt#L1-L10)
 
 ### 页面输出门控与渲染
@@ -389,7 +413,7 @@ Render --> Done["生成 ProcessedPage"]
 覆盖率基于 snapshot 中所有 eligible 条目构建，full generate 不跳过任何 eligible 文件。
 
 **本节来源**
-- [src/app/usecases/generate.mbt:1182-1200](file://src/app/usecases/generate.mbt#L1182-L1200)
+- [src/app/usecases/generate.mbt:1182-1200](file://src/app/usecases/generate.mbt#L1182-1200)
 - [src/app/usecases/generate.mbt:1294-1456](file://src/app/usecases/generate.mbt#L1294-L1456)
 
 ## 依赖关系分析
@@ -462,7 +486,7 @@ BM25 不是 generate 的必要工作；当前持久化的是 chunks 与 manifest
 - [src/core/plan/pages.mbt:10-85](file://src/core/plan/pages.mbt#L10-L85)
 - [src/core/plan/pages.mbt:93-111](file://src/core/plan/pages.mbt#L93-L111)
 - [src/cli/commands.mbt:419-465](file://src/cli/commands.mbt#L419-L465)
-- [src/app/usecases/generate.mbt:1202-1246](file://src/app/usecases/generate.mbt#L1202-L1246)
+- [src/app/usecases/generate.mbt:1202-1246](file://src/app/usecases/generate.mbt#L1202-1246)
 
 ## 故障排查指南
 
@@ -495,6 +519,7 @@ BM25 不是 generate 的必要工作；当前持久化的是 chunks 与 manifest
 
 关键设计要点包括：
 
+- `src/mw` 是唯一可执行产品入口，`src/cli` 是库包，进程入口与退出码统一由 `src/cli/main.mbt` 管理。
 - 快照是权威输入，增量正确性由 manifest 与指纹决定。
 - 页面 ID 对仓库根进行特殊映射，报告与状态统一去重。
 - 每次模型尝试都有独立的 reserve/settle 周期，重试共享仓库预算。

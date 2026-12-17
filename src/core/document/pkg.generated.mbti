@@ -41,7 +41,7 @@ pub fn relative_source_prefix(Int32, Int32) -> String
 
 pub fn render_contract_check(PageIr, DocKind) -> ValidationReport
 
-pub fn resolve_page_output_token_budget(DocKind, Int32, Int32) -> Int32
+pub fn resolve_page_output_token_budget(DocKind, Int32, Int32, Int32) -> Int32
 
 pub fn template_diagram_source(DocKind) -> String
 

@@ -33,12 +33,22 @@ test "output budget: base scales with evidence and stays inside bounds" {
 ///|
 test "output budget: explicit override is clamped and zero means derive" {
   assert_true(
-    @document.resolve_page_output_token_budget(@document.DocKind::Module, 0, 0) ==
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      0,
+      0,
+    ) ==
     5_000,
     msg="zero derives",
   )
   assert_true(
-    @document.resolve_page_output_token_budget(@document.DocKind::Module, 0, 10) ==
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      10,
+      0,
+    ) ==
     @document.PAGE_OUTPUT_TOKENS_OVERRIDE_MIN,
     msg="small override clamps up",
   )
@@ -47,6 +57,7 @@ test "output budget: explicit override is clamped and zero means derive" {
       @document.DocKind::Module,
       0,
       99_999,
+      0,
     ) ==
     @document.PAGE_OUTPUT_TOKENS_MAX,
     msg="large override clamps down",
@@ -56,8 +67,73 @@ test "output budget: explicit override is clamped and zero means derive" {
       @document.DocKind::Module,
       0,
       7_000,
+      0,
     ) ==
     7_000,
     msg="in-range override is honoured",
+  )
+}
+
+///|
+test "output budget: provider capability caps derived budgets only" {
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Architecture,
+      10_000_000,
+      0,
+      2_048,
+    ) ==
+    2_048,
+    msg="derived budget is capped by the provider capability",
+  )
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      7_000,
+      2_048,
+    ) ==
+    7_000,
+    msg="an explicit override is trusted input, not a derived budget",
+  )
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      99_999,
+      2_048,
+    ) ==
+    @document.PAGE_OUTPUT_TOKENS_MAX,
+    msg="an explicit override still respects the product ceiling",
+  )
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      0,
+      0,
+    ) ==
+    5_000,
+    msg="zero capability means no provider limit",
+  )
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      0,
+      100_000,
+    ) ==
+    5_000,
+    msg="a high capability never raises our own budget",
+  )
+  assert_true(
+    @document.resolve_page_output_token_budget(
+      @document.DocKind::Module,
+      0,
+      0,
+      500,
+    ) ==
+    500,
+    msg="provider cap below the floor is still honoured for derived budgets",
   )
 }

@@ -632,6 +632,11 @@ test "validate --strict fails a shell page with exit 6" {
     ac_lines_contain(err2, "error: contract:"),
     msg="contract finding is reported: " + ac_dump(err2),
   )
+  assert_true(
+    ac_lines_contain(err2, "placeholder section"),
+    msg="legacy placeholder-section warning is still reported by strict: " +
+      ac_dump(err2),
+  )
   assert_true(ac_lines_contain(out2, "is_ok: false"), msg=ac_dump(out2))
   assert_true(ac_lines_contain(out2, "error_pages: 1"), msg=ac_dump(out2))
   session.close()

@@ -226,7 +226,7 @@ pub fn validate_rendered_citations(
 
 ### 5.5 模型输出预算与截断诊断（ADR-012 §A）
 
-- `build_model_request` 为每次页面请求写入 `ModelRequest.max_output_tokens`：`core/document/page_output_token_budget(doc_kind, evidence_chars)` 按 DocKind 基线 + `evidence_chars / 8` 计算并夹到 `[1024, 16384]`；`GenerateOptions.max_output_tokens`（CLI `--max-output-tokens`，默认 0=自动）可覆盖，正值再夹到 `[256, 16384]`。冻结 `api:spi@v2` 不变。
+- `build_model_request` 为每次页面请求写入 `ModelRequest.max_output_tokens`：`core/document/page_output_token_budget(doc_kind, evidence_chars)` 按 DocKind 基线 + `evidence_chars / 8` 计算并夹到 `[1024, 16384]`；`GenerateOptions.max_output_tokens`（CLI `--max-output-tokens`，默认 0=自动）可覆盖，正值再夹到 `[256, 16384]`。**自动派生**值再与注入的 `ModelCapabilities.max_output_tokens` 取 `min`（`>0` 时是 provider 硬上限，`0` 表示未声明），避免 Architecture 等大证据页请求 16384 触发 provider 400；provider 上限低于产品下限时派生值仍以 provider 为准。显式 `--max-output-tokens` 属可信 CLI 输入，只受产品上限约束，不被保守声明的 capability 占位值（OpenAI 兼容默认 2048）静默降级。冻结 `api:spi@v2` 不变。
 - 消费 `ModelResponse.finish_reason()`：`FinishReason::Length` **一律扣留**，reason 固定为 additive 的 `truncated-output`（即使截断前缀恰好可解析也不发布半页）；非截断非法 JSON 仍是既有 `malformed-json`。两者都写占位、不写 IR 侧车，报告/warning 可区分。
 - 预算账本语义不变：每次尝试前 `BudgetLedger.reserve`、结束 `settle`/`cancel`；本项只改请求参数与扣留分类。
 - 页面提示词显式禁止正文出现裸 evidence id、`#L12-L18` 锚点形状或 `path:L1-L2` 引用形状，要求用自然语言描述行号；不改变 ADR-010 审计的明文扫描与 4 个 blocking code。

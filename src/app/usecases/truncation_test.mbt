@@ -113,6 +113,45 @@ fn with_output_tokens(
 }
 
 ///|
+fn caps_with_output_tokens(tokens : Int32) -> @spi.ModelCapabilities {
+  let base = model_caps()
+  @spi.ModelCapabilities::{
+    max_input_tokens: base.max_input_tokens,
+    max_output_tokens: tokens,
+    context_window: base.context_window,
+    supports_tools: base.supports_tools,
+    supports_structured_output: base.supports_structured_output,
+  }
+}
+
+///|
+test "provider capability caps every derived page budget" {
+  let model = TruncatingFirstModel::make(caps_with_output_tokens(2_048))
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let _ = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate runs to a partial report",
+  )
+  let requests = model.requests()
+  assert_true(requests.length() >= 1, msg="at least one request recorded")
+  for request in requests {
+    assert_true(
+      request.max_output_tokens() == Some(2_048),
+      msg="provider max_output_tokens is a hard cap",
+    )
+  }
+}
+
+///|
 test "length finish reason is withheld as truncated-output" {
   let model = TruncatingFirstModel::make(model_caps())
   let services = @usecases.Services::make(
@@ -153,7 +192,7 @@ test "length finish reason is withheld as truncated-output" {
 
 ///|
 test "page requests carry a bounded derived output budget" {
-  let model = TruncatingFirstModel::make(model_caps())
+  let model = TruncatingFirstModel::make(caps_with_output_tokens(8_192))
   let services = @usecases.Services::make(
     protocol_multi_git(),
     model,
@@ -186,7 +225,7 @@ test "page requests carry a bounded derived output budget" {
 
 ///|
 test "explicit max_output_tokens override reaches every request" {
-  let model = TruncatingFirstModel::make(model_caps())
+  let model = TruncatingFirstModel::make(caps_with_output_tokens(8_192))
   let services = @usecases.Services::make(
     protocol_multi_git(),
     model,

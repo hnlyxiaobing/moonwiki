@@ -86,16 +86,38 @@ pub fn page_output_token_budget(
 ///|
 /// Resolve the effective output budget for one request.
 ///
-/// `override` follows `GenerateOptions.max_output_tokens`: `0` (or a negative
+/// `requested` follows `GenerateOptions.max_output_tokens`: `0` (or a negative
 /// value) means "derive from the page"; a positive value is honoured but
 /// clamped into `[PAGE_OUTPUT_TOKENS_OVERRIDE_MIN, PAGE_OUTPUT_TOKENS_MAX]`.
+///
+/// `provider_max` is the injected `ModelCapabilities.max_output_tokens`. When
+/// positive it is a hard upper bound for **derived** budgets (the provider will
+/// reject a larger request with HTTP 400), so the derived budget is
+/// `min(derived, provider_max)` even if that lands below our own floor. `0`
+/// means "provider did not declare a limit" and is ignored.
+///
+/// An explicit positive `requested` is trusted CLI input (the operator asserts
+/// the deployed model accepts that many output tokens), so it is only clamped
+/// to the product ceiling and is NOT reduced by a merely declared capability:
+/// the trusted assembly declares a conservative placeholder (2048) for any
+/// OpenAI-compatible endpoint, and silently downgrading an explicit 8192 to
+/// that placeholder would turn every page into `truncated-output`.
+///
+/// This changes only the request parameter; the budget-ledger reserve/settle
+/// semantics are untouched.
 pub fn resolve_page_output_token_budget(
   doc_kind : DocKind,
   evidence_chars : Int32,
   requested : Int32,
+  provider_max : Int32,
 ) -> Int32 {
   if requested <= 0 {
-    page_output_token_budget(doc_kind, evidence_chars)
+    let derived = page_output_token_budget(doc_kind, evidence_chars)
+    if provider_max > 0 && derived > provider_max {
+      provider_max
+    } else {
+      derived
+    }
   } else {
     clamp_output_tokens(
       requested,

@@ -5,7 +5,7 @@
 ## 1. 快照
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.6**；`0.1.6` 为生成提示词页内契约声明与扣留诊断修复（详见 §4 新增条目），已于 2026-12-16 发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry 200 OK：version `0.1.6`、PUBLIC、checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.6` 验证 `mw version` = `moonwiki 0.1.6`）；上一已发布版本为 `0.1.5`（ADR-010 引用契约，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；0.1.4 提交 `8913687`）。尚未打 tag、未上传 GitHub Release 附件；2026-12-16 已通过 `workflow_dispatch` 跑通三平台 release 构建/自检 dry run（run `49795075522`：`build-linux-x86_64` / `build-macos-arm64` / `build-windows-x86_64` / `checksums` 成功，`publish` 按设计跳过），tag 推送后由 `publish` job 自动创建/更新 Release。
-- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1808 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（新增 L4 离线基准阈值步骤；覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（新增 L4 离线基准阈值步骤；覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
 - 本地发布候选归档（历史记录：0.1.5 的 Windows x86_64 归档）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次本地构建；整合后主工作区复跑 `release.mbtx -- all` 再次 PASS，`SHA256SUMS` 为 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6  mw-0.1.5-windows-x86_64.zip`；zip 条目含构建时间戳，归档大小与摘要均可能随重建略有变化（已观测 1,126,923/1,126,924 字节），发布/核对以实际产物与 `SHA256SUMS` 为准）；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。0.1.6 的本地归档与 GitHub Release 附件尚未生成（发布以 mooncakes 为准，二进制归档待推 tag）。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档写入后重跑）：exit 0，`eligible_files=636`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility` 覆盖不足警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
@@ -66,8 +66,8 @@
 
 **P0 收敛证据（2026-12-17，ADR-012，离线）**
 
-- 门禁（隔离 TEMP `/tmp/mw-gate`）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1808 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（含新增 L4 离线基准阈值步骤）、`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
-- P0-1：`src/app/usecases/truncation_test.mbt` 覆盖 Stop+非法 JSON（保持 `malformed-json`）、`FinishReason::Length` 截断（扣留为 `truncated-output`，不发布半页）、请求携带派生/显式 `max_output_tokens`、预算账本不变；`page_contract_shell_test.mbt` 覆盖小作用域 1 源 800 字通过 vs 正常作用域 5 源 4000 字阻断、占位占比/逐章下限。提示词包含裸 id/`#Lx-Ly`/`path:Lx-Ly` 禁令与有效字数。
+- 门禁（隔离 TEMP `/tmp/mw-gate`）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（含新增 L4 离线基准阈值步骤）、`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- P0-1：`src/app/usecases/generate_test.mbt::"generate withholds unsafe or malformed provider output"` 覆盖 Stop + 非法 JSON（保持 `malformed-json`）、`src/app/usecases/truncation_test.mbt` 覆盖 `FinishReason::Length` 截断（扣留为 `truncated-output`，不发布半页）、请求携带派生/显式 `max_output_tokens` 且被 `ModelCapabilities.max_output_tokens` 硬上限夹取、预算账本不变；`page_contract_shell_test.mbt` 覆盖小作用域 1 源 800 字通过 vs 正常作用域 5 源 4000 字阻断、占位占比/逐章下限。提示词包含裸 id/`#Lx-Ly`/`path:Lx-Ly` 禁令与有效字数。
 - P0-2：`moon run src/eval --mode bench` 输出稳定 JSON（offline fixture：contract/citation/line 100%、rubric 5833 bps、support 100%、placeholder 0、`ok:true`）；`benchmark_test.mbt` 覆盖阈值逐项失败、不可测指标输出 `null` 且不伪造、重复运行逐字节一致；gate 在不达阈值时 FAIL。
 - P0-3：`src/core/plan/signals_test.mbt` 证明 13 种 DocKind 可达、树 ID 与 `doc_kind_for_tree_path` 一致、页数上限收缩先丢信号页、重复规划顺序稳定；`src/cli/doc_kinds_e2e_test.mbt` 在固定仓库 fixture 上生成 13 类页面并 `validate --strict` exit 0。根清单 Architecture 裁决与工作区成员替代路径见 ADR-012 §E。
 - P0-4：`page_contract_shell_test.mbt` 与 app/CLI 回归覆盖占位超限/逐章过短扣留、正常页通过、`--strict` exit 6、旧 `contract_placeholder_sections` warning 仍在扣留页 `validation_items` 中；默认 generate 对空壳页 exit 7 且不写产物。
@@ -117,10 +117,9 @@
 **校验与引用**
 
 - 源码引用占比 ≥60% 未强制；L3-5 引用质量指标只写报告，不做发布门禁。真实模型契约/审计通过率仍只有一次可诊断真实运行样本（2026-12-16 deepseek-chat：25 页计划、11 页落盘、6 页扣留、8 页因预算未尝试，见 §4）；**P0-1 的截断诊断/输出预算/提示词/小作用域缩放尚未在真实 provider 上复跑**，全量通过率、重复运行稳定性与误报/漏报率仍为 `unverified`。
-- P0-1 已按离线证据降低三类残余失败的可诊断性与概率：`truncated-output` 与 `malformed-json` 已区分（截断一律扣留）；请求携带按 DocKind+证据量派生的 `max_output_tokens`（可 `--max-output-tokens` 覆盖）；提示词显式禁止裸 id/行号形状文本；小证据作用域字数下限按源数缩放且 generate/strict 共用规则。真实复跑仍需用户授权与预算上限，建议命令：`mw generate . --model deepseek-chat --provider openai-compatible --max-output-tokens 8192`（凭据只经 `--token-env` 命名的环境变量），预算建议 ≤ 300k tokens；未执行前不得声称通过率提升。
-- L4 真实基准 `unverified`：`scripts/testdata/l4_benchmark/manifest.json` 的 `moonbit-core` 与 `repowiki-reference` 两案未执行（无外网/真实模型授权，不编造数字）；repowiki 同口径对比与人工抽样格式分别在 `repowiki_compare.json`、`manual_sampling_template.json`，执行时需固定 commit、固定模型配置、设 token/费用上限，并把真实运行耗时/成本标为非确定性字段。
+- P0-1 已按离线证据降低三类残余失败的可诊断性与概率：`truncated-output` 与 `malformed-json` 已区分（截断一律扣留）；请求携带按 DocKind+证据量派生的 `max_output_tokens`（可 `--max-output-tokens` 覆盖）；提示词显式禁止裸 id/行号形状文本；小证据作用域字数下限按源数缩放且 generate/strict 共用规则。真实复跑仍需用户授权与预算上限，建议命令：`mw generate . --model deepseek-chat --provider openai-compatible --max-output-tokens 8192`（凭据只经 `--token-env` 命名的环境变量），预算建议 ≤ 300k tokens；未执行前不得声称通过率提升。- L4 真实基准 `unverified`：`scripts/testdata/l4_benchmark/manifest.json` 的 `moonbit-core` 与 `repowiki-reference` 两案未执行（无外网/真实模型授权，不编造数字）；repowiki 同口径对比与人工抽样格式分别在 `repowiki_compare.json`、`manual_sampling_template.json`，执行时需固定 commit、固定模型配置、设 token/费用上限，并把真实运行耗时/成本标为非确定性字段。
 - 小作用域规则以“可用源数”为唯一输入，不读取证据字符量；这对 `src/mw` 这类单/双文件包足够，但对“源多而短”的页面可能仍偏保守。大作用域阈值未降低。
-- 输出预算上限 16384 tokens 是产品保护值，不是任意 provider 的能力探测；显式 `--max-output-tokens` 超过上限在入口 exit 2。
+- 输出预算上限 16384 tokens 是产品保护值，不是任意 provider 的能力探测；显式 `--max-output-tokens` 超过上限在入口 exit 2。自动派生预算再受注入 `ModelCapabilities.max_output_tokens` 硬上限夹取（`>0` 生效）；CLI/api 未声明具体模型能力时该值为保守占位 2048，因此**未显式覆盖**的真实运行有效上限是 2048，可能增加 `truncated-output`；显式 `--max-output-tokens` 属可信输入，只受产品上限约束。真实复跑须显式覆盖并记录 `truncated-output`/400 计数与页面字数分布；把真实模型输出上限做成可信配置项仍是 `unverified` 的后续项。
 - PageJson 中的单个非法 Mermaid 已走单图降级（additive `PageIr::parse_json_recovering`，最多一次降级 + warning，保留原文为 `text` 块）；其它解析错误、臆造 evidence id 或降级后仍不满足契约（如无证据图）依旧扣留。Markdown 发布分支已退役（`--output-format markdown` exit 2），不再有 Markdown 坏块修复/降级语义。
 - 引用审计的 resolver 由页面形状推断：state schema v1 未记录 `--source-links` 原始策略，CLI `mw validate` 对仅含裸 `path:Lstart-Lend` label 的页面用 `none`，对含 citation 链接的页面用 depth-aware `relative`；remote 链接与混合形状 fail closed，按 `citation_mismatch` 报告。`--source-links remote` 在 CLI 仍因缺少 commit/base 在调用模型前被拒（API 层可显式提供）；remote 产物的独立 `mw validate` 也不自动推导远程 base。
 - 审计忽略“证据池内但未被 IR 引用的无行号裸路径链接”（如 `[src/c.mbt](src/c.mbt)`，视为普通导航链接）；带 `:L` 或 `#L` 的伪造引用仍判 `citation_mismatch`；用伪造链接替换 IR 要求的真实引用会判 `citation_missing`。
@@ -154,6 +153,7 @@
 ## 6. 未验证（unverified）
 
 - 真实模型在默认 PageJson + 渲染引用审计契约下的契约通过率、审计通过率、引用行号准确率、正文质量、图表可读性、占位率、成本与延迟。
+- 真实 provider 的 `ModelCapabilities.max_output_tokens` 目前只有保守占位（2048）与适配器自报值，未与真实模型能力对齐；派生预算被该占位值夹取后对真实通过的页数与截断率的影响未测（见 §5）。
 - 真实模型输出中 `citation_*` 的误报/漏报率，以及真实工作区从旧协议 state 升级（自动重生成 / `--force`）的端到端表现。
 - 修复（2026-12-16：提示词声明 DocKind 结构契约 + 扣留 warning 追加 blocking code）后的真实模型整批通过率：已按 §4 真实链路证据复跑一次（25 页计划 / 11 页落盘 / 6 页扣留 / 8 页因预算未尝试），但受预算上限与单次运行限制，**全量 25 页真实模型通过率、重复运行稳定性与 `malformed-json` 是否源于输出截断仍未验证**；首次复跑请以终端 warning 的 `[<category>:<code> x<count>]` 后缀为准。
 - 真实 committed 阶段 kill、断电持久性、真实磁盘满。

@@ -418,6 +418,7 @@ pub fn[
         page_plan,
         page_ctx.pack,
         phase_context,
+        services.model.capabilities().max_output_tokens,
       )
       let request = match req_r {
         Ok(r) => r
@@ -1713,6 +1714,7 @@ fn build_model_request(
   page_plan : @plan.PagePlan,
   ctx_pack : @context.ContextPack,
   phase_context : String,
+  provider_max_output_tokens : Int32,
 ) -> Result[@spi.ModelRequest, UseCaseError] {
   let request_id = options.run_id + ":" + page_plan.package_root().to_string()
   let (available_sources, evidence_chars) = context_pack_evidence_stats(
@@ -1722,6 +1724,7 @@ fn build_model_request(
     page_plan.doc_kind(),
     evidence_chars,
     options.max_output_tokens,
+    provider_max_output_tokens,
   )
   // PageJson is the sole output protocol (ADR-010 §A/§B): every request
   // carries the strict PageIr schema and protocol declaration.

@@ -321,7 +321,13 @@ pub fn[
         page_plan, module_summaries, architecture_summaries, graph,
       )
       let request = match
-        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
+        build_model_request(
+          base,
+          page_plan,
+          page_ctx.pack,
+          phase_context,
+          services.model.capabilities().max_output_tokens,
+        ) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -1995,7 +2001,13 @@ pub fn[
         page_plan, module_summaries, architecture_summaries, graph,
       )
       let request = match
-        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
+        build_model_request(
+          base,
+          page_plan,
+          page_ctx.pack,
+          phase_context,
+          services.model.capabilities().max_output_tokens,
+        ) {
         Ok(r) => r
         Err(e) => return Err(e)
       }

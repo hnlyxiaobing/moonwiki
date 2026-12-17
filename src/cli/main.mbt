@@ -1,17 +1,15 @@
-// CLI entry point. Thin: parse args, dispatch to command runners, and exit with
-// the mapped code. The ONLY place @env.exit is called; the ONLY place a domain
-// condition is turned into a process exit code is exit_codes.mbt (via the
-// CliOutcome -> Int table). This file contains no business rules.
+// CLI process entry. Thin: parse args, dispatch to command runners, and exit
+// with the mapped code. The ONLY place @env.exit is called; the ONLY place a
+// domain condition is turned into a process exit code is exit_codes.mbt (via
+// the CliOutcome -> Int table). This file contains no business rules.
+//
+// This package is a library; the executable entry point is `src/mw`, whose
+// `fn main` calls `run_main()` below (product command name `mw`).
 
 ///|
-fn main {
-  run_main()
-}
-
-///|
-/// Process entry shared with the thin `src/mw` package (product command name
-/// `mw`). Parses argv, dispatches, and exits with the mapped code; the `mw`
-/// wrapper exists only so `moon install .../src/mw` yields a binary named `mw`.
+/// Process entry called by the thin `src/mw` executable package. Parses argv,
+/// dispatches, and exits with the mapped code; the `mw` wrapper exists only so
+/// `moon install .../src/mw` yields a binary named `mw`.
 pub fn run_main() -> Unit {
   let argv = @env.args()
   let io = real_stdio()

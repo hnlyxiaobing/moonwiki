@@ -129,7 +129,7 @@
 - `report.json` 的 `generated_at` 为确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0（真实耗时仅进终端/事件）；无独立 `manual_edit_preserved` 字段（人工修改通过 `needs_review`、warnings、state `pending_regeneration` 表达）；原始 `warnings` 数组仍保留（体积未强制压缩）。
 - 预算账本按单次运行计，不跨 `update` 累计；失败尝试若拿不到 usage 会释放预留，可能低估 provider 实际计费；DAG 已实现但当前按 ready 顺序串行执行，未启用多页模型并发。
 - 3000+ 非索引语言文件（如 `.txt`）下 `index rebuild` 耗时长且 `partial=true`（历史实测约 453 s）；性能第一批后的剩余瓶颈为逐文件 git 读取。
-- `src/mw` 依赖 main package `src/cli` 触发既有包结构 warning（v0.2 计划 cli 库包化）。
+- `src/cli` 已改为库包（2026-12-17），产品可执行入口只剩 `src/mw`；`src/mw` 依赖 main package 的包结构 warning 已消除。`src/eval` 仍是 main package，其 `_test.mbt` 黑盒测试会触发另一条同类 warning（未处理）。
 
 **版本与发布**
 
@@ -160,6 +160,6 @@
 4. **契约与规划器增强（P0/P1，需产品裁决）**：章节内容最低要求与占位占比阈值；Architecture 在根清单仓库的产出方式；Flow/Api/Config/Ops/Testing/Glossary/Faq/Coverage/Index 规划器；`mw validate --strict` 接入 CI 发布流程。
 5. **结构与证据增强（P1）**：厚包按子目录/符号簇拆分；长文档按章节/符号边界切块与符号表/引用图抽取；结构图从“兜底”升级为系统定结构、模型填标签；P-22/P-23/P-27 清单/配置过滤规则。
 6. **性能第二批（P1，均需先裁决）**：G-BULK Git 批量读取（含契约/管道安全设计）；G-HANDOFF 索引复用（先统一 index 与 generate 的 inventory 策略）；G-MODEL 有界模型并发（需运行时不崩溃验证）；C0 `EmptyLanguage` 静默跳过修复；Q1 按页上下文范围；补齐渲染引用审计的性能基线与大页面基准。
-7. **v0.2 规划**：embedding/hybrid（按 [decisions.md](decisions.md) ADR-001 的五条前置清单）；VS Code 插件（稳定 CLI + NDJSON）；MCP（v0.3）；thin pages / 六因子评分 / coverage 范围口径；非 Git 本地目录支持；cli 库包化与 `--force`/人工修改体验；发布签名与包管理器分发。
+7. **v0.2 规划**：embedding/hybrid（按 [decisions.md](decisions.md) ADR-001 的五条前置清单）；VS Code 插件（稳定 CLI + NDJSON）；MCP（v0.3）；thin pages / 六因子评分 / coverage 范围口径；非 Git 本地目录支持；`--force`/人工修改体验；发布签名与包管理器分发。
 
 > 本轮已完成并移出待办：ADR-010 引用可核对硬约束（唯一 PageJson、渲染契约、产物级审计与 4 个 `citation_*` code、strict/default validate 审计、旧协议 state 升级与 `--force` 门、离线验收夹具）、ADR-009 占位检测与单图降级、ADR-008 C1 页内结构、v0.1.6 提示词页内契约声明与扣留诊断、L0–L3 其余已完成项。

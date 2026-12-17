@@ -401,8 +401,6 @@ pub struct JsonProgressSink {
 pub fn JsonProgressSink::make((String) -> Unit) -> Self
 pub fn JsonProgressSink::make_clocked((String) -> Unit, () -> Int64) -> Self
 
-type NavEntry
-
 pub(all) struct OutputTarget {
   workspace_root : String
   out : String
@@ -413,8 +411,6 @@ pub(all) struct PricingLoad {
   table : @usecases.PricingTable?
   warnings : Array[String]
 }
-
-type PricingRows
 
 pub(all) struct PublishReceipt {
   warnings : Array[String]

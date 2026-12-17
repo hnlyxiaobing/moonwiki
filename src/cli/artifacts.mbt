@@ -34,7 +34,7 @@ let workspace_ir_dir : String = ".moonwiki/ir"
 
 ///|
 /// One accepted page in navigation order.
-struct NavEntry {
+priv struct NavEntry {
   title : String
   file : String
   markdown : String

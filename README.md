@@ -92,7 +92,7 @@ moon install hnlyxiaobing/moonwiki/src/mw
 mw version
 ```
 
-`src/mw` 是薄入口包，安装产物名为 `mw`；实现位于 `src/cli`（本地开发可用  
+`src/mw` 是唯一产品可执行入口，安装产物名为 `mw`；实现位于库包 `src/cli`（本地开发可用  
 `moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。mooncakes 当前已发布版本为 `0.1.6`（2026-12-16，registry 200 OK，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；上一版本 `0.1.5`）。
 
 ### 作为库依赖
@@ -204,8 +204,8 @@ Copy-Item -Recurse scripts/testdata/citation_acceptance/repo $demo
 git -C $demo init -q; git -C $demo add .
 git -C $demo -c user.name=demo -c user.email=demo@example.invalid commit -qm "ledger demo fixture"
 Set-Location $demo
-moon run <moonwiki-repo>\src\cli -- generate . --out wiki --model <model> --provider openai-compatible
-moon run <moonwiki-repo>\src\cli -- validate . --out wiki --strict   # 期望 exit 0
+moon run <moonwiki-repo>\src\mw -- generate . --out wiki --model <model> --provider openai-compatible
+moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exit 0
 ```
 
 离线可复现以测试与 replay 为准；真实模型返回等价 PageJson 时引用行与 `expected/overview.md` 相同（真实模型契约与审计通过率仍为 `unverified`）。

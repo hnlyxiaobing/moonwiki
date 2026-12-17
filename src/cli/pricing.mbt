@@ -91,7 +91,7 @@ fn pricing_section_model(line : String) -> String? {
 ///|
 /// Parsed rows of a price table (order preserved). Prices are micro-USD per
 /// million tokens; a row is only kept when both prices are present and valid.
-struct PricingRows {
+priv struct PricingRows {
   updated_at : String
   names : Array[String]
   inputs : Array[Int64]

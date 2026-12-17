@@ -13,8 +13,8 @@
 | `src/app/**` | usecases 编排 + runner（DAG/预算/取消/事件/发布事务/重试） | 只依赖 `core` 与 API 注入的 SPI；不 import 具体 `platform` 或 `cli`；provider 不自重试 |
 | `src/platform/**` | local（fs/http/lock/journal/事务）、git、model_*、embedding 适配器等 | 只实现 `api:spi` 声明的 SPI；不含业务规则；不 import `app/cli`；私有 transport seam 不进公共 `.mbti` |
 | `src/api/**` | `spi`（4 类可替换 SPI + Recording/Replay 假实现）、`session`（公共入口与唯一默认组装根） | `api:spi@v2` 冻结；`api:session@v2` 只允许 additive |
-| `src/cli/**` | 参数、退出码、NDJSON、产物物化 | 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 CLI |
-| `src/mw/**` | 薄入口包，安装产物名为 `mw` | 仅调用 `cli.run_main` |
+| `src/cli/**` | 参数、退出码、NDJSON、产物物化（库包，不产出二进制） | 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 CLI |
+| `src/mw/**` | 唯一产品可执行入口，安装/构建产物名为 `mw` | 仅调用 `cli.run_main`；main package 不得被其他包 import |
 | `src/eval/**` | 离线评测二进制 | 产品二进制不得依赖它 |
 | `scripts/*.mbtx` | `gate.mbtx` 唯一门禁、`audit_deps.mbtx` 依赖方向审计、`release.mbtx` 发布构建 | 自动化逻辑集中在 `.mbtx` 脚本 |
 | `benchmarks/` | 离线微基准（`moon bench`） | 不进入产品依赖闭包 |
@@ -108,7 +108,7 @@ git show --name-only --format="" HEAD     # 复核写域
 - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设置 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键恢复默认。
 - CI 安装使用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装，否则替换 `~/.moon/bin` 会被拒绝。
 - POSIX release 归档必须对暂存文件 `chmod +x`（`copy_file` 不保留可执行位），否则发布自检报 `cannot run .../mw`。
-- `src/mw` 依赖 main package `src/cli`，`moon check` 会提示既有包结构 warning（非阻断）；v0.2 计划把 cli 改为库包。
+- 产品可执行入口只有 `src/mw`（`moon run --target native src/mw -- ...`、`moon build src/mw`）；`src/cli` 是库包，避免 main package 互相 import 的包结构 warning。release 脚本构建 `src/mw` 并归档为 `mw`/`mw.exe`。`src/eval` 仍是独立 main package（其 `_test.mbt` 黑盒测试会触发另一条同类 warning，尚未处理）。
 
 ## 8. 文档维护
 

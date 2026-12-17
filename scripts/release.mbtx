@@ -298,7 +298,7 @@ fn artifact_path_from_build(stdout : String) -> String? {
             if kind == "artifact" {
               match json_string_field(obj, "package") {
                 Some(pkg) =>
-                  if pkg.has_suffix("/src/cli") {
+                  if pkg.has_suffix("/src/mw") {
                     match json_string_field(obj, "target_backend") {
                       Some(backend) =>
                         if backend == "native" {
@@ -797,11 +797,11 @@ async fn read_version() -> String {
 ///|
 async fn build_native_cli() -> String {
   println(
-    "  running: moon build --target native --release --output-json src/cli",
+    "  running: moon build --target native --release --output-json src/mw",
   )
   let stdout = run_ok(
     "moon",
-    ["build", "--target", "native", "--release", "--output-json", "src/cli"],
+    ["build", "--target", "native", "--release", "--output-json", "src/mw"],
     None,
     "moon build --target native --release",
   )
@@ -809,7 +809,7 @@ async fn build_native_cli() -> String {
     Some(path) => path
     None =>
       raise ReleaseError(
-        "moon build produced no native executable artifact for src/cli",
+        "moon build produced no native executable artifact for src/mw",
       )
   }
 }
@@ -1219,11 +1219,11 @@ fn cmd_self_test() -> Unit raise ReleaseError {
     parse_checksums("\nnot a checksum line\n").length() == 0,
     "parse_checksums rejects non-checksum lines",
   )
-  let artifact_line = "{\"$message_type\":\"artifact\",\"package\":\"hnlyxiaobing/moonwiki/src/cli\",\"target_backend\":\"native\",\"path\":\"C:/work/_build/native/release/build/src/cli/cli.exe\"}"
+  let artifact_line = "{\"$message_type\":\"artifact\",\"package\":\"hnlyxiaobing/moonwiki/src/mw\",\"target_backend\":\"native\",\"path\":\"C:/work/_build/native/release/build/src/mw/mw.exe\"}"
   st_expect(
     counters,
     artifact_path_from_build("warning: something\n" + artifact_line + "\n") ==
-    Some("C:/work/_build/native/release/build/src/cli/cli.exe"),
+    Some("C:/work/_build/native/release/build/src/mw/mw.exe"),
     "artifact_path_from_build extracts the native path",
   )
   st_expect(

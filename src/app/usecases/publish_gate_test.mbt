@@ -130,6 +130,7 @@ fn pg_copy_options(
     budget: o.budget,
     scope: o.scope,
     max_pages: o.max_pages,
+    max_output_tokens: o.max_output_tokens,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -286,7 +287,9 @@ fn pg_overview_page_json(user : String, leak : Bool) -> String {
     pg_claim_block("项目的核心入口位于源码中。", id0) +
     "," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"核心组件如下。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"核心组件如下。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"fn demo() -> Int { 1 }\",\"evidence_ids\":[\"" +
     id1 +
     "\"]}," +
@@ -296,7 +299,9 @@ fn pg_overview_page_json(user : String, leak : Bool) -> String {
     pg_claim_block("组件之间通过依赖图连接。", id4) +
     "," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"按以下步骤开始。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"按以下步骤开始。" +
+    pg_contract_padding() +
+    "\"}," +
     pg_claim_block("首次运行先构建索引。", id3)
   "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
   blocks +
@@ -326,26 +331,36 @@ fn pg_module_page_json(user : String, leak : Bool) -> String {
     pg_claim_block("模块的定位与职责由源码定义。", id0) +
     "," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"主要文件与符号如下。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"主要文件与符号如下。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"fn demo() -> Int { 1 }\",\"evidence_ids\":[\"" +
     id1 +
     "\"]}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"依赖关系说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"依赖关系说明。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"list\",\"ordered\":false,\"items\":[\"依赖 A\",\"被依赖 B\"],\"evidence_ids\":[\"" +
     id0 +
     "\"]}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"关键流程说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"关键流程说明。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"mermaid\",\"source\":\"flowchart TD\",\"evidence_ids\":[\"" +
     id0 +
     "\"]}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"常见改动点说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"常见改动点说明。" +
+    pg_contract_padding() +
+    "\"}," +
     pg_claim_block("修改入口时需要同步测试。", id1) +
     "," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"排障说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"排障说明。" +
+    pg_contract_padding() +
+    "\"}," +
     pg_claim_block("先检查依赖与配置。", id0)
   "{\"schema_version\":1,\"page_id\":\"module\",\"confidence\":\"high\",\"blocks\":[" +
   blocks +
@@ -375,17 +390,23 @@ fn pg_architecture_page_json(user : String, leak : Bool) -> String {
     pg_claim_block("架构页由源码依赖图驱动。", id0) +
     "," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"组件边界\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"组件边界说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"组件边界说明。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"list\",\"ordered\":false,\"items\":[\"组件 A\",\"组件 B\"],\"evidence_ids\":[\"" +
     id0 +
     "\"]}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖方向\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"依赖方向说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"依赖方向说明。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"mermaid\",\"source\":\"flowchart TD\",\"evidence_ids\":[\"" +
     id0 +
     "\"]}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"关键流程说明。\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"关键流程说明。" +
+    pg_contract_padding() +
+    "\"}," +
     "{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"fn demo() -> Int { 1 }\",\"evidence_ids\":[\"" +
     id0 +
     "\"]}," +

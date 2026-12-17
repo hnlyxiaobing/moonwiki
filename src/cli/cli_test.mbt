@@ -271,6 +271,22 @@ test "parse: generate applies defaults and flags" {
 }
 
 ///|
+test "parse: generate accepts --max-output-tokens" {
+  match
+    @cli.parse_args([
+      "mw", "generate", "/tmp/repo", "--max-output-tokens", "7000",
+    ]) {
+    Ok(@cli.Command::Generate(f)) =>
+      assert_true(
+        f.max_output_tokens == Some("7000"),
+        msg="per-page output budget parsed",
+      )
+    Err(e) => abort("expected Ok generate: " + e)
+    _ => abort("expected Generate")
+  }
+}
+
+///|
 test "parse: update parses --snapshot and --model" {
   match
     @cli.parse_args([

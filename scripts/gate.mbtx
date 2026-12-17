@@ -357,6 +357,16 @@ async fn main {
     failed = !ok
   }
   if !failed {
+    let ok = run_step(
+      root,
+      "L4 benchmark thresholds",
+      "moon",
+      ["run", "src/eval", "--mode", "bench"],
+    )
+    steps.push(StepResult::{ name: "L4 benchmark thresholds", ok: ok })
+    failed = !ok
+  }
+  if !failed {
     if coverage_max > 0 {
       let ok = check_coverage(root, coverage_max)
       steps.push(StepResult::{ name: "coverage ratchet", ok: ok })

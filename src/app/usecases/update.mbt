@@ -321,7 +321,13 @@ pub fn[
         page_plan, module_summaries, architecture_summaries, graph,
       )
       let request = match
-        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
+        build_model_request(
+          base,
+          page_plan,
+          page_ctx.pack,
+          phase_context,
+          services.model.capabilities().max_output_tokens,
+        ) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -398,12 +404,14 @@ pub fn[
           // never becomes an artifact. PageJson is the sole protocol
           // (ADR-010 §A), so no Markdown body can bypass this gate.
           let page_evidence = page_scoped_evidence(evidence, page_ctx)
+          let truncated = resp.finish_reason() is @spi.FinishReason::Length
           match
             output_withhold_reason(
               resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
+              truncated,
             ) {
             Some(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)
@@ -1993,7 +2001,13 @@ pub fn[
         page_plan, module_summaries, architecture_summaries, graph,
       )
       let request = match
-        build_model_request(base, page_plan, page_ctx.pack, phase_context) {
+        build_model_request(
+          base,
+          page_plan,
+          page_ctx.pack,
+          phase_context,
+          services.model.capabilities().max_output_tokens,
+        ) {
         Ok(r) => r
         Err(e) => return Err(e)
       }
@@ -2058,12 +2072,14 @@ pub fn[
           // placeholder; the raw content never becomes an artifact. PageJson is
           // the sole protocol (ADR-010 §A).
           let page_evidence = page_scoped_evidence(evidence, page_ctx)
+          let truncated = resp.finish_reason() is @spi.FinishReason::Length
           match
             output_withhold_reason(
               resp.text(),
               snapshot,
               page_evidence,
               page_ctx.available_sources,
+              truncated,
             ) {
             Some(reason) => {
               let _ = scheduler.dag().cancel_node(node_id)

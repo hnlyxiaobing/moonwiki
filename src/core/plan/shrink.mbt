@@ -66,8 +66,8 @@ fn compare_for_shrink(
   pb : PagePlan,
   db : Int32,
 ) -> Int32 {
-  let ka = pa.page_kind().priority_rank()
-  let kb = pb.page_kind().priority_rank()
+  let ka = pa.priority()
+  let kb = pb.priority()
   // Higher rank = lower priority, removed first.
   if ka > kb {
     return -1
@@ -119,7 +119,7 @@ pub fn shrink(
   let mut i : Int32 = 0
   while i < pages.length() {
     let p = pages[i]
-    if p.page_kind().priority_rank() > 2 && p.included() {
+    if p.priority() > 2 && p.included() {
       shrinkable.push(i)
     }
     i = i + 1

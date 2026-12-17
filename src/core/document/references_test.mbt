@@ -245,8 +245,8 @@ test "reference validation records an explicit waiver when the snapshot is too s
   )
   assert_true(report.is_ok(), msg=report.render())
   assert_true(
-    ref_has_warning(report, @document.ValidationCode::SourcesWaived),
-    msg=report.render(),
+    !ref_has_warning(report, @document.ValidationCode::SourcesWaived),
+    msg="structural small-scope exemption is not an unavoidable warning",
   )
   match report.source_exemption() {
     Some(exemption) => {
@@ -323,8 +323,8 @@ test "page-scoped reference validation waives from the page scope, not the globa
   )
   assert_true(waived.is_ok(), msg=waived.render())
   assert_true(
-    ref_has_warning(waived, @document.ValidationCode::SourcesWaived),
-    msg="small page scope is waived",
+    !ref_has_warning(waived, @document.ValidationCode::SourcesWaived),
+    msg="small page scope exemption is recorded without an unavoidable warning",
   )
   match waived.source_exemption() {
     Some(exemption) => {

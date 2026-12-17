@@ -345,6 +345,7 @@ pub struct GenerateFlags {
   commit_ref : String
   max_pages : String?
   max_tokens : String?
+  max_output_tokens : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -492,6 +493,7 @@ pub struct UpdateFlags {
   tag : String
   commit_ref : String
   max_tokens : String?
+  max_output_tokens : String?
   max_cost : String?
   scope : String?
   output_format : String

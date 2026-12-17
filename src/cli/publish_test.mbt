@@ -553,6 +553,14 @@ impl @spi.ModelProvider for PubJsonModel with fn[T : @spi.CancellationToken] com
     "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Offline JSON body. " +
     pub_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Core components. " +
+    pub_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Quick start. " +
+    pub_contract_padding() +
     "\"}"
   let mut cited = 0
   for pair in bindings {

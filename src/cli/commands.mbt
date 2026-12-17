@@ -116,6 +116,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     commit_ref: "",
     max_pages: None,
     max_tokens: None,
+    max_output_tokens: None,
     max_cost: None,
     scope: None,
     source_links: None,
@@ -176,6 +177,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     tag: "",
     commit_ref: "",
     max_tokens: None,
+    max_output_tokens: None,
     max_cost: None,
     scope: None,
     output_format: "json",
@@ -583,6 +585,22 @@ fn build_generate_options_for_source(
   match requested_max_pages(f) {
     Ok(cap) => opts = @session.with_max_pages(opts, cap)
     Err(message) => return Err(ArgError(message))
+  }
+  // Per-page output budget override (ADR-012 §A). 0/absent keeps the
+  // deterministic DocKind+evidence derivation; explicit values must be
+  // positive and at most the documented hard upper bound.
+  match f.max_output_tokens {
+    Some(raw) =>
+      match parse_int64(raw) {
+        Ok(tokens) =>
+          if tokens <= 0L || tokens > 16_384L {
+            return Err(ArgError("--max-output-tokens must be in [1, 16384]"))
+          } else {
+            opts = @session.with_max_output_tokens(opts, tokens.to_int())
+          }
+        Err(e) => return Err(ArgError("--max-output-tokens " + e))
+      }
+    None => ()
   }
   // Force include / exclude package filters compose on top of --scope.
   opts = @session.with_package_filters(opts, f.packages, f.exclude_packages)
@@ -1090,6 +1108,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     commit_ref: f.commit_ref,
     max_pages: None,
     max_tokens: f.max_tokens,
+    max_output_tokens: f.max_output_tokens,
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: None,
@@ -1183,6 +1202,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --verbose           verbose diagnostics (stderr)")
   io.err("  --no-progress       suppress human progress status lines")
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
+  io.err(
+    "  --max-output-tokens <n>  per-page model output budget (default: derived from DocKind and evidence; max 16384)",
+  )
   io.err(
     "  validate --strict   fail on warnings, unverified pages, missing/invalid frontmatter, page contract or citation audit",
   )

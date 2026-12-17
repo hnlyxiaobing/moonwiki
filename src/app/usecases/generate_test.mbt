@@ -95,6 +95,7 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     budget: o.budget,
     scope: o.scope,
     max_pages: o.max_pages,
+    max_output_tokens: o.max_output_tokens,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -129,6 +130,7 @@ fn with_budget(
     budget: b,
     scope: o.scope,
     max_pages: o.max_pages,
+    max_output_tokens: o.max_output_tokens,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -1032,8 +1034,8 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
     !validation.is_not_run(@reporting.ValidationCategory::Contract),
     msg="page contract validation was run",
   )
-  // The fixture omits the Overview required sections, so the renderer injects
-  // placeholder paragraphs: advisory contract warnings, never errors.
+  // ADR-012 §D: the fixture now fills every required section, so no
+  // placeholder warning is expected and the page stays error-free.
   let mut placeholder_items = 0
   for item in validation.items() {
     assert_true(
@@ -1045,8 +1047,8 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
     }
   }
   assert_true(
-    placeholder_items > 0,
-    msg="unfilled sections satisfy references and surface as placeholders",
+    placeholder_items == 0,
+    msg="a fully filled page carries no placeholder warning",
   )
   assert_true(
     rendered.to_json().contains("\"not_run\":[]"),
@@ -1428,8 +1430,16 @@ test "generate prompt declares the page contract the gate enforces" {
     )
   }
   assert_true(
-    user.contains(@document.DocKind::Architecture.min_chars().to_string()),
-    msg="prompt states the architecture minimum body length",
+    user.contains(
+      @document.DocKind::Architecture
+      .min_chars_for_available_sources(2)
+      .to_string(),
+    ),
+    msg="prompt states the effective small-scope architecture minimum body length",
+  )
+  assert_true(
+    user.contains("each required section needs at least"),
+    msg="prompt states the per-section minimum",
   )
   assert_true(
     user.contains(@document.appendix_section_title()),
@@ -1597,25 +1607,44 @@ fn protocol_evidence_bindings(user : String) -> Array[(String, String)] {
 /// sources found in the request prompt.
 fn protocol_json_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
+  let module_pad = gen_contract_padding()
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
-    gen_contract_padding() +
+    module_pad +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Core components. " +
+    module_pad +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Quick start. " +
+    module_pad +
     "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Positioning. " +
-    gen_contract_padding() +
+    module_pad +
     "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols. " +
+    module_pad +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies. " +
+    module_pad +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows. " +
+    module_pad +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes. " +
+    module_pad +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}"
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting. " +
+    module_pad +
+    "\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {
@@ -1635,7 +1664,87 @@ fn protocol_json_page(user : String) -> String {
 }
 
 ///|
-/// Build a parseable PageIr JSON page that cites five sources (references
+/// Build a strict PageIr Overview page whose final required section is only
+/// the renderer placeholder (ADR-012 §D fixture).
+fn protocol_json_placeholder_page(user : String) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    @document.placeholder_paragraph_prefix() +
+    "快速开始。\"}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited claim " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      pair.1 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+/// Provider returning the placeholder-only Overview page on the first call and
+/// a clean page afterwards, so the run stays a partial report.
+struct PlaceholderPageModel {
+  caps : @spi.ModelCapabilities
+  calls : Array[Int32]
+}
+
+///|
+impl @spi.ModelProvider for PlaceholderPageModel with fn capabilities(
+  self : PlaceholderPageModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for PlaceholderPageModel with fn[
+  T : @spi.CancellationToken,
+] complete(self : PlaceholderPageModel, request : @spi.ModelRequest, cancel : T) -> Result[
+  @spi.ModelResponse,
+  @spi.SpiError,
+] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  let first = self.calls[0] == 0
+  self.calls[0] = self.calls[0] + 1
+  let body = if first {
+    protocol_json_placeholder_page(user)
+  } else {
+    protocol_json_page(user)
+  }
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+/// Build a strict PageIr JSON page that cites five sources (references
 /// pass) but is far below the Overview character minimum, so only the page
 /// contract blocks it.
 fn protocol_json_short_page(user : String) -> String {
@@ -1683,6 +1792,14 @@ fn protocol_json_extended_page(user : String) -> String {
   let blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
     "{\"type\":\"toc\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
     "{\"type\":\"paragraph\",\"text\":\"" +
     gen_contract_padding() +
     "\"}," +
@@ -1807,20 +1924,38 @@ fn protocol_json_invalid_mermaid_page(user : String, forged : Bool) -> String {
     "{\"type\":\"paragraph\",\"text\":\"Grounded summary. " +
     gen_contract_padding() +
     "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Core components. " +
+    gen_contract_padding() +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Quick start. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
     "{\"type\":\"paragraph\",\"text\":\"Positioning. " +
     gen_contract_padding() +
     "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting. " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"" +
     id0 +
     "\"]}"
@@ -2195,10 +2330,13 @@ test "withheld page warning names the blocking validation code" {
 }
 
 ///|
-test "generate publishes a placeholder page with a non-blocking contract warning" {
-  let model = ProtocolModel::make(model_caps())
+test "generate withholds a placeholder page and keeps the legacy warning" {
+  // ADR-012 §D: a page whose required section body is only the renderer
+  // placeholder is no longer published; the old advisory warning is still
+  // recorded on the withheld page (no rename, no weakening).
+  let model = PlaceholderPageModel::{ caps: model_caps(), calls: [0], }
   let services = @usecases.Services::make(
-    protocol_git(),
+    protocol_multi_git(),
     model,
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
@@ -2209,51 +2347,44 @@ test "generate publishes a placeholder page with a non-blocking contract warning
       json_options(),
       @spi.FakeCancellationToken::make(),
     ),
-    "placeholder page still generates",
+    "placeholder page yields a partial report",
   )
+  assert_true(report.partial, msg="a shell page marks the run partial")
+  assert_true(report.accepted_count() >= 1, msg="clean pages still publish")
+  let mut page = report.pages[0]
+  for candidate in report.pages {
+    if !candidate.success && candidate.markdown.contains("待补充：") {
+      page = candidate
+    }
+  }
+  assert_true(!page.success, msg="placeholder page is withheld")
   assert_true(
-    !report.partial,
-    msg="a placeholder warning does not fail the run",
-  )
-  assert_true(report.accepted_count() == 1, msg="page accepted")
-  let page = report.pages[0]
-  assert_true(page.success, msg="placeholder page is published")
-  assert_true(
-    page.validation_ok,
-    msg="placeholder warning is not blocking: " + page.markdown,
+    page.markdown.contains("output withheld: validation-failed"),
+    msg="withhold placeholder names the validation decision: " + page.markdown,
   )
   let mut saw_placeholder = false
+  let mut saw_section = false
   for item in page.validation_items {
-    if item.category() == @reporting.ValidationCategory::Contract {
-      assert_true(
-        item.severity() == @reporting.ValidationSeverity::Warning,
-        msg="contract finding is advisory: " + item.code(),
-      )
-    }
     if item.code() == "contract_placeholder_sections" &&
       item.severity() == @reporting.ValidationSeverity::Warning {
       saw_placeholder = true
     }
+    if item.code() == "contract_section_too_short" &&
+      item.severity() == @reporting.ValidationSeverity::Error {
+      saw_section = true
+    }
   }
   assert_true(
     saw_placeholder,
-    msg="unfilled sections show up as a contract warning",
+    msg="legacy contract_placeholder_sections warning survives",
   )
+  assert_true(saw_section, msg="per-section minimum blocks the shell page")
   assert_true(
-    page.markdown.contains("待补充："),
-    msg="placeholder paragraphs remain visible in the page: " + page.markdown,
-  )
-  let rendered = match report.report {
-    Some(r) => r
-    None => abort("generate must produce a report")
-  }
-  assert_true(
-    rendered.validation().total_warnings() >= 1L,
-    msg="report summary carries the placeholder warning",
-  )
-  assert_true(
-    rendered.validation().total_errors() == 0L,
-    msg="no blocking contract error for a placeholder page",
+    gen_contains(
+      report.warnings,
+      "output withheld (validation-failed) [contract:",
+    ),
+    msg="report carries the category:code diagnostic suffix",
   )
 }
 
@@ -2602,9 +2733,8 @@ test "generate renders extended blocks with resolver-generated citations" {
   assert_true(page.success, msg="page succeeded")
   assert_true(page.validation_ok, msg="page validated: " + page.markdown)
   assert_true(page.references_checked, msg="references checked")
-  // The fixture omits the Overview required sections, so the renderer injects
-  // placeholder paragraphs: they are reported as non-blocking contract
-  // warnings and never as errors.
+  // ADR-012 §D: the extended fixture now fills every required section, so no
+  // placeholder warning is expected.
   let mut placeholder_warnings = 0
   for item in page.validation_items {
     assert_true(
@@ -2616,8 +2746,8 @@ test "generate renders extended blocks with resolver-generated citations" {
     }
   }
   assert_true(
-    placeholder_warnings > 0,
-    msg="unfilled sections are reported as placeholders",
+    placeholder_warnings == 0,
+    msg="a fully filled extended page has no placeholder sections",
   )
   let markdown = page.markdown
   // Header cited-files block (path-deduped) and both section source lines.
@@ -2686,9 +2816,13 @@ fn protocol_json_shuffled_page(user : String) -> String {
     "{\"type\":\"heading\",\"level\":2,\"text\":\"背景\"}," +
     "{\"type\":\"paragraph\",\"text\":\"extra context\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"intro\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"intro " +
+    gen_contract_padding() +
+    "\"}," +
     "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"core\"}"
+    "{\"type\":\"paragraph\",\"text\":\"core " +
+    gen_contract_padding() +
+    "\"}"
   let mut cited = 0
   for pair in bindings {
     if cited >= 5 {

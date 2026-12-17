@@ -94,6 +94,11 @@ fn fixture_page_json(
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"" +
     title +
     "\"}"
+  let per_section_padding = if sections.length() > 0 {
+    padding / sections.length()
+  } else {
+    0
+  }
   let mut i = 0
   while i < sections.length() {
     let section = sections[i]
@@ -113,10 +118,11 @@ fn fixture_page_json(
         section +
         "相关说明。\"}"
     }
-    if i == sections.length() - 1 {
+    // ADR-012 §D: spread filler across every required section.
+    if per_section_padding > 0 {
       blocks = blocks +
         ",{\"type\":\"paragraph\",\"text\":\"" +
-        fixture_padding(padding) +
+        fixture_padding(per_section_padding) +
         "\"}"
     }
     i = i + 1

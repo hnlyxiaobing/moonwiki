@@ -1,11 +1,11 @@
-# MoonWiki 项目状态（截至 2026-12-16）
+# MoonWiki 项目状态（截至 2026-12-17）
 
 本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md)，架构约束见 [system-architecture.md](system-architecture.md)，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)。
 
 ## 1. 快照
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.6**；`0.1.6` 为生成提示词页内契约声明与扣留诊断修复（详见 §4 新增条目），已于 2026-12-16 发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry 200 OK：version `0.1.6`、PUBLIC、checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.6` 验证 `mw version` = `moonwiki 0.1.6`）；上一已发布版本为 `0.1.5`（ADR-010 引用契约，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；0.1.4 提交 `8913687`）。尚未打 tag、未上传 GitHub Release 附件；2026-12-16 已通过 `workflow_dispatch` 跑通三平台 release 构建/自检 dry run（run `49795075522`：`build-linux-x86_64` / `build-macos-arm64` / `build-windows-x86_64` / `checksums` 成功，`publish` 按设计跳过），tag 推送后由 `publish` job 自动创建/更新 Release。
-- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有包结构提示）、`moon test` **1789 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（新增 L4 离线基准阈值步骤；覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
 - 本地发布候选归档（历史记录：0.1.5 的 Windows x86_64 归档）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次本地构建；整合后主工作区复跑 `release.mbtx -- all` 再次 PASS，`SHA256SUMS` 为 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6  mw-0.1.5-windows-x86_64.zip`；zip 条目含构建时间戳，归档大小与摘要均可能随重建略有变化（已观测 1,126,923/1,126,924 字节），发布/核对以实际产物与 `SHA256SUMS` 为准）；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。0.1.6 的本地归档与 GitHub Release 附件尚未生成（发布以 mooncakes 为准，二进制归档待推 tag）。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档写入后重跑）：exit 0，`eligible_files=636`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility` 覆盖不足警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
@@ -16,10 +16,10 @@
 - **生成协议**：唯一发布协议 `OutputFormat::PageJson`（`page-json@1+citation-render@1`，发送 `PAGE_IR_SCHEMA` 与严格提示词）；`--output-format markdown` 已退役（`OutputFormat::Markdown` 枚举与 `markdown-fallback@1` 仅保留源码兼容/旧 state 识别；CLI 真实入口预检 exit 2，模型 0 调用、无产物）。成功页真实执行 links / references（含渲染引用审计）/ mermaid / frontmatter / contract，`not_run: []`。
 - **渲染引用契约（ADR-010 §C）**：`claim` / `callout` 行内引用；`mermaid` / `table` / `code` / `list` 原块后输出 `**图表来源**` / `**表格来源**` / `**代码来源**` / `**列表来源**`；`citation` 输出 `**来源**`；页首 `**本文引用的文件**` 与节末 `**本节来源**`；标签恒为 `path:Lstart-Lend`，relative/remote href 恒以 `#Lstart-Lend` 结尾，none 保留纯文本；渲染正文不出现裸 evidence id；`render_body` / `render_page` 仅低层非发布渲染器，发布路径只走 `render_page_with_citations` + 审计。
 - **产物级引用审计（ADR-010 §D）**：冻结签名 `validate_rendered_citations(page, markdown, evidence_pool, resolver)`；期望 label/anchor 由 evidence 坐标独立推导、href 由 resolver 推导；逐 token / 逐 block / 全局覆盖 / 泄漏扫描；4 个 Blocking code `citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`；审计错误并入报告 `references` 类别。L0 覆盖 relative/remote/none 三模式与负例。
-- **页面模型**：13 种 `DocKind`；页面模板（ADR-008 C1）把 H1/TOC、必需章节固定顺序、`补充说明` 附录与兜底图归一为确定性结构，额外 H2/H1 只进附录；页面提示词按页注入证据作用域、include reason 与两阶段合成摘要。
+- **页面模型**：13 种 `DocKind`；规划器按确定性信号产出全部 13 种（根 Overview、架构种子 Architecture、聚合包 Layer、入口包 Flow、`api`/`sdk` 包 Api、其余 Module，以及 Config/Ops/Testing/Glossary/Faq/Coverage/Index 文档信号页，ADR-012 §E）；页面模板（ADR-008 C1）把 H1/TOC、必需章节固定顺序、`补充说明` 附录与兜底图归一为确定性结构，额外 H2/H1 只进附录；页面提示词按页注入证据作用域、include reason、两阶段合成摘要、有效字数/逐章下限/占位限制与引用形状禁令。
 - **文档树与布局**：`overview`、`architecture/<root>`、`modules/<root>` 树形页面；嵌套 `SUMMARY.md`、目录索引页、`--single-file` 的 `wiki.md`；`.moonwiki/ir/` 侧车镜像树路径（`mw validate` 据此复跑引用审计与契约）。
 - **证据与引用**：按页作用域 + BM25/结构排序 + 来源多样性；围栏证据头含 `id/path/lines/lang/symbol`；`LinkResolver` 支持 `relative/remote/none` 并由系统注入链接；frontmatter 9 字段系统注入；敏感扫描在选块后执行并按文件聚合分级。
-- **校验门禁**：PageJson 分支真实执行 links / references（含渲染引用审计）/ mermaid / frontmatter / contract 五类校验；blocking 失败（含 `citation_*` 审计错误）扣留页面（占位 + warning + 保留 `validation_items`，不发布正文、不写 IR 侧车）；占位章节段落产出非阻断 `contract_placeholder_sections` warning（字数下限剔除占位），生成不阻断、`--strict` 阻断；PageJson 单个非法 Mermaid 由 additive `PageIr::parse_json_recovering` 单图降级（warning + 原文保留），不整页扣留；`mw validate`（默认与 `--strict`）对带可解析 IR 侧车的内容页复跑渲染引用审计，失败 exit 6 并输出 `error: citation: <page>: <code> at <location>: <detail>`；`report.json` 含 `validation.contract` 与 `not_run`。
+- **校验门禁**：PageJson 分支真实执行 links / references（含渲染引用审计）/ mermaid / frontmatter / contract 五类校验；blocking 失败（含 `citation_*` 审计错误）扣留页面（占位 + warning + 保留 `validation_items`，不发布正文、不写 IR 侧车）；占位章节既有 warning `contract_placeholder_sections` 保留，但新增 blocking `contract_placeholder_ratio`（>25%）与 `contract_section_too_short`（逐章最低），默认 generate/update 不再发布空壳页；`--strict` 对这两类 code 与旧 warning 均 exit 6；PageJson 单个非法 Mermaid 由 additive `PageIr::parse_json_recovering` 单图降级（warning + 原文保留），不整页扣留；`mw validate`（默认与 `--strict`）对带可解析 IR 侧车的内容页复跑渲染引用审计，失败 exit 6 并输出 `error: citation: <page>: <code> at <location>: <detail>`；`report.json` 含 `validation.contract` 与 `not_run`。
 - **更新与持久化**：`.moonwiki/state.json` schema v1 + 发布事务（staging/journal/terminal marker/锁）；`state.prompt_version` 写 `page-json@1+citation-render@1`；`update` 增量（无变化 0 次模型调用、人工修改保留并标 `needs_review`/`pending_regeneration`）；`update_incremental` 被扣留页记 `failed` outcome 并计入 `partial`；旧协议 state 无人工修改自动重生成并告警，有人工修改未传 `--force` 时 generate/update 均 exit 2，`--force` 后按新协议重生成；`generate --force` 可覆盖。
 - **范围与指标**：`--max-pages`/scope glob/`--include`/`--exclude`/`--package`/`--exclude-package`/`--allow-large-repo`/`--source-token-env`/`--force`/`--single-file`；`coverage.md/json`（eligible/skipped/indexed/analyzed/documented + 未覆盖原因）与 `.moonwiki/scope.json`（范围、评分代理、排除包与原因）；报告 additive：`page_outcomes`、`pages.evidence`、`warning_groups`、`sensitive_scan`、`package_visibility`、`citation_quality`、`coverage.documented`、`validation.not_run`。
 - **CLI 反馈**：三分通道（stderr 状态行 + `--json` NDJSON + stdout 完成摘要）；`--no-progress`；告警单点渲染恰好一次；索引导出进度每 50 文件一条。
@@ -39,7 +39,7 @@
 | L2-5 / L2-8 | **部分完成** | C1 已完成：页内章节固定顺序 + `补充说明` 附录 + 字数剔除占位与附录；**C2 系统图升主图未启动**（结构图仍仅作兜底骨架，模型自带合法图仍保留）；证据 `symbol=` 头 + 代码符号边界切块；**长文档未按章节/符号切块**，无符号表/引用图抽取 |
 | L3-1～L3-6 | **已完成** | 校验进入生成门禁 + `validate --strict`；契约校验接入真实门禁（生成扣留 + strict exit 6）；占位段落检测（warning + 字数剔除 + strict 阻断）；documented 覆盖；包可见性；引用质量指标（仅报告，不设阈值门禁）；warning_groups 与 coverage.md 降噪 |
 | 引用可核对修复迭代（ADR-010，2026-12-16） | **已完成** | 唯一 PageJson + 渲染后引用审计；Markdown 退役（CLI 真实入口预检 exit 2）；渲染契约（claim/callout 行内、mermaid/table/code/list 来源行、`**来源**`、无裸 id）；4 个 `citation_*` code；协议 token/指纹 `page-json@1+citation-render@1`；旧 state 自动重生成/`--force` 门；`update_incremental` 扣留失败记账；离线验收夹具（app 11 / CLI 8）；WP2b/WP3b/WP3c 测试迁移 |
-| L4-1～L4-4 | **未开始** | rubric 入门禁、固定基准集、repowiki 同口径对比、人工抽样 |
+| L4-1～L4-4 | **部分完成（离线部分）** | 固定 3 仓库清单（`scripts/testdata/l4_benchmark/manifest.json`，外部仓库标 `unverified`）；离线 runner `moon run src/eval --mode bench` 产出契约/审计/行号/rubric/支持度/占位/ token 指标并逐字节确定；阈值（contract/citation/line 100%、rubric ≥50、support ≥80%、placeholder=0）接入 `scripts/gate.mbtx`；repowiki 对比与人工抽样格式已提供。真实 3 仓库基准与 repowiki 外部数字待授权，见 §5。 |
 
 ## 4. 已验证证据（离线与历史真实链路）
 
@@ -64,7 +64,16 @@
 - `src/app/runner` 命中 1 次 Mermaid 修复/降级但仍通过全部校验并落盘（warning `mermaid diagram degraded to text after validation failure (1)`）。
 - 结论：v0.1.6 的提示词契约声明让真实模型可以产出通过契约与审计的 Module 页（修复前整批 0 成功页、唯一输出为不可诊断的 `validation-failed`）；剩余失败集中在 `malformed-json`（疑似单次输出上限截断，当前未与真实 JSON 语法错误区分）、模型正文自带 `#L`/裸 evidence id（`citation_id_leaked`）与小包页必需章节字数（`contract_too_short`）。
 
-**初审驳回三点对账（ADR-010，2026-12-16）**
+**P0 收敛证据（2026-12-17，ADR-012，离线）**
+
+- 门禁（隔离 TEMP `/tmp/mw-gate`）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（含新增 L4 离线基准阈值步骤）、`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- P0-1：`src/app/usecases/generate_test.mbt::"generate withholds unsafe or malformed provider output"` 覆盖 Stop + 非法 JSON（保持 `malformed-json`）、`src/app/usecases/truncation_test.mbt` 覆盖 `FinishReason::Length` 截断（扣留为 `truncated-output`，不发布半页）、请求携带派生/显式 `max_output_tokens` 且被 `ModelCapabilities.max_output_tokens` 硬上限夹取、预算账本不变；`page_contract_shell_test.mbt` 覆盖小作用域 1 源 800 字通过 vs 正常作用域 5 源 4000 字阻断、占位占比/逐章下限。提示词包含裸 id/`#Lx-Ly`/`path:Lx-Ly` 禁令与有效字数。
+- P0-2：`moon run src/eval --mode bench` 输出稳定 JSON（offline fixture：contract/citation/line 100%、rubric 5833 bps、support 100%、placeholder 0、`ok:true`）；`benchmark_test.mbt` 覆盖阈值逐项失败、不可测指标输出 `null` 且不伪造、重复运行逐字节一致；gate 在不达阈值时 FAIL。
+- P0-3：`src/core/plan/signals_test.mbt` 证明 13 种 DocKind 可达、树 ID 与 `doc_kind_for_tree_path` 一致、页数上限收缩先丢信号页、重复规划顺序稳定；`src/cli/doc_kinds_e2e_test.mbt` 在固定仓库 fixture 上生成 13 类页面并 `validate --strict` exit 0。根清单 Architecture 裁决与工作区成员替代路径见 ADR-012 §E。
+- P0-4：`page_contract_shell_test.mbt` 与 app/CLI 回归覆盖占位超限/逐章过短扣留、正常页通过、`--strict` exit 6、旧 `contract_placeholder_sections` warning 仍在扣留页 `validation_items` 中；默认 generate 对空壳页 exit 7 且不写产物。
+- 测试纪律：未删除测试；因 P0-4 行为变化把“占位页成功发布”的断言改为“扣留 + 保留旧 warning/新 code”，并因契约填充分布调整多个测试夹具（详见 ADR-012 §D 与评审记录）。
+
+
 
 | 初审意见 | 本轮落地 | 证据位置 |
 |---|---|---|
@@ -97,18 +106,21 @@
 
 **页面模型与规划**
 
-- 规划器当前只产出 `Overview` / `Architecture` / `Module`；Flow/Api/Config/Ops/Testing/Glossary/Faq/Coverage/Index 仅枚举/契约/模板就绪，未由规划器生成。
-- 根清单仓库根页固定映射为 `Overview`，不产出独立 `Architecture` 页。
-- 模板会在模型缺章节时补 `待补充：…` 占位段落；契约已检测占位段落（warning `contract_placeholder_sections`，字数下限剔除占位，`--strict` 阻断），但尚未设置占位占比阈值或逐章节内容最低要求。
+- 规划器已能产出全部 13 种 `DocKind`（ADR-012 §E）；但普通仓库不会默认全量生成 13 种，只有命中确定性信号才产出，且文档信号页优先级最低、页数上限收缩时先被丢弃。同一 `package_root` 仍只产出一页（不做一包多页）。
+- 根清单仓库根页固定映射为 `Overview`，**不额外产出独立 `Architecture` 页**；替代路径是工作区成员/架构种子包（见 ADR-012 §E）。要改变需先改页面身份/DAG/state 模型。
+- 模板会在模型缺章节时补 `待补充：…` 占位段落；新增 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short`（逐章 `max(40, 有效下限/(章节数*4))`）已在默认生成门禁阻断空壳页，旧 warning 保留。
 - 页内结构（C1）已是系统决定：必需章节固定顺序、额外章节只进末尾 `补充说明`（H3 子节）、字数只统计必需章节；**C2 未启动**——系统依赖图仍只作兜底骨架，模型自带合法图优先。结构变化会改变渲染字节，**已存在工作区需一次性全量重生成**（如 `mw update --force` 或重建 state），否则未失效旧页会与新契约/新结构混存。
-- 厚包不拆页；thin 阈值固定为 1 文件/4 KiB；`role` 为路径启发式，不消费 `.moonwiki.toml` 角色语义开关。
+- 厚包不拆页；thin 阈值固定为 1 文件/4 KiB；`role` 为路径启发式，不消费 `.moonwiki.toml` 角色语义开关。文档信号页的 `package_root` 是信号文件/目录路径（不是 manifest 包），role 用 `classify_path_role` 推导，且不计入 `package_visibility`。
 - 包可见性 <100% 只告警不阻断；默认 auto 18 页下自仓为 18/25（72%），需 `--max-pages 30` 才 25/25（页面数随仓库变化时以实际为准）。
 - 两阶段合成的模块摘要（`module_page_summary`）直接从已接受页面渲染后的 Markdown 截取非标题/表格/围栏/引用块的行（最多 3 行 / 240 字符），不做额外转义或引用剥离，随后作为上下文注入 Architecture/Overview 提示词；不扩大证据白名单，但模型文本仍属不可信输入。
 
 **校验与引用**
 
-- 源码引用占比 ≥60% 未强制；L3-5 引用质量指标仅写入报告，不做发布门禁。真实模型契约/审计通过率已有一次可诊断真实运行样本（2026-12-16 deepseek-chat：25 页计划、11 页落盘、6 页扣留、8 页因预算未尝试，见 §4），但**全量通过率、重复运行稳定性与误报/漏报率仍 `unverified`**。
-- 真实运行的残余失败模式（2026-12-16 实测）：`malformed-json`（3 页）当前未区分“模型输出非法 JSON”与“单次输出上限截断”（请求未发送 `max_tokens`，provider 默认上限生效；模型适配器声明的 caps 仍是保守占位值），需补截断诊断或按页面契约设置输出预算；`citation_id_leaked`（2 页）来自模型在正文写出行号形状文本或裸 evidence id，提示词已禁止但无法保证；`contract_too_short`（1 页，`src/mw` 小包）说明字数下限对小证据作用域仍可能偏高。以上均按扣留处理，不发布未通过审计的正文。
+- 源码引用占比 ≥60% 未强制；L3-5 引用质量指标只写报告，不做发布门禁。真实模型契约/审计通过率仍只有一次可诊断真实运行样本（2026-12-16 deepseek-chat：25 页计划、11 页落盘、6 页扣留、8 页因预算未尝试，见 §4）；**P0-1 的截断诊断/输出预算/提示词/小作用域缩放尚未在真实 provider 上复跑**，全量通过率、重复运行稳定性与误报/漏报率仍为 `unverified`。
+- P0-1 已按离线证据降低三类残余失败的可诊断性与概率：`truncated-output` 与 `malformed-json` 已区分（截断一律扣留）；请求携带按 DocKind+证据量派生的 `max_output_tokens`（可 `--max-output-tokens` 覆盖）；提示词显式禁止裸 id/行号形状文本；小证据作用域字数下限按源数缩放且 generate/strict 共用规则。真实复跑仍需用户授权与预算上限，建议命令：`mw generate . --model deepseek-chat --provider openai-compatible --max-output-tokens 8192`（凭据只经 `--token-env` 命名的环境变量），预算建议 ≤ 300k tokens；未执行前不得声称通过率提升。
+- L4 真实基准 `unverified`：`scripts/testdata/l4_benchmark/manifest.json` 的 `moonbit-core` 与 `repowiki-reference` 两案未执行（无外网/真实模型授权，不编造数字）；repowiki 同口径对比与人工抽样格式分别在 `repowiki_compare.json`、`manual_sampling_template.json`，执行时需固定 commit、固定模型配置、设 token/费用上限，并把真实运行耗时/成本标为非确定性字段。
+- 小作用域规则以“可用源数”为唯一输入，不读取证据字符量；这对 `src/mw` 这类单/双文件包足够，但对“源多而短”的页面可能仍偏保守。大作用域阈值未降低。
+- 输出预算上限 16384 tokens 是产品保护值，不是任意 provider 的能力探测；显式 `--max-output-tokens` 超过上限在入口 exit 2。自动派生预算再受注入 `ModelCapabilities.max_output_tokens` 硬上限夹取（`>0` 生效）；CLI/api 未声明具体模型能力时该值为保守占位 2048，因此**未显式覆盖**的真实运行有效上限是 2048，可能增加 `truncated-output`；显式 `--max-output-tokens` 属可信输入，只受产品上限约束。真实复跑须显式覆盖并记录 `truncated-output`/400 计数与页面字数分布；把真实模型输出上限做成可信配置项仍是 `unverified` 的后续项。
 - PageJson 中的单个非法 Mermaid 已走单图降级（additive `PageIr::parse_json_recovering`，最多一次降级 + warning，保留原文为 `text` 块）；其它解析错误、臆造 evidence id 或降级后仍不满足契约（如无证据图）依旧扣留。Markdown 发布分支已退役（`--output-format markdown` exit 2），不再有 Markdown 坏块修复/降级语义。
 - 引用审计的 resolver 由页面形状推断：state schema v1 未记录 `--source-links` 原始策略，CLI `mw validate` 对仅含裸 `path:Lstart-Lend` label 的页面用 `none`，对含 citation 链接的页面用 depth-aware `relative`；remote 链接与混合形状 fail closed，按 `citation_mismatch` 报告。`--source-links remote` 在 CLI 仍因缺少 commit/base 在调用模型前被拒（API 层可显式提供）；remote 产物的独立 `mw validate` 也不自动推导远程 base。
 - 审计忽略“证据池内但未被 IR 引用的无行号裸路径链接”（如 `[src/c.mbt](src/c.mbt)`，视为普通导航链接）；带 `:L` 或 `#L` 的伪造引用仍判 `citation_mismatch`；用伪造链接替换 IR 要求的真实引用会判 `citation_missing`。
@@ -142,6 +154,7 @@
 ## 6. 未验证（unverified）
 
 - 真实模型在默认 PageJson + 渲染引用审计契约下的契约通过率、审计通过率、引用行号准确率、正文质量、图表可读性、占位率、成本与延迟。
+- 真实 provider 的 `ModelCapabilities.max_output_tokens` 目前只有保守占位（2048）与适配器自报值，未与真实模型能力对齐；派生预算被该占位值夹取后对真实通过的页数与截断率的影响未测（见 §5）。
 - 真实模型输出中 `citation_*` 的误报/漏报率，以及真实工作区从旧协议 state 升级（自动重生成 / `--force`）的端到端表现。
 - 修复（2026-12-16：提示词声明 DocKind 结构契约 + 扣留 warning 追加 blocking code）后的真实模型整批通过率：已按 §4 真实链路证据复跑一次（25 页计划 / 11 页落盘 / 6 页扣留 / 8 页因预算未尝试），但受预算上限与单次运行限制，**全量 25 页真实模型通过率、重复运行稳定性与 `malformed-json` 是否源于输出截断仍未验证**；首次复跑请以终端 warning 的 `[<category>:<code> x<count>]` 后缀为准。
 - 真实 committed 阶段 kill、断电持久性、真实磁盘满。

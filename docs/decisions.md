@@ -323,3 +323,84 @@ pub fn validate_rendered_citations(
 - `citation_id_leaked`、`contract_too_short` 在真实模型上仍会偶发；全量 25 页真实通过率、重复运行稳定性与审计误报/漏报率仍为 `unverified`。
 - 提示词文本变更不进入 `prompt_version`/`generation_policy_hash`：已存在工作区不会因本版本自动失效旧页（`generate` 全量重生成不受影响）；如需强制统一，使用 `mw update --force` 或重建 state。
 
+
+## ADR-012：P0 收敛——截断诊断与单页输出预算、空壳页拦截、规划器 DocKind 补齐与 L4 基准
+
+- **日期**：2026-12-17
+- **状态**：已采纳（本轮实现）
+- **背景**：v0.1.6 真实 provider 运行（deepseek-chat，25 页计划）暴露三类残余扣留：`malformed-json`×3（疑为单次输出上限截断，但请求未发送 `max_tokens`，无法与真实非法 JSON 区分）、`citation_id_leaked`×2（模型正文自带行号形状文本）、`contract_too_short`×1（`src/mw` 这类小证据作用域）。同时 L4 基准、10 种未规划 DocKind、根清单 Architecture 与“章节齐全但大段待补充”的空壳页仍无量化门禁。本 ADR 裁决这 4 个 P0（对应任务书 P0-1～P0-4），不修改 `api:spi@v2`、不修改冻结文档、不调用真实模型。
+
+### A. `malformed-json` 截断诊断与单页输出预算（P0-1.1）
+
+- **单页输出预算**：新增纯函数 `core/document.page_output_token_budget(doc_kind, evidence_chars)`：按 `DocKind` 基线（Overview 3000、Architecture 8000、Module 5000、Layer 3500、Flow/Api 3000、Testing/Ops 2500、Config 2000、Glossary/Faq/Coverage 1500、Index 1000）加上 `evidence_chars / 8`，再夹到 `[1024, 16384]`。`GenerateOptions.max_output_tokens`（additive，默认 `0` = 自动）可覆盖；CLI 新增 `--max-output-tokens <n>`，显式值同样夹到 `[256, 16384]`，非法值 exit 2。请求构建时**自动派生**值再与注入的 `ModelCapabilities.max_output_tokens` 取 `min`（`>0` 时视为 provider 硬上限，`0` 表示未声明），避免大证据页派生 16384 触发 provider 400；provider 上限低于产品下限时派生值仍以 provider 为准。显式 `--max-output-tokens` 属可信 CLI 输入（运维断言该部署模型的实际输出上限），只夹到产品上限 `[256, 16384]`，不因保守声明的 capability 占位值被静默降级。请求写入 `ModelRequest.max_output_tokens`，不修改冻结 SPI。
+- **provider 上限的风险与真实复跑清单**：CLI/api 装配未声明具体模型能力时使用保守占位 `max_output_tokens=2048`（“对任何 OpenAI 兼容端点都安全”，不是模型真值），因此**未显式覆盖**的真实运行其自动预算有效上限为 2048，可能出现更多 `truncated-output`。真实复跑必须：①显式传 `--max-output-tokens`（建议 8192，按已部署模型上限调整）；②记录 `truncated-output` / `malformed-json` 计数、HTTP 400 次数与页面字数分布；③若 400 仍出现，说明显式值超过该模型真实上限，按实际值下调。长期方案（把真实模型输出上限做成可信配置项）不在本轮范围，已记入 `docs/project-status.md` §5/§6 `unverified`。
+- **截断与非法 JSON 可区分**：`Ok(resp)` 分支先读 `resp.finish_reason()`。`FinishReason::Length` 一律扣留，reason 固定为 additive 的 **`truncated-output`**（不再落入 `malformed-json`）；非截断的解析失败仍是既有 **`malformed-json`**。两者都写占位、不发布正文、不写 IR 侧车；占位模板与 `model output withheld (<reason>)` 语义不变。`ContentFilter` / `Other` 走既有 `malformed-json`（不新增分支）。
+- **预算不变**：仍在每次尝试前 `BudgetLedger.reserve`、结束 `settle`/`cancel`；本项只改请求参数与扣留分类，不改变预留/结算口径。
+- **测试**：Stop + 非法 JSON → `malformed-json`；Length + 截断 JSON → `truncated-output`；请求确实携带计算后的 `max_output_tokens`（含显式覆盖与上限夹取）；预算预留/结算次数不变。
+
+### B. `citation_id_leaked` 提示词硬约束（P0-1.2）
+
+- 在页面生成用户提示词中显式禁止：正文出现裸 evidence id、`#L12-L18` / `#Lx-Ly` 行号形状文本、`path:L1-L2` 形状引用文本；行号只能用自然语言描述（如“第 12 至 18 行”）。提示词明确“引用由系统按 evidence_id 注入”。
+- **不削弱 ADR-010 审计**：`validate_rendered_citations` 仍按明文扫描，4 个 `citation_*` Blocking code 与忽略/期望规则全部不变；不做渲染层反斜杠转义豁免，也不新增“中和行号文本”的渲染分支（避免审计同源互证）。本轮只做提示词约束 + 测试断言。
+- **测试**：提示词包含三类禁止项与自然语言行号要求；既有审计负例（尤其 `citation_id_leaked`）保持不变。
+
+### C. 小证据作用域字数口径（P0-1.3）
+
+- 新增 `DocKind::min_chars_for_available_sources(available_sources)`：`available_sources >= 5` 或未知（负数）时返回原 `min_chars()`（大作用域阈值不降低）；`0 <= available_sources < 5` 时返回 `max(min_chars() * available_sources / 5, min(min_chars(), 240))`。`available_sources` 用页面证据池去重源数（生成侧 `evidence_distinct_source_count`；strict 侧 `contract_available_sources`），禁止伪造证据。
+- `validate_page_contract` 统一使用该有效下限；生成侧与 `mw validate --strict` 共用同一函数，不出现“生成通过、validate 失败”。**小作用域来源豁免只记录 `SourceExemption`，不再产出 `sources_waived` warning**：该 warning 对任何小包都不可避免，而 strict 把 warning 当失败，会造成生成通过、strict 拒绝的矛盾；引用白名单/行号/审计规则不变。
+- 页面提示词声明**实际生效**的字数下限（按同一函数与同一可用源数计算），不再固定提示 4000。
+- **测试**：小作用域（1 个可用源）Module 页 800 字左右通过、正常作用域（≥5 源）同页仍被 `contract_too_short` 阻断；提示词数字与门禁数字一致。
+
+### D. 空壳页拦截：占位占比与逐章最低内容（P0-4）
+
+- **计数口径**（与现有一致）：只统计必需章节文本；剔除 H1 / TOC / 前言 / `补充说明` 附录 / frontmatter / 占位段落；Unicode 标量值计数。
+- **新增 Blocking code（additive，拼写冻结）**：
+  - `contract_placeholder_ratio`：必需章节内占位段落字符数 / （必需章节正文 + 占位字符）> **25%**；
+  - `contract_section_too_short`：任一必需章节的去占位字符数 < `max(40, min_chars_for_available_sources() / (必需章节数 * 4))`。
+- 既有 `contract_placeholder_sections` **warning 保留**（名称、detail 形状不变），新 code 只增加阻断，不重命名/删除旧诊断。
+- **门禁**：默认 `generate` / `update` 的发布门禁扣留违反新阈值的页面，warning 继续携带 `[<category>:<code> x<count>]`；`mw validate --strict` 失败（exit 6，`error: contract:`）；普通 `mw validate` 维持既有“契约只在 strict 执行”的语义（ADR-009），但默认生成流程不再放出空壳页。
+- 提示词同步声明有效整体字数下限、逐章最低字数与占位限制。
+- **测试**：占位超限扣留、逐章过短扣留、正常页通过、strict exit 6、旧 warning 仍可见（扣留页保留 `validation_items`）。因行为变化需要把“占位页成功发布”的旧断言改为“扣留 + 保留 warning/新 code”，属规格裁决，不是弱化断言。
+
+### E. 规划器 DocKind 补齐与根清单 Architecture（P0-3）
+
+- **一包一页不变**：本轮不引入“同一 package_root 多页”，避免 page_id / DAG node / 证据作用域 / state 身份冲突。10 种新增 DocKind 通过**确定性信号替换或新增页面**达成：
+  - **包页特化**（仍一包一页，优先级从高到低）：根包 → `Overview`；架构种子（含工作区成员）→ `Architecture`；拥有 ≥2 个直接子包根的聚合包 → `Layer`；有识别入口点的包 → `Flow`；包路径含 `api`/`apis`/`sdk`/`interface(s)` 段 → `Api`；其余 → `Module`。
+  - **文档信号页**（每种最多 1 页，按字典序取首个合格路径）：`Config`（`config/`/`configs/`/`.config/` 下的文件或配置文件名）、`Ops`（`Dockerfile`/`Makefile`/`docker-compose.*` 或 `deploy/`/`ops/`/`infra/`）、`Testing`（`tests/`/`test/` 目录或测试文件名）、`Glossary`（`glossary.md`）、`Faq`（`faq.md`）、`Coverage`（`coverage.md`/`coverage.json` 或 `coverage/`）、`Index`（`INDEX.md` 或 `docs/index.md`）。这些页的 `package_root` 取信号文件/目录路径本身（证据作用域只覆盖该路径），树 ID 为 `<kind-root>/<slug>`，与 `doc_kind_for_tree_path` 的 `config/ops/testing/glossary/faq/coverage/index` 根一致；role 用 `classify_path_role`，不计入 `package_visibility`。
+- **优先级与预算**：文档信号页优先级 6–12（低于现有 1–5），排序稳定；页数硬上限 30 与 auto 档位语义不变，预算收缩时优先丢弃信号页，普通仓库默认计划不因新增信号页挤掉包页。
+- **`package_visibility` 语义不变**：只统计包身份页（Overview/Architecture/Module/Layer/Flow/Api）；新增的文档信号页不参与，避免可见率被虚增。
+- **根清单 Architecture 裁决**：**仍不为根清单仓库的根包额外产出独立 Architecture 页**。理由：根包已有唯一身份页 `Overview`（树路径 `overview` → `DocKind::Overview`），同一 `package_root` 再产出 Architecture 会破坏“一包一页”、DAG node id、state page id 与证据作用域唯一性；强行实现需要改页面身份模型，超出本轮风险边界。替代路径：根清单仓库若声明工作区成员/架构种子包，该包产出 `Architecture`（本轮补 fixture 证明）；根 Overview 仍通过两阶段合成吸收模块摘要与依赖边。`doc_tree_warnings` 的现有提示保留。
+- **夹具与测试**：新增规划器单测覆盖 10 种 DocKind 的触发/优先级/树 ID/`doc_kind_for_tree_path` 一致性；新增端到端 fixture（core 规划 + app 生成 + `mw validate --strict`）证明 13 种 DocKind 可达；既有 `src/eval` 两页假设与 `scripts/testdata/citation_acceptance/` 逐字节期望逐一核对（本 ADR 的触发信号不命中这些夹具；若命中则更新期望并在评审记录说明理由，不删测试/不弱化断言）。
+
+### F. L4 基准与质量门槛（P0-2）
+
+- **固定基准清单**：`scripts/testdata/l4_benchmark/manifest.json` 记录 3 个固定基准（本仓库 + 2 个外部仓库）× 固定 commit × 固定模型配置 × 生成命令 × 期望指标；不含任何凭据。外部仓库在离线环境不可获取时标记 `unverified`，不编造基线。
+- **离线 runner**：`src/eval` 新增 `--mode bench`（默认离线，使用现有 Fake/Replay/固定快照，不联网、不调用真实模型），输出稳定 JSON 指标：页面契约通过率、渲染引用审计通过率、引用行号准确率、rubric 质量分、断言支持度、占位段落占比、token/成本/耗时；真实 provider 模式下耗时/成本标记为非确定性字段。同输入重复运行指标逐字节一致。
+- **质量门禁**：阈值（`scripts/testdata/l4_benchmark/thresholds.json`）接入 `scripts/gate.mbtx` 的离线 `bench` 步骤；不达阈值 gate FAIL。真实模型基准运行是授权后的独立步骤，不进入 `moon test` / 默认 gate 的真实网络路径。
+- **同口径对比与人工抽样**：提供 `scripts/testdata/l4_benchmark/repowiki_compare.json` 与 `manual_sampling_template.json` 作为记录格式/入口；无授权/无数据时在 `docs/project-status.md` 标 `unverified`。
+
+### G. 影响面（写域）
+
+- `src/core/document/**`：`page_contract.mbt`（有效字数下限、占位占比、逐章最低、新 code）、新增 `output_budget.mbt`（输出预算纯函数）、`validation.mbt`（新 code 映射）、相关测试。
+- `src/core/plan/**`：`plan.mbt`/`pages.mbt`/新增 DocKind 信号函数与测试。
+- `src/api/session/accessors.mbt`：`is_page_contract_code` 收新 code（additive）。
+- `src/app/usecases/{dto,generate,update}.mbt`：`max_output_tokens` 选项与 `truncated-output`、提示词、有效字数/占位声明、截图测试；`src/cli/**`：`--max-output-tokens` 参数与测试。
+- `src/eval/**`、`scripts/**`、`scripts/testdata/l4_benchmark/**`：L4 清单、runner、阈值与 gate 步骤。
+- 文档：本 ADR、`docs/wiki-generation-design.md`、`docs/project-status.md`、`AGENTS.md`。
+
+### H. 验收标准
+
+- P0-1：截断与非法 JSON 在 warning/report 可区分；请求带预算；预算账本不变；提示词含三类禁止；小作用域与正常作用域门禁一致。
+- P0-2：3 仓库清单固定；离线 runner 指标确定性；阈值门禁可正反验证；真实基准/对比/抽样标 `unverified`。
+- P0-3：13 种 DocKind 可达、可生成、可过 strict；页数上限与确定性排序不回归；root Architecture 裁决与替代路径有测试。
+- P0-4：占位超限/逐章过短被扣留；正常页通过；strict exit 6；旧 warning 兼容。
+- 门禁：`moon run scripts/gate.mbtx` PASS、`moon run scripts/audit_deps.mbtx` 0 violations、`moon test` 全过；不删测试、不弱化断言；冻结文档与 `api:spi@v2` 未改。
+
+### I. 不做什么
+
+- 不修改 `api:spi@v2`、不恢复 `--output-format markdown`、不改 `page-json@1+citation-render@1` 协议与 ADR-010 审计规则；
+- 不做同一 `package_root` 多页（页面身份/DAG 重构另案）；
+- 不做渲染层行号转义/中和（会削弱审计可核对性）；
+- 不降低大作用域字数阈值，不伪造证据或基线；
+- 不做真实模型/外部网络调用（P0-1.4 与 P0-2 真实基准标 `unverified`，待授权）；
+- 不发布、不打 tag、不 `moon publish`。

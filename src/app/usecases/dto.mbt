@@ -112,6 +112,11 @@ pub(all) struct GenerateOptions {
   /// Page-count cap for the planner: `0` means "auto" (derived from repository
   /// size by `core:plan`), a positive value is clamped to the 30-page hard cap.
   max_pages : Int32
+  /// Per-page model output budget in tokens. `0` (default) derives a
+  /// deterministic budget from the page `DocKind` and its evidence size
+  /// (ADR-012 §A); a positive value overrides it (clamped to the documented
+  /// bounds). This is a request parameter, not a budget-ledger change.
+  max_output_tokens : Int32
   bytes_per_token : Double
   price_per_1k : Double
   /// User-maintained price-table path that produced `price_per_1k`
@@ -173,6 +178,7 @@ pub fn GenerateOptions::default(
     budget: @runner.BudgetCaps::unlimited(),
     scope: @plan.ScopePolicy::Auto,
     max_pages: 0,
+    max_output_tokens: 0,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,

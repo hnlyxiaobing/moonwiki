@@ -158,35 +158,16 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   )
   let validation = rendered.validation()
   assert_true(validation.total_errors() == 0L, msg="no validation errors")
-  // Under PageJson every validation family runs on every page. Packages whose
-  // own scope offers fewer than five usable sources honestly record the
-  // documented sources_waived warning; every other code/severity is forbidden,
-  // so a real validation regression cannot hide behind the exemption.
-  let mut waived_pages = 0
-  for item in validation.items() {
-    assert_true(
-      item.code() == "sources_waived",
-      msg="only the documented source waiver warning is allowed, got " +
-        item.code(),
-    )
-    assert_true(
-      item.category() == @reporting.ValidationCategory::References,
-      msg="source waiver belongs to the references family",
-    )
-    assert_true(
-      item.severity() == @reporting.ValidationSeverity::Warning,
-      msg="source waiver is an advisory warning, never an error",
-    )
-    assert_true(item.count() >= 1, msg="waiver count is a real page count")
-    waived_pages = waived_pages + item.count()
-  }
+  // ADR-012 §C: a structurally unavoidable small-scope source exemption is
+  // recorded in the page result (`source_exemption`) instead of an advisory
+  // warning, so generate and `validate --strict` agree. No warning may remain.
   assert_true(
-    validation.total_warnings() == waived_pages.to_int64(),
-    msg="every reported warning is an accounted-for source waiver",
+    validation.total_warnings() == 0L,
+    msg="small scopes carry no unavoidable source warning",
   )
   assert_true(
-    waived_pages >= 1,
-    msg="small package scopes record the documented source waiver instead of fabricating sources",
+    validation.items().length() == 0,
+    msg="no validation findings remain for the offline self-run",
   )
   assert_true(
     rendered.to_json().contains("\"not_run\":[]"),
@@ -270,45 +251,81 @@ fn selfrun_contract_padding() -> String {
 }
 
 ///|
+/// Required H2 sections parsed from the page-contract prompt, so the fixture
+/// follows the planner's DocKind (Overview/Module/Layer/Flow/Api/...).
+fn selfrun_prompt_sections(user : String) -> Array[String] {
+  let marker = "Use exactly these H2 sections in this order: "
+  let fallback : Array[String] = [
+    "项目概览", "核心组件", "快速开始",
+  ]
+  match user.find(marker) {
+    None => fallback
+    Some(pos) => {
+      let rest = user[pos + marker.length():]
+      match rest.find("。") {
+        None => fallback
+        Some(end) => {
+          let list = rest[:end].to_owned()
+          let sections : Array[String] = []
+          for raw in list.split("、") {
+            let section = raw.trim().to_owned()
+            if section.length() > 0 {
+              sections.push(section)
+            }
+          }
+          if sections.length() == 0 {
+            fallback
+          } else {
+            sections
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
 /// Build a strict PageIr JSON page citing up to five distinct sources found in
-/// the fenced evidence headers of `user`.
+/// the fenced evidence headers of `user`, filling every required section the
+/// prompt declares with enough deterministic filler.
 fn selfrun_json_page(user : String) -> String {
   let bindings = selfrun_evidence_bindings(user)
-  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body. " +
-    selfrun_contract_padding() +
-    "\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Core components.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Quick start.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Positioning and responsibilities. " +
-    selfrun_contract_padding() +
-    "\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
-    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
-    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}"
-  let mut cited = 0
-  for pair in bindings {
-    if cited >= 5 {
-      break
-    }
+  let sections = selfrun_prompt_sections(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}"
+  let mut si = 0
+  while si < sections.length() {
+    let section = sections[si]
     blocks = blocks +
-      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited source " +
-      cited.to_string() +
-      ".\",\"evidence_ids\":[\"" +
-      pair.1 +
-      "\"]}"
-    cited = cited + 1
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}"
+    if si == 0 {
+      blocks = blocks +
+        ",{\"type\":\"paragraph\",\"text\":\"Offline JSON self-run body. " +
+        selfrun_contract_padding() +
+        "\"}"
+      let mut cited = 0
+      for pair in bindings {
+        if cited >= 5 {
+          break
+        }
+        blocks = blocks +
+          ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited source " +
+          cited.to_string() +
+          ".\",\"evidence_ids\":[\"" +
+          pair.1 +
+          "\"]}"
+        cited = cited + 1
+      }
+    } else {
+      blocks = blocks +
+        ",{\"type\":\"paragraph\",\"text\":\"" +
+        section +
+        "说明。" +
+        selfrun_contract_padding() +
+        "\"}"
+    }
+    si = si + 1
   }
   "{\"schema_version\":1,\"page_id\":\"" +
   selfrun_page_id(user) +

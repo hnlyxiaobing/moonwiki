@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "moonwiki-repowiki-comparison",
+  "description": "Same-metric comparison format between MoonWiki and repowiki (ADR-012 F). Metrics use the same bps definitions as src/eval/benchmark.mbt. Until an authorized external run exists every value stays null and status stays unverified; never fill placeholders with invented numbers.",
+  "metric_definitions": {
+    "contract_pass_bps": "accepted pages / planned pages * 10000",
+    "citation_audit_pass_bps": "pages without citation_* findings / planned pages * 10000",
+    "citation_line_accuracy_bps": "valid located references / references * 10000",
+    "rubric_score_bps": "0-100 rubric aggregate * 100",
+    "assertion_support_bps": "supported assertions / judged assertions * 10000",
+    "placeholder_ratio_bps": "pages with placeholder-heavy required sections / planned pages * 10000"
+  },
+  "cases": [
+    {
+      "case_id": "moonbit-core",
+      "model_profile": "authorized-deepseek-chat",
+      "moonwiki": null,
+      "repowiki": null,
+      "delta_bps": null,
+      "measurement_status": "unverified",
+      "notes": "Requires user authorization, network access and a token budget cap."
+    },
+    {
+      "case_id": "moonwiki-self",
+      "model_profile": "authorized-deepseek-chat",
+      "moonwiki": null,
+      "repowiki": null,
+      "delta_bps": null,
+      "measurement_status": "unverified",
+      "notes": "Offline metrics exist via `moon run src/eval --mode bench`; the repowiki side requires an authorized external run."
+    }
+  ]
+}

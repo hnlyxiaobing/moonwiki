@@ -199,6 +199,7 @@ pub(all) struct GenerateOptions {
   budget : @runner.BudgetCaps
   scope : @plan.ScopePolicy
   max_pages : Int32
+  max_output_tokens : Int32
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?

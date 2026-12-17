@@ -30,7 +30,7 @@ fn print_usage() -> Unit {
   eprintln("")
   eprintln("USAGE:")
   eprintln(
-    "  moonwiki-eval [--mode run|record|replay|rubric|support|localization] [--fixture NAME] [--replay-file PATH] [--runs N] [--json]",
+    "  moonwiki-eval [--mode run|record|replay|rubric|support|localization|bench] [--fixture NAME] [--replay-file PATH] [--runs N] [--json]",
   )
   eprintln("  moonwiki-eval --help")
   eprintln("")
@@ -52,6 +52,9 @@ fn print_usage() -> Unit {
   )
   eprintln(
     "  localization  reference-localization report (offline calibration fixture)",
+  )
+  eprintln(
+    "  bench         L4 offline benchmark: fixed metrics + quality thresholds (exit 1 on violation)",
   )
   eprintln("")
   eprintln("OPTIONS:")
@@ -200,7 +203,8 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     mode != "replay" &&
     mode != "rubric" &&
     mode != "support" &&
-    mode != "localization" {
+    mode != "localization" &&
+    mode != "bench" {
     return Err("unknown mode: " + mode)
   }
   if mode == "replay" {
@@ -387,6 +391,16 @@ fn main {
         Ok(report) => println(report.to_json())
         Err(e) => fail_judge(e)
       }
+    }
+  } else if args.mode == "bench" {
+    match run_offline_benchmark() {
+      Ok((json, ok)) => {
+        println(json)
+        if !ok {
+          @env.exit(1)
+        }
+      }
+      Err(e) => fail(e)
     }
   } else {
     match assess_localization(args.fixture) {

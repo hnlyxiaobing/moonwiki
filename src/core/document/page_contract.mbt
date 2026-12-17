@@ -169,6 +169,81 @@ pub fn DocKind::min_diagrams(self : DocKind) -> Int32 {
 }
 
 ///|
+/// Small-scope floor for the scaled length minimum (ADR-012 §C): below this
+/// value a tiny source scope would demand more prose than its evidence can
+/// honestly support, so the effective minimum never drops under this floor
+/// (but never exceeds the kind's own minimum either).
+const SMALL_SCOPE_MIN_CHARS_FLOOR : Int32 = 240
+
+///|
+/// Effective body-length minimum for the kind given how many distinct source
+/// files the page's evidence scope can honestly offer (ADR-012 §C).
+///
+/// `available_sources >= 5` or an unknown (negative) value keeps the original
+/// `min_chars()` unchanged -- large scopes never get a lower bar. Below five
+/// sources the minimum scales linearly with the available count, with a small
+/// deterministic floor. This is the single rule shared by the generate gate
+/// and `mw validate --strict`.
+pub fn DocKind::min_chars_for_available_sources(
+  self : DocKind,
+  available_sources : Int32,
+) -> Int32 {
+  let base = self.min_chars()
+  if available_sources < 0 || available_sources >= self.min_sources() {
+    return base
+  }
+  let scaled = base * available_sources / self.min_sources()
+  let floor = if base < SMALL_SCOPE_MIN_CHARS_FLOOR {
+    base
+  } else {
+    SMALL_SCOPE_MIN_CHARS_FLOOR
+  }
+  if scaled < floor {
+    floor
+  } else {
+    scaled
+  }
+}
+
+///|
+/// Deterministic minimum real content per required section (ADR-012 §D).
+///
+/// The overall minimum is split across the required sections, leaving room for
+/// uneven prose while still rejecting a section that is only a heading plus a
+/// token sentence. `max(40, effective_min / (section_count * 4))`.
+pub fn DocKind::section_min_chars(
+  self : DocKind,
+  available_sources : Int32,
+) -> Int32 {
+  let effective = self.min_chars_for_available_sources(available_sources)
+  let sections = self.required_sections().length()
+  let scaled = if sections > 0 { effective / (sections * 4) } else { effective }
+  if scaled < 40 {
+    40
+  } else {
+    scaled
+  }
+}
+
+///|
+/// Maximum share of placeholder characters inside required sections, in basis
+/// points (2500 = 25%; ADR-012 §D).
+pub const CONTRACT_PLACEHOLDER_RATIO_MAX_BPS : Int32 = 2_500
+
+///|
+/// Whether this document kind is a package-identity page (ADR-012 §E).
+///
+/// Package visibility counts only these kinds so documentation-signal pages
+/// (config/ops/testing/glossary/faq/coverage/index) never inflate the
+/// recognized/deep ratio.
+pub fn DocKind::is_package_page(self : DocKind) -> Bool {
+  match self {
+    Overview | Architecture | Layer | Module | Flow | Api => true
+    _ => false
+  }
+}
+
+///|
 /// Minimum distinct source count for the kind (product spec §8.2: five).
 pub fn DocKind::min_sources(self : DocKind) -> Int32 {
   match self {
@@ -245,40 +320,62 @@ fn contract_sections(page : PageIr) -> Array[ContractSection] {
 }
 
 ///|
-/// Render the text that counts toward the length minimum: only the body of the
-/// required sections, with renderer placeholder paragraphs removed. The H1,
+/// One required section after placeholder removal, with the placeholder
+/// characters it carried (ADR-012 §D).
+priv struct ContractSectionBody {
+  title : String
+  text : String
+  placeholder_chars : Int32
+}
+
+///|
+/// Render every required section body separately: only the body of required
+/// sections counts, placeholder paragraphs are removed from `text` and their
+/// character count is preserved for the placeholder-ratio check. The H1,
 /// `toc`, preamble and `补充说明` appendix never count.
-fn contract_required_body(
+fn contract_required_section_bodies(
   page : PageIr,
   sections : Array[ContractSection],
   required : Array[String],
   body_limit : Int32,
-) -> String {
-  let blocks : Array[Block] = []
+) -> Array[ContractSectionBody] {
+  let out : Array[ContractSectionBody] = []
   let mut index = 0
   while index < body_limit {
     let section = sections[index]
     match contract_required_position(required, section.title) {
       Some(_) => {
+        let blocks : Array[Block] = []
         blocks.push(Heading(HeadingBlock::{ level: 2, text: section.title, }))
+        let mut placeholders = 0
         for block in section.blocks {
           match block {
             Paragraph(paragraph) =>
-              if !is_placeholder_paragraph(paragraph.text()) {
+              if is_placeholder_paragraph(paragraph.text()) {
+                placeholders = placeholders +
+                  contract_char_count(paragraph.text())
+              } else {
                 blocks.push(block)
               }
             _ => blocks.push(block)
           }
         }
+        let text = match
+          PageIr::from_blocks(page.page_id(), page.confidence(), blocks) {
+          Ok(filtered) => filtered.render_body()
+          Err(_) => ""
+        }
+        out.push(ContractSectionBody::{
+          title: section.title,
+          text,
+          placeholder_chars: placeholders,
+        })
       }
       None => ()
     }
     index = index + 1
   }
-  match PageIr::from_blocks(page.page_id(), page.confidence(), blocks) {
-    Ok(filtered) => filtered.render_body()
-    Err(_) => ""
-  }
+  out
 }
 
 ///|
@@ -643,11 +740,17 @@ pub fn validate_page_contract(
       ),
     )
   }
-  let body = contract_required_body(
+  let section_bodies = contract_required_section_bodies(
     page, sections, required_sections, body_limit,
   )
-  let chars = contract_char_count(body)
-  let min_chars = doc_kind.min_chars()
+  let mut body_chars = 0
+  let mut placeholder_chars = 0
+  for section_body in section_bodies {
+    body_chars = body_chars + contract_char_count(section_body.text)
+    placeholder_chars = placeholder_chars + section_body.placeholder_chars
+  }
+  let chars = body_chars
+  let min_chars = doc_kind.min_chars_for_available_sources(required_sources)
   if chars < min_chars {
     errors.push(
       ValidationIssue::make(
@@ -661,6 +764,42 @@ pub fn validate_page_contract(
         min_chars.to_string(),
       ),
     )
+  }
+  // ADR-012 §D: every required section must carry real content, and
+  // placeholder text may not dominate the counted body.
+  let section_min = doc_kind.section_min_chars(required_sources)
+  for section_body in section_bodies {
+    let section_chars = contract_char_count(section_body.text)
+    if section_chars < section_min {
+      errors.push(
+        ValidationIssue::make(
+          ContractSectionTooShort,
+          "headings",
+          "section " +
+          section_body.title +
+          " has " +
+          section_chars.to_string() +
+          " chars, minimum is " +
+          section_min.to_string(),
+        ),
+      )
+    }
+  }
+  if placeholder_chars > 0 {
+    let total = chars + placeholder_chars
+    if total > 0 &&
+      placeholder_chars * 10_000 / total > CONTRACT_PLACEHOLDER_RATIO_MAX_BPS {
+      errors.push(
+        ValidationIssue::make(
+          ContractPlaceholderRatio,
+          "blocks",
+          "placeholder text is " +
+          (placeholder_chars * 10_000 / total).to_string() +
+          " bps of the required-section body, maximum is " +
+          CONTRACT_PLACEHOLDER_RATIO_MAX_BPS.to_string(),
+        ),
+      )
+    }
   }
   if !has_toc {
     errors.push(

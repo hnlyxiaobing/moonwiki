@@ -200,6 +200,18 @@ pub fn plan(
     plan_depth.push(d)
   }
 
+  // Step 5b: documentation-signal pages (ADR-012 §E). They are appended after
+  // every package page so page ids stay unique; their priority (6-12) makes
+  // the budget shrink drop them before any package page.
+  let existing_roots : Array[String] = []
+  for page in all_plan {
+    existing_roots.push(page.package_root().to_string())
+  }
+  for signal_page in document_signal_pages(snapshot, existing_roots, bpt, prc) {
+    plan_depth.push(0)
+    all_plan.push(signal_page)
+  }
+
   // Step 6: stably sort by priority, depth and path string.
   let n = all_plan.length()
   let order : Array[Int32] = []
@@ -350,25 +362,9 @@ fn build_page_plan(
   thin : Bool,
 ) -> PagePlan {
   let root_str = root.to_string()
-  let doc_kind = if root_str.length() == 0 {
-    @document.DocKind::Overview
-  } else {
-    match kind {
-      Architecture => @document.DocKind::Architecture
-      _ => @document.DocKind::Module
-    }
-  }
+  let (doc_kind, section_path) = package_doc_placement(root_str, kind, graph)
   let parent_id = if root_str.length() == 0 { None } else { Some("overview") }
-  let section_path = if root_str.length() == 0 {
-    "overview"
-  } else {
-    match kind {
-      Architecture => "architecture/" + root_str
-      _ => "modules/" + root_str
-    }
-  }
   let _ = snapshot
-  let _ = graph
   PagePlan::{
     package_root: root,
     page_kind: kind,

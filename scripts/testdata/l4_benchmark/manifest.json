@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "moonwiki-l4-benchmark-manifest",
+  "description": "Fixed L4 benchmark cases (ADR-012 F). Offline cases are reproducible without network or real model calls; external cases are explicitly unverified until the user authorizes network/model access. No credentials are stored here.",
+  "model_profiles": {
+    "offline-replay": {
+      "provider": "recording/replay (fake)",
+      "model": "fixture-model",
+      "deterministic": true,
+      "notes": "Offline built-in fixture; safe for moon test and the default gate."
+    },
+    "authorized-deepseek-chat": {
+      "provider": "openai-compatible",
+      "model": "deepseek-chat",
+      "deterministic": false,
+      "notes": "Requires explicit user authorization, an env-var credential name and a token budget cap. Never run in the default gate."
+    }
+  },
+  "cases": [
+    {
+      "id": "moonwiki-self",
+      "repository": "https://github.com/hnlyxiaobing/moonwiki",
+      "local_path": ".",
+      "commit": "0eeab07aa71c85d544d1a8735207e8fb3b8093b5",
+      "language": "MoonBit",
+      "size": "medium (24 packages)",
+      "model_profile": "offline-replay",
+      "generation_command": "moon run src/eval --mode bench",
+      "validation_command": "moon run src/eval --mode run --fixture default",
+      "expected_metrics": {
+        "contract_pass_bps": 10000,
+        "citation_audit_pass_bps": 10000,
+        "citation_line_accuracy_bps": 10000,
+        "rubric_score_bps_min": 5000,
+        "assertion_support_bps_min": 8000,
+        "placeholder_ratio_bps": 0
+      },
+      "status": "measured_offline"
+    },
+    {
+      "id": "moonbit-core",
+      "repository": "https://github.com/moonbitlang/core",
+      "local_path": null,
+      "commit": "unverified",
+      "language": "MoonBit",
+      "size": "large",
+      "model_profile": "authorized-deepseek-chat",
+      "generation_command": "mw generate . --model deepseek-chat --provider openai-compatible",
+      "validation_command": "mw validate . --strict",
+      "expected_metrics": null,
+      "status": "unverified",
+      "reason": "No network or real-model authorization in this task; no baseline numbers are fabricated. Run after authorization with a token budget cap."
+    },
+    {
+      "id": "repowiki-reference",
+      "repository": "repowiki (external reference implementation)",
+      "local_path": null,
+      "commit": "unverified",
+      "language": "mixed",
+      "size": "medium",
+      "model_profile": "authorized-deepseek-chat",
+      "generation_command": "same document scope and model profile as the MoonWiki case",
+      "validation_command": "same metrics extraction as scripts/testdata/l4_benchmark/repowiki_compare.json",
+      "expected_metrics": null,
+      "status": "unverified",
+      "reason": "External comparison requires user data/authorization; the comparison format is provided but no numbers are claimed."
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "source_of_truth": "src/eval/benchmark.mbt:default_benchmark_thresholds",
+  "note": "This file mirrors the compiled thresholds for review and CI documentation. The gate uses the compiled values so a stale JSON copy can never silently relax the gate.",
+  "thresholds": {
+    "contract_pass_bps_min": 10000,
+    "citation_audit_pass_bps_min": 10000,
+    "citation_line_accuracy_bps_min": 10000,
+    "rubric_score_bps_min": 5000,
+    "assertion_support_bps_min": 8000,
+    "placeholder_ratio_bps_max": 0
+  }
+}

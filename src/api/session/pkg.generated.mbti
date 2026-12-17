@@ -140,6 +140,8 @@ pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.Generat
 
 pub fn with_cost_budget(@usecases.GenerateOptions, Int64, Int64, Double) -> @usecases.GenerateOptions
 
+pub fn with_max_output_tokens(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
+
 pub fn with_max_pages(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
 
 pub fn with_output_format(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]

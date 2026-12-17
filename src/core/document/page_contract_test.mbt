@@ -67,20 +67,25 @@ fn pc_page_json(
   if with_toc {
     blocks = blocks + ",{\"type\":\"toc\"}"
   }
+  let per_section_pad = if sections.length() > 0 {
+    pad_chars / sections.length()
+  } else {
+    0
+  }
   for section in sections {
     blocks = blocks +
       ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
       section +
       "\"}"
-  }
-  if pad_chars > 0 {
-    let mut pad = ""
-    let mut i = 0
-    while i < pad_chars {
-      pad = pad + "文"
-      i = i + 1
+    if per_section_pad > 0 {
+      let mut pad = ""
+      let mut i = 0
+      while i < per_section_pad {
+        pad = pad + "文"
+        i = i + 1
+      }
+      blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
     }
-    blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
   }
   if with_mermaid {
     let ids = if mermaid_cites { "[\"ev_1\"]" } else { "[]" }
@@ -292,7 +297,7 @@ test "page contract requires five distinct sources and kind character minimum" {
     msg=report.render(),
   )
   let short = pc_parse(
-    pc_page_json(pc_module_sections(), true, true, true, 5, 0),
+    pc_page_json(pc_module_sections(), true, true, true, 5, 2_400),
   )
   let short_report = @document.validate_page_contract(
     short,
@@ -456,25 +461,31 @@ fn pc_has_warning(
 }
 
 ///|
-/// Module page whose required headings all exist but one section body is only
-/// the renderer placeholder paragraph, with `pad_chars` characters of real
-/// prose elsewhere.
+/// Module page whose required headings all exist but the final `排障` section
+/// body is only the renderer placeholder paragraph, with `pad_chars`
+/// characters of real prose spread over the other sections.
 fn pc_page_with_placeholder(pad_chars : Int32) -> @document.PageIr {
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"},{\"type\":\"toc\"}"
-  for section in pc_module_sections() {
+  let sections = pc_module_sections()
+  let per_section_pad = if sections.length() > 1 {
+    pad_chars / (sections.length() - 1)
+  } else {
+    0
+  }
+  for section in sections {
     blocks = blocks +
       ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
       section +
       "\"}"
-  }
-  if pad_chars > 0 {
-    let mut pad = ""
-    let mut i = 0
-    while i < pad_chars {
-      pad = pad + "文"
-      i = i + 1
+    if section != "排障" && per_section_pad > 0 {
+      let mut pad = ""
+      let mut i = 0
+      while i < per_section_pad {
+        pad = pad + "文"
+        i = i + 1
+      }
+      blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
     }
-    blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
   }
   blocks = blocks +
     ",{\"type\":\"paragraph\",\"text\":\"" +
@@ -538,22 +549,28 @@ test "page contract flags placeholder sections and excludes them from the length
     detail.length() < 120,
     msg="detail never echoes model prose: " + detail,
   )
-  // Placeholders are advisory, not blocking: a page that still satisfies every
-  // real rule passes the contract.
+  // ADR-012 §D: a page with one placeholder-only required section is no longer
+  // publishable even when the other sections are long -- the per-section
+  // minimum blocks it (the old advisory warning is still recorded).
   let padded = pc_page_with_placeholder(4200)
   let padded_report = @document.validate_page_contract(
     padded,
     @document.DocKind::Module,
     evidence=pc_pool(),
   )
-  assert_true(padded_report.is_ok(), msg=padded_report.render())
+  assert_true(
+    pc_has_error(
+      padded_report,
+      @document.ValidationCode::ContractSectionTooShort,
+    ),
+    msg="placeholder-only section is now blocking: " + padded_report.render(),
+  )
   assert_true(
     pc_has_warning(
       padded_report,
       @document.ValidationCode::ContractPlaceholderSections,
     ),
-    msg="warning survives on an otherwise complete page: " +
-      padded_report.render(),
+    msg="legacy warning survives on a blocked page: " + padded_report.render(),
   )
 }
 

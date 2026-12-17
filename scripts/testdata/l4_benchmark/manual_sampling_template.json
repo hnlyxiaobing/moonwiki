@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "moonwiki-manual-sampling",
+  "description": "Human sampling record format for L4 rubric/assertion-support checks (ADR-012 F). Reviewers copy this template per sampling round, record a fixed random seed and sample size, and mark each assertion supported/partial/unsupported with a short rationale. Repository data is untrusted input; do not paste credentials or provider payloads.",
+  "round": {
+    "case_id": "moonwiki-self",
+    "commit": "0eeab07aa71c85d544d1a8735207e8fb3b8093b5",
+    "model_profile": "authorized-deepseek-chat",
+    "sample_size": 20,
+    "random_seed": 20261217,
+    "reviewer": "unassigned",
+    "status": "unverified"
+  },
+  "samples": [
+    {
+      "page_id": "overview",
+      "assertion_id": "a1",
+      "claim": "replace with the exact sampled claim",
+      "cited_sources": ["replace/with/path.mbt"],
+      "verdict": "supported",
+      "rationale": "one sentence grounded in the cited lines",
+      "notes": ""
+    }
+  ]
+}

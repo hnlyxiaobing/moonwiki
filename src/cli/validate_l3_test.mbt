@@ -493,13 +493,67 @@ test "validate --strict reports page contract failures with exit 6" {
 }
 
 ///|
-test "validate --strict fails a generated placeholder page with exit 6" {
-  // Generation itself is not blocked: the placeholder page publishes with a
-  // contract warning. `--strict` is the gate that refuses it.
+/// Replace the body of one H2 section with a renderer placeholder paragraph so
+/// `validate --strict` sees a shell page (ADR-012 §D).
+fn vl3_shellify(markdown : String, section : String) -> String {
+  let marker = "\n## " + section + "\n"
+  match markdown.find(marker) {
+    None => markdown
+    Some(pos) => {
+      let body_start = pos + marker.length()
+      let rest = markdown[body_start:]
+      let replacement = "\n待补充：" + section + "。\n"
+      match rest.find("\n## ") {
+        None => markdown[:body_start].to_owned() + replacement
+        Some(next) =>
+          markdown[:body_start].to_owned() +
+          replacement +
+          rest[next:].to_owned()
+      }
+    }
+  }
+}
+
+///|
+/// Replace one section's paragraph text inside a PageIr JSON sidecar with a
+/// renderer placeholder, keeping headings, claims and citations intact.
+fn vl3_shellify_ir(ir_json : String, section : String) -> String {
+  let heading = "\"level\":2,\"text\":\"" + section + "\""
+  match ir_json.find(heading) {
+    None => ir_json
+    Some(pos) => {
+      let after = pos + heading.length()
+      let rest = ir_json[after:]
+      let paragraph_marker = "\"type\":\"paragraph\",\"text\":\""
+      match rest.find(paragraph_marker) {
+        None => ir_json
+        Some(p) => {
+          let start = after + p + paragraph_marker.length()
+          let tail = ir_json[start:]
+          match tail.find("\"") {
+            None => ir_json
+            Some(end) =>
+              ir_json[:start].to_owned() +
+              "待补充：" +
+              section +
+              "。" +
+              ir_json[start + end:].to_owned()
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+test "validate --strict fails a shell page with exit 6" {
+  // ADR-012 §D: generate no longer publishes the shell page; strict validation
+  // still refuses a shell page that exists on disk (for example after a manual
+  // edit), while normal validation stays advisory.
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     vl3_git(),
-    Vl3PlaceholderModel::{ caps: vl3_caps(), },
+    Vl3JsonModel::{ caps: vl3_caps(), },
     @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
   )
   let (fs, files, _dirs) = @cli.fake_file_system()
@@ -510,16 +564,37 @@ test "validate --strict fails a generated placeholder page with exit 6" {
   let gen = @cli.run_generate_persist_fake(gen_flags, session, fs, io)
   assert_true(
     @cli.exit_code_of(gen) == 0,
-    msg="generate publishes a placeholder page, got " +
+    msg="complete generate exits 0, got " +
       @cli.exit_code_of(gen).to_string() +
       " err=" +
       ac_dump(gen_err),
   )
+  let artifact = "wiki/overview/overview.md"
+  let mut index = -1
+  let mut i = 0
+  while i < files.length() {
+    if files[i].0 == artifact {
+      index = i
+    }
+    i = i + 1
+  }
+  assert_true(index >= 0, msg="generated overview artifact exists")
+  files[index] = (artifact, vl3_shellify(files[index].1, "快速开始"))
   assert_true(
-    ac_find(files, "wiki/overview/overview.md") is Some(_),
-    msg="placeholder page artifact present",
+    files[index].1.contains("待补充：快速开始"),
+    msg="fixture rewrote the section body",
   )
-  // Normal validation accepts it (warning only)...
+  // Strict contract validation is IR-backed: make the sidecar itself a shell
+  // page (placeholder in one required section) while keeping its citations, so
+  // references stay consistent and only the contract family blocks.
+  let mut j = 0
+  while j < files.length() {
+    if files[j].0.has_prefix(".moonwiki/ir/") {
+      files[j] = (files[j].0, vl3_shellify_ir(files[j].1, "快速开始"))
+    }
+    j = j + 1
+  }
+  // Normal validation accepts the shell page (advisory)...
   let (io1, out1, err1) = @cli.capturing_stdio()
   let normal = @cli.run_validate_fake(
     ac_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
@@ -529,14 +604,14 @@ test "validate --strict fails a generated placeholder page with exit 6" {
   )
   assert_true(
     @cli.exit_code_of(normal) == 0,
-    msg="normal validate keeps placeholders advisory, got exit " +
+    msg="normal validate keeps shells advisory, got exit " +
       @cli.exit_code_of(normal).to_string() +
       " out=" +
       ac_dump(out1) +
       " err=" +
       ac_dump(err1),
   )
-  // ...while strict mode fails with the placeholder contract finding.
+  // ...while strict mode fails with the contract finding.
   let (io2, out2, err2) = @cli.capturing_stdio()
   let strict = @cli.run_validate_fake(
     ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
@@ -546,7 +621,7 @@ test "validate --strict fails a generated placeholder page with exit 6" {
   )
   assert_true(
     @cli.exit_code_of(strict) == 6,
-    msg="placeholder page fails strict with exit 6, got " +
+    msg="shell page fails strict with exit 6, got " +
       @cli.exit_code_of(strict).to_string() +
       " out=" +
       ac_dump(out2) +
@@ -557,13 +632,44 @@ test "validate --strict fails a generated placeholder page with exit 6" {
     ac_lines_contain(err2, "error: contract:"),
     msg="contract finding is reported: " + ac_dump(err2),
   )
-  assert_true(
-    ac_lines_contain(err2, "placeholder section"),
-    msg="placeholder sections are named: " + ac_dump(err2),
-  )
   assert_true(ac_lines_contain(out2, "is_ok: false"), msg=ac_dump(out2))
   assert_true(ac_lines_contain(out2, "error_pages: 1"), msg=ac_dump(out2))
   session.close()
+  // Default generate withholds the shell page instead of publishing it.
+  let shell_session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "en"),
+    vl3_git(),
+    Vl3PlaceholderModel::{ caps: vl3_caps(), },
+    @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
+  )
+  let (shell_fs, shell_files, _shell_dirs) = @cli.fake_file_system()
+  let (shell_io, _shell_out, shell_err) = @cli.capturing_stdio()
+  let shell = @cli.run_generate_persist_fake(
+    ac_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible",
+    ]),
+    shell_session,
+    shell_fs,
+    shell_io,
+  )
+  assert_true(
+    @cli.exit_code_of(shell) == 7,
+    msg="shell generate is withheld (exit 7), got " +
+      @cli.exit_code_of(shell).to_string(),
+  )
+  let mut wrote_shell = false
+  for file in shell_files {
+    if file.0 == artifact {
+      wrote_shell = true
+    }
+  }
+  assert_true(!wrote_shell, msg="a shell page is never published")
+  assert_true(
+    ac_lines_contain(shell_err, "contract:contract_section_too_short"),
+    msg="withhold diagnostic carries the new code: " + ac_dump(shell_err),
+  )
+  shell_session.close()
 }
 
 ///|

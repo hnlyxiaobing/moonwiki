@@ -65,6 +65,9 @@ pub struct GenerateFlags {
   commit_ref : String
   max_pages : String?
   max_tokens : String?
+  /// Optional `--max-output-tokens <n>` per-page model output budget override
+  /// (0/absent = derive from DocKind and evidence size; ADR-012 §A).
+  max_output_tokens : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -147,6 +150,8 @@ pub struct UpdateFlags {
   tag : String
   commit_ref : String
   max_tokens : String?
+  /// Optional `--max-output-tokens <n>` (see GenerateFlags).
+  max_output_tokens : String?
   max_cost : String?
   scope : String?
   /// `--output-format <json>` (lexical; validated at the api boundary; `markdown`
@@ -370,6 +375,7 @@ fn parse_generate(
   let mut commit_ref = ""
   let mut max_pages : String? = None
   let mut max_tokens : String? = None
+  let mut max_output_tokens : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
@@ -540,6 +546,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--max-output-tokens" {
+      match take_value(argv, i, "--max-output-tokens") {
+        Ok(v) => max_output_tokens = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -618,6 +630,7 @@ fn parse_generate(
     commit_ref,
     max_pages,
     max_tokens,
+    max_output_tokens,
     max_cost,
     scope,
     source_links,
@@ -674,6 +687,7 @@ fn parse_update(
   let mut tag = ""
   let mut commit_ref = ""
   let mut max_tokens : String? = None
+  let mut max_output_tokens : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut output_format = "json"
@@ -800,6 +814,12 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--max-output-tokens" {
+      match take_value(argv, i, "--max-output-tokens") {
+        Ok(v) => max_output_tokens = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -878,6 +898,7 @@ fn parse_update(
     tag,
     commit_ref,
     max_tokens,
+    max_output_tokens,
     max_cost,
     scope,
     output_format,

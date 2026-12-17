@@ -211,6 +211,12 @@ fn lj_legacy_page_json(user : String, legacy_body : String) -> String {
   let title = lj_legacy_title(legacy_body, page_id)
   let paragraph = lj_legacy_paragraph(legacy_body)
   let bindings = lj_evidence_bindings(user)
+  let padding = lj_padding(user)
+  let per_section_pad = if sections.length() > 0 {
+    padding[:padding.length() / sections.length()].to_owned()
+  } else {
+    ""
+  }
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"" +
     lj_json_escape(title) +
     "\"}"
@@ -245,10 +251,12 @@ fn lj_legacy_page_json(user : String, legacy_body : String) -> String {
         lj_json_escape(section) +
         " notes.\"}"
     }
-    if si == sections.length() - 1 {
+    // ADR-012 §D: spread the filler across every required section so each one
+    // clears the deterministic per-section minimum.
+    if per_section_pad.length() > 0 {
       blocks = blocks +
         ",{\"type\":\"paragraph\",\"text\":\"" +
-        lj_padding(user) +
+        lj_json_escape(per_section_pad) +
         "\"}"
     }
     si = si + 1

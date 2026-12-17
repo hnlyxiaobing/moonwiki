@@ -26,6 +26,8 @@ pub fn assess_rubric_cached(String, JudgeConfig, Int32, JudgeCache) -> Result[Ru
 
 pub fn assess_support(String) -> Result[SupportReport, JudgeError]
 
+pub fn benchmark_result_json(BenchmarkMetrics, BenchmarkThresholds, Array[String]) -> String
+
 pub fn build_judge_replay(Array[@spi.ModelRequest], Array[@spi.ModelResponse]) -> @spi.ReplayModelProvider
 
 pub fn build_replay_from_exchanges(Array[RecordedExchange]) -> @spi.ReplayModelProvider
@@ -36,6 +38,8 @@ pub fn builtin_rubric() -> Rubric
 
 pub fn builtin_script() -> Array[@spi.ModelResponse]
 
+pub fn default_benchmark_thresholds() -> BenchmarkThresholds
+
 pub fn default_rubric_judge_config() -> JudgeConfig
 
 pub fn default_rubric_runs() -> Int32
@@ -43,6 +47,8 @@ pub fn default_rubric_runs() -> Int32
 pub fn default_support_judge_config() -> JudgeConfig
 
 pub fn emb_caps() -> @spi.EmbeddingCapabilities
+
+pub fn evaluate_benchmark_thresholds(BenchmarkMetrics, BenchmarkThresholds) -> Array[String]
 
 pub fn exchanges_to_json(Array[RecordedExchange]) -> String
 
@@ -57,6 +63,8 @@ pub fn make_options(String) -> Result[@usecases.GenerateOptions, EvalError]
 pub fn median_of(Array[Double]) -> Double?
 
 pub fn model_caps() -> @spi.ModelCapabilities
+
+pub fn offline_benchmark_metrics() -> Result[BenchmarkMetrics, EvalError]
 
 pub fn parse_recording(String) -> Result[Array[RecordedExchange], EvalError]
 
@@ -83,6 +91,8 @@ pub fn rubric_scoring_rule() -> String
 pub fn rubric_system_prompt(Rubric) -> String
 
 pub fn rubric_user_prompt(Rubric, String, String) -> String
+
+pub fn run_offline_benchmark() -> Result[(String, Bool), EvalError]
 
 pub fn run_recording(Array[@spi.ModelResponse], @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
 
@@ -115,6 +125,32 @@ pub(all) struct Assertion {
   id : String
   text : String
   evidence_ids : Array[String]
+}
+
+pub(all) struct BenchmarkMetrics {
+  schema_version : Int32
+  fixture : String
+  pages : Int32
+  accepted_pages : Int32
+  contract_pass_bps : Int32
+  citation_audit_pass_bps : Int32
+  citation_line_accuracy_bps : Int32
+  rubric_score_bps : Int32
+  assertion_support_bps : Int32
+  placeholder_ratio_bps : Int32
+  tokens_input : Int32
+  tokens_output : Int32
+  tokens_total : Int32
+  deterministic : Bool
+}
+
+pub(all) struct BenchmarkThresholds {
+  contract_pass_bps_min : Int32
+  citation_audit_pass_bps_min : Int32
+  citation_line_accuracy_bps_min : Int32
+  rubric_score_bps_min : Int32
+  assertion_support_bps_min : Int32
+  placeholder_ratio_bps_max : Int32
 }
 
 pub(all) struct DimensionGrade {

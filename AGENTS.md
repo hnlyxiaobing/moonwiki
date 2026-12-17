@@ -40,11 +40,12 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.dsh/skills/` | DSH 项目技能（`moonwiki-dev`） |
 
-## 当前状态（2026-12-16，v0.1.6 已发布到 mooncakes）
+## 当前状态（2026-12-17，v0.1.6 已发布到 mooncakes）
 
-- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1789 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**，`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
+- 门禁（隔离 TEMP）：`moon fmt --check` / `moon check --deny-warn` PASS，`moon test` **1808 passed, 0 failed**，`moon run scripts/gate.mbtx` **PASS**（含新增 L4 离线基准阈值步骤），`moon run scripts/audit_deps.mbtx` 24 packages / 0 violations。
 - 版本与发布：`moon.mod` / `CLI_VERSION` = `0.1.6`，已于 2026-12-16 发布到 mooncakes（registry 200 OK，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.6` 验证 `mw version` = `moonwiki 0.1.6`）；`0.1.5` 为上一版本（ADR-010 引用契约）；三平台 release 构建与校验已通过 `workflow_dispatch` dry run（run 49795075522，`publish` 跳过）；GitHub Release 附件/标签尚未上传（推送 `v*` tag 会自动发布）。
 - M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已落地：唯一发布协议 PageJson（`page-json@1+citation-render@1`）+ 模板 + 系统渲染（`claim`/`callout` 行内引用；`mermaid`/`table`/`code`/`list` 的 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 的 `**来源**`；无裸 evidence id）+ 产物级审计 `validate_rendered_citations`（4 个 `citation_*` Blocking code）；`--output-format markdown` 退役（CLI 真实入口预检 exit 2）；`mw validate` 默认与 `--strict` 均复跑审计（exit 6）；旧协议 state 自动重生成/人工修改 `--force` 门；离线验收夹具 `scripts/testdata/citation_acceptance/`（app 11 + CLI 8 测试）。
+- P0 收敛（2026-12-17，ADR-012）：截断诊断 `truncated-output` 与按 DocKind/证据量派生的 `max_output_tokens`（`--max-output-tokens`）；提示词禁用裸 id/`#L`/`path:L` 形状；小证据作用域字数下限按可用源数缩放；空壳页 blocking `contract_section_too_short` / `contract_placeholder_ratio`；规划器补齐 13 种 DocKind（含文档信号页）；L4 离线基准 `moon run src/eval --mode bench` 与阈值接入 gate。真实模型复跑与外部 3 仓库基准仍 `unverified`，见 [docs/project-status.md](docs/project-status.md) §5。
 - v0.1.6（2026-12-16）：生成用户提示词显式声明当前 `DocKind` 的页内契约（必需 H2 章节与顺序、`补充说明` 附录、必需章节字数下限、来源数与图证据）；`validation-failed` 扣留 warning 追加 `[category:code xN]`，generate/update 共用。真实 provider（deepseek-chat）首次可诊断运行：25 页计划、11 个 package 页落盘通过审计、6 页扣留（`malformed-json`×3、`citation_id_leaked`×2、`contract_too_short`×1）、8 页因预算上限未尝试；真实模型全量通过率仍未验证，详见 [docs/project-status.md](docs/project-status.md)。
 - 部分完成/未做：L1-8 厚包拆分、L2-5 结构图强编排、L2-8 长文档分块、L4 评测基准；规划器目前只产出 Overview/Architecture/Module。
 - 详细能力清单、已验证证据、已知限制与 `unverified` 清单见 [docs/project-status.md](docs/project-status.md)；下一步路线图见该文档 §7；初审三点对账与对外说明要点见 [docs/project-status.md](docs/project-status.md) §4。

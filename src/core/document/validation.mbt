@@ -97,6 +97,12 @@ pub(all) enum ValidationCode {
   /// The `补充说明` appendix is present more than once or is not the final H2
   /// group.
   ContractAppendixMisplaced
+  /// A required section carries fewer real characters than the deterministic
+  /// per-section minimum (ADR-012 §D).
+  ContractSectionTooShort
+  /// Placeholder paragraphs take up more than the allowed share of the
+  /// required-section body (ADR-012 §D).
+  ContractPlaceholderRatio
   /// A citation required by the page IR is absent from the rendered Markdown,
   /// or an evidence-bearing block has no visible source line (ADR-010 §D).
   CitationMissing
@@ -141,6 +147,8 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     ContractSectionOrder => "contract_section_order"
     ContractUnexpectedSection => "contract_unexpected_section"
     ContractAppendixMisplaced => "contract_appendix_misplaced"
+    ContractSectionTooShort => "contract_section_too_short"
+    ContractPlaceholderRatio => "contract_placeholder_ratio"
     CitationMissing => "citation_missing"
     CitationLineMissing => "citation_line_missing"
     CitationMismatch => "citation_mismatch"

@@ -259,6 +259,11 @@ fn legacy_json_page_build(
   let blocks : Array[String] = []
   blocks.push(legacy_block_heading(1, title))
   let mut section_index = 0
+  let per_section_pad = if sections.length() > 0 {
+    legacy_padding_chars(doc_kind) / sections.length()
+  } else {
+    0
+  }
   while section_index < sections.length() {
     let section = sections[section_index]
     blocks.push(legacy_block_heading(2, section))
@@ -285,10 +290,10 @@ fn legacy_json_page_build(
     } else {
       blocks.push(legacy_block_paragraph(section + "相关说明。"))
     }
-    if section_index == sections.length() - 1 {
-      blocks.push(
-        legacy_block_paragraph("x".repeat(legacy_padding_chars(doc_kind))),
-      )
+    // ADR-012 §D: every required section needs real content, so the padding
+    // is spread across all sections instead of concentrating in the last one.
+    if per_section_pad > 0 {
+      blocks.push(legacy_block_paragraph("x".repeat(per_section_pad)))
     }
     section_index = section_index + 1
   }

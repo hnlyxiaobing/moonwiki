@@ -415,6 +415,19 @@ pub fn with_max_pages(
 }
 
 ///|
+/// Set the per-page model output budget (`--max-output-tokens <n>`).
+///
+/// `0` keeps the deterministic DocKind/evidence-derived budget (ADR-012 §A);
+/// a positive value overrides it and is clamped by
+/// `core:document.resolve_page_output_token_budget`.
+pub fn with_max_output_tokens(
+  options : GenerateOptions,
+  requested : Int32,
+) -> GenerateOptions {
+  { ..options, max_output_tokens: requested, }
+}
+
+///|
 /// Copy one string array onto another (MoonBit arrays have no `+` concat).
 fn append_strings(target : Array[String], extra : Array[String]) -> Unit {
   for item in extra {
@@ -814,7 +827,9 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     | @document.ContractPlaceholderSections
     | @document.ContractSectionOrder
     | @document.ContractUnexpectedSection
-    | @document.ContractAppendixMisplaced => "contract"
+    | @document.ContractAppendixMisplaced
+    | @document.ContractSectionTooShort
+    | @document.ContractPlaceholderRatio => "contract"
     // ADR-010 rendered-citation audit codes (additive; WP3 owns the strict
     // diagnostic path in this file, Lead integration prep for WP1 compile).
     @document.CitationMissing
@@ -929,7 +944,9 @@ fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
     | @document.ContractPlaceholderSections
     | @document.ContractSectionOrder
     | @document.ContractUnexpectedSection
-    | @document.ContractAppendixMisplaced => true
+    | @document.ContractAppendixMisplaced
+    | @document.ContractSectionTooShort
+    | @document.ContractPlaceholderRatio => true
     _ => false
   }
 }

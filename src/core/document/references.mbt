@@ -128,21 +128,13 @@ pub fn validate_references_with_available_sources(
   let mut exemption : SourceExemption? = None
   if cited < min_distinct_sources {
     if available_sources < min_distinct_sources {
+      // ADR-012 §C: the page scope cannot physically offer the required number
+      // of distinct sources. Record the structural exemption (reports may show
+      // it) but do not emit a warning: a warning would be unavoidable for every
+      // small package and would make `validate --strict` reject pages that the
+      // generate gate accepted under the same rule.
       exemption = Some(
         SourceExemption::make(cited, min_distinct_sources, available_sources),
-      )
-      warnings.push(
-        ValidationIssue::make(
-          SourcesWaived,
-          "page",
-          "distinct source requirement waived: cited " +
-          cited.to_string() +
-          " of " +
-          min_distinct_sources.to_string() +
-          ", page scope has only " +
-          available_sources.to_string() +
-          " eligible files",
-        ),
       )
     } else {
       errors.push(

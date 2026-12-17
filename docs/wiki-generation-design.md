@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-16 代码真实采用的数据模型、生成协议、渲染契约、页面契约与门禁。架构 §14 中 2026-12-12 的实现状态（例如“默认 Markdown、PageIr 未接入主路径”）是历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准。
+本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-17 代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算与门禁。架构 §14 中 2026-12-12 的实现状态（例如“默认 Markdown、PageIr 未接入主路径”）是历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准。
 
 ## 1. 生成流水线（现行）
 
@@ -41,7 +41,11 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 | `Coverage` | 覆盖率概览 / 未覆盖文件 | 200 | 0 |
 | `Index` | 目录 | 100 | 0 |
 
-**当前规划器映射**：根清单（`package_root == ""`）→ `Overview`；`PageKind::Architecture` → `Architecture`；其余包 → `Module`。其余 DocKind 的枚举、契约与模板已就绪，但规划器尚不产出（见 [project-status.md](project-status.md) §5）。
+**当前规划器映射（ADR-012 §E）**：页面身份仍是“一包一页”，按确定性信号选择 `DocKind`：
+
+- 包页特化（优先级从高到低）：根清单（`package_root == ""`）→ `Overview`；`PageKind::Architecture`（含工作区成员/架构种子）→ `Architecture`；拥有 ≥2 个直接子包根的聚合包 → `Layer`；有识别入口点的包 → `Flow`；路径含 `api`/`apis`/`sdk`/`interface(s)` 段的包 → `Api`；其余包 → `Module`。
+- 文档信号页（每种最多 1 页，按字典序取首个合格路径，`package_root` 即信号文件/目录路径）：`Config`（`config/`/`configs/`/`.config/`）、`Ops`（`Dockerfile`/`Makefile`/`docker-compose.*` 或 `deploy/`/`ops/`/`infra/`）、`Testing`（`tests/`/`test/`/`__tests__/`/`testing/`）、`Glossary`（`glossary.*`）、`Faq`（`faq.*`）、`Coverage`（`coverage/` 或 `coverage.md|json|xml`/`lcov.info`）、`Index`（`INDEX.md` 或 `docs/index.md`）。它们优先级 6–12，低于包页，页数上限收缩时先被丢弃；`package_visibility` 只统计包身份页（Overview/Architecture/Module/Layer/Flow/Api）。
+- 大作用域字数阈值不变；小证据作用域按 `DocKind::min_chars_for_available_sources` 缩放（见 §5.2）。根清单仓库仍不额外产出独立 Architecture 页，替代路径见 §2.5。
 
 ### 2.2 PagePlan 与文档树
 
@@ -59,7 +63,11 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 |---|---|---|
 | 根页面 | `overview` | `overview/overview.md` |
 | 架构页 | `architecture/<package_root>` | `architecture/<package_root>/<末段 slug>.md` |
+| 聚合层页 | `layers/<package_root>` | `layers/<package_root>/<末段 slug>.md` |
+| 流程页 | `flows/<package_root>` | `flows/<package_root>/<末段 slug>.md` |
+| 接口页 | `api/<package_root>` | `api/<package_root>/<末段 slug>.md` |
 | 模块页 | `modules/<package_root>` | `modules/<package_root>/<末段 slug>.md` |
+| 文档信号页 | `<config\|ops\|testing\|glossary\|faq\|coverage\|index>/<信号路径>` | `<kind-root>/<信号路径>/<末段 slug>.md` |
 
 通用规则：`tree_page_file(tree_id)` 将树 ID 各段 slug 化后取末段作为叶名，写成 `<out>/<section_path>/<末段 slug>.md`（例如 `modules/packages/a` → `modules/packages/a/a.md`）。`attach_tree_links` 按包路径前缀找到最近的已规划祖先并建立确定性 `children`；`cli/artifacts.mbt` 按树路径写盘、生成嵌套 `SUMMARY.md`，并为中间目录补同名目录索引页（`<!-- moonwiki:directory-index -->`）。PageIr 侧车镜像同一路径到 `.moonwiki/ir/<section_path>/<末段 slug>.json`。
 
@@ -86,7 +94,7 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
   - Mermaid 图随其所属章节移动；需图类型完全无图时仍追加兜底骨架（若页面有 evidence，会绑定首个 evidence id）。“系统图升主图”的图来源优先级属 C2，本次未改。
   - 生成的 IR 侧车保存的是**模板应用后的 IR**，保证 `validate --strict` 校验与实际渲染一致。
 - **两阶段合成**（L1-6）：`generate.mbt` 的 `synthesis_rank` 在就绪节点间重排：Module/Layer 先于 Architecture，最后 Overview（不破坏 DAG、不因模块失败阻塞架构页）；`module_page_summary` 从已接受页面提取最多 3 行 / 240 字符的确定性摘要；`phase_context_for_page` 向 Architecture 注入模块摘要与依赖边、向 Overview 注入模块/架构摘要与依赖边。`generate` 与 `update` 两条路径共用。
-- 根清单仓库的根包固定为 `Overview`，因此这类仓库当前不产出独立 Architecture 页。
+- 根清单仓库的根包固定为 `Overview`，**不额外产出独立 Architecture 页**（ADR-012 §E）：同一 `package_root` 再产出一页会撞 page id / DAG node / 证据作用域身份。替代路径是工作区成员或独立架构种子包（`PageKind::Architecture`）产出 `Architecture`，根 Overview 继续通过两阶段合成吸收模块摘要与依赖边。
 
 ## 3. 证据与上下文
 
@@ -171,13 +179,15 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 - 正文 H2 序列与 `DocKind::required_sections()` 完全一致：缺失 → `contract_missing_section`，顺序不符 → `contract_section_order`，附录之外的额外章节 → `contract_unexpected_section`；
 - `补充说明` 附录存在时必须是**唯一且最后**的 H2 分组，否则 `contract_appendix_misplaced`；
 - 最小图数（Architecture/Module/Flow ≥1，其余 0），且每个 Mermaid 图至少携带 1 个 evidence id；“Architecture 必须系统图”属 C2；
-- 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）；
-- 正文字数下限（按 Unicode 标量值计数）：**只统计必需章节内的文本**，H1/TOC/前言/附录不计入，且剔除渲染器占位段落（`待补充：<章节>。`），占位不能用来凑字数；
-- 占位段落单独产出非阻断 warning `contract_placeholder_sections`（detail 只含数量与章节名，不含模型正文）；它进入生成侧 `validation.items`（`generate` 成功、写 warning），但 `--strict` 视为失败；
+- 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）。**小作用域豁免只记录 `SourceExemption`，不再产出不可避免的 `sources_waived` warning**（ADR-012 §C）：否则每个小包都会被 strict 判失败，与生成门禁结论不一致；引用白名单、路径/行号与审计规则不变。
+- 正文字数下限（按 Unicode 标量值计数）：**只统计必需章节内的文本**，H1/TOC/前言/附录不计入，且剔除渲染器占位段落（`待补充：<章节>。`），占位不能用来凑字数。有效下限由 `DocKind::min_chars_for_available_sources(available_sources)` 决定：可用源 ≥5（或未知）时保持原阈值；<5 时线性缩放（`max(min_chars * available / 5, 240)`，且不超过原阈值），大作用域阈值不降低。页面提示词声明的是**缩放后的实际数字**。
+- **逐章最低内容（ADR-012 §D）**：每个必需章节去占位字符数必须 ≥ `max(40, 有效下限 / (必需章节数 * 4))`，否则 `contract_section_too_short`（blocking）。
+- **占位占比（ADR-012 §D）**：必需章节内占位段落字符 / （必需章节正文 + 占位字符）> 25%（2500 bps）→ `contract_placeholder_ratio`（blocking）。计数只覆盖必需章节，剔除 H1/TOC/前言/`补充说明` 附录。
+- 旧占位段落 warning `contract_placeholder_sections` 保留（名称与 detail 形状不变）；它仍进入 `validation.items`，但默认生成门禁现在会因上述两个 blocking code 扣留空壳页（`generate` 不再发布“章节齐全但大段待补充”的页面），`--strict` 继续 exit 6。
 - `toc` block 存在，且渲染 TOC 与页面实际标题一致；
 - 提供 `markdown`/`context` 时校验渲染出的 frontmatter。
 
-错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch / contract_section_order / contract_unexpected_section / contract_appendix_misplaced`；warning 码：`contract_placeholder_sections`。新增 code 均为 blocking，并已接入 `api:session.is_page_contract_code` 与 strict 诊断分类（`api:session` 仅 additive）。
+错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch / contract_section_order / contract_unexpected_section / contract_appendix_misplaced / contract_section_too_short / contract_placeholder_ratio`；warning 码：`contract_placeholder_sections`。新 code 均为 blocking，并已接入 `api:session.is_page_contract_code`、`validation_code_category` 与 strict 诊断分类（`api:session` 仅 additive）。
 
 ### 5.3 `mw validate` 与 `--strict`
 
@@ -214,6 +224,13 @@ pub fn validate_rendered_citations(
 - **与 references 的关系**：审计**不替代** `validate_references`，两者在生成门禁与 validate 均执行；审计失败并入报告 `references` 类别，但保留 `citation_*` code。
 - **测试**：L0 见 `rendered_citations_test.mbt`、`rendered_citations_modes_test.mbt`、`rendered_citations_extended_test.mbt`（含 relative/remote/none 三模式、4 个 code 负例、frontmatter/围栏/导航/池内未 IR 引用忽略、重复引用、篡改定位）；端到端见 §5.1/§5.3 与验收夹具（`scripts/testdata/citation_acceptance/`）。
 
+### 5.5 模型输出预算与截断诊断（ADR-012 §A）
+
+- `build_model_request` 为每次页面请求写入 `ModelRequest.max_output_tokens`：`core/document/page_output_token_budget(doc_kind, evidence_chars)` 按 DocKind 基线 + `evidence_chars / 8` 计算并夹到 `[1024, 16384]`；`GenerateOptions.max_output_tokens`（CLI `--max-output-tokens`，默认 0=自动）可覆盖，正值再夹到 `[256, 16384]`。冻结 `api:spi@v2` 不变。
+- 消费 `ModelResponse.finish_reason()`：`FinishReason::Length` **一律扣留**，reason 固定为 additive 的 `truncated-output`（即使截断前缀恰好可解析也不发布半页）；非截断非法 JSON 仍是既有 `malformed-json`。两者都写占位、不写 IR 侧车，报告/warning 可区分。
+- 预算账本语义不变：每次尝试前 `BudgetLedger.reserve`、结束 `settle`/`cancel`；本项只改请求参数与扣留分类。
+- 页面提示词显式禁止正文出现裸 evidence id、`#L12-L18` 锚点形状或 `path:L1-L2` 引用形状，要求用自然语言描述行号；不改变 ADR-010 审计的明文扫描与 4 个 blocking code。
+
 ## 6. 产物与报告扩展
 
 目录与契约以 [product-spec.md](product-spec.md) §5/§8 和 [system-architecture.md](system-architecture.md) §5.6 为基线，现行实现追加：
@@ -242,7 +259,9 @@ pub fn validate_rendered_citations(
 | 变更主题 | 主要位置 |
 |---|---|
 | PagePlan、DocKind 映射、树链接、thin/visibility | `src/core/plan/{types,plan,pages}.mbt` |
-| DocKind、契约阈值/校验器 | `src/core/document/{page_contract,validation,error}.mbt` |
+| DocKind 规划信号（Layer/Flow/Api + 7 类文档信号页） | `src/core/plan/signals.mbt` |
+| DocKind、契约阈值/校验器、输出预算 | `src/core/document/{page_contract,output_budget,validation,error}.mbt` |
+| L4 离线基准、指标与阈值 | `src/eval/{benchmark,main}.mbt`、`scripts/testdata/l4_benchmark/**` |
 | 页面模板、IR 解析/渲染/序列化 | `src/core/document/{page_template,ir,parse,render,json,page_ir_json}.mbt` |
 | 渲染引用契约、产物级审计与 4 个 `citation_*` code | `src/core/document/{rendered_citations,validation,render,output_format}.mbt` |
 | 引用与链接策略 | `src/core/document/{links,references}.mbt` |

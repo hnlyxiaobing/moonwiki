@@ -134,6 +134,11 @@ pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
     if !(page.role() is @graph.Product) {
       continue
     }
+    // Documentation-signal pages (ADR-012 §E) are scoped to a file/directory,
+    // not a package, so they must not inflate the visibility ratio.
+    if !page.doc_kind().is_package_page() {
+      continue
+    }
     recognized = recognized + 1
     if page.thin() {
       thin = thin + 1
@@ -239,7 +244,10 @@ pub fn doc_tree_warnings(plan : PlanResult) -> Array[String] {
     match page.doc_kind() {
       @document.DocKind::Overview => has_overview = true
       @document.DocKind::Architecture => has_architecture = true
-      @document.DocKind::Module => has_module = true
+      @document.DocKind::Module
+      | @document.DocKind::Layer
+      | @document.DocKind::Flow
+      | @document.DocKind::Api => has_module = true
       _ => ()
     }
   }

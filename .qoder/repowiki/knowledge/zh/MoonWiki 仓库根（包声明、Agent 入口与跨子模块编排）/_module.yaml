@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: MoonWiki 仓库根（moon.mod 编排层）
+title: MoonWiki 仓库根（包声明、Agent 入口与跨子模块编排）
 scope:
     - README.md
     - AGENTS.md

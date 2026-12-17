@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: scripts
-title: MoonWiki 构建与质量门禁脚本集
+title: 仓库级 MoonBit 辅助脚本与引用审计验收夹具
 scope:
     - scripts/
 source_files: []

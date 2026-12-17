@@ -3,11 +3,11 @@ schema_version: 1
 locale: zh-CN
 branch: main
 nodes_managed: true
-exported_at: "2026-12-15T07:05:25Z"
+exported_at: "2026-12-17T03:19:38Z"
 modules:
     "":
-        dir_name: MoonWiki 仓库根（moon.mod 编排层）
-        title: MoonWiki 仓库根（moon.mod 编排层）
+        dir_name: MoonWiki 仓库根（包声明、Agent 入口与跨子模块编排）
+        title: MoonWiki 仓库根（包声明、Agent 入口与跨子模块编排）
         scope:
             - README.md
             - AGENTS.md
@@ -33,8 +33,8 @@ modules:
         related_to:
             - path: scripts
     docs:
-        dir_name: MoonWiki 产品规格、架构与优化交付文档集
-        title: MoonWiki 产品规格、架构与优化交付文档集
+        dir_name: MoonWiki 文档与决策基线
+        title: MoonWiki 文档与决策基线
         scope:
             - docs/
         source_files: []
@@ -43,8 +43,8 @@ modules:
         related_to:
             - path: scripts
     scripts:
-        dir_name: MoonWiki 构建与质量门禁脚本集
-        title: MoonWiki 构建与质量门禁脚本集
+        dir_name: 仓库级 MoonBit 辅助脚本与引用审计验收夹具
+        title: 仓库级 MoonBit 辅助脚本与引用审计验收夹具
         scope:
             - scripts/
         source_files: []

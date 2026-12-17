@@ -13,11 +13,13 @@
 - [progress.mbt](file://src/cli/progress.mbt)
 - [warnings.mbt](file://src/cli/warnings.mbt)
 - [output_format.mbt](file://src/core/document/output_format.mbt)
+- [generate.mbt](file://src/app/usecases/generate.mbt)
+- [update.mbt](file://src/app/usecases/update.mbt)
 </cite>
 
 ## 更新摘要
 
-本次更新把 `--output-format` 选项纳入现有命令参考。`generate` 与 `update` 现在接受 `--output-format <json|markdown>`：默认严格 PageIr JSON 协议，显式 `markdown` 会关闭机器校验的引用检查，并把工作区状态记录为 `markdown-fallback@1`；未知取值按参数错误返回退出码 2。文档同步补充了该标志的语法、语义、输出差异、指纹与状态影响，以及 CI 中的选择建议。
+本次更新把 `--output-format markdown` 的预检拒绝、验证失败警告的 `[category:code xN]` 后缀、PageJson-only 输出协议以及版本信息更新到 0.1.6 的行为纳入现有文档。`generate` 与 `update` 仍接受 `--output-format <json|markdown>`，但显式 Markdown 会在访问凭据或工作区快照之前返回退出码 2；默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1+citation-render@1` 状态指纹，并启用机器校验的引用检查。未知取值同样返回退出码 2。文档同步更新了该标志的语法、语义、预检时机、输出差异、指纹与状态影响，以及 CI 中的选择建议。
 
 ## 目录
 
@@ -166,7 +168,7 @@ Doctor --> MapExit
 - 在生成完成后统一调用 `print_warnings` 与敏感扫描聚合输出。
 - 在 `build_generate_options_for_source` 中调用 `@session.with_output_format(opts, f.output_format)`，把 `json` 或 `markdown` 字符串转换为 `OutputFormat`；未知取值返回 `ArgError`，最终映射为退出码 2。
 - 在 `generate_flags_of_update` 中把 `UpdateFlags.output_format` 透传到内部 `GenerateFlags`，使增量更新与初始生成的输出协议保持一致。
-- 在 `print_usage` 中输出 `--output-format <json|markdown>` 提示，说明默认协议为 `json`，而 `markdown` 会禁用引用验证。
+- 在 `print_usage` 中输出 `--output-format <json>` 提示，说明默认协议为 `json`，而 Markdown 仅作为 PageJson 的渲染产物存在，不再作为独立输出协议。
 
 **本节来源**
 - [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
@@ -175,6 +177,7 @@ Doctor --> MapExit
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:1000-1040](file://src/cli/commands.mbt#L1000-L1040)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
+- [commands.mbt:1149-1195](file://src/cli/commands.mbt#L1149-L1195)
 
 ### 页面输出协议层
 
@@ -182,10 +185,10 @@ Doctor --> MapExit
 
 | 取值 | 协议 | 状态版本 | 引用检查 |
 | --- | --- | --- | --- |
-| `json`（默认） | 严格 PageIr JSON | `page-json@1` | 启用，失败时扣留畸形响应 |
-| `markdown` | 显式降级 Markdown | `markdown-fallback@1` | 不启用，报告标记 `references` 未运行 |
+| `json`（默认） | 严格 PageIr JSON | `page-json@1+citation-render@1` | 启用，失败时扣留畸形响应 |
+| `markdown` | 已退役的显式降级协议 | `markdown-fallback@1` | 预检阶段即拒绝，不会进入生成流程 |
 
-`OutputFormat::parse` 只接受 `json` 与 `markdown`；其他输入返回 `InvalidOutputFormat`，CLI 层把它包装为 `ArgError`，因此 `--output-format foo` 会返回退出码 2。`protocol_version` 决定工作区状态与页面指纹使用的协议标识，使同一仓库在不同输出协议下不会误判为相同产物。
+`OutputFormat::parse` 只接受 `json` 与 `markdown`；其他输入返回 `InvalidOutputFormat`，CLI 层把它包装为 `ArgError`，因此 `--output-format foo` 会返回退出码 2。`protocol_version` 决定工作区状态与页面指纹使用的协议标识；当前 PageJson 指纹组合了 schema 版本与引用渲染契约版本，使旧协议产物无法被误判为相同结果。
 
 **本节来源**
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
@@ -331,7 +334,7 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 | 3 | 仓库访问失败，例如网络、权限、Token、无效源或路径不存在 |
 | 4 | 仓库限制被触发，或 Monorepo 范围收缩且未传 `--allow-partial` |
 | 5 | 达到 token 或成本上限，但保留了部分输出 |
-| 6 | 校验失败，包括引用、链接、Mermaid 或文档问题 |
+| 6 | 校验失败，包括引用、链接、Mermaid、文档问题或引用审计 |
 | 7 | 模型调用失败且无法重试 |
 | 8 | 内部错误、取消、会话关闭或其他实现层失败 |
 
@@ -408,7 +411,7 @@ Main-->>Shell : "NDJSON 或人类可读摘要"
 **本节来源**
 - [main.mbt:32-36](file://src/cli/main.mbt#L32-L36)
 - [args.mbt:276-279](file://src/cli/args.mbt#L276-L279)
-- [commands.mbt:151-160](file://src/cli/commands.mbt#L151-L160)
+- [commands.mbt:1144-1146](file://src/cli/commands.mbt#L1144-L1146)
 
 ### `mw help`
 
@@ -464,7 +467,7 @@ mw generate <source> [标志]
 | `<source>` | 必需 | Git URL 或本地路径 |
 | `--out <dir>` | `wiki` | 输出目录；也支持 Windows 绝对路径 |
 | `--lang <zh\|en>` | `zh` | 输出语言 |
-| `--output-format <json\|markdown>` | `json` | 页面输出协议；`markdown` 禁用机器校验的引用检查 |
+| `--output-format <json\|markdown>` | `json` | 页面输出协议；Markdown 仅作为 PageJson 的渲染产物存在，显式传入会在预检阶段返回退出码 2 |
 | `--single-file` | 关 | 额外生成 `wiki.md` |
 | `--branch` | 默认分支 | 指定远程分支 |
 | `--tag` | 默认标签 | 指定远程标签 |
@@ -511,7 +514,7 @@ mw generate <source> [标志]
 - 人类可读状态行通过 `Stdio.status` 输出，默认写入标准错误，但语义独立于警告与错误。
 - `--no-progress` 关闭人类可读状态行，不影响警告、错误、NDJSON 与终端摘要。
 - `--json` 隐含关闭人类可读状态通道。
-- `--output-format markdown` 会走显式降级路径：请求不带 PageIr schema，输出附带 warning，报告中的 `output_format` 为 `Markdown`，页面 `references_checked=false`，报告的 `validation.not_run` 包含 `references`，工作区状态记录 `prompt_version=markdown-fallback@1`。
+- `--output-format markdown` 不在 CLI 参数边界放行，而是由 `generate` 与 `update` 在获取快照或调用模型之前返回 `InvalidInput`，最终映射为退出码 2。
 - `--output-format` 的未知取值会返回 `ArgError`，最终映射为退出码 2。
 
 #### 产物
@@ -559,6 +562,9 @@ mw generate <source> [标志]
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
+- [generate.mbt:45-51](file://src/app/usecases/generate.mbt#L45-L51)
+- [generate.mbt:495-529](file://src/app/usecases/generate.mbt#L495-L529)
+- [generate.mbt:1148-1155](file://src/app/usecases/generate.mbt#L1148-L1155)
 - [README.md:180-208](file://README.md#L180-L208)
 - [product-spec.md:417-449](file://docs/product-spec.md#L417-L449)
 - [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
@@ -580,7 +586,7 @@ mw update [path] [标志]
 | `[path]` | 当前目录 | Git URL 或本地路径 |
 | `--snapshot <path>` | 无 | 显式快照路径 |
 | `--lang <zh\|en>` | `zh` | 输出语言 |
-| `--output-format <json\|markdown>` | `json` | 页面输出协议；`markdown` 禁用机器校验的引用检查 |
+| `--output-format <json\|markdown>` | `json` | 页面输出协议；Markdown 仅作为 PageJson 的渲染产物存在，显式传入会在预检阶段返回退出码 2 |
 | `--model <name>` | 用户配置 | 覆盖模型 |
 | `--provider <name>` | `openai-compatible` | 模型提供商 |
 | `--base-url <url>` | 用户配置 | 模型 API 地址 |
@@ -619,7 +625,7 @@ mw update [path] [标志]
 - `--no-progress` 关闭人类可读状态行，不影响警告、错误、NDJSON 与终端摘要。
 - `--json` 隐含关闭人类可读状态通道。
 - `--output-format` 通过 `generate_flags_of_update` 透传到内部 `GenerateFlags`，因此增量更新与初始生成共享相同的输出协议、schema、状态版本与引用检查行为。
-- `--output-format markdown` 会使增量运行的 state 与指纹使用 `markdown-fallback@1`，避免与默认的 `page-json@1` 产物混用。
+- `--output-format markdown` 不在 CLI 参数边界放行，而是在 `update` 与 `update_incremental` 中返回 `InvalidInput`，最终映射为退出码 2。
 
 **本节来源**
 - [args.mbt:98-152](file://src/cli/args.mbt#L98-L152)
@@ -630,6 +636,9 @@ mw update [path] [标志]
 - [commands.mbt:787-800](file://src/cli/commands.mbt#L787-L800)
 - [commands.mbt:861-961](file://src/cli/commands.mbt#L861-L961)
 - [commands.mbt:1000-1040](file://src/cli/commands.mbt#L1000-L1040)
+- [commands.mbt:1061-1115](file://src/cli/commands.mbt#L1061-L1115)
+- [update.mbt:41-47](file://src/app/usecases/update.mbt#L41-L47)
+- [update.mbt:1596-1602](file://src/app/usecases/update.mbt#L1596-L1602)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
@@ -791,8 +800,8 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - 人类可读进度行只在非 JSON 模式且未设置 `--no-progress` 时输出。
 - JSON 模式下的 `run_finished` 事件包含过滤后的警告列表，便于脚本解析。
 - 敏感扫描聚合行只在 `--verbose` 且存在命中时输出，且不包含证据细节。
-- `--output-format markdown` 不发送 PageIr schema，也不对模型响应做严格 PageIr 解析；它更适合快速阅读，不适合需要机器校验引用的流水线。
-- `--output-format json` 是默认且推荐的生产协议；它的 schema、state 版本与指纹与 `page-json@1` 绑定，便于比较不同构建的产物。
+- `--output-format markdown` 不再作为独立输出协议；它在 `generate` 与 `update` 中提前返回退出码 2，不会发送模型请求，也不会产生工作区状态。
+- `--output-format json` 是默认且推荐的生产协议；它的 schema、state 版本与指纹与 `page-json@1+citation-render@1` 绑定，便于比较不同构建的产物。
 
 **本节来源**
 - [commands.mbt:418-498](file://src/cli/commands.mbt#L418-L498)
@@ -814,11 +823,11 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 | 退出码 | 典型原因 | 建议操作 |
 | --- | --- | --- |
-| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、写入敏感配置键 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `json` 或 `markdown` |
+| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、显式传入 `--output-format markdown`、写入敏感配置键 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `--output-format json` |
 | 3 | 网络不可达、权限不足、Token 缺失、无效 Git 源 | 检查 `--source-token-env`、代理、CA、SSH 与 HTTPS 凭据 |
 | 4 | 文件数或字节数超限、Monorepo 范围收缩 | 调整 `--include`、`--exclude`、`--allow-partial` 或 `--allow-large-repo` |
 | 5 | 达到 token 或成本上限 | 提高 `--max-tokens`、`--max-cost`，或缩小范围 |
-| 6 | 链接、Mermaid、frontmatter 或引用校验失败 | 运行 `mw validate`，修复 broken link 与 frontmatter |
+| 6 | 链接、Mermaid、frontmatter、引用或引用审计校验失败 | 运行 `mw validate`，修复 broken link、frontmatter 与未验证引用 |
 | 7 | 模型调用失败且无法重试 | 检查 `--provider`、`--base-url`、`--token-env`、代理与 CA |
 | 8 | 内部错误、取消、会话关闭 | 查看 `--verbose` 输出，收集完整错误栈 |
 
@@ -826,10 +835,11 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 | 现象 | 可能原因 | 建议操作 |
 | --- | --- | --- |
-| `--output-format foo` 返回退出码 2 | 只接受 `json` 与 `markdown` | 改为 `--output-format json` 或 `--output-format markdown` |
-| Markdown 模式仍然报告引用失败 | 应使用 `json` 才能启用机器校验 | 默认使用 `json`；`markdown` 明确不校验引用 |
-| 状态文件中 `prompt_version` 不是 `page-json@1` | 使用了 `--output-format markdown` | 确认是否需要降级；CI 中应固定协议 |
-| 同一仓库多次生成的指纹不一致 | 切换了 `--output-format` | 保持 `--output-format` 稳定，或在比较前显式指定 |
+| `--output-format foo` 返回退出码 2 | 只接受 `json` 与 `markdown` | 改为 `--output-format json` |
+| `--output-format markdown` 立即返回退出码 2 | 显式 Markdown 协议已退役，预检阶段拒绝 | 移除该标志，恢复默认 `json` |
+| Markdown 模式仍然报告引用失败 | 应使用 `json` 才能启用机器校验 | 默认使用 `json`；`markdown` 不再进入生成流程 |
+| 状态文件中 `prompt_version` 不是 `page-json@1+citation-render@1` | 使用了历史状态或旧指纹 | 确认是否需要重新生成；CI 中应固定协议 |
+| 同一仓库多次生成的指纹不一致 | 切换了 `--output-format` 或升级了引用渲染契约 | 保持 `--output-format` 稳定，或在比较前显式指定 |
 | 期望 strict JSON 却收到普通 Markdown | 显式传入了 `markdown` | 移除 `--output-format markdown`，恢复默认 `json` |
 
 ### 进度与状态排查
@@ -851,6 +861,7 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 | `--verbose` 仍无敏感扫描行 | 扫描结果为 `None` 或总数为 0 | 确认上游是否附加了敏感扫描摘要 |
 | 同一警告出现多次 | 原始警告列表未去重 | CLI 的 `visible_warnings` 已去重；脚本应解析 JSON 而非正则匹配 stderr |
 | 预算告警被过滤 | 告警被标记为仅详细或内部 | 使用 `--verbose` 或检查 `run_finished.warnings` |
+| 看到 `validation-failed` 警告 | 页面未通过 contract、citation audit、links、mermaid 或 frontmatter 检查 | 查看警告末尾的 `[category:code xN]` 诊断，定位具体校验项 |
 
 ### 凭据相关排查
 
@@ -885,7 +896,7 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、输出协议选择、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
 
-`--output-format` 把页面输出协议从隐式默认变为显式契约：默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1` 状态版本，并启用机器校验的引用检查；显式 `markdown` 是降级路径，不发送 schema、不校验引用，并把状态版本记录为 `markdown-fallback@1`。未知取值在 API 边界被拒绝，最终返回退出码 2。
+`--output-format` 现在明确收敛到 PageJson-only 协议：默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1+citation-render@1` 状态指纹，并启用机器校验的引用检查；显式 `markdown` 不再作为独立输出协议，而是在 `generate` 与 `update` 中提前返回退出码 2。未知取值在 API 边界被拒绝，最终返回退出码 2。
 
 新增的进度与警告体系进一步分离了机器通道、人类通道与安全通道：
 
@@ -894,6 +905,7 @@ MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`comm
 - `--no-progress` 可关闭人类可读状态行，但不影响警告、错误与 JSON 输出。
 - `visible_warnings` 与 `emit_sensitive_verbose_line` 确保敏感扫描明细不进入终端，仅以计数形式出现在 `--verbose` 输出与报告中。
 - `--output-format` 与 `--json` 是两个正交维度：前者决定页面生成协议与引用检查，后者决定 CLI 的标准输出格式。
+- 验证失败警告现在携带 `[category:code xN]` 后缀，便于脚本识别具体校验类别。
 
 对于生产环境，建议：
 
@@ -906,7 +918,7 @@ MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`comm
 7. 根据退出码区分参数错误、仓库访问失败、范围收缩、预算耗尽、校验失败与模型失败。
 8. 在长时间运行的生成任务中，优先解析 `--json` 的 `run_finished` 事件；人类可读状态行更适合交互式调试。
 9. 使用 `--no-progress` 抑制终端刷屏，但仍保留 JSON 与警告通道。
-10. 不要把 `--output-format markdown` 用于需要机器校验引用的流水线；它只适合临时阅读或兼容旧输出。
+10. 不要把 `--output-format markdown` 用于任何流水线；它已退役，会立即返回退出码 2。
 
 **本节来源**
 - [README.md:155-221](file://README.md#L155-L221)
@@ -954,7 +966,6 @@ mw generate https://github.com/owner/repo --json --no-progress
 
 ```text
 mw generate https://github.com/owner/repo --output-format json --json
-mw generate https://github.com/owner/repo --output-format markdown
 ```
 
 ### 增量更新

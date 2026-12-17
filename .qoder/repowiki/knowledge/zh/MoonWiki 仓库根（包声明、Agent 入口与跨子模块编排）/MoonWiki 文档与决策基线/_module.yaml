@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: docs
-title: MoonWiki 产品规格、架构与优化交付文档集
+title: MoonWiki 文档与决策基线
 scope:
     - docs/
 source_files: []

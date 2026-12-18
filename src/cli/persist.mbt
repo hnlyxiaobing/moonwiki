@@ -330,6 +330,28 @@ pub fn[
   workspace_root : String,
   clock : RunClock?,
 ) -> CliOutcome {
+  // ADR-015: `--scope changed` is a real incremental scope, never a silent
+  // `auto` fallback. Route the invocation through the same state-v1
+  // incremental engine as `mw update`, refusing incompatible output layouts
+  // before any session work or artifact write.
+  if is_generate_scope_changed(f) {
+    match scope_changed_generate_precheck(f, None) {
+      Some(c) => {
+        report_outcome(c, io)
+        return c
+      }
+      None => ()
+    }
+    return run_update_persist_at_clocked(
+      update_flags_of_generate(f),
+      session,
+      fs,
+      io,
+      rc,
+      workspace_root,
+      clock,
+    )
+  }
   let started_ms : Int64? = match clock {
     Some(c) => Some((c.now_ms)())
     None => None
@@ -1195,6 +1217,7 @@ pub fn[
     }
   }
   let gen_flags = generate_flags_of_update(f)
+  let scope_changed = f.scope == Some("changed")
   let status_line = fn(label : String) {
     if progress_enabled(gen_flags) {
       match elapsed_now() {
@@ -1234,28 +1257,32 @@ pub fn[
     }
   }
   // A dry run promises "no writes": it keeps the historical zero-write,
-  // zero-model behaviour and never reads/advances the state. It therefore also
-  // skips the trusted price-table read used for report provenance.
-  if f.dry_run {
+  // zero-model behaviour and never advances the state. `--scope changed` is
+  // the exception for the state gate: ADR-015 requires the same trusted-state
+  // / dependency-mapping checks on a dry run, so it runs the incremental
+  // preparation path without publishing anything.
+  if f.dry_run && !scope_changed {
     return run_update(f, session, io, rc)
   }
   // Product-spec §10.2: the incremental update report names the price table
-  // that priced it (same seam as generate).
-  let base = with_pricing_provenance(fs, base)
+  // that priced it (same seam as generate). A dry run writes nothing.
+  let base = if f.dry_run { base } else { with_pricing_provenance(fs, base) }
   let out_dir = "wiki"
   // ADR-016: legacy flat layout is detected and warned about, never deleted.
   let mut legacy_detected = false
-  match legacy_layout_warning(fs, out_dir, workspace_root) {
-    Some(warning) => {
-      io.err("warning: " + warning)
-      legacy_detected = true
+  if !f.dry_run {
+    match legacy_layout_warning(fs, out_dir, workspace_root) {
+      Some(warning) => {
+        io.err("warning: " + warning)
+        legacy_detected = true
+      }
+      None => ()
     }
-    None => ()
-  }
-  status_line("[workspace] preparing workspace")
-  match recover_workspace_seam(fs, workspace_root, io) {
-    Ok(_) => ()
-    Err(c) => return c
+    status_line("[workspace] preparing workspace")
+    match recover_workspace_seam(fs, workspace_root, io) {
+      Ok(_) => ()
+      Err(c) => return c
+    }
   }
   // A corrupt / future-major state stops here with the explicit rebuild path
   // (exit 2) and is never silently overwritten.
@@ -1263,14 +1290,29 @@ pub fn[
     Ok(state) => state
     Err(c) => return c
   }
-  match previous_state {
-    None =>
-      io.err(
-        "warning: no workspace state under " +
-        workspace_root +
-        "; performing a full rebuild (every planned page is generated)",
-      )
-    Some(_) => ()
+  if scope_changed {
+    // ADR-015: `--scope changed` is a real incremental scope; a missing state
+    // is an explicit error (exit 2), never a silent full rebuild.
+    match previous_state {
+      None => {
+        let c = ArgError(
+          "--scope changed requires a trusted existing workspace state (.moonwiki/state.json); run mw generate without --scope changed first",
+        )
+        report_outcome(c, io)
+        return c
+      }
+      Some(_) => ()
+    }
+  } else {
+    match previous_state {
+      None =>
+        io.err(
+          "warning: no workspace state under " +
+          workspace_root +
+          "; performing a full rebuild (every planned page is generated)",
+        )
+      Some(_) => ()
+    }
   }
   let published = published_page_index(fs, out_dir, workspace_root)
   // The manual-edit base is the artifact currently on disk, so it must be read
@@ -1292,8 +1334,18 @@ pub fn[
       // under the retired protocol without --force (exit 2, before any model
       // call or artifact write); otherwise every planned page is regenerated
       // under the current protocol via fresh options while previous_state
-      // still feeds the last_complete_commit provenance.
+      // still feeds the last_complete_commit provenance. ADR-015: under
+      // `--scope changed` a retired state is not a trustworthy mapping base.
       if state.prompt_version != @session.workspace_state_prompt_version {
+        if scope_changed {
+          let c = ArgError(
+            "--scope changed cannot reliably map previous state dependencies (workspace state protocol " +
+            state.prompt_version +
+            " is retired); run mw generate --force to rebuild the workspace",
+          )
+          report_outcome(c, io)
+          return c
+        }
         let manual = state_manual_edit_pages(
           fs, state, published, workspace_root,
         )
@@ -1315,7 +1367,7 @@ pub fn[
           state,
           current_hashes,
           f.force,
-        )
+        ).with_scope_changed(scope_changed)
       }
     None => @session.fresh_incremental_update_options(base, f.force)
   }
@@ -1325,6 +1377,49 @@ pub fn[
       SessionFailed(e)
     }
     Ok(report) => {
+      // ADR-015: a `--scope changed` dry run reports the incremental plan and
+      // validation result but writes no artifacts and advances no state.
+      if f.dry_run {
+        let outcome = classify_generate_outcome(
+          report.partial,
+          report.warnings,
+          report.plan.pages.length(),
+          report.plan.included_count,
+          f.allow_partial,
+        )
+        let visible = visible_warnings(report.warnings, f.verbose)
+        if f.json {
+          let accepted = report.preserved.length() +
+            report.manual_preserved.length() +
+            report.regenerated_count()
+          io.out(
+            generate_finished_json_with_scope(
+              report.run_id,
+              "update",
+              exit_code_of(outcome),
+              accepted,
+              report.failed.length(),
+              report.chunks_built,
+              report.partial,
+              report.committed_tokens,
+              report.committed_cost_cents,
+              report.plan.pages.length(),
+              report.plan.included_count,
+              visible,
+              @session.plan_scope_contracted(report.plan),
+              @session.plan_listed_packages(report.plan),
+            ),
+          )
+        } else {
+          print_incremental_update_summary(report, io, elapsed_now())
+        }
+        print_warnings(report.warnings, f.verbose, io)
+        emit_sensitive_verbose_line(
+          @session.incremental_sensitive_scan(report),
+          io,
+        )
+        return outcome
+      }
       // 1. Next workspace state (schema v1) from the run's provenance plus
       //    the persisted citation policy (ADR-016).
       let citation_policy = match

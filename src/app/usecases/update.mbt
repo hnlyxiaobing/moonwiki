@@ -1286,6 +1286,11 @@ pub(all) struct IncrementalUpdateOptions {
   previous_plan_hash : String?
   previous_complete : Bool
   force : Bool
+  /// ADR-015: true when the run was requested with `--scope changed`. The
+  /// incremental driver then refuses to proceed unless a trusted existing
+  /// state with mappable dependency provenance is available; it never falls
+  /// back silently to a full `auto` generation.
+  scope_changed : Bool
 }
 
 ///|
@@ -1303,7 +1308,18 @@ pub fn IncrementalUpdateOptions::make(
     previous_plan_hash,
     previous_complete,
     force,
+    scope_changed: false,
   }
+}
+
+///|
+/// Mark incremental update options as a `--scope changed` run (ADR-015), which
+/// enables the trusted-state / dependency-mapping gates inside the driver.
+pub fn IncrementalUpdateOptions::with_scope_changed(
+  self : IncrementalUpdateOptions,
+  value : Bool,
+) -> IncrementalUpdateOptions {
+  { ..self, scope_changed: value, }
 }
 
 ///|
@@ -1746,6 +1762,78 @@ fn incomplete_outcome(
 }
 
 ///|
+/// ADR-015 `--scope changed` trusted-state gate: require previous state page
+/// provenance whose recorded dependency paths can be mapped onto the current
+/// plan or snapshot. Runs before any model call or artifact publication, so a
+/// missing or unusable state is an explicit error, never a silent full `auto`
+/// generation.
+fn scope_changed_state_gate(
+  infos : Array[IncrementalPageInfo],
+  included : Array[String],
+  snapshot : @model.Snapshot,
+  previous : Array[IncrementalPageProvenance],
+) -> Result[Unit, UseCaseError] {
+  if included.length() == 0 {
+    return Ok(())
+  }
+  if previous.length() == 0 {
+    return Err(
+      InvalidInput(
+        "--scope changed requires a trusted existing workspace state (.moonwiki/state.json); run mw generate without --scope changed first",
+      ),
+    )
+  }
+  let roots : Array[String] = []
+  let known_paths : Array[String] = []
+  for info in infos {
+    roots.push(info.package_root)
+    for (path, _hash) in info.deps {
+      let text = path.to_string()
+      if !id_in_array(known_paths, text) {
+        known_paths.push(text)
+      }
+    }
+  }
+  let dep_paths : Array[String] = []
+  let mut dep_count = 0
+  for prov in previous {
+    for (path, _hash) in prov.deps {
+      dep_count = dep_count + 1
+      if !id_in_array(dep_paths, path) {
+        dep_paths.push(path)
+      }
+    }
+  }
+  let mut current_has_content = known_paths.length() > 0
+  if !current_has_content {
+    for entry in snapshot.entries() {
+      if entry.eligible() {
+        current_has_content = true
+        break
+      }
+    }
+  }
+  if !current_has_content {
+    return Ok(())
+  }
+  let unmappable = "--scope changed cannot reliably map previous state dependencies; run mw generate --force"
+  if dep_count == 0 {
+    return Err(InvalidInput(unmappable))
+  }
+  let mut mapped = false
+  for path in dep_paths {
+    if id_in_array(known_paths, path) || under_any_root(path, roots) {
+      mapped = true
+      break
+    }
+  }
+  if !mapped {
+    return Err(InvalidInput(unmappable))
+  }
+  Ok(())
+}
+
+///|
 /// Run one incremental update driven by persisted workspace-state provenance.
 ///
 /// Distinct from `update` above (kept unchanged for the frozen DTO contract):
@@ -1836,6 +1924,18 @@ pub fn[
   let included : Array[String] = []
   for info in infos {
     included.push(info.page_id)
+  }
+  if options.scope_changed {
+    match
+      scope_changed_state_gate(
+        infos,
+        included,
+        snapshot,
+        options.previous_pages,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
   }
   let orphans : Array[String] = []
   for prov in options.previous_pages {

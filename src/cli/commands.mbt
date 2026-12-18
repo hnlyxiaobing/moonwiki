@@ -925,8 +925,9 @@ fn resolve_thin_max_bytes(f : GenerateFlags) -> Result[Int64, String] {
 
 ///|
 /// Print the deterministic warnings that belong to the entry layer before a
-/// run starts: a clamped page cap and the explicit `--scope changed`
-/// degradation (M4-12c: never silent).
+/// run starts: a clamped page cap. `--scope changed` is no longer degraded to
+/// `auto` (ADR-015): it routes to the real incremental engine and its state
+/// gate reports errors instead of a degradation warning.
 fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
   match requested_max_pages(f) {
     Ok(cap) =>
@@ -940,14 +941,6 @@ fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
         )
       }
     Err(_) => ()
-  }
-  match f.scope {
-    Some(spec) =>
-      match @session.scope_degradation_warning(spec) {
-        Some(warning) => io.err("warning: " + warning)
-        None => ()
-      }
-    None => ()
   }
 }
 
@@ -1337,6 +1330,135 @@ pub fn[
 }
 
 ///|
+
+///|
+/// ADR-015: `--scope changed` selects the real incremental engine. The CLI
+/// flags are mapped field-by-field onto `UpdateFlags` (including the
+/// config-resolved fields); `scope` stays `Some("changed")` so the update
+/// persistence path applies its trusted-state gate.
+fn is_generate_scope_changed(f : GenerateFlags) -> Bool {
+  f.scope == Some("changed")
+}
+
+///|
+/// ADR-015 preconditions for routing a generate invocation to incremental.
+/// Incremental artifacts always use the depth-1 `wiki` layout, so a custom
+/// `--out` or `--single-file` cannot be honoured; refuse before any model call
+/// or artifact write with an actionable message.
+fn scope_changed_generate_precheck(
+  f : GenerateFlags,
+  workspace_root : String?,
+) -> CliOutcome? {
+  let external_root = match workspace_root {
+    Some(root) => root != "." && root.length() > 0
+    None => false
+  }
+  if f.embed {
+    Some(
+      ArgError(
+        "--embed is a v0.2 feature (unverified); M2 ships the BM25 index only",
+      ),
+    )
+  } else if f.out != "wiki" {
+    Some(
+      ArgError(
+        "--scope changed publishes the fixed incremental wiki layout at --out wiki; --out '" +
+        f.out +
+        "' is not supported. Omit --out (or use --out wiki), or run mw generate without --scope changed",
+      ),
+    )
+  } else if external_root {
+    Some(
+      ArgError(
+        "--scope changed requires the incremental workspace at the current directory with a relative --out wiki; absolute or external --out is not supported (run mw generate without --scope changed, or mw update)",
+      ),
+    )
+  } else if f.single_file {
+    Some(
+      ArgError(
+        "--single-file cannot be combined with --scope changed because incremental updates publish the multi-page wiki layout at --out wiki; run mw generate without --scope changed for a single-file wiki",
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+///|
+/// Convert generate flags to the equivalent update flags (ADR-015 routing).
+/// Every `UpdateFlags` field is mapped; generate-only CLI filters
+/// (`--include`/`--exclude`/`--max-pages`) are folded into the equivalent
+/// config fields so the resulting inventory policy and page cap match.
+fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
+  let cfg_include = f.cfg_include.copy()
+  for pattern in f.include_globs {
+    cli_push_unique(cfg_include, pattern)
+  }
+  let cfg_exclude = f.cfg_exclude.copy()
+  for pattern in f.exclude_globs {
+    cli_push_unique(cfg_exclude, pattern)
+  }
+  let cfg_max_pages = match f.max_pages {
+    Some(value) => Some(value)
+    None => f.cfg_max_pages
+  }
+  UpdateFlags::{
+    source: f.source,
+    snapshot: None,
+    lang: f.lang,
+    dry_run: f.dry_run,
+    model: f.model,
+    provider: f.provider,
+    token_env: f.token_env,
+    token_env_explicit: f.token_env_explicit,
+    source_token_env: f.source_token_env,
+    base_url: f.base_url,
+    proxy: f.proxy,
+    no_proxy: f.no_proxy,
+    ca_bundle: f.ca_bundle,
+    timeout_ms: f.timeout_ms,
+    api_version: f.api_version,
+    deployment: f.deployment,
+    json: f.json,
+    verbose: f.verbose,
+    no_progress: f.no_progress,
+    allow_partial: f.allow_partial,
+    force: f.force,
+    subdir: f.subdir,
+    branch: f.branch,
+    tag: f.tag,
+    commit_ref: f.commit_ref,
+    max_tokens: f.max_tokens,
+    max_output_tokens: f.max_output_tokens,
+    min_source_citation_ratio: f.min_source_citation_ratio,
+    thin_max_files: f.thin_max_files,
+    thin_max_bytes: f.thin_max_bytes,
+    max_cost: f.max_cost,
+    scope: Some("changed"),
+    source_links: f.source_links,
+    source_base: f.source_base,
+    output_format: f.output_format,
+    lang_set: f.lang_set,
+    packages: f.packages.copy(),
+    exclude_packages: f.exclude_packages.copy(),
+    allow_large_repo: f.allow_large_repo,
+    cfg_include,
+    cfg_exclude,
+    cfg_max_files: f.cfg_max_files,
+    cfg_max_size_bytes: f.cfg_max_size_bytes,
+    cfg_max_pages,
+    cfg_max_deep_packages: f.cfg_max_deep_packages,
+    cfg_require_citations: f.cfg_require_citations,
+    cfg_require_mermaid_check: f.cfg_require_mermaid_check,
+    cfg_coverage_warn_below: f.cfg_coverage_warn_below,
+    cfg_min_source_citation_ratio: f.cfg_min_source_citation_ratio,
+    cfg_thin_max_files: f.cfg_thin_max_files,
+    cfg_thin_max_bytes: f.cfg_thin_max_bytes,
+    price_per_1k: f.price_per_1k,
+  }
+}
+
+///|
 fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
   GenerateFlags::{
     source: f.source,
@@ -1462,6 +1584,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --lang <zh|en>      language (default: zh)")
   io.err(
     "  --output-format <json>  output protocol (default: json; Markdown exists only as the rendering product of PageJson and is retired as an output protocol)",
+  )
+  io.err(
+    "  --scope <auto|all|changed|packages:..|exclude:..>  planning scope; changed is a real incremental scope that requires a trusted existing workspace state (.moonwiki/state.json) and the default --out wiki",
   )
   io.err("  --dry-run           do not write files")
   io.err("  --allow-partial     allow a partial/scope-contracted run")

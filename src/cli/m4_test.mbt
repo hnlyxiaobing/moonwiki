@@ -121,20 +121,40 @@ test "M4 exit 2: --scope all without --allow-large-repo is rejected" {
 }
 
 ///|
-test "M4: --scope changed prints an explicit degradation warning" {
-  let session = ac_session()
-  let (fs, _files, _dirs) = @cli.fake_file_system()
+test "M4/ADR-015: --scope changed is a real incremental scope and refuses a missing state" {
+  // ADR-015: `--scope changed` no longer degrades to `auto`. Without an
+  // existing trusted workspace state it fails explicitly (exit 2, zero model
+  // calls, no artifacts) instead of silently running a full generation.
+  let model = @spi.RecordingModelProvider::make(ac_caps(), ac_script(6))
+  let session = ac_session_with(model)
+  let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
   let flags = ac_generate_flags([
     "mw", "generate", ".", "--model", "model-x", "--provider", "openai-compatible",
     "--scope", "changed",
   ])
   let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
-  assert_true(@cli.exit_code_of(outcome) == 0, msg="changed still runs as auto")
   assert_true(
-    ac_lines_contain(err, "degraded to 'auto'"),
-    msg="degradation is explicit on stderr",
+    @cli.exit_code_of(outcome) == 2,
+    msg="missing state under --scope changed is exit 2, got " +
+      @cli.exit_code_of(outcome).to_string() +
+      " err=" +
+      ac_dump(err),
   )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="no model call before the state gate fails",
+  )
+  assert_true(files.length() == 0, msg="no artifacts written on refusal")
+  assert_true(
+    ac_lines_contain(err, "requires a trusted existing workspace state"),
+    msg="the error gives an actionable state hint: " + ac_dump(err),
+  )
+  assert_true(
+    !ac_lines_contain(err, "degraded to 'auto'"),
+    msg="no silent auto degradation warning: " + ac_dump(err),
+  )
+  session.close()
 }
 
 ///|

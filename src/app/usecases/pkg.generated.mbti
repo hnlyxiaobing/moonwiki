@@ -291,8 +291,10 @@ pub(all) struct IncrementalUpdateOptions {
   previous_plan_hash : String?
   previous_complete : Bool
   force : Bool
+  scope_changed : Bool
 }
 pub fn IncrementalUpdateOptions::make(GenerateOptions, Array[IncrementalPageProvenance], String?, Bool, Bool) -> Self
+pub fn IncrementalUpdateOptions::with_scope_changed(Self, Bool) -> Self
 
 pub(all) struct IncrementalUpdateReport {
   run_id : String

@@ -378,6 +378,21 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       return exit_code_of(c)
     }
   }
+  // ADR-015: `--scope changed` (CLI flag or monorepo.scope=changed from the
+  // repository config) is a real incremental scope. Route to the same state-v1
+  // incremental update path as `mw update`, after the trusted flags, output
+  // resolution and argument prechecks have run. Incompatible layouts fail here
+  // (exit 2) before any git access, model session or artifact write.
+  if is_generate_scope_changed(f) {
+    match scope_changed_generate_precheck(f, Some(workspace_root)) {
+      Some(c) => {
+        report_outcome(c, io)
+        return exit_code_of(c)
+      }
+      None => ()
+    }
+    return run_update_cli_resolved(update_flags_of_generate(f), io, clock)
+  }
   let source = match
     build_source_spec(root, f.subdir, f.branch, f.tag, f.commit_ref) {
     Ok(s) => s
@@ -491,6 +506,18 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
   }
   let clock = RunClock::real()
   let f = resolve_update_trusted_flags(f, real_file_system(), io)
+  run_update_cli_resolved(f, io, clock)
+}
+
+///|
+/// [`run_update_cli`] after trusted flags have been resolved and the Markdown
+/// preflight has passed. Shared with the ADR-015 `generate --scope changed`
+/// route so both entry points use the identical incremental pipeline.
+fn run_update_cli_resolved(
+  f : UpdateFlags,
+  io : Stdio,
+  clock : RunClock,
+) -> Int32 {
   let root = match f.source {
     Some(s) => s
     None => {
@@ -542,7 +569,40 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
       @session.make_offline_model(),
       @session.make_offline_embedding(),
     )
-    let outcome = if f.json {
+    // ADR-015: a `--scope changed` dry run goes through the incremental
+    // persistence runner so the trusted-state gate applies identically (still
+    // zero writes, zero model calls).
+    let outcome = if f.scope == Some("changed") {
+      if f.json {
+        run_update_persist_at(
+          f,
+          session,
+          real_file_system(),
+          io,
+          make_json_control_clocked(io.out, clock),
+          ".",
+        )
+      } else if f.no_progress {
+        run_update_persist_at(
+          f,
+          session,
+          real_file_system(),
+          io,
+          make_control(),
+          ".",
+        )
+      } else {
+        run_update_persist_at_clocked(
+          f,
+          session,
+          real_file_system(),
+          io,
+          make_human_control(io.status, clock),
+          ".",
+          Some(clock),
+        )
+      }
+    } else if f.json {
       run_update(f, session, io, make_json_control_clocked(io.out, clock))
     } else if f.no_progress {
       run_update(f, session, io, make_control())

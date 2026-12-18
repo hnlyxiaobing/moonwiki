@@ -340,3 +340,585 @@ test "ADR-017 doctor surfaces the effective gate ratio and config warning" {
     msg="doctor surfaces the ignored below-0.60 warning",
   )
 }
+
+// ---------------------------------------------------------------------------
+// ADR-014 P-27: semantic filter switches (trusted whitelist surface)
+// ---------------------------------------------------------------------------
+
+///|
+let p27_tests_patterns : Array[String] = [
+  "tests/**", "test/**", "**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.mbt",
+  "**/*_test.go", "**/*.test.js", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.js",
+  "**/*.spec.ts", "**/*.spec.tsx",
+]
+
+///|
+let p27_fixtures_patterns : Array[String] = [
+  "testdata/**", "**/testdata/**", "fixtures/**", "**/fixtures/**", "**/__fixtures__/**",
+]
+
+///|
+let p27_archives_patterns : Array[String] = [
+  "docs/tasks/**", "archive/**", "**/archive/**", "archives/**", "**/archives/**",
+]
+
+///|
+fn pc_must_update(args : Array[String]) -> @cli.UpdateFlags {
+  match @cli.parse_args(args) {
+    Ok(@cli.Command::Update(f)) => f
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update: " + e)
+  }
+}
+
+///|
+fn pc_policy_of_generate(f : @cli.GenerateFlags) -> @spi.InventoryPolicy {
+  match @cli.build_generate_inventory_policy_fake(f) {
+    Ok(p) => p
+    Err(_) => abort("generate inventory policy build failed")
+  }
+}
+
+///|
+fn pc_policy_of_update(f : @cli.UpdateFlags) -> @spi.InventoryPolicy {
+  match @cli.build_update_inventory_policy_fake(f) {
+    Ok(p) => p
+    Err(_) => abort("update inventory policy build failed")
+  }
+}
+
+///|
+fn pc_view_contains(view : ArrayView[String], value : String) -> Bool {
+  let mut i = 0
+  while i < view.length() {
+    if view[i] == value {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+fn pc_view_count(view : ArrayView[String], value : String) -> Int32 {
+  let mut n = 0
+  let mut i = 0
+  while i < view.length() {
+    if view[i] == value {
+      n = n + 1
+    }
+    i = i + 1
+  }
+  n
+}
+
+///|
+fn pc_same_strings(a : Array[String], b : Array[String]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < a.length() {
+    if a[i] != b[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+/// Fixture repository with one product package and one file in each semantic
+/// filter directory (`tests/`, `fixtures/`, `docs/tasks/`).
+fn pc_filter_git() -> @spi.FakeGitAccess {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "pkg/moon.mod",
+      content: @encoding/utf8.encode("name = \"pkg\"\nversion = \"0.1.0\"\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "pkg/src/a.mbt",
+      content: @encoding/utf8.encode("pub fn a() -> Int { 1 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "tests/a_test.mbt",
+      content: @encoding/utf8.encode("test \"a\" { () }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "fixtures/f.mbt",
+      content: @encoding/utf8.encode("pub fn fixture() -> Int { 2 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "docs/tasks/t.md",
+      content: @encoding/utf8.encode("# Task\n\nOld archived task text.\n").to_array(),
+    },
+  ]
+  match @spi.FakeGitAccess::make(files, None, None) {
+    Ok(g) => g
+    Err(e) => abort("filter fixture git: " + e.message())
+  }
+}
+
+///|
+/// Eligible repository paths from a real (fake-git) index rebuild under the
+/// supplied inventory policy: an inventory-manifest end-to-end check.
+fn pc_eligible_under_policy(policy : @spi.InventoryPolicy) -> Array[String] {
+  let source = match @session.make_local_source(".", "") {
+    Ok(s) => s
+    Err(e) => abort("local source: " + e.message())
+  }
+  let session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "en"),
+    pc_filter_git(),
+    @session.make_offline_model(),
+    @session.make_offline_embedding(),
+  )
+  let report = match
+    session.rebuild_index(
+      @session.IndexOptions::{
+        run_id: "p27-filter-test",
+        source,
+        inventory_policy: policy,
+      },
+      @cli.default_control(),
+    ) {
+    Ok(r) => r
+    Err(e) => {
+      session.close()
+      abort("rebuild_index: " + e.message())
+    }
+  }
+  session.close()
+  @session.eligible_paths_of_index(report)
+}
+
+///|
+test "P-27 parse_project_config reads filter switches true/false and rejects other values" {
+  let cfg = @cli.parse_project_config(
+    "[filters]\nexclude_tests = true\nexclude_fixtures = false\nexclude_archives = true\n",
+  )
+  assert_true(cfg.present, msg="config present")
+  assert_true(cfg.valid, msg="true/false values are valid")
+  assert_true(cfg.exclude_tests == Some(true), msg="exclude_tests true")
+  assert_true(
+    cfg.exclude_fixtures == Some(false),
+    msg="explicit false is a legal override",
+  )
+  assert_true(cfg.exclude_archives == Some(true), msg="exclude_archives true")
+  assert_true(
+    pc_contains(cfg.applied_keys, "filters.exclude_tests") &&
+    pc_contains(cfg.applied_keys, "filters.exclude_fixtures") &&
+    pc_contains(cfg.applied_keys, "filters.exclude_archives"),
+    msg="filter keys are in the applied whitelist",
+  )
+  assert_true(
+    pc_contains(cfg.ignored_keys, "filters.exclude_tests") == false,
+    msg="filter keys are not ignored",
+  )
+
+  // Non-boolean values are rejected, mark the config invalid for doctor and
+  // are never applied.
+  let bad = @cli.parse_project_config(
+    "[filters]\nexclude_tests = \"yes\"\nexclude_fixtures = 1\nexclude_archives = \"\"\n",
+  )
+  assert_true(!bad.valid, msg="invalid filter values mark the config invalid")
+  assert_true(
+    bad.exclude_tests == None,
+    msg="invalid exclude_tests not applied",
+  )
+  assert_true(
+    bad.exclude_fixtures == None,
+    msg="invalid exclude_fixtures not applied",
+  )
+  assert_true(
+    bad.exclude_archives == None,
+    msg="invalid exclude_archives not applied",
+  )
+  assert_true(
+    pc_err_contains(bad.warnings, "filters.exclude_tests") &&
+    pc_err_contains(bad.warnings, "must be true or false"),
+    msg="invalid filter value warning is actionable",
+  )
+
+  // Forbidden trust-domain keys remain forbidden even under [filters]; their
+  // values are never echoed.
+  let trust = @cli.parse_project_config(
+    "[filters]\nbase_url = \"http://evil.example\"\napi_key_env = \"SECRET_ENV\"\nexclude_tests = true\n",
+  )
+  assert_true(
+    pc_contains(trust.ignored_trust_keys, "filters.base_url") &&
+    pc_contains(trust.ignored_trust_keys, "filters.api_key_env"),
+    msg="forbidden keys under [filters] stay dropped",
+  )
+  assert_true(trust.exclude_tests == Some(true), msg="safe key still applied")
+  for warning in trust.warnings {
+    assert_true(
+      !str_contains(warning, "evil.example") &&
+      !str_contains(warning, "SECRET_ENV"),
+      msg="forbidden values never echoed: " + warning,
+    )
+  }
+}
+
+///|
+test "P-27 filter switches append deterministic narrow excludes for generate and update" {
+  // Generate: repository exclude + filters.exclude_tests=true.
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(
+    (
+      ".moonwiki.toml", "[repository]\nexclude = [\"vendor/**\"]\n\n[filters]\nexclude_tests = true\n",
+    ),
+  )
+  let (io, _out, err) = @cli.capturing_stdio()
+  let resolved = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs,
+    io,
+  )
+  assert_true(err.length() == 0, msg="valid filter config produces no warning")
+  assert_true(
+    pc_contains(resolved.cfg_exclude, "vendor/**"),
+    msg="repo exclude kept",
+  )
+  for pattern in p27_tests_patterns {
+    assert_true(
+      pc_contains(resolved.cfg_exclude, pattern),
+      msg="tests pattern appended: " + pattern,
+    )
+  }
+  assert_true(
+    !pc_contains(resolved.cfg_exclude, "fixtures/**") &&
+    !pc_contains(resolved.cfg_exclude, "docs/tasks/**"),
+    msg="disabled filter switches add nothing",
+  )
+  // Filters never touch connection/credential fields: compare with the
+  // absent-config baseline (an empty token_env may be platform-inferred in
+  // both cases from the process environment).
+  let (fs_base, _files_base, _dirs_base) = @cli.fake_file_system()
+  let (io_base, _out_base, _err_base) = @cli.capturing_stdio()
+  let base_resolved = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs_base,
+    io_base,
+  )
+  assert_true(
+    resolved.base_url == base_resolved.base_url &&
+    resolved.proxy == base_resolved.proxy &&
+    resolved.ca_bundle == base_resolved.ca_bundle &&
+    resolved.token_env == base_resolved.token_env,
+    msg="filters never provide connection/credential settings",
+  )
+
+  // CLI --exclude merges with the config excludes without duplicates.
+  let cli_flags = must_generate([
+    "mw", "generate", "/tmp/repo", "--exclude", "vendor/**", "--exclude", "dist/**",
+  ])
+  let (io2, _out2, _err2) = @cli.capturing_stdio()
+  let resolved_cli = @cli.resolve_generate_trusted_flags_fake(
+    cli_flags, fs, io2,
+  )
+  let policy_cli = pc_policy_of_generate(resolved_cli)
+  let excludes_cli = policy_cli.exclude()
+  assert_true(
+    pc_view_count(excludes_cli, "vendor/**") == 1,
+    msg="repo and CLI duplicate exclude merged once",
+  )
+  assert_true(pc_view_contains(excludes_cli, "dist/**"), msg="CLI exclude kept")
+  assert_true(
+    pc_view_contains(excludes_cli, "tests/**") &&
+    pc_view_contains(excludes_cli, "**/*_test.mbt"),
+    msg="semantic patterns reach the inventory policy",
+  )
+
+  // Explicit false is a legal override and adds no semantic pattern.
+  let (fs_false, files_false, _dirs_false) = @cli.fake_file_system()
+  files_false.push(
+    (
+      ".moonwiki.toml", "[filters]\nexclude_tests = false\nexclude_fixtures = false\nexclude_archives = false\n",
+    ),
+  )
+  let (io3, _out3, err3) = @cli.capturing_stdio()
+  let resolved_false = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs_false,
+    io3,
+  )
+  assert_true(err3.length() == 0, msg="explicit false is valid with no warning")
+  assert_true(
+    resolved_false.cfg_exclude.length() == 0,
+    msg="explicit false adds no exclude patterns",
+  )
+
+  // Update: the same repository config applies to update flags and its policy.
+  let (io4, _out4, _err4) = @cli.capturing_stdio()
+  let resolved_update = @cli.resolve_update_trusted_flags_fake(
+    pc_must_update(["mw", "update", "/tmp/repo"]),
+    fs,
+    io4,
+  )
+  assert_true(
+    pc_contains(resolved_update.cfg_exclude, "vendor/**") &&
+    pc_contains(resolved_update.cfg_exclude, "tests/**") &&
+    pc_contains(resolved_update.cfg_exclude, "**/__tests__/**"),
+    msg="update flags carry repo exclude + semantic tests patterns",
+  )
+  let policy_update = pc_policy_of_update(resolved_update)
+  assert_true(
+    pc_view_contains(policy_update.exclude(), "tests/**"),
+    msg="update inventory policy excludes tests",
+  )
+
+  // Determinism: repeated resolution produces the same exclude list.
+  let (io5, _out5, _err5) = @cli.capturing_stdio()
+  let resolved_again = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs,
+    io5,
+  )
+  assert_true(
+    pc_same_strings(resolved.cfg_exclude, resolved_again.cfg_exclude),
+    msg="filter pattern expansion is deterministic",
+  )
+}
+
+///|
+test "P-27 filter switches actually exclude files end-to-end (default off, explicit false off)" {
+  // P-22: default flags build an inventory policy with empty include/exclude
+  // (the core default assertion lives in core/inventory/policy_test.mbt).
+  let (fs0, _files0, _dirs0) = @cli.fake_file_system()
+  let (io0, _out0, err0) = @cli.capturing_stdio()
+  let flags0 = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs0,
+    io0,
+  )
+  assert_true(err0.length() == 0, msg="absent config is silent")
+  let policy0 = pc_policy_of_generate(flags0)
+  assert_true(policy0.includes().length() == 0, msg="default includes empty")
+  assert_true(policy0.exclude().length() == 0, msg="default excludes empty")
+  let paths0 = pc_eligible_under_policy(policy0)
+  assert_true(pc_contains(paths0, "pkg/src/a.mbt"), msg="product file included")
+  assert_true(
+    pc_contains(paths0, "tests/a_test.mbt"),
+    msg="tests file included by default",
+  )
+  assert_true(
+    pc_contains(paths0, "fixtures/f.mbt"),
+    msg="fixtures file included by default",
+  )
+  assert_true(
+    pc_contains(paths0, "docs/tasks/t.md"),
+    msg="archived task included by default",
+  )
+
+  // Explicit false keeps the default inclusion behaviour.
+  let (fs_false, files_false, _dirs_false) = @cli.fake_file_system()
+  files_false.push(
+    (
+      ".moonwiki.toml", "[filters]\nexclude_tests = false\nexclude_fixtures = false\nexclude_archives = false\n",
+    ),
+  )
+  let (io_false, _out_false, err_false) = @cli.capturing_stdio()
+  let flags_false = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs_false,
+    io_false,
+  )
+  assert_true(err_false.length() == 0, msg="explicit false is legal/silent")
+  let paths_false = pc_eligible_under_policy(pc_policy_of_generate(flags_false))
+  assert_true(
+    pc_contains(paths_false, "tests/a_test.mbt"),
+    msg="explicit false keeps tests",
+  )
+  assert_true(
+    pc_contains(paths_false, "fixtures/f.mbt"),
+    msg="explicit false keeps fixtures",
+  )
+  assert_true(
+    pc_contains(paths_false, "docs/tasks/t.md"),
+    msg="explicit false keeps archives",
+  )
+
+  // All three true: excluded from the inventory manifest entirely.
+  let (fs_all, files_all, _dirs_all) = @cli.fake_file_system()
+  files_all.push(
+    (
+      ".moonwiki.toml", "[filters]\nexclude_tests = true\nexclude_fixtures = true\nexclude_archives = true\n",
+    ),
+  )
+  let (io_all, _out_all, err_all) = @cli.capturing_stdio()
+  let flags_all = @cli.resolve_generate_trusted_flags_fake(
+    must_generate(["mw", "generate", "/tmp/repo"]),
+    fs_all,
+    io_all,
+  )
+  assert_true(err_all.length() == 0, msg="enabled filters are valid/silent")
+  let cfg_all = @cli.load_project_config_fake(fs_all)
+  assert_true(cfg_all.valid, msg="enabled filters keep the config valid")
+  for pattern in p27_tests_patterns {
+    assert_true(
+      pc_contains(flags_all.cfg_exclude, pattern),
+      msg="all-true tests pattern appended: " + pattern,
+    )
+  }
+  for pattern in p27_fixtures_patterns {
+    assert_true(
+      pc_contains(flags_all.cfg_exclude, pattern),
+      msg="all-true fixtures pattern appended: " + pattern,
+    )
+  }
+  for pattern in p27_archives_patterns {
+    assert_true(
+      pc_contains(flags_all.cfg_exclude, pattern),
+      msg="all-true archives pattern appended: " + pattern,
+    )
+  }
+  let paths_all = pc_eligible_under_policy(pc_policy_of_generate(flags_all))
+  assert_true(pc_contains(paths_all, "pkg/src/a.mbt"), msg="product file kept")
+  assert_true(
+    !pc_contains(paths_all, "tests/a_test.mbt"),
+    msg="tests file excluded when exclude_tests=true",
+  )
+  assert_true(
+    !pc_contains(paths_all, "fixtures/f.mbt"),
+    msg="fixtures file excluded when exclude_fixtures=true",
+  )
+  assert_true(
+    !pc_contains(paths_all, "docs/tasks/t.md"),
+    msg="archived task excluded when exclude_archives=true",
+  )
+
+  // Update: a repository config with exclude_tests=true narrows the update
+  // inventory policy the same way (tests excluded, others still included).
+  let (fs_u, files_u, _dirs_u) = @cli.fake_file_system()
+  files_u.push((".moonwiki.toml", "[filters]\nexclude_tests = true\n"))
+  let (io_u, _out_u, err_u) = @cli.capturing_stdio()
+  let update_flags = @cli.resolve_update_trusted_flags_fake(
+    pc_must_update(["mw", "update", "/tmp/repo"]),
+    fs_u,
+    io_u,
+  )
+  assert_true(err_u.length() == 0, msg="update filter config is valid/silent")
+  let paths_u = pc_eligible_under_policy(pc_policy_of_update(update_flags))
+  assert_true(
+    !pc_contains(paths_u, "tests/a_test.mbt"),
+    msg="update excludes tests",
+  )
+  assert_true(
+    pc_contains(paths_u, "fixtures/f.mbt"),
+    msg="update keeps fixtures",
+  )
+  assert_true(
+    pc_contains(paths_u, "docs/tasks/t.md"),
+    msg="update keeps archives",
+  )
+  assert_true(
+    pc_contains(paths_u, "pkg/src/a.mbt"),
+    msg="update keeps product files",
+  )
+}
+
+///|
+test "P-27 config list/get/set and doctor surface the filter switches" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io_list, out_list, _err_list) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(
+    must_config(["mw", "config", "list"]),
+    fs,
+    io_list,
+  )
+  assert_true(
+    pc_contains(out_list, "filters.exclude_tests = false") &&
+    pc_contains(out_list, "filters.exclude_fixtures = false") &&
+    pc_contains(out_list, "filters.exclude_archives = false"),
+    msg="list shows false defaults for the filter switches",
+  )
+  // set true / false / invalid
+  let (io_set, _out_set, _err_set) = @cli.capturing_stdio()
+  let set_ok = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "filters.exclude_tests", "true"]),
+    fs,
+    io_set,
+  )
+  assert_true(@cli.exit_code_of(set_ok) == 0, msg="set true exits 0")
+  let (io_set_false, _out_set_false, _err_set_false) = @cli.capturing_stdio()
+  let set_false = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "filters.exclude_fixtures", "false"]),
+    fs,
+    io_set_false,
+  )
+  assert_true(@cli.exit_code_of(set_false) == 0, msg="set false exits 0")
+  let (io_get, out_get, _err_get) = @cli.capturing_stdio()
+  let get_ok = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "filters.exclude_tests"]),
+    fs,
+    io_get,
+  )
+  assert_true(@cli.exit_code_of(get_ok) == 0, msg="get exits 0")
+  assert_true(
+    out_get.length() == 1 && out_get[0] == "true",
+    msg="get returns the stored filter value",
+  )
+  let (io_bad, _out_bad, _err_bad) = @cli.capturing_stdio()
+  let set_bad = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "filters.exclude_archives", "yes"]),
+    fs,
+    io_bad,
+  )
+  assert_true(
+    @cli.exit_code_of(set_bad) == 2,
+    msg="invalid filter value exit 2",
+  )
+  let (io_forbid, _out_forbid, _err_forbid) = @cli.capturing_stdio()
+  let set_forbid = @cli.run_config_fake(
+    must_config(["mw", "config", "set", "filters.base_url", "http://evil"]),
+    fs,
+    io_forbid,
+  )
+  assert_true(
+    @cli.exit_code_of(set_forbid) == 2,
+    msg="forbidden key under [filters] still refused",
+  )
+  let parsed = @cli.load_project_config_fake(fs)
+  assert_true(parsed.valid, msg="round-tripped config is valid")
+  assert_true(
+    parsed.exclude_tests == Some(true),
+    msg="file stores exclude_tests=true",
+  )
+  assert_true(
+    parsed.exclude_fixtures == Some(false),
+    msg="file stores exclude_fixtures=false",
+  )
+
+  // Doctor surfaces the effective switches (human + json).
+  let (dfs, dfiles, _ddirs) = @cli.fake_file_system()
+  dfiles.push((".git", ""))
+  dfiles.push(
+    (
+      ".moonwiki.toml", "[filters]\nexclude_tests = true\nexclude_fixtures = false\nexclude_archives = true\n",
+    ),
+  )
+  let (dio, dout, _derr) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), dfs, dio)
+  assert_true(
+    pc_contains(dout, "filters.exclude_tests: true") &&
+    pc_contains(dout, "filters.exclude_fixtures: false") &&
+    pc_contains(dout, "filters.exclude_archives: true"),
+    msg="doctor human output shows the effective filter switches",
+  )
+  let (djio, djout, _djerr) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(
+    must_doctor(["mw", "doctor", "--json"]),
+    dfs,
+    djio,
+  )
+  assert_true(
+    djout.length() == 1 &&
+    str_contains(djout[0], "\"exclude_tests\":true") &&
+    str_contains(djout[0], "\"exclude_fixtures\":false") &&
+    str_contains(djout[0], "\"exclude_archives\":true"),
+    msg="doctor json surfaces the effective filter switches",
+  )
+  // Keep `files` referenced (the fs array is the FakeFileSystem backing store).
+  assert_true(files.length() >= 0, msg="fs files readable")
+}

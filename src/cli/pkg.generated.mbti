@@ -30,6 +30,10 @@ pub fn apply_user_config_to_generate_flags(GenerateFlags, UserConfig) -> Generat
 
 pub fn apply_user_config_to_update_flags(UpdateFlags, UserConfig) -> UpdateFlags
 
+pub fn build_generate_inventory_policy_fake(GenerateFlags) -> Result[@spi.InventoryPolicy, CliOutcome]
+
+pub fn build_update_inventory_policy_fake(UpdateFlags) -> Result[@spi.InventoryPolicy, CliOutcome]
+
 pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.FakeCancellationToken], Array[String])
 
 pub fn capturing_stdio() -> (Stdio, Array[String], Array[String])
@@ -446,6 +450,9 @@ pub(all) struct RepoConfig {
   require_mermaid_check : Bool?
   coverage_warn_below : String?
   min_source_citation_ratio : String?
+  exclude_tests : Bool?
+  exclude_fixtures : Bool?
+  exclude_archives : Bool?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]

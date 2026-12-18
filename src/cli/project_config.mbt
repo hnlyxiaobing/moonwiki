@@ -41,6 +41,12 @@ pub(all) struct RepoConfig {
   /// when it is at least 0.60; lower values are ignored with a warning so a
   /// repository config can never weaken the gate.
   min_source_citation_ratio : String?
+  /// ADR-014 P-27 semantic filter switches (default false). When explicitly
+  /// true, deterministic narrowing exclude globs are appended to the effective
+  /// inventory excludes (exclude-only; a repository can never widen).
+  exclude_tests : Bool?
+  exclude_fixtures : Bool?
+  exclude_archives : Bool?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]
@@ -77,6 +83,9 @@ pub fn empty_repo_config() -> RepoConfig {
     require_mermaid_check: None,
     coverage_warn_below: None,
     min_source_citation_ratio: None,
+    exclude_tests: None,
+    exclude_fixtures: None,
+    exclude_archives: None,
     applied_keys: [],
     ignored_keys: [],
     ignored_trust_keys: [],
@@ -382,6 +391,40 @@ fn pc_apply_value(
         return (out, false)
       }
     }
+  } else if key == "filters.exclude_tests" {
+    // ADR-014 P-27: explicit `false` is a legal override of the false default.
+    if value == "true" {
+      out = { ..out, exclude_tests: Some(true), }
+    } else if value == "false" {
+      out = { ..out, exclude_tests: Some(false), }
+    } else {
+      out.warnings.push(
+        "invalid filters.exclude_tests (expected true or false)",
+      )
+      return (out, false)
+    }
+  } else if key == "filters.exclude_fixtures" {
+    if value == "true" {
+      out = { ..out, exclude_fixtures: Some(true), }
+    } else if value == "false" {
+      out = { ..out, exclude_fixtures: Some(false), }
+    } else {
+      out.warnings.push(
+        "invalid filters.exclude_fixtures (expected true or false)",
+      )
+      return (out, false)
+    }
+  } else if key == "filters.exclude_archives" {
+    if value == "true" {
+      out = { ..out, exclude_archives: Some(true), }
+    } else if value == "false" {
+      out = { ..out, exclude_archives: Some(false), }
+    } else {
+      out.warnings.push(
+        "invalid filters.exclude_archives (expected true or false)",
+      )
+      return (out, false)
+    }
   }
   (out, true)
 }
@@ -556,6 +599,64 @@ pub fn[FS : FileSystem] load_project_config(fs : FS) -> RepoConfig {
 // ---------------------------------------------------------------------------
 
 ///|
+/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_tests`.
+/// Exclude-only: these patterns can only remove files, never widen a run.
+let filter_exclude_tests_patterns : Array[String] = [
+  "tests/**", "test/**", "**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.mbt",
+  "**/*_test.go", "**/*.test.js", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.js",
+  "**/*.spec.ts", "**/*.spec.tsx",
+]
+
+///|
+/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_fixtures`.
+let filter_exclude_fixtures_patterns : Array[String] = [
+  "testdata/**", "**/testdata/**", "fixtures/**", "**/fixtures/**", "**/__fixtures__/**",
+]
+
+///|
+/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_archives`.
+let filter_exclude_archives_patterns : Array[String] = [
+  "docs/tasks/**", "archive/**", "**/archive/**", "archives/**", "**/archives/**",
+]
+
+///|
+fn pc_push_unique(items : Array[String], value : String) -> Unit {
+  for item in items {
+    if item == value {
+      return
+    }
+  }
+  items.push(value)
+}
+
+///|
+/// The effective inventory excludes for a repository config: configured
+/// excludes followed by the deterministic narrowing globs of every enabled
+/// P-27 semantic filter switch, deduplicated in stable order.
+fn repo_effective_excludes(cfg : RepoConfig) -> Array[String] {
+  let out : Array[String] = []
+  for pattern in cfg.exclude_globs {
+    pc_push_unique(out, pattern)
+  }
+  if cfg.exclude_tests == Some(true) {
+    for pattern in filter_exclude_tests_patterns {
+      pc_push_unique(out, pattern)
+    }
+  }
+  if cfg.exclude_fixtures == Some(true) {
+    for pattern in filter_exclude_fixtures_patterns {
+      pc_push_unique(out, pattern)
+    }
+  }
+  if cfg.exclude_archives == Some(true) {
+    for pattern in filter_exclude_archives_patterns {
+      pc_push_unique(out, pattern)
+    }
+  }
+  out
+}
+
+///|
 /// Apply the trust-filtered repository config to generate flags. CLI-explicit
 /// values (lang_set / out_set) always win; scope is only taken from the config
 /// when the user passed no --scope. Inventory narrowing is stored raw and
@@ -589,7 +690,7 @@ pub fn apply_repo_config_to_generate_flags(
   {
     ..out,
     cfg_include: cfg.include_globs,
-    cfg_exclude: cfg.exclude_globs,
+    cfg_exclude: repo_effective_excludes(cfg),
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
     cfg_max_pages: cfg.max_pages,
@@ -642,7 +743,7 @@ pub fn apply_repo_config_to_update_flags(
   {
     ..out,
     cfg_include: cfg.include_globs,
-    cfg_exclude: cfg.exclude_globs,
+    cfg_exclude: repo_effective_excludes(cfg),
     cfg_max_files: cfg.max_files,
     cfg_max_size_bytes: repo_size_mib_to_bytes(cfg.max_size_mib),
     cfg_max_pages: cfg.max_pages,
@@ -722,6 +823,7 @@ let config_key_order : Array[String] = [
   "repository.exclude", "repository.max_files", "repository.max_size_mib", "monorepo.scope",
   "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
   "quality.require_mermaid_check", "quality.coverage_warn_below", "quality.min_source_citation_ratio",
+  "filters.exclude_tests", "filters.exclude_fixtures", "filters.exclude_archives",
 ]
 
 ///|
@@ -820,6 +922,24 @@ fn config_effective_value(cfg : RepoConfig, key : String) -> String {
     match cfg.min_source_citation_ratio {
       Some(v) => v
       None => "0.6"
+    }
+  } else if key == "filters.exclude_tests" {
+    if cfg.exclude_tests == Some(true) {
+      "true"
+    } else {
+      "false"
+    }
+  } else if key == "filters.exclude_fixtures" {
+    if cfg.exclude_fixtures == Some(true) {
+      "true"
+    } else {
+      "false"
+    }
+  } else if key == "filters.exclude_archives" {
+    if cfg.exclude_archives == Some(true) {
+      "true"
+    } else {
+      "false"
     }
   } else {
     ""
@@ -1134,6 +1254,15 @@ pub fn[FS : FileSystem] run_doctor(
   let effective_min_ratio = config_effective_value(
     cfg, "quality.min_source_citation_ratio",
   )
+  let effective_exclude_tests = config_effective_value(
+    cfg, "filters.exclude_tests",
+  )
+  let effective_exclude_fixtures = config_effective_value(
+    cfg, "filters.exclude_fixtures",
+  )
+  let effective_exclude_archives = config_effective_value(
+    cfg, "filters.exclude_archives",
+  )
   let github_token = has_string(token_present, "GITHUB_TOKEN")
   let openai_key = has_string(token_present, "OPENAI_API_KEY")
   if f.json {
@@ -1146,6 +1275,9 @@ pub fn[FS : FileSystem] run_doctor(
       ("project_config", json_bool(cfg.present)),
       ("project_config_ok", json_bool(cfg.valid)),
       ("min_source_citation_ratio", json_string(effective_min_ratio)),
+      ("exclude_tests", json_bool(effective_exclude_tests == "true")),
+      ("exclude_fixtures", json_bool(effective_exclude_fixtures == "true")),
+      ("exclude_archives", json_bool(effective_exclude_archives == "true")),
       ("pricing", json_bool(pricing.present)),
       ("pricing_models", json_array_strings(pricing_models)),
       ("credentials_present", json_array_strings(token_present)),
@@ -1166,6 +1298,9 @@ pub fn[FS : FileSystem] run_doctor(
     io.out("github_token: " + (if github_token { "set" } else { "missing" }))
     io.out("openai_api_key: " + (if openai_key { "set" } else { "missing" }))
     io.out("quality.min_source_citation_ratio: " + effective_min_ratio)
+    io.out("filters.exclude_tests: " + effective_exclude_tests)
+    io.out("filters.exclude_fixtures: " + effective_exclude_fixtures)
+    io.out("filters.exclude_archives: " + effective_exclude_archives)
     for check in report.checks {
       // The git repository presence already has its compatibility line above
       // when it passes; a failure is printed with its actionable message.

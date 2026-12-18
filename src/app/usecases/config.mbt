@@ -69,7 +69,8 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_conf
 let safe_config_keys : Array[String] = [
   "project.language", "project.output", "project.max_pages", "monorepo.scope", "monorepo.allow_partial",
   "monorepo.max_deep_packages", "quality.require_citations", "quality.require_mermaid_check",
-  "quality.coverage_warn_below", "quality.min_source_citation_ratio",
+  "quality.coverage_warn_below", "quality.min_source_citation_ratio", "filters.exclude_tests",
+  "filters.exclude_fixtures", "filters.exclude_archives",
 ]
 
 ///|
@@ -400,7 +401,10 @@ pub fn validate_config_value(
   }
   if key == "monorepo.allow_partial" ||
     key == "quality.require_citations" ||
-    key == "quality.require_mermaid_check" {
+    key == "quality.require_mermaid_check" ||
+    key == "filters.exclude_tests" ||
+    key == "filters.exclude_fixtures" ||
+    key == "filters.exclude_archives" {
     if trimmed == "true" || trimmed == "false" {
       return Ok(())
     }

@@ -310,6 +310,16 @@ fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
 }
 
 ///|
+fn cli_push_unique(items : Array[String], value : String) -> Unit {
+  for item in items {
+    if item == value {
+      return
+    }
+  }
+  items.push(value)
+}
+
+///|
 /// Inventory policy for a generate/update run: the trust-filtered, clamped
 /// repository-config narrowing is applied on top of the built-in defaults
 /// (architecture §9.1: a repository may narrow, never widen).
@@ -326,21 +336,41 @@ fn build_generate_inventory_policy(
   }
   // CLI `--include` / `--exclude` are trusted explicit values (architecture
   // §9.1): they may widen the default include set, unlike repository config.
+  // ADR-014 P-27: repository-config semantic filter globs already flow into
+  // `cfg_exclude` from the apply step; merging is deduplicated in stable order.
   let includes : Array[String] = []
   for pattern in f.cfg_include {
-    includes.push(pattern)
+    cli_push_unique(includes, pattern)
   }
   for pattern in f.include_globs {
-    includes.push(pattern)
+    cli_push_unique(includes, pattern)
   }
   let excludes : Array[String] = []
   for pattern in f.cfg_exclude {
-    excludes.push(pattern)
+    cli_push_unique(excludes, pattern)
   }
   for pattern in f.exclude_globs {
-    excludes.push(pattern)
+    cli_push_unique(excludes, pattern)
   }
   build_policy_value(includes, excludes, max_files, max_bytes)
+}
+
+///|
+/// Test-only: expose the effective inventory policy built from generate flags
+/// (the real production policy construction, ADR-014 P-27 assertions).
+pub fn build_generate_inventory_policy_fake(
+  f : GenerateFlags,
+) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  build_generate_inventory_policy(f)
+}
+
+///|
+/// Test-only: expose the effective inventory policy built from update flags
+/// (update shares the generate policy construction).
+pub fn build_update_inventory_policy_fake(
+  f : UpdateFlags,
+) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  build_generate_inventory_policy(generate_flags_of_update(f))
 }
 
 ///|

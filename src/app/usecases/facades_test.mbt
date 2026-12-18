@@ -975,6 +975,64 @@ test "validate_config_value enforces safe value domains" {
 }
 
 ///|
+test "ADR-014 P-27 safe whitelist admits the three filter switches only" {
+  // The fixed safe whitelist is 13 keys: the 10 pre-existing safe keys plus
+  // the three P-27 filter switches. Every one classifies as "safe" and is
+  // applied by the trust-domain scan; forbidden keys are unchanged.
+  let safe : Array[String] = [
+    "project.language", "project.output", "project.max_pages", "monorepo.scope",
+    "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
+    "quality.require_mermaid_check", "quality.coverage_warn_below", "quality.min_source_citation_ratio",
+    "filters.exclude_tests", "filters.exclude_fixtures", "filters.exclude_archives",
+  ]
+  assert_true(safe.length() == 13, msg="expected 13 safe keys")
+  for key in safe {
+    assert_true(
+      @usecases.classify_config_key(key).kind == "safe",
+      msg="safe key classified safe: " + key,
+    )
+  }
+  let scan = @usecases.scan_repo_config_keys(safe)
+  assert_true(scan.applied.length() == 13, msg="all 13 safe keys applied")
+  assert_true(scan.ignored.length() == 0, msg="no safe key ignored")
+  assert_true(scan.warnings.length() == 0, msg="no warnings for safe keys")
+  // Forbidden key rules are unchanged, including credential/network/pricing
+  // names under the new filters section.
+  let forbidden : Array[String] = [
+    "model.base_url", "model.api_key_env", "network.proxy", "project.pricing", "pricing.models",
+    "filters.base_url", "filters.api_key_env", "filters.token_env", "filters.proxy",
+    "filters.pricing",
+  ]
+  for key in forbidden {
+    assert_true(
+      @usecases.classify_config_key(key).kind == "forbidden",
+      msg="forbidden key stays forbidden: " + key,
+    )
+  }
+}
+
+///|
+test "ADR-014 P-27 filter switches validate true/false only" {
+  let filters : Array[String] = [
+    "filters.exclude_tests", "filters.exclude_fixtures", "filters.exclude_archives",
+  ]
+  for key in filters {
+    for value in ["true", "false", " true ", "false "] {
+      match @usecases.validate_config_value(key, value) {
+        Ok(_) => ()
+        Err(e) => abort("valid bool rejected: " + key + "=" + value + ": " + e)
+      }
+    }
+    for value in ["yes", "no", "1", "0", "", "TRUE", "on", "truex"] {
+      match @usecases.validate_config_value(key, value) {
+        Err(_) => ()
+        Ok(_) => abort("invalid bool accepted: " + key + "=" + value)
+      }
+    }
+  }
+}
+
+///|
 test "narrow_inventory_limits may narrow but never widen the envelope" {
   let (files, bytes, warnings) = @usecases.narrow_inventory_limits(
     1_000,

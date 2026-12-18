@@ -852,8 +852,12 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
     msg="no warnings on prebuilt hit: " + summary,
   )
   assert_true(
-    ac_str_contains(summary, "\"hits\":[{\"id\":"),
-    msg="hits detail array emitted: " + summary,
+    ac_str_contains(summary, "\"hit_details\":[{\"id\":"),
+    msg="hit_details array emitted (hits count stays numeric): " + summary,
+  )
+  assert_true(
+    ac_str_contains(summary, "\"hits\":1"),
+    msg="legacy numeric hits field preserved: " + summary,
   )
   let hit_fields : Array[String] = [
     "\"path\":", "\"start_line\":", "\"end_line\":", "\"score\":", "\"heading_path\":",

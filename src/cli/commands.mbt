@@ -2095,7 +2095,7 @@ fn search_json_string_array(items : Array[String]) -> String {
 /// Full `search --json` run_finished payload (ADR-020): keeps the existing
 /// summary fields and adds the stable-ordered hit details, `index_source`
 /// (`prebuilt` / `memory`) and `warnings`. The legacy numeric count is emitted
-/// as `hit_count` while `hits` is the detail array.
+/// as `hits` (backward compatible) while `hit_details` is the additive array.
 fn search_finished_json_with_details(
   run_id : String,
   query : String,
@@ -2111,10 +2111,10 @@ fn search_finished_json_with_details(
     ("run_id", json_string(run_id)),
     ("command", json_string("search")),
     ("query", json_string(query)),
-    ("hit_count", hit_count.to_string()),
-    ("hits", hits_json),
+    ("hits", hit_count.to_string()),
     ("index_chunk_count", index_chunk_count.to_string()),
     ("partial", json_bool(partial)),
+    ("hit_details", hits_json),
     ("index_source", json_string(index_source)),
     ("warnings", search_json_string_array(warnings)),
   ])

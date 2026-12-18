@@ -43,7 +43,7 @@
 | `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与成本估算，不调用模型、不写工作树 |
 | `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新；输出固定为当前目录 `wiki/`；无变化时 0 次模型调用；人工修改默认保留（`needs_review`/`pending_regeneration`），`--force` 才覆盖 |
 | `mw validate [source]` | 校验链接、Mermaid、frontmatter（存在时）；有 snapshot/evidence/IR 侧车时校验引用并对内容页复跑渲染引用审计（默认与 `--strict` 均执行），resolver 优先读 state `citation_policy`（旧 state 回退形状推断并 warning）；`--strict` 额外检查严格 frontmatter、页面契约与源码引用占比门禁（失败 exit 6）；`--out` 默认 `wiki` |
-| `mw search <query> [source]` | 本地 BM25 检索：优先加载 `.moonwiki/index/bm25/` 预构建索引（缺失/损坏/不兼容时 warning 回退内存重建）；`--limit` 默认 10；`--index <dir>` 默认 `.moonwiki/index`；`--json` 保留摘要并 additive 输出 `hit_count`、`hits` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings` |
+| `mw search <query> [source]` | 本地 BM25 检索：优先加载 `.moonwiki/index/bm25/` 预构建索引（缺失/损坏/不兼容时 warning 回退内存重建）；`--limit` 默认 10；`--index <dir>` 默认 `.moonwiki/index`；`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings` |
 | `mw index rebuild [source]` | 重建索引（默认 `.moonwiki/index/`，`--index <dir>` 可改目录），同时写入 `chunks.jsonl`、`manifest.json` 与 `bm25/{manifest.json,docs.jsonl,postings.jsonl}`；`--embed` 在 v0.1 被拒绝（exit 2） |
 | `mw config list/get/set` | 管理仓库配置；`--user` 读写用户级可信配置；`mw config pricing init/set/list` 管理价格表（`--pricing-path` 可改路径） |
 | `mw doctor` | 离线环境检查（见 §2 诊断） |

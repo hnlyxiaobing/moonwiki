@@ -9,7 +9,7 @@
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`）：
   - 默认 auto（18 页上限）：exit 4（未传 `--allow-partial`，既有规格）；`eligible_files=684`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*` 等）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
-- P1 收敛（2026-12-18）已落地 ADR-013～ADR-020 并经 13 个里程碑提交（ADR 文档、P1-7、P1-1.2、P1-5、P1-4、P1-3、P1-1.3、P1-1.4、P1-1.1、P1-2a、P1-2b、P1-2c、P1-6a、P1-6b）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
+- P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 15 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
 
 ## 2. 已实现能力
@@ -20,7 +20,7 @@
 - **证据与切块**：按页作用域（含拆分父/子/合成页）选择证据；Q1 `search_allowed` 仅对作用域候选打分（与全量 BM25 分数/排序一致）；**文档按 ATX 标题/章节边界切块**（围栏内 `#` 不误判、超长章节确定性回退、行覆盖连续）；未知语言统一 `text`（**C0** `EmptyLanguage` 修复），空文本/读失败/分块失败显式 `empty-text/read-failed/chunk-failed` 计数进入报告与 index manifest；**符号表与引用图**（MoonBit/JS/TS 声明与 import/require 子集，不编造边/固定类别 warning）接入 generate/update/增量报告 `symbols`。
 - **引用、状态与校验**：ADR-010 渲染契约与 `validate_rendered_citations` 审计（4 个 `citation_*` code）不变；**引用策略持久化（ADR-016）**：state `citation_policy`（mode/output_dir_depth/remote_base 去凭据/resolved_commit/min_source_citation_ratio_bps）驱动 `mw validate` resolver，旧 state 形状推断回退 + warning；**remote 链接端到端**：CLI `--source-links remote` 需显式 `--source-base <http(s) URL>` 与已解析 commit（非 Git 本地快照在模型调用前 exit 2），生成 `<base>/<commit>/<path>#Lstart-Lend`，`mw validate` 离线独立复跑；**人工修改闭环**：update 保留并标 `needs_review`/`pending_regeneration`，validate exit 6 附带 `hint: run mw update --force ...`，`update --force` 恢复；**旧扁平布局**检测 warning + report/coverage `legacy_layout_detected`（不自动删除/迁移）；**源码引用占比门禁（ADR-017）**：默认 60%（CLI `--min-source-citation-ratio`、仓库 `quality.min_source_citation_ratio` 只能提高、state 持久化），包身份页聚合、文档信号页/纯文档作用域/样本<10 豁免，未达阈值 generate/update exit 6 且 `report.citation_quality.gate` 记录，`validate --strict` 同口径 exit 6（`citation_source_ratio_low`）；页首/节末来源不单独强制（逐 block 可见来源+全局覆盖为准，篡改回归覆盖）。
 - **范围与本地来源（ADR-015）**：`--scope changed` 在 generate/update 路由到同一 state 驱动增量引擎，缺可信旧 state/无法可靠映射时 exit 2（不静默退化），无变化 0 调用；**非 Git 本地目录**降级本地内容快照（`snapshot_id="local-"+manifest_fingerprint`、commit None、`SourceKind::LocalDirectory`、语言未知→`text`、frontmatter `commit: "local-directory-no-commit"`、state/report/index manifest 记录 `commit_reason`），覆盖 generate/update/validate/search/index rebuild。
-- **检索索引与搜索（ADR-020）**：`.moonwiki/index/bm25/{manifest.json,docs.jsonl,postings.jsonl}` 私有确定性倒排索引随发布事务原子写入（manifest 含版本/token policy/完整性摘要/complete）；`mw search` 优先加载预构建索引（不读源码），缺失/损坏/不兼容 warning 回退内存重建；`--json` 保留摘要并 additive 输出 `hits`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`；CJK 默认单字+bigram 分词且可恢复索引 policy。
+- **检索索引与搜索（ADR-020）**：`.moonwiki/index/bm25/{manifest.json,docs.jsonl,postings.jsonl}` 私有确定性倒排索引随发布事务原子写入（manifest 含版本/token policy/完整性摘要/complete）；`mw search` 优先加载预构建索引（不读源码），缺失/损坏/不兼容 warning 回退内存重建；`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`；CJK 默认单字+bigram 分词且可恢复索引 policy。
 - **性能与预算（ADR-019）**：**G-BULK** `cat-file --batch` 预取 + 64 MiB 有界 blob 缓存 + 逐文件回退（400 混合文件 `index rebuild` 79–81s → 0.9–1.1s，git 调用 403→5 次）；**G-HANDOFF** 共用 `build_canonical_snapshot`/语言归一/ChunkPolicy 与 `prepare` PreparedSnapshot 缓存（重复 `ls-tree` 消除、输出共用 blob 缓存）；**Q1** 作用域打分；**预算账目** `UsageAccounting`（committed/estimated/unknown、`unknown_attempts/unknown_reserved_*`，失败/取消无 usage 经 `release_unknown` 记录，不静默当 0，per-run ledger 无全局单例）；**G-MODEL 并发 BLOCKED**（见 §5）。
 - **配置与安全**：`.moonwiki.toml` 白名单新增 `filters.exclude_tests/fixtures/archives`、`quality.min_source_citation_ratio`、`planner.thin_max_files/thin_max_bytes`；禁止键/信任域不变；凭据不进 URL/argv/日志/缓存/state/report；敏感扫描后置且聚合。
 - **发布**：三平台 native 单二进制 + `SHA256SUMS` + 干净环境 verify；mooncakes 安装导出 `mw`（本轮未执行发布/打 tag）。
@@ -92,7 +92,7 @@
 
 **检索索引与搜索**
 
-- `.moonwiki/index/bm25/` 为私有确定性格式（docs/postings JSONL + manifest）；公共 `chunks.jsonl`/`manifest.json` 兼容；搜索预构建索引通过 manifest/版本/摘要校验，但未做大规模召回质量对比基准（CJK 结果质量只有单元/端到端测试，未做人工相关性评估）；`--json` 新增 `hit_count` 并把原数值 `hits` 字段迁移为详情数组（保留旧 `search_finished_json` 辅助函数）。
+- `.moonwiki/index/bm25/` 为私有确定性格式（docs/postings JSONL + manifest）；公共 `chunks.jsonl`/`manifest.json` 兼容；搜索预构建索引通过 manifest/版本/摘要校验，但未做大规模召回质量对比基准（CJK 结果质量只有单元/端到端测试，未做人工相关性评估）；`--json` 保留原数值 `hits` 字段并 additive 输出 `hit_details` 详情数组（未破坏旧摘要字段）。
 - 分词为 CJK 单字+bigram + ASCII 标识符切分/小写折叠，无词干化/停用词默认表/外部词典；`mw search` 的 JSON 排序为 score 降序、id 升序（稳定）；预构建索引尚未与内存重建做大规模性能前后实测（`unverified`）。
 - `moon search` 索引缺失/损坏回退 warning 出现在 stderr/JSON `warnings`，`index_source` 如实标 `memory`；`partial` 语义沿用真实跳过计数。
 

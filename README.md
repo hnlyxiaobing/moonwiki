@@ -139,7 +139,7 @@ mw config --user list
 # 本地 Git 仓库或非 Git 本地目录均可作为 source（非 Git 目录降级为无 commit 的确定性内容快照）
 mw validate                                           # 校验 wiki/（默认即含渲染引用审计；--strict 额外检查契约与源码引用占比门禁）
 mw validate --strict --min-source-citation-ratio 0.6  # 严格校验（阈值也可由 state citation_policy 记录）
-mw search "parse toml" --json                         # 优先用 .moonwiki/index/bm25 预构建索引；输出 hits 详情
+mw search "parse toml" --json                         # 优先用 .moonwiki/index/bm25 预构建索引；输出 hit_details 详情
 mw generate . --scope changed                         # 真实增量范围（需要已有可信 state；无变化 0 次模型调用）
 mw generate . --source-links remote --source-base https://github.com/owner/repo  # remote 链接需显式可信 base + commit
 ```
@@ -222,7 +222,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 | `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与成本估算，不调用模型 |
 | `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新（输出固定为当前目录 `wiki/`；无变化 0 次模型调用；旧协议 state 自动重生成，人工修改旧协议页需 `--force`） |
 | `mw validate [source]` | 校验链接、Mermaid、frontmatter（存在时）；有 snapshot/evidence/IR 侧车时校验引用与渲染后引用审计（默认与 `--strict` 均执行），resolver 优先读 state `citation_policy`（旧 state 回退推断并 warning）；`--strict` 额外要求无告警/无 unverified/严格 frontmatter/页面契约/源码引用占比门禁（`--min-source-citation-ratio` 可覆盖，失败 exit 6） |
-| `mw search <query> [source]` | 本地 BM25 检索：优先加载 `.moonwiki/index/bm25/` 预构建索引（`--index <dir>` 默认 `.moonwiki/index`；缺失/损坏/不兼容 warning 回退内存重建）；`--limit` 默认 10；`--json` 保留摘要并新增 `hit_count`、`hits` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings` |
+| `mw search <query> [source]` | 本地 BM25 检索：优先加载 `.moonwiki/index/bm25/` 预构建索引（`--index <dir>` 默认 `.moonwiki/index`；缺失/损坏/不兼容 warning 回退内存重建）；`--limit` 默认 10；`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings` |
 | `mw index rebuild [source]` | 重建 `.moonwiki/index/`（`chunks.jsonl`+`manifest.json`+`bm25/` 三文件；`--index <dir>` 可改目录）；`--embed` 在 v0.1 被拒绝（exit 2） |
 | `mw config list/get/set` | 管理仓库配置；`--user` 读写用户级可信配置；`pricing init/set/list` 管理价格表 |
 | `mw doctor` | 离线环境检查：git 仓库、配置与信任域、价格表、凭据环境变量是否存在、工作区可写性与平台 |
@@ -272,7 +272,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 - 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；根清单仓库不额外产出独立 Architecture 页；**厚包确定性拆页** `modules/<pkg>/<seg>` 与 thin 阈值配置化按 ADR-013 落地，拆页阈值固定常量、按一级子目录而非符号簇；被排除 product 包生成系统合成“其他模块索引”页并使 `package_visibility.listed` 达到 100%，未传 `--allow-partial` 且计划收缩时仍 exit 4）；文档信号页优先级低、收缩先丢子页再丢信号页；C2 系统图主图已落地（Architecture/Module/Layer/Flow/Api 锚定章节、真实 chunk 证据、模型图为补充、Architecture 缺带证据锚定图由 `contract_missing_system_diagram` 阻断）。空壳页由 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计 + 源码引用占比门禁（默认 60%，包身份页聚合，文档信号页/纯文档作用域/有效引用<10 豁免，未达阈值 exit 6 不发布；`mw validate --strict` 同口径复跑）；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。单个非法 Mermaid 走单图降级；其余解析错误、臆造 evidence id 或降级后不满足契约仍扣留。`--source-links remote` 支持显式 `--source-base`（非 Git 无 commit/缺失 base exit 2，validate 离线复跑）。`--scope changed` 为真实增量范围（generate/update 共用 state 驱动增量引擎，缺可信 state exit 2、无变化 0 调用）。
 - 引用审计已知边界：`mw validate` 优先读取 state `citation_policy` 构造 resolver，旧 state 缺字段时按形状推断回退并输出 warning，混合/不可重建形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接；正文出现裸 evidence id 或 `#L<digit>` 形状触发 `citation_id_leaked`（保守明文扫描）；审计不单独强制页首/节末来源行存在（逐 block 可见来源+全局覆盖为准，ADR-017）；手工修改删改引用时 validate exit 6 并提示 `mw update --force` 恢复。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用。审计性能已加 release 微基准（200 blocks/1000 与 2000 evidence 池约 152.9ms/246.2ms），超长页与真实模型误报率未验证。
-- `.moonwiki/index/` 导出 `chunks.jsonl`+`manifest.json` 与预构建 `bm25/{manifest.json,docs.jsonl,postings.jsonl}`；`mw search` 优先预构建索引、缺失/损坏/不兼容 warning 回退内存重建，`--json` 输出摘要 + `hits` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）与 `index_source`/`warnings`；CJK 默认单字+bigram 分词（可关闭），无词干化/外部词典。G-BULK 批量读取已落地（400 混合文件 `index rebuild` 约 0.9–1.1s，基线 79–81s；3000+ 规模与预构建搜索性能未复测）。
+- `.moonwiki/index/` 导出 `chunks.jsonl`+`manifest.json` 与预构建 `bm25/{manifest.json,docs.jsonl,postings.jsonl}`；`mw search` 优先预构建索引、缺失/损坏/不兼容 warning 回退内存重建，`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）与 `index_source`/`warnings`；CJK 默认单字+bigram 分词（可关闭），无词干化/外部词典。G-BULK 批量读取已落地（400 混合文件 `index rebuild` 约 0.9–1.1s，基线 79–81s；3000+ 规模与预构建搜索性能未复测）。
 - 非 Git 本地目录已支持（降级确定性内容快照：跳过 `.git`/符号链接、无 commit、frontmatter `local-directory-no-commit`、state/report/index manifest 记 `commit_reason`，覆盖 generate/update/validate/search/index rebuild；不带 revision 选择器）。G-MODEL 模型并发按 ADR-019 记 BLOCKED（同步 provider/HTTP 桥不可在 async 上下文调用，未启用 `--concurrency`）；失败/取消无 usage 在 `report.usage_accounting` 中区分 committed/estimated/unknown；不做跨 update 隐式累计账本；旧扁平布局只告警不自动删除/迁移。
 - VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；embedding/hybrid 推迟到 v0.2（`--embed` 拒绝）；真实模型在新协议下的页面质量、契约通过率、引用行号准确率与审计通过率、真实故障矩阵、企业代理/CA 等仍为 `unverified`。完整清单见 [项目状态](docs/project-status.md)。
 

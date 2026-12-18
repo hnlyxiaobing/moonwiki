@@ -915,16 +915,16 @@ test "search --json emits run_finished with the query" {
     msg="index_source present: " + out[0],
   )
   assert_true(
-    str_contains(out[0], "\"hits\":["),
-    msg="hits detail array present",
+    str_contains(out[0], "\"hit_details\":["),
+    msg="hit_details array present",
   )
   assert_true(
     str_contains(out[0], "\"warnings\":["),
     msg="warnings array present",
   )
   assert_true(
-    str_contains(out[0], "\"hit_count\":"),
-    msg="numeric hit count preserved",
+    str_contains(out[0], "\"hits\":"),
+    msg="legacy numeric hits count preserved",
   )
 }
 

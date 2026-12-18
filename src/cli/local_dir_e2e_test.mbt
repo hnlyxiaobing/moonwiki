@@ -331,8 +331,8 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
       ac_dump(serr),
   )
   assert_true(
-    ac_dump(sout).contains("\"hits\":["),
-    msg="search emits hits: " + ac_dump(sout),
+    ac_dump(sout).contains("\"hit_details\":["),
+    msg="search emits hit_details: " + ac_dump(sout),
   )
   // 5. index rebuild on the non-git directory.
   let index_git = match

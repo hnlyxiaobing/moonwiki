@@ -18,6 +18,11 @@
  *   uint8 stdout[stdout_len]
  *   uint8 stderr[stderr_len]
  *
+ * `stdin_data` / `stdin_len` optionally feed the child's standard input (used
+ * by the `git cat-file --batch` request list). The bytes are staged in a
+ * private unlinked temporary file (never through a shell or argv); an empty
+ * payload keeps the historical `/dev/null` / `NUL` stdin.
+ *
  * `timeout_ms` 0 means "no wall-clock cap" (legacy plumbing path). A positive
  * value bounds the whole invocation; on expiry the *process tree* is
  * terminated (Windows: job object; POSIX: process group + SIGKILL) and the
@@ -1243,6 +1248,74 @@ moonbit_bytes_t moonwiki_fs_measure(moonbit_bytes_t path, int32_t path_len) {
   return r;
 }
 
+/* Stage `data` in a private unlinked temporary file for the child's stdin.
+ * Returns INVALID_HANDLE_VALUE on failure; the file is delete-on-close so no
+ * hidden state survives even if the child is killed. */
+static HANDLE mw_create_stdin_file_w(const uint8_t *data, int32_t len) {
+  DWORD cap = 512;
+  WCHAR *dir = (WCHAR *)malloc((size_t)cap * sizeof(WCHAR));
+  if (dir == NULL) {
+    return INVALID_HANDLE_VALUE;
+  }
+  DWORD got = GetTempPathW(cap, dir);
+  if (got == 0) {
+    free(dir);
+    return INVALID_HANDLE_VALUE;
+  }
+  if (got >= cap) {
+    DWORD new_cap = got + 1;
+    WCHAR *grown = (WCHAR *)realloc(dir, (size_t)new_cap * sizeof(WCHAR));
+    if (grown == NULL) {
+      free(dir);
+      return INVALID_HANDLE_VALUE;
+    }
+    dir = grown;
+    got = GetTempPathW(new_cap, dir);
+    if (got == 0 || got >= new_cap) {
+      free(dir);
+      return INVALID_HANDLE_VALUE;
+    }
+  }
+  WCHAR *path = (WCHAR *)malloc(((size_t)got + 32) * sizeof(WCHAR));
+  if (path == NULL) {
+    free(dir);
+    return INVALID_HANDLE_VALUE;
+  }
+  if (GetTempFileNameW(dir, L"mwg", 0, path) == 0) {
+    free(path);
+    free(dir);
+    return INVALID_HANDLE_VALUE;
+  }
+  free(dir);
+  HANDLE h = CreateFileW(
+      path, GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+      CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+      NULL);
+  free(path);
+  if (h == INVALID_HANDLE_VALUE) {
+    return INVALID_HANDLE_VALUE;
+  }
+  int32_t written = 0;
+  while (written < len) {
+    DWORD chunk = 0;
+    if (!WriteFile(h, data + written, (DWORD)(len - written), &chunk, NULL) ||
+        chunk == 0) {
+      CloseHandle(h);
+      return INVALID_HANDLE_VALUE;
+    }
+    written += (int32_t)chunk;
+  }
+  if (SetFilePointer(h, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER) {
+    DWORD err = GetLastError();
+    if (err != NO_ERROR) {
+      CloseHandle(h);
+      return INVALID_HANDLE_VALUE;
+    }
+  }
+  return h;
+}
+
 MOONBIT_FFI_EXPORT
 moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
                                      moonbit_bytes_t argv, int32_t argv_len,
@@ -1250,7 +1323,8 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
                                      int32_t prefixes_len,
                                      moonbit_bytes_t overrides,
                                      int32_t overrides_len,
-                                     int32_t timeout_ms) {
+                                     moonbit_bytes_t stdin_data,
+                                     int32_t stdin_len, int32_t timeout_ms) {
   mw_buf out;
   mw_buf err;
   mw_buf_init(&out);
@@ -1269,6 +1343,7 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   HANDLE err_r = NULL;
   HANDLE err_w = NULL;
   HANDLE nul = INVALID_HANDLE_VALUE;
+  HANDLE stdin_file = INVALID_HANDLE_VALUE;
   HANDLE job = NULL;
   PROCESS_INFORMATION pi = {0};
   STARTUPINFOW si = {0};
@@ -1335,13 +1410,25 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(out_w, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
   SetHandleInformation(err_w, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-  nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    NULL, OPEN_EXISTING, 0, NULL);
-  if (nul == INVALID_HANDLE_VALUE) {
-    spawn_err = (int32_t)GetLastError();
-    goto done;
+  if (stdin_len > 0) {
+    stdin_file = mw_create_stdin_file_w(stdin_data, stdin_len);
+    if (stdin_file == INVALID_HANDLE_VALUE) {
+      spawn_err = (int32_t)GetLastError();
+      if (spawn_err == 0) {
+        spawn_err = 1;
+      }
+      goto done;
+    }
+    SetHandleInformation(stdin_file, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+  } else {
+    nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                      NULL, OPEN_EXISTING, 0, NULL);
+    if (nul == INVALID_HANDLE_VALUE) {
+      spawn_err = (int32_t)GetLastError();
+      goto done;
+    }
+    SetHandleInformation(nul, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
   }
-  SetHandleInformation(nul, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
   /* A job object with kill-on-close makes the wall-clock cap terminate the
    * whole process tree, including children the program spawns itself. */
   job = CreateJobObjectW(NULL, NULL);
@@ -1357,7 +1444,7 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   }
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = nul;
+  si.hStdInput = stdin_file != INVALID_HANDLE_VALUE ? stdin_file : nul;
   si.hStdOutput = out_w;
   si.hStdError = err_w;
   if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE,
@@ -1379,6 +1466,12 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   out_w = NULL;
   CloseHandle(err_w);
   err_w = NULL;
+  if (stdin_file != INVALID_HANDLE_VALUE) {
+    /* The child owns its inherited copy; the delete-on-close flag removes the
+     * staged file when the last handle closes. */
+    CloseHandle(stdin_file);
+    stdin_file = INVALID_HANDLE_VALUE;
+  }
   readers[0].handle = out_r;
   readers[0].buf = &out;
   readers[1].handle = err_r;
@@ -1439,6 +1532,9 @@ done:
   }
   if (nul != INVALID_HANDLE_VALUE) {
     CloseHandle(nul);
+  }
+  if (stdin_file != INVALID_HANDLE_VALUE) {
+    CloseHandle(stdin_file);
   }
   free(cwd_w);
   free(cmd);
@@ -2100,7 +2196,8 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
                                      int32_t prefixes_len,
                                      moonbit_bytes_t overrides,
                                      int32_t overrides_len,
-                                     int32_t timeout_ms) {
+                                     moonbit_bytes_t stdin_data,
+                                     int32_t stdin_len, int32_t timeout_ms) {
   mw_buf out;
   mw_buf err;
   mw_buf_init(&out);
@@ -2110,6 +2207,8 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   int32_t timed_out = 0;
   int pipe_out[2] = {-1, -1};
   int pipe_err[2] = {-1, -1};
+  FILE *stdin_tmp = NULL;
+  int stdin_fd = -1;
   char *cwd_s = NULL;
   char *argv_copy = NULL;
   char **args = NULL;
@@ -2188,6 +2287,38 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
     memcpy(cwd_s, cwd, (size_t)cwd_len);
     cwd_s[cwd_len] = '\0';
   }
+  if (stdin_len > 0) {
+    stdin_tmp = tmpfile();
+    if (stdin_tmp == NULL) {
+      spawn_err = errno ? errno : 1;
+      goto done;
+    }
+    stdin_fd = fileno(stdin_tmp);
+    if (stdin_fd < 0) {
+      spawn_err = errno ? errno : 1;
+      goto done;
+    }
+    int32_t written = 0;
+    while (written < stdin_len) {
+      ssize_t chunk =
+          write(stdin_fd, stdin_data + written, (size_t)(stdin_len - written));
+      if (chunk < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        spawn_err = errno ? errno : 1;
+        goto done;
+      }
+      if (chunk == 0) {
+        break;
+      }
+      written += (int32_t)chunk;
+    }
+    if (lseek(stdin_fd, 0, SEEK_SET) != 0) {
+      spawn_err = errno ? errno : 1;
+      goto done;
+    }
+  }
   if (pipe(pipe_out) != 0 || pipe(pipe_err) != 0) {
     spawn_err = errno ? errno : 1;
     goto done;
@@ -2200,10 +2331,24 @@ moonbit_bytes_t moonwiki_git_capture(moonbit_bytes_t cwd, int32_t cwd_len,
   if (pid == 0) {
     /* New process group: a wall-clock timeout kills the whole tree. */
     (void)setpgid(0, 0);
-    int devnull = open("/dev/null", O_RDONLY);
-    if (devnull >= 0) {
-      (void)dup2(devnull, STDIN_FILENO);
-      close(devnull);
+    if (stdin_fd >= 0) {
+      if (stdin_fd != STDIN_FILENO) {
+        if (dup2(stdin_fd, STDIN_FILENO) < 0) {
+          _exit(127);
+        }
+        close(stdin_fd);
+      } else {
+        int fd_flags = fcntl(STDIN_FILENO, F_GETFD);
+        if (fd_flags >= 0) {
+          (void)fcntl(STDIN_FILENO, F_SETFD, fd_flags & ~FD_CLOEXEC);
+        }
+      }
+    } else {
+      int devnull = open("/dev/null", O_RDONLY);
+      if (devnull >= 0) {
+        (void)dup2(devnull, STDIN_FILENO);
+        close(devnull);
+      }
     }
     (void)dup2(pipe_out[1], STDOUT_FILENO);
     (void)dup2(pipe_err[1], STDERR_FILENO);
@@ -2309,6 +2454,9 @@ done:
   mw_close_fd(&pipe_out[1]);
   mw_close_fd(&pipe_err[0]);
   mw_close_fd(&pipe_err[1]);
+  if (stdin_tmp != NULL) {
+    fclose(stdin_tmp);
+  }
   free(args);
   free(argv_copy);
   free(envp);

@@ -253,6 +253,9 @@ struct GitCommand {
   cwd : String
   env : GitEnvPolicy
   limits : GitCommandLimits
+  /// Optional stdin payload (empty for ordinary commands). Used by the
+  /// `git cat-file --batch` request stream; never placed on argv.
+  stdin : Bytes
 }
 
 ///|
@@ -291,6 +294,20 @@ pub fn GitCommand::with_limits(
 }
 
 ///|
+/// Attach a stdin payload to an already validated command (additive; empty by
+/// default). The bytes are staged by the native stub in a private temporary
+/// file, never passed through a shell or argv.
+pub fn GitCommand::with_stdin(self : GitCommand, stdin : Bytes) -> GitCommand {
+  { ..self, stdin, }
+}
+
+///|
+/// The stdin payload attached to this command (empty bytes by default).
+pub fn GitCommand::stdin(self : GitCommand) -> Bytes {
+  self.stdin
+}
+
+///|
 /// Shared validation used by both constructors.
 fn build_command(
   program : String,
@@ -319,7 +336,14 @@ fn build_command(
     }
     i = i + 1
   }
-  Ok(GitCommand::{ program, args: args.copy(), cwd, env, limits, })
+  Ok(GitCommand::{
+    program,
+    args: args.copy(),
+    cwd,
+    env,
+    limits,
+    stdin: Bytes::from_array([]),
+  })
 }
 
 ///|
@@ -603,7 +627,7 @@ fn ascii_upper(c : Int32) -> Int32 {
 /// with a hard byte cap. `timeout_ms` > 0 bounds the wall clock; on expiry the
 /// native stub terminates the whole process tree and flags the frame. The
 /// native stub frames the result as documented in `stub.c`.
-#borrow(cwd, argv, prefixes, overrides)
+#borrow(cwd, argv, prefixes, overrides, stdin_data)
 extern "c" fn moonwiki_git_capture(
   cwd : Bytes,
   cwd_len : Int32,
@@ -613,6 +637,8 @@ extern "c" fn moonwiki_git_capture(
   prefixes_len : Int32,
   overrides : Bytes,
   overrides_len : Int32,
+  stdin_data : Bytes,
+  stdin_len : Int32,
   timeout_ms : Int32,
 ) -> Bytes = "moonwiki_git_capture"
 
@@ -625,6 +651,7 @@ fn run_without_shell(
   let env = command.env
   let prefixes_bytes = pack_list(env.prefixes)
   let overrides_bytes = pack_list(env.overrides)
+  let stdin_bytes = command.stdin
   let frame = moonwiki_git_capture(
     cwd,
     cwd.length(),
@@ -634,6 +661,8 @@ fn run_without_shell(
     prefixes_bytes.length(),
     overrides_bytes,
     overrides_bytes.length(),
+    stdin_bytes,
+    stdin_bytes.length(),
     command.limits.timeout_ms,
   )
   decode_frame(frame)

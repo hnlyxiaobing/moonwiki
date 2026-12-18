@@ -28,6 +28,9 @@ struct PreparedSnapshot {
   local_root : String?
   snapshot : @model.Snapshot
   blobs : Array[BlobRecord]
+  /// ADR-019 G-BULK: per-snapshot blob content cache shared by every copy of
+  /// this prepared snapshot (so a cached prepare reuses warmed content).
+  cache : BlobCache
 }
 
 ///|
@@ -333,6 +336,7 @@ fn[T : @spi.CancellationToken] prepare_local_directory(
     local_root: Some(repo_dir),
     snapshot,
     blobs,
+    cache: blob_cache_new(),
   })
   match @spi.SnapshotHandle::make(snapshot_id) {
     Ok(handle) => Ok(handle)
@@ -443,6 +447,7 @@ fn[T : @spi.CancellationToken] snapshot_from_commit(
     local_root: None,
     snapshot,
     blobs,
+    cache: blob_cache_new(),
   })
   match @spi.SnapshotHandle::make(snapshot_id) {
     Ok(handle) => Ok(handle)
@@ -549,6 +554,24 @@ pub fn GitCliAccess::read(
     }
     None => ()
   }
+  // ADR-019 G-BULK: serve a cached blob without spawning git; on a miss
+  // prefetch the snapshot's eligible blobs through one or more
+  // `git cat-file --batch` calls. Any batch anomaly disables batching for this
+  // snapshot and falls back to the legacy per-file `cat-file blob` path.
+  match blob_cache_get(prepared.cache, blob.oid) {
+    Some(cached) => return Ok(cached_read_output(blob, cached, byte_limit))
+    None => ()
+  }
+  if !blob_cache_batch_disabled(prepared.cache) &&
+    !blob_cache_is_full(prepared.cache) &&
+    blob.size >= 0 &&
+    blob.size <= BATCH_MAX_BLOB_BYTES {
+    prefetch_blobs(self, prepared)
+    match blob_cache_get(prepared.cache, blob.oid) {
+      Some(cached) => return Ok(cached_read_output(blob, cached, byte_limit))
+      None => ()
+    }
+  }
   let content = match
     run_git(self.runner, ["-C", prepared.repo_dir, "cat-file", "blob", blob.oid]) {
     Ok(out) => out
@@ -559,6 +582,11 @@ pub fn GitCliAccess::read(
   }
   if content.stdout_truncated() && byte_limit >= CAPTURE_LIMIT {
     return Err(@spi.Provider("git cat-file output exceeded the capture limit"))
+  }
+  // Only a complete, untruncated capture is cached; a capture-truncated read
+  // keeps the historical partial-output semantics and is never memoized.
+  if !content.stdout_truncated() {
+    let _ = blob_cache_store(prepared.cache, blob.oid, content.stdout())
   }
   let bytes = content.stdout().to_array()
   let truncated = blob.size > byte_limit

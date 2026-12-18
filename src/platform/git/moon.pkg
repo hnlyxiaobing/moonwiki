@@ -11,6 +11,7 @@
 // no business rules, no retry policy and no exit-code mapping.
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/hashmap",
   "hnlyxiaobing/moonwiki/src/api/spi",
   "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/platform/local",

@@ -64,8 +64,10 @@ pub fn GitCommand::args(Self) -> ArrayView[String]
 pub fn GitCommand::cwd(Self) -> String
 pub fn GitCommand::make(String, Array[String], String) -> Result[Self, @spi.SpiError]
 pub fn GitCommand::program(Self) -> String
+pub fn GitCommand::stdin(Self) -> Bytes
 pub fn GitCommand::with_environment(String, Array[String], String, GitEnvPolicy) -> Result[Self, @spi.SpiError]
 pub fn GitCommand::with_limits(Self, GitCommandLimits) -> Self
+pub fn GitCommand::with_stdin(Self, Bytes) -> Self
 
 pub struct GitCommandLimits {
   timeout_ms : Int32

@@ -7,6 +7,14 @@ import {
 }
 
 // Values
+pub const BM25_STORE_DOCS_FILE : String = "docs.jsonl"
+
+pub const BM25_STORE_FORMAT_VERSION : Int32 = 1
+
+pub const BM25_STORE_MANIFEST_FILE : String = "manifest.json"
+
+pub const BM25_STORE_POSTINGS_FILE : String = "postings.jsonl"
+
 pub const CHUNK_SCHEMA_VERSION : Int32 = 1
 
 pub const DEFAULT_BM25_B : Double = 0.75
@@ -16,6 +24,8 @@ pub const DEFAULT_BM25_K1 : Double = 1.2
 pub const DEFAULT_CHUNK_MAX_BYTES : Int32 = 8000
 
 pub const DEFAULT_CHUNK_MAX_LINES : Int32 = 200
+
+pub const DEFAULT_CJK_BIGRAMS : Bool = true
 
 pub const DEFAULT_LOWERCASE : Bool = true
 
@@ -37,7 +47,11 @@ pub fn fuse(Array[Array[String]], Int32) -> Array[FusedResult]
 
 pub fn fuse_default(Array[Array[String]]) -> Array[FusedResult]
 
+pub fn parse_bm25_index(Array[(String, String)]) -> Result[Bm25Index, RetrievalError]
+
 pub fn search(Bm25Index, Array[Token], Int32) -> Array[ScoredChunk]
+
+pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
 
 pub fn tokenize(String, TokenPolicy) -> Array[Token]
 
@@ -51,6 +65,7 @@ pub struct Bm25Index {
   entries : Array[ChunkEntry]
   document_frequencies : Array[TermFrequency]
   total_token_count : Int32
+  token_policy : TokenPolicy
 }
 pub fn Bm25Index::average_token_count(Self) -> Double
 pub fn Bm25Index::document_frequencies(Self) -> Array[TermFrequency]
@@ -60,6 +75,7 @@ pub fn Bm25Index::is_empty(Self) -> Bool
 pub fn Bm25Index::length(Self) -> Int32
 pub fn Bm25Index::params(Self) -> Bm25Params
 pub fn Bm25Index::schema_version(Self) -> Int32
+pub fn Bm25Index::token_policy(Self) -> TokenPolicy
 pub fn Bm25Index::total_token_count(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
@@ -164,6 +180,7 @@ pub enum RetrievalError {
   InvalidTokenPolicy(String)
   InvalidBm25Params(String)
   InconsistentChunkText(String)
+  InvalidBm25Store(String)
 }
 pub fn RetrievalError::message(Self) -> String
 
@@ -194,14 +211,17 @@ pub struct TokenPolicy {
   min_length : Int32
   split_identifiers : Bool
   lowercase : Bool
+  cjk_bigrams : Bool
   stop_words : Array[String]
 }
+pub fn TokenPolicy::cjk_bigrams(Self) -> Bool
 pub fn TokenPolicy::default() -> Self
 pub fn TokenPolicy::lowercase(Self) -> Bool
 pub fn TokenPolicy::make(Int32, Bool, Bool, Array[String]) -> Result[Self, RetrievalError]
 pub fn TokenPolicy::min_length(Self) -> Int32
 pub fn TokenPolicy::split_identifiers(Self) -> Bool
 pub fn TokenPolicy::stop_words(Self) -> Array[String]
+pub fn TokenPolicy::with_cjk_bigrams(Self, Bool) -> Self
 
 // Type aliases
 

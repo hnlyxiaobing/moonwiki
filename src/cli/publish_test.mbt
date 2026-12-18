@@ -153,6 +153,19 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
     ac_has_file(files, ".moonwiki/index/chunks.jsonl"),
     msg="index artifact published",
   )
+  // ADR-020: the prebuilt bm25 store files are published in the same group.
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/manifest.json"),
+    msg="bm25 manifest published",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/docs.jsonl"),
+    msg="bm25 docs published",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/postings.jsonl"),
+    msg="bm25 postings published",
+  )
   session.close()
 }
 
@@ -217,6 +230,19 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
   assert_true(
     @cli.real_fs_exists(fs, root + "/.moonwiki/index/manifest.json"),
     msg="manifest.json published last",
+  )
+  // ADR-020: the prebuilt BM25 store lives under `bm25/` in the same publish.
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/index/bm25/manifest.json"),
+    msg="bm25/manifest.json published",
+  )
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/index/bm25/docs.jsonl"),
+    msg="bm25/docs.jsonl published",
+  )
+  assert_true(
+    @cli.real_fs_exists(fs, root + "/.moonwiki/index/bm25/postings.jsonl"),
+    msg="bm25/postings.jsonl published",
   )
   assert_false(
     @cli.real_fs_exists(

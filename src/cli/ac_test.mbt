@@ -723,6 +723,7 @@ test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
   // `mw search` hits the indexed content.
   let (search_outcome, _lines) = @cli.run_search_json_capture(
     ac_search_flags(["mw", "search", "demo", ".", "--json"]),
+    fs,
     session,
     io,
   )
@@ -762,6 +763,231 @@ test "AC-6: index rebuild writes chunks.jsonl + manifest without a model call" {
   assert_true(
     ac_has_file(files, ".moonwiki/index/manifest.json"),
     msg="manifest written",
+  )
+  // ADR-020: the prebuilt BM25 store files are part of the same publish group.
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/manifest.json"),
+    msg="bm25 manifest written",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/docs.jsonl"),
+    msg="bm25 docs written",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/postings.jsonl"),
+    msg="bm25 postings written",
+  )
+  session.close()
+}
+
+///|
+test "ADR-020: search --index reads the prebuilt store and --json reports hits" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, err) = @cli.capturing_stdio()
+  // Build into a custom index directory to prove --index is honoured.
+  let rebuild = @cli.run_rebuild_index_persist_fake(
+    ac_index_flags(["mw", "index", "rebuild", ".", "--index", "custom-index"]),
+    session,
+    fs,
+    io,
+  )
+  assert_true(
+    @cli.exit_code_of(rebuild) == 0,
+    msg="custom index rebuild exits 0: " + ac_dump(err),
+  )
+  assert_true(
+    ac_has_file(files, "custom-index/bm25/manifest.json"),
+    msg="custom index bm25 manifest written",
+  )
+  // Default-index search on the same fs cannot see the custom store: it falls
+  // back to memory with the fixed warning and still exits 0.
+  let (io_default, out_default, _err_default) = @cli.capturing_stdio()
+  let (default_outcome, _lines) = @cli.run_search_json_capture(
+    ac_search_flags(["mw", "search", "demo", ".", "--json"]),
+    fs,
+    session,
+    io_default,
+  )
+  assert_true(
+    @cli.exit_code_of(default_outcome) == 0,
+    msg="fallback search exits 0",
+  )
+  assert_true(
+    ac_str_contains(out_default[0], "\"index_source\":\"memory\""),
+    msg="default index missing -> memory fallback: " + out_default[0],
+  )
+  assert_true(
+    ac_str_contains(
+      out_default[0],
+      "\"warnings\":[\"prebuilt index unavailable",
+    ),
+    msg="fallback warning reported in JSON: " + out_default[0],
+  )
+  // `--index custom-index` loads the prebuilt store.
+  let (io_custom, out_custom, _err_custom) = @cli.capturing_stdio()
+  let (custom_outcome, _lines2) = @cli.run_search_json_capture(
+    ac_search_flags([
+      "mw", "search", "demo", ".", "--index", "custom-index", "--json",
+    ]),
+    fs,
+    session,
+    io_custom,
+  )
+  assert_true(
+    @cli.exit_code_of(custom_outcome) == 0,
+    msg="prebuilt search exits 0",
+  )
+  assert_true(out_custom.length() == 1, msg="one summary line")
+  let summary = out_custom[0]
+  assert_true(
+    ac_str_contains(summary, "\"index_source\":\"prebuilt\""),
+    msg="prebuilt index used: " + summary,
+  )
+  assert_true(
+    ac_str_contains(summary, "\"warnings\":[]"),
+    msg="no warnings on prebuilt hit: " + summary,
+  )
+  assert_true(
+    ac_str_contains(summary, "\"hits\":[{\"id\":"),
+    msg="hits detail array emitted: " + summary,
+  )
+  let hit_fields : Array[String] = [
+    "\"path\":", "\"start_line\":", "\"end_line\":", "\"score\":", "\"heading_path\":",
+    "\"snippet\":", "\"text\":", "\"content_hash\":",
+  ]
+  for field in hit_fields {
+    assert_true(
+      ac_str_contains(summary, field),
+      msg="hit detail missing " + field + ": " + summary,
+    )
+  }
+  // Stable output ordering: an identical query yields the identical payload.
+  let (io_again, out_again, _err_again) = @cli.capturing_stdio()
+  let (again_outcome, _lines3) = @cli.run_search_json_capture(
+    ac_search_flags([
+      "mw", "search", "demo", ".", "--index", "custom-index", "--json",
+    ]),
+    fs,
+    session,
+    io_again,
+  )
+  assert_true(
+    @cli.exit_code_of(again_outcome) == 0,
+    msg="repeat search exits 0",
+  )
+  assert_eq(out_custom[0], out_again[0])
+  session.close()
+}
+
+///|
+test "ADR-020: corrupt prebuilt store falls back to memory with warning and exit 0" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let rebuild = @cli.run_rebuild_index_persist_fake(
+    ac_index_flags(["mw", "index", "rebuild", "."]),
+    session,
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(rebuild) == 0, msg="rebuild exits 0")
+  // Corrupt the bm25 manifest on the fake fs.
+  let mut i = 0
+  while i < files.length() {
+    if files[i].0 == ".moonwiki/index/bm25/manifest.json" {
+      files[i] = (".moonwiki/index/bm25/manifest.json", "{ not json")
+    }
+    i = i + 1
+  }
+  let (io_json, out_json, _err_json) = @cli.capturing_stdio()
+  let (json_outcome, _lines) = @cli.run_search_json_capture(
+    ac_search_flags(["mw", "search", "demo", ".", "--json"]),
+    fs,
+    session,
+    io_json,
+  )
+  assert_true(
+    @cli.exit_code_of(json_outcome) == 0,
+    msg="corrupt prebuilt search still exits 0",
+  )
+  assert_true(out_json.length() == 1, msg="one summary line")
+  assert_true(
+    ac_str_contains(out_json[0], "\"index_source\":\"memory\""),
+    msg="fallback index_source memory: " + out_json[0],
+  )
+  assert_true(
+    ac_str_contains(
+      out_json[0],
+      "\"warnings\":[\"prebuilt index unavailable or incompatible; rebuilt from source\"]",
+    ),
+    msg="fixed fallback warning in JSON: " + out_json[0],
+  )
+  // Human-readable mode surfaces the same warning on stderr.
+  let (io_human, out_human, err_human) = @cli.capturing_stdio()
+  let (human_outcome, _lines2) = @cli.run_search_json_capture(
+    ac_search_flags(["mw", "search", "demo", "."]),
+    fs,
+    session,
+    io_human,
+  )
+  assert_true(@cli.exit_code_of(human_outcome) == 0, msg="human search exits 0")
+  assert_true(out_human.length() >= 1, msg="human summary written")
+  assert_true(
+    ac_lines_contain(
+      err_human, "warning: prebuilt index unavailable or incompatible; rebuilt from source",
+    ),
+    msg="warning printed to stderr: " + ac_dump(err_human),
+  )
+  session.close()
+}
+
+///|
+test "ADR-020: generate and update publish bm25 store files in the same group" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x",
+  ])
+  let outcome = @cli.run_generate_persist_fake(flags, session, fs, io)
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="generate exits 0")
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/manifest.json"),
+    msg="generate publishes bm25 manifest",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/docs.jsonl"),
+    msg="generate publishes bm25 docs",
+  )
+  assert_true(
+    ac_has_file(files, ".moonwiki/index/bm25/postings.jsonl"),
+    msg="generate publishes bm25 postings",
+  )
+  // Update re-publishes the same index group.
+  let (fs2, files2, _dirs2) = @cli.fake_file_system()
+  let (io2, _out2, _err2) = @cli.capturing_stdio()
+  let update_flags = match
+    @cli.parse_args([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]) {
+    Ok(@cli.Command::Update(f)) => f
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update: " + e)
+  }
+  let session2 = ac_session()
+  let update_outcome = @cli.run_update_persist_fake(
+    update_flags, session2, fs2, io2,
+  )
+  session2.close()
+  assert_true(@cli.exit_code_of(update_outcome) == 0, msg="update exits 0")
+  assert_true(
+    ac_has_file(files2, ".moonwiki/index/bm25/manifest.json"),
+    msg="update publishes bm25 manifest",
+  )
+  assert_true(
+    ac_has_file(files2, ".moonwiki/index/bm25/docs.jsonl"),
+    msg="update publishes bm25 docs",
   )
   session.close()
 }

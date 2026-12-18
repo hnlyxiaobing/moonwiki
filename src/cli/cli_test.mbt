@@ -575,6 +575,12 @@ test "parse: search requires a query" {
   assert_true(f.query == "hello", msg="query")
   assert_true(f.limit == 5, msg="limit")
   assert_true(f.json, msg="json")
+  assert_true(
+    f.index_dir == ".moonwiki/index",
+    msg="index dir defaults to .moonwiki/index",
+  )
+  let custom = must_search(["mw", "search", "hello", "--index", "custom-index"])
+  assert_true(custom.index_dir == "custom-index", msg="--index overrides dir")
 }
 
 ///|
@@ -887,9 +893,11 @@ test "index rebuild --json emits run_finished" {
 ///|
 test "search --json emits run_finished with the query" {
   let (session, _model) = fake_session()
+  let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io, out, _err) = @cli.capturing_stdio()
   let (outcome, _lines) = @cli.run_search_json_capture(
     must_search(["mw", "search", "the", "--json"]),
+    fs,
     session,
     io,
   )
@@ -901,6 +909,23 @@ test "search --json emits run_finished with the query" {
     msg="command search",
   )
   assert_true(str_contains(out[0], "\"query\":\"the\""), msg="query echoed")
+  // ADR-020 additive fields are present even without a prebuilt index.
+  assert_true(
+    str_contains(out[0], "\"index_source\":\"memory\""),
+    msg="index_source present: " + out[0],
+  )
+  assert_true(
+    str_contains(out[0], "\"hits\":["),
+    msg="hits detail array present",
+  )
+  assert_true(
+    str_contains(out[0], "\"warnings\":["),
+    msg="warnings array present",
+  )
+  assert_true(
+    str_contains(out[0], "\"hit_count\":"),
+    msg="numeric hit count preserved",
+  )
 }
 
 ///|

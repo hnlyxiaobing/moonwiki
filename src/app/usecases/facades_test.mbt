@@ -301,6 +301,7 @@ test "search builds an index and returns matching hits" {
     inventory_policy: base.inventory_policy,
     query: "world",
     limit: 5,
+    prebuilt_index_files: None,
   }
   let report = must(@usecases.search(services, opts, token), "search ok")
   assert_true(report.index_chunk_count > 0, msg="index built over the snapshot")
@@ -324,6 +325,7 @@ test "search rejects an empty query and propagates cancellation" {
     inventory_policy: base.inventory_policy,
     query: "",
     limit: 5,
+    prebuilt_index_files: None,
   }
   match @usecases.search(services, empty, @spi.FakeCancellationToken::make()) {
     Err(@usecases.UseCaseError::InvalidInput(_)) => ()
@@ -339,6 +341,7 @@ test "search rejects an empty query and propagates cancellation" {
     inventory_policy: base.inventory_policy,
     query: "world",
     limit: 5,
+    prebuilt_index_files: None,
   }
   match @usecases.search(services, ok, token) {
     Err(@usecases.UseCaseError::Cancelled) => ()
@@ -346,6 +349,330 @@ test "search rejects an empty query and propagates cancellation" {
     Err(other) => abort("expected Cancelled, got " + other.kind())
   }
   assert_true(model.recorded_count() == 0, msg="no model call on error/cancel")
+}
+
+///|
+/// Re-chunk all eligible fixture files through the same public retrieval input
+/// used by the search pipeline and serialize them as a prebuilt BM25 store
+/// (`manifest.json`/`docs.jsonl`/`postings.jsonl`, ADR-020).
+fn search_prebuilt_files_for(
+  git : @spi.FakeGitAccess,
+  source : @spi.Source,
+  policy : @spi.InventoryPolicy,
+) -> Array[(String, String)] {
+  let token = @spi.FakeCancellationToken::make()
+  let handle = must_spi(git.prepare(source, policy, token), "prepare fixture")
+  let stream = must_spi(git.manifest(handle), "manifest fixture")
+  let chunks : Array[@retrieval.Chunk] = []
+  let mut more = true
+  while more {
+    let batch = must_spi(stream.next_batch(64), "manifest batch")
+    if batch.length() == 0 {
+      more = false
+    } else {
+      for meta in batch {
+        let entry = meta.entry()
+        if !entry.eligible() {
+          continue
+        }
+        match git.read(handle, entry.path().to_string(), 1048576) {
+          Ok(view) => {
+            let text = @encoding/utf8.decode_lossy(
+              Bytes::from_array(view.content()),
+            )
+            match
+              @retrieval.ChunkInput::make(
+                entry.path(),
+                entry.language(),
+                entry.kind(),
+                entry.content_hash(),
+                text,
+              ) {
+              Ok(input) =>
+                match
+                  @retrieval.chunk_file(
+                    input,
+                    @retrieval.ChunkPolicy::default(),
+                  ) {
+                  Ok(more_chunks) =>
+                    for chunk in more_chunks {
+                      chunks.push(chunk)
+                    }
+                  Err(_) => ()
+                }
+              Err(_) => ()
+            }
+          }
+          Err(_) => ()
+        }
+      }
+    }
+  }
+  @retrieval.serialize_bm25_index(
+    @retrieval.build_index(chunks, @retrieval.Bm25Params::default()),
+  )
+}
+
+///|
+/// Replace the first occurrence of `needle` in `text` with `replacement`; used
+/// only to corrupt a prebuilt store fixture deterministically.
+fn search_replace_once(
+  text : String,
+  needle : String,
+  replacement : String,
+) -> String {
+  match text.find(needle) {
+    None => text
+    Some(pos) =>
+      text[:pos].to_owned() +
+      replacement +
+      text[pos + needle.length():].to_owned()
+  }
+}
+
+///|
+test "search with prebuilt index matches memory rebuild without source reads" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let base = base_options()
+  let token = @spi.FakeCancellationToken::make()
+  let memory_opts = @usecases.SearchOptions::{
+    run_id: "run-search-memory",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "world",
+    limit: 5,
+    prebuilt_index_files: None,
+  }
+  let memory = must(
+    @usecases.search(services, memory_opts, token),
+    "memory search ok",
+  )
+  assert_eq(memory.index_source, "memory")
+  assert_eq(memory.warnings.length(), 0)
+  assert_true(memory.hits.length() >= 1, msg="memory search hits")
+  let prebuilt_files = search_prebuilt_files_for(
+    git,
+    base.source,
+    base.inventory_policy,
+  )
+  let entries_before = git.entry_count()
+  let prebuilt_opts = @usecases.SearchOptions::{
+    run_id: "run-search-prebuilt",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "world",
+    limit: 5,
+    prebuilt_index_files: Some(prebuilt_files),
+  }
+  let prebuilt = must(
+    @usecases.search(services, prebuilt_opts, token),
+    "prebuilt search ok",
+  )
+  assert_eq(prebuilt.index_source, "prebuilt")
+  assert_eq(prebuilt.warnings.length(), 0)
+  assert_true(!prebuilt.partial, msg="prebuilt store is complete")
+  assert_true(
+    git.entry_count() == entries_before,
+    msg="prebuilt search must not prepare a snapshot or read source",
+  )
+  assert_eq(prebuilt.index_chunk_count, memory.index_chunk_count)
+  assert_eq(prebuilt.hits.length(), memory.hits.length())
+  let mut i = 0
+  while i < memory.hits.length() {
+    let m = memory.hits[i]
+    let p = prebuilt.hits[i]
+    assert_eq(p.id, m.id)
+    assert_eq(p.path, m.path)
+    assert_eq(p.start_line, m.start_line)
+    assert_eq(p.end_line, m.end_line)
+    assert_eq(p.score, m.score)
+    assert_eq(p.heading_path, m.heading_path)
+    assert_eq(p.content_hash, m.content_hash)
+    assert_eq(p.snippet, m.snippet)
+    i = i + 1
+  }
+  // Additive hit fields are populated and the snippet is single-line bounded.
+  let hit = memory.hits[0]
+  assert_true(hit.id.length() > 0, msg="hit id present")
+  assert_true(hit.content_hash.length() > 0, msg="hit content_hash present")
+  assert_true(!hit.snippet.contains("\n"), msg="snippet stays single line")
+  assert_true(
+    hit.snippet.char_length() <= 160,
+    msg="snippet bounded to 160 chars",
+  )
+  assert_true(model.recorded_count() == 0, msg="search never calls model")
+}
+
+///|
+test "search falls back to memory with a fixed warning on corrupt or missing prebuilt index" {
+  let (git, model, embedding, progress) = make_services()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let base = base_options()
+  let token = @spi.FakeCancellationToken::make()
+  let memory_opts = @usecases.SearchOptions::{
+    run_id: "run-search-mem2",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "world",
+    limit: 5,
+    prebuilt_index_files: None,
+  }
+  let memory = must(
+    @usecases.search(services, memory_opts, token),
+    "memory search ok",
+  )
+  let files = search_prebuilt_files_for(git, base.source, base.inventory_policy)
+  assert_eq(files.length(), 3)
+  let bad_manifest = search_replace_once(
+    files[0].1,
+    "\"format_version\":1",
+    "\"format_version\":999",
+  )
+  let corrupt : Array[(String, String)] = [
+    (files[0].0, bad_manifest),
+    files[1],
+    files[2],
+  ]
+  let corrupt_opts = @usecases.SearchOptions::{
+    run_id: "run-search-corrupt",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "world",
+    limit: 5,
+    prebuilt_index_files: Some(corrupt),
+  }
+  let report = must(
+    @usecases.search(services, corrupt_opts, token),
+    "corrupt prebuilt falls back",
+  )
+  assert_eq(report.index_source, "memory")
+  assert_eq(report.warnings.length(), 1)
+  assert_eq(
+    report.warnings[0],
+    "prebuilt index unavailable or incompatible; rebuilt from source",
+  )
+  assert_eq(report.hits.length(), memory.hits.length())
+  // Missing files (empty list) take the same fallback path with a warning.
+  let missing_opts = @usecases.SearchOptions::{
+    run_id: "run-search-missing",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "world",
+    limit: 5,
+    prebuilt_index_files: Some([]),
+  }
+  let missing = must(
+    @usecases.search(services, missing_opts, token),
+    "missing prebuilt falls back",
+  )
+  assert_eq(missing.index_source, "memory")
+  assert_eq(missing.warnings.length(), 1)
+  assert_eq(missing.warnings[0], report.warnings[0])
+  assert_true(model.recorded_count() == 0, msg="fallback never calls model")
+}
+
+///|
+test "search matches CJK queries with the default token policy (ADR-020)" {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "docs/zh.md",
+      content: @encoding/utf8.encode(
+        "# 中文文档\n\n搜索索引与中文分词测试。",
+      ).to_array(),
+    },
+    @spi.FakeFile::{
+      path: "docs/en.md",
+      content: @encoding/utf8.encode("# English\n\nunrelated english text").to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = CompatModel::make(model_caps(), [])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let base = base_options()
+  let token = @spi.FakeCancellationToken::make()
+  let opts = @usecases.SearchOptions::{
+    run_id: "run-search-cjk",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "中文",
+    limit: 5,
+    prebuilt_index_files: None,
+  }
+  let report = must(@usecases.search(services, opts, token), "cjk search ok")
+  assert_eq(report.index_source, "memory")
+  assert_true(report.hits.length() >= 1, msg="CJK query hits the Chinese doc")
+  assert_eq(report.hits[0].path, "docs/zh.md")
+  // The same query against the prebuilt store yields the same top hit.
+  let prebuilt_files = search_prebuilt_files_for(
+    git,
+    base.source,
+    base.inventory_policy,
+  )
+  let prebuilt_opts = @usecases.SearchOptions::{
+    run_id: "run-search-cjk-prebuilt",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "中文",
+    limit: 5,
+    prebuilt_index_files: Some(prebuilt_files),
+  }
+  let prebuilt = must(
+    @usecases.search(services, prebuilt_opts, token),
+    "cjk prebuilt search ok",
+  )
+  assert_eq(prebuilt.index_source, "prebuilt")
+  assert_true(prebuilt.hits.length() >= 1, msg="prebuilt CJK hit")
+  assert_eq(prebuilt.hits[0].path, report.hits[0].path)
+  assert_eq(prebuilt.hits[0].score, report.hits[0].score)
+}
+
+///|
+test "search hit snippet is deterministically truncated without splitting surrogate pairs" {
+  let mut long_line = ""
+  let mut i = 0
+  while i < 30 {
+    long_line = long_line + "alpha "
+    i = i + 1
+  }
+  // Emoji (non-BMP surrogate pairs) straddle the 157-code-point cut point.
+  let mut j = 0
+  while j < 12 {
+    long_line = long_line + "😀"
+    j = j + 1
+  }
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "docs/long.md",
+      content: @encoding/utf8.encode(long_line).to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = CompatModel::make(model_caps(), [])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let base = base_options()
+  let token = @spi.FakeCancellationToken::make()
+  let opts = @usecases.SearchOptions::{
+    run_id: "run-search-snippet",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "alpha",
+    limit: 3,
+    prebuilt_index_files: None,
+  }
+  let first = must(@usecases.search(services, opts, token), "snippet search")
+  let second = must(@usecases.search(services, opts, token), "snippet repeat")
+  assert_true(first.hits.length() >= 1, msg="long doc matched")
+  let snippet = first.hits[0].snippet
+  assert_eq(snippet.char_length(), 160)
+  assert_true(snippet.has_suffix("..."), msg="truncated with ellipsis")
+  assert_eq(snippet, second.hits[0].snippet)
+  assert_true(!snippet.contains("\n"), msg="single-line snippet")
+  assert_true(first.hits[0].text.length() > 160, msg="raw text stays complete")
 }
 
 // ---------------------------------------------------------------------------

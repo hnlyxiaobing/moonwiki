@@ -436,6 +436,58 @@ test "export_index materializes complete BM25 chunk records and manifest" {
 }
 
 ///|
+/// ADR-020: the export carries the prebuilt BM25 store files (deterministic,
+/// parseable back to the same chunk count) and records the additive
+/// `bm25_index` summary in `manifest.json`.
+test "export_index emits deterministic bm25 store files recorded in manifest" {
+  let (session, _model) = fake_session()
+  let first = must(
+    session.export_index(index_opts("run-bm25-a"), rc()),
+    "export index a",
+  )
+  let second = must(
+    session.export_index(index_opts("run-bm25-b"), rc()),
+    "export index b",
+  )
+  session.close()
+  assert_eq(first.bm25_files.length(), 3)
+  assert_eq(first.bm25_files[0].0, "bm25/manifest.json")
+  assert_eq(first.bm25_files[1].0, "bm25/docs.jsonl")
+  assert_eq(first.bm25_files[2].0, "bm25/postings.jsonl")
+  let mut i = 0
+  while i < 3 {
+    assert_eq(first.bm25_files[i].0, second.bm25_files[i].0)
+    assert_eq(first.bm25_files[i].1, second.bm25_files[i].1)
+    i = i + 1
+  }
+  assert_true(
+    first.manifest_json.contains(
+      "\"bm25_index\":{\"format_version\":1,\"chunk_count\":" +
+      first.chunk_count.to_string(),
+    ),
+    msg="manifest records bm25_index summary: " + first.manifest_json,
+  )
+  assert_true(
+    first.manifest_json.contains(
+      "\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true}",
+    ),
+    msg="manifest records bm25 store files",
+  )
+  let parsed = match @retrieval.parse_bm25_index(first.bm25_files) {
+    Ok(index) => index
+    Err(e) => abort("exported bm25 files must parse: " + e.message())
+  }
+  assert_eq(parsed.length(), first.chunk_count)
+  // Both exports carry identical store bytes even with different run ids.
+  assert_true(
+    first.bm25_files[0].1 == second.bm25_files[0].1 &&
+    first.bm25_files[1].1 == second.bm25_files[1].1 &&
+    first.bm25_files[2].1 == second.bm25_files[2].1,
+    msg="bm25 files are deterministic",
+  )
+}
+
+///|
 /// Byte-level guard for the linear JSONL serializer: quotes, backslashes, C0
 /// control characters, CJK and non-BMP text must escape exactly as the
 /// previous `String`-concatenation implementation did.

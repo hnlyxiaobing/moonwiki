@@ -349,6 +349,10 @@ pub(all) struct SearchHit {
   end_line : Int32
   score : Double
   text : String
+  id : String
+  heading_path : Array[String]
+  content_hash : String
+  snippet : String
 }
 
 pub(all) struct SearchOptions {
@@ -357,6 +361,7 @@ pub(all) struct SearchOptions {
   inventory_policy : @spi.InventoryPolicy
   query : String
   limit : Int32
+  prebuilt_index_files : Array[(String, String)]?
 }
 
 pub(all) struct SearchReport {
@@ -365,6 +370,8 @@ pub(all) struct SearchReport {
   hits : Array[SearchHit]
   index_chunk_count : Int32
   partial : Bool
+  index_source : String
+  warnings : Array[String]
 }
 
 pub struct Services[G, M, E, P] {

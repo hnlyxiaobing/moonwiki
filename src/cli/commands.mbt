@@ -1177,8 +1177,12 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err(
     "  validate [source]       validate the generated wiki including citation audit (exit 6 on issues)",
   )
-  io.err("  search <query> [source] search the indexed wiki")
-  io.err("  index rebuild [source]  rebuild the local chunk index")
+  io.err(
+    "  search <query> [source] search the indexed wiki (--limit <n>, --index <dir> [default .moonwiki/index], --json)",
+  )
+  io.err(
+    "  index rebuild [source]  rebuild the local chunk index (--index <dir> [default .moonwiki/index], --json)",
+  )
   io.err("  init                    scaffold a .moonwiki.toml project config")
   io.err("  config <action>         list | get | set project config")
   io.err("  doctor                  offline environment checks")
@@ -1299,11 +1303,12 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_json_capture(
 ///|
 pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(
   f : SearchFlags,
+  fs : FakeFileSystem,
   session : @session.Session[G, M, E],
   io : Stdio,
 ) -> (CliOutcome, Array[String]) {
   let (rc, lines) = capturing_json_control()
-  let outcome = run_search(f, session, io, rc)
+  let outcome = run_search(f, fs, session, io, rc)
   (outcome, lines)
 }
 
@@ -1637,16 +1642,84 @@ pub fn run_rebuild_index_defaulted(f : IndexFlags, io : Stdio) -> Int32 {
 // ===========================================================================
 
 ///|
-/// Drive `search` against an injected session + control. BM25 over the
-/// snapshot's chunk index; zero model, zero network.
+/// Read the three prebuilt BM25 store files under `<index_dir>/bm25/` through
+/// the injected file system (ADR-020). Any missing or unreadable file is simply
+/// omitted; the caller still passes the resulting list (possibly empty) to the
+/// search use case so it emits the fixed fallback warning and rebuilds from
+/// source. Keys use the `bm25/`-prefixed spelling accepted by the store parser.
+fn[FS : FileSystem] read_prebuilt_index_files(
+  fs : FS,
+  index_dir : String,
+) -> Array[(String, String)] {
+  let files : Array[(String, String)] = []
+  let names : Array[String] = ["manifest.json", "docs.jsonl", "postings.jsonl"]
+  for name in names {
+    match fs.read_file(index_dir + "/bm25/" + name) {
+      Ok(content) => files.push(("bm25/" + name, content))
+      Err(_) => ()
+    }
+  }
+  files
+}
+
+///|
+/// Encode a string array as a JSON array literal (CLI presentation helper).
+fn search_json_string_array(items : Array[String]) -> String {
+  let mut out = "["
+  let mut first = true
+  for item in items {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(item)
+  }
+  out + "]"
+}
+
+///|
+/// Full `search --json` run_finished payload (ADR-020): keeps the existing
+/// summary fields and adds the stable-ordered hit details, `index_source`
+/// (`prebuilt` / `memory`) and `warnings`. The legacy numeric count is emitted
+/// as `hit_count` while `hits` is the detail array.
+fn search_finished_json_with_details(
+  run_id : String,
+  query : String,
+  hits_json : String,
+  hit_count : Int32,
+  index_chunk_count : Int32,
+  partial : Bool,
+  index_source : String,
+  warnings : Array[String],
+) -> String {
+  json_object([
+    ("kind", json_string("run_finished")),
+    ("run_id", json_string(run_id)),
+    ("command", json_string("search")),
+    ("query", json_string(query)),
+    ("hit_count", hit_count.to_string()),
+    ("hits", hits_json),
+    ("index_chunk_count", index_chunk_count.to_string()),
+    ("partial", json_bool(partial)),
+    ("index_source", json_string(index_source)),
+    ("warnings", search_json_string_array(warnings)),
+  ])
+}
+
+///|
+/// Drive `search` against an injected session + file system + control. BM25
+/// over the snapshot's chunk index or the prebuilt store under
+/// `<index_dir>/bm25/`; zero model, zero network.
 pub fn[
   G : @spi.GitAccess,
   M,
   E,
   P : @spi.ProgressSink,
   C : @spi.CancellationToken,
+  FS : FileSystem,
 ] run_search(
   f : SearchFlags,
+  fs : FS,
   session : @session.Session[G, M, E],
   io : Stdio,
   rc : @session.RunControl[P, C],
@@ -1665,23 +1738,49 @@ pub fn[
       return c
     }
   }
+  let prebuilt = read_prebuilt_index_files(fs, f.index_dir)
   let opts = @session.SearchOptions::{
     run_id: "moonwiki-search",
     source,
     inventory_policy: policy,
     query: f.query,
     limit: f.limit,
+    prebuilt_index_files: Some(prebuilt),
   }
   match session.search(opts, rc) {
     Ok(report) => {
       if f.json {
+        let mut hits_json = "["
+        let mut first = true
+        for h in report.hits {
+          if !first {
+            hits_json = hits_json + ","
+          }
+          first = false
+          hits_json = hits_json +
+            json_object([
+              ("id", json_string(h.id)),
+              ("path", json_string(h.path)),
+              ("start_line", h.start_line.to_string()),
+              ("end_line", h.end_line.to_string()),
+              ("score", h.score.to_string()),
+              ("heading_path", search_json_string_array(h.heading_path)),
+              ("snippet", json_string(h.snippet)),
+              ("text", json_string(h.text)),
+              ("content_hash", json_string(h.content_hash)),
+            ])
+        }
+        hits_json = hits_json + "]"
         io.out(
-          search_finished_json(
+          search_finished_json_with_details(
             report.run_id,
             report.query,
+            hits_json,
             report.hits.length(),
             report.index_chunk_count,
             report.partial,
+            report.index_source,
+            report.warnings,
           ),
         )
       } else {
@@ -1705,6 +1804,9 @@ pub fn[
           )
           io.out("  " + h.text)
         }
+        for warning in report.warnings {
+          io.err("warning: " + warning)
+        }
         if report.partial {
           io.err("warning: search index is partial")
         }
@@ -1723,10 +1825,11 @@ pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
   let session = @session.Session::open_default(
     "gpt-4o-mini", "openai-compatible", "zh",
   )
+  let fs = real_file_system()
   let outcome = if f.json {
-    run_search(f, session, io, make_json_control(io.out))
+    run_search(f, fs, session, io, make_json_control(io.out))
   } else {
-    run_search(f, session, io, make_control())
+    run_search(f, fs, session, io, make_control())
   }
   close_session(session)
   exit_code_of(outcome)

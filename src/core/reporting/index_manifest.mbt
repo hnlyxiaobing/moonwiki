@@ -30,6 +30,81 @@ pub fn IndexMode::to_string(self : IndexMode) -> String {
 }
 
 ///|
+/// Additive summary of the prebuilt BM25 store published in the same index
+/// directory (ADR-020). Recorded inside `index/manifest.json` under
+/// `bm25_index` so consumers can tell which store files belong to this index
+/// and whether they were written completely.
+#derive(Eq, Debug)
+pub struct Bm25IndexInfo {
+  format_version : Int32
+  chunk_count : Int32
+  files : Array[String]
+  complete : Bool
+}
+
+///|
+/// Construct a validated BM25 store summary.
+///
+/// - `format_version` must be positive (the store format version);
+/// - `chunk_count` must be non-negative;
+/// - `files` are non-blank, control-free relative names, kept in the caller's
+///   deterministic order and de-duplicated;
+/// - `complete` records whether the store files were written completely.
+pub fn Bm25IndexInfo::make(
+  format_version : Int32,
+  chunk_count : Int32,
+  files : Array[String],
+  complete : Bool,
+) -> Result[Bm25IndexInfo, ReportingError] {
+  if format_version <= 0 {
+    return Err(NegativeValue("index.bm25_index.format_version"))
+  }
+  if chunk_count < 0 {
+    return Err(NegativeValue("index.bm25_index.chunk_count"))
+  }
+  let normalized : Array[String] = []
+  for file in files {
+    match require_text(file, "index.bm25_index.files") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if !normalized.contains(file) {
+      normalized.push(file)
+    }
+  }
+  Ok(Bm25IndexInfo::{
+    format_version,
+    chunk_count,
+    files: normalized,
+    complete,
+  })
+}
+
+///|
+/// The BM25 store format version the files were serialized with.
+pub fn Bm25IndexInfo::format_version(self : Bm25IndexInfo) -> Int32 {
+  self.format_version
+}
+
+///|
+/// Number of chunks stored in the prebuilt BM25 index.
+pub fn Bm25IndexInfo::chunk_count(self : Bm25IndexInfo) -> Int32 {
+  self.chunk_count
+}
+
+///|
+/// Relative file names of the prebuilt BM25 store, in deterministic order.
+pub fn Bm25IndexInfo::files(self : Bm25IndexInfo) -> Array[String] {
+  self.files.copy()
+}
+
+///|
+/// Whether the prebuilt BM25 store files were written completely.
+pub fn Bm25IndexInfo::complete(self : Bm25IndexInfo) -> Bool {
+  self.complete
+}
+
+///|
 /// The index manifest written as the final commit marker for `.moonwiki/index`.
 ///
 /// Invariants enforced by `make`:
@@ -42,6 +117,9 @@ pub fn IndexMode::to_string(self : IndexMode) -> String {
 /// - `file_count` and `chunk_count` are non-negative;
 /// - `languages` are non-blank, control-free, sorted and duplicate-free;
 /// - `embedding_model` is present exactly when `index_mode` is `Hybrid`.
+///
+/// `bm25_index` is an additive ADR-020 field (default `None` from `make`); use
+/// `with_bm25_index` to record the prebuilt store summary.
 #derive(Eq, Debug)
 pub struct IndexManifest {
   schema_version : Int32
@@ -54,6 +132,7 @@ pub struct IndexManifest {
   index_mode : IndexMode
   embedding_model : String?
   complete : Bool
+  bm25_index : Bm25IndexInfo?
 }
 
 ///|
@@ -125,7 +204,30 @@ pub fn IndexManifest::make(
     index_mode,
     embedding_model,
     complete,
+    bm25_index: None,
   })
+}
+
+///|
+/// Attach the prebuilt BM25 store summary (additive, ADR-020). All other
+/// fields are preserved unchanged.
+pub fn IndexManifest::with_bm25_index(
+  self : IndexManifest,
+  info : Bm25IndexInfo,
+) -> IndexManifest {
+  IndexManifest::{
+    schema_version: self.schema_version,
+    repo_url: self.repo_url,
+    commit: self.commit,
+    generated_at: self.generated_at,
+    file_count: self.file_count,
+    chunk_count: self.chunk_count,
+    languages: self.languages,
+    index_mode: self.index_mode,
+    embedding_model: self.embedding_model,
+    complete: self.complete,
+    bm25_index: Some(info),
+  }
 }
 
 ///|
@@ -189,6 +291,13 @@ pub fn IndexManifest::complete(self : IndexManifest) -> Bool {
 }
 
 ///|
+/// The prebuilt BM25 store summary, present when the index export recorded one
+/// (ADR-020).
+pub fn IndexManifest::bm25_index(self : IndexManifest) -> Bm25IndexInfo? {
+  self.bm25_index
+}
+
+///|
 /// Serialize the manifest to deterministic JSON with a fixed field order.
 pub fn IndexManifest::to_json(self : IndexManifest) -> String {
   let mut out = "{"
@@ -204,7 +313,27 @@ pub fn IndexManifest::to_json(self : IndexManifest) -> String {
     ",\"embedding_model\":" +
     json_optional_string(self.embedding_model)
   out = out + ",\"complete\":" + self.complete.to_string()
+  out = out + ",\"bm25_index\":" + bm25_index_json(self.bm25_index)
   out + "}"
+}
+
+///|
+/// Serialize the additive `bm25_index` field (ADR-020): `null` when absent,
+/// otherwise a fixed-key-order object (`format_version`, `chunk_count`,
+/// `files`, `complete`).
+fn bm25_index_json(info : Bm25IndexInfo?) -> String {
+  match info {
+    None => "null"
+    Some(value) => {
+      let mut out = "{\"format_version\":" + value.format_version.to_string()
+      out = out + ",\"chunk_count\":" + value.chunk_count.to_string()
+      out = out + ",\"files\":" + json_string_array(value.files)
+      out = out +
+        ",\"complete\":" +
+        (if value.complete { "true" } else { "false" })
+      out + "}"
+    }
+  }
 }
 
 ///|

@@ -29,6 +29,19 @@ pub fn warning_category(String) -> String
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub struct Bm25IndexInfo {
+  format_version : Int32
+  chunk_count : Int32
+  files : Array[String]
+  complete : Bool
+}
+pub fn Bm25IndexInfo::chunk_count(Self) -> Int32
+pub fn Bm25IndexInfo::complete(Self) -> Bool
+pub fn Bm25IndexInfo::files(Self) -> Array[String]
+pub fn Bm25IndexInfo::format_version(Self) -> Int32
+pub fn Bm25IndexInfo::make(Int32, Int32, Array[String], Bool) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
 pub struct CitationPageMetrics {
   page_id : String
   distinct_sources : Int32
@@ -151,7 +164,9 @@ pub struct IndexManifest {
   index_mode : IndexMode
   embedding_model : String?
   complete : Bool
+  bm25_index : Bm25IndexInfo?
 }
+pub fn IndexManifest::bm25_index(Self) -> Bm25IndexInfo?
 pub fn IndexManifest::chunk_count(Self) -> Int32
 pub fn IndexManifest::commit(Self) -> String?
 pub fn IndexManifest::complete(Self) -> Bool
@@ -164,6 +179,7 @@ pub fn IndexManifest::make(Int32, String, String?, String, Int32, Int32, Array[S
 pub fn IndexManifest::repo_url(Self) -> String
 pub fn IndexManifest::schema_version(Self) -> Int32
 pub fn IndexManifest::to_json(Self) -> String
+pub fn IndexManifest::with_bm25_index(Self, Bm25IndexInfo) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum IndexMode {

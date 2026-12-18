@@ -594,21 +594,34 @@ fn generate_publish_marker() -> String {
 }
 
 ///|
-/// Build the BM25 index artifact group (`chunks.jsonl` + `manifest.json`).
+/// Build the BM25 index artifact group (`chunks.jsonl`, the prebuilt
+/// `bm25/*` store files from ADR-020 and the terminal `manifest.json`).
+///
+/// Every caller (`generate`, `update`, `index rebuild`) appends this group to
+/// its publish transaction, so the public chunk records, the prebuilt store and
+/// the manifest marker are committed or rolled back together.
 fn index_artifacts(
   index_dir : String,
   exported : @session.IndexExport,
 ) -> Array[@session.PublishArtifact] {
-  [
+  let artifacts : Array[@session.PublishArtifact] = [
     @session.PublishArtifact::{
       relative: index_dir + "/chunks.jsonl",
       content: exported.chunks_jsonl,
     },
-    @session.PublishArtifact::{
-      relative: index_dir + "/manifest.json",
-      content: exported.manifest_json,
-    },
   ]
+  for pair in exported.bm25_files {
+    let (relative, content) = pair
+    artifacts.push(@session.PublishArtifact::{
+      relative: index_dir + "/" + relative,
+      content,
+    })
+  }
+  artifacts.push(@session.PublishArtifact::{
+    relative: index_dir + "/manifest.json",
+    content: exported.manifest_json,
+  })
+  artifacts
 }
 
 ///|

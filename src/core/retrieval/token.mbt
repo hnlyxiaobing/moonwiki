@@ -12,6 +12,12 @@ pub const DEFAULT_SPLIT_IDENTIFIERS : Bool = true
 pub const DEFAULT_LOWERCASE : Bool = true
 
 ///|
+/// Default CJK-bigram switch used by `TokenPolicy::default` and
+/// `TokenPolicy::make` (ADR-020): CJK runs are expanded into single characters
+/// and adjacent bigrams.
+pub const DEFAULT_CJK_BIGRAMS : Bool = true
+
+///|
 /// One emitted token, in the order it occurs in the input.
 ///
 /// Repeated terms appear as repeated tokens, so the occurrence count is
@@ -41,6 +47,10 @@ pub fn Token::text(self : Token) -> String {
 /// - `lowercase`: when true, ASCII uppercase letters are folded to lowercase
 ///   (the language standard library provides ASCII folding only; non-ASCII
 ///   letters are preserved as written);
+/// - `cjk_bigrams`: when true (ADR-020), each maximal CJK run
+///   (Han, Hiragana, Katakana, Hangul) is expanded into its single characters
+///   followed by its adjacent bigrams; non-CJK runs keep the exact pre-ADR-020
+///   tokenization;
 /// - `stop_words`: explicit list compared exactly against the normalised token
 ///   text, so callers should supply forms consistent with `lowercase`.
 #derive(Eq, Debug)
@@ -48,11 +58,16 @@ pub struct TokenPolicy {
   min_length : Int32
   split_identifiers : Bool
   lowercase : Bool
+  cjk_bigrams : Bool
   stop_words : Array[String]
 }
 
 ///|
 /// Construct a token policy, rejecting a minimum length below `1`.
+///
+/// The signature is unchanged by ADR-020: `cjk_bigrams` defaults to
+/// `DEFAULT_CJK_BIGRAMS` (`true`). Use `TokenPolicy::with_cjk_bigrams` to
+/// disable it.
 pub fn TokenPolicy::make(
   min_length : Int32,
   split_identifiers : Bool,
@@ -66,18 +81,20 @@ pub fn TokenPolicy::make(
     min_length,
     split_identifiers,
     lowercase,
+    cjk_bigrams: DEFAULT_CJK_BIGRAMS,
     stop_words: stop_words.copy(),
   })
 }
 
 ///|
 /// The documented default policy: minimum length 1, identifier splitting on,
-/// ASCII lowercasing on, no stop words.
+/// ASCII lowercasing on, CJK bigrams on, no stop words.
 pub fn TokenPolicy::default() -> TokenPolicy {
   TokenPolicy::{
     min_length: DEFAULT_TOKEN_MIN_LENGTH,
     split_identifiers: DEFAULT_SPLIT_IDENTIFIERS,
     lowercase: DEFAULT_LOWERCASE,
+    cjk_bigrams: DEFAULT_CJK_BIGRAMS,
     stop_words: [],
   }
 }
@@ -101,6 +118,29 @@ pub fn TokenPolicy::lowercase(self : TokenPolicy) -> Bool {
 }
 
 ///|
+/// Whether CJK runs are expanded into single characters and adjacent bigrams
+/// (ADR-020).
+pub fn TokenPolicy::cjk_bigrams(self : TokenPolicy) -> Bool {
+  self.cjk_bigrams
+}
+
+///|
+/// Return a copy of the policy with the CJK-bigram switch replaced; all other
+/// fields, including the copied stop-word list, are preserved (ADR-020).
+pub fn TokenPolicy::with_cjk_bigrams(
+  self : TokenPolicy,
+  cjk_bigrams : Bool,
+) -> TokenPolicy {
+  TokenPolicy::{
+    min_length: self.min_length,
+    split_identifiers: self.split_identifiers,
+    lowercase: self.lowercase,
+    cjk_bigrams,
+    stop_words: self.stop_words.copy(),
+  }
+}
+
+///|
 /// The explicit stop-word list (empty means none).
 pub fn TokenPolicy::stop_words(self : TokenPolicy) -> Array[String] {
   self.stop_words.copy()
@@ -121,6 +161,16 @@ pub fn TokenPolicy::stop_words(self : TokenPolicy) -> Array[String] {
 /// full-width punctuation, emoji and similar), so CJK and accented letters are
 /// preserved while CJK punctuation still separates words.
 ///
+/// CJK handling (ADR-020): when `policy.cjk_bigrams()` is true, each word run
+/// is split into maximal CJK segments (Han, Hiragana, Katakana, Hangul) and
+/// maximal non-CJK segments. A CJK segment `c0 c1 ... c(n-1)` emits, in input
+/// order, every single character `c0, c1, ..., c(n-1)` followed by every
+/// adjacent bigram `c0c1, c1c2, ..., c(n-2)c(n-1)`; a one-character segment
+/// emits only its single character. Non-CJK segments keep the exact
+/// pre-ADR-020 behaviour (identifier splitting, ASCII folding, min length and
+/// stop words apply to every emitted candidate). With `cjk_bigrams` off the
+/// whole tokenization is byte-for-byte the pre-ADR-020 behaviour.
+///
 /// Empty input yields an empty array; the function never panics.
 pub fn tokenize(text : String, policy : TokenPolicy) -> Array[Token] {
   let out : Array[Token] = []
@@ -136,23 +186,106 @@ pub fn tokenize(text : String, policy : TokenPolicy) -> Array[Token] {
     while j < n && is_word_char(chars[j], policy) {
       j = j + 1
     }
-    let run = String::from_array(chars[i:j])
-    if policy.split_identifiers() {
-      for segment in split_identifier(run) {
-        match accept_token(segment, policy) {
-          Some(token) => out.push(token)
-          None => ()
-        }
+    emit_word_run(chars[i:j], policy, out)
+    i = j
+  }
+  out
+}
+
+///|
+/// Emit the tokens of one maximal word run, applying the CJK segmentation when
+/// the policy enables `cjk_bigrams` (ADR-020).
+fn emit_word_run(
+  run : ArrayView[Char],
+  policy : TokenPolicy,
+  out : Array[Token],
+) -> Unit {
+  let n = run.length()
+  if !policy.cjk_bigrams() {
+    emit_plain_segment(String::from_array(run), policy, out)
+    return
+  }
+  let mut i = 0
+  while i < n {
+    let mut j = i
+    if is_cjk_char(run[i]) {
+      while j < n && is_cjk_char(run[j]) {
+        j = j + 1
       }
+      emit_cjk_segment(run[i:j], policy, out)
     } else {
-      match accept_token(run, policy) {
+      while j < n && !is_cjk_char(run[j]) {
+        j = j + 1
+      }
+      emit_plain_segment(String::from_array(run[i:j]), policy, out)
+    }
+    i = j
+  }
+}
+
+///|
+/// Emit a non-CJK segment with the pre-ADR-020 tokenization rules.
+fn emit_plain_segment(
+  segment : String,
+  policy : TokenPolicy,
+  out : Array[Token],
+) -> Unit {
+  if policy.split_identifiers() {
+    for part in split_identifier(segment) {
+      match accept_token(part, policy) {
         Some(token) => out.push(token)
         None => ()
       }
     }
-    i = j
+  } else {
+    match accept_token(segment, policy) {
+      Some(token) => out.push(token)
+      None => ()
+    }
   }
-  out
+}
+
+///|
+/// Emit a CJK segment: every single character in input order, then every
+/// adjacent bigram in input order (ADR-020).
+fn emit_cjk_segment(
+  segment : ArrayView[Char],
+  policy : TokenPolicy,
+  out : Array[Token],
+) -> Unit {
+  let n = segment.length()
+  let mut i = 0
+  while i < n {
+    let single = String::from_array(segment[i:i + 1])
+    match accept_token(single, policy) {
+      Some(token) => out.push(token)
+      None => ()
+    }
+    i = i + 1
+  }
+  let mut j = 0
+  while j + 1 < n {
+    let bigram = String::from_array(segment[j:j + 2])
+    match accept_token(bigram, policy) {
+      Some(token) => out.push(token)
+      None => ()
+    }
+    j = j + 1
+  }
+}
+
+///|
+/// Whether `c` belongs to a CJK script covered by ADR-020: Hiragana/Katakana
+/// (0x3040-0x30FF), CJK Unified Ideographs Extension A (0x3400-0x4DBF),
+/// CJK Unified Ideographs (0x4E00-0x9FFF), CJK Compatibility Ideographs
+/// (0xF900-0xFAFF) and Hangul Syllables (0xAC00-0xD7AF).
+fn is_cjk_char(c : Char) -> Bool {
+  let code = c.to_uint()
+  (code >= 0x3040 && code <= 0x30FF) ||
+  (code >= 0x3400 && code <= 0x4DBF) ||
+  (code >= 0x4E00 && code <= 0x9FFF) ||
+  (code >= 0xF900 && code <= 0xFAFF) ||
+  (code >= 0xAC00 && code <= 0xD7AF)
 }
 
 ///|

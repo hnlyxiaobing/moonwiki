@@ -309,6 +309,7 @@ test "search facade builds an index over the snapshot" {
     inventory_policy: policy,
     query: "the",
     limit: 5,
+    prebuilt_index_files: None,
   }
   let report = must(session.search(opts, rc()), "search ok")
   assert_true(

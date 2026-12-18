@@ -57,6 +57,77 @@ test "index manifest JSON is complete and deterministic" {
   for key in keys {
     assert_true(first.contains(key), msg="missing " + key)
   }
+  // ADR-020: `bm25_index` is an additive key appended last (`null` when absent).
+  assert_true(
+    first.has_suffix(",\"complete\":true,\"bm25_index\":null}"),
+    msg="bm25_index additive key last: " + first,
+  )
+}
+
+///|
+test "index manifest records prebuilt bm25 store info additively (ADR-020)" {
+  let info = match
+    @reporting.Bm25IndexInfo::make(
+      1,
+      10,
+      [
+        "bm25/manifest.json", "bm25/docs.jsonl", "bm25/postings.jsonl", "bm25/docs.jsonl",
+      ],
+      true,
+    ) {
+    Ok(value) => value
+    Err(e) => abort("fixture: bm25 info rejected: " + e.message())
+  }
+  assert_eq(info.format_version(), 1)
+  assert_eq(info.chunk_count(), 10)
+  assert_true(info.complete(), msg="store complete flag")
+  // Duplicate file names are de-duplicated; caller order is preserved.
+  assert_eq(info.files().length(), 3)
+  assert_eq(info.files()[0], "bm25/manifest.json")
+  assert_eq(info.files()[1], "bm25/docs.jsonl")
+  assert_eq(info.files()[2], "bm25/postings.jsonl")
+  let manifest = bm25_manifest().with_bm25_index(info)
+  match manifest.bm25_index() {
+    Some(recorded) => assert_eq(recorded.chunk_count(), 10)
+    None => abort("fixture: with_bm25_index must record the info")
+  }
+  let json = manifest.to_json()
+  assert_true(
+    json.has_suffix(
+      ",\"complete\":true,\"bm25_index\":{\"format_version\":1,\"chunk_count\":10,\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true}}",
+    ),
+    msg="bm25_index serialized at the end: " + json,
+  )
+  // The base `make` contract stays additive: no bm25_index summary by default.
+  match bm25_manifest().bm25_index() {
+    Some(_) => abort("fixture: base manifest has no bm25_index")
+    None => ()
+  }
+}
+
+///|
+test "bm25 store info rejects negative counts and blank file names" {
+  match @reporting.Bm25IndexInfo::make(0, 1, ["bm25/manifest.json"], true) {
+    Ok(_) => abort("format_version 0 must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "value must not be negative: index.bm25_index.format_version",
+      )
+  }
+  match @reporting.Bm25IndexInfo::make(1, -1, ["bm25/manifest.json"], true) {
+    Ok(_) => abort("negative chunk_count must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "value must not be negative: index.bm25_index.chunk_count",
+      )
+  }
+  match @reporting.Bm25IndexInfo::make(1, 1, [" "], true) {
+    Ok(_) => abort("blank file name must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "field must not be empty: index.bm25_index.files")
+  }
 }
 
 ///|

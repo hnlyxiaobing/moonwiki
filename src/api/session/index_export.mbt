@@ -37,6 +37,11 @@ pub(all) struct IndexExport {
   chunks_jsonl : String
   /// `manifest.json` contents (single deterministic JSON object).
   manifest_json : String
+  /// Prebuilt BM25 store files (ADR-020), as `(relative_path, content)` pairs
+  /// relative to the index directory: `bm25/manifest.json`, `bm25/docs.jsonl`
+  /// and `bm25/postings.jsonl`, in that order. Deterministic; written in the
+  /// same publish transaction as `chunks.jsonl` and `manifest.json`.
+  bm25_files : Array[(String, String)]
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +313,21 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
   }
   let chunks_jsonl = jsonl.to_string()
   let partial = skipped > 0
+  // ADR-020: serialize the deterministic prebuilt BM25 store alongside the
+  // public chunk records. The store files are published in the same index
+  // directory and recorded additively in `manifest.json`.
+  let bm25_index = @retrieval.build_index(
+    chunks,
+    @retrieval.Bm25Params::default(),
+  )
+  let bm25_files : Array[(String, String)] = []
+  let bm25_file_names : Array[String] = []
+  for pair in @retrieval.serialize_bm25_index(bm25_index) {
+    let (name, content) = pair
+    let relative = "bm25/" + name
+    bm25_files.push((relative, content))
+    bm25_file_names.push(relative)
+  }
   let repo_url = export_repo_url(options.source)
   let manifest = match
     @reporting.IndexManifest::make(
@@ -325,6 +345,17 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     Ok(m) => m
     Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
   }
+  let bm25_info = match
+    @reporting.Bm25IndexInfo::make(
+      @retrieval.BM25_STORE_FORMAT_VERSION,
+      chunks.length(),
+      bm25_file_names,
+      true,
+    ) {
+    Ok(info) => info
+    Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
+  }
+  let manifest = manifest.with_bm25_index(bm25_info)
   Ok(IndexExport::{
     run_id: options.run_id,
     chunk_count: chunks.length(),
@@ -333,6 +364,7 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     partial,
     chunks_jsonl,
     manifest_json: manifest.to_json(),
+    bm25_files,
   })
 }
 

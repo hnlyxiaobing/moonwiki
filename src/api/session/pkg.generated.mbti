@@ -194,6 +194,7 @@ pub(all) struct IndexExport {
   partial : Bool
   chunks_jsonl : String
   manifest_json : String
+  bm25_files : Array[(String, String)]
 }
 
 pub struct ModelDispatcher {

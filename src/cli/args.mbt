@@ -197,7 +197,9 @@ pub struct ValidateFlags {
 
 ///|
 /// Flags for `search <query> [source]`. `query` is required; `source` defaults
-/// to `.`; `limit` defaults to 10.
+/// to `.`; `limit` defaults to 10; `index_dir` defaults to `.moonwiki/index`
+/// and controls where the prebuilt BM25 store (`<index_dir>/bm25/`) is read
+/// from (ADR-020).
 pub struct SearchFlags {
   source : String?
   query : String
@@ -205,6 +207,9 @@ pub struct SearchFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  /// `--index <dir>` index directory holding the prebuilt BM25 store (default
+  /// `.moonwiki/index`).
+  index_dir : String
 }
 
 ///|
@@ -1020,6 +1025,7 @@ fn parse_search(
   let mut source : String? = None
   let mut limit : Int32 = 10
   let mut subdir = ""
+  let mut index_dir = ".moonwiki/index"
   let mut json = json_in
   let mut verbose = verbose_in
   let n = argv.length()
@@ -1051,6 +1057,12 @@ fn parse_search(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--index" {
+      match take_value(argv, i, "--index") {
+        Ok(v) => index_dir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -1064,7 +1076,17 @@ fn parse_search(
     Some(s) => s
     None => return Err("search requires a query argument")
   }
-  Ok(Search(SearchFlags::{ source, query: q, limit, json, verbose, subdir, }))
+  Ok(
+    Search(SearchFlags::{
+      source,
+      query: q,
+      limit,
+      json,
+      verbose,
+      subdir,
+      index_dir,
+    }),
+  )
 }
 
 ///|

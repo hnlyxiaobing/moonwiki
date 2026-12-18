@@ -442,6 +442,13 @@ pub(all) struct SearchOptions {
   inventory_policy : @spi.InventoryPolicy
   query : String
   limit : Int32
+  /// Optional prebuilt BM25 store files (ADR-020), as `(relative_name,
+  /// content)` pairs (`manifest.json`/`docs.jsonl`/`postings.jsonl`, with or
+  /// without the `bm25/` prefix). When present and valid, `search` queries the
+  /// parsed index directly without touching the snapshot or source; when
+  /// missing, corrupt or incompatible it falls back to rebuilding the index
+  /// from source and reports a fixed warning.
+  prebuilt_index_files : Array[(String, String)]?
 }
 
 ///|
@@ -452,18 +459,34 @@ pub(all) struct SearchHit {
   end_line : Int32
   score : Double
   text : String
+  /// Stable chunk id (`path:start-end`), additive per ADR-020.
+  id : String
+  /// Heading breadcrumb of the chunk, additive per ADR-020.
+  heading_path : Array[String]
+  /// Content hash of the source file the chunk came from (ADR-020).
+  content_hash : String
+  /// Deterministic single-line, length-bounded excerpt of `text` (ADR-020).
+  snippet : String
 }
 
 ///|
 /// Result of the `search` use case. `partial` is true when the index was built
 /// over an incomplete manifest (some eligible files failed to read / chunk) —
 /// §6.3 requires that status to be surfaced, never hidden.
+///
+/// `index_source` is `"prebuilt"` when the index came from `prebuilt_index_files`
+/// and `"memory"` when it was rebuilt from source (ADR-020). `warnings` carries
+/// fixed, content-free diagnostics such as a prebuilt-index fallback.
 pub(all) struct SearchReport {
   run_id : String
   query : String
   hits : Array[SearchHit]
   index_chunk_count : Int32
   partial : Bool
+  /// `"prebuilt"` or `"memory"` (ADR-020).
+  index_source : String
+  /// Fixed, stable warnings surfaced by the search path (ADR-020).
+  warnings : Array[String]
 }
 
 // ---------------------------------------------------------------------------

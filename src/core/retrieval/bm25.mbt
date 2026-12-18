@@ -143,6 +143,9 @@ pub fn ChunkEntry::term_frequency(self : ChunkEntry, term : String) -> Int32 {
 ///   wins) and stored sorted by `id` ascending;
 /// - each entry's term frequencies and the global document frequencies are
 ///   sorted by term, so equal inputs produce an equal index;
+/// - the token policy used to build the index is recorded on the index
+///   (ADR-020) so queries can be tokenized consistently and a persisted store
+///   can restore it;
 /// - no file system, network, clock, environment or random source is used.
 #derive(Eq, Debug)
 pub struct Bm25Index {
@@ -151,6 +154,7 @@ pub struct Bm25Index {
   entries : Array[ChunkEntry]
   document_frequencies : Array[TermFrequency]
   total_token_count : Int32
+  token_policy : TokenPolicy
 }
 
 ///|
@@ -163,6 +167,16 @@ pub fn Bm25Index::schema_version(self : Bm25Index) -> Int32 {
 /// The BM25 parameters the index was built with.
 pub fn Bm25Index::params(self : Bm25Index) -> Bm25Params {
   self.params
+}
+
+///|
+/// The token policy the index was built with (ADR-020).
+///
+/// Query text must be tokenized with this policy so query terms match the
+/// indexed terms. A store parsed by `parse_bm25_index` restores the policy
+/// recorded in its manifest.
+pub fn Bm25Index::token_policy(self : Bm25Index) -> TokenPolicy {
+  self.token_policy
 }
 
 ///|
@@ -344,6 +358,7 @@ pub fn build_index_with_policy(
     entries,
     document_frequencies: global,
     total_token_count,
+    token_policy: policy,
   }
 }
 

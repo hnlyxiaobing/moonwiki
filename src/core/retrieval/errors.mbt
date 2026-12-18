@@ -27,6 +27,11 @@ pub enum RetrievalError {
   /// `Chunk::make_checked`: the chunk text does not contain exactly as many
   /// physical lines as the declared closed line interval.
   InconsistentChunkText(String)
+  /// `parse_bm25_index`: the persisted BM25 store is missing a file, truncated,
+  /// malformed, of an unsupported format/schema version, incomplete, has a
+  /// digest or count mismatch, or contains duplicate/out-of-range entries
+  /// (ADR-020).
+  InvalidBm25Store(String)
 }
 
 ///|
@@ -41,5 +46,6 @@ pub fn RetrievalError::message(self : RetrievalError) -> String {
     InvalidTokenPolicy(reason) => "token policy invalid: " + reason
     InvalidBm25Params(reason) => "bm25 params invalid: " + reason
     InconsistentChunkText(reason) => "chunk text inconsistent: " + reason
+    InvalidBm25Store(reason) => "bm25 store invalid: " + reason
   }
 }

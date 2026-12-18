@@ -105,11 +105,20 @@ test "tokenize applies the minimum length threshold" {
 
 ///|
 test "tokenize measures the minimum length in unicode characters" {
+  // ADR-020: with the default `cjk_bigrams = true`, CJK runs also emit
+  // adjacent bigrams, so single characters below min_length are dropped while
+  // the two-character bigrams remain.
   let policy = fixture_token_policy(2, true, true, [])
   let tokens = @retrieval.tokenize("你 你好 你好世界", policy)
   assert_true(
-    join_strings(token_texts(tokens), "|") == "你好|你好世界",
+    join_strings(token_texts(tokens), "|") == "你好|你好|好世|世界",
     msg=join_strings(token_texts(tokens), "|"),
+  )
+  let legacy = policy.with_cjk_bigrams(false)
+  let legacy_tokens = @retrieval.tokenize("你 你好 你好世界", legacy)
+  assert_true(
+    join_strings(token_texts(legacy_tokens), "|") == "你好|你好世界",
+    msg=join_strings(token_texts(legacy_tokens), "|"),
   )
 }
 
@@ -137,13 +146,20 @@ test "tokenize has no implicit stop words" {
 
 ///|
 test "tokenize preserves unicode letters" {
+  // ADR-020: each CJK run emits its single characters then adjacent bigrams.
   let tokens = @retrieval.tokenize(
     "你好 世界",
     @retrieval.TokenPolicy::default(),
   )
   assert_true(
-    join_strings(token_texts(tokens), "|") == "你好|世界",
+    join_strings(token_texts(tokens), "|") == "你|好|你好|世|界|世界",
     msg=join_strings(token_texts(tokens), "|"),
+  )
+  let legacy = @retrieval.TokenPolicy::default().with_cjk_bigrams(false)
+  let legacy_tokens = @retrieval.tokenize("你好 世界", legacy)
+  assert_true(
+    join_strings(token_texts(legacy_tokens), "|") == "你好|世界",
+    msg=join_strings(token_texts(legacy_tokens), "|"),
   )
 }
 
@@ -158,25 +174,40 @@ test "tokenize preserves accented latin letters" {
 
 ///|
 test "tokenize splits on full-width CJK punctuation" {
+  // ADR-020: CJK runs expand to single characters plus adjacent bigrams;
+  // non-CJK tokens are unchanged.
   let tokens = @retrieval.tokenize(
     "中文，English",
     @retrieval.TokenPolicy::default(),
   )
   assert_true(
-    join_strings(token_texts(tokens), "|") == "中文|english",
+    join_strings(token_texts(tokens), "|") == "中|文|中文|english",
     msg=join_strings(token_texts(tokens), "|"),
+  )
+  let legacy = @retrieval.TokenPolicy::default().with_cjk_bigrams(false)
+  let legacy_tokens = @retrieval.tokenize("中文，English", legacy)
+  assert_true(
+    join_strings(token_texts(legacy_tokens), "|") == "中文|english",
+    msg=join_strings(token_texts(legacy_tokens), "|"),
   )
 }
 
 ///|
 test "tokenize splits on the ideographic full stop" {
+  // ADR-020: each side of the separator is a separate CJK run.
   let tokens = @retrieval.tokenize(
     "第一。第二",
     @retrieval.TokenPolicy::default(),
   )
   assert_true(
-    join_strings(token_texts(tokens), "|") == "第一|第二",
+    join_strings(token_texts(tokens), "|") == "第|一|第一|第|二|第二",
     msg=join_strings(token_texts(tokens), "|"),
+  )
+  let legacy = @retrieval.TokenPolicy::default().with_cjk_bigrams(false)
+  let legacy_tokens = @retrieval.tokenize("第一。第二", legacy)
+  assert_true(
+    join_strings(token_texts(legacy_tokens), "|") == "第一|第二",
+    msg=join_strings(token_texts(legacy_tokens), "|"),
   )
 }
 
@@ -274,6 +305,11 @@ test "token policy default values are documented" {
     policy.lowercase() == @retrieval.DEFAULT_LOWERCASE,
     msg="lowercase",
   )
+  assert_true(
+    policy.cjk_bigrams() == @retrieval.DEFAULT_CJK_BIGRAMS,
+    msg="cjk bigrams (ADR-020)",
+  )
+  assert_true(policy.cjk_bigrams(), msg="cjk bigrams enabled by default")
   assert_true(policy.stop_words().length() == 0, msg="no stop words")
 }
 
@@ -304,4 +340,140 @@ test "tokenize keeps unicode digits" {
     join_strings(token_texts(tokens), "|") == "١٢٣",
     msg=join_strings(token_texts(tokens), "|"),
   )
+}
+
+///|
+test "tokenize emits CJK single characters then adjacent bigrams (ADR-020)" {
+  let policy = @retrieval.TokenPolicy::default()
+  let tokens = @retrieval.tokenize("中文分词", policy)
+  assert_true(
+    join_strings(token_texts(tokens), "|") ==
+    "中|文|分|词|中文|文分|分词",
+    msg=join_strings(token_texts(tokens), "|"),
+  )
+  let single = @retrieval.tokenize("字", policy)
+  assert_true(
+    join_strings(token_texts(single), "|") == "字",
+    msg="single character CJK run emits only the single character",
+  )
+}
+
+///|
+test "tokenize covers Hiragana, Katakana, Han and Hangul ranges (ADR-020)" {
+  let policy = @retrieval.TokenPolicy::default()
+  let hiragana = @retrieval.tokenize("ひら", policy)
+  assert_true(
+    join_strings(token_texts(hiragana), "|") == "ひ|ら|ひら",
+    msg=join_strings(token_texts(hiragana), "|"),
+  )
+  let katakana = @retrieval.tokenize("カタ", policy)
+  assert_true(
+    join_strings(token_texts(katakana), "|") == "カ|タ|カタ",
+    msg=join_strings(token_texts(katakana), "|"),
+  )
+  let han = @retrieval.tokenize("漢字", policy)
+  assert_true(
+    join_strings(token_texts(han), "|") == "漢|字|漢字",
+    msg=join_strings(token_texts(han), "|"),
+  )
+  let hangul = @retrieval.tokenize("검색", policy)
+  assert_true(
+    join_strings(token_texts(hangul), "|") == "검|색|검색",
+    msg=join_strings(token_texts(hangul), "|"),
+  )
+}
+
+///|
+test "tokenize handles mixed CJK and ASCII text (ADR-020)" {
+  let policy = @retrieval.TokenPolicy::default()
+  let tokens = @retrieval.tokenize("HTTPServer中文", policy)
+  assert_true(
+    join_strings(token_texts(tokens), "|") == "http|server|中|文|中文",
+    msg=join_strings(token_texts(tokens), "|"),
+  )
+  let mixed = @retrieval.tokenize("中文English混合", policy)
+  assert_true(
+    join_strings(token_texts(mixed), "|") ==
+    "中|文|中文|english|混|合|混合",
+    msg=join_strings(token_texts(mixed), "|"),
+  )
+  let digits = @retrieval.tokenize("第1章", policy)
+  assert_true(
+    join_strings(token_texts(digits), "|") == "第|1|章",
+    msg="non-CJK segments separate CJK runs",
+  )
+}
+
+///|
+test "tokenize applies stop words and min length to CJK candidates (ADR-020)" {
+  let policy = fixture_token_policy(1, true, true, ["的"])
+  let tokens = @retrieval.tokenize("我的书", policy)
+  assert_true(
+    join_strings(token_texts(tokens), "|") == "我|书|我的|的书",
+    msg=join_strings(token_texts(tokens), "|"),
+  )
+  let bigram_stop = fixture_token_policy(1, true, true, ["我的"])
+  let stopped = @retrieval.tokenize("我的书", bigram_stop)
+  assert_true(
+    join_strings(token_texts(stopped), "|") == "我|的|书|的书",
+    msg=join_strings(token_texts(stopped), "|"),
+  )
+  let min_two = fixture_token_policy(2, true, true, [])
+  let filtered = @retrieval.tokenize("字 中文", min_two)
+  assert_true(
+    join_strings(token_texts(filtered), "|") == "中文",
+    msg=join_strings(token_texts(filtered), "|"),
+  )
+}
+
+///|
+test "token policy cjk_bigrams builder copies fields" {
+  let stop = ["the"]
+  let policy = fixture_token_policy(2, false, false, stop).with_cjk_bigrams(
+    false,
+  )
+  stop.push("cat")
+  assert_true(!policy.cjk_bigrams(), msg="bigrams disabled")
+  assert_true(policy.min_length() == 2, msg="min length kept")
+  assert_true(!policy.split_identifiers(), msg="split flag kept")
+  assert_true(!policy.lowercase(), msg="lowercase flag kept")
+  assert_true(policy.stop_words().length() == 1, msg="stop list copied")
+  assert_true(policy.stop_words()[0] == "the", msg="stop value kept")
+  let tokens = @retrieval.tokenize("OnTheRun", policy)
+  assert_true(
+    join_strings(token_texts(tokens), "|") == "OnTheRun",
+    msg=join_strings(token_texts(tokens), "|"),
+  )
+}
+
+///|
+test "tokenize with CJK is deterministic (ADR-020)" {
+  let text = "中文 ABC 検索 검색 カタカナ"
+  let policy = @retrieval.TokenPolicy::default()
+  let first = @retrieval.tokenize(text, policy)
+  let second = @retrieval.tokenize(text, policy)
+  assert_true(first == second, msg="same CJK input yields equal tokens")
+  assert_true(first.length() > 0, msg="non-empty token stream")
+  let legacy = policy.with_cjk_bigrams(false)
+  assert_true(
+    @retrieval.tokenize(text, legacy) == @retrieval.tokenize(text, legacy),
+    msg="legacy mode is deterministic too",
+  )
+}
+
+///|
+test "cjk bigrams give CJK query recall in bm25 search (ADR-020)" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("a.mbt", "后端认证服务"),
+      fixture_chunk("b.mbt", "用户登录页面"),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  assert_true(index.document_frequency("认证") == 1, msg="bigram indexed")
+  let tokens = @retrieval.tokenize("认证", index.token_policy())
+  let results = @retrieval.search(index, tokens, 10)
+  assert_true(results.length() == 1, msg="one CJK match")
+  assert_true(results[0].chunk().id() == "a.mbt#L1-L1", msg="matched chunk")
+  assert_true(results[0].score() > 0.0, msg="positive score")
 }

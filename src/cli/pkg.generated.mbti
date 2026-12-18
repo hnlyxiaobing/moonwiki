@@ -210,11 +210,11 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(IndexFlags, @ses
 
 pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_real(IndexFlags, @session.Session[G, M, E], RealFileSystem, Stdio, String) -> CliOutcome
 
-pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_search(SearchFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken, FS : FileSystem] run_search(SearchFlags, FS, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
 pub fn run_search_defaulted(SearchFlags, Stdio) -> Int32
 
-pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(SearchFlags, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
+pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(SearchFlags, FakeFileSystem, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_update(UpdateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
@@ -458,6 +458,7 @@ pub struct SearchFlags {
   json : Bool
   verbose : Bool
   subdir : String
+  index_dir : String
 }
 
 pub struct Stdio {

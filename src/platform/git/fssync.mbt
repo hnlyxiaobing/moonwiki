@@ -207,3 +207,217 @@ fn i64_at_frame(bytes : Bytes, offset : Int32) -> Int64 {
   }
   acc
 }
+
+// ---------------------------------------------------------------------------
+// Local directory snapshot scan/read (ADR-015)
+// ---------------------------------------------------------------------------
+
+///|
+/// Status returned by the native local-directory existence/directory check.
+const LOCAL_DIR_OK : Int32 = 0
+
+///|
+const LOCAL_DIR_MISSING : Int32 = 1
+
+///|
+const LOCAL_DIR_NOT_DIR : Int32 = 2
+
+///|
+const LOCAL_DIR_ERROR : Int32 = 3
+
+///|
+/// Native scan status codes (mirrored in `stub.c`).
+const LOCAL_SCAN_OK : Int32 = 0
+
+///|
+const LOCAL_SCAN_MISSING : Int32 = 1
+
+///|
+const LOCAL_SCAN_NOT_DIR : Int32 = 2
+
+///|
+const LOCAL_SCAN_ERROR : Int32 = 3
+
+///|
+const LOCAL_SCAN_TOO_LARGE : Int32 = 4
+
+///|
+/// One scanned regular file: repository-relative UTF-8 path (`/` separated),
+/// size in bytes and the 16-hex lowercase FNV-1a digest of its raw bytes.
+priv struct LocalScanEntry {
+  path : String
+  size : Int32
+  digest : String
+}
+
+///|
+/// Complete scan result plus the count of safely skipped unrepresentable /
+/// invalid-path entries.
+priv struct LocalScanResult {
+  entries : Array[LocalScanEntry]
+  skipped : Int32
+}
+
+///|
+/// Failure classes of the synchronous local-directory helpers.
+priv enum LocalFsFailure {
+  LocalFsMissing
+  LocalFsNotDirectory
+  LocalFsTooLarge
+  LocalFsIo
+  LocalFsMalformed
+}
+
+///|
+/// Result of one bounded local file read.
+priv struct LocalReadBytes {
+  content : Array[Byte]
+}
+
+///|
+/// Native synchronous root check: 0 directory, 1 missing, 2 not a directory,
+/// 3 other error. Never follows credentials and echoes no diagnostic text.
+#borrow(root)
+extern "c" fn moonwiki_local_stat(root : Bytes, root_len : Int32) -> Int32 = "moonwiki_local_stat"
+
+///|
+/// Native synchronous recursive scan of a local directory. The framed result is
+/// documented in `stub.c`; paths are sorted UTF-8 relative paths, digests are
+/// the `@local.content_digest_bytes` FNV-1a 64-bit value.
+#borrow(root)
+extern "c" fn moonwiki_local_scan(root : Bytes, root_len : Int32) -> Bytes = "moonwiki_local_scan"
+
+///|
+/// Native synchronous bounded read of one relative file path under `root`.
+#borrow(root, rel)
+extern "c" fn moonwiki_local_read(
+  root : Bytes,
+  root_len : Int32,
+  rel : Bytes,
+  rel_len : Int32,
+  byte_limit : Int32,
+) -> Bytes = "moonwiki_local_read"
+
+///|
+/// Status of a candidate local snapshot root (`Ok` when it is a directory).
+fn local_dir_status(path : String) -> LocalFsFailure? {
+  let encoded = @encoding/utf8.encode(path)
+  let status = moonwiki_local_stat(encoded, encoded.length())
+  match status {
+    LOCAL_DIR_OK => None
+    LOCAL_DIR_MISSING => Some(LocalFsMissing)
+    LOCAL_DIR_NOT_DIR => Some(LocalFsNotDirectory)
+    LOCAL_DIR_ERROR => Some(LocalFsIo)
+    _ => Some(LocalFsIo)
+  }
+}
+
+///|
+/// Scan a local directory with the native synchronous stub.
+fn local_scan_dir(root : String) -> Result[LocalScanResult, LocalFsFailure] {
+  let encoded = @encoding/utf8.encode(root)
+  let frame = moonwiki_local_scan(encoded, encoded.length())
+  if frame.length() < 16 {
+    return Err(LocalFsMalformed)
+  }
+  let status = i32_at_frame(frame, 0)
+  match status {
+    LOCAL_SCAN_OK => ()
+    LOCAL_SCAN_MISSING => return Err(LocalFsMissing)
+    LOCAL_SCAN_NOT_DIR => return Err(LocalFsNotDirectory)
+    LOCAL_SCAN_TOO_LARGE => return Err(LocalFsTooLarge)
+    LOCAL_SCAN_ERROR => return Err(LocalFsIo)
+    _ => return Err(LocalFsMalformed)
+  }
+  let count = i32_at_frame(frame, 4)
+  let skipped = i32_at_frame(frame, 8)
+  let payload_len = i32_at_frame(frame, 12)
+  if count < 0 ||
+    skipped < 0 ||
+    payload_len < 0 ||
+    16 + payload_len > frame.length() {
+    return Err(LocalFsMalformed)
+  }
+  let end = 16 + payload_len
+  let entries : Array[LocalScanEntry] = []
+  let mut off = 16
+  let mut i = 0
+  while i < count {
+    if off + 24 > end {
+      return Err(LocalFsMalformed)
+    }
+    let path_len = i32_at_frame(frame, off)
+    let size = i32_at_frame(frame, off + 4)
+    if path_len <= 0 || size < 0 || off + 24 + path_len > end {
+      return Err(LocalFsMalformed)
+    }
+    let digest_bytes = frame
+      .clamped_view(start=off + 8, end=off + 24)
+      .to_owned()
+    let digest = match decode_utf8_local(digest_bytes) {
+      Some(text) => text
+      None => return Err(LocalFsMalformed)
+    }
+    let path_bytes = frame
+      .clamped_view(start=off + 24, end=off + 24 + path_len)
+      .to_owned()
+    let path = match decode_utf8_local(path_bytes) {
+      Some(text) => text
+      None => return Err(LocalFsMalformed)
+    }
+    entries.push(LocalScanEntry::{ path, size, digest, })
+    off = off + 24 + path_len
+    i = i + 1
+  }
+  Ok(LocalScanResult::{ entries, skipped, })
+}
+
+///|
+/// Bounded synchronous read through the native stub.
+fn local_read_bytes(
+  root : String,
+  rel : String,
+  byte_limit : Int32,
+) -> Result[LocalReadBytes, LocalFsFailure] {
+  let root_bytes = @encoding/utf8.encode(root)
+  let rel_bytes = @encoding/utf8.encode(rel)
+  let frame = moonwiki_local_read(
+    root_bytes,
+    root_bytes.length(),
+    rel_bytes,
+    rel_bytes.length(),
+    byte_limit,
+  )
+  if frame.length() < 12 {
+    return Err(LocalFsMalformed)
+  }
+  let status = i32_at_frame(frame, 0)
+  match status {
+    LOCAL_SCAN_OK => ()
+    LOCAL_SCAN_MISSING => return Err(LocalFsMissing)
+    LOCAL_SCAN_NOT_DIR => return Err(LocalFsNotDirectory)
+    LOCAL_SCAN_TOO_LARGE => return Err(LocalFsTooLarge)
+    LOCAL_SCAN_ERROR => return Err(LocalFsIo)
+    _ => return Err(LocalFsMalformed)
+  }
+  // The truncation flag is derived from the snapshot entry size by the caller
+  // (matching the git cat-file semantics); the native frame still carries it.
+  let _ = i32_at_frame(frame, 4)
+  let data_len = i32_at_frame(frame, 8)
+  if data_len < 0 || 12 + data_len > frame.length() {
+    return Err(LocalFsMalformed)
+  }
+  let content = frame
+    .clamped_view(start=12, end=12 + data_len)
+    .to_owned()
+    .to_array()
+  Ok(LocalReadBytes::{ content, })
+}
+
+///|
+/// Decode bytes as strict UTF-8; `None` on invalid input.
+fn decode_utf8_local(bytes : Bytes) -> String? {
+  Some(@encoding/utf8.decode(bytes)) catch {
+    _ => None
+  }
+}

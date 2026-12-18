@@ -205,6 +205,22 @@ pub fn Snapshot::source_kind(self : Snapshot) -> SourceKind {
 }
 
 ///|
+/// The explicit reason a snapshot has no commit, or `None` when a commit is
+/// present (ADR-015). A local directory is commit-less by construction and is
+/// recorded as `local-directory-no-commit`; a git snapshot whose commit was not
+/// observed is `git-commit-missing`. Never fabricates a commit.
+pub fn Snapshot::commit_reason(self : Snapshot) -> String? {
+  match self.commit {
+    Some(_) => None
+    None =>
+      match self.source_kind {
+        LocalDirectory => Some(LOCAL_DIRECTORY_NO_COMMIT)
+        Git => Some("git-commit-missing")
+      }
+  }
+}
+
+///|
 /// The subdirectory scope; `""` denotes the repository root.
 pub fn Snapshot::subdir(self : Snapshot) -> String {
   self.subdir

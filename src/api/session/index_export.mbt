@@ -355,6 +355,10 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     Ok(info) => info
     Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
   }
+  let manifest = match snapshot.commit_reason() {
+    Some(reason) => manifest.with_commit_reason(reason)
+    None => manifest
+  }
   let manifest = manifest.with_bm25_index(bm25_info)
   Ok(IndexExport::{
     run_id: options.run_id,

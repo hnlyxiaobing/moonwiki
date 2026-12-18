@@ -1,4 +1,10 @@
 ///|
+/// The explicit missing-commit reason recorded for a `LocalDirectory` snapshot
+/// (ADR-015): `commit: "local-directory-no-commit"` in page frontmatter, state,
+/// report and index manifest instead of a fabricated commit.
+pub const LOCAL_DIRECTORY_NO_COMMIT : String = "local-directory-no-commit"
+
+///|
 /// The kind of source a snapshot was taken from.
 ///
 /// `v1` only recognizes Git repositories and local directories. A

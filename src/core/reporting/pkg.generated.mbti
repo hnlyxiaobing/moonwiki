@@ -217,10 +217,12 @@ pub struct IndexManifest {
   embedding_model : String?
   complete : Bool
   bm25_index : Bm25IndexInfo?
+  commit_reason : String?
 }
 pub fn IndexManifest::bm25_index(Self) -> Bm25IndexInfo?
 pub fn IndexManifest::chunk_count(Self) -> Int32
 pub fn IndexManifest::commit(Self) -> String?
+pub fn IndexManifest::commit_reason(Self) -> String?
 pub fn IndexManifest::complete(Self) -> Bool
 pub fn IndexManifest::embedding_model(Self) -> String?
 pub fn IndexManifest::file_count(Self) -> Int32
@@ -232,6 +234,7 @@ pub fn IndexManifest::repo_url(Self) -> String
 pub fn IndexManifest::schema_version(Self) -> Int32
 pub fn IndexManifest::to_json(Self) -> String
 pub fn IndexManifest::with_bm25_index(Self, Bm25IndexInfo) -> Self
+pub fn IndexManifest::with_commit_reason(Self, String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum IndexMode {

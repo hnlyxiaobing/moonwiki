@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub const LOCAL_DIRECTORY_NO_COMMIT : String = "local-directory-no-commit"
+
 pub fn sample_entries() -> Result[Array[FileEntry], ModelError]
 
 pub fn sample_evidence() -> Result[Evidence, ModelError]
@@ -117,6 +119,7 @@ pub struct Snapshot {
 }
 pub fn Snapshot::check_evidence(Self, Evidence) -> Result[Unit, ModelError]
 pub fn Snapshot::commit(Self) -> String?
+pub fn Snapshot::commit_reason(Self) -> String?
 pub fn Snapshot::entries(Self) -> ArrayView[FileEntry]
 pub fn Snapshot::entry_count(Self) -> Int32
 pub fn Snapshot::find_entry(Self, RepoPath) -> FileEntry?

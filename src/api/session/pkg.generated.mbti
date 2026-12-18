@@ -395,6 +395,7 @@ pub fn WorkspaceRecoveryOutcome::label(Self) -> String
 pub(all) struct WorkspaceState {
   schema_version : Int32
   commit : String?
+  commit_reason : String?
   snapshot_id : String
   last_complete_commit : String?
   complete : Bool
@@ -405,7 +406,7 @@ pub(all) struct WorkspaceState {
   citation_policy : WorkspaceCitationPolicy?
   pages : Array[WorkspaceStatePage]
 }
-pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage], citation_policy? : WorkspaceCitationPolicy) -> Result[Self, WorkspaceStateError]
+pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage], citation_policy? : WorkspaceCitationPolicy, commit_reason? : String) -> Result[Self, WorkspaceStateError]
 pub fn WorkspaceState::to_json(Self) -> String
 
 pub(all) struct WorkspaceStateDependency {

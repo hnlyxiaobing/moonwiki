@@ -3,7 +3,7 @@ title: "Ledger Demo：离线引用验收示例"
 slug: "overview"
 order: 1
 generated_at: "1970-01-01T00:00:00Z"
-commit: "local"
+commit: "local-directory-no-commit"
 model: "model-x"
 language: "zh"
 confidence: "high"

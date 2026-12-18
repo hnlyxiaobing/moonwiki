@@ -1344,7 +1344,7 @@ test "citation acceptance: default PageJson generate renders verified line-range
   )
   assert_true(
     markdown.contains(
-      "commit: \"local\"\nmodel: \"model-x\"\nlanguage: \"en\"\nconfidence: \"high\"\n",
+      "commit: \"local-directory-no-commit\"\nmodel: \"model-x\"\nlanguage: \"en\"\nconfidence: \"high\"\n",
     ),
     msg="commit/model/language/confidence are system injected",
   )

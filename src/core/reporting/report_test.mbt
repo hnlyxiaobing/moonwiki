@@ -28,6 +28,15 @@ test "local-directory report serializes a null commit" {
     None => ()
   }
   assert_true(report.to_json().contains("\"commit\":null"), msg="null commit")
+  // ADR-015: the absent commit is explained explicitly (never fabricated).
+  match report.commit_reason() {
+    Some(reason) =>
+      assert_true(
+        reason == "local-directory-no-commit",
+        msg="commit reason: " + reason,
+      )
+    None => abort("fixture: local report must carry commit_reason")
+  }
 }
 
 ///|

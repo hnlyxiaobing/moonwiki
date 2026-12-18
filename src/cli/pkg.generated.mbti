@@ -222,6 +222,8 @@ pub fn run_search_defaulted(SearchFlags, Stdio) -> Int32
 
 pub fn[G : @spi.GitAccess, M, E] run_search_json_capture(SearchFlags, FakeFileSystem, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
 
+pub fn[G : @spi.GitAccess, M, E] run_search_real(SearchFlags, @session.Session[G, M, E], RealFileSystem, Stdio) -> CliOutcome
+
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_update(UpdateFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
 pub fn run_update_cli(UpdateFlags, Stdio) -> Int32

@@ -57,11 +57,39 @@ test "index manifest JSON is complete and deterministic" {
   for key in keys {
     assert_true(first.contains(key), msg="missing " + key)
   }
-  // ADR-020: `bm25_index` is an additive key appended last (`null` when absent).
+  // ADR-020/ADR-015: `bm25_index` and the additive `commit_reason` are appended
+  // last (`null` when absent / when a commit is present).
   assert_true(
-    first.has_suffix(",\"complete\":true,\"bm25_index\":null}"),
-    msg="bm25_index additive key last: " + first,
+    first.has_suffix(
+      ",\"complete\":true,\"bm25_index\":null,\"commit_reason\":null}",
+    ),
+    msg="bm25_index and commit_reason additive keys last: " + first,
   )
+  match manifest_commit_reason(first) {
+    Some(value) =>
+      abort("fixture: git manifest must not carry commit_reason: " + value)
+    None => ()
+  }
+}
+
+///|
+/// Extract the additive commit_reason string from an index manifest JSON blob
+/// (`None` for JSON null).
+fn manifest_commit_reason(json : String) -> String? {
+  if json.has_suffix(",\"commit_reason\":null}") {
+    return None
+  }
+  let marker = ",\"commit_reason\":\""
+  match json.find(marker) {
+    Some(index) => {
+      let rest = json[index + marker.length():].to_owned()
+      match rest.find("\"") {
+        Some(end) => Some(rest[:end].to_owned())
+        None => None
+      }
+    }
+    None => None
+  }
 }
 
 ///|
@@ -94,9 +122,9 @@ test "index manifest records prebuilt bm25 store info additively (ADR-020)" {
   let json = manifest.to_json()
   assert_true(
     json.has_suffix(
-      ",\"complete\":true,\"bm25_index\":{\"format_version\":1,\"chunk_count\":10,\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true}}",
+      ",\"complete\":true,\"bm25_index\":{\"format_version\":1,\"chunk_count\":10,\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true},\"commit_reason\":null}",
     ),
-    msg="bm25_index serialized at the end: " + json,
+    msg="bm25_index serialized before the additive commit_reason: " + json,
   )
   // The base `make` contract stays additive: no bm25_index summary by default.
   match bm25_manifest().bm25_index() {
@@ -156,6 +184,26 @@ test "hybrid index requires and serializes an embedding model" {
   )
   assert_true(json.contains("\"commit\":null"), msg="local commit")
   assert_true(json.contains("\"complete\":false"), msg="incomplete flag")
+  // ADR-015: attaching the derived missing-commit reason is additive and keeps
+  // `commit: null` honest (no fabricated SHA).
+  let local_manifest = manifest.with_commit_reason("local-directory-no-commit")
+  match local_manifest.commit_reason() {
+    Some(reason) =>
+      assert_true(
+        reason == "local-directory-no-commit",
+        msg="local directory reason: " + reason,
+      )
+    None => abort("fixture: reason must be recorded")
+  }
+  let local_json = local_manifest.to_json()
+  assert_true(
+    local_json.contains("\"commit\":null"),
+    msg="local index commit stays null: " + local_json,
+  )
+  assert_true(
+    local_json.has_suffix(",\"commit_reason\":\"local-directory-no-commit\"}"),
+    msg="local index records the explicit commit_reason: " + local_json,
+  )
 }
 
 ///|

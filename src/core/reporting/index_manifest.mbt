@@ -133,6 +133,9 @@ pub struct IndexManifest {
   embedding_model : String?
   complete : Bool
   bm25_index : Bm25IndexInfo?
+  /// Additive ADR-015 reason for an absent commit (`local-directory-no-commit`
+  /// for a local directory). `None` when a commit is present or unknown.
+  commit_reason : String?
 }
 
 ///|
@@ -205,6 +208,7 @@ pub fn IndexManifest::make(
     embedding_model,
     complete,
     bm25_index: None,
+    commit_reason: None,
   })
 }
 
@@ -227,7 +231,19 @@ pub fn IndexManifest::with_bm25_index(
     embedding_model: self.embedding_model,
     complete: self.complete,
     bm25_index: Some(info),
+    commit_reason: self.commit_reason,
   }
+}
+
+///|
+/// Attach the explicit missing-commit reason (additive, ADR-015). Called by the
+/// index export with the snapshot's derived reason so a local-directory index
+/// records `local-directory-no-commit` instead of a bare null commit.
+pub fn IndexManifest::with_commit_reason(
+  self : IndexManifest,
+  reason : String,
+) -> IndexManifest {
+  { ..self, commit_reason: Some(reason), }
 }
 
 ///|
@@ -298,6 +314,13 @@ pub fn IndexManifest::bm25_index(self : IndexManifest) -> Bm25IndexInfo? {
 }
 
 ///|
+/// The explicit missing-commit reason, or `None` when the manifest carries a
+/// commit (additive, ADR-015).
+pub fn IndexManifest::commit_reason(self : IndexManifest) -> String? {
+  self.commit_reason
+}
+
+///|
 /// Serialize the manifest to deterministic JSON with a fixed field order.
 pub fn IndexManifest::to_json(self : IndexManifest) -> String {
   let mut out = "{"
@@ -314,6 +337,9 @@ pub fn IndexManifest::to_json(self : IndexManifest) -> String {
     json_optional_string(self.embedding_model)
   out = out + ",\"complete\":" + self.complete.to_string()
   out = out + ",\"bm25_index\":" + bm25_index_json(self.bm25_index)
+  // Additive ADR-015 member appended last: `null` when a commit is present,
+  // `local-directory-no-commit` for a commit-less local-directory index.
+  out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
   out + "}"
 }
 

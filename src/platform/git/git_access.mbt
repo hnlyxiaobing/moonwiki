@@ -21,7 +21,11 @@
 struct PreparedSnapshot {
   id : String
   repo_dir : String
-  commit : String
+  /// `None` for a local-directory snapshot (never a fabricated commit).
+  commit : String?
+  /// Set for a local-directory snapshot: the root `read` resolves files under
+  /// (validated relative paths only).
+  local_root : String?
   snapshot : @model.Snapshot
   blobs : Array[BlobRecord]
 }
@@ -120,7 +124,13 @@ pub fn GitCliAccess::resolved_commit(
   snapshot : @spi.SnapshotHandle,
 ) -> Result[String, @spi.SpiError] {
   match lookup(self, snapshot.snapshot_id()) {
-    Some(p) => Ok(p.commit)
+    Some(p) =>
+      match p.commit {
+        Some(commit) => Ok(commit)
+        // ADR-015: a local directory snapshot has no commit; never fabricate
+        // one for diagnostics either.
+        None => Err(@spi.Provider("local directory snapshot has no commit"))
+      }
     None => Err(@spi.SnapshotNotFound(snapshot.snapshot_id()))
   }
 }
@@ -170,12 +180,113 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   }
   let commit = match resolve_commit_revision(self.runner, repo_dir, "HEAD") {
     Ok(commit) => commit
-    Err(e) => return Err(e)
+    Err(git_err) => {
+      if cancel.is_cancelled() {
+        return Err(@spi.Cancelled)
+      }
+      // ADR-015: a non-git local directory degrades to a content-addressed
+      // local snapshot (no commit, SourceKind::LocalDirectory). A missing or
+      // non-directory path and a directory with revision selectors are explicit
+      // source errors, not misleading provider (exit 7) failures. A directory
+      // with a `.git` entry is treated as a (possibly damaged) git repository
+      // and keeps the original redacted git diagnostic; bare repositories
+      // succeed in `rev-parse` above.
+      match local_dir_status(repo_dir) {
+        Some(LocalFsMissing) =>
+          return Err(@spi.PathNotFound(local_diagnostic_path(repo_dir)))
+        Some(LocalFsNotDirectory) =>
+          return Err(
+            @spi.InvalidSource(
+              "local path is not a directory: " +
+              local_diagnostic_path(repo_dir),
+            ),
+          )
+        Some(LocalFsIo) =>
+          return Err(
+            @spi.InvalidSource(
+              "local directory is not readable: " +
+              local_diagnostic_path(repo_dir),
+            ),
+          )
+        Some(LocalFsTooLarge | LocalFsMalformed) =>
+          return Err(local_scan_error(repo_dir, LocalFsIo))
+        None => ()
+      }
+      if local_git_marker_exists(repo_dir) {
+        return Err(git_err)
+      }
+      if source.branch() != None ||
+        source.tag() != None ||
+        source.commit() != None {
+        return Err(
+          @spi.InvalidSource(
+            "branch/tag/commit selection requires a git repository; the local path is a non-git directory",
+          ),
+        )
+      }
+      return prepare_local_directory(self, repo_dir, subdir, policy, cancel)
+    }
   }
   if cancel.is_cancelled() {
     return Err(@spi.Cancelled)
   }
   snapshot_from_commit(self, repo_dir, commit, subdir, policy, cancel)
+}
+
+///|
+/// `true` when `<root>/.git` exists (directory or worktree file). Used to keep
+/// a damaged git repository on the git error path instead of treating it as a
+/// plain local directory.
+fn local_git_marker_exists(root : String) -> Bool {
+  let marker = if root.has_suffix("/") || root.has_suffix("\\") {
+    root + ".git"
+  } else {
+    root + "/.git"
+  }
+  fs_exists(marker)
+}
+
+///|
+/// Build and publish a local-directory snapshot (ADR-015) with cancellation
+/// observed before and after the synchronous scan.
+fn[T : @spi.CancellationToken] prepare_local_directory(
+  self : GitCliAccess,
+  repo_dir : String,
+  subdir : String,
+  policy : @spi.InventoryPolicy,
+  cancel : T,
+) -> Result[@spi.SnapshotHandle, @spi.SpiError] {
+  if cancel.is_cancelled() {
+    return Err(@spi.Cancelled)
+  }
+  let built = match build_local_snapshot(repo_dir, subdir, policy) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  if cancel.is_cancelled() {
+    return Err(@spi.Cancelled)
+  }
+  let (blobs, snapshot, skipped) = built
+  if skipped > 0 {
+    self.warnings.push(
+      "local directory scan skipped " +
+      skipped.to_string() +
+      " entries with unsupported names",
+    )
+  }
+  let snapshot_id = snapshot.snapshot_id()
+  self.prepared.push(PreparedSnapshot::{
+    id: snapshot_id,
+    repo_dir,
+    commit: None,
+    local_root: Some(repo_dir),
+    snapshot,
+    blobs,
+  })
+  match @spi.SnapshotHandle::make(snapshot_id) {
+    Ok(handle) => Ok(handle)
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -277,7 +388,8 @@ fn[T : @spi.CancellationToken] snapshot_from_commit(
   self.prepared.push(PreparedSnapshot::{
     id: snapshot_id,
     repo_dir,
-    commit,
+    commit: Some(commit),
+    local_root: None,
     snapshot,
     blobs,
   })
@@ -366,6 +478,25 @@ pub fn GitCliAccess::read(
   let blob = match find_blob(prepared.blobs, path) {
     Some(b) => if b.eligible { b } else { return Err(@spi.PathNotFound(path)) }
     None => return Err(@spi.PathNotFound(path))
+  }
+  match prepared.local_root {
+    Some(root) => {
+      // ADR-015: local directory snapshots read from the scanned root with the
+      // same bounded/truncated semantics as the git cat-file path; truncation
+      // follows the snapshot entry size.
+      let read = match local_read_bytes(root, path, byte_limit) {
+        Ok(value) => value
+        Err(failure) => return Err(local_read_error(path, failure))
+      }
+      let truncated = blob.size > byte_limit
+      let content = if read.content.length() > byte_limit {
+        read.content.clamped_view(end=byte_limit).to_owned()
+      } else {
+        read.content
+      }
+      return Ok(@spi.ReadOutput::make(content, truncated))
+    }
+    None => ()
   }
   let content = match
     run_git(self.runner, ["-C", prepared.repo_dir, "cat-file", "blob", blob.oid]) {

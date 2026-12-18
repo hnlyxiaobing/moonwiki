@@ -21,7 +21,10 @@ fn state_min_json() -> String {
   "\"prompt_version\":\"page-json@1\",\"index_schema\":1," +
   // ADR-016: canonical state now emits the additive citation_policy member
   // (null when no policy was recorded); older files without it still decode.
-  "\"citation_policy\":null,\"pages\":{}}"
+  "\"citation_policy\":null," +
+  // ADR-015: canonical state also emits the additive commit_reason member
+  // (null when the reason is unknown/not recorded); older files still decode.
+  "\"commit_reason\":null,\"pages\":{}}"
 }
 
 ///|
@@ -311,6 +314,11 @@ test "a complete generate builds a complete, deterministic canonical state" {
   assert_true(state.complete, msg="complete run -> complete state")
   assert_true(state.last_complete_commit == None, msg="local dir has no commit")
   assert_true(state.commit == None, msg="local dir has no commit")
+  // ADR-015: the state records the explicit missing-commit reason additively.
+  assert_true(
+    state.commit_reason == Some("local-directory-no-commit"),
+    msg="local dir state records commit_reason=local-directory-no-commit",
+  )
   assert_true(
     report.output_format == @session.OutputFormat::PageJson,
     msg="the default generate runs the PageJson protocol",
@@ -801,9 +809,14 @@ test "citation policy is additive: old state decodes without it, canonical write
   )
   // The canonical writer always emits the additive member (null when absent).
   let canonical = state.to_json()
+  // ADR-015 adds the additive `commit_reason` member between citation_policy
+  // and pages, so the canonical sequence now carries both members.
   assert_true(
-    canonical.contains(",\"citation_policy\":null,\"pages\":{"),
-    msg="canonical state emits citation_policy:null: " + canonical,
+    canonical.contains(
+      ",\"citation_policy\":null,\"commit_reason\":null,\"pages\":{",
+    ),
+    msg="canonical state emits citation_policy:null and commit_reason:null: " +
+      canonical,
   )
   let reparsed = match @session.parse_workspace_state(canonical) {
     Ok(value) => value
@@ -847,7 +860,9 @@ test "citation policy round-trips with a fixed canonical key order" {
     "\"generation_policy_hash\":\"policy\",\"prompt_version\":\"page-json@1\"," +
     "\"index_schema\":1,\"citation_policy\":{\"mode\":\"remote\"," +
     "\"output_dir_depth\":2,\"remote_base\":\"https://host/org/repo\"," +
-    "\"resolved_commit\":\"abc123\",\"min_source_citation_ratio_bps\":7500},\"pages\":{}}"
+    "\"resolved_commit\":\"abc123\",\"min_source_citation_ratio_bps\":7500}," +
+    // ADR-015 additive commit_reason (null when a commit is present).
+    "\"commit_reason\":null,\"pages\":{}}"
   inspect(state.to_json(), content=expected)
   let decoded = match @session.parse_workspace_state(expected) {
     Ok(value) => value

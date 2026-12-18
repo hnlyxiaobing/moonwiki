@@ -58,13 +58,14 @@ cli:          8 passed, 0 failed
   * 传 `--force`：exit 0、重生成覆盖人工页、页面 == `expected/overview.md`、state 写新 token；
 - app 层 `update_incremental` 保留旧协议下人工修改（warning + pending）的语义不变；
   CLI 持久化层在其上增加了上述 `--force` 门禁（ADR-010 §G）；
-- CLI 默认生成页面与 `expected/overview.md` 逐字节一致（96 行 / 6,232 字节，全文校验和
-  `353507217`、正文 `716832083`），干净页 strict 与普通 validate 均 exit 0。
+- CLI 默认生成页面与 `expected/overview.md` 逐字节一致（96 行 / 6,252 字节，全文校验和
+  `539023231`、正文 `716832083`；ADR-015 本地目录 commit 缺失标记为
+  `local-directory-no-commit`），干净页 strict 与普通 validate 均 exit 0。
 
 ## 2. 固定输出片段（`expected/overview.md`）
 
 默认 `--out wiki` 时页面落在 `wiki/overview/overview.md`，相对引用前缀为 `../../`。
-以下为期望页面中的关键行（完整 96 行、6,232 字节见 `expected/overview.md`）：
+以下为期望页面中的关键行（完整 96 行、6,252 字节见 `expected/overview.md`）：
 
 ```markdown
 > **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)、[README.md:L1-L6](../../README.md#L1-L6)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
@@ -87,7 +88,7 @@ Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之�
 ```
 
 页面 frontmatter 由系统注入：`title` / `slug: "overview"` / `order` / `generated_at`
-（确定性占位）/ `commit: "local"` / `model` / `language` / `confidence: "high"` /
+（确定性占位）/ `commit: "local-directory-no-commit"`（ADR-015 本地目录无 commit）/ `model` / `language` / `confidence: "high"` /
 `sources`（按路径排序的 7 个已引用文件）。
 
 ## 3. README 30 秒 demo：把夹具作为输入仓库

@@ -57,7 +57,7 @@ scripts/testdata/citation_acceptance/
 | `src/storage.mbt` | 30 | 516 | `607652512` |
 | `src/report.mbt` | 18 | 468 | `431926559` |
 | `src/entry.mbt` | 12 | 335 | `545367464` |
-| `expected/overview.md` | 96 | 6232 | `353507217`（正文 `716832083`） |
+| `expected/overview.md` | 96 | 6252 | `539023231`（正文 `716832083`；ADR-015 本地目录 `commit: "local-directory-no-commit"`） |
 
 校验和为多项式滚动哈希：对每个 Unicode 标量值 `h = (h * 131 + (code + 128)) mod 1_000_000_007`。
 

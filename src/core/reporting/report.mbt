@@ -1295,14 +1295,7 @@ pub fn Report::to_json(self : Report) -> String {
 /// Derive the explicit reason a snapshot has no commit. Never fabricates a
 /// commit: a local directory is commit-less by definition.
 fn snapshot_commit_reason(snapshot : @model.Snapshot) -> String? {
-  match snapshot.commit() {
-    Some(_) => None
-    None =>
-      match snapshot.source_kind() {
-        @model.SourceKind::LocalDirectory => Some("local-directory-no-commit")
-        @model.SourceKind::Git => Some("git-commit-missing")
-      }
-  }
+  snapshot.commit_reason()
 }
 
 ///|

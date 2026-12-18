@@ -1737,6 +1737,18 @@ pub fn[G : @spi.GitAccess, M, E] run_validate_fake(
 }
 
 ///|
+/// Test-only: run `search` against the real file system (for example a
+/// non-git local directory workspace). Uses the default control (no model).
+pub fn[G : @spi.GitAccess, M, E] run_search_real(
+  f : SearchFlags,
+  session : @session.Session[G, M, E],
+  fs : RealFileSystem,
+  io : Stdio,
+) -> CliOutcome {
+  run_search(f, fs, session, io, make_control())
+}
+
+///|
 /// Test-only entry point for the persisting generate runner: an executable
 /// package does not export its `FileSystem` impl to blackbox tests, so the
 /// wrapper lives here (where the impl is in scope) and takes `FakeFileSystem`

@@ -812,6 +812,10 @@ pub(all) struct WorkspaceState {
   schema_version : Int32
   /// The target/current commit of the run; None for a local-directory source.
   commit : String?
+  /// Additive ADR-015 reason for an absent commit (`local-directory-no-commit`
+  /// when the snapshot source is a local directory). `None` when a commit is
+  /// present, for legacy state files without the field, or when unknown.
+  commit_reason : String?
   /// The inventory snapshot identity the recorded pages were generated from.
   snapshot_id : String
   /// The last commit at which a complete generation was published.
@@ -1160,6 +1164,7 @@ pub fn WorkspaceState::make(
   index_schema : Int32,
   pages : Array[WorkspaceStatePage],
   citation_policy? : WorkspaceCitationPolicy,
+  commit_reason? : String,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   if schema_version != workspace_state_schema_version {
     return Err(FutureSchemaVersion(schema_version))
@@ -1211,6 +1216,15 @@ pub fn WorkspaceState::make(
       }
     None => ()
   }
+  match commit_reason {
+    Some(value) =>
+      if !state_clean_token(value) {
+        return Err(
+          InvalidField("commit_reason is empty or contains control characters"),
+        )
+      }
+    None => ()
+  }
   let sorted = pages.copy()
   sorted.sort_by(fn(a, b) { a.page_id.compare(b.page_id) })
   let mut index = 1
@@ -1251,6 +1265,7 @@ pub fn WorkspaceState::make(
   Ok(WorkspaceState::{
     schema_version,
     commit,
+    commit_reason,
     snapshot_id,
     last_complete_commit,
     complete,
@@ -1308,6 +1323,9 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   out = out +
     ",\"citation_policy\":" +
     state_citation_policy_json(self.citation_policy)
+  // Additive ADR-015 member: explicit missing-commit reason (`null` when a
+  // commit is present or the reason is unknown); old state without it decodes.
+  out = out + ",\"commit_reason\":" + state_json_optional(self.commit_reason)
   out = out + ",\"pages\":{"
   let mut first_page = true
   for page in self.pages {
@@ -1873,6 +1891,11 @@ fn state_decode_root(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let commit_reason = match
+    state_optional_string(fields, "commit_reason", "workspace state") {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let pages = match state_decode_pages(fields) {
     Ok(value) => value
     Err(e) => return Err(e)
@@ -1889,6 +1912,7 @@ fn state_decode_root(
     index_schema,
     pages,
     citation_policy?,
+    commit_reason?,
   )
 }
 
@@ -2053,6 +2077,7 @@ pub fn generate_workspace_state(
     state_committed,
   )
   let commit = report.snapshot.commit()
+  let commit_reason = report.snapshot.commit_reason()
   let last_complete_commit = if complete {
     commit
   } else {
@@ -2164,6 +2189,7 @@ pub fn generate_workspace_state(
     workspace_state_index_schema,
     pages,
     citation_policy?,
+    commit_reason?,
   )
 }
 
@@ -2373,6 +2399,7 @@ pub fn workspace_state_from_update(
     state_committed,
   )
   let commit = report.snapshot.commit()
+  let commit_reason = report.snapshot.commit_reason()
   let last_complete_commit = if complete {
     commit
   } else {
@@ -2440,5 +2467,6 @@ pub fn workspace_state_from_update(
     workspace_state_index_schema,
     pages,
     citation_policy?,
+    commit_reason?,
   )
 }

@@ -162,24 +162,26 @@ test "max_bytes cap is an explicit provider error" {
 }
 
 ///|
-test "non-repository input maps to a redacted provider error" {
-  let (access, _) = scripted_access([
+test "missing local path maps to PathNotFound (ADR-015)" {
+  // ADR-015: a missing local directory is no longer reported as a git
+  // provider (exit 7) failure; the git plumbing still runs first, then the
+  // missing path becomes an explicit PathNotFound. Redacted/flattened git
+  // diagnostics for a directory with a `.git` marker live in
+  // `local_dir_wbtest.mbt` ("wlocal errors").
+  let (access, calls) = scripted_access([
     fail_step(
       "rev-parse", "fatal: not a git repository: https://user:pw@example.com/r\n",
       128,
     ),
   ])
   match access.prepare(local_source("repo", ""), allow_all(), token()) {
-    Ok(_) => assert_true(false, msg="non-repository must fail")
+    Ok(_) => assert_true(false, msg="missing local path must fail")
     Err(e) => {
-      assert_true(e.message().contains("rev-parse failed"), msg=e.message())
+      assert_true(e.message().contains("path not found"), msg=e.message())
       assert_true(!e.message().contains("pw@"), msg=e.message())
-      assert_true(
-        e.message().contains("https://***@example.com/r"),
-        msg=e.message(),
-      )
     }
   }
+  assert_true(calls.length() == 1, msg="git rev-parse was attempted first")
 }
 
 ///|
@@ -253,17 +255,20 @@ test "cancellation during ls-tree stops before publishing a snapshot" {
 }
 
 ///|
-test "diagnostics are flattened and control characters removed" {
+test "missing local path diagnostics stay single-line without control chars (ADR-015)" {
+  // ADR-015: a missing local path is PathNotFound (no git stderr echoed).
+  // Flattened/redacted git stderr for a directory carrying `.git` is asserted
+  // by the whitebox test `wlocal errors` in local_dir_wbtest.mbt.
   let (access, _) = scripted_access([
     fail_step("rev-parse", "fatal\u{1b}[31mboom\nsecond\u{0}line", 128),
   ])
   match access.prepare(local_source("repo", ""), allow_all(), token()) {
-    Ok(_) => assert_true(false, msg="non-repository must fail")
+    Ok(_) => assert_true(false, msg="missing local path must fail")
     Err(e) => {
       assert_true(!e.message().contains("\u{1b}"), msg="no ANSI escape")
       assert_true(!e.message().contains("\n"), msg="single line")
       assert_true(!e.message().contains("\u{0}"), msg="no NUL")
-      assert_true(e.message().contains("boom"), msg=e.message())
+      assert_true(e.message().contains("path not found"), msg=e.message())
     }
   }
 }

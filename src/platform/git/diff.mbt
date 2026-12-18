@@ -30,6 +30,15 @@ pub fn GitCliAccess::compare(
       @spi.Provider("compare requires snapshots from the same repository"),
     )
   }
+  let (prev_commit, cur_commit) = match (prev.commit, cur.commit) {
+    (Some(a), Some(b)) => (a, b)
+    _ =>
+      return Err(
+        @spi.Provider(
+          "compare requires git commits; a local directory snapshot has none",
+        ),
+      )
+  }
   let out = match
     run_git(self.runner, [
       "-C",
@@ -37,8 +46,8 @@ pub fn GitCliAccess::compare(
       "diff",
       "--name-status",
       "-z",
-      prev.commit,
-      cur.commit,
+      prev_commit,
+      cur_commit,
     ]) {
     Ok(o) => o
     Err(e) => return Err(e)
@@ -145,6 +154,15 @@ pub fn GitCliAccess::churn(
     Some(p) => p
     None => return Err(@spi.SnapshotNotFound(snapshot.snapshot_id()))
   }
+  let prepared_commit = match prepared.commit {
+    Some(commit) => commit
+    None =>
+      return Err(
+        @spi.Provider(
+          "churn requires a git commit; a local directory snapshot has none",
+        ),
+      )
+  }
   let out = match
     run_git(self.runner, [
       "-C",
@@ -154,7 +172,7 @@ pub fn GitCliAccess::churn(
       "--name-only",
       "-z",
       "--format=",
-      prepared.commit,
+      prepared_commit,
     ]) {
     Ok(o) => o
     Err(e) => return Err(e)

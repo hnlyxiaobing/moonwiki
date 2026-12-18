@@ -3025,11 +3025,18 @@ fn render_ir_page(
   page_plan : @plan.PagePlan,
   resolver : @document.LinkResolver,
 ) -> Result[(String, @document.RenderContext), String] {
-  // LocalDirectory snapshots have no commit; a stable placeholder keeps the
-  // frontmatter honest instead of claiming a commit the inventory never saw.
+  // ADR-015: a LocalDirectory snapshot has no commit; never fabricate one.
+  // The explicit `local-directory-no-commit` marker keeps the frontmatter
+  // honest (legacy hand-authored pages with `commit: "local"` remain readable
+  // because the field is still a printable single line).
   let commit = match snapshot.commit() {
-    Some(value) => if value.length() > 0 { value } else { "local" }
-    None => "local"
+    Some(value) =>
+      if value.length() > 0 {
+        value
+      } else {
+        @model.LOCAL_DIRECTORY_NO_COMMIT
+      }
+    None => @model.LOCAL_DIRECTORY_NO_COMMIT
   }
   let generated_at = if options.generated_at.length() > 0 {
     options.generated_at

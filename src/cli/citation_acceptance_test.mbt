@@ -41,7 +41,9 @@ const CA_CLI_BASE : String = "scripts/testdata/citation_acceptance/"
 const CA_CLI_LEDGER_LINK : String = "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)"
 
 ///|
-const CA_CLI_EXPECTED_CHECKSUM : String = "353507217"
+// ADR-015: local-directory pages record `commit: "local-directory-no-commit"`
+// instead of the earlier ambiguous `commit: "local"` (body checksum unchanged).
+const CA_CLI_EXPECTED_CHECKSUM : String = "539023231"
 
 ///|
 /// ADR-014: README.md is split on ATX headings, so the cited section is
@@ -476,10 +478,10 @@ test "citation acceptance CLI: on-disk fixture and expected page match the fixed
       " != 96",
   )
   assert_true(
-    ca_cli_bytes(expected).length() == 6232,
+    ca_cli_bytes(expected).length() == 6252,
     msg="expected page bytes " +
       ca_cli_bytes(expected).length().to_string() +
-      " != 6232",
+      " != 6252",
   )
   assert_true(
     ca_cli_checksum(expected) == CA_CLI_EXPECTED_CHECKSUM,

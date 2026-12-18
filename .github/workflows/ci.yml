@@ -82,15 +82,11 @@ jobs:
             echo "::warning::Installed toolchain differs from the pinned ${MOON_VERSION} (see versions above); the gate still runs."
           fi
 
-      - name: Gate (fmt --check, check --deny-warn, test, dependency audit)
+      - name: Gate (sync, fmt --check, check --deny-warn, test, dep audit + self-test, L4 bench)
         shell: bash
         run: |
           set -euo pipefail
           moon run scripts/gate.mbtx
-
-      - name: Audit self-test
-        shell: bash
-        run: moon run scripts/audit_deps.mbtx --self-test
 
       - name: Native build
         shell: bash

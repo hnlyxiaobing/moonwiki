@@ -5,7 +5,7 @@
 ## 1. 快照
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.6**；`0.1.6` 为生成提示词页内契约声明与扣留诊断修复（详见 §4 新增条目），已于 2026-12-16 发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry 200 OK：version `0.1.6`、PUBLIC、checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.6` 验证 `mw version` = `moonwiki 0.1.6`）；上一已发布版本为 `0.1.5`（ADR-010 引用契约，checksum `c094c534136176ee7b240376744fa0179d6258aabede3336739966e9d0479f7a`；0.1.4 提交 `8913687`）。尚未打 tag、未上传 GitHub Release 附件；2026-12-16 已通过 `workflow_dispatch` 跑通三平台 release 构建/自检 dry run（run `49795075522`：`build-linux-x86_64` / `build-macos-arm64` / `build-windows-x86_64` / `checksums` 成功，`publish` 按设计跳过），tag 推送后由 `publish` job 自动创建/更新 Release。
-- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（新增 L4 离线基准阈值步骤；覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
+- 门禁（隔离 TEMP）：`moon fmt --check` PASS、`moon check --deny-warn` PASS（仅既有 main-package 测试结构提示）、`moon test` **1813 passed / 0 failed**、`moon run scripts/gate.mbtx` **PASS**（含技能副本同步、依赖审计自测与 L4 离线基准阈值步骤；覆盖率棘轮未传 `--coverage-max`，SKIP）、`moon run scripts/audit_deps.mbtx` **24 packages / 0 violations**。
 - 本地发布候选归档（历史记录：0.1.5 的 Windows x86_64 归档）：`moon run scripts/release.mbtx -- all` PASS；归档 `mw-0.1.5-windows-x86_64.zip`（1,126,923 字节），`SHA256SUMS` 为 `c4ad45bf81d7e0c89ca6b231ae9ff0617f88c0d6929a406dcd5572d5edc7b14f  mw-0.1.5-windows-x86_64.zip`（WP5 首次本地构建；整合后主工作区复跑 `release.mbtx -- all` 再次 PASS，`SHA256SUMS` 为 `ebc2e41268c059092ee10232a21b073f3e13898e54939a799c915bef8f8e84a6  mw-0.1.5-windows-x86_64.zip`；zip 条目含构建时间戳，归档大小与摘要均可能随重建略有变化（已观测 1,126,923/1,126,924 字节），发布/核对以实际产物与 `SHA256SUMS` 为准）；自检解压后 `mw version` 输出 `moonwiki 0.1.5`、fixture 离线 `generate --dry-run --json` 通过（`plan_total=2`）且未写 fixture。0.1.6 的本地归档与 GitHub Release 附件尚未生成（发布以 mooncakes 为准，二进制归档待推 tag）。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --max-pages 30 --json`，文档写入后重跑）：exit 0，`eligible_files=636`、`pages_total=25`、`plan_total=25`、`plan_included=25`、`warnings=[]`。
 - 默认 auto 页数上限（18 页）仍会报 `package visibility` 覆盖不足警告；未传 `--allow-partial` 时 `plan_included < plan_total` 返回 exit 4，这是既有规格行为。
@@ -168,9 +168,9 @@
 ## 7. 下一步（按优先级）
 
 1. **0.1.6 发布收尾（P1）**：mooncakes 0.1.6 已于 2026-12-16 发布（提示词页内契约声明 + 扣留诊断）；剩余：打 tag 触发三平台 release CI 与自动 GitHub Release 发布（0.1.6 二进制归档尚未生成/上传）；发布后/升级前在干净环境复跑 `moon run scripts/gate.mbtx` 与 `moon run scripts/release.mbtx -- all`。
-2. **真实模型通过率收敛（P0）**：针对 §4 真实运行的三类残余失败分别处理——为 `malformed-json` 增加截断诊断（`finish_reason=length`）并按页面契约设置可配置的单次输出预算；在提示词中显式禁止正文出现 `#L`/行号形状文本与裸 evidence id（`citation_id_leaked`）；评估小证据作用域（如 `src/mw`）的字数下限豁免口径。完成后用同一仓库复跑并记录通过率。
-3. **L4 真实基准（P0）**：固定 3 个仓库（含本仓库）×固定 commit×固定模型，跑 `mw generate` 与 `mw validate --strict`，度量页面契约通过率、渲染引用审计通过率、引用行号准确率、质量 rubric、断言支持度、成本与延迟；同步把这些指标纳入发布候选门槛。
-4. **契约与规划器增强（P0/P1，需产品裁决）**：章节内容最低要求与占位占比阈值；Architecture 在根清单仓库的产出方式；Flow/Api/Config/Ops/Testing/Glossary/Faq/Coverage/Index 规划器；`mw validate --strict` 接入 CI 发布流程。
+2. **真实模型通过率复跑（P0，需授权）**：ADR-012 已完成离线修复（`truncated-output` 截断诊断、单页输出预算 `--max-output-tokens`、提示词禁用裸 id/行号形状、小作用域字数按可用源数缩放、空壳页阻断）；下一步需用户授权 + 预算上限，显式传 `--max-output-tokens`（如 8192）在同一仓库复跑，记录 `truncated-output`/HTTP 400 计数、通过率与页面字数分布。
+3. **L4 真实基准（P0，需授权）**：离线 runner 与阈值已接入 gate（ADR-012 §F）；下一步固定 3 个仓库（含本仓库）×固定 commit×固定模型，跑 `mw generate` 与 `mw validate --strict`，度量页面契约通过率、渲染引用审计通过率、引用行号准确率、质量 rubric、断言支持度、成本与延迟，并记录 repowiki 同口径对比与人工抽样。
+4. **契约与发布流程增强（P1，需产品裁决）**：契约进一步细化（如逐章主题要求）；`mw validate --strict` 接入 CI/发布候选流程；根清单仓库 Architecture 的替代路径（ADR-012 §E 裁决不额外产出独立 Architecture 页）。
 5. **结构与证据增强（P1）**：厚包按子目录/符号簇拆分；长文档按章节/符号边界切块与符号表/引用图抽取；结构图从“兜底”升级为系统定结构、模型填标签；P-22/P-23/P-27 清单/配置过滤规则。
 6. **性能第二批（P1，均需先裁决）**：G-BULK Git 批量读取（含契约/管道安全设计）；G-HANDOFF 索引复用（先统一 index 与 generate 的 inventory 策略）；G-MODEL 有界模型并发（需运行时不崩溃验证）；C0 `EmptyLanguage` 静默跳过修复；Q1 按页上下文范围；补齐渲染引用审计的性能基线与大页面基准。
 7. **v0.2 规划**：embedding/hybrid（按 [decisions.md](decisions.md) ADR-001 的五条前置清单）；VS Code 插件（稳定 CLI + NDJSON）；MCP（v0.3）；thin pages / 六因子评分 / coverage 范围口径；非 Git 本地目录支持；`--force`/人工修改体验；发布签名与包管理器分发。

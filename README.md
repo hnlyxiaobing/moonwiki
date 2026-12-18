@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.6 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。v0.1.6 起生成提示词显式声明当前 DocKind 的页内契约（必需 H2 章节与顺序、附录容器、必需章节字数下限、来源数与图证据），扣留 warning 追加 `[category:code xN]` 诊断后缀，整批失败不再是不可诊断的单行错误。门禁 `moon run scripts/gate.mbtx` 通过、**1789 项测试通过**、依赖审计 24 packages / 0 violations。真实 provider（deepseek-chat）首次可诊断运行：25 页计划中 11 个 package 页成功落盘并通过审计，6 页扣留（`malformed-json`×3、`citation_id_leaked`×2、`contract_too_short`×1），8 页因预算上限未尝试（`cost_capped`）；真实模型通过率与已知边界见 [项目状态](docs/project-status.md)。现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
+> **项目状态（v0.1.6 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。v0.1.6 起生成提示词显式声明当前 DocKind 的页内契约（必需 H2 章节与顺序、附录容器、必需章节字数下限、来源数与图证据），扣留 warning 追加 `[category:code xN]` 诊断后缀，整批失败不再是不可诊断的单行错误。门禁 `moon run scripts/gate.mbtx` 通过（含技能副本同步、依赖审计自测与 L4 离线基准阈值），测试数与最新证据见 [项目状态](docs/project-status.md)。P0 收敛（ADR-012）已落地：截断诊断 `truncated-output` 与单页输出预算 `--max-output-tokens`、空壳页阻断（`contract_placeholder_ratio` / `contract_section_too_short`）、13 种 DocKind 规划器补齐与 L4 离线基准阈值入 gate。真实 provider（deepseek-chat）首次可诊断运行：25 页计划中 11 个 package 页成功落盘并通过审计，6 页扣留（`malformed-json`×3、`citation_id_leaked`×2、`contract_too_short`×1），8 页因预算上限未尝试（`cost_capped`）；真实模型通过率与已知边界见 [项目状态](docs/project-status.md)。现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -265,7 +265,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0；`scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分。
-- 规划器目前只产出 Overview/Architecture/Module（根清单仓库不产出独立 Architecture 页）；thin 包合并与包可见性已实现，但厚包拆分、“其他模块索引页”、其余 DocKind 规划器与长文档分块未完成。占位章节检测已实现（`contract_placeholder_sections` warning + 字数剔除 + `--strict` 阻断），但尚无占位占比阈值或逐章节最低内容要求。
+- 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；仍一包一页，根清单仓库不额外产出独立 Architecture 页），但普通仓库只在命中确定性信号时生成文档信号页，且其优先级最低、页数收缩时先被丢弃；thin 包合并与包可见性已实现，厚包拆分、长文档分块与结构图强编排（C2）未完成。空壳页已由 blocking `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放（`min_chars_for_available_sources`）。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。PageJson 中单个非法 Mermaid 走单图降级（`callout` + 原文 `text` 块 + warning），不再整页扣留；其余解析错误、臆造 evidence id 或降级后仍不满足契约依旧扣留。`--source-links remote` 因 CLI 未注入 commit/remote base 会被拒绝（API 层可用）；`--scope changed` 目前等价于全仓 `auto`（显式告警）。
 - 引用审计已知边界：`mw validate` 由页面形状推断 resolver（仅裸 label → `none`，含引用链接 → `relative`），remote 链接与混合形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接（视为导航；带 `:L`/`#L` 的伪造引用仍拒）；正文出现 `#L<digit>` 形状文本会触发 `citation_id_leaked`；审计不单独强制页首/节末来源行存在（只强制逐 block 可见来源与全局覆盖）；手工修改若删改引用，`validate --strict` 可能报 `citation_missing` 等。旧协议 state（`page-json@1`/`markdown-fallback@1`）不会被静默沿用：无人工修改自动重生成，有人工修改需 `--force`（否则 exit 2）。审计性能与大规模页面未基准。
 - `.moonwiki/index/` 只导出 chunk 语料 + manifest，不是预构建倒排索引；`mw search` 每次从源码重建，`--json` 只返回摘要；分词为语言无关（无中文分词/词干化）。
@@ -284,13 +284,15 @@ moon run scripts/gate.mbtx
 门禁按顺序执行：
 
 1. 版本同步（`moon.mod` 的 `version` 必须等于 `src/cli/commands.mbt` 的 `CLI_VERSION`）
-2. `moon fmt --check`（**必须项目级、不带路径参数**；scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口检查）
-3. `moon check --deny-warn`（警告即错误）
-4. `moon test`
-5. 依赖区审计（`scripts/audit_deps.mbtx --root .`）
-6. 可选的覆盖率棘轮（`--coverage-max N`，未传时 SKIP）
+2. 技能副本同步（`.trae` 与 `.dsh` 的 `moonwiki-dev/SKILL.md` 必须逐字节一致）
+3. `moon fmt --check`（**必须项目级、不带路径参数**；scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口检查）
+4. `moon check --deny-warn`（警告即错误）
+5. `moon test`
+6. 依赖区审计（`scripts/audit_deps.mbtx --root .`）及其自测（`--self-test`）
+7. L4 离线基准阈值（`moon run src/eval --mode bench`）
+8. 可选的覆盖率棘轮（`--coverage-max N`，未传时 SKIP）
 
-`gate.mbtx` 还支持 `--json` 输出单行机器摘要；工作树不干净时只打印 `[WARN]`，不会因此失败。
+`gate.mbtx` 还支持 `--json` 输出单行机器摘要；工作树不干净时只打印 `[WARN]`，不会因此失败。CI 只额外做 native build 验证，不重复其他检查。
 
 也可以单独运行各项检查：
 
@@ -299,6 +301,8 @@ moon fmt
 moon check --deny-warn
 moon test
 moon test --target native
+moon run scripts/audit_deps.mbtx --self-test
+moon run src/eval --mode bench
 moon bench
 ```
 
@@ -325,7 +329,7 @@ moon bench
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；代理/CA 的真实网络分支仍未验证 |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
 | M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.6 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，2026-12-16；上一版本 0.1.5）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
-| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计 | L0～L3 与 ADR-010 已完成；厚包拆分/长文档分块/结构图强编排部分完成；L4 评测未开始，详见 [项目状态](docs/project-status.md) |
+| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛与 L4 离线基准 | L0～L3、ADR-010、ADR-012 已完成；厚包拆分/长文档分块/结构图强编排部分完成；L4 离线基准与阈值门禁已完成，真实 3 仓库基准待授权，详见 [项目状态](docs/project-status.md) |
 | 下一步 | GitHub Release 标签/附件发布（推送 tag 自动上传；三平台构建 dry run 已通过）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证
@@ -336,4 +340,4 @@ Apache License 2.0，详见 [LICENSE](LICENSE)。
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。开发红线见 [AGENTS.md](AGENTS.md) 与 `moonwiki-dev` 项目技能（DSH 会话中经 `skill` 加载）。
+欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。开发红线见 [AGENTS.md](AGENTS.md) 与 `moonwiki-dev` 项目技能（`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本一致）。

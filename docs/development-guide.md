@@ -1,6 +1,6 @@
 # MoonWiki 开发指南
 
-面向本仓库的日常开发与评审。开始前先读 [AGENTS.md](../AGENTS.md)（速读入口）与 `.dsh/skills/moonwiki-dev/SKILL.md`（完整红线）。本文把原先的 DSH 化开发方案中仍然有效的**协作方式、门禁与工程坑位**固化下来；方案中的迁移历史、Trae 对比与 DSH 平台机制调研已删除（可在 Git 历史中查阅）。
+面向本仓库的日常开发与评审。开始前先读 [AGENTS.md](../AGENTS.md)（速读入口）与项目技能 `moonwiki-dev`（`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本内容一致，由 gate `skill sync` 校验）。本文把原先开发方案中仍然有效的**协作方式、门禁与工程坑位**固化下来；方案中的迁移历史与平台机制调研已删除（可在 Git 历史中查阅）。
 
 ## 1. 环境与仓库结构
 
@@ -20,7 +20,7 @@
 | `benchmarks/` | 离线微基准（`moon bench`） | 不进入产品依赖闭包 |
 | `docs/` | 长期文档（见 [docs/README.md](README.md)） | 不放交付记录/任务书/临时计划 |
 
-- 依赖区规则由 `moon run scripts/audit_deps.mbtx` 机械校验（当前 24 packages，0 violations）；详细允许关系见 [README.md](../README.md) 架构一览。
+- 依赖区规则由 `moon run scripts/audit_deps.mbtx` 机械校验（包数与违规数以实际输出为准）；详细允许关系见 [README.md](../README.md) 架构一览。
 
 ## 2. 开发红线（摘要）
 
@@ -33,17 +33,17 @@
 - **确定性**：`plan_hash`、`generation_fingerprint`、canonical JSON、报告哈希不得包含时间戳、run ID、事件顺序或估算费用。
 - **开发期禁网**：不调用真实模型 API 或外部网络；只用 L0/L1 离线测试与 Recording/Replay 假实现；真实 provider 验证需用户显式授权并设预算上限。
 
-## 3. 开发组织（DSH 协作方式）
+## 3. 开发组织（任务与评审）
 
-- **一任务一包 / 写域隔离**：任务写域在 DSH 任务板 `team_task_*` 的 `write_scopes` 中声明，一个任务通常只改一个包，不得越界；`moon.mod` 与共享接口面保持单写者。
+- **一任务一包 / 写域隔离**：任务写域先声明（DSH 会话用任务板 `team_task_*` 的 `write_scopes`，其他会话在任务说明中明确列出路径/包），一个任务通常只改一个包，不得越界；`moon.mod` 与共享接口面保持单写者。
 - **契约先行**：下游消费上游冻结契约（`.mbti` + L0 契约测试）；契约不符置 `blocked`，不得自行修改上游契约。
-- **门禁是唯一裁判**：提交与 CI 的唯一检查入口是 `moon run scripts/gate.mbtx`；不自建检查脚本、不重复手跑检查代替门禁。
-- **作者与评审分离**：评审者独立产出 `review.md`，只报告问题、不改源码；评审清单见 `.dsh/skills/moonwiki-dev/SKILL.md`「交叉评审清单」与 `system-architecture.md` §13。
+- **门禁是唯一裁判**：提交与 CI 的检查单点是 `moon run scripts/gate.mbtx`（内部已含技能同步、依赖审计自测与 L4 基准）；不自建检查脚本、不重复手跑检查代替门禁；CI 仅额外做 native build 验证。
+- **作者与评审分离**：评审者独立产出 `review.md`，只报告问题、不改源码；评审清单见 `moonwiki-dev` 技能「交叉评审清单」与 `system-architecture.md` §13。
 - **任务记录不落 `docs/`**：进展与结果写在任务板/提交信息/评审意见中；长期有效的状态变化更新 [project-status.md](project-status.md)，设计变化更新 [wiki-generation-design.md](wiki-generation-design.md)。
 
 ## 4. 门禁与验证命令
 
-唯一门禁（依次执行：版本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 → 可选覆盖率棘轮）：
+唯一门禁（依次执行：版本同步 → 技能副本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 → 依赖审计自测 → L4 离线基准阈值 → 可选覆盖率棘轮）：
 
 ```bash
 moon run scripts/gate.mbtx                  # 可加 --json 输出单行摘要
@@ -56,13 +56,16 @@ moon run scripts/gate.mbtx --coverage-max 1000   # 可选：uncovered 上限棘�
 moon fmt                                   # 先格式化；判据是下一行
 moon fmt --check                           # 必须项目级、不带路径参数
 moon check --deny-warn                     # 警告即错误
-moon test                                  # 全仓离线测试（当前 1789 passed）
+moon test                                  # 全仓离线测试（通过数见 project-status §1）
 moon test --target native
-moon run scripts/audit_deps.mbtx           # packages=24 violations=0
+moon run scripts/audit_deps.mbtx           # 依赖方向审计（含 --self-test 夹具自测）
+moon run src/eval --mode bench             # L4 离线基准阈值（已接入 gate）
 moon bench -p benchmarks --release         # 性能微基准
 ```
 
 - 版本同步：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致（`scripts/gate.mbtx` 首先检查）。
+- 技能副本同步：`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 必须逐字节一致（gate `skill sync` 检查，CRLF 归一化）；改一处必须同步另一处。
+- 依赖审计自测：`moon run scripts/audit_deps.mbtx --self-test` 已在 gate 内执行，用于验证审计规则夹具；CI 不再重复该步骤。
 
 - **Windows 必须设隔离 TEMP**（避免 `_build` 锁与 WER 干扰；推荐独立外部目录，例如 PowerShell）：
 
@@ -83,8 +86,10 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 - 分层：**L0** 纯函数/契约测试（core）、**L1** 离线集成（Fake/Recording/Replay，Session/CLI）、**L2** 真实 provider/网络（需授权）、**L3** 质量评测（rubric/支持度）、**L4** 故障与安全矩阵。
 - 开发期只写/运行 L0/L1 测试；新行为必须有回归测试，修 bug 先补失败用例。
 - **不得删测试、放宽断言或改夹具期望来“变绿”**；若规格/契约确有变更，必须显式记录理由并在评审中确认。
-- PageJson 页面受真实页面契约约束：测试夹具需提供满足字数、章节、图、5 个不同来源（或小作用域可用源豁免）的响应；相关夹具调整必须保持原有断言强度。
+- PageJson 页面受真实页面契约约束：测试夹具需提供满足字数（小作用域按可用源数缩放）、必需章节顺序与逐章下限、Architecture/Flow/Module 至少 1 张带证据图、5 个不同来源（或小作用域豁免）的响应；占位超限/逐章过短会被 `contract_placeholder_ratio` / `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留；相关夹具调整必须保持原有断言强度。
 - 默认发布协议为 PageJson，渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）在生成门禁与 `mw validate`（默认与 `--strict`）均执行；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`，旧 Markdown 夹具已迁移为 PageJson 或“拒绝/扣留”断言（PageJson 适配器仅存在于 `*_test.mbt`）。
+- 截断输出（`FinishReason::Length`）扣留为 `truncated-output`，与 `malformed-json` 区分；请求携带派生的 `max_output_tokens`（`--max-output-tokens` 可覆盖），测试需覆盖预算/夹取与预算账本不变。真实 provider 复跑须显式覆盖输出上限并记录 `truncated-output`/400 计数（见 project-status §5）。
+- L4 离线基准 `moon run src/eval --mode bench` 的输出必须逐字节确定，阈值（契约/引用/行号/rubric/支持度/占位）已接入 gate，不得伪造不可测指标。
 - 期望失败走 `Result`/`error`，不用 `abort`/`panic` 表示预期失败；公共 `.mbti` 与关键行为变更要更新契约测试。
 - 无法实测的结论一律标注 `unverified`，不宣称质量/成本/延迟数字。
 
@@ -104,7 +109,8 @@ git show --name-only --format="" HEAD     # 复核写域
 
 ## 7. Windows / 运行时工程坑位
 
-- 同步 provider/HTTP 桥**不得在 `async` 上下文调用**：单进程单 event loop，嵌套会触发 Windows fail-fast `0xc0000409`。相关测试只能在普通 `test`/`fn` 中运行。
+- 同步 provider/HTTP 桥**不得在 `async` 上下文调用**：单进程单 event loop，嵌套会触发 Windows fail-fast `0xc0000409`。相关测试只能在普通 `test`/`fn` 中运行；in-process loopback 不能与同步桥共存，adapter 测试用包内私有 transport seam 注入 fake。
+- MoonBit 字符串：含中文/非 BMP 字符的字符串用切片拼接，**不要**用 `String::at(...).to_string()`（会输出十进制码点文本）；渲染、审计、报告与 bench 输出必须确定性（不含时间戳/run ID/顺序/估算费用）。
 - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设置 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键恢复默认。
 - CI 安装使用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装，否则替换 `~/.moon/bin` 会被拒绝。
 - POSIX release 归档必须对暂存文件 `chmod +x`（`copy_file` 不保留可执行位），否则发布自检报 `cannot run .../mw`。
@@ -113,5 +119,6 @@ git show --name-only --format="" HEAD     # 复核写域
 ## 8. 文档维护
 
 - 只把长期有效内容写进 `docs/`（职责见 [docs/README.md](README.md)）；过程记录留在提交信息/PR/任务板。
-- 改代码影响行为时同步更新 `wiki-generation-design.md` 与 `project-status.md`；不复制第二份清单。
-- 新增/删除文档后修复 `README.md`、`AGENTS.md`、`.dsh/skills/moonwiki-dev/SKILL.md` 及代码注释中的引用。
+- 改代码影响行为时同步更新 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化同步 `AGENTS.md`、`development-guide.md`、`README.md` 与两份 `SKILL.md`；不复制第二份清单。
+- 新增/删除文档后修复 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`.dsh/skills/moonwiki-dev/SKILL.md` 及代码注释中的引用。
+- 两份 `SKILL.md` 副本必须逐字节一致（gate `skill sync` 校验）；技能内容与 `docs/project-status.md` 的 §5/§6 边界保持一致。

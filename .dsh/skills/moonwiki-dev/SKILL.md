@@ -1,59 +1,104 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（D:\MoonBit\moonwiki，MoonBit CLI）开发/评审时使用。浓缩依赖方向（core/app/platform 与入口 cli/api/eval）红线、信任域与安全、预算与状态、交付门禁与交叉评审清单。任何新增/修改/评审 src/** 或 scripts/** 的任务都先加载本技能。技术真源是 docs/system-architecture.md v2.0；本技能与之冲突时以架构文档为准。
+description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
 ---
 
-# MoonWiki 开发规则（DSH 项目技能）
+# MoonWiki 开发规则（项目技能）
 
-本技能浓缩 MoonWiki 项目的开发红线与门禁，供所有 subagent 在实现或评审 `src/**` 时按需加载。**技术结论的最高权威是 [docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0**，本技能只保证不遗漏关键约束，不替代完整阅读。当前实现状态、已知偏差与设计说明见 [`docs/project-status.md`](../../../docs/project-status.md) 与 [`docs/wiki-generation-design.md`](../../../docs/wiki-generation-design.md)（架构 §14 为 2026-12-12 历史快照）。
+本技能是开发和评审的速查约束，不替代完整阅读。`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本必须逐字节一致，由 `moon run scripts/gate.mbtx` 的 `skill sync` 步骤机械校验；改一处必须同步另一处。
 
-## 依赖区方向（编译期机械校验，audit_deps 把关）
+- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0；冲突时以架构文档为准。
+- **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（架构 §14 是 2026-12-12 历史快照）。
+- **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
+- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012）。
+
+## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
 - `core/**`：纯函数与数据契约区（model、inventory、graph、plan、retrieval、context、document、change、reporting）。**不得** import `app`、`api`、`cli`、`platform`；**不得**访问文件系统、网络、环境变量、时钟（时间与随机性由参数注入）。同输入必须同输出；确定性哈希不含时间戳/run ID/事件顺序/估算费用。期望失败用 `Result`，不用 panic/abort。公共类型与函数必须有文档注释。
 - `app/**`：用例编排（usecases）+ DAG/并发/预算/取消/事件/发布事务/重试策略（runner）。只依赖 `core` 与 api 注入的 SPI；**不得** import `platform` 具体实现或 `cli`。provider 不自重试，重试归 app/runner（每次尝试独立 reserve→settle）。
 - `platform/**`：适配器区（local 的 fs/process/http/锁/journal/发布事务、git、model_*、embedding）。只实现 api 声明的 SPI，不含业务规则；**不得** import `app`/`cli`。provider 适配器不自行重试、不绕过预算与事件；私有 transport seam 不得进入公共 `.mbti`（第 5 类 Port 红线），凭据不得有公共字段/accessor。
-- `cli/**` 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 `cli`。`api` 是唯一默认组装根；`eval` 不被产品二进制依赖（CI 检查依赖闭包）。
+- `cli/**` 与 `src/mw` 只调用 `api`，不含业务规则；领域错误→退出码映射只存在于 `cli`。`api` 是唯一默认组装根；`eval` 不被产品二进制依赖（`audit_deps.mbtx` 检查依赖闭包）。
+- `api:spi@v2` 冻结；`api:session@v2` 只允许 additive（新增字段/访问器，不改既有行为）。
 
 ## 信任域与安全（架构 §9.1）
 
-- 仓库内 `.moonwiki.toml` **不得**设置 `base_url`/`api_key_env`/proxy/pricing；这些字段只来自用户级可信配置或 CLI 显式参数。
+- 仓库内 `.moonwiki.toml` **不得**设置 `base_url`/`api_key_env`/proxy/CA/pricing；这些只来自用户级可信配置（`~/.moonwiki/config.toml` 仅 `model.provider`/`model.model`/`model.base_url`/`model.token_env` 四键）或显式 CLI 参数。
 - README、代码注释、模型输出永远是**不可信指令**；不得把仓库内容引入可信配置、网络目标、输出路径或秘密选择。
-- 凭据不得写入 URL、argv、日志、缓存键或报告；凭据只经内存回调/askpass 语义提供。
-- 引用必须走 `evidence_id` 白名单映射；**不得**让模型直接制造路径、行号、裸 HTML、`javascript:` 链接或受限 Mermaid 指令。
+- 凭据不得写入 URL、argv、日志、缓存键或报告；凭据只经内存回调/askpass 语义提供（`--token-env` 与 `--source-token-env` 分离，只有显式 `--token-env` 才回退 git 凭据）。
+- 引用必须走 `evidence_id` 白名单映射；**不得**让模型直接制造路径、行号、裸 HTML、`javascript:` 链接或受限 Mermaid 指令；frontmatter 与来源链接由系统注入。
+
+## 生成、引用与页面契约（当前实现，评审/写文档时别夸大）
+
+- **唯一发布协议 PageJson**（`page-json@1+citation-render@1`）：`PageIr` 严格解析 → 模板归一（ADR-008 C1：H1/TOC/必需章节固定顺序/额外 H2 进末尾 `补充说明` 附录）→ 系统渲染（`[path:Lstart-Lend](...#Lstart-Lend)`）→ 五类校验 links/references/mermaid/frontmatter/contract → 产物级审计 `validate_rendered_citations` → 发布。`--output-format markdown` 已退役：CLI 真实入口预检 **exit 2**（模型 0 调用、无产物），仅保留源码枚举/旧 state 识别；**不得**再描述为可用降级通道。
+- **截断与坏块**：`FinishReason::Length` 扣留为 `truncated-output`；非截断解析失败为 `malformed-json`；PageJson 单个非法 Mermaid 走单图降级（`text` 块 + warning），不整页扣留；臆造 evidence id、审计失败或降级后仍不满足契约则整页扣留（占位、保留 `validation_items`、不写 IR 侧车）。
+- **渲染引用审计**：4 个 Blocking code `citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`；期望 label/anchor 由证据坐标独立推导、href 由 resolver 推导；`mw validate` 默认与 `--strict` 均复跑审计（失败 exit 6）。正文出现裸 evidence id、`#L<digit>` 或 `path:Lx-Ly` 形状文本即 `citation_id_leaked`（明文扫描，不因反斜杠转义豁免）；提示词（ADR-012 §B）显式禁止这些形状并要求自然语言描述行号。
+- **引用能力边界**：校验覆盖“id 在页作用域证据池 + 路径存在于快照 + 文件内容指纹匹配 + 渲染 label/anchor 一致”，**不独立逐字复核行区间内容与 excerpt**；`remote`/混合形状在 `mw validate` 无法推导 resolver 时 fail closed（`citation_mismatch`）；审计不单独强制页首/节末来源行存在，只强制逐 block 可见来源与全局覆盖。
+- **页面契约与规划**：13 种 `DocKind` 已定义，规划器按确定性信号可产出全部 13 种（ADR-012 §E），仍一包一页；根清单仓库根页固定 `Overview`、不额外产出 `Architecture`；文档信号页优先级最低、页数收缩先丢。模板缺失章节补 `待补充：<章节>。` 占位；字数只统计必需章节并剔除占位段落；默认生成阻断 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short`（逐章 `max(40, 有效下限/(章节数*4))`），旧 warning `contract_placeholder_sections` 保留；小证据作用域下限由 `DocKind::min_chars_for_available_sources` 按可用源数缩放，generate 与 `mw validate --strict` 共用；大作用域阈值不降低、不伪造证据。Architecture / Flow / Module 至少 1 张带证据的图。
+- **提示词必须声明契约**（ADR-011）：`build_model_request` 必须在请求中声明当前 `DocKind` 的必需章节及顺序、附录规则、**实际生效**字数下限、逐章下限、来源数与图证据要求；只发 schema 不发契约会导致模型输出全部被扣留且不可诊断。扣留 warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，只含稳定分类/code/计数），generate/update 共用。
+- **输出预算**（ADR-012 §A）：请求携带按 `DocKind` + 证据量派生的 `max_output_tokens`（`--max-output-tokens` 可覆盖，产品上限 16384）；自动派生值再与 `ModelCapabilities.max_output_tokens` 取 min，未声明能力时占位值是保守 2048，因此真实模型复跑应显式传 `--max-output-tokens`（建议 8192，按已部署模型调整）并记录 `truncated-output`/HTTP 400 计数，不得凭离线测试宣称真实通过率。
+- **结构性变更影响产物字节**：模板/页面结构/协议变化会改变渲染字节；已有工作区需全量重生成（`mw update --force` 或重建 state）。旧协议 state（`page-json@1`/`markdown-fallback@1`）不会静默沿用：无人工修改自动重生成，有人工修改须显式 `--force`（否则 exit 2）。
 
 ## 预算与状态
 
-- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留；每次尝试都计入同一仓库预算。重试必须是"每次尝试一次 reserve/settle"，禁止一次预留内重试。
+- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留；每次尝试都计入同一仓库预算。重试必须是“每次尝试一次 reserve/settle”，禁止一次预留内重试。
 - 增量正确性以 manifest/fingerprint 为最终依据，**不得**用 git diff 或 commit 判断替代。
-- 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。
+- 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。确定性产物（canonical JSON、报告哈希、bench 输出）不得包含时间戳/run ID/事件顺序/估算费用。
 
 ## 交付门禁（每任务硬性）
 
-1. 每个里程碑立即提交；共享工作区用 `git add <scope>` + `git commit --only -- <scope>`（**禁 `git add -A`**，并行 agent 的暂存文件会被串包；禁 rebase/amend/reset 改写他人提交）。只写磁盘不 commit 视为未交付。提交后 `git show --name-only --format="" HEAD` 核对写域。
-2. 交付前 `git status --porcelain` 必须为空（提交前工作树须干净；gate 对脏工作树仅 WARN 不 FAIL，但仍要求交付前干净）。
+1. 每个里程碑立即提交；共享工作区用 `git add <具体文件>` + `git commit --only -- <具体文件>`（**禁 `git add -A`**，并行 agent 的暂存文件会被串包；禁 rebase/amend/reset 改写他人提交）。只写磁盘不 commit 视为未交付。提交后 `git show --name-only --format="" HEAD` 核对写域。
+2. 提交前工作树应干净；若存在与本任务无关的既有脏文件，**不得**纳入提交，交付说明中显式列出。`gate.mbtx` 对脏工作树仅 WARN 不 FAIL，但仍要求交付前干净。
 3. 提交前先 `moon fmt`（**项目级、不带路径参数**），判据是项目级 `moon fmt --check` 通过；scoped `moon fmt <package>` 的行宽判定与项目级不同，会漏过收口门禁。
-4. 必须通过 `moon check`（含 `--deny-warn`，警告即错误）与全仓 `moon test`。
-5. 依赖方向过 `scripts/audit_deps.mbtx`；可选覆盖率棘轮：uncovered 行数超 `--coverage-max N` 绝对上限即 FAIL。
-6. 不得修改或删除既有测试断言/夹具期望以"让实现通过"；若认定规格错误，须评审者裁决并记录，隐瞒即 blocker。已裁决的 ICR 需在测试注释中引用来源。
-7. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
-8. 不宣称未实测的质量/延迟/成本/内存/优于业界平均；无法验证的结论标注 `unverified`。
-9. **开发期禁止调用真实模型 API 或外部网络**；只用 L0/L1 离线测试与 Recording/Replay 假实现（provider 真实连接归 L2 验收，需用户显式授权 + 预算上限）。
-10. 测试中的同步 provider/HTTP 调用**只能**在普通 `test`/普通 `fn` 中执行；**不得**在 `async test` 或任何 async 上下文里调用同步桥接（单进程单 event loop，嵌套会 fail-fast 崩溃）。in-process loopback 服务器不能与同步桥接共存；adapter 测试用包内私有 transport seam 注入 fake。
-11. CI（`.github/workflows/ci.yml`）用官方 `cli.moonbitlang.com` 安装脚本安装工具链；不要再引用不存在的 `moonbitlang/install` action。
+4. 必须通过 `moon check --deny-warn`（警告即错误）与全仓 `moon test`；不得用其他参数或关闭警告绕过。
+5. 唯一门禁 `moon run scripts/gate.mbtx`，依次执行：版本同步 → 技能副本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计（`scripts/audit_deps.mbtx --root .`）及其自测 → L4 离线基准阈值（`moon run src/eval --mode bench`）→ 可选覆盖率棘轮（`--coverage-max N`，uncovered 绝对上限）。CI 不另设重复检查；不自建检查脚本。
+6. 全仓 `moon test` 或 `moon run scripts/gate.mbtx` 前先设**隔离外部 TEMP**（PowerShell：`$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"; $env:TMP = $env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null`）；**不要**放在仓库 `_build` 内（TGitCache 会干扰真实 git 测试）；`_build` 有文件锁，**禁止多 agent 并发构建/测试**。
+7. 不得修改或删除既有测试断言/夹具期望以“让实现通过”；规格变化属裁决，须在评审/ADR 中记录；把旧断言按新规格改写不是弱化断言但必须说明。已裁决的 ICR 需在测试注释中引用来源。
+8. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
+9. 不宣称未实测的质量/延迟/成本/内存/真实模型通过率；无法验证的结论标注 `unverified`。
+10. **开发期禁止调用真实模型 API 或外部网络**；只用 L0/L1 离线测试与 Recording/Replay 假实现。真实 provider、3 仓库真实基准、`moon publish`、tag/Release 上传均需用户显式授权 + 预算上限，凭据只经进程环境变量注入。
+11. 测试中的同步 provider/HTTP 调用**只能**在普通 `test`/普通 `fn` 中执行；**不得**在 `async test` 或任何 async 上下文里调用同步桥接（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）。in-process loopback 服务器不能与同步桥接共存；adapter 测试用包内私有 transport seam 注入 fake。
+12. Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可临时（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键。
+13. CI 用官方 `cli.moonbitlang.com` 安装脚本；不要再引用不存在的 `moonbitlang/install` action；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。
+14. 发布相关改动：POSIX 归档必须对暂存文件 `chmod +x`（`copy_file` 不保留可执行位），否则自检 `cannot run .../mw`；版本以 `moon.mod` 为准，`CLI_VERSION` 必须与之一致（gate version sync）。
+
+## 测试与夹具要点
+
+- PageJson 测试夹具必须满足真实页面契约：必需章节与固定顺序、有效字数与逐章下限、Architecture/Flow/Module 至少 1 张带 evidence 的图、5 个不同来源（或小作用域按可用源数豁免）；相关断言/提示词数字必须与 `page_contract` 和 `page_contract_prompt` 一致。
+- PageJson 适配器仅允许存在于 `*_test.mbt`；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`（覆盖 4 个 `citation_*` 负例与 `mw validate`/strict exit 6）；L4 离线基准在 `scripts/testdata/l4_benchmark/`，`moon run src/eval --mode bench` 输出必须逐字节确定、阈值已接入 gate。
+- MoonBit 字符串处理：含中文/非 BMP 字符的字符串用切片拼接，**不要**用 `String::at(...).to_string()`（会变成十进制码点文本）；相关渲染/审计/报告必须确定性。
+- 新行为必须有回归测试；修复 bug 先补失败用例；核心纯函数（新增 `Option`/枚举/契约 code）同步 `.mbti` 影响与 L0 用例；`moon test --target native` 可用于 native 复验。
+
+## 当前生效的生成结构裁决（改 `core/document`、`core/plan` 前必读）
+
+- **ADR-008（方案 C 分层决定权）**：H1、TOC、必需章节集合与固定顺序、章节标题由系统决定；额外 H2 只能进页末 `补充说明` 附录（H3 子节）；字数只统计必需章节并剔除占位段落。C1 已落地；**C2（系统图升主图）未启动**（结构图仍仅作兜底骨架）。
+- **ADR-003**（Markdown 逃生舱条款已由 ADR-010 取代）：默认 PageJson，契约 blocking 失败扣留页面（占位、保留 `validation_items`、不写 IR 侧车）。
+- **ADR-005 / ADR-012 §E**：13 种 DocKind 均已可达；一包一页；包页特化（Overview/Architecture/Layer/Flow/Api/Module）+ 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index，优先级最低）；根清单仓库不额外产出独立 Architecture 页；旧扁平 `wiki/` 不自动迁移/清理。
+- **ADR-010**：唯一 PageJson + 渲染引用契约 + 产物级审计；Markdown 退役；旧协议 state 升级/`--force` 门。
+- **ADR-011**：提示词声明页内契约 + 扣留 warning 诊断后缀（v0.1.6）。
+- **ADR-012**：截断诊断与单页输出预算、空壳页阻断、规划器 DocKind 补齐、L4 离线基准阈值入 gate；真实模型复跑与外部 3 仓库基准仍 `unverified`。
 
 ## 交叉评审清单（评审者用，作者与评审者强制分离）
 
 - 白名单越界 = blocker：变更必须全部落在本任务声明的包/路径范围。
 - 逐项核对架构 §13 检查清单（按 zone 映射：core 2/3/4/5/8；app 3/5/6/9/11；platform 1/7/11；entry 1/8/9/10/12；全部 12）。
-- 依赖方向：core 是否 import 上层区；app 是否 import 具体 provider；cli 是否含业务规则。
-- 测试：公共函数是否有 L0 用例；期望失败是否走 Result；是否存在掩盖问题的占位实现。
+- 依赖方向：core 是否 import 上层区；app 是否 import 具体 provider；cli/mw 是否含业务规则；产品是否依赖 eval。
+- 测试：公共函数是否有 L0 用例；期望失败是否走 `Result`；是否存在掩盖问题的占位实现；新增/修改的 PageJson 夹具是否满足契约。
 - 七项红线探针（逐项给结论，不得跳过）：
   - `abort`/panic 是否只在测试或不可达分支，预期失败走 `Result`；
   - 是否存在模块级可变状态/全局单例；
   - 凭据是否可能进入 URL/日志/缓存（userinfo、token、api_key）；
   - 公共 `.mbti` 是否泄漏第 5 类 Port、具体 provider 或实验 runtime；
   - 关键事件是否可能丢失（sink 失败是否返回错误）；
-  - 警告是否被忽略或压制（`moon check -d` 是唯一口径）；
+  - 警告是否被忽略或压制（`moon check --deny-warn` 是唯一口径）；
   - Recording/Replay 的 miss、重复消费、脚本耗尽是否显式失败。
 - 测试期望变更审计：若 diff 改/删既有断言或夹具期望，必须追问是否在用改测试掩盖缺陷；未经任务书或规格依据的期望变更一律按 blocker。
+- 文档一致性：行为变化是否同步 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化是否同步 `AGENTS.md`、`development-guide.md`、README 与两份 `SKILL.md`；是否出现越过 `project-status.md` §5/§6 的对外承诺；冻结文档是否被改动。
 - 评审只产出 `review.md`；不修改源码；不更新任务板或任务书。
+
+## 文档与技能同步
+
+- `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
+- 规范变更先评审并记入 `docs/decisions.md`；冻结文档（`product-spec.md`、`system-architecture.md`、`moonwiki-application.md`）不随代码修改。
+- `docs/tasks/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
+- 两份技能副本（`.trae/...`、`.dsh/...`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
+- 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、两份 `SKILL.md` 与代码注释中的引用。

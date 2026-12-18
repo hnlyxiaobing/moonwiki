@@ -337,8 +337,9 @@ fn legacy_json_page_with_blocks(
 ///
 /// The first `# ` heading becomes the H1; every non-heading non-empty line is
 /// preserved as a paragraph at the start of the first required section (so
-/// `module_page_summary` still reads the old prose); evidence bindings become
-/// fact claims; the rest of the skeleton is filled deterministically.
+/// security/audit fixtures can inject model prose, which ADR-018 synthesis
+/// summaries never read); evidence bindings become fact claims; the rest of
+/// the skeleton is filled deterministically.
 fn legacy_json_page_from_markdown(user : String, markdown : String) -> String {
   let trimmed = markdown.trim().to_owned()
   if trimmed.has_prefix("{") {
@@ -482,6 +483,7 @@ struct LegacyBlocksModel {
   blocks : Array[String]
   first_only : Bool
   calls : Array[Int32]
+  recorded : Array[@spi.ModelRequest]
 }
 
 ///|
@@ -489,7 +491,13 @@ fn LegacyBlocksModel::make(
   caps : @spi.ModelCapabilities,
   blocks : Array[String],
 ) -> LegacyBlocksModel {
-  LegacyBlocksModel::{ caps, blocks, first_only: false, calls: [0], }
+  LegacyBlocksModel::{
+    caps,
+    blocks,
+    first_only: false,
+    calls: [0],
+    recorded: [],
+  }
 }
 
 ///|
@@ -497,7 +505,20 @@ fn LegacyBlocksModel::make_first_only(
   caps : @spi.ModelCapabilities,
   blocks : Array[String],
 ) -> LegacyBlocksModel {
-  LegacyBlocksModel::{ caps, blocks, first_only: true, calls: [0], }
+  LegacyBlocksModel::{
+    caps,
+    blocks,
+    first_only: true,
+    calls: [0],
+    recorded: [],
+  }
+}
+
+///|
+fn LegacyBlocksModel::recorded_requests(
+  self : LegacyBlocksModel,
+) -> ArrayView[@spi.ModelRequest] {
+  self.recorded.clamped_view()
 }
 
 ///|
@@ -518,6 +539,7 @@ impl @spi.ModelProvider for LegacyBlocksModel with fn[
     return Err(@spi.SpiError::Cancelled)
   }
   let user = legacy_prompt_user(request)
+  self.recorded.push(request)
   let first = self.calls[0] == 0
   self.calls[0] = self.calls[0] + 1
   let body = if self.first_only && !first {

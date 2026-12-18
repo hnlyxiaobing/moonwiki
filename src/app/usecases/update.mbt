@@ -522,7 +522,12 @@ pub fn[
             frontmatter_checked: processed.frontmatter_checked,
             contract_checked: processed.contract_checked,
           })
-          let summary = module_page_summary(processed.markdown)
+          let summary = module_page_summary(
+            page_plan,
+            processed.ir_json,
+            page_evidence,
+            snapshot,
+          )
           match page_plan.doc_kind() {
             @document.DocKind::Overview => ()
             @document.DocKind::Architecture =>
@@ -2201,7 +2206,12 @@ pub fn[
             frontmatter_checked: processed.frontmatter_checked,
             contract_checked: processed.contract_checked,
           })
-          let summary = module_page_summary(processed.markdown)
+          let summary = module_page_summary(
+            page_plan,
+            processed.ir_json,
+            page_evidence,
+            snapshot,
+          )
           match page_plan.doc_kind() {
             @document.DocKind::Overview => ()
             @document.DocKind::Architecture =>

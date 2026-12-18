@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.6 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。v0.1.6 起生成提示词显式声明当前 DocKind 的页内契约（必需 H2 章节与顺序、附录容器、必需章节字数下限、来源数与图证据），扣留 warning 追加 `[category:code xN]` 诊断后缀，整批失败不再是不可诊断的单行错误。门禁 `moon run scripts/gate.mbtx` 通过（含技能副本同步、依赖审计自测与 L4 离线基准阈值），测试数与最新证据见 [项目状态](docs/project-status.md)。P0 收敛（ADR-012）已落地：截断诊断 `truncated-output` 与单页输出预算 `--max-output-tokens`、空壳页阻断（`contract_placeholder_ratio` / `contract_section_too_short`）、13 种 DocKind 规划器补齐与 L4 离线基准阈值入 gate。真实 provider（deepseek-chat）首次可诊断运行：25 页计划中 11 个 package 页成功落盘并通过审计，6 页扣留（`malformed-json`×3、`citation_id_leaked`×2、`contract_too_short`×1），8 页因预算上限未尝试（`cost_capped`）；真实模型通过率与已知边界见 [项目状态](docs/project-status.md)。现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
+> **项目状态（v0.1.6 已发布到 mooncakes，2026-12-16）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**已完成：唯一发布协议 PageJson + 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门。v0.1.6 起生成提示词显式声明当前 DocKind 的页内契约（必需 H2 章节与顺序、附录容器、必需章节字数下限、来源数与图证据），扣留 warning 追加 `[category:code xN]` 诊断后缀，整批失败不再是不可诊断的单行错误。门禁 `moon run scripts/gate.mbtx` 通过（含依赖审计自测与 L4 离线基准阈值），测试数与最新证据见 [项目状态](docs/project-status.md)。P0 收敛（ADR-012）已落地：截断诊断 `truncated-output` 与单页输出预算 `--max-output-tokens`、空壳页阻断（`contract_placeholder_ratio` / `contract_section_too_short`）、13 种 DocKind 规划器补齐与 L4 离线基准阈值入 gate。真实 provider（deepseek-chat）首次可诊断运行：25 页计划中 11 个 package 页成功落盘并通过审计，6 页扣留（`malformed-json`×3、`citation_id_leaked`×2、`contract_too_short`×1），8 页因预算上限未尝试（`cost_capped`）；真实模型通过率与已知边界见 [项目状态](docs/project-status.md)。现行设计见 [生成设计](docs/wiki-generation-design.md)，初审三点对账与对外说明要点见 [项目状态](docs/project-status.md) §4。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -284,13 +284,12 @@ moon run scripts/gate.mbtx
 门禁按顺序执行：
 
 1. 版本同步（`moon.mod` 的 `version` 必须等于 `src/cli/commands.mbt` 的 `CLI_VERSION`）
-2. 技能副本同步（`.trae` 与 `.dsh` 的 `moonwiki-dev/SKILL.md` 必须逐字节一致）
-3. `moon fmt --check`（**必须项目级、不带路径参数**；scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口检查）
-4. `moon check --deny-warn`（警告即错误）
-5. `moon test`
-6. 依赖区审计（`scripts/audit_deps.mbtx --root .`）及其自测（`--self-test`）
-7. L4 离线基准阈值（`moon run src/eval --mode bench`）
-8. 可选的覆盖率棘轮（`--coverage-max N`，未传时 SKIP）
+2. `moon fmt --check`（**必须项目级、不带路径参数**；scoped `moon fmt <pkg>` 的行宽判定与项目级不同，会漏过收口检查）
+3. `moon check --deny-warn`（警告即错误）
+4. `moon test`
+5. 依赖区审计（`scripts/audit_deps.mbtx --root .`）及其自测（`--self-test`）
+6. L4 离线基准阈值（`moon run src/eval --mode bench`）
+7. 可选的覆盖率棘轮（`--coverage-max N`，未传时 SKIP）
 
 `gate.mbtx` 还支持 `--json` 输出单行机器摘要；工作树不干净时只打印 `[WARN]`，不会因此失败。CI 只额外做 native build 验证，不重复其他检查。
 
@@ -340,4 +339,4 @@ Apache License 2.0，详见 [LICENSE](LICENSE)。
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。开发红线见 [AGENTS.md](AGENTS.md) 与 `moonwiki-dev` 项目技能（`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本一致）。
+欢迎提交 Issue 与 Pull Request。提交改动前请运行 `moon run scripts/gate.mbtx`，并确保工作区干净。开发红线见 [AGENTS.md](AGENTS.md) 与 `moonwiki-dev` 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）。

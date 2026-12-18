@@ -1,6 +1,6 @@
 # MoonWiki 开发指南
 
-面向本仓库的日常开发与评审。开始前先读 [AGENTS.md](../AGENTS.md)（速读入口）与项目技能 `moonwiki-dev`（`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本内容一致，由 gate `skill sync` 校验）。本文把原先开发方案中仍然有效的**协作方式、门禁与工程坑位**固化下来；方案中的迁移历史与平台机制调研已删除（可在 Git 历史中查阅）。
+面向本仓库的日常开发与评审。开始前先读 [AGENTS.md](../AGENTS.md)（速读入口）与项目技能 `moonwiki-dev`（唯一副本 `.trae/skills/moonwiki-dev/SKILL.md`）。本文把原先开发方案中仍然有效的**协作方式、门禁与工程坑位**固化下来；方案中的迁移历史与平台机制调研已删除（可在 Git 历史中查阅）。
 
 ## 1. 环境与仓库结构
 
@@ -37,13 +37,13 @@
 
 - **一任务一包 / 写域隔离**：任务写域先声明（DSH 会话用任务板 `team_task_*` 的 `write_scopes`，其他会话在任务说明中明确列出路径/包），一个任务通常只改一个包，不得越界；`moon.mod` 与共享接口面保持单写者。
 - **契约先行**：下游消费上游冻结契约（`.mbti` + L0 契约测试）；契约不符置 `blocked`，不得自行修改上游契约。
-- **门禁是唯一裁判**：提交与 CI 的检查单点是 `moon run scripts/gate.mbtx`（内部已含技能同步、依赖审计自测与 L4 基准）；不自建检查脚本、不重复手跑检查代替门禁；CI 仅额外做 native build 验证。
+- **门禁是唯一裁判**：提交与 CI 的检查单点是 `moon run scripts/gate.mbtx`（内部已含依赖审计自测与 L4 基准）；不自建检查脚本、不重复手跑检查代替门禁；CI 仅额外做 native build 验证。
 - **作者与评审分离**：评审者独立产出 `review.md`，只报告问题、不改源码；评审清单见 `moonwiki-dev` 技能「交叉评审清单」与 `system-architecture.md` §13。
 - **任务记录不落 `docs/`**：进展与结果写在任务板/提交信息/评审意见中；长期有效的状态变化更新 [project-status.md](project-status.md)，设计变化更新 [wiki-generation-design.md](wiki-generation-design.md)。
 
 ## 4. 门禁与验证命令
 
-唯一门禁（依次执行：版本同步 → 技能副本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 → 依赖审计自测 → L4 离线基准阈值 → 可选覆盖率棘轮）：
+唯一门禁（依次执行：版本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 → 依赖审计自测 → L4 离线基准阈值 → 可选覆盖率棘轮）：
 
 ```bash
 moon run scripts/gate.mbtx                  # 可加 --json 输出单行摘要
@@ -64,7 +64,6 @@ moon bench -p benchmarks --release         # 性能微基准
 ```
 
 - 版本同步：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致（`scripts/gate.mbtx` 首先检查）。
-- 技能副本同步：`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 必须逐字节一致（gate `skill sync` 检查，CRLF 归一化）；改一处必须同步另一处。
 - 依赖审计自测：`moon run scripts/audit_deps.mbtx --self-test` 已在 gate 内执行，用于验证审计规则夹具；CI 不再重复该步骤。
 
 - **Windows 必须设隔离 TEMP**（避免 `_build` 锁与 WER 干扰；推荐独立外部目录，例如 PowerShell）：
@@ -119,6 +118,6 @@ git show --name-only --format="" HEAD     # 复核写域
 ## 8. 文档维护
 
 - 只把长期有效内容写进 `docs/`（职责见 [docs/README.md](README.md)）；过程记录留在提交信息/PR/任务板。
-- 改代码影响行为时同步更新 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化同步 `AGENTS.md`、`development-guide.md`、`README.md` 与两份 `SKILL.md`；不复制第二份清单。
-- 新增/删除文档后修复 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`.dsh/skills/moonwiki-dev/SKILL.md` 及代码注释中的引用。
-- 两份 `SKILL.md` 副本必须逐字节一致（gate `skill sync` 校验）；技能内容与 `docs/project-status.md` 的 §5/§6 边界保持一致。
+- 改代码影响行为时同步更新 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化同步 `AGENTS.md`、`development-guide.md`、`README.md` 与 `SKILL.md`；不复制第二份清单。
+- 新增/删除文档后修复 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md` 及代码注释中的引用。
+- 项目技能唯一副本为 `.trae/skills/moonwiki-dev/SKILL.md`（不要在其他路径维护副本）；技能内容与 `docs/project-status.md` 的 §5/§6 边界保持一致。

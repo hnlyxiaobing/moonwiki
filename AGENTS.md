@@ -8,15 +8,15 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 
 ## 开发红线（必读，浓缩版）
 
-> 完整红线见项目技能 `moonwiki-dev`（[`.trae/skills/moonwiki-dev/SKILL.md`](.trae/skills/moonwiki-dev/SKILL.md) 与 [`.dsh/skills/moonwiki-dev/SKILL.md`](.dsh/skills/moonwiki-dev/SKILL.md)，两份内容一致并由门禁 `skill sync` 校验）与架构 §9/§13。
+> 完整红线见项目技能 `moonwiki-dev`（[`.trae/skills/moonwiki-dev/SKILL.md`](.trae/skills/moonwiki-dev/SKILL.md)）与架构 §9/§13。
 
 - **依赖方向**：`core/**` 纯函数，不得 import app/api/cli/platform；`app/**` 只依赖 core + API 注入的 SPI；`platform/**` 只实现 api 声明的 SPI，不得 import app/cli；`cli/**` 只调用 api；`api` 是唯一默认组装根；`eval` 不被产品二进制依赖。
 - **信任域**：仓库内 `.moonwiki.toml` 不得提供 base_url/api_key_env/proxy/CA/pricing；凭据不得写入 URL/argv/日志/缓存；引用走 `evidence_id` 白名单映射，模型不得直接制造路径/行号/HTML/链接；frontmatter 与来源链接由系统注入。
 - **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve`，结束 `settle`；provider 不自重试，重试归 app/runner。
 - **契约冻结**：`api:spi@v2` 冻结；`api:session@v2` 只允许 additive。冻结文档 `docs/product-spec.md`、`docs/system-architecture.md`、`docs/moonwiki-application.md` 不随手修改；需要改规范先评审并记录到 `docs/decisions.md`。
-- **门禁**：一键运行 `moon run scripts/gate.mbtx`（依次：版本同步 → 技能副本同步 → `moon fmt --check` → `moon check --deny-warn` → `moon test` → 依赖审计及其自测 → L4 离线基准阈值 `moon run src/eval --mode bench` → 可选覆盖率棘轮 `--coverage-max N`）。CI 不另设重复检查。
+- **门禁**：一键运行 `moon run scripts/gate.mbtx`（依次：版本同步 → `moon fmt --check` → `moon check --deny-warn` → `moon test` → 依赖审计及其自测 → L4 离线基准阈值 `moon run src/eval --mode bench` → 可选覆盖率棘轮 `--coverage-max N`）。CI 不另设重复检查。
 - **开发期禁真实模型 API 与外部网络**，只用 L0/L1 离线测试 + Recording/Replay 假实现；真实 provider 验证需用户授权与预算上限。
-- **文档纪律**：`docs/` 只放长期有效文档；交付记录/任务书/临时计划不进 `docs/`（写提交信息/任务板即可）。行为变化同步更新 `docs/wiki-generation-design.md` 与 `docs/project-status.md`；门禁/工作流变化同步 `AGENTS.md`、`docs/development-guide.md`、README 与两份 `SKILL.md`。
+- **文档纪律**：`docs/` 只放长期有效文档；交付记录/任务书/临时计划不进 `docs/`（写提交信息/任务板即可）。行为变化同步更新 `docs/wiki-generation-design.md` 与 `docs/project-status.md`；门禁/工作流变化同步 `AGENTS.md`、`docs/development-guide.md`、README 与 `SKILL.md`。
 
 ## 开发组织（任务与评审）
 
@@ -38,7 +38,7 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
 | `benchmarks/` | 离线微基准（`moon bench`），不进入产品依赖闭包 |
 | `scripts/*.mbtx` | gate / audit_deps 门禁、release 发布构建 |
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
-| `.trae/skills/`、`.dsh/skills/` | 项目技能 `moonwiki-dev`（两份副本必须一致，gate `skill sync` 校验） |
+| `.trae/skills/` | 项目技能 `moonwiki-dev`（唯一副本） |
 
 ## 当前状态（2026-12-17，v0.1.6 已发布到 mooncakes）
 
@@ -54,4 +54,4 @@ MoonBit 实现的命令行工具：输入 Git 仓库 → 输出可提交、可�
   - CI 安装用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。
   - release 归档在 POSIX 上必须 `chmod +x` 暂存文件（`copy_file` 不保留可执行位），否则自检 `cannot run .../mw`。
   - 编辑 `docs/` 请先读 `docs/README.md` 的职责约定；冻结文档链接到历史记录时保持原文，不修改冻结文档。
-  - 项目技能有两份副本（`.trae/skills/moonwiki-dev/SKILL.md`、`.dsh/skills/moonwiki-dev/SKILL.md`），必须保持逐字节一致（gate `skill sync` 校验）；改一处必须同步另一处。
+  - 项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`。

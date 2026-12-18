@@ -5,7 +5,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 # MoonWiki 开发规则（项目技能）
 
-本技能是开发和评审的速查约束，不替代完整阅读。`.trae/skills/moonwiki-dev/SKILL.md` 与 `.dsh/skills/moonwiki-dev/SKILL.md` 两份副本必须逐字节一致，由 `moon run scripts/gate.mbtx` 的 `skill sync` 步骤机械校验；改一处必须同步另一处。
+本技能是开发和评审的速查约束，不替代完整阅读。项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`；不要在其他路径维护副本。
 
 - **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0；冲突时以架构文档为准。
 - **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（架构 §14 是 2026-12-12 历史快照）。
@@ -50,7 +50,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 2. 提交前工作树应干净；若存在与本任务无关的既有脏文件，**不得**纳入提交，交付说明中显式列出。`gate.mbtx` 对脏工作树仅 WARN 不 FAIL，但仍要求交付前干净。
 3. 提交前先 `moon fmt`（**项目级、不带路径参数**），判据是项目级 `moon fmt --check` 通过；scoped `moon fmt <package>` 的行宽判定与项目级不同，会漏过收口门禁。
 4. 必须通过 `moon check --deny-warn`（警告即错误）与全仓 `moon test`；不得用其他参数或关闭警告绕过。
-5. 唯一门禁 `moon run scripts/gate.mbtx`，依次执行：版本同步 → 技能副本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计（`scripts/audit_deps.mbtx --root .`）及其自测 → L4 离线基准阈值（`moon run src/eval --mode bench`）→ 可选覆盖率棘轮（`--coverage-max N`，uncovered 绝对上限）。CI 不另设重复检查；不自建检查脚本。
+5. 唯一门禁 `moon run scripts/gate.mbtx`，依次执行：版本同步 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计（`scripts/audit_deps.mbtx --root .`）及其自测 → L4 离线基准阈值（`moon run src/eval --mode bench`）→ 可选覆盖率棘轮（`--coverage-max N`，uncovered 绝对上限）。CI 不另设重复检查；不自建检查脚本。
 6. 全仓 `moon test` 或 `moon run scripts/gate.mbtx` 前先设**隔离外部 TEMP**（PowerShell：`$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"; $env:TMP = $env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null`）；**不要**放在仓库 `_build` 内（TGitCache 会干扰真实 git 测试）；`_build` 有文件锁，**禁止多 agent 并发构建/测试**。
 7. 不得修改或删除既有测试断言/夹具期望以“让实现通过”；规格变化属裁决，须在评审/ADR 中记录；把旧断言按新规格改写不是弱化断言但必须说明。已裁决的 ICR 需在测试注释中引用来源。
 8. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
@@ -92,7 +92,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
   - 警告是否被忽略或压制（`moon check --deny-warn` 是唯一口径）；
   - Recording/Replay 的 miss、重复消费、脚本耗尽是否显式失败。
 - 测试期望变更审计：若 diff 改/删既有断言或夹具期望，必须追问是否在用改测试掩盖缺陷；未经任务书或规格依据的期望变更一律按 blocker。
-- 文档一致性：行为变化是否同步 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化是否同步 `AGENTS.md`、`development-guide.md`、README 与两份 `SKILL.md`；是否出现越过 `project-status.md` §5/§6 的对外承诺；冻结文档是否被改动。
+- 文档一致性：行为变化是否同步 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化是否同步 `AGENTS.md`、`development-guide.md`、README 与 `SKILL.md`；是否出现越过 `project-status.md` §5/§6 的对外承诺；冻结文档是否被改动。
 - 评审只产出 `review.md`；不修改源码；不更新任务板或任务书。
 
 ## 文档与技能同步
@@ -100,5 +100,5 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 - `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
 - 规范变更先评审并记入 `docs/decisions.md`；冻结文档（`product-spec.md`、`system-architecture.md`、`moonwiki-application.md`）不随代码修改。
 - `docs/tasks/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
-- 两份技能副本（`.trae/...`、`.dsh/...`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
-- 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、两份 `SKILL.md` 与代码注释中的引用。
+- 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
+- 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、`SKILL.md` 与代码注释中的引用。

@@ -21,14 +21,13 @@ import {
 //
 // Steps, in order:
 //   1. version sync (moon.mod version == CLI_VERSION in src/cli/commands.mbt)
-//   2. skill sync (.trae and .dsh moonwiki-dev/SKILL.md must be identical)
-//   3. moon fmt --check
-//   4. moon check --deny-warn    (warnings are errors)
-//   5. moon test
-//   6. moon run scripts/audit_deps.mbtx --root .
-//   7. moon run scripts/audit_deps.mbtx --self-test
-//   8. L4 benchmark thresholds (moon run src/eval --mode bench)
-//   9. coverage ratchet (--coverage-max N, optional): fail when uncovered
+//   2. moon fmt --check
+//   3. moon check --deny-warn    (warnings are errors)
+//   4. moon test
+//   5. moon run scripts/audit_deps.mbtx --root .
+//   6. moon run scripts/audit_deps.mbtx --self-test
+//   7. L4 benchmark thresholds (moon run src/eval --mode bench)
+//   8. coverage ratchet (--coverage-max N, optional): fail when uncovered
 //      lines exceed N
 //
 // Expected failures print a diagnostic and exit non-zero; never panic.
@@ -152,36 +151,6 @@ async fn check_version_sync(root : String) -> Bool {
       println("[FAIL] version sync: cannot extract version string")
       false
     }
-  }
-}
-
-///|
-/// Keep the two project-skill copies (Trae and DSH) identical. Different agent
-/// runtimes load different paths, so drift would silently give agents different
-/// rules. CRLF is normalized so Windows checkouts with autocrlf still pass.
-async fn check_skill_sync(root : String) -> Bool {
-  let paths = [
-    ".trae/skills/moonwiki-dev/SKILL.md",
-    ".dsh/skills/moonwiki-dev/SKILL.md",
-  ]
-  let texts : Array[String] = []
-  for p in paths {
-    let raw = @fs.read_binary(root + "/" + p) catch {
-      _ => {
-        println("[FAIL] skill sync: cannot read " + p)
-        return false
-      }
-    }
-    texts.push(@encoding/utf8.decode_lossy(raw).replace_all(old="\r\n", new="\n"))
-  }
-  if texts[0] == texts[1] {
-    println("[PASS] skill sync: .trae and .dsh copies match")
-    true
-  } else {
-    println(
-      "[FAIL] skill sync: .trae and .dsh moonwiki-dev/SKILL.md differ; keep both copies identical",
-    )
-    false
   }
 }
 
@@ -362,11 +331,6 @@ async fn main {
   if !failed {
     let ok = check_version_sync(root)
     steps.push(StepResult::{ name: "version sync", ok: ok })
-    failed = !ok
-  }
-  if !failed {
-    let ok = check_skill_sync(root)
-    steps.push(StepResult::{ name: "skill sync", ok: ok })
     failed = !ok
   }
   if !failed {

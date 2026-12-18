@@ -29,4 +29,4 @@
 - **过程记录**（交付记录、逐任务 checklist、临时方案、postmortem 草稿）不放进 `docs/`：提交信息、PR 描述或任务板已足够。
 - **状态与边界**只维护一份：`project-status.md`。验证结论要区分“已验证”与 `unverified`，不要省略边界。
 - **决策**记录在 `decisions.md`，包含背景、裁定与影响；实现细节放设计文档。
-- 新增/改名文档时同步更新本索引与 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`.dsh/skills/moonwiki-dev/SKILL.md` 中的链接；两份 `SKILL.md` 副本必须保持逐字节一致（gate `skill sync` 校验）。
+- 新增/改名文档时同步更新本索引与 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md` 中的链接；项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`。

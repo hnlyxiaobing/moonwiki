@@ -149,6 +149,9 @@ pub fn[
   for w in @plan.package_visibility_warnings(plan_result) {
     warnings.push(w)
   }
+  for w in @plan.scope_contraction_warnings(plan_result) {
+    warnings.push(w)
+  }
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
   if no_change || base.dry_run {
@@ -326,6 +329,109 @@ pub fn[
       }
       for note in page_ctx.diagram_warnings {
         warnings.push(page_label(page_plan) + ": " + note)
+      }
+      // ADR-015: deterministic synthetic other-modules index regeneration
+      // (zero model calls, zero budget reservations).
+      if page_plan.is_other_modules_index() {
+        emit_progress(
+          services.progress,
+          run_event("page.start", base.run_id, seq[0], page_identity),
+        )
+        seq[0] = seq[0] + 1
+        match
+          process_other_modules_page(
+            page_plan, page_ctx, plan_result, snapshot, evidence, base,
+          ) {
+          Err(reason) => {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": synthetic index output withheld (" +
+              reason +
+              ")",
+            )
+            regenerated.push(
+              failed_page(page_plan, "output withheld: " + reason),
+            )
+            emit_progress(
+              services.progress,
+              run_event("page.failed", base.run_id, seq[0], page_identity),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+          Ok((page_evidence, processed)) => {
+            for note in processed.output_warnings {
+              warnings.push(page_label(page_plan) + ": " + note)
+            }
+            if !processed.validation_ok {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                page_label(page_plan) +
+                ": synthetic index output withheld (validation-failed)" +
+                blocking_validation_diagnostic(processed.validation_items),
+              )
+              regenerated.push(failed_validation_page(page_plan, processed))
+              emit_progress(
+                services.progress,
+                run_event("page.failed", base.run_id, seq[0], page_identity),
+              )
+              seq[0] = seq[0] + 1
+              continue
+            }
+            let fingerprint = @context.stable_hash(processed.markdown)
+            regenerated.push(GeneratedPage::{
+              page_id: page_identity,
+              package_root: root_str,
+              markdown: processed.markdown,
+              fingerprint,
+              validation_ok: processed.validation_ok,
+              success: true,
+              ir_json: processed.ir_json,
+              evidence_ids: page_ctx.evidence_ids.copy(),
+              evidence_top_k: page_ctx.top_k,
+              evidence_budget_chars: page_ctx.budget_chars,
+              validation_items: processed.validation_items,
+              links_checked: processed.links_checked,
+              references_checked: processed.references_checked,
+              mermaid_checked: processed.mermaid_checked,
+              frontmatter_checked: processed.frontmatter_checked,
+              contract_checked: processed.contract_checked,
+            })
+            for evidence_path in page_ctx.evidence_paths {
+              push_source_if_new(analyzed_paths, evidence_path)
+            }
+            for source in processed.cited_sources {
+              push_source_if_new(documented_paths, source)
+            }
+            match processed.citation_metrics {
+              Some(metrics) => {
+                citation_pages.push(metrics)
+                match
+                  citation_gate_page_of(
+                    page_identity,
+                    page_plan.doc_kind(),
+                    page_evidence,
+                    metrics,
+                  ) {
+                  Ok(gate_page) => citation_gate_pages.push(gate_page)
+                  Err(e) => return Err(e)
+                }
+              }
+              None => ()
+            }
+            match scheduler.dag().mark_settled(node_id) {
+              Err(e) => return Err(from_runner(e))
+              Ok(_) => ()
+            }
+            emit_progress(
+              services.progress,
+              run_event("update.page.done", base.run_id, seq[0], page_identity),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+        }
       }
       let reserve_id_base = base.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
@@ -835,9 +941,7 @@ fn build_update_report(
     None => report_input
     Some(value) => report_input.with_symbols(value)
   }
-  // `plan_result` is unused here but kept explicit for call-site clarity; the
-  // report is derived from the run outcome, not the raw plan.
-  let _ = plan_result
+  let report_input = attach_scope_summary(report_input, plan_result)
   match @reporting.Report::make(report_input, snapshot) {
     Ok(r) => Ok(r)
     Err(e) => Err(from_reporting(e))
@@ -1822,6 +1926,9 @@ pub fn[
   for w in @plan.package_visibility_warnings(plan_result) {
     warnings.push(w)
   }
+  for w in @plan.scope_contraction_warnings(plan_result) {
+    warnings.push(w)
+  }
   if plan_changed && invalidated.length() == 0 && !no_change {
     warnings.push(
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",
@@ -2070,6 +2177,122 @@ pub fn[
         sensitive_stats,
         page_ctx.scan_stats,
       )
+      // ADR-015: deterministic synthetic other-modules index rebuild (zero
+      // model calls, zero budget reservations).
+      if page_plan.is_other_modules_index() {
+        emit_progress(
+          services.progress,
+          run_event("page.start", base.run_id, seq[0], page_id),
+        )
+        seq[0] = seq[0] + 1
+        match
+          process_other_modules_page(
+            page_plan, page_ctx, plan_result, snapshot, evidence, base,
+          ) {
+          Err(reason) => {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": synthetic index output withheld (" +
+              reason +
+              ")",
+            )
+            regenerated.push(
+              failed_page(page_plan, "output withheld: " + reason),
+            )
+            failed.push(page_id)
+            outcomes.push(incomplete_outcome(page_id, "failed", prov))
+            emit_progress(
+              services.progress,
+              run_event("page.failed", base.run_id, seq[0], page_id),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+          Ok((page_evidence, processed)) => {
+            for note in processed.output_warnings {
+              warnings.push(page_label(page_plan) + ": " + note)
+            }
+            if !processed.validation_ok {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                page_label(page_plan) +
+                ": synthetic index output withheld (validation-failed)" +
+                blocking_validation_diagnostic(processed.validation_items),
+              )
+              regenerated.push(failed_validation_page(page_plan, processed))
+              failed.push(page_id)
+              outcomes.push(incomplete_outcome(page_id, "failed", prov))
+              emit_progress(
+                services.progress,
+                run_event("page.failed", base.run_id, seq[0], page_id),
+              )
+              seq[0] = seq[0] + 1
+              continue
+            }
+            let content_hash = @context.stable_hash(processed.markdown)
+            regenerated.push(GeneratedPage::{
+              page_id,
+              package_root: root_str,
+              markdown: processed.markdown,
+              fingerprint: content_hash,
+              validation_ok: processed.validation_ok,
+              success: true,
+              ir_json: processed.ir_json,
+              evidence_ids: page_ctx.evidence_ids.copy(),
+              evidence_top_k: page_ctx.top_k,
+              evidence_budget_chars: page_ctx.budget_chars,
+              validation_items: processed.validation_items,
+              links_checked: processed.links_checked,
+              references_checked: processed.references_checked,
+              mermaid_checked: processed.mermaid_checked,
+              frontmatter_checked: processed.frontmatter_checked,
+              contract_checked: processed.contract_checked,
+            })
+            for evidence_path in page_ctx.evidence_paths {
+              push_source_if_new(analyzed_paths, evidence_path)
+            }
+            for source in processed.cited_sources {
+              push_source_if_new(documented_paths, source)
+            }
+            match processed.citation_metrics {
+              Some(metrics) => {
+                citation_pages.push(metrics)
+                match
+                  citation_gate_page_of(
+                    page_id,
+                    page_plan.doc_kind(),
+                    page_evidence,
+                    metrics,
+                  ) {
+                  Ok(gate_page) => citation_gate_pages.push(gate_page)
+                  Err(e) => return Err(e)
+                }
+              }
+              None => ()
+            }
+            outcomes.push(UpdatePageOutcome::{
+              page_id,
+              status_token: "generated",
+              last_generated_hash: Some(content_hash),
+              observed_hash: Some(content_hash),
+              generation_fingerprint: Some(info.fingerprint),
+              deps: dep_strings(info.deps),
+              source_commit: snapshot.commit(),
+            })
+            match scheduler.dag().mark_settled(node_id) {
+              Err(e) => return Err(from_runner(e))
+              Ok(_) => ()
+            }
+            emit_progress(
+              services.progress,
+              run_event("update.page.done", base.run_id, seq[0], page_id),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+        }
+      }
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
       )
@@ -2634,8 +2857,8 @@ fn build_incremental_report(
     None => report_input
     Some(value) => report_input.with_symbols(value)
   }
+  let report_input = attach_scope_summary(report_input, plan_result)
   let _ = change_report
-  let _ = plan_result
   let _ = no_change
   match @reporting.Report::make(report_input, snapshot) {
     Ok(r) => Ok(r)

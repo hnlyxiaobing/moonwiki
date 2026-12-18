@@ -181,6 +181,10 @@ pub struct PagePlan {
   /// suffix when a nested package page already owns the natural path, while
   /// the evidence scope must keep the real directory name.
   split_segment : String?
+  /// True for the synthetic system-generated "other modules index" page
+  /// (ADR-015): `DocKind::Index`, tree id `index/other-modules`, not a package
+  /// identity page and never produced by a model call.
+  synthetic_index : Bool
 }
 
 ///|
@@ -227,6 +231,7 @@ pub fn PagePlan::make(
     thin: false,
     role: @graph.classify_package_role(root),
     split_segment: None,
+    synthetic_index: false,
   }
 }
 
@@ -358,7 +363,9 @@ pub fn PagePlan::is_split_child(self : PagePlan) -> Bool {
 /// `overview`, any other root -> the root string). The main package page id is
 /// unchanged so existing state/report contracts keep working.
 pub fn PagePlan::page_identity(self : PagePlan) -> String {
-  if self.is_split_child() {
+  if self.is_other_modules_index() {
+    self.section_path
+  } else if self.is_split_child() {
     self.section_path
   } else {
     let root = self.package_root.to_string()
@@ -368,6 +375,14 @@ pub fn PagePlan::page_identity(self : PagePlan) -> String {
       root
     }
   }
+}
+
+///|
+/// Whether this page is the system-generated "other modules index" page
+/// (ADR-015). Its outward page identity is its `section_path`
+/// (`index/other-modules`, uniquified on conflict), never a package root.
+pub fn PagePlan::is_other_modules_index(self : PagePlan) -> Bool {
+  self.synthetic_index
 }
 
 ///|
@@ -399,7 +414,9 @@ pub fn PagePlan::split_segment(self : PagePlan) -> String? {
 /// use `split:<section_path>` which is guaranteed distinct from every planned
 /// package root and sibling child.
 pub fn PagePlan::dag_node_key(self : PagePlan) -> String {
-  if self.is_split_child() {
+  if self.is_other_modules_index() {
+    self.package_root.to_string()
+  } else if self.is_split_child() {
     "split:" + self.section_path
   } else {
     self.package_root.to_string()

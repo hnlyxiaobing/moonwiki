@@ -50,7 +50,7 @@ fn emit_generate_output(
       }
     }
     io.out(
-      generate_finished_json(
+      generate_finished_json_with_scope(
         report.run_id,
         "generate",
         exit_code_of(outcome),
@@ -63,6 +63,8 @@ fn emit_generate_output(
         report.plan.pages.length(),
         report.plan.included_count,
         visible,
+        @session.plan_scope_contracted(report.plan),
+        @session.plan_listed_packages(report.plan),
       ),
     )
   } else {
@@ -1482,7 +1484,7 @@ pub fn[
           report.manual_preserved.length() +
           report.regenerated_count()
         io.out(
-          generate_finished_json(
+          generate_finished_json_with_scope(
             report.run_id,
             "update",
             exit_code_of(outcome),
@@ -1495,6 +1497,8 @@ pub fn[
             report.plan.pages.length(),
             report.plan.included_count,
             visible,
+            @session.plan_scope_contracted(report.plan),
+            @session.plan_listed_packages(report.plan),
           ),
         )
       } else {

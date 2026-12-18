@@ -180,16 +180,23 @@ test "package pages specialise by signal and keep one page per root" {
 ///|
 test "documentation signal pages shrink before package pages" {
   let result = signal_plan(6)
-  assert_true(result.included_count() == 6, msg="six package pages survive")
+  assert_true(result.included_count() == 6, msg="six pages survive")
   for page in result.pages() {
     if !page.included() {
       continue
     }
+    // ADR-015: the synthetic other-modules index page (priority 0, not a
+    // documentation signal page) survives the cap to keep excluded packages
+    // visible; every other winner is still a package-identity page.
     assert_true(
-      page.doc_kind().is_package_page(),
+      page.doc_kind().is_package_page() || page.is_other_modules_index(),
       msg="no documentation signal page wins the cap: " + page.section_path(),
     )
   }
+  assert_true(
+    @plan.listed_package_roots(result).length() > 0,
+    msg="shrink-excluded packages are listed in the other-modules index",
+  )
 }
 
 ///|

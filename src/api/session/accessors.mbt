@@ -667,6 +667,11 @@ fn coverage_artifacts_of(
     if page.is_split_child() {
       continue
     }
+    // ADR-015: the synthetic other-modules index page is not a package; it is
+    // described by the scope-contraction fields instead of package lists.
+    if page.is_other_modules_index() {
+      continue
+    }
     let path = scope_package_path(page.package_root().to_string())
     match
       @reporting.PackageScore::make(path, scope_score_of_kind(page.page_kind())) {
@@ -747,21 +752,78 @@ fn coverage_artifacts_of(
   }
   let plan_visibility = @plan.package_visibility(plan)
   let visibility = match
-    @reporting.PackageVisibilitySummary::make(
+    @reporting.PackageVisibilitySummary::make_with_listed(
       plan_visibility.recognized(),
       plan_visibility.deep(),
       plan_visibility.thin(),
+      plan_visibility.listed(),
     ) {
     Ok(value) => Some(value)
     Err(e) => return Err(InvalidInput(e.message()))
   }
+  // ADR-015: scope contraction summary shared with report.json / coverage.md.
+  let scope_contracted = @plan.scope_contracted(plan)
+  let deep_packages = plan_package_names(@plan.deep_package_roots(plan))
+  let thin_packages = plan_package_names(@plan.thin_package_roots(plan))
+  let listed_packages = plan_package_names(@plan.listed_package_roots(plan))
+  // When the budget could not fit the index page, listed_packages is empty
+  // but the excluded product packages still get exact inclusion commands in
+  // the coverage.md scope explanation.
+  let command_packages = if listed_packages.length() > 0 {
+    listed_packages
+  } else {
+    plan_package_names(@plan.excluded_product_package_roots(plan))
+  }
   Ok(CoverageArtifacts::{
-    json: coverage.to_json_with_package_visibility_and_legacy(
-      visibility, legacy_layout_detected,
+    json: coverage.to_json_with_scope(
+      visibility, legacy_layout_detected, scope_contracted, deep_packages, thin_packages,
+      listed_packages,
     ),
-    markdown: @reporting.coverage_markdown(coverage, Some(manifest)),
+    markdown: @reporting.coverage_markdown_with_scope_summary(
+      coverage,
+      Some(manifest),
+      scope_contracted,
+      deep_packages.length(),
+      thin_packages.length(),
+      command_packages,
+    ),
     scope_json: manifest.to_json(),
   })
+}
+
+///|
+/// Whether the plan contracted the default coverage (ADR-015; additive helper
+/// for the CLI dry-run/run_finished output).
+pub fn plan_scope_contracted(plan : @plan.PlanResult) -> Bool {
+  @plan.scope_contracted(plan)
+}
+
+///|
+/// Product package roots listed in the included other-modules index page,
+/// normalized like the report/scope artifacts (`""` -> ".", sorted).
+pub fn plan_listed_packages(plan : @plan.PlanResult) -> Array[String] {
+  plan_package_names(@plan.listed_package_roots(plan))
+}
+
+///|
+/// Normalize raw package-root strings for report/coverage output.
+fn plan_package_names(roots : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for root in roots {
+    let name = scope_package_path(root)
+    let mut seen = false
+    for existing in out {
+      if existing == name {
+        seen = true
+        break
+      }
+    }
+    if !seen {
+      out.push(name)
+    }
+  }
+  out.sort_by(fn(a, b) { a.compare(b) })
+  out
 }
 
 ///|

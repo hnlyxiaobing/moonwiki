@@ -31,7 +31,8 @@ test "package_visibility serializes deterministically and participates in hash" 
   let json = report.to_json()
   assert_true(
     json.contains(
-      "\"package_visibility\":{\"recognized\":4,\"deep\":2,\"thin\":1,\"visible\":3,\"percent_bps\":7500,\"complete\":false}",
+      // ADR-015 adds the additive `listed` member (0 for the 3-arg make).
+      "\"package_visibility\":{\"recognized\":4,\"deep\":2,\"thin\":1,\"listed\":0,\"visible\":3,\"percent_bps\":7500,\"complete\":false}",
     ),
     msg=json,
   )

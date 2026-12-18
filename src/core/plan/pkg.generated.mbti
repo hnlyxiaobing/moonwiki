@@ -33,6 +33,8 @@ pub fn classify_node(@graph.PackageGraph, @graph.PackagePath, Array[@graph.Packa
 
 pub fn compute_depths(@graph.PackageGraph, Array[@graph.PackagePath]) -> Array[Int32]
 
+pub fn deep_package_roots(PlanResult) -> Array[String]
+
 pub fn doc_tree_warnings(PlanResult) -> Array[String]
 
 pub fn effective_page_cap(@model.Snapshot, Int32) -> Int32
@@ -43,7 +45,11 @@ pub fn estimate_cost_cents(Int64, Double) -> Int64
 
 pub fn estimate_tokens(@model.Snapshot, @graph.PackagePath, PageKind, Double) -> Int64
 
+pub fn excluded_product_package_roots(PlanResult) -> Array[String]
+
 pub fn include_reason_for(PageKind) -> String
+
+pub fn listed_package_roots(PlanResult) -> Array[String]
 
 pub fn matches_package_glob(String, String) -> Bool
 
@@ -57,9 +63,15 @@ pub fn page_count_warnings(PlanResult) -> Array[String]
 
 pub fn plan(PlanInput, Double, Double) -> PlanResult
 
+pub fn scope_contracted(PlanResult) -> Bool
+
+pub fn scope_contraction_warnings(PlanResult) -> Array[String]
+
 pub fn scope_pattern_has_glob(String) -> Bool
 
 pub fn shrink(Array[PagePlan], Array[Int32], BudgetLimit) -> (Array[PagePlan], String?)
+
+pub fn thin_package_roots(PlanResult) -> Array[String]
 
 // Errors
 
@@ -84,11 +96,13 @@ pub struct PackageVisibility {
   recognized : Int32
   deep : Int32
   thin : Int32
+  listed : Int32
   visible : Int32
   percent_bps : Int32
 }
 pub fn PackageVisibility::deep(Self) -> Int32
 pub fn PackageVisibility::is_complete(Self) -> Bool
+pub fn PackageVisibility::listed(Self) -> Int32
 pub fn PackageVisibility::percent(Self) -> Double
 pub fn PackageVisibility::percent_bps(Self) -> Int32
 pub fn PackageVisibility::recognized(Self) -> Int32
@@ -124,6 +138,7 @@ pub struct PagePlan {
   thin : Bool
   role : @graph.Role
   split_segment : String?
+  synthetic_index : Bool
 }
 pub fn PagePlan::children(Self) -> ArrayView[String]
 pub fn PagePlan::cost_estimate_cents(Self) -> Int64
@@ -135,6 +150,7 @@ pub fn PagePlan::has_split_children(Self, PlanResult) -> Bool
 pub fn PagePlan::include_reason(Self) -> String
 pub fn PagePlan::included(Self) -> Bool
 pub fn PagePlan::is_architecture(Self) -> Bool
+pub fn PagePlan::is_other_modules_index(Self) -> Bool
 pub fn PagePlan::is_overview(Self) -> Bool
 pub fn PagePlan::is_split_child(Self) -> Bool
 pub fn PagePlan::make(@graph.PackagePath, PageKind, Int32, Int64, Int64, Bool, String, String?) -> Self

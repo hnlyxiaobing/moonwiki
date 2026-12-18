@@ -1166,7 +1166,7 @@ pub fn[
           }
         }
         io.out(
-          generate_finished_json(
+          generate_finished_json_with_scope(
             report.run_id,
             "generate",
             exit_code_of(outcome),
@@ -1179,6 +1179,8 @@ pub fn[
             report.plan.pages.length(),
             report.plan.included_count,
             visible,
+            @session.plan_scope_contracted(report.plan),
+            @session.plan_listed_packages(report.plan),
           ),
         )
       } else {
@@ -1287,7 +1289,7 @@ pub fn[
         }
         let accepted = report.carried_forward + regen_ok
         io.out(
-          generate_finished_json(
+          generate_finished_json_with_scope(
             report.run_id,
             "update",
             exit_code_of(outcome),
@@ -1300,6 +1302,8 @@ pub fn[
             report.plan.pages.length(),
             report.plan.included_count,
             visible,
+            @session.plan_scope_contracted(report.plan),
+            @session.plan_listed_packages(report.plan),
           ),
         )
       } else {

@@ -5,23 +5,39 @@
 // serialized output (ratios use integer basis points, 10000 = 100%).
 
 ///|
-/// Package visibility summary (L3-4): `(deep + thin) / recognized`.
+/// Package visibility summary (L3-4, ADR-015):
+/// `(deep + thin + listed) / recognized`.
 #derive(Eq, Debug)
 pub struct PackageVisibilitySummary {
   recognized : Int32
   deep : Int32
   thin : Int32
+  listed : Int32
   visible : Int32
   percent_bps : Int32
   complete : Bool
 }
 
 ///|
-/// Construct a validated package-visibility summary.
+/// Construct a validated package-visibility summary with no listed packages
+/// (the historical three-argument shape keeps its meaning; ADR-015 adds the
+/// additive `listed` member through [PackageVisibilitySummary::make_with_listed]).
 pub fn PackageVisibilitySummary::make(
   recognized : Int32,
   deep : Int32,
   thin : Int32,
+) -> Result[PackageVisibilitySummary, ReportingError] {
+  PackageVisibilitySummary::make_with_listed(recognized, deep, thin, 0)
+}
+
+///|
+/// Construct a validated package-visibility summary including the excluded
+/// product packages kept visible by the other-modules index page (ADR-015).
+pub fn PackageVisibilitySummary::make_with_listed(
+  recognized : Int32,
+  deep : Int32,
+  thin : Int32,
+  listed : Int32,
 ) -> Result[PackageVisibilitySummary, ReportingError] {
   if recognized < 0 {
     return Err(NegativeValue("package_visibility.recognized"))
@@ -32,7 +48,10 @@ pub fn PackageVisibilitySummary::make(
   if thin < 0 {
     return Err(NegativeValue("package_visibility.thin"))
   }
-  let visible = deep + thin
+  if listed < 0 {
+    return Err(NegativeValue("package_visibility.listed"))
+  }
+  let visible = deep + thin + listed
   if visible > recognized {
     return Err(InvalidText("package_visibility.visible exceeds recognized"))
   }
@@ -45,6 +64,7 @@ pub fn PackageVisibilitySummary::make(
     recognized,
     deep,
     thin,
+    listed,
     visible,
     percent_bps,
     complete: recognized == 0 || visible == recognized,
@@ -66,6 +86,15 @@ pub fn PackageVisibilitySummary::deep(self : PackageVisibilitySummary) -> Int32 
 ///|
 pub fn PackageVisibilitySummary::thin(self : PackageVisibilitySummary) -> Int32 {
   self.thin
+}
+
+///|
+/// Number of excluded product packages kept visible by the other-modules index
+/// page (ADR-015; 0 when none / no index page).
+pub fn PackageVisibilitySummary::listed(
+  self : PackageVisibilitySummary,
+) -> Int32 {
+  self.listed
 }
 
 ///|
@@ -101,6 +130,8 @@ fn package_visibility_json(summary : PackageVisibilitySummary?) -> String {
       value.deep.to_string() +
       ",\"thin\":" +
       value.thin.to_string() +
+      ",\"listed\":" +
+      value.listed.to_string() +
       ",\"visible\":" +
       value.visible.to_string() +
       ",\"percent_bps\":" +

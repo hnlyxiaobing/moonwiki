@@ -197,6 +197,45 @@ pub fn generate_finished_json(
 }
 
 ///|
+/// Final generate/update summary with the additive ADR-015 scope fields
+/// (`scope_contracted`, `listed_packages`). The historical twelve-argument
+/// shape stays byte-identical for existing callers.
+pub fn generate_finished_json_with_scope(
+  run_id : String,
+  command : String,
+  exit_status : Int32,
+  accepted : Int32,
+  failed : Int32,
+  chunks_built : Int32,
+  partial : Bool,
+  committed_tokens : Int64,
+  committed_cost_cents : Int64,
+  plan_total : Int32,
+  plan_included : Int32,
+  warnings : Array[String],
+  scope_contracted : Bool,
+  listed_packages : Array[String],
+) -> String {
+  json_object([
+    ("kind", json_string("run_finished")),
+    ("run_id", json_string(run_id)),
+    ("command", json_string(command)),
+    ("exit_status", exit_status.to_string()),
+    ("pages_accepted", accepted.to_string()),
+    ("pages_failed", failed.to_string()),
+    ("chunks_built", chunks_built.to_string()),
+    ("partial", json_bool(partial)),
+    ("committed_tokens", committed_tokens.to_string()),
+    ("committed_cost_cents", committed_cost_cents.to_string()),
+    ("plan_total", plan_total.to_string()),
+    ("plan_included", plan_included.to_string()),
+    ("warnings", json_string_array(warnings)),
+    ("scope_contracted", json_bool(scope_contracted)),
+    ("listed_packages", json_string_array(listed_packages)),
+  ])
+}
+
+///|
 /// Final summary for validate.
 pub fn validate_finished_json(
   run_id : String,

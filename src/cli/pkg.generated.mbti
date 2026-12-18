@@ -72,6 +72,8 @@ pub fn fake_file_system() -> (FakeFileSystem, Array[(String, String)], Array[Str
 
 pub fn generate_finished_json(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String]) -> String
 
+pub fn generate_finished_json_with_scope(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String], Bool, Array[String]) -> String
+
 pub fn human_sink_render_steps(RunClock, (Int64) -> Unit, Array[(Int64, @spi.RunEvent)]) -> Array[String]
 
 pub fn index_finished_json(String, Int32, Int32, Int32, Bool) -> String

@@ -201,6 +201,9 @@ pub fn[
   for w in @plan.package_visibility_warnings(plan_result) {
     plan_warnings.push(w)
   }
+  for w in @plan.scope_contraction_warnings(plan_result) {
+    plan_warnings.push(w)
+  }
   emit_progress(
     services.progress,
     metric_event(
@@ -419,6 +422,108 @@ pub fn[
       }
       for note in page_ctx.diagram_warnings {
         warnings.push(page_label(page_plan) + ": " + note)
+      }
+      // ADR-015: deterministic synthetic other-modules index page — no model
+      // call and no budget reservation; the same template/render/validation/
+      // audit gate decides whether it can be published.
+      if page_plan.is_other_modules_index() {
+        emit_progress(
+          services.progress,
+          run_event("page.start", options.run_id, seq[0], page_identity),
+        )
+        seq[0] = seq[0] + 1
+        match
+          process_other_modules_page(
+            page_plan, page_ctx, plan_result, snapshot, evidence, options,
+          ) {
+          Err(reason) => {
+            let _ = scheduler.dag().cancel_node(node_id)
+            warnings.push(
+              page_label(page_plan) +
+              ": synthetic index output withheld (" +
+              reason +
+              ")",
+            )
+            pages.push(failed_page(page_plan, "output withheld: " + reason))
+            emit_progress(
+              services.progress,
+              run_event("page.failed", options.run_id, seq[0], page_identity),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+          Ok((page_evidence, processed)) => {
+            for note in processed.output_warnings {
+              warnings.push(page_label(page_plan) + ": " + note)
+            }
+            if !processed.validation_ok {
+              let _ = scheduler.dag().cancel_node(node_id)
+              warnings.push(
+                page_label(page_plan) +
+                ": synthetic index output withheld (validation-failed)" +
+                blocking_validation_diagnostic(processed.validation_items),
+              )
+              pages.push(failed_validation_page(page_plan, processed))
+              emit_progress(
+                services.progress,
+                run_event("page.failed", options.run_id, seq[0], page_identity),
+              )
+              seq[0] = seq[0] + 1
+              continue
+            }
+            let fingerprint = @context.stable_hash(processed.markdown)
+            pages.push(GeneratedPage::{
+              page_id: page_identity,
+              package_root: root_str,
+              markdown: processed.markdown,
+              fingerprint,
+              validation_ok: processed.validation_ok,
+              success: true,
+              ir_json: processed.ir_json,
+              evidence_ids: page_ctx.evidence_ids.copy(),
+              evidence_top_k: page_ctx.top_k,
+              evidence_budget_chars: page_ctx.budget_chars,
+              validation_items: processed.validation_items,
+              links_checked: processed.links_checked,
+              references_checked: processed.references_checked,
+              mermaid_checked: processed.mermaid_checked,
+              frontmatter_checked: processed.frontmatter_checked,
+              contract_checked: processed.contract_checked,
+            })
+            for evidence_path in page_ctx.evidence_paths {
+              push_source_if_new(analyzed_paths, evidence_path)
+            }
+            for source in processed.cited_sources {
+              push_source_if_new(documented_paths, source)
+            }
+            match processed.citation_metrics {
+              Some(metrics) => {
+                citation_pages.push(metrics)
+                match
+                  citation_gate_page_of(
+                    page_identity,
+                    page_plan.doc_kind(),
+                    page_evidence,
+                    metrics,
+                  ) {
+                  Ok(gate_page) => citation_gate_pages.push(gate_page)
+                  Err(e) => return Err(e)
+                }
+              }
+              None => ()
+            }
+            match scheduler.dag().mark_settled(node_id) {
+              Err(e) => return Err(from_runner(e))
+              Ok(_) => ()
+            }
+            emit_progress(
+              services.progress,
+              run_event("page.done", options.run_id, seq[0], page_identity),
+            )
+            seq[0] = seq[0] + 1
+            continue
+          }
+        }
       }
       let reserve_id_base = options.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
@@ -1755,6 +1860,11 @@ fn build_page_context(
   snapshot : @model.Snapshot,
   plan_result : @plan.PlanResult,
 ) -> Result[PageContext, UseCaseError] {
+  // ADR-015: the synthetic other-modules index page gets its deterministic
+  // evidence pool (listed package manifests/READMEs) and no model call.
+  if page_plan.is_other_modules_index() {
+    return build_other_modules_context(page_plan, chunks, snapshot, plan_result)
+  }
   let package_root = page_plan.package_root().to_string()
   let query_text = page_plan.package_root().to_string() +
     " " +
@@ -2773,10 +2883,11 @@ fn package_visibility_summary_of(
 ) -> Result[@reporting.PackageVisibilitySummary, UseCaseError] {
   let visibility = @plan.package_visibility(plan)
   match
-    @reporting.PackageVisibilitySummary::make(
+    @reporting.PackageVisibilitySummary::make_with_listed(
       visibility.recognized(),
       visibility.deep(),
       visibility.thin(),
+      visibility.listed(),
     ) {
     Ok(value) => Ok(value)
     Err(e) => Err(from_reporting(e))
@@ -3930,6 +4041,21 @@ fn canonical_ids(items : Array[String]) -> Array[String] {
 }
 
 ///|
+/// Attach the ADR-015 scope-contraction report fields (flag plus sorted
+/// deep/thin/listed package sets, root normalized to "." like scope.json).
+fn attach_scope_summary(
+  input : @reporting.ReportInput,
+  plan : @plan.PlanResult,
+) -> @reporting.ReportInput {
+  input.with_scope_summary(
+    @plan.scope_contracted(plan),
+    scope_package_names(@plan.deep_package_roots(plan)),
+    scope_package_names(@plan.thin_package_roots(plan)),
+    scope_package_names(@plan.listed_package_roots(plan)),
+  )
+}
+
+///|
 /// Assemble the reporting Report. Phase timing is 0 in M1 (no wall-clock
 /// injected); the report is otherwise faithful to the run outcome.
 /// `sensitive_summary` is the deterministic sensitive-scan aggregate
@@ -4051,6 +4177,7 @@ fn build_report(
     None => report_input
     Some(value) => report_input.with_symbols(value)
   }
+  let report_input = attach_scope_summary(report_input, plan_result)
   let r_r = @reporting.Report::make(report_input, snapshot)
   match r_r {
     Ok(r) => Ok(r)

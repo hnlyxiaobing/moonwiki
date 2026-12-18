@@ -77,7 +77,31 @@ test "plan: scope IncludeList with non-existent roots -> empty Full result" {
     "m",
   )
   let result = @plan.plan(input, 4.0, 0.002)
-  assert_true(result.included_count() == 0, msg="nothing in scope")
+  // ADR-015: the scope-excluded product package produces no deep page, but it
+  // is still visible through the single synthetic other-modules index page.
+  assert_true(
+    result.included_count() == 1,
+    msg="only the synthetic other-modules index page is included",
+  )
+  let mut saw_index = false
+  for page in result.pages() {
+    if page.included() {
+      assert_true(
+        page.is_other_modules_index(),
+        msg="the included page is the other-modules index",
+      )
+      assert_true(
+        page.page_identity() == "index/other-modules",
+        msg="synthetic page identity",
+      )
+      saw_index = true
+    }
+  }
+  assert_true(saw_index, msg="other-modules index page present")
+  assert_true(
+    @plan.listed_package_roots(result) == ["pkg-a"],
+    msg="the out-of-scope product package is listed",
+  )
 }
 
 ///|

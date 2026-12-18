@@ -151,9 +151,26 @@ test "visibility and doc-tree warnings report excluded packages and missing kind
   let visibility = @plan.package_visibility(result)
   assert_true(visibility.recognized() == 2, msg="both packages recognized")
   assert_true(visibility.deep() == 1, msg="one deep package")
+  // ADR-015: the scope-excluded product package is kept visible by the
+  // synthetic other-modules index page, so visibility is 100% and the old
+  // "below 100%" warning is no longer appropriate; the contraction warning
+  // carries the actionable inclusion command instead.
+  assert_true(visibility.listed() == 1, msg="listed package counted")
+  assert_true(visibility.visible() == 2, msg="listed counts as visible")
+  assert_true(visibility.is_complete(), msg="visibility is complete")
   assert_true(
-    @plan.package_visibility_warnings(result).length() == 1,
-    msg="visibility warning emitted",
+    @plan.package_visibility_warnings(result).length() == 0,
+    msg="no below-100 visibility warning when listed covers the gap",
+  )
+  let contraction = @plan.scope_contraction_warnings(result)
+  assert_true(contraction.length() == 1, msg="contraction warning emitted")
+  assert_true(
+    contraction[0].contains("scope contracted: 1 package(s)"),
+    msg="contraction warning names the count: " + contraction[0],
+  )
+  assert_true(
+    contraction[0].contains("mw generate . --package 'packages/b'"),
+    msg="contraction warning carries the inclusion command: " + contraction[0],
   )
   let tree_warnings = @plan.doc_tree_warnings(result)
   let mut mentions_overview = false

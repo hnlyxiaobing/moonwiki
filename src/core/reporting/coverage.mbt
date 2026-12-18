@@ -638,6 +638,78 @@ pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(
 }
 
 ///|
+/// Render `coverage.json` with the ADR-015 scope-contraction summary appended
+/// additively (`scope_contracted`, `deep_packages`, `thin_packages`,
+/// `listed_packages`) after the visibility/legacy members.
+pub fn CoverageSummary::to_json_with_scope(
+  self : CoverageSummary,
+  visibility : PackageVisibilitySummary?,
+  legacy : Bool?,
+  scope_contracted : Bool,
+  deep_packages : Array[String],
+  thin_packages : Array[String],
+  listed_packages : Array[String],
+) -> String {
+  let body = self.to_json_with_package_visibility_and_legacy(visibility, legacy)
+  let head = body[0:body.length() - 1].to_owned()
+  head +
+  ",\"scope_contracted\":" +
+  scope_contracted.to_string() +
+  ",\"deep_packages\":" +
+  json_string_array(deep_packages) +
+  ",\"thin_packages\":" +
+  json_string_array(thin_packages) +
+  ",\"listed_packages\":" +
+  json_string_array(listed_packages) +
+  "}"
+}
+
+///|
+/// Render `coverage.md` with the ADR-015 "范围说明" section at the top when
+/// the scope contracted. Lists the contracted flag, the deep/thin/listed
+/// counts and the exact inclusion command for every listed package. When the
+/// scope did not contract the bytes are identical to [coverage_markdown].
+pub fn coverage_markdown_with_scope_summary(
+  coverage : CoverageSummary,
+  scope : ScopeManifest?,
+  scope_contracted : Bool,
+  deep_count : Int32,
+  thin_count : Int32,
+  listed_packages : Array[String],
+) -> String {
+  let base = coverage_markdown(coverage, scope)
+  if !scope_contracted {
+    return base
+  }
+  let mut prefix = "# Coverage\n\n## 范围说明\n\n"
+  prefix = prefix + "- scope_contracted: true\n"
+  prefix = prefix + "- deep_packages: " + deep_count.to_string() + "\n"
+  prefix = prefix + "- thin_packages: " + thin_count.to_string() + "\n"
+  prefix = prefix +
+    "- listed_packages: " +
+    listed_packages.length().to_string() +
+    "\n"
+  if listed_packages.length() > 0 {
+    prefix = prefix + "\n### Excluded package inclusion commands\n\n"
+    for pkg in listed_packages {
+      prefix = prefix +
+        "- `" +
+        pkg +
+        "`: mw generate . --package '" +
+        pkg +
+        "'\n"
+    }
+  }
+  prefix = prefix + "\n"
+  let header = "# Coverage\n\n"
+  if base.has_prefix(header) {
+    prefix + base[header.length():base.length()].to_owned()
+  } else {
+    prefix + base
+  }
+}
+
+///|
 /// Render `coverage.md` from the same `CoverageSummary` object.
 ///
 /// When a `ScopeManifest` is supplied, its scope explanation (mode, budget,

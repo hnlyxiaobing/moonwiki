@@ -246,55 +246,25 @@ pub fn plan(
   }
 
   // Step 6: stably sort by priority, depth and path string.
-  let n = all_plan.length()
-  let order : Array[Int32] = []
-  let mut m : Int32 = 0
-  while m < n {
-    order.push(m)
-    m = m + 1
-  }
-  order.sort_by(fn(a_idx : Int32, b_idx : Int32) -> Int32 {
-    let pa = all_plan[a_idx]
-    let pb = all_plan[b_idx]
-    let da = plan_depth[a_idx]
-    let db = plan_depth[b_idx]
-    // Priority ascending.
-    if pa.priority() < pb.priority() {
-      return -1
-    }
-    if pa.priority() > pb.priority() {
-      return 1
-    }
-    // Depth ascending.
-    if da < db {
-      return -1
-    }
-    if da > db {
-      return 1
-    }
-    // Path ascending.
-    let sa = pa.package_root().to_string()
-    let sb = pb.package_root().to_string()
-    if sa < sb {
-      return -1
-    }
-    if sa > sb {
-      return 1
-    }
-    // Same package root (split parent and its children): section path
-    // ascending keeps the order deterministic and independent of sort
-    // stability.
-    pa.section_path().lexical_compare(pb.section_path())
-  })
-  let sorted_pages : Array[PagePlan] = []
-  let sorted_depths : Array[Int32] = []
-  for idx in order {
-    sorted_pages.push(all_plan[idx])
-    sorted_depths.push(plan_depth[idx])
-  }
+  let (sorted_pages, sorted_depths) = sort_pages_with_depths(
+    all_plan, plan_depth,
+  )
 
   // Step 7: monotonic shrink against budget.
-  let (shrunk_raw, shrink_reason) = shrink(sorted_pages, sorted_depths, budget)
+  let (first_shrunk, first_reason) = shrink(sorted_pages, sorted_depths, budget)
+  // Step 7a: ADR-015 other-modules index page. When shrinking/scope/depth
+  // excluded recognised product packages, add exactly one synthetic Index
+  // page (priority 0, immune to shrink) and re-shrink so it fits the budget
+  // without displacing Architecture/Entry pages. If the page cap cannot fit
+  // even the immune pages plus the index, the page is omitted explicitly
+  // (scope_contraction_warnings reports the omission).
+  let (shrunk_raw, shrink_reason) = match
+    attach_other_modules_index(
+      first_shrunk, first_reason, sorted_pages, sorted_depths, budget, prc,
+    ) {
+    Some(value) => value
+    None => (first_shrunk, first_reason)
+  }
   // Step 7b: populate the documentation tree (L1-3/L1-4): parent/children
   // links over included pages, path-style tree ids and deterministic order.
   let shrunk = attach_tree_links(shrunk_raw)
@@ -447,6 +417,7 @@ fn build_page_plan(
     thin,
     role: @graph.classify_package_role(root_str),
     split_segment: None,
+    synthetic_index: false,
   }
 }
 
@@ -470,7 +441,9 @@ fn ancestor_tree_id(
   let mut best_root = ""
   let mut best_id : String? = None
   for candidate in pages {
-    if !candidate.included() || candidate.is_split_child() {
+    if !candidate.included() ||
+      candidate.is_split_child() ||
+      candidate.is_other_modules_index() {
       continue
     }
     let cand_root = candidate.package_root().to_string()
@@ -516,6 +489,7 @@ fn page_with_tree(
     thin: page.thin,
     role: page.role,
     split_segment: page.split_segment,
+    synthetic_index: page.synthetic_index,
   }
 }
 
@@ -620,6 +594,106 @@ fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
     k = k + 1
   }
   out
+}
+
+///|
+/// Deterministically order plan pages with their BFS depths: priority
+/// ascending, depth ascending, package root ascending, then section path
+/// ascending (split parent/children share a package root).
+fn sort_pages_with_depths(
+  pages : Array[PagePlan],
+  depths : Array[Int32],
+) -> (Array[PagePlan], Array[Int32]) {
+  let n = pages.length()
+  let order : Array[Int32] = []
+  let mut m : Int32 = 0
+  while m < n {
+    order.push(m)
+    m = m + 1
+  }
+  order.sort_by(fn(a_idx : Int32, b_idx : Int32) -> Int32 {
+    let pa = pages[a_idx]
+    let pb = pages[b_idx]
+    let da = if a_idx < depths.length() { depths[a_idx] } else { 0 }
+    let db = if b_idx < depths.length() { depths[b_idx] } else { 0 }
+    if pa.priority() < pb.priority() {
+      return -1
+    }
+    if pa.priority() > pb.priority() {
+      return 1
+    }
+    if da < db {
+      return -1
+    }
+    if da > db {
+      return 1
+    }
+    let sa = pa.package_root().to_string()
+    let sb = pb.package_root().to_string()
+    if sa < sb {
+      return -1
+    }
+    if sa > sb {
+      return 1
+    }
+    pa.section_path().lexical_compare(pb.section_path())
+  })
+  let sorted_pages : Array[PagePlan] = []
+  let sorted_depths : Array[Int32] = []
+  for idx in order {
+    sorted_pages.push(pages[idx])
+    sorted_depths.push(if idx < depths.length() { depths[idx] } else { 0 })
+  }
+  (sorted_pages, sorted_depths)
+}
+
+///|
+/// Attach the synthetic other-modules index page after the first shrink and
+/// re-shrink so the new page fits the budget (ADR-015). Returns `None` when no
+/// recognised product package was excluded, or when the page cap cannot fit
+/// the index page next to the immune (Architecture/Entry) pages.
+fn attach_other_modules_index(
+  first_shrunk : Array[PagePlan],
+  first_reason : String?,
+  base_pages : Array[PagePlan],
+  base_depths : Array[Int32],
+  budget : BudgetLimit,
+  price_per_1k : Double,
+) -> (Array[PagePlan], String?)? {
+  let listed = excluded_product_roots_in_pages(first_shrunk)
+  if listed.length() == 0 {
+    return None
+  }
+  let mut immune_count : Int32 = 0
+  for page in first_shrunk {
+    if page.included() && page.priority() <= 2 {
+      immune_count = immune_count + 1
+    }
+  }
+  if budget.max_pages() > 0 && immune_count + 1 > budget.max_pages() {
+    return None
+  }
+  let synthetic = match
+    build_other_modules_index_page(base_pages, listed, price_per_1k) {
+    Some(page) => page
+    None => return None
+  }
+  let combined_pages = base_pages.copy()
+  combined_pages.push(synthetic)
+  let combined_depths = base_depths.copy()
+  combined_depths.push(0)
+  let (sorted_pages, sorted_depths) = sort_pages_with_depths(
+    combined_pages, combined_depths,
+  )
+  let (second_shrunk, second_reason) = shrink(
+    sorted_pages, sorted_depths, budget,
+  )
+  let listed_final = excluded_product_roots_in_pages(second_shrunk)
+  let with_reason = with_other_modules_include_reason(
+    second_shrunk, listed_final,
+  )
+  let _ = first_reason
+  Some((with_reason, second_reason))
 }
 
 ///|

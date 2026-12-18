@@ -110,16 +110,19 @@ pub fn page_count_warnings(plan : PlanResult) -> Array[String] {
 }
 
 ///|
-/// Package visibility summary (L3-4).
+/// Package visibility summary (L3-4, ADR-015).
 ///
 /// `recognized` counts every package candidate in the plan (including
 /// out-of-scope entries); `deep` counts packages with a dedicated included
-/// page; `thin` counts packages merged into a parent page. Target:
-/// `(deep + thin) / recognized = 100%`.
+/// page; `thin` counts packages merged into a parent page; `listed` counts
+/// excluded product packages kept visible by the included other-modules index
+/// page (0 when no such index page is included). Target:
+/// `(deep + thin + listed) / recognized = 100%`.
 pub struct PackageVisibility {
   recognized : Int32
   deep : Int32
   thin : Int32
+  listed : Int32
   visible : Int32
   percent_bps : Int32
 }
@@ -130,6 +133,17 @@ pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
   let mut recognized : Int32 = 0
   let mut deep : Int32 = 0
   let mut thin : Int32 = 0
+  let mut listed : Int32 = 0
+  let index_included = {
+    let mut found = false
+    for page in plan.pages() {
+      if page.is_other_modules_index() && page.included() {
+        found = true
+      }
+    }
+    found
+  }
+  let listed_roots : Array[String] = []
   for page in plan.pages() {
     if !(page.role() is @graph.Product) {
       continue
@@ -149,15 +163,28 @@ pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
       thin = thin + 1
     } else if page.included() {
       deep = deep + 1
+    } else if index_included {
+      let root = page.package_root().to_string()
+      let mut seen = false
+      for existing in listed_roots {
+        if existing == root {
+          seen = true
+          break
+        }
+      }
+      if !seen {
+        listed_roots.push(root)
+        listed = listed + 1
+      }
     }
   }
-  let visible = deep + thin
+  let visible = deep + thin + listed
   let percent_bps = if recognized == 0 {
     10_000
   } else {
     visible * 10_000 / recognized
   }
-  PackageVisibility::{ recognized, deep, thin, visible, percent_bps, }
+  PackageVisibility::{ recognized, deep, thin, listed, visible, percent_bps, }
 }
 
 ///|
@@ -173,6 +200,11 @@ pub fn PackageVisibility::deep(self : PackageVisibility) -> Int32 {
 ///|
 pub fn PackageVisibility::thin(self : PackageVisibility) -> Int32 {
   self.thin
+}
+
+///|
+pub fn PackageVisibility::listed(self : PackageVisibility) -> Int32 {
+  self.listed
 }
 
 ///|
@@ -193,7 +225,7 @@ pub fn PackageVisibility::percent(self : PackageVisibility) -> Double {
 }
 
 ///|
-/// Whether every recognized package has a deep or thin page.
+/// Whether every recognized package has a deep, thin or listed page.
 pub fn PackageVisibility::is_complete(self : PackageVisibility) -> Bool {
   self.recognized == 0 || self.visible == self.recognized
 }
@@ -214,7 +246,7 @@ pub fn PackageVisibility::warning(self : PackageVisibility) -> String? {
       self.percent().to_string() +
       "%) is below 100%; " +
       missing.to_string() +
-      " package(s) have no deep or thin page",
+      " package(s) have no deep, thin or listed page",
     )
   }
 }

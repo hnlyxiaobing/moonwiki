@@ -789,6 +789,17 @@ pub struct ReportInput {
   /// Whether the output directory still contained legacy flat-layout content
   /// pages (ADR-016). Additive and included in `report_hash`.
   legacy_layout_detected : Bool
+  /// Whether the run contracted the default coverage: excluded product
+  /// packages kept visible only through the other-modules index or outcome
+  /// Partial (ADR-015). Additive and included in `report_hash`.
+  scope_contracted : Bool
+  /// Product package roots with a dedicated included deep page (sorted).
+  deep_packages : Array[String]
+  /// Product package roots merged as thin pages (sorted).
+  thin_packages : Array[String]
+  /// Product package roots listed in the included other-modules index page
+  /// (sorted; empty when no index page exists).
+  listed_packages : Array[String]
 }
 
 ///|
@@ -866,6 +877,10 @@ pub fn ReportInput::make(
     citation_quality: None,
     symbols: None,
     legacy_layout_detected: false,
+    scope_contracted: false,
+    deep_packages: [],
+    thin_packages: [],
+    listed_packages: [],
   })
 }
 
@@ -931,6 +946,26 @@ pub fn ReportInput::with_legacy_layout_detected(
   detected : Bool,
 ) -> ReportInput {
   { ..self, legacy_layout_detected: detected, }
+}
+
+///|
+/// Attach the ADR-015 scope-contraction summary: the contracted flag and the
+/// sorted package sets (`deep_packages`, `thin_packages`, `listed_packages`).
+/// Additive and pure; all three fields participate in `report_hash`.
+pub fn ReportInput::with_scope_summary(
+  self : ReportInput,
+  scope_contracted : Bool,
+  deep_packages : Array[String],
+  thin_packages : Array[String],
+  listed_packages : Array[String],
+) -> ReportInput {
+  {
+    ..self,
+    scope_contracted,
+    deep_packages: sort_and_dedupe(deep_packages),
+    thin_packages: sort_and_dedupe(thin_packages),
+    listed_packages: sort_and_dedupe(listed_packages),
+  }
 }
 
 ///|
@@ -1001,6 +1036,31 @@ pub fn Report::with_legacy_layout_detected(
 /// Whether a legacy flat output layout was detected in this run.
 pub fn Report::legacy_layout_detected(self : Report) -> Bool {
   self.input.legacy_layout_detected
+}
+
+///|
+/// Whether the run contracted the default coverage (ADR-015).
+pub fn Report::scope_contracted(self : Report) -> Bool {
+  self.input.scope_contracted
+}
+
+///|
+/// Product package roots with a dedicated included deep page (sorted).
+pub fn Report::deep_packages(self : Report) -> Array[String] {
+  self.input.deep_packages.copy()
+}
+
+///|
+/// Product package roots merged as thin pages (sorted).
+pub fn Report::thin_packages(self : Report) -> Array[String] {
+  self.input.thin_packages.copy()
+}
+
+///|
+/// Product package roots listed in the included other-modules index page
+/// (sorted; empty when no index page exists).
+pub fn Report::listed_packages(self : Report) -> Array[String] {
+  self.input.listed_packages.copy()
 }
 
 ///|
@@ -1223,6 +1283,11 @@ pub fn Report::to_json(self : Report) -> String {
     ",\"legacy_layout_detected\":" +
     input.legacy_layout_detected.to_string()
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
+  // ADR-015 additive scope-contraction report fields.
+  out = out + ",\"scope_contracted\":" + input.scope_contracted.to_string()
+  out = out + ",\"deep_packages\":" + json_string_array(input.deep_packages)
+  out = out + ",\"thin_packages\":" + json_string_array(input.thin_packages)
+  out = out + ",\"listed_packages\":" + json_string_array(input.listed_packages)
   out + "}"
 }
 
@@ -1260,6 +1325,9 @@ pub fn warning_category(message : String) -> String {
     "coverage_threshold"
   } else if message.contains("package visibility") {
     "package_visibility"
+  } else if message.contains("scope contracted") ||
+    message.contains("other modules index omitted") {
+    "plan"
   } else if message.contains("page contract incomplete") ||
     message.contains("contract incomplete") {
     "page_contract"
@@ -1420,6 +1488,10 @@ fn hash_payload(
   out = out +
     ",\"legacy_layout_detected\":" +
     input.legacy_layout_detected.to_string()
+  out = out + ",\"scope_contracted\":" + input.scope_contracted.to_string()
+  out = out + ",\"deep_packages\":" + json_string_array(input.deep_packages)
+  out = out + ",\"thin_packages\":" + json_string_array(input.thin_packages)
+  out = out + ",\"listed_packages\":" + json_string_array(input.listed_packages)
   out + "}"
 }
 

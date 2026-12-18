@@ -95,10 +95,20 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     overview_evidence.evidence_ids().length() > 0,
     msg="root page records selected evidence ids",
   )
+  // ADR-015: on the contracted moonwiki self-run the synthetic other-modules
+  // index page is included without a model call, so the request count equals
+  // the included pages minus that deterministic index page.
+  let mut index_included = false
+  for plan_page in report.plan.pages() {
+    if plan_page.is_other_modules_index() && plan_page.included() {
+      index_included = true
+    }
+  }
   let requests = model.recorded
+  let expected_requests = included - (if index_included { 1 } else { 0 })
   assert_true(
-    requests.length() == included,
-    msg="one offline model request per included page",
+    requests.length() == expected_requests,
+    msg="one offline model request per model-generated included page",
   )
   for request in requests {
     let user = if request.messages().length() >= 2 {
@@ -578,10 +588,18 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     page.validation_items.length() == 0,
     msg="overview page needs no validation waiver",
   )
+  // ADR-015: the synthetic other-modules index page is included in the
+  // contracted self-run without a model request.
+  let mut index_included = false
+  for plan_page in report.plan.pages() {
+    if plan_page.is_other_modules_index() && plan_page.included() {
+      index_included = true
+    }
+  }
   let requests = model.recorded
   assert_true(
-    requests.length() == planned_count,
-    msg="one model request per planned page",
+    requests.length() == planned_count - (if index_included { 1 } else { 0 }),
+    msg="one model request per model-generated planned page",
   )
   let mut request = requests[0]
   let mut found_overview_request = false

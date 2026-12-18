@@ -25,6 +25,8 @@ pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
 
 pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 
+pub fn coverage_markdown_with_scope_summary(CoverageSummary, ScopeManifest?, Bool, Int32, Int32, Array[String]) -> String
+
 pub fn group_warnings(Array[String]) -> Array[WarningGroup]
 
 pub fn sensitive_kind_severity_label(String) -> String
@@ -190,6 +192,7 @@ pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
 pub fn CoverageSummary::to_json(Self) -> String
 pub fn CoverageSummary::to_json_with_package_visibility(Self, PackageVisibilitySummary?) -> String
 pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(Self, PackageVisibilitySummary?, Bool?) -> String
+pub fn CoverageSummary::to_json_with_scope(Self, PackageVisibilitySummary?, Bool?, Bool, Array[String], Array[String], Array[String]) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
 pub fn CoverageSummary::uncovered_entries(Self) -> ArrayView[CoverageUncovered]
 
@@ -251,13 +254,16 @@ pub struct PackageVisibilitySummary {
   recognized : Int32
   deep : Int32
   thin : Int32
+  listed : Int32
   visible : Int32
   percent_bps : Int32
   complete : Bool
 }
 pub fn PackageVisibilitySummary::deep(Self) -> Int32
 pub fn PackageVisibilitySummary::is_complete(Self) -> Bool
+pub fn PackageVisibilitySummary::listed(Self) -> Int32
 pub fn PackageVisibilitySummary::make(Int32, Int32, Int32) -> Result[Self, ReportingError]
+pub fn PackageVisibilitySummary::make_with_listed(Int32, Int32, Int32, Int32) -> Result[Self, ReportingError]
 pub fn PackageVisibilitySummary::percent_bps(Self) -> Int32
 pub fn PackageVisibilitySummary::recognized(Self) -> Int32
 pub fn PackageVisibilitySummary::thin(Self) -> Int32
@@ -354,10 +360,12 @@ pub fn Report::commit(Self) -> String?
 pub fn Report::commit_reason(Self) -> String?
 pub fn Report::cost_capped(Self) -> Bool
 pub fn Report::coverage(Self) -> CoverageSummary
+pub fn Report::deep_packages(Self) -> Array[String]
 pub fn Report::errors(Self) -> ArrayView[String]
 pub fn Report::generated_at(Self) -> String
 pub fn Report::language(Self) -> String
 pub fn Report::legacy_layout_detected(Self) -> Bool
+pub fn Report::listed_packages(Self) -> Array[String]
 pub fn Report::make(ReportInput, @model.Snapshot) -> Result[Self, ReportingError]
 pub fn Report::model(Self) -> String
 pub fn Report::package_visibility(Self) -> PackageVisibilitySummary?
@@ -369,9 +377,11 @@ pub fn Report::provider(Self) -> String
 pub fn Report::report_hash(Self) -> String
 pub fn Report::run_id(Self) -> String
 pub fn Report::schema_version(Self) -> Int32
+pub fn Report::scope_contracted(Self) -> Bool
 pub fn Report::sensitive_scan(Self) -> SensitiveScanSummary?
 pub fn Report::snapshot_id(Self) -> String
 pub fn Report::symbols(Self) -> SymbolSummary?
+pub fn Report::thin_packages(Self) -> Array[String]
 pub fn Report::to_json(Self) -> String
 pub fn Report::tool_version(Self) -> String
 pub fn Report::usage(Self) -> Usage
@@ -403,12 +413,17 @@ pub struct ReportInput {
   citation_quality : CitationQualitySummary?
   symbols : SymbolSummary?
   legacy_layout_detected : Bool
+  scope_contracted : Bool
+  deep_packages : Array[String]
+  thin_packages : Array[String]
+  listed_packages : Array[String]
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
 pub fn ReportInput::with_legacy_layout_detected(Self, Bool) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
+pub fn ReportInput::with_scope_summary(Self, Bool, Array[String], Array[String], Array[String]) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
 pub fn ReportInput::with_symbols(Self, SymbolSummary) -> Self
 

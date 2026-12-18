@@ -226,6 +226,7 @@ fn thick_split_children(
       thin: false,
       role: parent.role(),
       split_segment: Some(group.segment),
+      synthetic_index: false,
     })
     i = i + 1
   }

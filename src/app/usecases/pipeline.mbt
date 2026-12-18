@@ -809,6 +809,12 @@ pub fn page_scoped_dependency_files(
   plan : @plan.PlanResult,
   page : @plan.PagePlan,
 ) -> Array[(@model.RepoPath, String)] {
+  // ADR-015: the synthetic other-modules index depends on the manifest/README
+  // files of the listed packages (its evidence and summary sources), not on a
+  // real package-root containment (its synthetic root owns no files).
+  if page.is_other_modules_index() {
+    return other_modules_dependency_files(snapshot, plan)
+  }
   let out : Array[(@model.RepoPath, String)] = []
   for entry in snapshot.entries() {
     if !entry.eligible() {

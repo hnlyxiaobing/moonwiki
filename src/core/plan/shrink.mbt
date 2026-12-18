@@ -198,6 +198,7 @@ pub fn shrink(
         thin: src.thin(),
         role: src.role(),
         split_segment: src.split_segment,
+        synthetic_index: src.synthetic_index,
       })
     } else {
       result.push(src)

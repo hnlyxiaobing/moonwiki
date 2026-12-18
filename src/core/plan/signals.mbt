@@ -298,6 +298,7 @@ fn document_signal_pages(
               thin: false,
               role: @graph.classify_path_role(root),
               split_segment: None,
+              synthetic_index: false,
             })
             used_roots.push(root)
           }

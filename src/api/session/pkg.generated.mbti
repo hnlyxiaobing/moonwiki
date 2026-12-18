@@ -7,6 +7,7 @@ import {
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/plan",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "moonbitlang/core/debug",
 }
@@ -114,7 +115,11 @@ pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateErr
 
 pub fn parse_workspace_state_checked(String, String) -> Result[WorkspaceState, WorkspaceStateError]
 
+pub fn plan_listed_packages(@plan.PlanResult) -> Array[String]
+
 pub fn plan_page_ids(@usecases.GenerateReport) -> Array[String]
+
+pub fn plan_scope_contracted(@plan.PlanResult) -> Bool
 
 pub fn price_per_1k_of_micro_usd_per_million(Int64) -> Double
 

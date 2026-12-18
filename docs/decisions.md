@@ -421,12 +421,12 @@ pub fn validate_rendered_citations(
 
 ### 裁定
 
-- **页面身份**：页面身份 = 树路径 `section_path`（`tree_page_id`），不再假设 `page_id == canonical_page_id(package_root)`。包页仍为 `modules/<pkg>`；子页为 `modules/<pkg>/<child_segment>`，`package_root` 继续记录父包根用于依赖追踪，`parent_id` 指向父页。
+- **页面身份**：页面身份由 `PagePlan::page_identity()` 统一给出；主页面保持既有 canonical page id（根 `overview`、其余 package_root 字符串，兼容 state/report），树路径仍为 `section_path`；厚包 split 子页身份为 `modules/<pkg>/<child_segment>`（冲突时确定性 `-2/-3…` 唯一化，`split_segment` 还原真实目录），`package_root` 继续记录父包根用于依赖追踪，`parent_id` 指向父页 tree ID；不再假设 `page_id == canonical_page_id(package_root)`。
 - **确定性拆分规则**：仅对 `DocKind::Module`、manifest-backed、非根、非 thin、非文档信号页、role=product 的包生效。包内 eligible 文件总数 ≥ `thick_split_total_min_files`（默认 12）且存在 ≥2 个一级子目录组各含 ≥ `thick_split_min_files`（默认 3）个 eligible 文件、且组内总字节 ≥ 4096 时拆分；按（文件数降序、路径字典序）取前 `thick_split_max_subpages`（默认 4）个一级子目录为子页。直接位于包根的文件不单独成页。
 - **父子分工与证据作用域**：父页是包身份页，覆盖包根直接文件 + 清单文件（`moon.mod`/`moon.mod.json`/`moon.pkg`/README/AGENTS 等共享上下文），不纳入已拆出子目录的正文文件（避免改一个子目录连带重生成父页）；子页候选只取对应子目录（递归）文件 + 上述包级共享上下文，不纳入兄弟子目录。证据选择器对该候选集合执行原有 BM25/结构排序；无可选证据时按空池处理，不扩池、不伪造。
 - **DocKind / 可见性 / 预算**：子页 `DocKind::Module`，`page_kind` 继承父页，沿用 ADR-012 小作用域字数缩放与空壳页门禁；子页不计入 `package_visibility`（该指标仍只统计包身份页）。子页计入 `max_pages`、自动档位、自动收缩与硬上限 30，优先级固定为 13（低于文档信号页 6–12），收缩时**最先丢弃子页**，其次文档信号页，最后才动 1–5 的包身份页，保证包可见性与规范页面不被拆页挤掉。
 - **两阶段合成**：模块摘要以页面身份（树 id）为键，父页与子页摘要分别按其树 id 进入 Architecture/Overview 上下文，排序稳定；父页优先于其子页。
-- **增量与 provenance**：页面依赖文件按页面证据作用域计算（父页=共享+包根文件；子页=子目录+共享），state `pages` 键使用树 id；改一个子目录只使对应子页 fingerprint 失效；无变化 0 次模型调用。旧 state 的 `modules/<pkg>` 键与新子页键不混存。
+- **增量与 provenance**：页面依赖文件按页面证据作用域计算（父页=共享+包根文件；子页=子目录+共享），state `pages` 键使用 `page_identity()`（子页为 `modules/<pkg>/<seg>`，主页面保持旧键）；拆分包父子页的 `depends_on_packages` 置空以避免同包级联失效，改一个子目录只使对应子页 fingerprint 失效、改共享文件重生成父页及所有子页；无变化 0 次模型调用。旧 state 的 `modules/<pkg>` 键与新子页键不混存。
 - **thin 阈值配置化**：新增可信/白名单配置键 `planner.thin_max_files`（默认 1，范围 0..=8）与 `planner.thin_max_bytes`（默认 4096，范围 4096..=65536）及 CLI `--thin-max-files/--thin-max-bytes`；`.moonwiki.toml` 白名单不得新增 `base_url/api_key_env/proxy/CA/pricing`。非法值入口 exit 2；默认值保持现有行为。`PlanInput` additive 字段 `thin_max_files/thin_max_bytes`（`0` 表示使用默认）。
 - **协议/指纹升级**：PageIr 与渲染引用契约不变，但页面身份、渲染字节（C2 同批）改变。`page_protocol_version` 从 `page-json@1+citation-render@1` 升级为 `page-json@1+citation-render@1+structure@2`（新增 `structure_version = "structure@2"` 常量），进入 state `prompt_version`、`generation_policy_hash` 与逐页 fingerprint；旧工作区 `page-json@1+citation-render@1` 走既有旧协议门：无人工修改自动全量重生成并告警，存在人工修改未传 `--force` 时 exit 2 且不调用模型/不改旧产物，`--force` 后全量重生成。`plan_structural_hash` 纳入树 id/doc_kind/parent/split 标记。
 

@@ -1,6 +1,6 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
+description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012/013–020）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
 ---
 
 # MoonWiki 开发规则（项目技能）
@@ -10,7 +10,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 - **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0；冲突时以架构文档为准。
 - **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（架构 §14 是 2026-12-12 历史快照）。
 - **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
-- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012）。
+- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012、013～020）。
 
 ## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
@@ -29,18 +29,23 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 ## 生成、引用与页面契约（当前实现，评审/写文档时别夸大）
 
-- **唯一发布协议 PageJson**（`page-json@1+citation-render@1`）：`PageIr` 严格解析 → 模板归一（ADR-008 C1：H1/TOC/必需章节固定顺序/额外 H2 进末尾 `补充说明` 附录）→ 系统渲染（`[path:Lstart-Lend](...#Lstart-Lend)`）→ 五类校验 links/references/mermaid/frontmatter/contract → 产物级审计 `validate_rendered_citations` → 发布。`--output-format markdown` 已退役：CLI 真实入口预检 **exit 2**（模型 0 调用、无产物），仅保留源码枚举/旧 state 识别；**不得**再描述为可用降级通道。
+- **唯一发布协议 PageJson**（当前 token `page-json@1+citation-render@1+structure@2`，ADR-013/014）：`PageIr` 严格解析 → 模板归一（ADR-008 C1+C2：H1/TOC/必需章节固定顺序/额外 H2 进末尾 `补充说明` 附录/系统图锚定章节主图）→ 系统渲染（`[path:Lstart-Lend](...#Lstart-Lend)`）→ 五类校验 links/references/mermaid/frontmatter/contract → 产物级审计 `validate_rendered_citations` → 源码引用占比门禁 → 发布。旧 token（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）走旧协议门：无人工修改自动全量重生成并告警，有手动修改未 `--force` exit 2。`--output-format markdown` 已退役：CLI 真实入口预检 **exit 2**（模型 0 调用、无产物），仅保留源码枚举/旧 state 识别；**不得**再描述为可用降级通道。
 - **截断与坏块**：`FinishReason::Length` 扣留为 `truncated-output`；非截断解析失败为 `malformed-json`；PageJson 单个非法 Mermaid 走单图降级（`text` 块 + warning），不整页扣留；臆造 evidence id、审计失败或降级后仍不满足契约则整页扣留（占位、保留 `validation_items`、不写 IR 侧车）。
 - **渲染引用审计**：4 个 Blocking code `citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`；期望 label/anchor 由证据坐标独立推导、href 由 resolver 推导；`mw validate` 默认与 `--strict` 均复跑审计（失败 exit 6）。正文出现裸 evidence id、`#L<digit>` 或 `path:Lx-Ly` 形状文本即 `citation_id_leaked`（明文扫描，不因反斜杠转义豁免）；提示词（ADR-012 §B）显式禁止这些形状并要求自然语言描述行号。
-- **引用能力边界**：校验覆盖“id 在页作用域证据池 + 路径存在于快照 + 文件内容指纹匹配 + 渲染 label/anchor 一致”，**不独立逐字复核行区间内容与 excerpt**；`remote`/混合形状在 `mw validate` 无法推导 resolver 时 fail closed（`citation_mismatch`）；审计不单独强制页首/节末来源行存在，只强制逐 block 可见来源与全局覆盖。
-- **页面契约与规划**：13 种 `DocKind` 已定义，规划器按确定性信号可产出全部 13 种（ADR-012 §E），仍一包一页；根清单仓库根页固定 `Overview`、不额外产出 `Architecture`；文档信号页优先级最低、页数收缩先丢。模板缺失章节补 `待补充：<章节>。` 占位；字数只统计必需章节并剔除占位段落；默认生成阻断 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short`（逐章 `max(40, 有效下限/(章节数*4))`），旧 warning `contract_placeholder_sections` 保留；小证据作用域下限由 `DocKind::min_chars_for_available_sources` 按可用源数缩放，generate 与 `mw validate --strict` 共用；大作用域阈值不降低、不伪造证据。Architecture / Flow / Module 至少 1 张带证据的图。
+- **引用能力边界**：校验覆盖“id 在页作用域证据池 + 路径存在于快照 + 文件内容指纹匹配 + 渲染 label/anchor 一致”，**不独立逐字复核行区间内容与 excerpt**；`mw validate` 优先读取 state `citation_policy`（mode/output_dir_depth/remote_base/resolved_commit）构造 resolver，旧 state 缺该字段时形状推断回退并 warning，混合/不可重建形状 fail closed（`citation_mismatch`）；审计不单独强制页首/节末来源行存在（ADR-017：逐 block 可见来源+全局覆盖+泄漏扫描为准，删页首/节末不影响逐条可追溯，已有篡改回归）。
+- **页面契约与规划**：13 种 `DocKind` 已定义；**一包多页（ADR-013）**：厚包按确定性阈值拆出 `modules/<pkg>/<seg>` 子页（父/子作用域分离、子页计入页数预算且最先被收缩、不计入可见性；改子目录仅重生成对应子页）；thin 阈值由 `planner.thin_max_files/thin_max_bytes` 与 CLI `--thin-max-files/--thin-max-bytes` 配置（默认 1/4096）；存在被排除 product 包时生成唯一系统合成页 `index/other-modules`（无模型调用、带证据与纳入命令），`package_visibility.listed` 使可见性达 100%，report 增加 `scope_contracted/deep_packages/thin_packages/listed_packages`、coverage 输出范围说明（ADR-015）；根清单仓库仍不额外产出独立 Architecture 页。模板缺失章节补 `待补充：<章节>。` 占位；字数只统计必需章节并剔除占位段落；默认生成阻断 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short`（逐章 `max(40, 有效下限/(章节数*4))`），旧 warning `contract_placeholder_sections` 保留；小证据作用域下限由 `DocKind::min_chars_for_available_sources` 按可用源数缩放，generate 与 `mw validate --strict` 共用；大作用域阈值不降低、不伪造证据。Architecture/Flow/Module 至少 1 张带证据的图；**Architecture 锚定章节（架构概览）必须有带证据系统图**，否则 `contract_missing_system_diagram`；系统图在模板阶段注入锚定章节（Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览），只绑定真实 manifest/源文件 chunk 证据并强制入页证据池，模型图保留为补充图（ADR-014 C2）。
+- **源码引用占比门禁（ADR-017）**：默认 60%（CLI `--min-source-citation-ratio <0..1>`，0 禁用；仓库 `quality.min_source_citation_ratio` 只能提高 ≥0.60；阈值随 state `citation_policy.min_source_citation_ratio_bps` 持久化）；仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/证据池无源码路径页面/有效引用<10 豁免；未达阈值 generate/update `ValidationFailed("citation_source_ratio_low...")`（exit 6、不发布），`mw validate --strict` 同口径 exit 6；`report.citation_quality.gate` 记录口径数字；不得伪造引用。
+- **跨页摘要（ADR-018）**：两阶段合成输入为系统可验证结构化单行摘要（页面身份/DocKind/包根/计数/引用坐标），不含模型正文；固定围栏 `<<<MOONWIKI-UNTRUSTED-SYNTHESIS-DATA v1>>>` + 净化 + 合成页 system message 不可信声明；不得改回截取模型 Markdown 正文。
+- **搜索/索引（ADR-020）**：`.moonwiki/index/bm25/{manifest.json,docs.jsonl,postings.jsonl}` 私有确定性倒排索引随发布事务写入；`mw search` 优先预构建（`index_source=prebuilt`，不读源码），缺失/损坏/不兼容 warning 回退内存重建；`--json` 保留摘要并 additive 输出 `hits`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`；CJK 默认单字+bigram（`TokenPolicy::cjk_bigrams` 默认 true）。
+- **范围/本地来源（ADR-015）**：`--scope changed` 在 generate/update 路由同一 state 驱动增量引擎，缺可信 state/无法可靠映射 exit 2、无变化 0 调用；非 Git 本地目录降级本地内容快照（`snapshot_id="local-"+manifest_fingerprint`、commit None、`SourceKind::LocalDirectory`、frontmatter `commit: "local-directory-no-commit"`、state/report/index manifest 记 `commit_reason`），不再 exit 7。`--source-links remote` 需显式 `--source-base <absolute http/https URL>` 与已解析 commit（非 Git 无 commit 在模型调用前 exit 2），state 记录去凭据 base+commit，validate 离线复跑。
+- **性能/预算（ADR-019）**：G-BULK `cat-file --batch` 预取 + 64 MiB 有界 blob 缓存 + 逐文件回退（输出字节/截断一致）；G-HANDOFF 共用 canonical snapshot/语言归一/ChunkPolicy + `prepare` 快照缓存；C0 未知语言归一 `text` + `empty-text/read-failed/chunk-failed` 显式计数；Q1 `search_allowed` 仅作用域候选打分；失败/取消无 usage 经 `release_unknown` 计 `usage_accounting.unknown_*`（不静默当 0），per-run ledger 无全局单例；**G-MODEL 有界并发 BLOCKED**（同步桥不可在 async 上下文调用，未启用 `--concurrency`，不得宣称并发收益）。
 - **提示词必须声明契约**（ADR-011）：`build_model_request` 必须在请求中声明当前 `DocKind` 的必需章节及顺序、附录规则、**实际生效**字数下限、逐章下限、来源数与图证据要求；只发 schema 不发契约会导致模型输出全部被扣留且不可诊断。扣留 warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，只含稳定分类/code/计数），generate/update 共用。
 - **输出预算**（ADR-012 §A）：请求携带按 `DocKind` + 证据量派生的 `max_output_tokens`（`--max-output-tokens` 可覆盖，产品上限 16384）；自动派生值再与 `ModelCapabilities.max_output_tokens` 取 min，未声明能力时占位值是保守 2048，因此真实模型复跑应显式传 `--max-output-tokens`（建议 8192，按已部署模型调整）并记录 `truncated-output`/HTTP 400 计数，不得凭离线测试宣称真实通过率。
-- **结构性变更影响产物字节**：模板/页面结构/协议变化会改变渲染字节；已有工作区需全量重生成（`mw update --force` 或重建 state）。旧协议 state（`page-json@1`/`markdown-fallback@1`）不会静默沿用：无人工修改自动重生成，有人工修改须显式 `--force`（否则 exit 2）。
+- **结构性变更影响产物字节**：模板/页面结构/协议变化会改变渲染字节；已有工作区需全量重生成（`mw update --force` 或重建 state）。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用：无人工修改自动重生成，有人工修改须显式 `--force`（否则 exit 2）；旧扁平 `wiki/` 布局只检测告警并记 `legacy_layout_detected`，不自动删除/迁移。
 
 ## 预算与状态
 
-- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留；每次尝试都计入同一仓库预算。重试必须是“每次尝试一次 reserve/settle”，禁止一次预留内重试。
+- 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留并记录 unknown（`release_unknown`，报告 `usage_accounting` 区分 committed/estimated/unknown，不静默当 0）；每次尝试都计入同一仓库预算。重试必须是“每次尝试一次 reserve/settle”，禁止一次预留内重试；per-run ledger 无全局单例。
 - 增量正确性以 manifest/fingerprint 为最终依据，**不得**用 git diff 或 commit 判断替代。
 - 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。确定性产物（canonical JSON、报告哈希、bench 输出）不得包含时间戳/run ID/事件顺序/估算费用。
 
@@ -63,19 +68,21 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 ## 测试与夹具要点
 
-- PageJson 测试夹具必须满足真实页面契约：必需章节与固定顺序、有效字数与逐章下限、Architecture/Flow/Module 至少 1 张带 evidence 的图、5 个不同来源（或小作用域按可用源数豁免）；相关断言/提示词数字必须与 `page_contract` 和 `page_contract_prompt` 一致。
+- PageJson 测试夹具必须满足真实页面契约：必需章节与固定顺序、有效字数与逐章下限、Architecture/Flow/Module 至少 1 张带 evidence 的图（Architecture 需在 `架构概览` 有带证据系统/模型图）、5 个不同来源（或小作用域按可用源数豁免）；生成门禁还要求包身份页聚合源码引用占比 ≥60%（文档信号页/纯文档作用域/有效引用<10 豁免）；相关断言/提示词数字必须与 `page_contract` 和 `page_contract_prompt` 一致。
+- C2 系统图/其他模块索引/源码占比门禁/frontmatter commit 缺失值等变更会改变渲染字节与固定夹具：迁移期望必须在测试注释引用对应 ADR（013/014/015/017/019），不得删弱断言。
 - PageJson 适配器仅允许存在于 `*_test.mbt`；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`（覆盖 4 个 `citation_*` 负例与 `mw validate`/strict exit 6）；L4 离线基准在 `scripts/testdata/l4_benchmark/`，`moon run src/eval --mode bench` 输出必须逐字节确定、阈值已接入 gate。
 - MoonBit 字符串处理：含中文/非 BMP 字符的字符串用切片拼接，**不要**用 `String::at(...).to_string()`（会变成十进制码点文本）；相关渲染/审计/报告必须确定性。
 - 新行为必须有回归测试；修复 bug 先补失败用例；核心纯函数（新增 `Option`/枚举/契约 code）同步 `.mbti` 影响与 L0 用例；`moon test --target native` 可用于 native 复验。
 
 ## 当前生效的生成结构裁决（改 `core/document`、`core/plan` 前必读）
 
-- **ADR-008（方案 C 分层决定权）**：H1、TOC、必需章节集合与固定顺序、章节标题由系统决定；额外 H2 只能进页末 `补充说明` 附录（H3 子节）；字数只统计必需章节并剔除占位段落。C1 已落地；**C2（系统图升主图）未启动**（结构图仍仅作兜底骨架）。
+- **ADR-008（方案 C 分层决定权）**：H1、TOC、必需章节集合与固定顺序、章节标题由系统决定；额外 H2 只能进页末 `补充说明` 附录（H3 子节）；字数只统计必需章节并剔除占位段落。C1 已落地；**C2 已落地（ADR-014）**：系统图注入锚定章节首内容块并绑定真实证据，模型图降级为补充图；Architecture 凭 `contract_missing_system_diagram` 强制系统图。
 - **ADR-003**（Markdown 逃生舱条款已由 ADR-010 取代）：默认 PageJson，契约 blocking 失败扣留页面（占位、保留 `validation_items`、不写 IR 侧车）。
-- **ADR-005 / ADR-012 §E**：13 种 DocKind 均已可达；一包一页；包页特化（Overview/Architecture/Layer/Flow/Api/Module）+ 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index，优先级最低）；根清单仓库不额外产出独立 Architecture 页；旧扁平 `wiki/` 不自动迁移/清理。
+- **ADR-005 / ADR-012 §E / ADR-013 / ADR-015**：13 种 DocKind 均可达；厚包拆页（一包多页，`modules/<pkg>/<seg>` 子页 + `split_segment` + 预算/收缩/增量/证据作用域）；“其他模块索引”系统合成页（`index/other-modules`）+ `listed` 可见性 + `scope_contracted` 报告；包页特化 + 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index，优先级低）；根清单仓库不额外产出独立 Architecture 页；旧扁平 `wiki/` 只告警不自动迁移/清理。
 - **ADR-010**：唯一 PageJson + 渲染引用契约 + 产物级审计；Markdown 退役；旧协议 state 升级/`--force` 门。
 - **ADR-011**：提示词声明页内契约 + 扣留 warning 诊断后缀（v0.1.6）。
 - **ADR-012**：截断诊断与单页输出预算、空壳页阻断、规划器 DocKind 补齐、L4 离线基准阈值入 gate；真实模型复跑与外部 3 仓库基准仍 `unverified`。
+- **ADR-013～ADR-020**：厚包拆页/thin 配置/`structure@2`（013）；文档标题切块/符号引用图/C2/过滤规则（014）；其他模块索引/真实 `--scope changed`/非 Git 本地快照（015）；state `citation_policy`/remote `--source-base`/人工修改闭环/旧扁平告警（016）；源码占比 60% 门禁/审计边界/审计基准（017）；结构化摘要信任边界（018）；G-BULK/G-HANDOFF/C0/Q1/预算账目与 G-MODEL BLOCKED（019）；预构建 BM25/搜索 JSON/CJK（020）。
 
 ## 交叉评审清单（评审者用，作者与评审者强制分离）
 

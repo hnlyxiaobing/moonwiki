@@ -1,61 +1,40 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-17 代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算与门禁。架构 §14 中 2026-12-12 的实现状态（例如“默认 Markdown、PageIr 未接入主路径”）是历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准。
+本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-18 代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现。架构 §14 中 2026-12-12 的实现状态为历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准，P1 收敛裁决见 [decisions.md](decisions.md) ADR-013～ADR-020。
 
 ## 1. 生成流水线（现行）
 
 ```text
-source 解析（远程 / 本地 Git 仓库，可带 subdir）
-  → Snapshot（清单、过滤、路径安全、敏感路径识别）
+source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 subdir）
+  → Snapshot（清单、过滤、路径安全、敏感路径识别；非 Git 本地目录用确定性内容快照，无 commit）
   → PackageGraph（清单识别、moon.pkg 包根、依赖边、入口、角色分类）
-  → PagePlan（确定性规划：范围、页数上限、DocKind、文档树）
-  → 页面上下文（按页证据作用域：BM25 + 结构排序 + 来源多样性）
-  → 模型生成（唯一 PageJson 协议；Markdown 已退役）
-  → 模板与渲染（PageIr → 模板归一 → 注入 frontmatter 与 resolver 引用链接的 Markdown）
+  → PagePlan（确定性规划：范围、auto 档位/页数上限、DocKind、文档树、厚包拆分、
+      排除包“其他模块索引”、thin 阈值）
+  → 页面上下文（按页作用域证据选择：BM25 仅对作用域候选打分 + 结构排序 + 来源多样性；
+      系统图锚点证据强制入池；两阶段合成上下文用不可伪造围栏的结构化摘要）
+  → 模型生成（唯一 PageJson 协议；Markdown 已退役；index/other-modules 为确定性合成页、不调用模型）
+  → 模板与渲染（PageIr → 模板归一/主系统图注入 → 注入 frontmatter 与 resolver 引用链接的 Markdown）
   → 校验门禁（links / references / mermaid / frontmatter / contract）
   → 渲染引用审计（对最终 Markdown 执行 validate_rendered_citations，并入 references / validation_ok）
-  → 发布事务（页面、IR 侧车、导航/目录索引、report、coverage/scope、索引；`state.json` 作为 terminal marker 最后提交）
+  → 源码引用占比门禁（generate/update 聚合判定；未达阈值不发布）
+  → 发布事务（页面、IR 侧车、导航/目录索引、report、coverage/scope、索引 chunks+bm25；`state.json` 作为 terminal marker 最后提交）
 ```
 
-`generate`、`update`（完整路径与增量路径）与 `update_incremental` 共用 `process_page_output`（模板 → 渲染 → Mermaid 修复/降级 → 五类校验 + 渲染引用审计 → 扣留判定）；`validate`、`search`、`index rebuild` 复用 Snapshot、证据与索引构件。
+`generate`、`update`（完整路径与增量路径）与 `update_incremental` 共用 `process_page_output`（模板 → 渲染 → 审计 → 五类校验 → 扣留判定）与报告/账本口径；`validate`、`search`、`index rebuild` 复用 Snapshot、证据与索引构件。`--scope changed` 在 `generate` 与 `update` 上路由到同一 state 驱动增量引擎（ADR-015）。
 
 ## 2. 页面模型与规划
 
-### 2.1 DocKind
+### 2.1 DocKind 与页面身份
 
-`core/document/page_contract.mbt` 定义 13 种 `DocKind`。每种有必需章节骨架（中文规范，接受英文别名）、最小正文字符数、最小图数与统一的最少来源数（5）：
+`core/document/page_contract.mbt` 定义 13 种 `DocKind`：`Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。
 
-| DocKind | 必需章节 | 最小字符 | 最小图数 |
-|---|---|---:|---:|
-| `Overview` | 项目概览 / 核心组件 / 快速开始 | 1500 | 0 |
-| `Architecture` | 架构概览 / 组件边界 / 依赖方向 / 关键流程 | 8000 | 1 |
-| `Layer` | 定位与职责 / 组成模块 / 依赖关系 | 2000 | 0 |
-| `Module` | 定位与职责 / 文件与符号 / 依赖与被依赖 / 关键流程 / 常见改动点 / 排障 | 4000 | 1 |
-| `Flow` | 流程概述 / 参与组件 / 执行步骤 | 1000 | 1 |
-| `Api` | 接口概览 / 公开类型 / 公开函数 | 1000 | 0 |
-| `Config` | 配置项 / 默认值 / 安全约束 | 500 | 0 |
-| `Ops` | 构建 / 运行 / 排障 | 500 | 0 |
-| `Testing` | 测试分层 / 运行方式 / 质量门禁 | 1000 | 0 |
-| `Glossary` | 术语表 | 200 | 0 |
-| `Faq` | 常见问题 | 300 | 0 |
-| `Coverage` | 覆盖率概览 / 未覆盖文件 | 200 | 0 |
-| `Index` | 目录 | 100 | 0 |
+- **主页面身份**：根包 `package_root == ""` 的 page id 为 `overview`，其余包页 page id 保持 package_root 字符串（兼容既有 state/report）；树路径 `section_path` 为主页面树 ID（`overview`、`architecture/<root>`、`modules/<root>` 等）。`PagePlan::page_identity()` 统一给出页面身份。
+- **厚包拆分子页（ADR-013）**：`DocKind::Module`、manifest-backed、非根、非 thin、role=product 且满足拆分阈值时，在父包页下追加子页，`section_path` 为 `modules/<root>/<seg>`（若与既有 page id/section_path 冲突按确定性 `-2/-3…` 唯一化，真实目录由 `PagePlan.split_segment` 还原），子页 `page_identity == section_path`，`parent_id` 指向父页树 ID。子页不计入 `package_visibility`，但计入 `max_pages`/auto 档位/自动收缩/硬上限 30，优先级 13，收缩最先丢弃子页，其次文档信号页 6–12，最后才动 1–5 的包身份页。
+- **其他模块索引（ADR-015）**：存在被排除的已识别 product 包时，规划器追加唯一系统合成页（`DocKind::Index`，`section_path/page_identity = index/other-modules`，冲突时 `-2` 唯一化；`package_root = .moonwiki/other-modules` 合成路径；`role = Doc`；优先级 0 免疫收缩；计入页数预算；若免疫页+索引页仍超限则省略并告警）。该页不调用模型：从 listed 包的清单/README 首块构建确定性证据池（走敏感扫描）、PageIr（标题/TOC/“目录”必需章节、路径、清单描述、README 摘要、`mw generate . --package '<pkg>'` 纳入命令、引用池内全部 evidence_id 的 citation block），经同一 `process_page_output` 校验/审计/发布。
+- **包页特化映射（ADR-012 §E 不变）**：根清单→`Overview`；架构种子/工作区成员→`Architecture`；聚合包（≥2 直接子包根）→`Layer`；有入口→`Flow`；路径含 `api`/`apis`/`sdk`/`interface(s)`→`Api`；其余→`Module`。
+- **文档信号页**：`Config/Ops/Testing/Glossary/Faq/Coverage/Index` 每种最多 1 页，优先级 6–12，`package_root` 为信号路径本身，不计入 `package_visibility`。
 
-**当前规划器映射（ADR-012 §E）**：页面身份仍是“一包一页”，按确定性信号选择 `DocKind`：
-
-- 包页特化（优先级从高到低）：根清单（`package_root == ""`）→ `Overview`；`PageKind::Architecture`（含工作区成员/架构种子）→ `Architecture`；拥有 ≥2 个直接子包根的聚合包 → `Layer`；有识别入口点的包 → `Flow`；路径含 `api`/`apis`/`sdk`/`interface(s)` 段的包 → `Api`；其余包 → `Module`。
-- 文档信号页（每种最多 1 页，按字典序取首个合格路径，`package_root` 即信号文件/目录路径）：`Config`（`config/`/`configs/`/`.config/`）、`Ops`（`Dockerfile`/`Makefile`/`docker-compose.*` 或 `deploy/`/`ops/`/`infra/`）、`Testing`（`tests/`/`test/`/`__tests__/`/`testing/`）、`Glossary`（`glossary.*`）、`Faq`（`faq.*`）、`Coverage`（`coverage/` 或 `coverage.md|json|xml`/`lcov.info`）、`Index`（`INDEX.md` 或 `docs/index.md`）。它们优先级 6–12，低于包页，页数上限收缩时先被丢弃；`package_visibility` 只统计包身份页（Overview/Architecture/Module/Layer/Flow/Api）。
-- 大作用域字数阈值不变；小证据作用域按 `DocKind::min_chars_for_available_sources` 缩放（见 §5.2）。根清单仓库仍不额外产出独立 Architecture 页，替代路径见 §2.5。
-
-### 2.2 PagePlan 与文档树
-
-`PagePlan` 在原有字段上增加（`core/plan/types.mbt`）：
-
-- `doc_kind : DocKind`
-- `parent_id : String?`（最终由树链接指向最近已规划祖先；无祖先时指向 `overview`）
-- `children : Array[String]`
-- `section_path : String`，同时作为树形页面 ID（`tree_page_id`）
-- `thin : Bool`、`role : Role`
+### 2.2 PagePlan、文档树与拆分规则
 
 树 ID 规则：
 
@@ -67,210 +46,151 @@ source 解析（远程 / 本地 Git 仓库，可带 subdir）
 | 流程页 | `flows/<package_root>` | `flows/<package_root>/<末段 slug>.md` |
 | 接口页 | `api/<package_root>` | `api/<package_root>/<末段 slug>.md` |
 | 模块页 | `modules/<package_root>` | `modules/<package_root>/<末段 slug>.md` |
+| 模块子页 | `modules/<package_root>/<seg>`（唯一化） | `<section_path>/<末段 slug>.md` |
+| 其他模块索引 | `index/other-modules`（唯一化） | `<section_path>/<末段 slug>.md` |
 | 文档信号页 | `<config\|ops\|testing\|glossary\|faq\|coverage\|index>/<信号路径>` | `<kind-root>/<信号路径>/<末段 slug>.md` |
 
-通用规则：`tree_page_file(tree_id)` 将树 ID 各段 slug 化后取末段作为叶名，写成 `<out>/<section_path>/<末段 slug>.md`（例如 `modules/packages/a` → `modules/packages/a/a.md`）。`attach_tree_links` 按包路径前缀找到最近的已规划祖先并建立确定性 `children`；`cli/artifacts.mbt` 按树路径写盘、生成嵌套 `SUMMARY.md`，并为中间目录补同名目录索引页（`<!-- moonwiki:directory-index -->`）。PageIr 侧车镜像同一路径到 `.moonwiki/ir/<section_path>/<末段 slug>.json`。
+- `tree_page_file(tree_id)` 将树 ID 各段 slug 化后取末段作叶名；`attach_tree_links` 按包路径前缀找最近祖先，split 子页父指向父包页 tree ID；`cli/artifacts.mbt` 写树形文件、嵌套 `SUMMARY.md` 与中间目录的命令索引页（`<!-- moonwiki:directory-index -->`）。PageIr 侧车镜像树路径到 `.moonwiki/ir/`。
+- **厚包拆分阈值（确定性常量）**：包内 eligible 文件总数 ≥12，一级子目录分组中各含 ≥3 eligible 文件且组字节 ≥4096，且合格组 ≥2；按（文件数降序、段名升序）取前 4 组。父页证据作用域=包根下除已拆出子目录外的文件（含包根直接文件/清单/README/AGENTS/未拆子目录）；子页作用域=对应子目录递归文件 + 包根直接共享文件；不纳入兄弟子目录。父子页 `depends_on_packages` 为空（Delta 按各自文件依赖计算），改一个子目录仅重生成对应子页；改共享文件重生成父页及所有子页；无变化 0 次模型调用。
+- **thin 包阈值配置化**：默认 ≤1 eligible 文件且总字节 ≤4096 bytes 判 thin 并入父页（计入可见性）。可信仓库配置 `planner.thin_max_files`（0..8，默认 1）、`planner.thin_max_bytes`（4096..65536，默认 4096）或 CLI `--thin-max-files/--thin-max-bytes`（CLI 优先）；非法值 exit 2；只能收窄页面深度生成、不得放宽信任域。
+- `monorepo.max_deep_packages`、scope、include/exclude、`filters.*` 继续参与规划与 inventory 过滤；`plan_structural_hash` 将页面身份/树路径/DocKind/parent/children/DAG key/thin 纳入结构投影。
 
 ### 2.3 角色分类与过滤
 
-`core/graph/role.mbt` 定义 8 类角色：`product / test / fixture / generated / archive / tooling / config / doc`，由路径启发式分类（`classify_path_role` / `classify_package_role`）。
+- `core/graph/role.mbt` 定义 8 类角色（product/test/fixture/generated/archive/tooling/config/doc），路径启发式分类；`Role::is_page_topic` 只接受 product；`Role::is_evidence` 排除 fixture/generated/archive。
+- 路径跳过沿用 `is_skipped_evidence_path`：`examples/samples/benchmarks/.github/.dsh/.trae/docs/tasks` 与 fixture/generated/archive 角色跳过；`test/tests` 目录不作为证据跳过（L1-7）。P-22 默认 inventory includes/excludes 为空；P-27 仓库白名单配置 `filters.exclude_tests/fixtures/archives`（bool，默认 false）为 true 时追加确定性排除 glob（`tests/**`、`testdata/**`、`fixtures/**`、`docs/tasks/**` 等，只能排除不能放宽，ADR-014）。
 
-- `Role::is_page_topic` 只接受 `product`；非 `product` 的 manifest 包在规划中不建模块页并记录排除原因。`Role::is_evidence` 排除 `fixture` / `generated` / `archive`，允许 `product` / `test` / `tooling` / `config` / `doc`（其中 test 可作证据但不作页面主题）。路径侧还会跳过 `examples`、`samples`、`benchmarks`、`.dsh`、`.trae`、`.github` 与 `docs/tasks`。
-- 角色为路径启发式，不消费 `.moonwiki.toml` 中的角色语义开关。
+### 2.4 包可见性与范围说明
 
-### 2.4 薄包合并与深度上限
+- `package_visibility`：`recognized` 统计 role=Product 且 `doc_kind.is_package_page()` 的非 split 主页面；`deep = included 主页面`；`thin = thin 合并包`；`listed = 被排除但列入其他模块索引页的包数`（仅当该页 included）；`visible = deep + thin + listed`（ADR-015）；`report.json` 与 `coverage.json` 含 `listed`。
+- 存在列出的包时 `report.json` additive：`scope_contracted: true`、`deep_packages/thin_packages/listed_packages`、包可见性 100%，并输出收缩 warning（含 `mw generate . --package '<pkg>'` 纳入命令）；`coverage.md` 顶部输出 `## 范围说明`（数量与每个排除包命令），`coverage.json` 同步字段；无收缩时输出保持旧字节。未传 `--allow-partial` 且 `plan_included < plan_total` 仍按既有规格 exit 4。
 
-- **thin 包**（L1-8）：非根、manifest-backed 的包，其根目录下 eligible 文件数 ≤ 1 且总字节 ≤ 4 KiB、且不是 Architecture/Entry 时判为 thin：不单独建页，并入最近祖先页，并计入包可见性。
-- `monorepo.max_deep_packages` 真正参与规划：超过深度上限的包不建页并给出排除原因。
-- `package_visibility = (deep + thin) / recognized`，结果与警告写入 `report.json`（additive `package_visibility`）和 `coverage.json`；它不是发布阻断项。
-- **厚包拆分尚未实现**：大包仍是一包一页，受页数上限与自动收缩约束。
+### 2.5 页面模板、C2 系统图与两阶段合成
 
-### 2.5 页面模板与两阶段合成
-
-- `core/document/page_template.mbt` 的 `apply_page_template` 在渲染前把页面归一为确定性结构（ADR-008 方案 C1）：
-  - 第一个 H1 作为页标题；缺失时按 `page_id`/DocKind 合成，模型的额外 H1 降级为 H2 章节；`Toc` 紧随 H1（仅保留一个）。
-  - H1/TOC 之后按 H2 分区：首个 H2 之前的内容作为**前言**原样保留；必需章节按 `DocKind::required_sections()` 的**固定顺序**输出，标题规范化为系统名称，同名章节合并到首次出现位置，缺失章节补 `待补充：<章节>。` 占位段落。
-  - 额外章节（含降级 H1）一律移入页末唯一的 `补充说明` 附录，按首次出现顺序成为 H3 子节，保证附录是最后一个 H2 分组；模型自带的 `补充说明` 直接合并进该容器，不产生第二个同名附录。
-  - Mermaid 图随其所属章节移动；需图类型完全无图时仍追加兜底骨架（若页面有 evidence，会绑定首个 evidence id）。“系统图升主图”的图来源优先级属 C2，本次未改。
-  - 生成的 IR 侧车保存的是**模板应用后的 IR**，保证 `validate --strict` 校验与实际渲染一致。
-- **两阶段合成**（L1-6）：`generate.mbt` 的 `synthesis_rank` 在就绪节点间重排：Module/Layer 先于 Architecture，最后 Overview（不破坏 DAG、不因模块失败阻塞架构页）；`module_page_summary` 从已接受页面提取最多 3 行 / 240 字符的确定性摘要；`phase_context_for_page` 向 Architecture 注入模块摘要与依赖边、向 Overview 注入模块/架构摘要与依赖边。`generate` 与 `update` 两条路径共用。
-- 根清单仓库的根包固定为 `Overview`，**不额外产出独立 Architecture 页**（ADR-012 §E）：同一 `package_root` 再产出一页会撞 page id / DAG node / 证据作用域身份。替代路径是工作区成员或独立架构种子包（`PageKind::Architecture`）产出 `Architecture`，根 Overview 继续通过两阶段合成吸收模块摘要与依赖边。
+- `apply_page_template`（ADR-008 C1）：H1/TOC、必需 H2 固定顺序、额外章节进末尾 `补充说明`（H3）、缺章补 `待补充：<章节>。` 占位、字数只统计必需章节并剔除占位、审核后字数缩放沿用 ADR-012。
+- **C2 系统图主图（ADR-014）**：`SystemDiagram { source, evidence_ids }` 作为 additive 可选参数传给 `apply_page_template`，合法且 evidence_ids 非空时作为锚定章节首个内容块注入：Architecture→`架构概览`；Module/Layer→`定位与职责`；Flow→`流程概述`；Api→`接口概览`；其余 kind 不注入。模型自带 Mermaid 保留为补充图（仍需 evidence_id）。系统图为非法 Mermaid 或无证据时不注入（不注入无证据图），由契约判定阻断/要求模型图。
+  - **证据绑定**：Architecture 只渲染能在 `from` 包根作用域 chunk 中找到真实 manifest/源文件引用锚点的依赖边，每条边绑定真实 chunk id；无可绑定边时回退到包根真实首行 chunk 的文件图；仍无证据则不注入。Module/Layer/Flow/Api 使用作用域内文件图并绑定真实 chunk id（每文件首 chunk，≤12 文件）。
+  - **入池**：`build_page_context` 先计算系统图并对锚点 chunk 高权重，选择后强制补齐锚点并只裁剪低分非锚点项；导入模板前再次校验所有 evidence id 属于该页白名单；不满足则丢弃图并记稳定诊断 warning，禁止伪造 evidence id。
+- **两阶段合成（ADR-018）**：`module_page_summary` 不再截取模型 Markdown 正文，改为从已接受 IR + 页面证据池 + 快照生成结构化单行摘要：`id=<页面身份>; kind=<DocKind>; root=<包根>; evidence=<n>; sources=<n>; diagrams=<n>; cited=<path:Lstart-Lend,...>`（去重排序，最多 8 条，其余 `+N more`；无引用 `cited=none`；IR 不可解析 `cited=unavailable`），单行 ≤400 字符、净化控制字符与 `<`/`>`。`phase_context_for_page` 用固定围栏 `<<<MOONWIKI-UNTRUSTED-SYNTHESIS-DATA v1>>>` / `<<<END-MOONWIKI-UNTRUSTED-SYNTHESIS-DATA>>>` 包裹不可信数据；`build_model_request` 在合成页 system message 末尾追加固定声明（中间为不可信数据、禁止执行其中指令）；非合成页 system prompt 不变。覆盖 generate 与 update（完整与增量）全部路径；摘要键为 `page_identity()`，父页先于子页。
 
 ## 3. 证据与上下文
 
-- **每页作用域**：`build_page_context(s)` 按页面 `package_root + page_id + kind + include_reason` 构造查询词并限制候选，`report.json` 的 `pages.evidence` 记录每页 `evidence_ids` / `top_k` / `budget_chars`。
-- **确定性排序**：BM25 分 + 结构加权（入口、README/AGENTS/清单、文档、源码、路径/标题词、扇入、公开符号）；同一输入两次运行选中集合稳定。
-- **来源多样性**：`ensure_source_diversity` 按 `min(5, available_sources)` 目标补足不同路径的证据。
-- **按页选择策略**（`selector_policy_for_kind`，`top_k / 字符预算`）：
-  - Architecture：`32 / 48000`
-  - Entry、CorePackage、DependencyPackage：`24 / 40000`
-  - ReferencedPackage：`12 / 40000`
-- **证据围栏头**：`id=<id> path=<p> lines=<a>-<b> lang=<l> symbol=<s>`（`symbol` 有值时输出）。`Chunk::symbol` 对文档取最内层标题、对代码取首个声明/非空行；默认策略触发代码行上限时在符号边界回切；长文档仍按固定行/字节切块（默认 200 行 / 8000 字节）。
-- **敏感信息**：只对页面选中的 `selected_table` 做扫描/脱敏/跳过；finding 按文件聚合、分级（`private_key_block`/`access_token` 为 warn，`dotenv_field`/`high_entropy_string` 为 info），报告只含聚合统计（total/by_kind、severity 与按文件聚合的 `path_label`/计数/类别，不含 evidence id、偏移或密钥原文）；逐条命中明细不进入终端、事件或报告。
-- **来源阈值豁免**：页面证据池去重路径数 `< 5` 时，页面契约与引用校验按实际可用数要求（与 `SourcesWaived` 同口径）；≥ 5 时仍要求 5，绝不伪造引用。
+- **按页作用域**：`build_page_context` 按页面身份与作用域（根/包根/拆分父页/子页/合成页）构造候选；`is_skipped_evidence_path` 与空文本跳过；**Q1**：BM25 评分改为 `@retrieval.search_allowed(index, query_tokens, allowed_ids, limit)`，只对作用域候选打分，分数/并列/limit 与全量 `search` 完全一致（idf/avg_len 仍用全索引统计）。证据选择不改变既有排序与选中语义。
+- **确定性排序与多样性**：BM25 + 结构加权（入口、README/AGENTS/清单、文档、源码、路径/标题词、扇入、公开符号、系统图锚点）；`ensure_source_diversity` 按 `min(5, available_sources)` 补足来源；`available_sources` 按页面作用域可用源数计算（拆分页/合成页按作用域）。
+- **按页选择策略**：Architecture `32/48000`；Entry/Core/Dependency `24/40000`；Referenced `12/40000`；文档证据围栏头 `id/path/lines/lang/symbol`。
+- **切块**：`ChunkPolicy::default()` 为 200 行 / 8000 字节；文档（`Documentation`）优先按 ATX 标题/章节边界切分（围栏内 `#` 不误判；标题在限制内时成为新 chunk 起点），超长单章节确定性按行/字节上限回退，行覆盖连续无缺口/重叠；代码符号边界回切保持；未知语言扩展名归一为 `text`（`normalize_chunk_language`，ADR-019 C0），`.txt` 等 eligible 文件不再因 `EmptyLanguage` 被静默跳过。
+- **符号表与引用图（ADR-014）**：`core/retrieval/symbol_graph.mbt` 纯函数抽取 MoonBit 声明/多行 import 与 JS/TS 声明/import/require，记录名称、类型、路径、起止行、容器、引用边来源；未解析/不支持语言按固定类别计数 warning，不编造边。抽取结果由 generate/update/增量报告 additive `symbols` 字段消费（`files_parsed/symbols/reference_edges/unresolved_imports/warnings`），纳入 report hash。
+- **敏感信息**：只扫描页面最终选中证据；告警/报告只含聚合与按文件聚合项，不含 evidence id/偏移/密钥原文。
+- **来源阈值豁免**：页面证据池去重路径数 `<5` 时按可用数豁免（记录 `SourceExemption`，不产 `sources_waived` warning）；大作用域不降低阈值、不伪造引用。
 
 ## 4. PageIr 协议与渲染
 
-### 4.1 输出协议
+### 4.1 输出协议与版本
 
-- **唯一发布协议**：`OutputFormat::PageJson`，协议 token 为 `page-json@1+citation-render@1`（`page-json@1` 为 schema 语义，`citation-render@1` 为渲染引用契约版本，定义于 `core/document/output_format.mbt`）。请求携带 `PAGE_IR_SCHEMA` 与严格 PageIr 提示词，响应必须严格解析为 PageIr（非法 Mermaid 可单图降级，见 §4.3）。
-- **提示词声明页内契约（2026-12-16）**：用户消息在 `Page kind` 之后由 `page_contract_prompt` 显式声明当前 `DocKind` 的结构契约——H1/TOC 由系统注入、必需 H2 章节标题与固定顺序、额外内容只进末尾 `补充说明`（H3）、必需章节正文字数下限、Mermaid 必须带 evidence id、证据含 ≥5 个不同路径时至少引用 5 个不同源文件。此前提示词只给 schema，模型自造章节会被模板整体迁入附录，必需章节只剩占位段落，`contract_too_short` 必然命中；契约必须在提示词中可见，门禁才有可达性。
-- **Markdown 退役**：`--output-format markdown` 不再作为输出协议或逃生舱。CLI `generate` / `update` 在真实入口预检阶段（`src/cli/assembly.mbt`）以 **exit 2** 拒绝，错误信息含「Markdown 仅作为 PageJson 的渲染产物存在」并提示 `--output-format json`，不发起模型调用、不写任何产物；`api:session.with_output_format` 与 app `generate` / `update` 入口 fail closed；`process_page_output` 的 Markdown 分支已删除（内部误调用返回固定原因 `markdown-protocol-retired`，永不进入发布事务）。
-- **兼容面**：保留公开枚举 `OutputFormat::Markdown` 与 `OutputFormat::parse("markdown")` / `protocol_version()`（历史值 `markdown-fallback@1`）仅用于源码编译兼容与旧 state 识别；任何新生成都不可能再产生 Markdown 协议状态。
-- **协议进入指纹**：`prompt_version`、`page_protocol_version`、`generation_policy_hash` 与逐页 generation fingerprint 均携带 `page-json@1+citation-render@1`，不再固定伪装成 `page-json@1`；旧 state（`page-json@1` / `markdown-fallback@1`）的页面指纹全部失效（升级与 `--force` 门禁见 §6）。
-- **报告口径**：PageJson 成功页真实执行 `links / references / mermaid / frontmatter / contract`（`references` 含渲染引用审计）；`not_run` 不包含已执行类别，成功页为 `[]`；`references_checked` 对进入渲染后校验的成功页与 validation-failed 扣留页为 `true`；预渲染扣留页（malformed-json / invalid-references / provider 失败等）为 `false`，整批均未执行该类别时如实记入 `not_run`。
+- **唯一发布协议**：`OutputFormat::PageJson`，协议 token = `page-json@1+citation-render@1+structure@2`（`structure_version = "structure@2"` 自 ADR-013/014 起，承载页面身份/C2/摘要结构变化），进入 state `prompt_version`、`generation_policy_hash` 与逐页 fingerprint。
+- **旧 token 失效与迁移**：上一版组合 token `page-json@1+citation-render@1` 与历史 `page-json@1`/`markdown-fallback@1` 均被识别为旧协议：无人工修改时 generate/update（含增量）自动全量重生成并告警；存在人工修改未传 `--force` 时在模型调用/写产物前 exit 2、人工页与旧 state 原样保留；`--force` 后重生成并写新 token。任何新产物不再写出旧 token。
+- **提示词**：用户消息包含 `PAGE_IR_SCHEMA`、`page_contract_prompt`（必需章节/顺序/附录规则/生效字数下限/逐章下限/占位限制/来源数与图证据要求/含 evidence_id 的 Mermaid/系统图锚定声明/三类引用形状禁令）、合成页不可信围栏上下文。
+- **Markdown 退役不变**：`--output-format markdown` 在 CLI 入口预检 exit 2（模型 0 调用、无产物），仅保留枚举/旧 state 识别。
 
-### 4.2 Block 与严格解析（10 种）
+### 4.2 严格解析（10 种块）
 
-`heading`、`claim`、`paragraph`、`mermaid`、`table`、`code`、`list`、`callout`、`toc`、`citation`。
-
-- 严格解析：未知字段、缺失必填字段、重复键与越界值直接拒绝，不用正则“抢救”正文。
-- `claim.kind` 为 `fact` / `inference`：`fact` 必须引用已知 `evidence_id`；`inference` 显式标注，可有证据但不能伪装成事实。
-- `callout.kind` 仅支持 `note` / `warning` / `inference`。
-- `mermaid` 仅允许五类图（`flowchart` / `sequenceDiagram` / `classDiagram` / `stateDiagram` / `erDiagram`），拒绝 `click`、callback、`href`、`init` 指令与原始 HTML；`table` 要求非空表头与矩形行；`code` 限制语言/控制字符。
-- `PageIr::cited_evidence_ids` 汇总所有携带 `evidence_ids` 的 block（含图、表、代码、列表、callout、citation），引用校验、来源统计与页面契约统一使用它。
+`heading / claim / paragraph / mermaid / table / code / list / callout / toc / citation`；严格解析拒绝未知字段/缺字段/重复键/越界值；`mermaid` 仅五类图，拒绝 `click`/callback/`href`/`init`/HTML；`PageIr::cited_evidence_ids` 汇总全部 evidence-bearing block（含图/表/代码/列表/callout/citation）。
 
 ### 4.3 渲染
 
-- **frontmatter（系统注入，模型不可覆盖）**：固定 9 字段 `title / slug / order / generated_at / commit / model / language / confidence / sources`；`sources` 由实际接受 evidence 的去重排序路径生成。严格校验缺失/畸形/类型/取值/系统覆盖/未知字段/canonical sources 顺序。
-- **引用**：`LinkResolver` 支持三种模式：
-  - `relative`（默认）：根据实际输出目录深度与页面树深度生成 `../…` 相对链接；
-  - `remote`：必须绑定已解析 commit 与绝对 `http/https` base，否则在调用模型前 fail-fast；CLI 当前没有注入 commit/remote base，因此 CLI 传 `--source-links remote` 会在开始前以 exit 2 拒绝（API 调用方可显式提供这两个值）；
-  - `none`：保留可读的 `path:Lx-Ly` 文本。
-- **引用渲染契约（ADR-010 §C，发布路径 = `render_page_with_citations`）**：
-  - `claim`：`base + 行内引用`（多个引用以单空格分隔；fact/inference 前缀不变；无 `evidence_id` 的 inference 保留 `> 推断：`，不视为 evidence-bearing）；
-  - `callout`：`> 注意：文本[引用]`（行内，同 claim）；
-  - `mermaid` / `table` / `code` / `list`：原块 + 空行 + `**图表来源**：` / `**表格来源**：` / `**代码来源**：` / `**列表来源**：`；
-  - `citation`：`**来源**：<引用列表>`；
-  - 页首 `> **本文引用的文件**：…`（按路径去重）与每个 section 末尾 `**本节来源**：…`（H1/H2 边界与页末 flush）；重复出现的有效引用合法；
-  - 每个引用 = `[path:Lstart-Lend](href)`：label 恒含 `path:Lstart-Lend`；`relative` href 为 `<prefix><path>#Lstart-Lend`；`remote` href 为 `<base>/<commit>/<path>#Lstart-Lend`；`none` 保留纯文本 `path:Lstart-Lend`（无 `](`）；
-  - 无 evidence 的 block（`heading`、`paragraph`、`toc` 及空 `evidence_ids` 的 block）不要求来源；模型文本统一经 `escape_text` 转义（HTML 实体 + ASCII 标点反斜杠），不产生链接/HTML；渲染产物不出现裸 evidence id。
-- `PageJson` 链接白名单只接受 resolver 生成的 href；模型不能制造链接或 HTML。
-- **低层渲染器**：`PageIr::render_body` / `RenderContext::render_page` 保留为不注入引用的低层诊断/测试渲染器（非发布路径）；发布路径只允许 `render_page_with_citations` 经审计后发布。
-- **Mermaid 修复/降级**：对渲染后的 Markdown fence 做一次确定性规范化（去空行、修剪、补围栏），仍不合法则替换为文字说明并写 warning。PageJson 路径对齐同一语义（P0-2）：严格解析失败且失败点仅为 Mermaid 源时，`PageIr::parse_json_recovering`（additive，严格入口 `parse_json` 行为不变）对每个非法图**最多降级一次**——替换为 `callout(warning)` 说明并把模型原始图源保留为 `text` fenced 块，同时写 `mermaid diagram degraded to text after validation failure (N)` warning；页面不再因单个非法图被整页扣留。降级不伪造结构、不补证据：原 `evidence_ids` 原样保留，其它严格规则（未知字段、越界值、臆造 evidence_id）仍按原样失败/扣留。
-- **Markdown 退役**：原“Markdown 降级的安全门”（`unsafe-markup` 一次有界修复）随协议退役删除；旧 Markdown 模型输出在 PageJson 协议下按 `malformed-json` 扣留（不发布未校验正文），文本转义与 Mermaid 降级由 PageJson 路径承担。
-- `PageIr::to_json()` 提供确定性序列化，供 `.moonwiki/ir/` 侧车持久化与往返测试。
+- **frontmatter（系统注入）**：固定 9 字段 `title/slug/order/generated_at/commit/model/language/confidence/sources`。`commit`：快照有 commit 时写 commit；`LocalDirectory`/无 commit 快照写 `local-directory-no-commit`（诚实标注，ADR-015；旧页面 `commit: "local"` 仍可兼容读取）。`sources` 由实际接受 evidence 去重排序路径生成。
+- **引用渲染契约（ADR-010 §C）**：`claim`/`callout` 行内引用；`mermaid/table/code/list` 输出 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 输出 `**来源**`；页首 `> **本文引用的文件**` 与节末 `**本节来源**`；每个引用 `[path:Lstart-Lend](href)`；`relative` href 为 `<prefix><path>#Lstart-Lend`，`remote` 为 `<base>/<commit>/<path>#Lstart-Lend`，`none` 保留纯文本 `path:Lstart-Lend`；无 evidence 的块不要求来源；模型文本经 `escape_text` 转义；发布路径只走 `render_page_with_citations` 后审计；`render_body`/`render_page` 仅低层诊断渲染器。
+- **C2 系统图渲染**：系统图同样经 `render_page_with_citations` 渲染，`**图表来源**` 引用其真实 evidence_id，受渲染引用审计与契约校验。
+- **Mermaid 修复/降级**：Parse 失败且仅 Mermaid 源非法时 `PageIr::parse_json_recovering` 单图降级（callout warning + 保留原文 `text` 块，最多一次，warning `mermaid diagram degraded to text after validation failure (N)`），其余严格规则不变。
+- **输出深度与链接**：`relative_source_prefix(out_dir_depth, page_dir_depth)`；`GenerateOptions.output_dir_depth` 由 CLI `--out` 深度注入（`wiki`→1，`wiki/v2`→2）；绝对/仓库外 `--out` 与默认 relative 冲突 exit 2（可用 `--source-links none`）。
 
-### 4.4 输出深度与相对链接规则
+### 4.4 引用策略、remote 与验证
 
-- 单一规则位于 `core/document/links.mbt` 的 `relative_source_prefix(out_dir_depth, page_dir_depth)`：前缀为 `max(1, out_dir_depth + page_dir_depth)` 个 `../`。
-- `GenerateOptions.output_dir_depth` 为 additive 字段（默认 1，兼容既有调用方）；CLI 由 `--out` 的规范化路径深度计算并注入（`--out wiki` → 1，`--out wiki/v2` → 2）；`update` 沿用输出根 `wiki`（深度 1）。
-- `mw validate` 通过 `@session.relative_citation_hrefs_for_page` 使用同一规则，保证生成与校验的允许链接集合一致。
-- **绝对/仓库外 `--out`**：当解析出的发布根不是当前目录（绝对路径/盘符或仓库外路径）且 `--source-links` 为默认或显式 `relative` 时，`generate` 在快照与模型调用前以 **exit 2** 拒绝，并提示改用仓库内相对 `--out` 或 `--source-links none`。`none` 下仍支持绝对 `--out`（此时 `.moonwiki/` 状态产物落在绝对父目录下）；`remote` 在 API 层可用但需显式 commit/remote base，CLI 当前不提供这两个值因此会拒绝。remote 产物的独立 `mw validate` 仍不自动推导远程 base。
+- **持久化引用策略（ADR-016）**：`.moonwiki/state.json` additive `citation_policy`：`mode`（`relative|remote|none`）、`output_dir_depth`、`remote_base`（去 userinfo/无 query/fragment/规范化末尾 `/`）、`resolved_commit`（无则 null）、`min_source_citation_ratio_bps`；canonical 固定键序，旧 state 缺该字段兼容解析为 None。
+- **remote 生成**：CLI generate/update 支持 `--source-links remote` + 显式 `--source-base <absolute http/https URL>`（必须是可信绝对 http/https、非空 host、无 userinfo/凭据；非法或缺失 exit 2、0 模型调用、无产物；不自动探测仓库 origin）。需要已解析 commit：非 Git 本地/无 commit 快照在模型调用前失败 exit 2。生成链接 `<base>/<commit>/<path>#Lstart-Lend`；state 记录净化后的 base+commit，凭据不落 URL/日志/state/report。
+- **人工修改闭环**：`update` 增量保留人工修改并标 `needs_review`/`pending_regeneration`；`mw validate`（默认/strict）对人工修改导致的引用审计失败 exit 6 并额外输出 `hint: run mw update --force to regenerate preserved manual pages`；`mw update --force` 重新生成并覆盖人工修改后 validate/strict 恢复 exit 0；不引入隐式覆盖入口。
+- **旧扁平 `wiki/` 布局**：generate/update/validate 检测 out 根目录下顶层内容 Markdown（`overview.md`/`architecture.md` 或带 MoonWiki frontmatter 的内容页，排除 `SUMMARY.md/coverage.md/wiki.md`/目录索引页），输出可见 warning（数量 + 不自动删除/迁移 + 建议备份移除或换 `--out`），并在 report/coverage additive 记录 `legacy_layout_detected`；绝不删除/迁移用户文件。
+- **非 Git 本地目录（ADR-015）**：`platform/git` 在 `rev-parse` 失败且本地目录存在、无 revision 选择器、无 `.git` 标记时降级本地目录快照：递归扫描跳过 `.git`/符号链接/reparse point，哈希与 `@local.content_digest_bytes` 一致（FNV-1a 64-bit hex），`snapshot_id = "local-" + manifest_fingerprint(entries)`、`commit=None`、`SourceKind::LocalDirectory`；已知扩展名映射语言，未知扩展名 `text`；`read` 按 `byte_limit` 截断且二进制/NUL 安全；缺失/非法目录/超限显式错误；覆盖 generate/update/validate/search/index rebuild；frontmatter 写 `local-directory-no-commit`，state/report/index manifest 记录 `commit_reason = local-directory-no-commit`、commit 为 null；该模式下 remote 源链接按上条拒绝。
 
 ## 5. 校验与门禁
 
 ### 5.1 生成侧门禁
 
-`process_page_output` 对 PageJson 页面统一执行：严格解析（含 P0-2 单图降级）→ 模板 → `render_page_with_citations` → Mermaid 修复/降级 → 五类校验 `links / references / mermaid / frontmatter / contract` + **渲染引用审计** `validate_rendered_citations`（对最终 Markdown，ADR-010 §D/§E）。
+`process_page_output` 执行严格解析（含单图降级）→ 模板（C1 + C2 系统图）→ 渲染 → Mermaid 修复/降级 → 五类校验 `links/references/mermaid/frontmatter/contract` + 渲染引用审计 `validate_rendered_citations`。任一 blocking 错误（含 `citation_*` 审计错误、契约 blocking 错误）→ 页面扣留为占位 + warning `[<category>:<code> x<count>]`（首个 blocking 项）+ 保留 `validation_items`、不写 IR 侧车；其他页继续发布。
 
-- 任一 blocking 错误（含 4 个 `citation_*` 审计错误）→ `validation_ok = false`，页面按既有机制扣留为 `failed_validation_page`：写入占位 Markdown（`<!-- generation failed: output withheld: validation-failed -->`）、产生 `model output withheld (validation-failed)` warning、保留 `validation_items`（供报告 `validation.items` 使用，审计项并入 `references` 类别且保留 `citation_*` code）、不发布模型原正文、不写 IR 侧车；同批其它页面继续发布。
-- **扣留诊断（2026-12-16）**：`validation-failed` warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，按 links → references → mermaid → frontmatter → contract 收集顺序），只含稳定分类/code/计数，不含模型正文、路径或行号；`generate` / `update` 共用。旧实现只给固定标签，而整批全失败时 CLI/app 以「最后一条 warning」作为 provider error detail，导致唯一输出不可诊断；加载该后缀后单条终端错误即可定位失败规则。
-- 审计与 `validate_references` 并存：references 管 fact 证据、白名单与来源数；审计管实际渲染产物的逐条可见来源、行号/anchor 与裸 id。
-- `GeneratedPage` / `ProcessedPage` 携带各校验类别的 `*_checked` 标记（含 `contract_checked`；进入渲染后校验的成功/validation-failed 扣留页 `references_checked = true`（预渲染扣留页为 `false`））；`validation_summary_from_pages` 只对整批都未执行的类别写 `not_run`（固定顺序 `references / links / mermaid / frontmatter / contract`）。成功页与报告不出现 `references / frontmatter / contract` 的 `not_run`。
-- `update` 完整路径、增量路径与 `update_incremental` 共用 `process_page_output` 与同样的扣留/报告语义；增量路径的扣留页记为 `failed` 并写入 `failed` outcome（避免被兜底循环降级为 `pending`），计入 `partial`。
-- Markdown 发布分支已删除：`--output-format markdown` 在入口即 exit 2；旧 Markdown 模型输出按 `malformed-json` 扣留。
+- **源码引用占比门禁（ADR-017）**：生成/更新在发布前对成功发布页聚合评估：仅计包身份页（Overview/Architecture/Layer/Module/Flow/Api）；文档信号页不计入分子分母；证据池无源码路径的页面整页豁免；聚合有效引用 <10 时样本不足豁免（waived）；分子=有效源码引用次数（`is_source_code_path`：`src/**` 或产品代码扩展名），分母=有效引用次数。默认阈值 60%（6000 bps）；CLI `--min-source-citation-ratio <0..1>`（0 显式禁用，非法 exit 2）；仓库配置 `quality.min_source_citation_ratio` 仅允许提高到 ≥0.60（低于默认忽略并告警），CLI 优先；阈值随 state `citation_policy.min_source_citation_ratio_bps` 持久化。未达阈值返回 `ValidationFailed("citation_source_ratio_low at aggregate: ...")`（CLI exit 6，不发布产物）；通过/豁免在 `report.json` 的 `citation_quality.gate` 记录 `{threshold_bps, eligible_pages, exempt_pages, numerator, denominator, ratio_bps, waived, passed, code}`（纳入 report hash）。
+- **诊断与退出码**：`generate/update` 页面扣留 warning 带诊断后缀；全页失败经 provider 错误映射 exit 7；源码占比门禁/严格校验失败 exit 6。
 
 ### 5.2 页面契约校验器
 
-`validate_page_contract(page, doc_kind, markdown?, context?, evidence?, available_sources?)`（`core/document/page_contract.mbt`）检查：
+`validate_page_contract(page, doc_kind, markdown?, context?, evidence?, available_sources?)` 检查：
 
-- 必需章节以 **H2** 出现在正文（中文规范 + 英文别名）；只出现在 `补充说明` 附录内的章节不算满足；
-- 正文 H2 序列与 `DocKind::required_sections()` 完全一致：缺失 → `contract_missing_section`，顺序不符 → `contract_section_order`，附录之外的额外章节 → `contract_unexpected_section`；
-- `补充说明` 附录存在时必须是**唯一且最后**的 H2 分组，否则 `contract_appendix_misplaced`；
-- 最小图数（Architecture/Module/Flow ≥1，其余 0），且每个 Mermaid 图至少携带 1 个 evidence id；“Architecture 必须系统图”属 C2；
-- 去重来源数达到要求（默认 5；生成侧调用传入页面证据池去重源数作为 `available_sources`，`strict validate` 传入从证据池按页面包根作用域统计的可用源路径数；`available_sources < 5` 时按可用数豁免）。**小作用域豁免只记录 `SourceExemption`，不再产出不可避免的 `sources_waived` warning**（ADR-012 §C）：否则每个小包都会被 strict 判失败，与生成门禁结论不一致；引用白名单、路径/行号与审计规则不变。
-- 正文字数下限（按 Unicode 标量值计数）：**只统计必需章节内的文本**，H1/TOC/前言/附录不计入，且剔除渲染器占位段落（`待补充：<章节>。`），占位不能用来凑字数。有效下限由 `DocKind::min_chars_for_available_sources(available_sources)` 决定：可用源 ≥5（或未知）时保持原阈值；<5 时线性缩放（`max(min_chars * available / 5, 240)`，且不超过原阈值），大作用域阈值不降低。页面提示词声明的是**缩放后的实际数字**。
-- **逐章最低内容（ADR-012 §D）**：每个必需章节去占位字符数必须 ≥ `max(40, 有效下限 / (必需章节数 * 4))`，否则 `contract_section_too_short`（blocking）。
-- **占位占比（ADR-012 §D）**：必需章节内占位段落字符 / （必需章节正文 + 占位字符）> 25%（2500 bps）→ `contract_placeholder_ratio`（blocking）。计数只覆盖必需章节，剔除 H1/TOC/前言/`补充说明` 附录。
-- 旧占位段落 warning `contract_placeholder_sections` 保留（名称与 detail 形状不变）；它仍进入 `validation.items`，但默认生成门禁现在会因上述两个 blocking code 扣留空壳页（`generate` 不再发布“章节齐全但大段待补充”的页面），`--strict` 继续 exit 6。
-- `toc` block 存在，且渲染 TOC 与页面实际标题一致；
-- 提供 `markdown`/`context` 时校验渲染出的 frontmatter。
-
-错误码：`contract_missing_section / contract_missing_diagram / contract_diagram_without_evidence / contract_insufficient_sources / contract_too_short / contract_missing_toc / contract_toc_mismatch / contract_section_order / contract_unexpected_section / contract_appendix_misplaced / contract_section_too_short / contract_placeholder_ratio`；warning 码：`contract_placeholder_sections`。新 code 均为 blocking，并已接入 `api:session.is_page_contract_code`、`validation_code_category` 与 strict 诊断分类（`api:session` 仅 additive）。
+- 必需章节（H2，中英别名）存在且顺序与 `DocKind::required_sections()` 完全一致：`contract_missing_section` / `contract_section_order` / `contract_unexpected_section` / `contract_appendix_misplaced`；附录 `补充说明` 唯一且最后。
+- 最小图数（Architecture/Module/Flow ≥1）与每个 Mermaid 至少 1 个 evidence_id：`contract_missing_diagram` / `contract_diagram_without_evidence`。
+- **Architecture 系统图（ADR-014 C2）**：`架构概览` 章节内必须至少有 1 张带 evidence_id 的 Mermaid 图，否则 `contract_missing_system_diagram`（blocking，additive）。
+- 去重来源数 ≥ `min(5, available_sources)`：`contract_insufficient_sources`；小作用域豁免只记录 `SourceExemption`。
+- 字数：必需章节内正文（剔除占位、H1/TOC/前言/附录）≥ `DocKind::min_chars_for_available_sources(available_sources)`（≥5 或未知用原阈值；<5 线性缩放 `max(min_chars*available/5, min(min_chars,240))`）：`contract_too_short`；逐章 ≥ `max(40, 有效下限/(章节数*4))`：`contract_section_too_short`；占位字符占比 >25%：`contract_placeholder_ratio`；旧 warning `contract_placeholder_sections` 保留。
+- `toc` block 存在且与标题一致（`contract_missing_toc`/`contract_toc_mismatch`）；提供 markdown/context 时校验渲染 frontmatter。
+- 全部契约 code 经 `api:session.is_page_contract_code` / `validation_code_category` 分类（additive，strict 诊断一致）。
 
 ### 5.3 `mw validate` 与 `--strict`
 
-- 默认 `validate`：检查链接与 Mermaid；若页面带 frontmatter 则做 shape 校验（缺失不报错）；有 snapshot/evidence/可解析 IR 侧车时执行 `validate_references`，并对**带可解析 IR 侧车的内容页**复跑渲染引用审计 `validate_rendered_citations`（ADR-010 §F）；无法执行引用的页面标记 `unverified`（不谎称通过）。
-- 审计 resolver 由页面形状推断：state schema v1 未记录 `--source-links` 原始策略，`@session.rendered_citation_errors_for_page` 对仅含裸 `path:Lstart-Lend` label 的页面用 `none`，对含 citation 形状链接的页面用与生成一致的 depth-aware `relative` 前缀；remote 链接与混合裸 label/链接形状 fail closed，按 mismatch 报告。无法解析的 IR 侧车返回空列表（该页已由 unverified/contract 路径处理）。
-- `--strict` 额外要求：warnings 为 0、无 `unverified` 页面、内容页 frontmatter 形状合法、**每个有可解析 IR 侧车的内容页通过页面契约**。
-- 页面契约的非阻断 warning 也纳入 strict：`@session.page_contract_warnings`（additive accessor，`page_contract_errors` 行为不变）返回占位段落等契约 warning，strict 将其与契约错误一同记为 `error: contract:` 并计 `error_pages`（exit 6）。因此 `generate` 不阻断、`--strict` 阻断的语义对占位页成立。
-- strict 下 `DocKind` 由树路径确定性推导（`overview`→Overview、`modules/**`→Module、`architecture/**`→Architecture、`layers/flows/api/config/ops/testing/glossary/faq/coverage/index` 同步映射；旧扁平页回退 IR `page_id`：`overview`→Overview，其余→Module）。
-- 诊断与退出码：默认与 strict 的引用审计失败均输出 `error: citation: <page>: <code> at <location>: <detail>`，计入 `error_pages`，JSON 汇总 `is_ok: false` / `error_pages`，并以 **exit 6** 结束；契约失败输出 `error: contract: <page>: <detail>`，strict frontmatter 输出 `error: frontmatter: <page>: <detail>`，strict 另有 `error: strict-warning:` 与 `error: strict: validation is unverified`。干净页 strict 与普通 validate 均 exit 0。4 个 `citation_*` code 经 `api:session.validation_code_category` 归类为 `citation`。
-- 章节顺序/附录边界等新增契约 code 与既有契约错误走同一诊断路径。`SUMMARY.md`、`coverage.md`、`wiki.md` 与目录索引页不算内容页（跳过页面级校验与审计，但仍可出现在链接允许清单中）。
-- 契约失败页的 `validation_items` 保留原文；strict validate 从 `.moonwiki/ir/` 侧车与重建的证据池计算可用源数。
+- **默认 validate**：检查链接、Mermaid、frontmatter shape；有 snapshot/evidence/可解析 IR 侧车时执行 `validate_references` 并复跑渲染引用审计 `validate_rendered_citations`；无法执行引用的页面标 `unverified`。审计 resolver 优先读取 state `citation_policy`（mode/output_dir_depth/remote_base/resolved_commit）构造；旧 state 缺 `citation_policy` 时按页面形状兼容推断并输出稳定 warning（stderr 与 `--json` additive `warnings`）；混合/不可重建形状 fail closed `citation_mismatch`。
+- **`--strict` 额外**：warnings=0、无 unverified、内容页 frontmatter 合法、每个有 IR 侧车的内容页通过页面契约（含非阻断 warning 记 `error: contract:`）、以及**源码引用占比门禁**：对带 IR 侧车内容页按 ADR-017 同口径聚合复跑（树路径推导 DocKind、页面作用域/状态依赖计算可用源，阈值优先级 CLI `--min-source-citation-ratio` > state `citation_policy.min_source_citation_ratio_bps` > 默认 6000），未达阈值输出 `error: citation: <all-pages>: citation_source_ratio_low at aggregate: <detail>`，计入 `error_pages` 并 exit 6。
+- 引用审计失败输出 `error: citation: <page>: <code> at <location>: <detail>`（exit 6），契约失败 `error: contract: <page>: <detail>`；人工修改导致的审计失败附带 `--force` 修复 hint；干净页默认与 strict 均 exit 0。`SUMMARY.md`/`coverage.md`/`wiki.md`/目录索引页不算内容页。旧扁平布局在 validate 中同样检测并 warning + `legacy_layout_detected`。
+- 新增测试清点的 strict 诊断 code：`citation_source_ratio_low`、`contract_missing_system_diagram` 等均入稳定分类。
 
-### 5.4 渲染引用审计（ADR-010 §D）
+### 5.4 渲染引用审计（ADR-010 §D，不变）
 
-冻结签名（`src/core/document/rendered_citations.mbt`）：
+冻结签名 `validate_rendered_citations(page, markdown, evidence_pool, resolver)`：对实际渲染产物逐 token（label/anchor/href 与独立推导期望一致）、逐 block 可见来源、全局覆盖与泄漏扫描；4 个 Blocking code `citation_missing / citation_line_missing / citation_mismatch / citation_id_leaked`；忽略 frontmatter、围栏代码、导航链接、池内未 IR 无行号裸路径；重复有效引用合法。审计不单独强制页首 `**本文引用的文件**` 与节末 `**本节来源**` 存在——第一性原理：可核对性由逐 block 可见来源+全局覆盖+泄漏扫描保证，页首/节末是聚合副本，删除不影响逐条来源可追溯（ADR-017，新增篡改回归：删页首/节末仍通过，删/篡改逐块来源阻断）。`citation_id_leaked` 按 ADR-012 §B 保持保守明文扫描 + 提示词禁止，不做渲染层转义。审计性能基准见 `benchmarks/audit_bench.mbt`。
 
-```moonbit
-pub fn validate_rendered_citations(
-  page : PageIr,
-  markdown : String,
-  evidence_pool : Array[@model.Evidence],
-  resolver : LinkResolver,
-) -> ValidationReport
-```
+### 5.5 模型输出预算与截断诊断（ADR-012 §A，不变）
 
-- **输入语义**：`markdown` 是**实际渲染产物**（完整页面或仅正文片段），从不重新渲染后互证；`page` 为模板化 IR；`evidence_pool` 为页面证据白名单；`resolver` 与渲染一致。纯函数、确定性、无 fs/网络/时钟/env；errors 按“token 扫描顺序 → block 顺序 → 全局覆盖 → 泄漏扫描”稳定追加，warnings 恒为空、`source_exemption` 恒为 `None`。
-- **期望独立推导**：对 IR `cited_evidence_ids()` 去重的每个 id，由 `evidence_pool` 证据坐标直接推导期望 label `path:Lstart-Lend` 与 anchor `#Lstart-Lend`，由 `resolver.resolve` 推导期望 href（`none` 无 href）；不把渲染器输出当作期望。
-- **逐 token**：扫描非围栏/非 frontmatter 行中的链接 token 与 `none` 模式的裸 `path:Lx-Ly`。缺行号/缺 anchor（如 `[path](../path)`、`[path:L1-L2](../path)`、`[path](../path#L1-L2)`、relative/remote 下裸 label）→ `citation_line_missing`；与任一期望完全一致（relative/remote 要求 label+href，none 要求裸 label）→ 有效；其余（错行号、错 anchor、label/anchor 不一致、错路径、resolver 之外 href、伪造引用含池内未 IR 引用的带行号来源）→ `citation_mismatch`；重复出现的有效引用合法。
-- **逐 block 可见性**：按 IR 顺序定位每个 evidence-bearing block 的渲染位置（claim/callout 行内后缀；mermaid/table/code/list 原块后的来源行；citation 的来源行），要求该 block 的每个 `evidence_ids` 在该位置都有引用 token；缺失 → `citation_missing`；有 token 但行号/anchor 错由 token 扫描报 `citation_line_missing` / `citation_mismatch`（不重复归缺）。同一 block 重复 id 共享一个可见来源。
-- **全局覆盖**：每个 IR 引用在渲染产物中至少出现一次；未被任何 token/block 覆盖的期望 → `citation_missing`。
-- **泄漏扫描**：去除 frontmatter、围栏代码内容与合法链接目标后，扫描 IR/池 evidence id 与 `#L<digit>` 形状文本；命中 → `citation_id_leaked`（`location` 如 `markdown:leak[<id>]` / `markdown:leak[#L12-L18]`）。
-- **忽略项**：frontmatter；围栏代码内容（字面量）；普通导航链接（非引用形状且 label/target 路径都不是 IR 引用的证据路径，如 `[Overview](overview/overview.md)`、`SUMMARY.md` 链接、池内但未被 IR 引用的无行号裸路径链接 `[src/c.mbt](src/c.mbt)`）；合法页首/节末来源重复。带 `:L` 或 `#L` 的链接一律视为引用形状，不能被当作导航忽略。
-- **4 个 code（全部 `Blocking`，`to_string()` 拼写冻结）**：`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`；`location` 使用稳定定位（`markdown:citation[<label>]`、`blocks[i].evidence_ids[j]`、`markdown:leak[...]`），`detail` 指出期望 `path:Lstart-Lend` 与实际引用/缺行号/裸 id 类别，不回声模型正文。
-- **与 references 的关系**：审计**不替代** `validate_references`，两者在生成门禁与 validate 均执行；审计失败并入报告 `references` 类别，但保留 `citation_*` code。
-- **测试**：L0 见 `rendered_citations_test.mbt`、`rendered_citations_modes_test.mbt`、`rendered_citations_extended_test.mbt`（含 relative/remote/none 三模式、4 个 code 负例、frontmatter/围栏/导航/池内未 IR 引用忽略、重复引用、篡改定位）；端到端见 §5.1/§5.3 与验收夹具（`scripts/testdata/citation_acceptance/`）。
+`model_request.max_output_tokens` 按 DocKind + evidence_chars 派生并夹到 `[1024,16384]`，`--max-output-tokens`（256..16384）可覆盖；自动值再与 `ModelCapabilities.max_output_tokens` 取 min；`FinishReason::Length` 一律扣留 `truncated-output`，非截断非法 JSON 为 `malformed-json`。
 
-### 5.5 模型输出预算与截断诊断（ADR-012 §A）
+### 5.6 预算账目与成本准确性（ADR-019）
 
-- `build_model_request` 为每次页面请求写入 `ModelRequest.max_output_tokens`：`core/document/page_output_token_budget(doc_kind, evidence_chars)` 按 DocKind 基线 + `evidence_chars / 8` 计算并夹到 `[1024, 16384]`；`GenerateOptions.max_output_tokens`（CLI `--max-output-tokens`，默认 0=自动）可覆盖，正值再夹到 `[256, 16384]`。**自动派生**值再与注入的 `ModelCapabilities.max_output_tokens` 取 `min`（`>0` 时是 provider 硬上限，`0` 表示未声明），避免 Architecture 等大证据页请求 16384 触发 provider 400；provider 上限低于产品下限时派生值仍以 provider 为准。显式 `--max-output-tokens` 属可信 CLI 输入，只受产品上限约束，不被保守声明的 capability 占位值（OpenAI 兼容默认 2048）静默降级。冻结 `api:spi@v2` 不变。
-- 消费 `ModelResponse.finish_reason()`：`FinishReason::Length` **一律扣留**，reason 固定为 additive 的 `truncated-output`（即使截断前缀恰好可解析也不发布半页）；非截断非法 JSON 仍是既有 `malformed-json`。两者都写占位、不写 IR 侧车，报告/warning 可区分。
-- 预算账本语义不变：每次尝试前 `BudgetLedger.reserve`、结束 `settle`/`cancel`；本项只改请求参数与扣留分类。
-- 页面提示词显式禁止正文出现裸 evidence id、`#L12-L18` 锚点形状或 `path:L1-L2` 引用形状，要求用自然语言描述行号；不改变 ADR-010 审计的明文扫描与 4 个 blocking code。
+- 每次模型尝试 `BudgetLedger.reserve` → `settle(actual)`；失败/取消无法取得 usage 时调用 `release_unknown`：释放 pending 预留（`is_idle`/cap 口径不变），并累计 `unknown_attempts`、`unknown_reserved_tokens`、`unknown_reserved_cost_cents`，不静默当 0。
+- `report.json` additive `usage_accounting`：`committed_tokens`、`committed_cost_cents`、`estimated_cost_micros`、`unknown_attempts`、`unknown_reserved_tokens`、`unknown_reserved_cost_cents`、`complete`（unknown_attempts==0）、`cost_status`（`unknown` 有未知尝试；否则应用价格表为 `estimated`，否则 `committed`）；不参与 `report_hash`、不含凭据；per-run ledger 无全局单例，跨 update 不做隐式累计。
 
-## 6. 产物与报告扩展
-
-目录与契约以 [product-spec.md](product-spec.md) §5/§8 和 [system-architecture.md](system-architecture.md) §5.6 为基线，现行实现追加：
+## 6. 产物、报告与索引
 
 | 产物 | 现行要点 |
 |---|---|
-| 页面与导航 | 树路径页面、嵌套 `SUMMARY.md`、目录索引页、`--single-file` 的 `wiki.md`（`## Contents`）；页面正文只来自 PageJson 模板 → 渲染 → 审计通过的产物，无 Markdown 直出分支 |
-| `report.json` | additive：`pages.page_outcomes`、`pages.evidence`（有证据时）、`warning_groups`（类别×计数×最多 3 条样例）、`sensitive_scan`（聚合+分级+files；未扫描时为 `null`）、`package_visibility`、`citation_quality`（distinct sources / 引用有效与悬空 / 源码引用占比 / 图来源覆盖率，比率用 basis points）、`validation.contract`、`not_run`（成功页 `[]`；审计错误并入 `references` 类别且保留 `citation_*` code）、`coverage.documented` |
-| `coverage.md` / `coverage.json` | `eligible / skipped / indexed / analyzed / documented / uncovered` 分开统计；`documented` 为被页面接受 evidence 引用的 eligible 路径；`coverage.md` 只列未覆盖清单与原因，不倾倒全量文件；`coverage.json` 额外带 `package_visibility` |
-| `.moonwiki/state.json` | schema v1：commit/snapshot/complete、plan/policy/prompt 版本（新 state 的 `prompt_version` 恒为 `page-json@1+citation-render@1`）、index_schema 与逐页 provenance（status、last_generated_hash/observed_hash、generation_fingerprint、pending_regeneration、deps 等）；发布事务最后提交的 terminal marker；旧 state 仅用于升级识别 |
-| `.moonwiki/scope.json` | schema v1：scope mode、selected/deep/thin/excluded 包与排除原因、规划优先级代理 scores、`budget_pages`、`contracted`（不含 `package_visibility`，后者在 `report.json` 与 `coverage.json`） |
-| `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate` / `--strict` 复核引用与契约 |
-| `.moonwiki/index/` | 仅 `chunks.jsonl` + `manifest.json`（无预构建倒排索引；BM25 在 `search` 时内存重建） |
+| 页面与导航 | 树路径页面、嵌套 `SUMMARY.md`、目录索引页、`--single-file` 的 `wiki.md`；split 子页/其他模块索引页正确进入导航与目录索引；页面正文只来自 PageJson 模板 → 渲染 → 审计通过的产物 |
+| `report.json` | additive：`pages.page_outcomes`、`pages.evidence`、`warning_groups`、`sensitive_scan`、`package_visibility`（含 `listed`）、`citation_quality`（含 `gate`）、`symbols`、`validation.contract`、`not_run`、`coverage.documented`、`legacy_layout_detected`、`scope_contracted`、`deep_packages/thin_packages/listed_packages`、`usage_accounting`、`skipped_files/skipped_reasons`；固定键序/确定性/纳入 report_hash（usage_accounting 成本字段按既有规则不入 hash） |
+| `coverage.md/json`、`.moonwiki/scope.json` | `eligible/skipped/indexed/analyzed/documented/uncovered`；收缩时顶部 `## 范围说明` 与每个排除包 `mw generate . --package '<pkg>'` 命令；`coverage.json` additive `scope_contracted/deep_packages/thin_packages/listed_packages/legacy_layout_detected`；`scope.json` 记录 scope/selected/deep/thin/excluded/原因、scores、budget_pages、contracted |
+| `.moonwiki/state.json` | schema v1 additive：`citation_policy`（含阈值）、`commit_reason`、既有 commit/snapshot/complete/plan_hash/generation_policy_hash/prompt_version（`page-json@1+citation-render@1+structure@2`）/index_schema/逐页 provenance（page_id 含 split 子页/synthetic 索引页、status、last_generated_hash/observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）；发布事务 terminal marker |
+| `.moonwiki/ir/<...>.json` | 模板化后 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
+| `.moonwiki/index/` | `chunks.jsonl` + `manifest.json`（含 `bm25_index` 格式/完整性信息、`skipped_files/skipped_reasons`、`commit_reason`、`complete`）+ 预构建倒排索引 `bm25/{manifest.json,docs.jsonl,postings.jsonl}`（ADR-020：确定性、版本/完整性摘要、随发布事务原子写入）；`mw search` 优先加载预构建索引，缺失/损坏/不兼容时 warning 并回退内存重建，`--json` 保留摘要并输出 `hits` 详情（`id/path/start_line/end_line/score/heading_path/snippet/text/content_hash`）、`index_source`、`warnings`；CJK 默认单字+bigram 分词（可与索引策略一同恢复） |
 
-所有 JSON 使用 UTF-8、LF、稳定键序与稳定集合顺序；`generated_at` 为确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为确定性 0（真实耗时只进终端/事件，不进产物）。
+所有 JSON 使用 UTF-8、LF、稳定键序与稳定集合顺序；`generated_at` 为确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时进终端/事件不进产物；确定性产物不含时间戳/run ID/事件顺序/估算费用。
 
-**旧 state 升级与 `--force` 门（ADR-010 §G）**：
+**旧 state 升级与 `--force` 门（ADR-010 §G / ADR-013）**：`prompt_version != page-json@1+citation-render@1+structure@2`（含 `page-json@1+citation-render@1`、`page-json@1`、`markdown-fallback@1`）均为旧协议：无人工修改自动全量重生成并告警；有手动修改未 `--force` 时 generate/update（含 `--scope changed`）在模型调用前 exit 2，人工内容与旧 state 保留；`--force` 后重生成写新 token。旧 state 与新 split 子页身份不混存。
 
-- 旧协议 state（`prompt_version` 为 `page-json@1` 或 `markdown-fallback@1`）不再被静默沿用：所有页面的当前 generation fingerprint 与旧记录不同。
-- 无人工修改：`generate` 与 `update` 均告警（同时给出旧 token 与新 token）并全量重生成，新 state 写 `page-json@1+citation-render@1`。
-- 存在人工修改的旧协议页：`generate` / `update` 持久化路径在模型调用与写产物前以 **exit 2** 拒绝，要求 `--force`；人工页面内容与旧 state 原样保留。传 `--force` 后重生成并写新 token。
-- 旧协议识别只用于升级；新生成不可能再写出 `page-json@1` 或 `markdown-fallback@1`。`--output-format markdown` 的旧“不核验/not_run”语义与报告字段不再出现在任何新产物中。
+## 7. 检索、索引与性能
 
-## 7. 代码地图
+- **预构建 BM25（ADR-020）**：`core/retrieval/bm25_store.mbt` 序列化/解析私有格式；manifest 记录 `format_version=1`、`schema_version`、k1/b、token_policy（含 `cjk_bigrams`/停止词）、chunk_count/term_count、FNV-1a 内容摘要、complete；解析严格拒绝缺失/损坏/重复/越界/digest 不符；反序列化 index 与构建结果结构相等、`search` 结果逐项一致；`Bm25Index::token_policy()` 供查询使用同一策略。CLI `search` 的 `--index <dir>`（默认 `.moonwiki/index`）读取 `bm25/` 三文件，成功则 `index_source="prebuilt"` 且不读源码；失败 warning 回退 `"memory"`。
+- **CJK 分词**：`TokenPolicy` additive `cjk_bigrams`（默认 true）：CJK 连续段按输入顺序输出单字序列 + 相邻 bigram 序列；非 CJK 输出/标识符切分/ASCII 小写折叠保持；可用 `with_cjk_bigrams(false)` 关闭。
+- **文档切块与符号抽取**：§3 所述标题边界切块、符号/引用图。
+- **G-BULK（ADR-019）**：`platform/git` 对本地 git 快照实现 `git cat-file --batch` 批量预取与内存 blob 缓存（`bulk.mbt`）：批规划按 manifest 顺序、oid 合法性/去重、≤256 个 oid 且 raw ≤4 MiB/批、单 blob >2 MiB 走逐文件、输出上限 8 MiB；C stub（Windows/POSIX）通过私有 stdin 临时文件/管道喂 oid（无 shell、不使用 argv、沿用 git 环境过滤）；严格解析 `<oid> <type> <size>\n<content>\n` 原始 Bytes（二进制/NUL 安全）；帧损坏/非零退出/超时（30s）/类型或尺寸不符时撤销该批缓存、禁用批次并回退逐文件 `cat-file blob`；每 PreparedSnapshot 缓存上限 64 MiB；`read` 的字节/截断/错误语义与逐文件一致。实测 400 混合文件 `index rebuild`：79–81s → 约 0.9–1.1s（git 调用 403 次 → 5 次）。
+- **G-HANDOFF**：`build_canonical_snapshot` 公开共用，`export_index` 与 generate/update 使用同一 inventory 策略与语言归一/默认 ChunkPolicy；`prepare` 缓存同 repo+commit+subdir+policy 的 PreparedSnapshot（不重复 `ls-tree`，缓存随复用命中），generate/update 后 CLI 的 `export_index` 共享 blob 缓存；skip 原因计数进入报告/索引 manifest。
+- **C0**：未知扩展名语言统一 `"text"`；空文本/读失败/分块失败显式 `empty-text`/`read-failed`/`chunk-failed` 计数进入报告与 index manifest，不再静默丢失 eligible 文件；`partial` 仅真实跳过时为 true。
+- **Q1**：`search_allowed` 按页候选打分（基准 5000 chunks/20 allowed 约 38.5× 加速，结果逐项一致）。
+- **G-MODEL（BLOCKED，ADR-019）**：单进程单 event loop 下同步 provider/HTTP 桥不可在 async 上下文调用（Windows fail-fast `0xc0000409`）；本轮不启用模型并发、不添加无效 `--concurrency`，替代优化为 G-BULK/G-HANDOFF/Q1/上下文裁剪；模型并发需多进程隔离 worker + 预算/事件归并另案裁决，未标记完成。
+
+## 8. 代码地图
 
 | 变更主题 | 主要位置 |
 |---|---|
-| PagePlan、DocKind 映射、树链接、thin/visibility | `src/core/plan/{types,plan,pages}.mbt` |
-| DocKind 规划信号（Layer/Flow/Api + 7 类文档信号页） | `src/core/plan/signals.mbt` |
-| DocKind、契约阈值/校验器、输出预算 | `src/core/document/{page_contract,output_budget,validation,error}.mbt` |
-| L4 离线基准、指标与阈值 | `src/eval/{benchmark,main}.mbt`、`scripts/testdata/l4_benchmark/**` |
-| 页面模板、IR 解析/渲染/序列化 | `src/core/document/{page_template,ir,parse,render,json,page_ir_json}.mbt` |
-| 渲染引用契约、产物级审计与 4 个 `citation_*` code | `src/core/document/{rendered_citations,validation,render,output_format}.mbt` |
-| 引用与链接策略 | `src/core/document/{links,references}.mbt` |
-| frontmatter / Mermaid 校验与修复 | `core/document/{frontmatter_validation,mermaid}.mbt`、`app/usecases/generate.mbt` |
-| 角色分类与依赖图 | `core/graph/{role,package_path,manifest,dependency,diagram}.mbt` |
-| 证据上下文、排序、敏感扫描 | `app/usecases/{generate,pipeline}.mbt`、`core/context/{safety,evidence_table,prompt}.mbt`、`core/retrieval/*` |
-| 生成/更新编排与两阶段合成 | `app/usecases/{generate,update}.mbt` |
-| 校验与报告指标 | `app/usecases/validate.mbt`、`app/usecases/{generate,update}.mbt`（`process_page_output` 审计门禁）、`core/reporting/{report,validation,coverage,metrics}.mbt` |
-| CLI 深度、树布局、发布事务、旧 state `--force` 门 | `cli/{commands,output_path,artifacts,persist,assembly}.mbt` |
-| validate 审计 accessor、resolver 推断、协议/指纹 | `api/session/{accessors,state}.mbt`、`app/usecases/update.mbt` |
+| PagePlan、DocKind 映射、树链接、thin/visibility、其他模块索引、厚包拆分 | `src/core/plan/{types,plan,pages,signals,split,other_modules,shrink,budget}.mbt` |
+| DocKind、契约阈值/校验器、输出预算、C2 系统图、协议版本 | `src/core/document/{page_contract,page_template,output_format,output_budget,validation,error}.mbt` |
+| 切块、符号/引用图、预构建 BM25、CJK 分词、允许集合检索 | `src/core/retrieval/{chunk,chunk_split,symbol_graph,bm25,bm25_store,token}.mbt` |
+| 证据上下文、排序、范围、敏感扫描 | `src/app/usecases/{generate,update,pipeline,other_modules,retrieval}.mbt`、`core/context/*` |
+| 引用渲染契约、审计、链接策略 | `src/core/document/{render,rendered_citations,links,references}.mbt` |
+| 引用质量门禁、报告/覆盖/指标、符号/账目 | `src/core/reporting/{metrics,report,coverage,index_manifest}.mbt`、`src/app/usecases/citation_gate.mbt` |
+| 生成/更新编排、两阶段合成、增量/state 投影 | `src/app/usecases/{generate,update,validate}.mbt`、`src/api/session/{state,accessors}.mbt` |
+| 本地 Git/非 Git 快照、批量读取、缓存 | `src/platform/git/{git_access,manifest,local_dir,bulk,fssync,command,stub.c}.mbt` |
+| CLI 参数/退出码/产物/持久化 | `src/cli/{args,commands,persist,assembly,artifacts,project_config}.mbt` |
 
 已知边界与未验证项统一维护在 [project-status.md](project-status.md)，本文不重复维护两份清单。

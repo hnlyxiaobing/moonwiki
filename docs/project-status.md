@@ -9,7 +9,7 @@
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`）：
   - 默认 auto（18 页上限）：exit 4（未传 `--allow-partial`，既有规格）；`eligible_files=684`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*` 等）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
-- P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 15 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
+- P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
 
 ## 2. 已实现能力

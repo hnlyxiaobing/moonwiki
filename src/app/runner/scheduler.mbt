@@ -252,7 +252,9 @@ pub fn Scheduler::build_from_plan(
   if !self.lock.is_held() {
     return Err(SchedulerError("write lock must be acquired before build"))
   }
-  // Build nodes from included pages only.
+  // Build nodes from included pages only. The node key is the page's unique
+  // DAG key (ADR-013): main pages keep the historical package-root key
+  // (`page:<root>`) and thick-package split children use `page:split:<path>`.
   let mut idx : Int32 = 0
   let mut root_node : NodeId? = None
   for p in plan.pages() {
@@ -260,10 +262,7 @@ pub fn Scheduler::build_from_plan(
       continue
     }
     let root = p.package_root().to_string()
-    let node_id = match NodeId::make("page:" + root) {
-      Ok(n) => n
-      Err(e) => return Err(e)
-    }
+    let node_id = node_id_for_page_key(p.dag_node_key())
     let node = DAGNode::make(node_id, root)
     match self.dag.add_node(node) {
       Ok(_) => ()
@@ -271,7 +270,7 @@ pub fn Scheduler::build_from_plan(
     }
     self.steps.push(SchedStep::make_step(node_id, root, idx))
     idx = idx + 1
-    if root.length() == 0 {
+    if root.length() == 0 && !p.is_split_child() {
       root_node = Some(node_id)
     }
   }
@@ -318,11 +317,20 @@ pub fn Scheduler::refresh(self : Scheduler) -> Array[NodeId] {
 /// callers (and tests) can create scheduler nodes from package paths
 /// without re-parsing on every call.
 pub fn node_id_for_path(path : @graph.PackagePath) -> NodeId {
-  match NodeId::make("page:" + path.to_string()) {
+  node_id_for_page_key(path.to_string())
+}
+
+///|
+/// Bridge: turn a `PagePlan::dag_node_key()` into its DAG `NodeId`
+/// (`page:<key>`). Main pages keep `page:<package_root>`; thick-package split
+/// children use a unique `page:split:<section_path>` key so multiple pages of
+/// one package never collide (ADR-013).
+pub fn node_id_for_page_key(key : String) -> NodeId {
+  match NodeId::make("page:" + key) {
     Ok(n) => n
     Err(_) =>
-      // Impossible: NodeId::make only rejects empty strings, and package
-      // paths always contain at least one character.
+      // Impossible: NodeId::make only rejects empty strings, and page keys
+      // always contain at least one character.
       NodeId::make_unchecked("page:invalid")
   }
 }

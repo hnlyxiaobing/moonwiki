@@ -47,6 +47,9 @@ pub(all) struct RepoConfig {
   exclude_tests : Bool?
   exclude_fixtures : Bool?
   exclude_archives : Bool?
+  /// ADR-013 thin-package thresholds from `planner.*` (None = built-in default).
+  thin_max_files : Int32?
+  thin_max_bytes : Int64?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]
@@ -86,6 +89,8 @@ pub fn empty_repo_config() -> RepoConfig {
     exclude_tests: None,
     exclude_fixtures: None,
     exclude_archives: None,
+    thin_max_files: None,
+    thin_max_bytes: None,
     applied_keys: [],
     ignored_keys: [],
     ignored_trust_keys: [],
@@ -425,6 +430,42 @@ fn pc_apply_value(
       )
       return (out, false)
     }
+  } else if key == "planner.thin_max_files" {
+    match pc_parse_int32(value) {
+      Some(v) =>
+        if v >= 0 && v <= 8 {
+          out = { ..out, thin_max_files: Some(v), }
+        } else {
+          out.warnings.push(
+            "invalid planner.thin_max_files (expected an integer in [0, 8])",
+          )
+          return (out, false)
+        }
+      None => {
+        out.warnings.push(
+          "invalid planner.thin_max_files (expected an integer in [0, 8])",
+        )
+        return (out, false)
+      }
+    }
+  } else if key == "planner.thin_max_bytes" {
+    match pc_parse_int64(value) {
+      Some(v) =>
+        if v >= 4096L && v <= 65_536L {
+          out = { ..out, thin_max_bytes: Some(v), }
+        } else {
+          out.warnings.push(
+            "invalid planner.thin_max_bytes (expected an integer in [4096, 65536])",
+          )
+          return (out, false)
+        }
+      None => {
+        out.warnings.push(
+          "invalid planner.thin_max_bytes (expected an integer in [4096, 65536])",
+        )
+        return (out, false)
+      }
+    }
   }
   (out, true)
 }
@@ -575,6 +616,25 @@ fn pc_parse_int32(text : String) -> Int32? {
 }
 
 ///|
+fn pc_parse_int64(text : String) -> Int64? {
+  if text.length() == 0 {
+    return None
+  }
+  let mut n : Int64 = 0L
+  for c in text {
+    if c < '0' || c > '9' {
+      return None
+    }
+    let digit = (c.to_int() - '0'.to_int()).to_int64()
+    if n > (9_223_372_036_854_775_807L - digit) / 10L {
+      return None
+    }
+    n = n * 10L + digit
+  }
+  Some(n)
+}
+
+///|
 /// Read and parse the repository config through the injected file system. A
 /// missing file is not an error (the config is optional); an unreadable file is
 /// reported as a warning and treated as absent.
@@ -699,6 +759,8 @@ pub fn apply_repo_config_to_generate_flags(
     cfg_require_mermaid_check: cfg.require_mermaid_check,
     cfg_coverage_warn_below: cfg.coverage_warn_below,
     cfg_min_source_citation_ratio: cfg.min_source_citation_ratio,
+    cfg_thin_max_files: cfg.thin_max_files,
+    cfg_thin_max_bytes: cfg.thin_max_bytes,
   }
 }
 
@@ -752,6 +814,8 @@ pub fn apply_repo_config_to_update_flags(
     cfg_require_mermaid_check: cfg.require_mermaid_check,
     cfg_coverage_warn_below: cfg.coverage_warn_below,
     cfg_min_source_citation_ratio: cfg.min_source_citation_ratio,
+    cfg_thin_max_files: cfg.thin_max_files,
+    cfg_thin_max_bytes: cfg.thin_max_bytes,
   }
 }
 
@@ -824,6 +888,7 @@ let config_key_order : Array[String] = [
   "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
   "quality.require_mermaid_check", "quality.coverage_warn_below", "quality.min_source_citation_ratio",
   "filters.exclude_tests", "filters.exclude_fixtures", "filters.exclude_archives",
+  "planner.thin_max_files", "planner.thin_max_bytes",
 ]
 
 ///|
@@ -940,6 +1005,16 @@ fn config_effective_value(cfg : RepoConfig, key : String) -> String {
       "true"
     } else {
       "false"
+    }
+  } else if key == "planner.thin_max_files" {
+    match cfg.thin_max_files {
+      Some(v) => v.to_string()
+      None => "1"
+    }
+  } else if key == "planner.thin_max_bytes" {
+    match cfg.thin_max_bytes {
+      Some(v) => v.to_string()
+      None => "4096"
     }
   } else {
     ""
@@ -1263,6 +1338,12 @@ pub fn[FS : FileSystem] run_doctor(
   let effective_exclude_archives = config_effective_value(
     cfg, "filters.exclude_archives",
   )
+  let effective_thin_max_files = config_effective_value(
+    cfg, "planner.thin_max_files",
+  )
+  let effective_thin_max_bytes = config_effective_value(
+    cfg, "planner.thin_max_bytes",
+  )
   let github_token = has_string(token_present, "GITHUB_TOKEN")
   let openai_key = has_string(token_present, "OPENAI_API_KEY")
   if f.json {
@@ -1278,6 +1359,8 @@ pub fn[FS : FileSystem] run_doctor(
       ("exclude_tests", json_bool(effective_exclude_tests == "true")),
       ("exclude_fixtures", json_bool(effective_exclude_fixtures == "true")),
       ("exclude_archives", json_bool(effective_exclude_archives == "true")),
+      ("thin_max_files", json_string(effective_thin_max_files)),
+      ("thin_max_bytes", json_string(effective_thin_max_bytes)),
       ("pricing", json_bool(pricing.present)),
       ("pricing_models", json_array_strings(pricing_models)),
       ("credentials_present", json_array_strings(token_present)),
@@ -1301,6 +1384,8 @@ pub fn[FS : FileSystem] run_doctor(
     io.out("filters.exclude_tests: " + effective_exclude_tests)
     io.out("filters.exclude_fixtures: " + effective_exclude_fixtures)
     io.out("filters.exclude_archives: " + effective_exclude_archives)
+    io.out("planner.thin_max_files: " + effective_thin_max_files)
+    io.out("planner.thin_max_bytes: " + effective_thin_max_bytes)
     for check in report.checks {
       // The git repository presence already has its compatibility line above
       // when it passes; a failure is printed with its actionable message.

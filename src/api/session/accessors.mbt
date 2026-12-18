@@ -110,7 +110,7 @@ fn plan_tree_entries_of(plan : @plan.PlanResult) -> Array[PlanTreeEntry] {
   let out : Array[PlanTreeEntry] = []
   for page in plan.pages() {
     let root = page.package_root().to_string()
-    let page_id = if root.length() == 0 { "overview" } else { root }
+    let page_id = page.page_identity()
     let children : Array[String] = []
     for child in page.children() {
       children.push(child)
@@ -471,6 +471,18 @@ pub fn with_max_output_tokens(
 }
 
 ///|
+/// Set the thin-package thresholds (`--thin-max-files` / `--thin-max-bytes`,
+/// ADR-013). `0` keeps the built-in default for each field; callers validate
+/// the documented ranges at the CLI/config boundary.
+pub fn with_thin_thresholds(
+  options : GenerateOptions,
+  thin_max_files : Int32,
+  thin_max_bytes : Int64,
+) -> GenerateOptions {
+  { ..options, thin_max_files, thin_max_bytes, }
+}
+
+///|
 /// Copy one string array onto another (MoonBit arrays have no `+` concat).
 fn append_strings(target : Array[String], extra : Array[String]) -> Unit {
   for item in extra {
@@ -649,6 +661,12 @@ fn coverage_artifacts_of(
   let excluded_reasons : Array[String] = []
   let scores : Array[@reporting.PackageScore] = []
   for page in plan.pages() {
+    // ADR-013: thick-package split children share their parent's package_root
+    // and are not package identities; the scope manifest counts each package
+    // exactly once (the parent page).
+    if page.is_split_child() {
+      continue
+    }
     let path = scope_package_path(page.package_root().to_string())
     match
       @reporting.PackageScore::make(path, scope_score_of_kind(page.page_kind())) {
@@ -1008,6 +1026,140 @@ fn contract_available_sources(
 }
 
 ///|
+/// Directory part of a page path (`a/b/c.md` -> `a/b`).
+fn contract_page_dir(page_path : String) -> String {
+  let normalized = page_path.replace_all(old="\\", new="/")
+  let mut last_slash = -1
+  let mut i = 0
+  while i < normalized.length() {
+    if normalized.at(i) == '/' {
+      last_slash = i
+    }
+    i = i + 1
+  }
+  if last_slash > 0 {
+    normalized[0:last_slash].to_owned()
+  } else {
+    ""
+  }
+}
+
+///|
+/// Strip a trailing `-<digits>` uniquifying suffix.
+fn contract_strip_numeric_suffix(segment : String) -> String? {
+  let n = segment.length()
+  let mut i = n - 1
+  while i >= 0 {
+    let c = segment.at(i)
+    if c >= '0' && c <= '9' {
+      i = i - 1
+    } else if c == '-' && i < n - 1 && i > 0 {
+      return Some(segment[0:i].to_owned())
+    } else {
+      return None
+    }
+  }
+  None
+}
+
+///|
+/// Split-child scope `(parent_root, child_segment)` for a page, or `None`.
+/// A split child's IR identity equals its output tree directory and starts
+/// with `modules/` (ADR-013); the real directory is resolved by stripping a
+/// uniquifying numeric suffix when no evidence path lives under the candidate.
+fn contract_split_child_scope(
+  page_path : String,
+  ir_page_id : String,
+  evidence : Array[@model.Evidence],
+) -> (String, String)? {
+  let dir = contract_page_dir(page_path)
+  if dir.length() == 0 || dir != ir_page_id || !dir.has_prefix("modules/") {
+    return None
+  }
+  let rel = dir[8:dir.length()].to_owned()
+  let mut last_slash = -1
+  let mut i = 0
+  while i < rel.length() {
+    if rel.at(i) == '/' {
+      last_slash = i
+    }
+    i = i + 1
+  }
+  if last_slash <= 0 {
+    return None
+  }
+  let parent_root = rel[0:last_slash].to_owned()
+  let candidate = rel[last_slash + 1:].to_owned()
+  let mut seg = candidate
+  let mut attempts = 0
+  while attempts < 32 {
+    let prefix = parent_root + "/" + seg + "/"
+    let mut found = false
+    for item in evidence {
+      let path = item.path().to_string()
+      if path == parent_root + "/" + seg || path.has_prefix(prefix) {
+        found = true
+        break
+      }
+    }
+    if found {
+      break
+    }
+    match contract_strip_numeric_suffix(seg) {
+      Some(base) =>
+        if base.length() > 0 && base != seg {
+          seg = base
+          attempts = attempts + 1
+        } else {
+          break
+        }
+      None => break
+    }
+  }
+  Some((parent_root, seg))
+}
+
+///|
+/// Count distinct evidence paths in a split child's evidence scope: its real
+/// subdirectory plus direct package-root shared files (ADR-013).
+fn contract_split_child_available_sources(
+  evidence : Array[@model.Evidence],
+  parent_root : String,
+  seg : String,
+) -> Int32 {
+  let seen : Array[String] = []
+  let child_root = parent_root + "/" + seg
+  for item in evidence {
+    let path = item.path().to_string()
+    if @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    let mut under = path == child_root || path.has_prefix(child_root + "/")
+    if !under && path.has_prefix(parent_root + "/") {
+      let rest = path[parent_root.length() + 1:].to_owned()
+      match rest.find("/") {
+        None => under = true
+        Some(_) => ()
+      }
+    }
+    if !under {
+      continue
+    }
+    let mut duplicate = false
+    for existing in seen {
+      if existing == path {
+        duplicate = true
+        break
+      }
+    }
+    if !duplicate {
+      seen.push(path)
+    }
+  }
+  seen.length()
+}
+
+///|
 /// Whether a document validation code belongs to the page-contract family.
 fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
   match code {
@@ -1042,6 +1194,7 @@ fn page_contract_report(
   markdown : String,
   ir_json : String,
   evidence : Array[@model.Evidence],
+  available_override : Int32?,
 ) -> @document.ValidationReport? {
   let ir = match @document.PageIr::parse_json(ir_json) {
     Ok(value) => value
@@ -1056,8 +1209,18 @@ fn page_contract_report(
         @document.DocKind::Module
       }
   }
-  let root = contract_page_root(page_path, ir.page_id())
-  let available = contract_available_sources(evidence, root)
+  let available = match available_override {
+    Some(value) => value
+    None =>
+      match contract_split_child_scope(page_path, ir.page_id(), evidence) {
+        Some(pair) =>
+          contract_split_child_available_sources(evidence, pair.0, pair.1)
+        None => {
+          let root = contract_page_root(page_path, ir.page_id())
+          contract_available_sources(evidence, root)
+        }
+      }
+  }
   Some(
     @document.validate_page_contract(
       ir,
@@ -1070,18 +1233,81 @@ fn page_contract_report(
 }
 
 ///|
+/// The IR page identity recorded in a sidecar JSON, or `None` when the JSON is
+/// not a parseable strict PageIr. Additive helper for the entry layer to match
+/// validated pages with persisted workspace state (ADR-013).
+pub fn ir_page_id_of(ir_json : String) -> String? {
+  match @document.PageIr::parse_json(ir_json) {
+    Ok(ir) => Some(ir.page_id())
+    Err(_) => None
+  }
+}
+
+///|
+/// Count the distinct evidence-pool source paths that belong to the validated
+/// page's persisted state dependency scope (ADR-013). This mirrors the
+/// generation-side page-contract `usable_sources` count (distinct evidence
+/// paths in the page scope) for split children and split parents without
+/// changing non-split page strict validation.
+pub fn available_sources_from_state(
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  state_pages : Array[WorkspaceStatePage],
+) -> Int32? {
+  match ir_page_id_of(ir_json) {
+    Some(identity) => {
+      let mut found : Int32? = None
+      for page in state_pages {
+        if page.page_id == identity && found == None {
+          let seen : Array[String] = []
+          for item in evidence {
+            let path = item.path().to_string()
+            let mut in_scope = false
+            for dep in page.deps {
+              if dep.path == path {
+                in_scope = true
+                break
+              }
+            }
+            if !in_scope {
+              continue
+            }
+            let mut duplicate = false
+            for existing in seen {
+              if existing == path {
+                duplicate = true
+                break
+              }
+            }
+            if !duplicate {
+              seen.push(path)
+            }
+          }
+          found = Some(seen.length())
+        }
+      }
+      found
+    }
+    None => None
+  }
+}
+
+///|
 /// Contract diagnostics for one content page under strict validation.
 ///
 /// Only contract-family blocking findings are returned; frontmatter/link/
 /// Mermaid findings stay with their dedicated validators.
-pub fn page_contract_errors(
+fn contract_errors_impl(
   page_path : String,
   markdown : String,
   ir_json : String,
   evidence : Array[@model.Evidence],
+  available_override : Int32?,
 ) -> Array[String] {
   let report = match
-    page_contract_report(page_path, markdown, ir_json, evidence) {
+    page_contract_report(
+      page_path, markdown, ir_json, evidence, available_override,
+    ) {
     Some(value) => value
     None => return []
   }
@@ -1095,6 +1321,36 @@ pub fn page_contract_errors(
 }
 
 ///|
+pub fn page_contract_errors(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  contract_errors_impl(page_path, markdown, ir_json, evidence, None)
+}
+
+///|
+/// Contract errors with an explicit page-scope available-source count
+/// (additive, ADR-013). Used by `mw validate --strict` when persisted state
+/// records the exact scoped dependencies of split child/parent pages.
+pub fn page_contract_errors_with_available_sources(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  available_sources : Int32,
+) -> Array[String] {
+  contract_errors_impl(
+    page_path,
+    markdown,
+    ir_json,
+    evidence,
+    Some(available_sources),
+  )
+}
+
+///|
 /// Non-blocking contract warnings for one content page under strict validation
 /// (additive accessor; `page_contract_errors` keeps its frozen behaviour).
 ///
@@ -1102,14 +1358,17 @@ pub fn page_contract_errors(
 /// normal generate/validate run only records them, so a page that is complete
 /// except for renderer placeholder sections is published with a warning but
 /// never accepted as strict-valid.
-pub fn page_contract_warnings(
+fn contract_warnings_impl(
   page_path : String,
   markdown : String,
   ir_json : String,
   evidence : Array[@model.Evidence],
+  available_override : Int32?,
 ) -> Array[String] {
   let report = match
-    page_contract_report(page_path, markdown, ir_json, evidence) {
+    page_contract_report(
+      page_path, markdown, ir_json, evidence, available_override,
+    ) {
     Some(value) => value
     None => return []
   }
@@ -1120,6 +1379,35 @@ pub fn page_contract_warnings(
     }
   }
   out
+}
+
+///|
+pub fn page_contract_warnings(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+) -> Array[String] {
+  contract_warnings_impl(page_path, markdown, ir_json, evidence, None)
+}
+
+///|
+/// Contract warnings with an explicit page-scope available-source count
+/// (additive, ADR-013).
+pub fn page_contract_warnings_with_available_sources(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  available_sources : Int32,
+) -> Array[String] {
+  contract_warnings_impl(
+    page_path,
+    markdown,
+    ir_json,
+    evidence,
+    Some(available_sources),
+  )
 }
 
 ///|

@@ -93,9 +93,145 @@ fn test_plan_for_sched(package_paths : Array[String]) -> @plan.PlanResult {
   @plan.plan(input, 4.0, 0.002)
 }
 
-// ---------------------------------------------------------------------------
-// WorkspaceWriteLock
-// ---------------------------------------------------------------------------
+///|
+/// A thick-package plan fixture for the multi-page-per-package scheduler test
+/// (ADR-013): root overview + one split package with four child pages.
+fn test_split_plan_for_sched() -> @plan.PlanResult {
+  let entries : Array[(String, Int32)] = [
+    ("moon.mod", 30),
+    ("moon.pkg", 20),
+    ("README.md", 100),
+    ("packages/thick/moon.pkg", 20),
+    ("packages/thick/README.md", 80),
+    ("packages/thick/alpha/a1.mbt", 1500),
+    ("packages/thick/alpha/a2.mbt", 1500),
+    ("packages/thick/alpha/a3.mbt", 1500),
+    ("packages/thick/alpha/a4.mbt", 1500),
+    ("packages/thick/beta/b1.mbt", 1400),
+    ("packages/thick/beta/b2.mbt", 1400),
+    ("packages/thick/beta/b3.mbt", 1400),
+    ("packages/thick/delta/d1.mbt", 1400),
+    ("packages/thick/delta/d2.mbt", 1400),
+    ("packages/thick/delta/d3.mbt", 1400),
+    ("packages/thick/epsilon/e1.mbt", 1400),
+    ("packages/thick/epsilon/e2.mbt", 1400),
+    ("packages/thick/epsilon/e3.mbt", 1400),
+  ]
+  let manifest_texts : Array[@graph.ManifestText] = []
+  for
+    pair in [
+      ("moon.mod", "name = \"demo\"\n"),
+      ("moon.pkg", ""),
+      ("packages/thick/moon.pkg", ""),
+    ] {
+    let (path, text) = pair
+    let rp = match @model.RepoPath::parse(path) {
+      Ok(p) => p
+      Err(_) => abort("fixture manifest path")
+    }
+    manifest_texts.push(@graph.ManifestText::make(rp, text))
+  }
+  let snap_entries : Array[@model.FileEntry] = []
+  for pair in entries {
+    let (path, size) = pair
+    let rp = match @model.RepoPath::parse(path) {
+      Ok(p) => p
+      Err(_) => abort("fixture path")
+    }
+    let entry = match
+      @model.FileEntry::make(
+        rp,
+        size,
+        "",
+        @model.FileKind::Source,
+        "hash-" + path,
+        true,
+        None,
+        @model.Sensitivity::Normal,
+      ) {
+      Ok(e) => e
+      Err(_) => abort("fixture entry")
+    }
+    snap_entries.push(entry)
+  }
+  let snap = match
+    @model.Snapshot::make(
+      "snap",
+      Some("commit"),
+      @model.SourceKind::Git,
+      "",
+      "pol",
+      "man",
+      snap_entries,
+    ) {
+    Ok(s) => s
+    Err(_) => abort("fixture snapshot")
+  }
+  let graph_input = match @graph.GraphInput::make(snap, manifest_texts) {
+    Ok(value) => value
+    Err(_) => abort("fixture graph input")
+  }
+  let graph = @graph.analyze(graph_input)
+  let input = @plan.PlanInput::make(
+    snap,
+    graph,
+    @plan.ScopePolicy::Auto,
+    @plan.BudgetLimit::default(),
+    "test-model",
+  )
+  @plan.plan(input, 4.0, 0.002)
+}
+
+///|
+test "Scheduler gives multiple pages of one package unique node ids (ADR-013)" {
+  let sched = match @runner.Scheduler::make("run-split", 8) {
+    Ok(s) => s
+    Err(e) => abort("make: " + e.message())
+  }
+  let _ = sched.lock().acquire()
+  let plan = test_split_plan_for_sched()
+  match sched.build_from_plan(plan) {
+    Ok(_) => ()
+    Err(e) => abort("build: " + e.message())
+  }
+  let steps = sched.steps()
+  // Root + split parent + 4 split children.
+  assert_true(plan.included_count() == 6, msg="fixture plans 6 pages")
+  assert_true(steps.length() == 6, msg="one step per included page")
+  let ids : Array[String] = []
+  let mut parent_steps = 0
+  let mut saw_root_id = false
+  let mut saw_parent_id = false
+  for s in steps {
+    let id = s.node_id().id()
+    for existing in ids {
+      assert_true(existing != id, msg="duplicate node id: " + id)
+    }
+    ids.push(id)
+    if s.package_root() == "packages/thick" {
+      parent_steps = parent_steps + 1
+    }
+    if id == "page:" {
+      saw_root_id = true
+    }
+    if id == "page:packages/thick" {
+      saw_parent_id = true
+    }
+  }
+  assert_true(parent_steps == 5, msg="parent + 4 children share package root")
+  assert_true(saw_root_id, msg="root page keeps old page: node id")
+  assert_true(saw_parent_id, msg="main package page keeps old page:<root> id")
+  // Split children are all ready in parallel; the root waits for all.
+  let ready = sched.refresh()
+  let mut root_ready = false
+  for r in ready {
+    if r.id() == "page:" {
+      root_ready = true
+    }
+  }
+  assert_true(ready.length() == 5, msg="five non-root nodes ready")
+  assert_true(!root_ready, msg="root waits for every non-root node")
+}
 
 ///|
 test "WorkspaceWriteLock starts not held" {

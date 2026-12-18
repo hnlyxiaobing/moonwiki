@@ -85,6 +85,8 @@ pub let page_protocol_version : String
 
 pub fn page_protocol_version_for(@document.OutputFormat) -> String
 
+pub fn page_scoped_dependency_files(@model.Snapshot, @plan.PlanResult, @plan.PagePlan) -> Array[(@model.RepoPath, String)]
+
 pub fn parse_citation_ratio_bps(String) -> Int32?
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
@@ -229,6 +231,8 @@ pub(all) struct GenerateOptions {
   require_mermaid_check : Bool
   coverage_warn_below : Double
   min_source_citation_ratio_bps : Int32
+  thin_max_files : Int32
+  thin_max_bytes : Int64
 }
 pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
 

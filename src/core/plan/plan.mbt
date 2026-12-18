@@ -78,6 +78,8 @@ pub fn plan(
   }
   let depths = compute_depths(graph, seeds)
   let max_deep = input.max_deep_packages()
+  let thin_max_files = effective_thin_max_files(input.thin_max_files())
+  let thin_max_bytes = effective_thin_max_bytes(input.thin_max_bytes())
 
   // Sanitise negatives.
   let bpt = if bytes_per_token < 0.0 { 0.0 } else { bytes_per_token }
@@ -147,7 +149,9 @@ pub fn plan(
         ),
       )
     } else {
-      let thin = is_thin_package(snapshot, graph, root, kind)
+      let thin = is_thin_package(
+        snapshot, graph, root, kind, thin_max_files, thin_max_bytes,
+      )
       all_plan.push(
         build_page_plan(
           snapshot,
@@ -212,6 +216,35 @@ pub fn plan(
     all_plan.push(signal_page)
   }
 
+  // Step 5c: thick-package split child pages (ADR-013). Every base page
+  // (in-scope, out-of-scope and documentation-signal) is planned before this
+  // step so the uniquifying allocator sees every page identity/section path
+  // that already exists; split children are appended after their parent's
+  // position with the parent's depth.
+  let taken : Array[String] = []
+  for page in all_plan {
+    taken.push(page.page_identity())
+    taken.push(page.section_path())
+    taken.push(page.dag_node_key())
+  }
+  let extra_pages : Array[PagePlan] = []
+  let extra_depths : Array[Int32] = []
+  let mut base_index = 0
+  while base_index < all_plan.length() {
+    let page = all_plan[base_index]
+    if page_is_splittable(graph, page) {
+      for child in thick_split_children(snapshot, page, taken) {
+        extra_pages.push(child)
+        extra_depths.push(plan_depth[base_index])
+      }
+    }
+    base_index = base_index + 1
+  }
+  for i in 0..<extra_pages.length() {
+    all_plan.push(extra_pages[i])
+    plan_depth.push(extra_depths[i])
+  }
+
   // Step 6: stably sort by priority, depth and path string.
   let n = all_plan.length()
   let order : Array[Int32] = []
@@ -248,7 +281,10 @@ pub fn plan(
     if sa > sb {
       return 1
     }
-    0
+    // Same package root (split parent and its children): section path
+    // ascending keeps the order deterministic and independent of sort
+    // stability.
+    pa.section_path().lexical_compare(pb.section_path())
   })
   let sorted_pages : Array[PagePlan] = []
   let sorted_depths : Array[Int32] = []
@@ -326,6 +362,8 @@ fn is_thin_package(
   graph : @graph.PackageGraph,
   root : @graph.PackagePath,
   kind : PageKind,
+  thin_max_files : Int32,
+  thin_max_bytes : Int64,
 ) -> Bool {
   if root.is_root() {
     return false
@@ -343,7 +381,35 @@ fn is_thin_package(
       }
   }
   let (files, bytes) = package_file_stats(snapshot, root)
-  files <= 1 && bytes <= 4096L
+  files <= thin_max_files && bytes <= thin_max_bytes
+}
+
+///|
+/// Effective thin-package max files: `0` uses the default `1`; positives are
+/// clamped to the documented upper bound `8` (ADR-013).
+fn effective_thin_max_files(raw : Int32) -> Int32 {
+  if raw <= 0 {
+    1
+  } else if raw > 8 {
+    8
+  } else {
+    raw
+  }
+}
+
+///|
+/// Effective thin-package max bytes: `0` uses the default `4096`; values are
+/// clamped to the documented bounds `[4096, 65536]` (ADR-013).
+fn effective_thin_max_bytes(raw : Int64) -> Int64 {
+  if raw <= 0L {
+    4096L
+  } else if raw < 4096L {
+    4096L
+  } else if raw > 65_536L {
+    65_536L
+  } else {
+    raw
+  }
 }
 
 ///|
@@ -380,6 +446,7 @@ fn build_page_plan(
     section_path,
     thin,
     role: @graph.classify_package_role(root_str),
+    split_segment: None,
   }
 }
 
@@ -403,7 +470,7 @@ fn ancestor_tree_id(
   let mut best_root = ""
   let mut best_id : String? = None
   for candidate in pages {
-    if !candidate.included() {
+    if !candidate.included() || candidate.is_split_child() {
       continue
     }
     let cand_root = candidate.package_root().to_string()
@@ -448,6 +515,7 @@ fn page_with_tree(
     section_path: page.section_path,
     thin: page.thin,
     role: page.role,
+    split_segment: page.split_segment,
   }
 }
 
@@ -481,6 +549,21 @@ fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
     let page = pages[i]
     if !page.included() {
       parents.push(None)
+    } else if page.is_split_child() {
+      // A split child hangs directly below its package page's tree id.
+      let parent_identity = match page.split_parent_id() {
+        Some(id) => id
+        None => ""
+      }
+      let mut found : String? = None
+      for candidate in pages {
+        if candidate.included() &&
+          !candidate.is_split_child() &&
+          candidate.page_identity() == parent_identity {
+          found = Some(tree_id_of(candidate))
+        }
+      }
+      parents.push(found)
     } else if page.package_root().is_root() {
       parents.push(None)
     } else {

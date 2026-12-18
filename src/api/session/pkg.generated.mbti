@@ -14,6 +14,8 @@ import {
 // Values
 pub const PAGE_HARD_CAP : Int32 = 30
 
+pub fn available_sources_from_state(String, Array[@model.Evidence], Array[WorkspaceStatePage]) -> Int32?
+
 pub fn citation_gate_code_category(String) -> String
 
 pub fn citation_hrefs_for_policy(Array[@model.Evidence], WorkspaceCitationPolicy, Int32) -> Array[String]
@@ -72,6 +74,8 @@ pub fn index_snapshot_commit(@usecases.IndexReport) -> String?
 
 pub fn[G, M, E] inject_real_sleeper(Session[G, M, E]) -> Session[G, M, E]
 
+pub fn ir_page_id_of(String) -> String?
+
 pub fn make_git_access(@spi.Source, RemoteSettings) -> Result[@git.GitCliAccess, SessionError]
 
 pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
@@ -94,7 +98,11 @@ pub fn page_content_digest(String) -> String
 
 pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> Array[String]
 
+pub fn page_contract_errors_with_available_sources(String, String, String, Array[@model.Evidence], Int32) -> Array[String]
+
 pub fn page_contract_warnings(String, String, String, Array[@model.Evidence]) -> Array[String]
+
+pub fn page_contract_warnings_with_available_sources(String, String, String, Array[@model.Evidence], Int32) -> Array[String]
 
 pub fn page_matches_recorded_hash(String, String?) -> Bool
 
@@ -171,6 +179,8 @@ pub fn with_package_filters(@usecases.GenerateOptions, Array[String], Array[Stri
 pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
 pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
+
+pub fn with_thin_thresholds(@usecases.GenerateOptions, Int32, Int64) -> @usecases.GenerateOptions
 
 pub fn workspace_previous_pages(WorkspaceState, Array[(String, String?)]) -> Array[@usecases.IncrementalPageProvenance]
 

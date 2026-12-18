@@ -71,6 +71,10 @@ pub struct GenerateFlags {
   /// Optional `--min-source-citation-ratio <0..1>` aggregate source citation
   /// gate threshold (ADR-017; absent = 0.6 default, 0 = disabled).
   min_source_citation_ratio : String?
+  /// Optional `--thin-max-files <0..8>` / `--thin-max-bytes <4096..65536>`
+  /// thin-package thresholds (ADR-013).
+  thin_max_files : String?
+  thin_max_bytes : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -118,6 +122,10 @@ pub struct GenerateFlags {
   /// Resolved `quality.min_source_citation_ratio` from the repository config
   /// (None = built-in default; CLI flag wins). Filled by the assembly layer.
   cfg_min_source_citation_ratio : String?
+  /// Resolved `planner.thin_max_files` / `planner.thin_max_bytes` from the
+  /// repository config (None = built-in default; CLI flags win, ADR-013).
+  cfg_thin_max_files : Int32?
+  cfg_thin_max_bytes : Int64?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -164,6 +172,9 @@ pub struct UpdateFlags {
   max_output_tokens : String?
   /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
   min_source_citation_ratio : String?
+  /// Optional `--thin-max-files` / `--thin-max-bytes` (see GenerateFlags).
+  thin_max_files : String?
+  thin_max_bytes : String?
   max_cost : String?
   scope : String?
   /// `--source-links relative|remote|none` (ADR-016; update shares generate's
@@ -197,6 +208,9 @@ pub struct UpdateFlags {
   /// Resolved `quality.min_source_citation_ratio` from the repository config
   /// (CLI flag wins). Filled by the assembly layer.
   cfg_min_source_citation_ratio : String?
+  /// Resolved `planner.thin_max_files` / `planner.thin_max_bytes` (ADR-013).
+  cfg_thin_max_files : Int32?
+  cfg_thin_max_bytes : Int64?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -405,6 +419,8 @@ fn parse_generate(
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
   let mut min_source_citation_ratio : String? = None
+  let mut thin_max_files : String? = None
+  let mut thin_max_bytes : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
@@ -588,6 +604,18 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--thin-max-files" {
+      match take_value(argv, i, "--thin-max-files") {
+        Ok(v) => thin_max_files = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--thin-max-bytes" {
+      match take_value(argv, i, "--thin-max-bytes") {
+        Ok(v) => thin_max_bytes = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -674,6 +702,8 @@ fn parse_generate(
     max_tokens,
     max_output_tokens,
     min_source_citation_ratio,
+    thin_max_files,
+    thin_max_bytes,
     max_cost,
     scope,
     source_links,
@@ -696,6 +726,8 @@ fn parse_generate(
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
     cfg_min_source_citation_ratio: None,
+    cfg_thin_max_files: None,
+    cfg_thin_max_bytes: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -734,6 +766,8 @@ fn parse_update(
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
   let mut min_source_citation_ratio : String? = None
+  let mut thin_max_files : String? = None
+  let mut thin_max_bytes : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
@@ -874,6 +908,18 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--thin-max-files" {
+      match take_value(argv, i, "--thin-max-files") {
+        Ok(v) => thin_max_files = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--thin-max-bytes" {
+      match take_value(argv, i, "--thin-max-bytes") {
+        Ok(v) => thin_max_bytes = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -966,6 +1012,8 @@ fn parse_update(
     max_tokens,
     max_output_tokens,
     min_source_citation_ratio,
+    thin_max_files,
+    thin_max_bytes,
     max_cost,
     scope,
     source_links,
@@ -985,6 +1033,8 @@ fn parse_update(
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
     cfg_min_source_citation_ratio: None,
+    cfg_thin_max_files: None,
+    cfg_thin_max_bytes: None,
     price_per_1k: None,
   }
   Ok(Update(flags))

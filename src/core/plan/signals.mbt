@@ -297,6 +297,7 @@ fn document_signal_pages(
               section_path: kind.to_string() + "/" + root,
               thin: false,
               role: @graph.classify_path_role(root),
+              split_segment: None,
             })
             used_roots.push(root)
           }

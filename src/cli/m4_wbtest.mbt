@@ -151,3 +151,87 @@ test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
     }
   }
 }
+
+///|
+/// Build generation options and return (thin_max_files, thin_max_bytes).
+fn m4_thin_thresholds(f : GenerateFlags) -> Result[(Int32, Int64), CliOutcome] {
+  match build_generate_options(f, "run-thin", "2026-01-01T00:00:00Z") {
+    Ok(opts) => Ok((opts.thin_max_files, opts.thin_max_bytes))
+    Err(c) => Err(c)
+  }
+}
+
+///|
+test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
+  let base = dry_generate_flags("/tmp/repo")
+  // Defaults keep 0/0 (built-in defaults 1 file / 4096 bytes).
+  match m4_thin_thresholds(base) {
+    Ok(pair) => {
+      assert_eq(pair.0, 0)
+      assert_eq(pair.1, 0L)
+    }
+    Err(_) => abort("default thin options rejected")
+  }
+  // Explicit CLI values pass through.
+  match
+    m4_thin_thresholds({
+      ..base,
+      thin_max_files: Some("3"),
+      thin_max_bytes: Some("8192"),
+    }) {
+    Ok(pair) => {
+      assert_eq(pair.0, 3)
+      assert_eq(pair.1, 8192L)
+    }
+    Err(_) => abort("explicit thin options rejected")
+  }
+  // Repository config applies when the CLI flags are absent.
+  match
+    m4_thin_thresholds({
+      ..base,
+      cfg_thin_max_files: Some(2),
+      cfg_thin_max_bytes: Some(16384L),
+    }) {
+    Ok(pair) => {
+      assert_eq(pair.0, 2)
+      assert_eq(pair.1, 16384L)
+    }
+    Err(_) => abort("config thin options rejected")
+  }
+  // CLI flags always win over the repository config.
+  match
+    m4_thin_thresholds({
+      ..base,
+      thin_max_files: Some("5"),
+      thin_max_bytes: Some("32768"),
+      cfg_thin_max_files: Some(2),
+      cfg_thin_max_bytes: Some(16384L),
+    }) {
+    Ok(pair) => {
+      assert_eq(pair.0, 5)
+      assert_eq(pair.1, 32768L)
+    }
+    Err(_) => abort("CLI precedence thin options rejected")
+  }
+  // Out-of-range / non-numeric values are argument errors (exit 2).
+  for bad in ["9", "-1", "abc", ""] {
+    match m4_thin_thresholds({ ..base, thin_max_files: Some(bad), }) {
+      Err(c) =>
+        assert_true(
+          exit_code_of(c) == 2,
+          msg="invalid thin_max_files '" + bad + "' is exit 2",
+        )
+      Ok(_) => abort("invalid thin_max_files accepted: " + bad)
+    }
+  }
+  for bad in ["4095", "65537", "0", "abc", ""] {
+    match m4_thin_thresholds({ ..base, thin_max_bytes: Some(bad), }) {
+      Err(c) =>
+        assert_true(
+          exit_code_of(c) == 2,
+          msg="invalid thin_max_bytes '" + bad + "' is exit 2",
+        )
+      Ok(_) => abort("invalid thin_max_bytes accepted: " + bad)
+    }
+  }
+}

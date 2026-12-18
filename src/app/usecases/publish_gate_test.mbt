@@ -146,6 +146,8 @@ fn pg_copy_options(
     require_mermaid_check: o.require_mermaid_check,
     coverage_warn_below: o.coverage_warn_below,
     min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
+    thin_max_files: o.thin_max_files,
+    thin_max_bytes: o.thin_max_bytes,
   }
 }
 

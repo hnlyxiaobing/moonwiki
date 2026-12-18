@@ -123,12 +123,14 @@ pub fn[
     @plan.effective_page_cap(snapshot, base.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
-    snapshot,
-    graph,
-    base.scope,
-    budget_limit,
-    base.model_name,
-  ).with_max_deep_packages(base.max_deep_packages)
+      snapshot,
+      graph,
+      base.scope,
+      budget_limit,
+      base.model_name,
+    )
+    .with_max_deep_packages(base.max_deep_packages)
+    .with_thin_thresholds(base.thin_max_files, base.thin_max_bytes)
   let plan_result = @plan.plan(
     plan_input,
     base.bytes_per_token,
@@ -303,7 +305,8 @@ pub fn[
         }
       }
       let root_str = page_plan.package_root().to_string()
-      if !id_in(invalidated, root_str) {
+      let page_identity = page_plan.page_identity()
+      if !id_in(invalidated, page_identity) {
         // Up to date: carry forward without a model call.
         match scheduler.dag().mark_settled(node_id) {
           Err(e) => return Err(from_runner(e))
@@ -314,11 +317,11 @@ pub fn[
       }
       // Reserve ids are unique per *attempt* (the retry helper appends
       // `:attempt-<n>` and issues a fresh reserve/settle per attempt).
-      let page_ctx = match page_contexts.get(root_str) {
+      let page_ctx = match page_contexts.get(page_identity) {
         Some(value) => value
         None =>
           return Err(
-            InvalidInput("missing context for planned page: " + root_str),
+            InvalidInput("missing context for planned page: " + page_identity),
           )
       }
       for note in page_ctx.diagram_warnings {
@@ -342,12 +345,7 @@ pub fn[
       // `page.start` is emitted before the blocking model call (§7.2).
       emit_progress(
         services.progress,
-        run_event(
-          "page.start",
-          base.run_id,
-          seq[0],
-          canonical_page_id(root_str),
-        ),
+        run_event("page.start", base.run_id, seq[0], page_identity),
       )
       seq[0] = seq[0] + 1
       let attempt = model_attempt_with_retry(
@@ -360,7 +358,7 @@ pub fn[
         page_plan.cost_estimate_cents(),
         base.price_per_1k,
         base.run_id,
-        root_str,
+        page_identity,
         seq,
         cancel,
       )
@@ -376,12 +374,7 @@ pub fn[
           regenerated.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
             services.progress,
-            run_event(
-              "page.failed",
-              base.run_id,
-              seq[0],
-              canonical_page_id(page_plan.package_root().to_string()),
-            ),
+            run_event("page.failed", base.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
           continue
@@ -393,12 +386,7 @@ pub fn[
           regenerated.push(failed_page(page_plan, msg))
           emit_progress(
             services.progress,
-            run_event(
-              "page.failed",
-              base.run_id,
-              seq[0],
-              canonical_page_id(page_plan.package_root().to_string()),
-            ),
+            run_event("page.failed", base.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
           continue
@@ -434,12 +422,7 @@ pub fn[
               )
               emit_progress(
                 services.progress,
-                run_event(
-                  "page.failed",
-                  base.run_id,
-                  seq[0],
-                  canonical_page_id(page_plan.package_root().to_string()),
-                ),
+                run_event("page.failed", base.run_id, seq[0], page_identity),
               )
               seq[0] = seq[0] + 1
               continue
@@ -456,7 +439,7 @@ pub fn[
               base,
               page_plan,
               diagram_source=structure_diagram_for_page(
-                graph, snapshot, page_plan,
+                graph, snapshot, page_plan, plan_result,
               ),
               system_diagram?=page_ctx.system_diagram,
             ) {
@@ -474,12 +457,7 @@ pub fn[
               )
               emit_progress(
                 services.progress,
-                run_event(
-                  "page.failed",
-                  base.run_id,
-                  seq[0],
-                  canonical_page_id(page_plan.package_root().to_string()),
-                ),
+                run_event("page.failed", base.run_id, seq[0], page_identity),
               )
               seq[0] = seq[0] + 1
               continue
@@ -498,19 +476,14 @@ pub fn[
             regenerated.push(failed_validation_page(page_plan, processed))
             emit_progress(
               services.progress,
-              run_event(
-                "page.failed",
-                base.run_id,
-                seq[0],
-                canonical_page_id(page_plan.package_root().to_string()),
-              ),
+              run_event("page.failed", base.run_id, seq[0], page_identity),
             )
             seq[0] = seq[0] + 1
             continue
           }
           let fingerprint = @context.stable_hash(processed.markdown)
           regenerated.push(GeneratedPage::{
-            page_id: canonical_page_id(root_str),
+            page_id: page_identity,
             package_root: root_str,
             markdown: processed.markdown,
             fingerprint,
@@ -536,10 +509,8 @@ pub fn[
           match page_plan.doc_kind() {
             @document.DocKind::Overview => ()
             @document.DocKind::Architecture =>
-              architecture_summaries.push(
-                (canonical_page_id(root_str), summary),
-              )
-            _ => module_summaries.push((canonical_page_id(root_str), summary))
+              architecture_summaries.push((page_identity, summary))
+            _ => module_summaries.push((page_identity, summary))
           }
           for evidence_path in page_ctx.evidence_paths {
             push_source_if_new(analyzed_paths, evidence_path)
@@ -552,7 +523,7 @@ pub fn[
               citation_pages.push(metrics)
               match
                 citation_gate_page_of(
-                  canonical_page_id(root_str),
+                  page_identity,
                   page_plan.doc_kind(),
                   page_evidence,
                   metrics,
@@ -569,12 +540,7 @@ pub fn[
           }
           emit_progress(
             services.progress,
-            run_event(
-              "update.page.done",
-              base.run_id,
-              seq[0],
-              canonical_page_id(root_str),
-            ),
+            run_event("update.page.done", base.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
         }
@@ -1082,6 +1048,27 @@ pub fn plan_structural_hash(plan : @plan.PlanResult) -> String {
     out = out + "\u{1E}" + (if page.included() { "1" } else { "0" })
     out = out + "\u{1E}" + page.include_reason()
     out = out + "\u{1E}" + excluded
+    // ADR-013: page identity and tree structure are part of the plan's
+    // structural projection, so identity changes (split children, section
+    // paths, parents) are visible to the incremental driver and state.
+    out = out + "\u{1E}" + page.page_identity()
+    out = out + "\u{1E}" + page.section_path()
+    out = out + "\u{1E}" + page.doc_kind().to_string()
+    let parent_text = match page.parent_id() {
+      Some(parent) => parent
+      None => ""
+    }
+    out = out + "\u{1E}" + parent_text
+    let mut child_text = ""
+    for child in page.children() {
+      if child_text.length() > 0 {
+        child_text = child_text + ","
+      }
+      child_text = child_text + child
+    }
+    out = out + "\u{1E}" + child_text
+    out = out + "\u{1E}" + page.dag_node_key()
+    out = out + "\u{1E}" + (if page.thin() { "1" } else { "0" })
   }
   @context.stable_hash(out)
 }
@@ -1310,6 +1297,21 @@ priv struct IncrementalPageInfo {
   package_root : String
   deps : Array[(@model.RepoPath, String)]
   fingerprint : String
+  /// True when this page is a split child or a package page that owns
+  /// included split children (ADR-013): such pages must not cascade
+  /// invalidation through the package mapping (a change in one subdirectory
+  /// must only invalidate the affected child page).
+  split_related : Bool
+}
+
+///|
+/// Whether `page` is a thick-package split child or owns included split
+/// children in `plan`.
+fn info_split_related(
+  plan_result : @plan.PlanResult,
+  page : @plan.PagePlan,
+) -> Bool {
+  page.is_split_child() || page.has_split_children(plan_result)
 }
 
 ///|
@@ -1338,8 +1340,8 @@ fn current_page_infos(
       continue
     }
     let root = page.package_root().to_string()
-    let page_id = canonical_page_id(root)
-    let deps = page_dependency_files(snapshot, root)
+    let page_id = page.page_identity()
+    let deps = page_scoped_dependency_files(snapshot, plan_result, page)
     let fingerprint = page_generation_fingerprint_for(
       base.output_format,
       base.model_name,
@@ -1355,6 +1357,7 @@ fn current_page_infos(
       package_root: root,
       deps,
       fingerprint,
+      split_related: info_split_related(plan_result, page),
     })
   }
   out
@@ -1538,16 +1541,22 @@ fn page_states_from_provenance(
         // The page documents its own package root, so a changed/added/removed
         // file in that package (or in a package it depends on in the current
         // graph) invalidates it through the package mapping as well as through
-        // the content / fingerprint comparison.
-        let own_package = match @graph.PackagePath::parse(info.package_root) {
-          Ok(p) => p
-          Err(e) => return Err(from_graph(e))
+        // the content / fingerprint comparison. ADR-013: split children and
+        // split parents carry their scoped dependency files instead, so a
+        // change in one subdirectory cannot invalidate the whole package.
+        let depends_on_packages : Array[@graph.PackagePath] = []
+        if !info.split_related {
+          let own_package = match @graph.PackagePath::parse(info.package_root) {
+            Ok(p) => p
+            Err(e) => return Err(from_graph(e))
+          }
+          depends_on_packages.push(own_package)
         }
         let state = match
           @change.PageState::make(
             info.page_id,
             file_paths,
-            [own_package],
+            depends_on_packages,
             prov.last_generated_hash,
             prov.current_content_hash,
             None,
@@ -1700,12 +1709,14 @@ pub fn[
     @plan.effective_page_cap(snapshot, base.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
-    snapshot,
-    graph,
-    base.scope,
-    budget_limit,
-    base.model_name,
-  ).with_max_deep_packages(base.max_deep_packages)
+      snapshot,
+      graph,
+      base.scope,
+      budget_limit,
+      base.model_name,
+    )
+    .with_max_deep_packages(base.max_deep_packages)
+    .with_thin_thresholds(base.thin_max_files, base.thin_max_bytes)
   let plan_result = @plan.plan(
     plan_input,
     base.bytes_per_token,
@@ -1998,7 +2009,7 @@ pub fn[
         }
       }
       let root_str = page_plan.package_root().to_string()
-      let page_id = canonical_page_id(root_str)
+      let page_id = page_plan.page_identity()
       let info = match find_info(infos, page_id) {
         Some(i) => i
         None => {
@@ -2046,7 +2057,9 @@ pub fn[
       }
       // Regenerate: the page's own BM25-ranked evidence scope under its root.
       let page_ctx = match
-        build_page_context(page_plan, chunks, bm25, graph, page_id, snapshot) {
+        build_page_context(
+          page_plan, chunks, bm25, graph, page_id, snapshot, plan_result,
+        ) {
         Ok(value) => value
         Err(e) => return Err(e)
       }
@@ -2088,7 +2101,7 @@ pub fn[
         page_plan.cost_estimate_cents(),
         base.price_per_1k,
         base.run_id,
-        root_str,
+        page_id,
         seq,
         cancel,
       )
@@ -2173,7 +2186,7 @@ pub fn[
               base,
               page_plan,
               diagram_source=structure_diagram_for_page(
-                graph, snapshot, page_plan,
+                graph, snapshot, page_plan, plan_result,
               ),
               system_diagram?=page_ctx.system_diagram,
             ) {

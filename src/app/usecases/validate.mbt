@@ -20,6 +20,199 @@ fn page_scope_root(page_id : String) -> String {
 }
 
 ///|
+/// Directory part of a repository-relative page path (`a/b/c.md` -> `a/b`).
+fn validate_page_dir(path : String) -> String {
+  let normalized = path.replace_all(old="\\", new="/")
+  let mut last_slash = -1
+  let mut i = 0
+  while i < normalized.length() {
+    if normalized.at(i) == '/' {
+      last_slash = i
+    }
+    i = i + 1
+  }
+  if last_slash > 0 {
+    normalized[0:last_slash].to_owned()
+  } else {
+    ""
+  }
+}
+
+///|
+/// Whether a validated page is a thick-package split child (ADR-013): its IR
+/// page identity equals the output tree directory and starts with `modules/`.
+fn validate_is_split_child(page_path : String, ir_page_id : String) -> Bool {
+  ir_page_id.has_prefix("modules/") &&
+  validate_page_dir(page_path) == ir_page_id
+}
+
+///|
+/// Whether `path` is under `root` (or anything for the empty root).
+fn validate_path_under(path : String, root : String) -> Bool {
+  root.length() == 0 || path == root || path.has_prefix(root + "/")
+}
+
+///|
+/// Strip a trailing `-<digits>` uniquifying suffix (`alpha-2` -> `alpha`).
+fn validate_strip_numeric_suffix(segment : String) -> String? {
+  let n = segment.length()
+  let mut i = n - 1
+  while i >= 0 {
+    let c = segment.at(i)
+    if c >= '0' && c <= '9' {
+      i = i - 1
+    } else if c == '-' && i < n - 1 && i > 0 {
+      return Some(segment[0:i].to_owned())
+    } else {
+      return None
+    }
+  }
+  None
+}
+
+///|
+/// Resolve the real split subdirectory segment for a tree-path candidate in the
+/// snapshot (handles a uniquified `-2`/`-3` section path whose directory does
+/// not exist under the package root).
+fn validate_resolve_split_segment(
+  snapshot : @model.Snapshot,
+  parent_root : String,
+  candidate : String,
+) -> String {
+  let mut current = candidate
+  let mut attempts = 0
+  while attempts < 32 {
+    let prefix = parent_root + "/" + current + "/"
+    let mut found = false
+    for entry in snapshot.entries() {
+      if entry.eligible() && entry.path().to_string().has_prefix(prefix) {
+        found = true
+        break
+      }
+    }
+    if found {
+      return current
+    }
+    match validate_strip_numeric_suffix(current) {
+      Some(base) =>
+        if base.length() > 0 && base != current {
+          current = base
+          attempts = attempts + 1
+        } else {
+          return candidate
+        }
+      None => return candidate
+    }
+  }
+  current
+}
+
+///|
+/// Count eligible snapshot entries in a page's evidence scope (ADR-013):
+///   * split child: its real subdirectory (recursive) plus direct package-root
+///     shared files;
+///   * split parent: files under the package root except split-out child
+///     directories;
+///   * every other page: the historical package-root containment.
+fn validate_split_child_key(
+  snapshot : @model.Snapshot,
+  page_path : String,
+  ir_page_id : String,
+) -> (String, String)? {
+  if !validate_is_split_child(page_path, ir_page_id) {
+    return None
+  }
+  let dir = validate_page_dir(page_path)
+  if !dir.has_prefix("modules/") {
+    return None
+  }
+  let rel = dir[8:dir.length()].to_owned()
+  let mut last_slash = -1
+  let mut i = 0
+  while i < rel.length() {
+    if rel.at(i) == '/' {
+      last_slash = i
+    }
+    i = i + 1
+  }
+  if last_slash <= 0 {
+    return None
+  }
+  let parent_root = rel[0:last_slash].to_owned()
+  let candidate = rel[last_slash + 1:].to_owned()
+  let seg = validate_resolve_split_segment(snapshot, parent_root, candidate)
+  Some((parent_root, seg))
+}
+
+///|
+fn validate_page_available_sources(
+  snapshot : @model.Snapshot,
+  page : ValidatePageInput,
+  ir : @document.PageIr,
+  split_children : Array[(String, String)],
+) -> Int32 {
+  match validate_split_child_key(snapshot, page.page_id, ir.page_id()) {
+    Some(pair) => {
+      let parent_root = pair.0
+      let child_root = parent_root + "/" + pair.1
+      let mut count : Int32 = 0
+      for entry in snapshot.entries() {
+        if !entry.eligible() {
+          continue
+        }
+        let path = entry.path().to_string()
+        if path == child_root || path.has_prefix(child_root + "/") {
+          count = count + 1
+        } else if path.has_prefix(parent_root + "/") {
+          let rest = path[parent_root.length() + 1:].to_owned()
+          match rest.find("/") {
+            None => count = count + 1
+            Some(_) => ()
+          }
+        }
+      }
+      return count
+    }
+    None => ()
+  }
+  let root = page_scope_root(ir.page_id())
+  let mut has_split_dirs = false
+  for pair in split_children {
+    if pair.0 == root {
+      has_split_dirs = true
+      break
+    }
+  }
+  if !has_split_dirs {
+    return page_available_sources(snapshot, root)
+  }
+  let mut count : Int32 = 0
+  for entry in snapshot.entries() {
+    if !entry.eligible() {
+      continue
+    }
+    let path = entry.path().to_string()
+    if !validate_path_under(path, root) {
+      continue
+    }
+    let mut excluded = false
+    for pair in split_children {
+      if pair.0 == root {
+        let child_root = root + "/" + pair.1
+        if path == child_root || path.has_prefix(child_root + "/") {
+          excluded = true
+          break
+        }
+      }
+    }
+    if !excluded {
+      count = count + 1
+    }
+  }
+  count
+}
+
+///|
 /// Validate a batch of pages. Reference validation is `unverified` whenever it
 /// cannot run: `options.snapshot = None`, an empty `options.evidence`, or a page
 /// without parseable `ir_json` all leave that page (and the report) unverified.
@@ -50,6 +243,38 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
   let mut any_unverified = false
   let page_results : Array[PageValidationResult] = []
   let mut merged = @document.ValidationReport::empty()
+  // ADR-013: split-child scopes derived from every page's IR identity so parent
+  // pages exclude split-out subdirectories from their available-source count.
+  let split_children : Array[(String, String)] = []
+  match options.snapshot {
+    Some(snap) =>
+      for p in options.pages {
+        match p.ir_json {
+          Some(json) =>
+            match @document.PageIr::parse_json(json) {
+              Ok(ir) =>
+                match validate_split_child_key(snap, p.page_id, ir.page_id()) {
+                  Some(pair) => {
+                    let mut seen = false
+                    for existing in split_children {
+                      if existing.0 == pair.0 && existing.1 == pair.1 {
+                        seen = true
+                        break
+                      }
+                    }
+                    if !seen {
+                      split_children.push(pair)
+                    }
+                  }
+                  None => ()
+                }
+              Err(_) => ()
+            }
+          None => ()
+        }
+      }
+    None => ()
+  }
   for page in options.pages {
     match check_cancel(cancel) {
       Err(e) => return Err(e)
@@ -84,9 +309,8 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
                       ir,
                       snap,
                       options.evidence,
-                      page_available_sources(
-                        snap,
-                        page_scope_root(ir.page_id()),
+                      validate_page_available_sources(
+                        snap, page, ir, split_children,
                       ),
                     ),
                     true,

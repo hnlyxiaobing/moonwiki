@@ -174,12 +174,14 @@ pub fn[
     @plan.effective_page_cap(snapshot, options.max_pages),
   )
   let plan_input = @plan.PlanInput::make(
-    snapshot,
-    graph,
-    options.scope,
-    budget_limit,
-    options.model_name,
-  ).with_max_deep_packages(options.max_deep_packages)
+      snapshot,
+      graph,
+      options.scope,
+      budget_limit,
+      options.model_name,
+    )
+    .with_max_deep_packages(options.max_deep_packages)
+    .with_thin_thresholds(options.thin_max_files, options.thin_max_bytes)
   let plan_result = @plan.plan(
     plan_input,
     options.bytes_per_token,
@@ -407,11 +409,12 @@ pub fn[
       // Reserve ids stay unique per *attempt* (`:attempt-<n>` appended by the
       // retry helper): every attempt is its own reserve -> settle/cancel cycle.
       let root_str = page_plan.package_root().to_string()
-      let page_ctx = match page_contexts.get(root_str) {
+      let page_identity = page_plan.page_identity()
+      let page_ctx = match page_contexts.get(page_identity) {
         Some(value) => value
         None =>
           return Err(
-            InvalidInput("missing context for planned page: " + root_str),
+            InvalidInput("missing context for planned page: " + page_identity),
           )
       }
       for note in page_ctx.diagram_warnings {
@@ -437,12 +440,7 @@ pub fn[
       // the page index metric keeps JSON consumers from having to count.
       emit_progress(
         services.progress,
-        run_event(
-          "page.start",
-          options.run_id,
-          seq[0],
-          canonical_page_id(page_plan.package_root().to_string()),
-        ),
+        run_event("page.start", options.run_id, seq[0], page_identity),
       )
       seq[0] = seq[0] + 1
       let attempt = model_attempt_with_retry(
@@ -455,7 +453,7 @@ pub fn[
         page_plan.cost_estimate_cents(),
         options.price_per_1k,
         options.run_id,
-        page_plan.package_root().to_string(),
+        page_identity,
         seq,
         cancel,
       )
@@ -471,12 +469,7 @@ pub fn[
           pages.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
             services.progress,
-            run_event(
-              "page.failed",
-              options.run_id,
-              seq[0],
-              canonical_page_id(page_plan.package_root().to_string()),
-            ),
+            run_event("page.failed", options.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
           continue
@@ -491,12 +484,7 @@ pub fn[
           pages.push(failed_page(page_plan, msg))
           emit_progress(
             services.progress,
-            run_event(
-              "page.failed",
-              options.run_id,
-              seq[0],
-              canonical_page_id(page_plan.package_root().to_string()),
-            ),
+            run_event("page.failed", options.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
           continue
@@ -530,12 +518,7 @@ pub fn[
               pages.push(failed_page(page_plan, "output withheld: " + reason))
               emit_progress(
                 services.progress,
-                run_event(
-                  "page.failed",
-                  options.run_id,
-                  seq[0],
-                  canonical_page_id(page_plan.package_root().to_string()),
-                ),
+                run_event("page.failed", options.run_id, seq[0], page_identity),
               )
               seq[0] = seq[0] + 1
               continue
@@ -552,7 +535,7 @@ pub fn[
               options,
               page_plan,
               diagram_source=structure_diagram_for_page(
-                graph, snapshot, page_plan,
+                graph, snapshot, page_plan, plan_result,
               ),
               system_diagram?=page_ctx.system_diagram,
             ) {
@@ -568,12 +551,7 @@ pub fn[
               pages.push(failed_page(page_plan, "output withheld: " + reason))
               emit_progress(
                 services.progress,
-                run_event(
-                  "page.failed",
-                  options.run_id,
-                  seq[0],
-                  canonical_page_id(page_plan.package_root().to_string()),
-                ),
+                run_event("page.failed", options.run_id, seq[0], page_identity),
               )
               seq[0] = seq[0] + 1
               continue
@@ -592,19 +570,14 @@ pub fn[
             pages.push(failed_validation_page(page_plan, processed))
             emit_progress(
               services.progress,
-              run_event(
-                "page.failed",
-                options.run_id,
-                seq[0],
-                canonical_page_id(page_plan.package_root().to_string()),
-              ),
+              run_event("page.failed", options.run_id, seq[0], page_identity),
             )
             seq[0] = seq[0] + 1
             continue
           }
           let fingerprint = @context.stable_hash(processed.markdown)
           pages.push(GeneratedPage::{
-            page_id: canonical_page_id(root_str),
+            page_id: page_identity,
             package_root: root_str,
             markdown: processed.markdown,
             fingerprint,
@@ -630,10 +603,8 @@ pub fn[
           match page_plan.doc_kind() {
             @document.DocKind::Overview => ()
             @document.DocKind::Architecture =>
-              architecture_summaries.push(
-                (canonical_page_id(root_str), summary),
-              )
-            _ => module_summaries.push((canonical_page_id(root_str), summary))
+              architecture_summaries.push((page_identity, summary))
+            _ => module_summaries.push((page_identity, summary))
           }
           for evidence_path in page_ctx.evidence_paths {
             push_source_if_new(analyzed_paths, evidence_path)
@@ -646,7 +617,7 @@ pub fn[
               citation_pages.push(metrics)
               match
                 citation_gate_page_of(
-                  canonical_page_id(root_str),
+                  page_identity,
                   page_plan.doc_kind(),
                   page_evidence,
                   metrics,
@@ -663,12 +634,7 @@ pub fn[
           }
           emit_progress(
             services.progress,
-            run_event(
-              "page.done",
-              options.run_id,
-              seq[0],
-              canonical_page_id(node_id.id()),
-            ),
+            run_event("page.done", options.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
         }
@@ -898,7 +864,7 @@ fn build_plan_index(
 ) -> @hashmap.HashMap[String, @plan.PagePlan] {
   let pairs : Array[(String, @plan.PagePlan)] = []
   for page in plan_result.pages() {
-    let id = @runner.node_id_for_path(page.package_root()).id()
+    let id = @runner.node_id_for_page_key(page.dag_node_key()).id()
     pairs.push((id, page))
   }
   @hashmap.HashMap(pairs)
@@ -1195,6 +1161,25 @@ fn page_available_sources(
   for entry in snapshot.entries() {
     if entry.eligible() &&
       path_under_root(entry.path().to_string(), package_root) {
+      count = count + 1
+    }
+  }
+  count
+}
+
+///|
+/// Scope-aware available source count for one planned page (ADR-013): split
+/// children measure their subdirectory plus shared package-root files; split
+/// parents measure everything except the split-out subdirectories.
+fn page_scoped_available_sources(
+  snapshot : @model.Snapshot,
+  plan : @plan.PlanResult,
+  page_plan : @plan.PagePlan,
+) -> Int32 {
+  let mut count : Int32 = 0
+  for entry in snapshot.entries() {
+    if entry.eligible() &&
+      path_in_page_scope(plan, page_plan, entry.path().to_string()) {
       count = count + 1
     }
   }
@@ -1499,6 +1484,77 @@ fn system_file_diagram(
 }
 
 ///|
+/// Page-scoped variant of `system_file_diagram` (ADR-013): only chunks inside
+/// the page's evidence scope (split child subdirectory + shared files, split
+/// parent without the split-out subdirectories, or the regular package root)
+/// can ground file diagram nodes.
+fn system_file_diagram_scoped(
+  chunks : Array[@retrieval.Chunk],
+  snapshot : @model.Snapshot,
+  plan : @plan.PlanResult,
+  page_plan : @plan.PagePlan,
+) -> @document.SystemDiagram? {
+  let candidates : Array[@retrieval.Chunk] = []
+  for chunk in chunks {
+    let path = chunk.path()
+    if @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    if chunk.text().length() == 0 {
+      continue
+    }
+    if chunk.start_line() != 1 {
+      continue
+    }
+    if !path_in_page_scope(plan, page_plan, path) {
+      continue
+    }
+    if !snapshot_has_eligible_path(snapshot, path) {
+      continue
+    }
+    candidates.push(chunk)
+  }
+  candidates.sort_by(fn(a, b) {
+    let path_order = a.path().compare(b.path())
+    if path_order != 0 {
+      return path_order
+    }
+    if a.start_line() != b.start_line() {
+      return a.start_line() - b.start_line()
+    }
+    a.id().lexical_compare(b.id())
+  })
+  let files : Array[String] = []
+  let ids : Array[String] = []
+  let mut chars = 0
+  for chunk in candidates {
+    let path = chunk.path()
+    if evidence_id_in(files, path) {
+      continue
+    }
+    if files.length() >= SYSTEM_DIAGRAM_MAX_FILES {
+      break
+    }
+    let text_len = chunk.text().length()
+    if files.length() > 0 && chars + text_len > SYSTEM_DIAGRAM_MAX_CHARS {
+      continue
+    }
+    files.push(path)
+    ids.push(chunk.id())
+    chars = chars + text_len
+  }
+  if files.length() == 0 {
+    return None
+  }
+  let source = @graph.package_file_diagram(
+    page_plan.package_root().to_string(),
+    files,
+    SYSTEM_DIAGRAM_MAX_FILES,
+  )
+  Some(@document.SystemDiagram::make(source, ids))
+}
+
+///|
 /// Deterministic dependency system diagram for an Architecture page: only
 /// graph edges with a real manifest/source chunk anchor inside the page scope
 /// are rendered; every rendered edge carries its anchor chunk id as evidence.
@@ -1587,6 +1643,7 @@ fn system_diagram_for_page(
   snapshot : @model.Snapshot,
   chunks : Array[@retrieval.Chunk],
   page_plan : @plan.PagePlan,
+  plan_result : @plan.PlanResult,
 ) -> SystemDiagramBuild {
   let root = page_plan.package_root().to_string()
   match page_plan.doc_kind() {
@@ -1597,7 +1654,9 @@ fn system_diagram_for_page(
     | @document.DocKind::Flow
     | @document.DocKind::Api =>
       SystemDiagramBuild::{
-        diagram: system_file_diagram(chunks, snapshot, root),
+        diagram: system_file_diagram_scoped(
+          chunks, snapshot, plan_result, page_plan,
+        ),
         skipped_edges: 0,
       }
     _ => SystemDiagramBuild::{ diagram: None, skipped_edges: 0, }
@@ -1694,6 +1753,7 @@ fn build_page_context(
   graph : @graph.PackageGraph,
   page_id : String,
   snapshot : @model.Snapshot,
+  plan_result : @plan.PlanResult,
 ) -> Result[PageContext, UseCaseError] {
   let package_root = page_plan.package_root().to_string()
   let query_text = page_plan.package_root().to_string() +
@@ -1735,7 +1795,7 @@ fn build_page_context(
   // boost its real evidence-anchor chunks so selection keeps them in the page
   // evidence pool (no fabricated ids, no out-of-scope anchors).
   let diagram_build = system_diagram_for_page(
-    graph, snapshot, chunks, page_plan,
+    graph, snapshot, chunks, page_plan, plan_result,
   )
   let system_candidate = diagram_build.diagram
   let diagram_warnings : Array[String] = []
@@ -1756,7 +1816,7 @@ fn build_page_context(
     if @graph.is_skipped_evidence_path(chunk.path()) {
       continue
     }
-    if !path_under_root(chunk.path(), package_root) {
+    if !path_in_page_scope(plan_result, page_plan, chunk.path()) {
       continue
     }
     if chunk.text().length() == 0 {
@@ -1854,7 +1914,9 @@ fn build_page_context(
   }
   // Ensure the page's evidence can honestly support the distinct-source
   // requirement when its scope has at least five source files.
-  let available_sources = page_available_sources(snapshot, package_root)
+  let available_sources = page_scoped_available_sources(
+    snapshot, plan_result, page_plan,
+  )
   let target_sources = if available_sources < 5 { available_sources } else { 5 }
   let selected_diverse = ensure_source_diversity(
     selected_basic,
@@ -1969,15 +2031,16 @@ fn build_page_contexts(
     if !page.included() {
       continue
     }
-    let root = page.package_root().to_string()
-    let page_id = canonical_page_id(root)
+    let page_id = page.page_identity()
     let context = match
-      build_page_context(page, chunks, bm25, graph, page_id, snapshot) {
+      build_page_context(
+        page, chunks, bm25, graph, page_id, snapshot, plan_result,
+      ) {
       Ok(value) => value
       Err(e) => return Err(e)
     }
     stats = sensitive_stats_merge(stats, context.scan_stats)
-    pairs.push((root, context))
+    pairs.push((page_id, context))
   }
   Ok((@hashmap.HashMap(pairs), stats))
 }
@@ -2249,12 +2312,28 @@ fn module_page_summary(
 }
 
 ///|
+fn summary_tree_id_of(entry : (String, String)) -> String {
+  let summary = entry.1
+  if summary.has_prefix("id=") {
+    match summary.find(";") {
+      Some(pos) => summary[3:pos].to_owned()
+      None => entry.0
+    }
+  } else {
+    entry.0
+  }
+}
+
+///|
 fn summary_lines_sorted(summaries : Array[(String, String)]) -> Array[String] {
+  let entries = summaries.copy()
+  entries.sort_by(fn(a : (String, String), b : (String, String)) -> Int32 {
+    summary_tree_id_of(a).lexical_compare(summary_tree_id_of(b))
+  })
   let lines : Array[String] = []
-  for entry in summaries {
+  for entry in entries {
     lines.push("- " + entry.1)
   }
-  lines.sort()
   lines
 }
 
@@ -2449,7 +2528,7 @@ fn build_model_request(
   phase_context : String,
   provider_max_output_tokens : Int32,
 ) -> Result[@spi.ModelRequest, UseCaseError] {
-  let request_id = options.run_id + ":" + page_plan.package_root().to_string()
+  let request_id = options.run_id + ":" + page_plan.dag_node_key()
   let (available_sources, evidence_chars) = context_pack_evidence_stats(
     ctx_pack,
   )
@@ -2465,8 +2544,20 @@ fn build_model_request(
     @document.PAGE_IR_SCHEMA +
     "\n"
   let schema = Some(@document.PAGE_IR_SCHEMA)
+  let scope_line = match page_plan.split_segment() {
+    Some(segment) =>
+      "\nSubpage scope: " +
+      segment +
+      " (child page " +
+      page_plan.section_path() +
+      " of package " +
+      page_plan.package_root().to_string() +
+      ")"
+    None => ""
+  }
   let user_text = "Generate the wiki page for package: " +
     page_plan.package_root().to_string() +
+    scope_line +
     "\nPage kind: " +
     page_kind_label(page_plan.page_kind()) +
     "\nInclude reason: " +
@@ -2534,7 +2625,7 @@ priv struct ProcessedPage {
 
 ///|
 /// Title for a rendered page: the first IR heading, else the canonical page id.
-fn ir_page_title(ir : @document.PageIr, package_root : String) -> String {
+fn ir_page_title(ir : @document.PageIr, page_id : String) -> String {
   for block in ir.blocks() {
     match block {
       @document.Block::Heading(heading) =>
@@ -2544,7 +2635,7 @@ fn ir_page_title(ir : @document.PageIr, package_root : String) -> String {
       _ => ()
     }
   }
-  canonical_page_id(package_root)
+  page_id
 }
 
 ///|
@@ -2823,7 +2914,6 @@ fn render_ir_page(
   page_plan : @plan.PagePlan,
   resolver : @document.LinkResolver,
 ) -> Result[(String, @document.RenderContext), String] {
-  let package_root = page_plan.package_root().to_string()
   // LocalDirectory snapshots have no commit; a stable placeholder keeps the
   // frontmatter honest instead of claiming a commit the inventory never saw.
   let commit = match snapshot.commit() {
@@ -2837,8 +2927,8 @@ fn render_ir_page(
   }
   let context = match
     @document.RenderContext::make(
-      ir_page_title(ir, package_root),
-      canonical_page_id(package_root),
+      ir_page_title(ir, page_plan.page_identity()),
+      page_plan.page_identity(),
       page_plan.priority(),
       generated_at,
       commit,
@@ -3064,6 +3154,7 @@ fn structure_diagram_for_page(
   graph : @graph.PackageGraph,
   snapshot : @model.Snapshot,
   page_plan : @plan.PagePlan,
+  plan_result : @plan.PlanResult,
 ) -> String {
   let root = page_plan.package_root().to_string()
   match page_plan.doc_kind() {
@@ -3076,12 +3167,7 @@ fn structure_diagram_for_page(
           continue
         }
         let path = entry.path().to_string()
-        let under = if root.length() == 0 {
-          true
-        } else {
-          path == root || path.has_prefix(root + "/")
-        }
-        if under {
+        if path_in_page_scope(plan_result, page_plan, path) {
           paths.push(path)
         }
       }
@@ -3207,12 +3293,7 @@ fn process_page_output(
   }
   let cited = accepted_sources(ir, snapshot, evidence)
   let citation_metrics = match
-    citation_metrics_of(
-      ir,
-      snapshot,
-      evidence,
-      canonical_page_id(page_plan.package_root().to_string()),
-    ) {
+    citation_metrics_of(ir, snapshot, evidence, page_plan.page_identity()) {
     Ok(value) => Some(value)
     Err(e) => return Err("citation-metrics: " + e.message())
   }
@@ -3420,6 +3501,9 @@ fn blocking_validation_diagnostic(
 /// A stable, non-empty label for per-page diagnostics. The workspace root page
 /// has an empty `package_root`, which previously produced "provider error: : ...".
 fn page_label(page_plan : @plan.PagePlan) -> String {
+  if page_plan.is_split_child() {
+    return page_plan.page_identity()
+  }
   let root = page_plan.package_root().to_string()
   if root.length() == 0 {
     "(workspace root)"
@@ -3432,7 +3516,7 @@ fn page_label(page_plan : @plan.PagePlan) -> String {
 /// Build a placeholder GeneratedPage for a page that failed to produce output.
 fn failed_page(page_plan : @plan.PagePlan, reason : String) -> GeneratedPage {
   GeneratedPage::{
-    page_id: canonical_page_id(page_plan.package_root().to_string()),
+    page_id: page_plan.page_identity(),
     package_root: page_plan.package_root().to_string(),
     markdown: "<!-- generation failed: " + reason + " -->",
     fingerprint: @context.stable_hash(reason),
@@ -3461,7 +3545,7 @@ fn failed_validation_page(
 ) -> GeneratedPage {
   let reason = "output withheld: validation-failed"
   GeneratedPage::{
-    page_id: canonical_page_id(page_plan.package_root().to_string()),
+    page_id: page_plan.page_identity(),
     package_root: page_plan.package_root().to_string(),
     markdown: "<!-- generation failed: " + reason + " -->",
     fingerprint: @context.stable_hash(reason),
@@ -3872,7 +3956,7 @@ fn build_report(
   let written : Array[String] = []
   let failed : Array[String] = []
   for page in plan_result.pages() {
-    planned.push(canonical_page_id(page.package_root().to_string()))
+    planned.push(page.page_identity())
   }
   for p in pages {
     if p.success {

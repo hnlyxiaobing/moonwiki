@@ -350,13 +350,10 @@ fn artifact_pages(
       continue
     }
     let page_id = item.page_id()
-    let package_root = item.package_root()
     let tree_id = item.tree_id()
     let mut found = false
     for page in report.pages {
-      if !found &&
-        page.success &&
-        (page.package_root == package_root || page.page_id == page_id) {
+      if !found && page.success && page.page_id == page_id {
         found = true
         let file = tree_page_file(tree_id)
         let path = out_dir + "/" + file

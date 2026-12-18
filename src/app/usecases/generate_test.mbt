@@ -111,6 +111,8 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     output_dir_depth: o.output_dir_depth,
     coverage_warn_below: o.coverage_warn_below,
     min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
+    thin_max_files: o.thin_max_files,
+    thin_max_bytes: o.thin_max_bytes,
   }
 }
 
@@ -147,6 +149,8 @@ fn with_budget(
     output_dir_depth: o.output_dir_depth,
     coverage_warn_below: o.coverage_warn_below,
     min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
+    thin_max_files: o.thin_max_files,
+    thin_max_bytes: o.thin_max_bytes,
   }
 }
 

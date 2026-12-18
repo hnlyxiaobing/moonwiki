@@ -741,3 +741,83 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
 fn path_under_root(path : String, root : String) -> Bool {
   root.length() == 0 || path == root || path.has_prefix(root + "/")
 }
+
+///|
+/// Whether a repository-relative path is inside the page's evidence scope
+/// (ADR-013):
+///   * regular pages keep the historical package-root containment;
+///   * a thick-package split parent keeps files under the package root except
+///     the split-out subdirectories (direct files, manifests, README/AGENTS and
+///     every non-split subdirectory remain);
+///   * a split child keeps only its own subdirectory (recursive) plus the
+///     package-root direct (shared) files.
+///
+/// `path_under_root` covers signal pages and normal package pages unchanged.
+fn path_in_page_scope(
+  plan : @plan.PlanResult,
+  page : @plan.PagePlan,
+  path : String,
+) -> Bool {
+  let root = page.package_root().to_string()
+  if page.is_split_child() {
+    match page.split_segment() {
+      Some(seg) => {
+        let child_root = root + "/" + seg
+        if path == child_root || path.has_prefix(child_root + "/") {
+          return true
+        }
+        if root.length() > 0 && path.has_prefix(root + "/") {
+          // Direct file under the package root: shared context.
+          let rest = path[root.length() + 1:].to_owned()
+          match rest.find("/") {
+            None => return true
+            Some(_) => return false
+          }
+        }
+        return false
+      }
+      None => return path_under_root(path, root)
+    }
+  }
+  if page.has_split_children(plan) {
+    for child in plan.pages() {
+      if child.included() &&
+        child.is_split_child() &&
+        child.package_root() == page.package_root() {
+        match child.split_segment() {
+          Some(seg) => {
+            let child_root = root + "/" + seg
+            if path == child_root || path.has_prefix(child_root + "/") {
+              return false
+            }
+          }
+          None => ()
+        }
+      }
+    }
+  }
+  path_under_root(path, root)
+}
+
+///|
+/// The eligible snapshot files a page depends on (ADR-013 scoped variant of
+/// `page_dependency_files`), in the same canonical string order. Split
+/// children only depend on their subdirectory plus shared package-root files;
+/// split parents exclude the split-out subdirectories.
+pub fn page_scoped_dependency_files(
+  snapshot : @model.Snapshot,
+  plan : @plan.PlanResult,
+  page : @plan.PagePlan,
+) -> Array[(@model.RepoPath, String)] {
+  let out : Array[(@model.RepoPath, String)] = []
+  for entry in snapshot.entries() {
+    if !entry.eligible() {
+      continue
+    }
+    if path_in_page_scope(plan, page, entry.path().to_string()) {
+      out.push((entry.path(), entry.content_hash()))
+    }
+  }
+  out.sort_by(fn(a, b) { a.0.to_string().compare(b.0.to_string()) })
+  out
+}

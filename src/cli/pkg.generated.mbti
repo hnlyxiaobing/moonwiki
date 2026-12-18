@@ -353,6 +353,8 @@ pub struct GenerateFlags {
   max_tokens : String?
   max_output_tokens : String?
   min_source_citation_ratio : String?
+  thin_max_files : String?
+  thin_max_bytes : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -375,6 +377,8 @@ pub struct GenerateFlags {
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
   cfg_min_source_citation_ratio : String?
+  cfg_thin_max_files : Int32?
+  cfg_thin_max_bytes : Int64?
   price_per_1k : Double?
 }
 
@@ -453,6 +457,8 @@ pub(all) struct RepoConfig {
   exclude_tests : Bool?
   exclude_fixtures : Bool?
   exclude_archives : Bool?
+  thin_max_files : Int32?
+  thin_max_bytes : Int64?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]
@@ -509,6 +515,8 @@ pub struct UpdateFlags {
   max_tokens : String?
   max_output_tokens : String?
   min_source_citation_ratio : String?
+  thin_max_files : String?
+  thin_max_bytes : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -528,6 +536,8 @@ pub struct UpdateFlags {
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
   cfg_min_source_citation_ratio : String?
+  cfg_thin_max_files : Int32?
+  cfg_thin_max_bytes : Int64?
   price_per_1k : Double?
 }
 

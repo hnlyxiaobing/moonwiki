@@ -155,6 +155,12 @@ pub(all) struct GenerateOptions {
   /// Minimum source-code share of valid citations required before publishing
   /// (ADR-017), in basis points (6000 = 60%); `0` explicitly disables the gate.
   min_source_citation_ratio_bps : Int32
+  /// Thin-package max eligible files (ADR-013): `0` uses the built-in default
+  /// `1`; valid range `0..=8`.
+  thin_max_files : Int32
+  /// Thin-package max eligible bytes (ADR-013): `0` uses the built-in default
+  /// `4096`; valid range `4096..=65536`.
+  thin_max_bytes : Int64
 }
 
 ///|
@@ -197,6 +203,8 @@ pub fn GenerateOptions::default(
     require_mermaid_check: true,
     coverage_warn_below: 0.9,
     min_source_citation_ratio_bps: 6_000,
+    thin_max_files: 0,
+    thin_max_bytes: 0L,
   }
 }
 

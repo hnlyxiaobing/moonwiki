@@ -118,6 +118,8 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_tokens: None,
     max_output_tokens: None,
     min_source_citation_ratio: None,
+    thin_max_files: None,
+    thin_max_bytes: None,
     max_cost: None,
     scope: None,
     source_links: None,
@@ -140,6 +142,8 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
     cfg_min_source_citation_ratio: None,
+    cfg_thin_max_files: None,
+    cfg_thin_max_bytes: None,
     price_per_1k: None,
   }
 }
@@ -182,6 +186,8 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_tokens: None,
     max_output_tokens: None,
     min_source_citation_ratio: None,
+    thin_max_files: None,
+    thin_max_bytes: None,
     max_cost: None,
     scope: None,
     source_links: None,
@@ -201,6 +207,8 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
     cfg_min_source_citation_ratio: None,
+    cfg_thin_max_files: None,
+    cfg_thin_max_bytes: None,
     price_per_1k: None,
   }
 }
@@ -728,6 +736,18 @@ fn build_generate_options_for_source(
     Ok(cap) => opts = @session.with_max_pages(opts, cap)
     Err(message) => return Err(ArgError(message))
   }
+  // Thin-package thresholds (ADR-013): CLI flags win over repository config;
+  // absent/0 keeps the built-in defaults (1 file / 4096 bytes). Out-of-range
+  // values are argument errors (exit 2).
+  let thin_max_files = match resolve_thin_max_files(f) {
+    Ok(value) => value
+    Err(message) => return Err(ArgError(message))
+  }
+  let thin_max_bytes = match resolve_thin_max_bytes(f) {
+    Ok(value) => value
+    Err(message) => return Err(ArgError(message))
+  }
+  opts = @session.with_thin_thresholds(opts, thin_max_files, thin_max_bytes)
   // Per-page output budget override (ADR-012 §A). 0/absent keeps the
   // deterministic DocKind+evidence derivation; explicit values must be
   // positive and at most the documented hard upper bound.
@@ -841,6 +861,64 @@ fn requested_max_pages(f : GenerateFlags) -> Result[Int32, String] {
               "--max-pages / project.max_pages must be 'auto' or a positive integer",
             )
         }
+      }
+  }
+}
+
+///|
+/// Resolve the thin-package max-files threshold (ADR-013): CLI wins over the
+/// repository config; absent keeps `0` (= built-in default 1). Valid range
+/// `0..=8`; anything else is an argument error (exit 2).
+fn resolve_thin_max_files(f : GenerateFlags) -> Result[Int32, String] {
+  match f.thin_max_files {
+    Some(raw) =>
+      match parse_int64(raw) {
+        Ok(value) =>
+          if value < 0L || value > 8L {
+            Err("--thin-max-files must be an integer in [0, 8]")
+          } else {
+            Ok(value.to_int())
+          }
+        Err(_) => Err("--thin-max-files must be an integer in [0, 8]")
+      }
+    None =>
+      match f.cfg_thin_max_files {
+        Some(value) =>
+          if value < 0 || value > 8 {
+            Err("planner.thin_max_files must be an integer in [0, 8]")
+          } else {
+            Ok(value)
+          }
+        None => Ok(0)
+      }
+  }
+}
+
+///|
+/// Resolve the thin-package max-bytes threshold (ADR-013): CLI wins over the
+/// repository config; absent keeps `0` (= built-in default 4096). Valid range
+/// `4096..=65536`; anything else is an argument error (exit 2).
+fn resolve_thin_max_bytes(f : GenerateFlags) -> Result[Int64, String] {
+  match f.thin_max_bytes {
+    Some(raw) =>
+      match parse_int64(raw) {
+        Ok(value) =>
+          if value < 4096L || value > 65_536L {
+            Err("--thin-max-bytes must be an integer in [4096, 65536]")
+          } else {
+            Ok(value)
+          }
+        Err(_) => Err("--thin-max-bytes must be an integer in [4096, 65536]")
+      }
+    None =>
+      match f.cfg_thin_max_bytes {
+        Some(value) =>
+          if value < 4096L || value > 65_536L {
+            Err("planner.thin_max_bytes must be an integer in [4096, 65536]")
+          } else {
+            Ok(value)
+          }
+        None => Ok(0L)
       }
   }
 }
@@ -1289,6 +1367,8 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
     min_source_citation_ratio: f.min_source_citation_ratio,
+    thin_max_files: f.thin_max_files,
+    thin_max_bytes: f.thin_max_bytes,
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: f.source_links,
@@ -1311,6 +1391,8 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     cfg_require_mermaid_check: f.cfg_require_mermaid_check,
     cfg_coverage_warn_below: f.cfg_coverage_warn_below,
     cfg_min_source_citation_ratio: f.cfg_min_source_citation_ratio,
+    cfg_thin_max_files: f.cfg_thin_max_files,
+    cfg_thin_max_bytes: f.cfg_thin_max_bytes,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1393,6 +1475,12 @@ pub fn print_usage(io : Stdio) -> Unit {
   )
   io.err(
     "  --min-source-citation-ratio <0..1>  minimum source-code share of valid citations in package pages (default: 0.6; 0 disables)",
+  )
+  io.err(
+    "  --thin-max-files <0..8>  thin-package max eligible files (default: 1)",
+  )
+  io.err(
+    "  --thin-max-bytes <4096..65536>  thin-package max eligible bytes (default: 4096)",
   )
   io.err(
     "  validate --strict   fail on warnings, unverified pages, missing/invalid frontmatter, page contract or citation audit",
@@ -2026,6 +2114,12 @@ pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
 
 ///|
 /// Look up the PageIr JSON sidecar recorded for a page file, if any.
+
+///|
+/// The recorded page-scope dependency count for a validated page's IR identity
+/// (ADR-013): state `deps` are the exact scoped eligible files (split child =
+/// subdirectory + shared files; split parent = everything except split-out
+/// subdirectories). Returns `None` when no matching state entry exists.
 fn find_page_ir(ir_by_page : Array[(String, String)], name : String) -> String? {
   for pair in ir_by_page {
     if pair.0 == name {
@@ -2420,21 +2514,48 @@ pub fn[
           // from). Pages without a sidecar already fail strict as unverified.
           match find_page_ir(ir_by_page, pair.0) {
             Some(ir_json) => {
-              let contract_details = @session.page_contract_errors(
-                pair.0,
-                pair.1,
+              let available = @session.available_sources_from_state(
                 ir_json,
                 index_report.evidence,
+                state_pages,
               )
+              let contract_details = match available {
+                Some(count) =>
+                  @session.page_contract_errors_with_available_sources(
+                    pair.0,
+                    pair.1,
+                    ir_json,
+                    index_report.evidence,
+                    count,
+                  )
+                None =>
+                  @session.page_contract_errors(
+                    pair.0,
+                    pair.1,
+                    ir_json,
+                    index_report.evidence,
+                  )
+              }
               // Additive strict rule: non-blocking contract warnings (renderer
               // placeholder sections) also fail `--strict`, so a half-empty
               // page is never reported as strictly complete.
-              let contract_warnings = @session.page_contract_warnings(
-                pair.0,
-                pair.1,
-                ir_json,
-                index_report.evidence,
-              )
+              let contract_warnings = match available {
+                Some(count) =>
+                  @session.page_contract_warnings_with_available_sources(
+                    pair.0,
+                    pair.1,
+                    ir_json,
+                    index_report.evidence,
+                    count,
+                  )
+                None =>
+                  @session.page_contract_warnings(
+                    pair.0,
+                    pair.1,
+                    ir_json,
+                    index_report.evidence,
+                  )
+              }
               if contract_details.length() > 0 || contract_warnings.length() > 0 {
                 strict_contract_pages.push(pair.0)
               }

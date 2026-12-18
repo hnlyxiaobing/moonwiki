@@ -1999,10 +1999,10 @@ fn state_policy_projection(
 /// generated body).
 fn state_find_plan_page(
   plan : @plan.PlanResult,
-  package_root : String,
+  page_id : String,
 ) -> @plan.PagePlan? {
   for page in plan.pages() {
-    if page.package_root().to_string() == package_root {
+    if page.page_identity() == page_id {
       return Some(page)
     }
   }
@@ -2083,18 +2083,20 @@ pub fn generate_workspace_state(
     let mut kind_token = ""
     let mut include_reason = ""
     if page.success {
-      let plan_page = state_find_plan_page(report.plan, page.package_root)
-      match plan_page {
+      let plan_page = state_find_plan_page(report.plan, page.page_id)
+      let deps = match plan_page {
         Some(plan_page_value) => {
           kind_token = @usecases.page_kind_token(plan_page_value.page_kind())
           include_reason = plan_page_value.include_reason()
+          @usecases.page_scoped_dependency_files(
+            report.snapshot,
+            report.plan,
+            plan_page_value,
+          )
         }
-        None => ()
+        None =>
+          @usecases.page_dependency_files(report.snapshot, page.package_root)
       }
-      let deps = @usecases.page_dependency_files(
-        report.snapshot,
-        page.package_root,
-      )
       for (path, hash) in deps {
         let path_text = path.to_string()
         state_deps.push(WorkspaceStateDependency::{ path: path_text, hash, })

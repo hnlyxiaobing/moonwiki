@@ -70,7 +70,8 @@ let safe_config_keys : Array[String] = [
   "project.language", "project.output", "project.max_pages", "monorepo.scope", "monorepo.allow_partial",
   "monorepo.max_deep_packages", "quality.require_citations", "quality.require_mermaid_check",
   "quality.coverage_warn_below", "quality.min_source_citation_ratio", "filters.exclude_tests",
-  "filters.exclude_fixtures", "filters.exclude_archives",
+  "filters.exclude_fixtures", "filters.exclude_archives", "planner.thin_max_files",
+  "planner.thin_max_bytes",
 ]
 
 ///|
@@ -436,7 +437,46 @@ pub fn validate_config_value(
         )
     }
   }
+  if key == "planner.thin_max_files" {
+    if config_digits_only(trimmed) {
+      match config_parse_int64(trimmed) {
+        Some(v) => if v >= 0L && v <= 8L { return Ok(()) }
+        None => ()
+      }
+    }
+    return Err("planner.thin_max_files must be an integer in [0, 8]")
+  }
+  if key == "planner.thin_max_bytes" {
+    if config_digits_only(trimmed) {
+      match config_parse_int64(trimmed) {
+        Some(v) => if v >= 4096L && v <= 65_536L { return Ok(()) }
+        None => ()
+      }
+    }
+    return Err("planner.thin_max_bytes must be an integer in [4096, 65536]")
+  }
   Err("unknown config key: " + key)
+}
+
+///|
+/// Parse a non-empty decimal digit string into an Int64 (None on overflow or
+/// any non-digit character). Deterministic, pure.
+fn config_parse_int64(text : String) -> Int64? {
+  if text.length() == 0 {
+    return None
+  }
+  let mut acc : Int64 = 0L
+  for c in text {
+    if c < '0' || c > '9' {
+      return None
+    }
+    let digit = (c.to_int() - '0'.to_int()).to_int64()
+    if acc > (9_223_372_036_854_775_807L - digit) / 10L {
+      return None
+    }
+    acc = acc * 10L + digit
+  }
+  Some(acc)
 }
 
 ///|

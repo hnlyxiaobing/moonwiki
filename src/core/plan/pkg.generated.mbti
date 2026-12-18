@@ -123,23 +123,30 @@ pub struct PagePlan {
   section_path : String
   thin : Bool
   role : @graph.Role
+  split_segment : String?
 }
 pub fn PagePlan::children(Self) -> ArrayView[String]
 pub fn PagePlan::cost_estimate_cents(Self) -> Int64
+pub fn PagePlan::dag_node_key(Self) -> String
 pub fn PagePlan::deep_page(Self) -> Bool
 pub fn PagePlan::doc_kind(Self) -> @document.DocKind
 pub fn PagePlan::exclude_reason(Self) -> String?
+pub fn PagePlan::has_split_children(Self, PlanResult) -> Bool
 pub fn PagePlan::include_reason(Self) -> String
 pub fn PagePlan::included(Self) -> Bool
 pub fn PagePlan::is_architecture(Self) -> Bool
 pub fn PagePlan::is_overview(Self) -> Bool
+pub fn PagePlan::is_split_child(Self) -> Bool
 pub fn PagePlan::make(@graph.PackagePath, PageKind, Int32, Int64, Int64, Bool, String, String?) -> Self
 pub fn PagePlan::package_root(Self) -> @graph.PackagePath
+pub fn PagePlan::page_identity(Self) -> String
 pub fn PagePlan::page_kind(Self) -> PageKind
 pub fn PagePlan::parent_id(Self) -> String?
 pub fn PagePlan::priority(Self) -> Int32
 pub fn PagePlan::role(Self) -> @graph.Role
 pub fn PagePlan::section_path(Self) -> String
+pub fn PagePlan::split_parent_id(Self) -> String?
+pub fn PagePlan::split_segment(Self) -> String?
 pub fn PagePlan::thin(Self) -> Bool
 pub fn PagePlan::token_estimate(Self) -> Int64
 pub fn PagePlan::tree_page_id(Self) -> String
@@ -152,6 +159,8 @@ pub struct PlanInput {
   budget : BudgetLimit
   model_name : String
   max_deep_packages : Int32
+  thin_max_files : Int32
+  thin_max_bytes : Int64
 }
 pub fn PlanInput::budget(Self) -> BudgetLimit
 pub fn PlanInput::graph(Self) -> @graph.PackageGraph
@@ -160,7 +169,10 @@ pub fn PlanInput::max_deep_packages(Self) -> Int32
 pub fn PlanInput::model_name(Self) -> String
 pub fn PlanInput::scope(Self) -> ScopePolicy
 pub fn PlanInput::snapshot(Self) -> @model.Snapshot
+pub fn PlanInput::thin_max_bytes(Self) -> Int64
+pub fn PlanInput::thin_max_files(Self) -> Int32
 pub fn PlanInput::with_max_deep_packages(Self, Int32) -> Self
+pub fn PlanInput::with_thin_thresholds(Self, Int32, Int64) -> Self
 
 #derive(Eq, @debug.Debug)
 pub enum PlanOutcome {

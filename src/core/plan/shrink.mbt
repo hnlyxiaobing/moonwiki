@@ -90,7 +90,9 @@ fn compare_for_shrink(
   if sa < sb {
     return 1
   }
-  0
+  // Split parent and children share a package root: order deterministically by
+  // section path (reverse, matching the reverse-path tie rule above).
+  pb.section_path().lexical_compare(pa.section_path())
 }
 
 ///|
@@ -195,6 +197,7 @@ pub fn shrink(
         section_path: src.section_path(),
         thin: src.thin(),
         role: src.role(),
+        split_segment: src.split_segment,
       })
     } else {
       result.push(src)

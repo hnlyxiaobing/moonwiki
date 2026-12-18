@@ -139,6 +139,11 @@ pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
     if !page.doc_kind().is_package_page() {
       continue
     }
+    // Thick-package split children (ADR-013) are sub-pages of the same
+    // package identity page and must not inflate recognized/deep counts.
+    if page.is_split_child() {
+      continue
+    }
     recognized = recognized + 1
     if page.thin() {
       thin = thin + 1

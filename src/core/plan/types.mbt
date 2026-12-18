@@ -175,6 +175,12 @@ pub struct PagePlan {
   thin : Bool
   /// Package role classification (L1-7): only product packages produce pages.
   role : @graph.Role
+  /// First-level subdirectory segment for a thick-package split child page
+  /// (ADR-013); `None` for every regular page. Kept separate from
+  /// `section_path` because the section path may be uniquified with a numeric
+  /// suffix when a nested package page already owns the natural path, while
+  /// the evidence scope must keep the real directory name.
+  split_segment : String?
 }
 
 ///|
@@ -220,6 +226,7 @@ pub fn PagePlan::make(
     section_path,
     thin: false,
     role: @graph.classify_package_role(root),
+    split_segment: None,
   }
 }
 
@@ -333,6 +340,73 @@ pub fn PagePlan::role(self : PagePlan) -> @graph.Role {
 }
 
 ///|
+/// Whether this page is a thick-package split child (ADR-013): a
+/// `DocKind::Module` page whose non-empty package root is a proper prefix of
+/// its `section_path` (`modules/<root>/<segment>`). Regular package pages have
+/// `section_path == "modules/" + root` (or another tree root), so they are
+/// never mistaken for split children.
+pub fn PagePlan::is_split_child(self : PagePlan) -> Bool {
+  let root = self.package_root.to_string()
+  self.doc_kind == @document.DocKind::Module &&
+  root.length() > 0 &&
+  self.section_path.has_prefix("modules/" + root + "/")
+}
+
+///|
+/// Stable outward page identity (ADR-013): the tree id (`section_path`) for a
+/// split child, otherwise the historical canonical rule (empty root ->
+/// `overview`, any other root -> the root string). The main package page id is
+/// unchanged so existing state/report contracts keep working.
+pub fn PagePlan::page_identity(self : PagePlan) -> String {
+  if self.is_split_child() {
+    self.section_path
+  } else {
+    let root = self.package_root.to_string()
+    if root.length() == 0 {
+      "overview"
+    } else {
+      root
+    }
+  }
+}
+
+///|
+/// Page identity of the parent of a split child, or `None` for every other
+/// page. The split parent's identity is its package root string.
+pub fn PagePlan::split_parent_id(self : PagePlan) -> String? {
+  if self.is_split_child() {
+    Some(self.package_root.to_string())
+  } else {
+    None
+  }
+}
+
+///|
+/// The real first-level subdirectory segment covered by a split child, or
+/// `None` for every other page. This is the directory under the package root,
+/// independent of any uniquifying suffix on `section_path`.
+pub fn PagePlan::split_segment(self : PagePlan) -> String? {
+  if self.is_split_child() {
+    self.split_segment
+  } else {
+    None
+  }
+}
+
+///|
+/// Unique scheduler/DAG node key for this page (ADR-013). Main pages keep the
+/// historical package-root key (so `page:<root>` is unchanged); split children
+/// use `split:<section_path>` which is guaranteed distinct from every planned
+/// package root and sibling child.
+pub fn PagePlan::dag_node_key(self : PagePlan) -> String {
+  if self.is_split_child() {
+    "split:" + self.section_path
+  } else {
+    self.package_root.to_string()
+  }
+}
+
+///|
 /// Outcome of one planning run with respect to budget.
 ///
 /// `Full` means every in-scope page fit inside all three hard limits;
@@ -414,6 +488,12 @@ pub struct PlanInput {
   /// Maximum repository path depth (segment count) for planned packages;
   /// `0` disables the extra depth gate (legacy `PlanInput::make` behaviour).
   max_deep_packages : Int32
+  /// Thin-package threshold: maximum eligible files (`0` = default `1`,
+  /// valid range `0..=8`, ADR-013).
+  thin_max_files : Int32
+  /// Thin-package threshold: maximum eligible bytes (`0` = default `4096`,
+  /// valid range `4096..=65536`, ADR-013).
+  thin_max_bytes : Int64
 }
 
 ///|
@@ -432,6 +512,8 @@ pub fn PlanInput::make(
     budget,
     model_name,
     max_deep_packages: 0,
+    thin_max_files: 0,
+    thin_max_bytes: 0L,
   }
 }
 
@@ -480,4 +562,30 @@ pub fn PlanInput::with_max_deep_packages(
 /// The configured maximum package path depth (`0` = unlimited).
 pub fn PlanInput::max_deep_packages(self : PlanInput) -> Int32 {
   self.max_deep_packages
+}
+
+///|
+/// Attach the thin-package thresholds (ADR-013). `0` means the built-in
+/// default for each field (`files = 1`, `bytes = 4096`); out-of-range values
+/// are clamped to the documented `0..=8` / `4096..=65536` envelope so the
+/// planner stays total and deterministic. Additive: `PlanInput::make` keeps
+/// the defaults.
+pub fn PlanInput::with_thin_thresholds(
+  self : PlanInput,
+  thin_max_files : Int32,
+  thin_max_bytes : Int64,
+) -> PlanInput {
+  { ..self, thin_max_files, thin_max_bytes, }
+}
+
+///|
+/// Raw configured thin-package max files (`0` = default).
+pub fn PlanInput::thin_max_files(self : PlanInput) -> Int32 {
+  self.thin_max_files
+}
+
+///|
+/// Raw configured thin-package max bytes (`0` = default).
+pub fn PlanInput::thin_max_bytes(self : PlanInput) -> Int64 {
+  self.thin_max_bytes
 }

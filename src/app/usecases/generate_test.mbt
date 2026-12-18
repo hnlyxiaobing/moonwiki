@@ -2116,8 +2116,9 @@ test "generate default options select strict PageJson protocol" {
     msg="GenerateOptions::default uses PageJson",
   )
   assert_true(
-    opts.output_format.protocol_version() == "page-json@1+citation-render@1",
-    msg="default protocol version",
+    opts.output_format.protocol_version() ==
+    "page-json@1+citation-render@1+structure@2",
+    msg="default protocol version carries structure@2 (ADR-013/014)",
   )
 }
 
@@ -2666,9 +2667,15 @@ test "generate rejects explicit Markdown and withholds old Markdown model output
 test "output format is part of protocol and fingerprint identity" {
   let json = @document.OutputFormat::PageJson
   let markdown = @document.OutputFormat::Markdown
+  // ADR-013/ADR-014: PageJson protocol token includes structure@2.
   assert_true(
-    @usecases.page_protocol_version == "page-json@1+citation-render@1",
-    msg="default constant combines page-json@1 with citation-render@1",
+    @usecases.page_protocol_version ==
+    "page-json@1+citation-render@1+structure@2",
+    msg="default constant combines page-json@1 with citation-render@1 and structure@2",
+  )
+  assert_true(
+    @usecases.page_protocol_version != "page-json@1+citation-render@1",
+    msg="previous combined protocol token is historical",
   )
   assert_true(
     @document.citation_render_contract_version == "citation-render@1",

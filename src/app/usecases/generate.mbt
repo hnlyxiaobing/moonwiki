@@ -414,6 +414,9 @@ pub fn[
             InvalidInput("missing context for planned page: " + root_str),
           )
       }
+      for note in page_ctx.diagram_warnings {
+        warnings.push(page_label(page_plan) + ": " + note)
+      }
       let reserve_id_base = options.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
@@ -551,6 +554,7 @@ pub fn[
               diagram_source=structure_diagram_for_page(
                 graph, snapshot, page_plan,
               ),
+              system_diagram?=page_ctx.system_diagram,
             ) {
             Ok(value) => value
             Err(reason) => {
@@ -943,6 +947,12 @@ priv struct PageContext {
   budget_chars : Int32
   available_sources : Int32
   scan_stats : SensitiveScanStats
+  /// Deterministic main system diagram whose evidence anchors entered the page
+  /// evidence pool (ADR-008 C2, ADR-014); `None` when no backed diagram exists.
+  system_diagram : @document.SystemDiagram?
+  /// Stable diagnostics about the system diagram (only counts/categories, never
+  /// repository text).
+  diagram_warnings : Array[String]
 }
 
 ///|
@@ -1251,6 +1261,414 @@ fn markdown_output_format_rejection() -> String {
   "Markdown 仅作为 PageJson 的渲染产物存在；请使用默认 --output-format json"
 }
 
+// ---------------------------------------------------------------------------
+// Main system diagram construction (ADR-008 C2 / ADR-014)
+// ---------------------------------------------------------------------------
+
+///|
+/// Maximum number of files/evidence anchors rendered in a file-level system
+/// diagram (keeps the page evidence budget sane and the diagram readable).
+const SYSTEM_DIAGRAM_MAX_FILES : Int32 = 12
+
+///|
+/// Maximum total text size of the system diagram evidence anchors.
+const SYSTEM_DIAGRAM_MAX_CHARS : Int32 = 24_000
+
+///|
+/// Maximum number of package nodes in an evidence-backed architecture diagram.
+const SYSTEM_DIAGRAM_MAX_NODES : Int32 = 16
+
+///|
+/// Deterministic ranking boost applied to chunks that ground the system
+/// diagram, so selector ranking keeps the anchored evidence in the page pool.
+const SYSTEM_DIAGRAM_ANCHOR_BOOST : Double = 1000.0
+
+///|
+/// Result of deterministic system diagram construction: the diagram (if any)
+/// plus a stable count of graph edges skipped because no real evidence chunk
+/// anchored them (never any repository text).
+priv struct SystemDiagramBuild {
+  diagram : @document.SystemDiagram?
+  skipped_edges : Int32
+}
+
+///|
+/// Whether `snapshot` contains `path` as an eligible entry.
+fn snapshot_has_eligible_path(
+  snapshot : @model.Snapshot,
+  path : String,
+) -> Bool {
+  for entry in snapshot.entries() {
+    if entry.eligible() && entry.path().to_string() == path {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Whether `path` names a recognised manifest file.
+fn system_chunk_path_is_manifest(path : String) -> Bool {
+  match @graph.ManifestKind::from_file_name(path_base_name(path)) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+/// Whether a manifest/source chunk text carries a dependency/import reference
+/// to the target package (quoted package path, module-qualified path, or path
+/// suffix / package name).
+fn chunk_references_package(
+  text : String,
+  to_root : String,
+  to_module_id : String?,
+) -> Bool {
+  if to_root.length() == 0 {
+    return false
+  }
+  if text.contains("\"" + to_root + "\"") {
+    return true
+  }
+  if text.contains("/" + to_root + "\"") {
+    return true
+  }
+  match to_module_id {
+    Some(module_id) =>
+      if module_id.length() > 0 &&
+        text.contains("\"" + module_id + "/" + to_root + "\"") {
+        return true
+      }
+    None => ()
+  }
+  let base = path_base_name(to_root)
+  if base.length() > 0 {
+    if text.contains("\"" + base + "\"") {
+      return true
+    }
+    if text.contains("/" + base + "\"") {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Deterministic candidate preference: path, then start line, then chunk id.
+fn system_chunk_better(
+  current : @retrieval.Chunk?,
+  candidate : @retrieval.Chunk,
+) -> Bool {
+  match current {
+    None => true
+    Some(best) => {
+      let candidate_path = candidate.path()
+      let best_path = best.path()
+      if candidate_path != best_path {
+        return candidate_path.compare(best_path) < 0
+      }
+      if candidate.start_line() != best.start_line() {
+        return candidate.start_line() < best.start_line()
+      }
+      candidate.id().lexical_compare(best.id()) < 0
+    }
+  }
+}
+
+///|
+/// Find the deterministic manifest/source chunk inside the `from_root` package
+/// (and inside the page evidence scope) whose text carries the dependency/import
+/// reference to `to_root`. Manifests are preferred over source chunks; `None`
+/// means the edge has no real evidence anchor and must not be rendered.
+fn find_edge_evidence_chunk(
+  chunks : Array[@retrieval.Chunk],
+  snapshot : @model.Snapshot,
+  page_root : String,
+  from_root : String,
+  to_root : String,
+  to_module_id : String?,
+) -> @retrieval.Chunk? {
+  let mut best_manifest : @retrieval.Chunk? = None
+  let mut best_source : @retrieval.Chunk? = None
+  for chunk in chunks {
+    let path = chunk.path()
+    if @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    if chunk.text().length() == 0 {
+      continue
+    }
+    if !path_under_root(path, page_root) {
+      continue
+    }
+    if !path_under_root(path, from_root) {
+      continue
+    }
+    if !snapshot_has_eligible_path(snapshot, path) {
+      continue
+    }
+    let is_manifest = system_chunk_path_is_manifest(path)
+    let is_source = chunk.kind() == @retrieval.ChunkKind::Code
+    if !is_manifest && !is_source {
+      continue
+    }
+    if !chunk_references_package(chunk.text(), to_root, to_module_id) {
+      continue
+    }
+    if is_manifest {
+      if system_chunk_better(best_manifest, chunk) {
+        best_manifest = Some(chunk)
+      }
+    } else if system_chunk_better(best_source, chunk) {
+      best_source = Some(chunk)
+    }
+  }
+  match best_manifest {
+    Some(chunk) => Some(chunk)
+    None => best_source
+  }
+}
+
+///|
+/// Deterministic file-level system diagram over chunks in the page scope: one
+/// node per file (path-sorted, up to 12), grounded by the chunk covering line 1
+/// of that file. Returns `None` when no grounded file chunk exists.
+fn system_file_diagram(
+  chunks : Array[@retrieval.Chunk],
+  snapshot : @model.Snapshot,
+  root : String,
+) -> @document.SystemDiagram? {
+  let candidates : Array[@retrieval.Chunk] = []
+  for chunk in chunks {
+    let path = chunk.path()
+    if @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    if chunk.text().length() == 0 {
+      continue
+    }
+    if chunk.start_line() != 1 {
+      continue
+    }
+    if !path_under_root(path, root) {
+      continue
+    }
+    if !snapshot_has_eligible_path(snapshot, path) {
+      continue
+    }
+    candidates.push(chunk)
+  }
+  candidates.sort_by(fn(a, b) {
+    let path_order = a.path().compare(b.path())
+    if path_order != 0 {
+      return path_order
+    }
+    if a.start_line() != b.start_line() {
+      return a.start_line() - b.start_line()
+    }
+    a.id().lexical_compare(b.id())
+  })
+  let files : Array[String] = []
+  let ids : Array[String] = []
+  let mut chars = 0
+  for chunk in candidates {
+    let path = chunk.path()
+    if evidence_id_in(files, path) {
+      continue
+    }
+    if files.length() >= SYSTEM_DIAGRAM_MAX_FILES {
+      break
+    }
+    let text_len = chunk.text().length()
+    if files.length() > 0 && chars + text_len > SYSTEM_DIAGRAM_MAX_CHARS {
+      continue
+    }
+    files.push(path)
+    ids.push(chunk.id())
+    chars = chars + text_len
+  }
+  if files.length() == 0 {
+    return None
+  }
+  let source = @graph.package_file_diagram(
+    root,
+    files,
+    SYSTEM_DIAGRAM_MAX_FILES,
+  )
+  Some(@document.SystemDiagram::make(source, ids))
+}
+
+///|
+/// Deterministic dependency system diagram for an Architecture page: only
+/// graph edges with a real manifest/source chunk anchor inside the page scope
+/// are rendered; every rendered edge carries its anchor chunk id as evidence.
+/// When no edge can be anchored, a grounded file diagram under the page root
+/// is used; still without evidence the diagram is not injected.
+fn architecture_system_diagram(
+  graph : @graph.PackageGraph,
+  snapshot : @model.Snapshot,
+  chunks : Array[@retrieval.Chunk],
+  page_root : String,
+) -> SystemDiagramBuild {
+  let nodes : Array[String] = []
+  let edges : Array[(String, String)] = []
+  let evidence_ids : Array[String] = []
+  let mut evidence_chars = 0
+  let mut skipped = 0
+  for edge in graph.edges() {
+    let from_root = edge.from().to_string()
+    let to_root = edge.to().to_string()
+    if from_root == to_root {
+      continue
+    }
+    let to_module_id = match graph.find_node(edge.to()) {
+      Some(node) => node.module_id()
+      None => None
+    }
+    let chunk = find_edge_evidence_chunk(
+      chunks, snapshot, page_root, from_root, to_root, to_module_id,
+    )
+    match chunk {
+      None => skipped = skipped + 1
+      Some(anchor) => {
+        let from_new = !evidence_id_in(nodes, from_root)
+        let to_new = !evidence_id_in(nodes, to_root)
+        let added = (if from_new { 1 } else { 0 }) +
+          (if to_new { 1 } else { 0 })
+        if nodes.length() + added > SYSTEM_DIAGRAM_MAX_NODES {
+          skipped = skipped + 1
+          continue
+        }
+        let chunk_id = anchor.id()
+        let already = evidence_id_in(evidence_ids, chunk_id)
+        if !already &&
+          (
+            evidence_ids.length() >= SYSTEM_DIAGRAM_MAX_FILES ||
+            evidence_chars + anchor.text().length() > SYSTEM_DIAGRAM_MAX_CHARS
+          ) {
+          skipped = skipped + 1
+          continue
+        }
+        if from_new {
+          nodes.push(from_root)
+        }
+        if to_new {
+          nodes.push(to_root)
+        }
+        edges.push((from_root, to_root))
+        if !already {
+          evidence_ids.push(chunk_id)
+          evidence_chars = evidence_chars + anchor.text().length()
+        }
+      }
+    }
+  }
+  if edges.length() > 0 {
+    let source = @graph.package_edge_diagram(nodes, edges)
+    return SystemDiagramBuild::{
+      diagram: Some(@document.SystemDiagram::make(source, evidence_ids)),
+      skipped_edges: skipped,
+    }
+  }
+  SystemDiagramBuild::{
+    diagram: system_file_diagram(chunks, snapshot, page_root),
+    skipped_edges: skipped,
+  }
+}
+
+///|
+/// Construct the deterministic main system diagram for one page:
+/// - Architecture: evidence-backed dependency edges, else grounded page-root
+///   file diagram;
+/// - Module/Layer/Flow/Api: grounded file-level diagram over the page scope;
+/// - other kinds: no system diagram.
+fn system_diagram_for_page(
+  graph : @graph.PackageGraph,
+  snapshot : @model.Snapshot,
+  chunks : Array[@retrieval.Chunk],
+  page_plan : @plan.PagePlan,
+) -> SystemDiagramBuild {
+  let root = page_plan.package_root().to_string()
+  match page_plan.doc_kind() {
+    @document.DocKind::Architecture =>
+      architecture_system_diagram(graph, snapshot, chunks, root)
+    @document.DocKind::Module
+    | @document.DocKind::Layer
+    | @document.DocKind::Flow
+    | @document.DocKind::Api =>
+      SystemDiagramBuild::{
+        diagram: system_file_diagram(chunks, snapshot, root),
+        skipped_edges: 0,
+      }
+    _ => SystemDiagramBuild::{ diagram: None, skipped_edges: 0, }
+  }
+}
+
+///|
+/// Guarantee every system-diagram anchor chunk is present in the selected
+/// evidence set without breaking deterministic scoring: missing anchors are
+/// added, then lowest-score non-anchor items are dropped while over the selector
+/// limits (anchors are never dropped, so the diagram evidence stays real).
+fn ensure_system_anchor_items(
+  selected : Array[@context.EvidenceItem],
+  candidates : Array[@context.EvidenceItem],
+  anchor_ids : Array[String],
+  max_items : Int32,
+  max_chars : Int32,
+) -> Array[@context.EvidenceItem] {
+  if anchor_ids.length() == 0 {
+    return selected
+  }
+  let current = selected.copy()
+  for anchor in anchor_ids {
+    let mut present = false
+    for item in current {
+      if item.evidence_id() == anchor {
+        present = true
+        break
+      }
+    }
+    if present {
+      continue
+    }
+    for candidate in candidates {
+      if candidate.evidence_id() == anchor {
+        current.push(candidate)
+        break
+      }
+    }
+  }
+  sort_evidence_items(current)
+  let mut trimming = true
+  while trimming {
+    if current.length() <= max_items &&
+      evidence_text_total(current) <= max_chars {
+      trimming = false
+    } else {
+      let mut drop = -1
+      let mut i = current.length() - 1
+      while i >= 0 {
+        if !evidence_id_in(anchor_ids, current[i].evidence_id()) {
+          drop = i
+          break
+        }
+        i = i - 1
+      }
+      if drop < 0 {
+        trimming = false
+      } else {
+        let next = copy_without(current, drop)
+        current.clear()
+        for item in next {
+          current.push(item)
+        }
+      }
+    }
+  }
+  sort_evidence_items(current)
+  current
+}
+
 ///|
 /// Whether a chunk text carries a public/exported symbol marker.
 fn has_public_symbol(text : String) -> Bool {
@@ -1313,6 +1731,25 @@ fn build_page_context(
       fan_in_positive = true
     }
   }
+  // ADR-008 C2 / ADR-014: build the deterministic main system diagram and
+  // boost its real evidence-anchor chunks so selection keeps them in the page
+  // evidence pool (no fabricated ids, no out-of-scope anchors).
+  let diagram_build = system_diagram_for_page(
+    graph, snapshot, chunks, page_plan,
+  )
+  let system_candidate = diagram_build.diagram
+  let diagram_warnings : Array[String] = []
+  if diagram_build.skipped_edges > 0 {
+    diagram_warnings.push(
+      "system diagram skipped " +
+      diagram_build.skipped_edges.to_string() +
+      " edge(s) without evidence anchor",
+    )
+  }
+  let anchor_ids : Array[String] = match system_candidate {
+    Some(diagram) => diagram.evidence_ids()
+    None => []
+  }
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
   for chunk in chunks {
@@ -1325,12 +1762,16 @@ fn build_page_context(
     if chunk.text().length() == 0 {
       continue
     }
-    let mut score = match bm25_scores.get(chunk.id()) {
+    let chunk_id = chunk.id()
+    let mut score = match bm25_scores.get(chunk_id) {
       Some(value) => value
       None => 0.0
     }
     // A positive deterministic base keeps every candidate ranked above 0.0.
     score = score + 0.01
+    if evidence_id_in(anchor_ids, chunk_id) {
+      score = score + SYSTEM_DIAGRAM_ANCHOR_BOOST
+    }
     let base = path_base_name(chunk.path())
     if has_entry && chunk.path() == entry_path {
       score = score + 3.0
@@ -1392,14 +1833,14 @@ fn build_page_context(
     if has_public_symbol(chunk.text()) {
       score = score + 0.3
     }
-    let item_r = @context.EvidenceItem::from_chunk(chunk, score, chunk.id())
+    let item_r = @context.EvidenceItem::from_chunk(chunk, score, chunk_id)
     match item_r {
       Ok(it) => items.push(it)
       Err(e) => return Err(from_context(e))
     }
     let path_r = @model.RepoPath::parse(chunk.path())
     match path_r {
-      Ok(p) => pairs.push((chunk.id(), (p, chunk.start_line())))
+      Ok(p) => pairs.push((chunk_id, (p, chunk.start_line())))
       Err(e) => return Err(from_model(e))
     }
   }
@@ -1415,10 +1856,17 @@ fn build_page_context(
   // requirement when its scope has at least five source files.
   let available_sources = page_available_sources(snapshot, package_root)
   let target_sources = if available_sources < 5 { available_sources } else { 5 }
-  let selected = ensure_source_diversity(
+  let selected_diverse = ensure_source_diversity(
     selected_basic,
     items,
     target_sources,
+    policy.top_k(),
+    policy.max_chars(),
+  )
+  let selected = ensure_system_anchor_items(
+    selected_diverse,
+    items,
+    anchor_ids,
     policy.top_k(),
     policy.max_chars(),
   )
@@ -1448,6 +1896,37 @@ fn build_page_context(
       None => ()
     }
   }
+  // The system diagram is only injected when all its real evidence ids made
+  // it into the final sanitized page pool (private-key chunks are skipped).
+  let mut final_diagram = system_candidate
+  match final_diagram {
+    Some(diagram) => {
+      let mut missing = false
+      for id in diagram.evidence_ids() {
+        if !evidence_id_in(evidence_ids, id) {
+          missing = true
+          break
+        }
+      }
+      if missing {
+        final_diagram = None
+        diagram_warnings.push(
+          "system diagram not injected: anchor evidence unavailable",
+        )
+      } else {
+        match @document.parse_mermaid(diagram.source()) {
+          Ok(_) => ()
+          Err(_) => {
+            final_diagram = None
+            diagram_warnings.push(
+              "system diagram not injected: invalid mermaid source",
+            )
+          }
+        }
+      }
+    }
+    None => ()
+  }
   Ok(PageContext::{
     pack: @context.ContextPack::from_selected(
       page_id,
@@ -1461,6 +1940,8 @@ fn build_page_context(
     budget_chars: policy.max_chars(),
     available_sources,
     scan_stats: stats,
+    system_diagram: final_diagram,
+    diagram_warnings,
   })
 }
 
@@ -1895,11 +2376,32 @@ fn page_contract_prompt(
     out = out +
       "- Cite only evidence ids actually shown; never invent sources.\n"
   }
-  if doc_kind.min_diagrams() > 0 {
+  // ADR-008 C2 / ADR-014: declare the system-injected main diagram and the
+  // supplementary-diagram rules. Architecture still requires an
+  // evidence-bearing diagram inside its anchored section.
+  let anchor_section = match doc_kind {
+    @document.DocKind::Architecture => "架构概览"
+    @document.DocKind::Module | @document.DocKind::Layer => "定位与职责"
+    @document.DocKind::Flow => "流程概述"
+    @document.DocKind::Api => "接口概览"
+    _ => ""
+  }
+  out = out +
+    "- The system injects the main system diagram as the first block of the anchored section for this kind (Architecture -> 架构概览, Module/Layer -> 定位与职责, Flow -> 流程概述, Api -> 接口概览). Do not redraw the main system diagram; write the section prose and optional supplementary diagrams.\n"
+  if anchor_section.length() > 0 {
+    out = out +
+      "- The anchored section \"" +
+      anchor_section +
+      "\" already carries the system-injected main diagram when reliable evidence exists; do not duplicate it. Every supplementary mermaid block must carry at least one evidence_id.\n"
+  }
+  if doc_kind == @document.DocKind::Architecture {
+    out = out +
+      "- The anchored section \"架构概览\" must contain at least one Mermaid diagram with at least one evidence_id (the system-injected diagram or your supplementary diagram); every mermaid block must carry at least one evidence_id.\n"
+  } else if doc_kind.min_diagrams() > 0 {
     out = out +
       "- Include at least " +
       doc_kind.min_diagrams().to_string() +
-      " Mermaid diagram(s); every mermaid block must carry at least one evidence_id.\n"
+      " Mermaid diagram(s) (a system-injected diagram counts); every mermaid block must carry at least one evidence_id.\n"
   } else {
     out = out + "- Every mermaid block must carry at least one evidence_id.\n"
   }
@@ -2618,6 +3120,7 @@ fn process_page_output(
   options : GenerateOptions,
   page_plan : @plan.PagePlan,
   diagram_source? : String,
+  system_diagram? : @document.SystemDiagram,
 ) -> Result[ProcessedPage, String] {
   // ADR-010 §B: the Markdown publish branch is deleted. An internal mis-call
   // with the retired protocol is rejected with a fixed reason so it can never
@@ -2659,12 +3162,40 @@ fn process_page_output(
   } else {
     None
   }
+  // ADR-008 C2 / ADR-014: only inject a system diagram whose evidence ids are
+  // all real ids in the page evidence whitelist; never fabricate evidence.
+  let verified_system_diagram = match system_diagram {
+    Some(diagram) => {
+      let ids = diagram.evidence_ids()
+      let mut usable = ids.length() > 0
+      for id in ids {
+        let mut found = false
+        for candidate in evidence {
+          if candidate.evidence_id() == id {
+            found = true
+            break
+          }
+        }
+        if !found {
+          usable = false
+          break
+        }
+      }
+      if usable {
+        Some(diagram)
+      } else {
+        None
+      }
+    }
+    None => None
+  }
   let ir = match
     @document.apply_page_template(
       parsed_ir,
       page_plan.doc_kind(),
       evidence_id?=template_evidence,
       diagram_source?,
+      system_diagram?=verified_system_diagram,
     ) {
     Ok(value) => value
     Err(e) => return Err("template: " + e.message())

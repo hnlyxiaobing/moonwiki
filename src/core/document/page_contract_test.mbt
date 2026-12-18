@@ -767,6 +767,132 @@ test "page contract excludes placeholder and appendix text from the minimum" {
 }
 
 ///|
+
+///|
+/// Architecture page fixture with padding, five cited sources, and optionally
+/// a model diagram inside the anchored section `架构概览` (ADR-008 C2).
+fn pc_architecture_anchor_page(with_anchor_mermaid : Bool) -> @document.PageIr {
+  let sections = @document.DocKind::Architecture.required_sections()
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"架构\"}," +
+    "{\"type\":\"toc\"}"
+  let mut index = 0
+  while index < sections.length() {
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      sections[index] +
+      "\"}"
+    if index == 0 && with_anchor_mermaid {
+      blocks = blocks +
+        ",{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev_1\"]}"
+    }
+    blocks = blocks +
+      ",{\"type\":\"paragraph\",\"text\":\"" +
+      "文".repeat(2400) +
+      "\"}"
+    index = index + 1
+  }
+  let mut cited = 0
+  while cited < 5 {
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源 " +
+      cited.to_string() +
+      "。\",\"evidence_ids\":[\"ev_" +
+      (cited + 1).to_string() +
+      "\"]}"
+    cited = cited + 1
+  }
+  pc_parse(
+    "{\"schema_version\":1,\"page_id\":\"architecture/demo\",\"confidence\":\"high\",\"blocks\":[" +
+    blocks +
+    "]}",
+  )
+}
+
+///|
+test "architecture contract requires an evidence-bearing diagram in the anchored section" {
+  // ADR-008 C2 / ADR-014: a diagram elsewhere does not satisfy Architecture;
+  // the anchor section 架构概览 must carry a grounded Mermaid diagram.
+  let elsewhere = pc_parse(
+    pc_page_json(
+      @document.DocKind::Architecture.required_sections(),
+      true,
+      true,
+      true,
+      5,
+      9000,
+    ),
+  )
+  let elsewhere_report = @document.validate_page_contract(
+    elsewhere,
+    @document.DocKind::Architecture,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    pc_has_error(
+      elsewhere_report,
+      @document.ValidationCode::ContractMissingSystemDiagram,
+    ),
+    msg="architecture without a diagram in 架构概览 fails: " +
+      elsewhere_report.render(),
+  )
+  assert_true(
+    !pc_has_error(
+      elsewhere_report,
+      @document.ValidationCode::ContractMissingDiagram,
+    ),
+    msg="a model diagram in another section still counts toward min_diagrams: " +
+      elsewhere_report.render(),
+  )
+  let anchored = pc_architecture_anchor_page(true)
+  let anchored_report = @document.validate_page_contract(
+    anchored,
+    @document.DocKind::Architecture,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    anchored_report.is_ok(),
+    msg="a grounded model diagram inside 架构概览 satisfies the contract: " +
+      anchored_report.render(),
+  )
+}
+
+///|
+test "template-injected system diagram satisfies the architecture anchor contract" {
+  // ADR-008 C2: the system-injected diagram lands in 架构概览 as the first
+  // content block and satisfies both min_diagrams and the anchor rule.
+  let page = pc_architecture_anchor_page(false)
+  let diagram = @document.SystemDiagram::make(
+    "flowchart TD\n  A[\"pkg_a\"] --> B[\"pkg_b\"]",
+    ["ev_1"],
+  )
+  let templated = match
+    @document.apply_page_template(
+      page,
+      @document.DocKind::Architecture,
+      system_diagram=diagram,
+    ) {
+    Ok(value) => value
+    Err(e) => abort("template failed: " + e.message())
+  }
+  let rendered = templated.render_body()
+  assert_true(
+    rendered.contains(
+      "## 架构概览\n\n```mermaid\nflowchart TD\nA[\"pkg_a\"] --> B[\"pkg_b\"]\n```",
+    ),
+    msg="system diagram is injected into the anchored section: " + rendered,
+  )
+  let report = @document.validate_page_contract(
+    templated,
+    @document.DocKind::Architecture,
+    evidence=pc_pool(),
+  )
+  assert_true(
+    report.is_ok(),
+    msg="templated architecture page passes the contract: " + report.render(),
+  )
+}
+
+///|
 test "page contract pins diagram thresholds and evidence requirements" {
   assert_true(
     @document.DocKind::Architecture.min_diagrams() == 1,

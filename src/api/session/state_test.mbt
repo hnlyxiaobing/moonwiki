@@ -82,9 +82,11 @@ test "workspace state contract constants are stable and agree across zones" {
     msg="api and the pure policy pin the same location",
   )
   assert_true(@session.workspace_state_schema_version == 1, msg="schema v1")
+  // ADR-013/ADR-014: the state protocol token also carries structure@2.
   assert_true(
-    @session.workspace_state_prompt_version == "page-json@1+citation-render@1",
-    msg="prompt version combines PageJson schema + citation-render contract",
+    @session.workspace_state_prompt_version ==
+    "page-json@1+citation-render@1+structure@2",
+    msg="prompt version combines PageJson schema + citation-render contract + structure@2",
   )
   assert_true(
     @session.workspace_state_prompt_version ==
@@ -314,8 +316,8 @@ test "a complete generate builds a complete, deterministic canonical state" {
     msg="the default generate runs the PageJson protocol",
   )
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="PageJson state records the combined page-json + citation-render protocol",
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="PageJson state records the combined protocol token including structure@2 (ADR-013/014)",
   )
   assert_true(
     state.generation_policy_hash ==

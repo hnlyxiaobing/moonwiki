@@ -517,8 +517,8 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     Err(e) => abort("self-run state build failed: " + e.message())
   }
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="self-run state records the PageJson + citation-render protocol token",
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="self-run state records the combined protocol token including structure@2 (ADR-013/014)",
   )
   assert_true(
     state.prompt_version == @session.workspace_state_prompt_version,

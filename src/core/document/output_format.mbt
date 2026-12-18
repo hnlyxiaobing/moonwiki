@@ -15,6 +15,16 @@
 pub let citation_render_contract_version : String = "citation-render@1"
 
 ///|
+/// Version token of the page structure contract (ADR-013/ADR-014, C2).
+///
+/// The system now injects the dependency/file system diagram into the anchored
+/// required section (ADR-008 C2); the structure token is part of the protocol
+/// version, generation policy hash and per-page fingerprint so states written
+/// under the old `page-json@1+citation-render@1` token are never carried
+/// forward silently.
+pub let structure_version : String = "structure@2"
+
+///|
 /// Output protocol requested for generated pages.
 #derive(Eq, Debug)
 pub(all) enum OutputFormat {
@@ -56,12 +66,17 @@ pub fn OutputFormat::to_string(self : OutputFormat) -> String {
 /// Protocol version recorded in workspace state and page fingerprints.
 ///
 /// `PageJson` combines the PageIr schema version (`page-json@1`) with the
-/// citation rendering contract version (`citation-render@1`); `Markdown`
-/// keeps its historical `markdown-fallback@1` value so old state can still be
-/// recognised and invalidated.
+/// citation rendering contract version (`citation-render@1`) and the page
+/// structure version (`structure@2`, ADR-013/ADR-014); `Markdown` keeps its
+/// historical `markdown-fallback@1` value so old state can still be recognised
+/// and invalidated.
 pub fn OutputFormat::protocol_version(self : OutputFormat) -> String {
   match self {
-    PageJson => "page-json@1+" + citation_render_contract_version
+    PageJson =>
+      "page-json@1+" +
+      citation_render_contract_version +
+      "+" +
+      structure_version
     Markdown => "markdown-fallback@1"
   }
 }

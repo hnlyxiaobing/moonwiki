@@ -1,10 +1,14 @@
 // CLI integration tests for the ADR-017 source-citation-ratio gate.
 //
-// Fixture: one package `pkg` with 12 source files (`pkg/src/*.mbt`) and 8
-// documentation files (`pkg/docs/*.md`). The model cites every offered
-// source/docs evidence id plus the template adds one extra non-source citation
-// from the package manifest, so the aggregate gate sees 12 source citations out
-// of 21 valid citations (5714 bps): below the 60% default and above 0.5.
+// Fixture: one package `pkg` with 12 source files (`pkg/src/*.mbt`) and 7
+// documentation files (`pkg/docs/*.md`).
+//
+// ADR-014 C2: the Module page now gets the system-injected file diagram whose
+// real evidence anchors are the first-line chunks of the page scope (the 7
+// docs + 5 sources in path order, 12 files), so those citations count in the
+// ADR-017 metrics too. The model cites the 12 source + 7 docs ids (19) and the
+// system diagram adds 12 (5 source + 7 non-source): aggregate 17 source out of
+// 31 valid citations (5483 bps), still below the 60% default and above 0.5.
 
 ///|
 fn cgc_file(path : String, content : String) -> @spi.FakeFile {
@@ -28,7 +32,7 @@ fn cgc_fixture_files() -> Array[@spi.FakeFile] {
     i = i + 1
   }
   i = 1
-  while i <= 8 {
+  while i <= 7 {
     let n = i.to_string()
     files.push(
       cgc_file(
@@ -335,7 +339,7 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   assert_true(files_bad.length() == 0, msg="invalid ratio writes nothing")
   session_bad.close()
 
-  // Default 0.6 blocks the 5714 bps fixture with exit 6 and no artifacts.
+  // Default 0.6 blocks the 5483 bps fixture with exit 6 and no artifacts.
   let (fs_def, files_def, _d2) = @cli.fake_file_system()
   let model_def = CgcJsonModel::make()
   let (io_def, _out_def, err_def) = @cli.capturing_stdio()
@@ -362,8 +366,8 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   )
   assert_true(
     cgc_has(err_def, "threshold_bps=6000") &&
-    cgc_has(err_def, "numerator=12") &&
-    cgc_has(err_def, "denominator=21"),
+    cgc_has(err_def, "numerator=17") &&
+    cgc_has(err_def, "denominator=31"),
     msg="diagnostic carries aggregate numbers: " + cgc_dump(err_def),
   )
   assert_true(
@@ -404,7 +408,7 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   }
   assert_true(
     report.contains(
-      "\"gate\":{\"threshold_bps\":0,\"eligible_pages\":1,\"exempt_pages\":0,\"numerator\":12,\"denominator\":21,\"ratio_bps\":5714,\"waived\":false,\"passed\":true,\"code\":\"\"}",
+      "\"gate\":{\"threshold_bps\":0,\"eligible_pages\":1,\"exempt_pages\":0,\"numerator\":17,\"denominator\":31,\"ratio_bps\":5483,\"waived\":false,\"passed\":true,\"code\":\"\"}",
     ),
     msg=report,
   )
@@ -425,7 +429,7 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   )
   assert_true(
     @cli.exit_code_of(outcome_half) == 0,
-    msg="CLI 0.5 passes the 5714 bps fixture, got " +
+    msg="CLI 0.5 passes the 5483 bps fixture, got " +
       @cli.exit_code_of(outcome_half).to_string() +
       " err=" +
       cgc_dump(err_half),
@@ -460,7 +464,7 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
   )
   assert_true(
     @cli.exit_code_of(outcome_cfg) == 6,
-    msg="config 0.8 blocks the 5714 bps fixture, got " +
+    msg="config 0.8 blocks the 5483 bps fixture, got " +
       @cli.exit_code_of(outcome_cfg).to_string() +
       " err=" +
       cgc_dump(err_cfg),
@@ -541,7 +545,7 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
 
 ///|
 test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchanged; CLI override" {
-  // Generate a clean wiki with the gate disabled (this fixture's 5714 bps
+  // Generate a clean wiki with the gate disabled (this fixture's 5483 bps
   // would otherwise trip the default). This also seeds the IR sidecars.
   let (fs, files, _dirs) = @cli.fake_file_system()
   let model = CgcJsonModel::make()
@@ -633,8 +637,8 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
   )
   assert_true(
     cgc_has(strict_err, "threshold_bps=6000") &&
-    cgc_has(strict_err, "numerator=12") &&
-    cgc_has(strict_err, "denominator=21"),
+    cgc_has(strict_err, "numerator=17") &&
+    cgc_has(strict_err, "denominator=31"),
     msg="strict diagnostic numbers: " + cgc_dump(strict_err),
   )
   assert_true(
@@ -761,7 +765,7 @@ test "cgc: ADR-016 validate --strict uses state citation_policy threshold; CLI f
     msg="state records the custom threshold: " + state_text,
   )
   // No CLI flag: strict validate uses the persisted 5000 threshold (the
-  // fixture ratio 5714 passes, whereas the default 6000 would fail).
+  // fixture ratio 5483 passes, whereas the default 6000 would fail).
   let (state_code, _so, state_err) = cgc_run_validate(
     fs,
     cgc_git(),

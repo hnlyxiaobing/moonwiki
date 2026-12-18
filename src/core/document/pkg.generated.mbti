@@ -21,7 +21,7 @@ pub const PAGE_OUTPUT_TOKENS_OVERRIDE_MIN : Int32 = 256
 
 pub fn appendix_section_title() -> String
 
-pub fn apply_page_template(PageIr, DocKind, evidence_id? : String, diagram_source? : String) -> Result[PageIr, DocumentError]
+pub fn apply_page_template(PageIr, DocKind, evidence_id? : String, diagram_source? : String, system_diagram? : SystemDiagram) -> Result[PageIr, DocumentError]
 
 pub let citation_render_contract_version : String
 
@@ -42,6 +42,8 @@ pub fn relative_source_prefix(Int32, Int32) -> String
 pub fn render_contract_check(PageIr, DocKind) -> ValidationReport
 
 pub fn resolve_page_output_token_budget(DocKind, Int32, Int32, Int32) -> Int32
+
+pub let structure_version : String
 
 pub fn template_diagram_source(DocKind) -> String
 
@@ -375,6 +377,15 @@ pub fn SourceLinkMode::parse(String) -> Result[Self, DocumentError]
 pub fn SourceLinkMode::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct SystemDiagram {
+  source : String
+  evidence_ids : Array[String]
+}
+pub fn SystemDiagram::evidence_ids(Self) -> Array[String]
+pub fn SystemDiagram::make(String, Array[String]) -> Self
+pub fn SystemDiagram::source(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub struct TableBlock {
   headers : Array[String]
   rows : Array[Array[String]]
@@ -403,6 +414,7 @@ pub(all) enum ValidationCode {
   FrontmatterMalformed
   ContractMissingSection
   ContractMissingDiagram
+  ContractMissingSystemDiagram
   ContractDiagramWithoutEvidence
   ContractInsufficientSources
   ContractTooShort

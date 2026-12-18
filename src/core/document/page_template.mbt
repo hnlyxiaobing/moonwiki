@@ -66,6 +66,54 @@ pub fn appendix_section_title() -> String {
 }
 
 ///|
+/// Deterministic main system diagram injected by the template into the
+/// anchored required section (ADR-008 C2, ADR-014).
+///
+/// `source` is validated by `parse_mermaid` before it can be injected and
+/// `evidence_ids` must be non-empty: the diagram always carries real chunk
+/// evidence ids from the page evidence pool. An invalid source or empty
+/// evidence list is treated as unavailable (never injected, never fatal).
+#derive(Eq, Debug)
+pub struct SystemDiagram {
+  source : String
+  evidence_ids : Array[String]
+}
+
+///|
+/// Build a system diagram from a Mermaid source and its grounded evidence ids.
+pub fn SystemDiagram::make(
+  source : String,
+  evidence_ids : Array[String],
+) -> SystemDiagram {
+  SystemDiagram::{ source, evidence_ids: evidence_ids.copy(), }
+}
+
+///|
+/// The Mermaid source of the system diagram (validated at template time).
+pub fn SystemDiagram::source(self : SystemDiagram) -> String {
+  self.source
+}
+
+///|
+/// The grounded chunk evidence ids of the system diagram (a copy).
+pub fn SystemDiagram::evidence_ids(self : SystemDiagram) -> Array[String] {
+  self.evidence_ids.copy()
+}
+
+///|
+/// The anchored required section for the injected main system diagram, or
+/// `None` when the kind has no anchored section (ADR-008 C2, ADR-014).
+fn template_system_diagram_anchor(doc_kind : DocKind) -> String? {
+  match doc_kind {
+    Architecture => Some("架构概览")
+    Module | Layer => Some("定位与职责")
+    Flow => Some("流程概述")
+    Api => Some("接口概览")
+    _ => None
+  }
+}
+
+///|
 /// Deterministic Mermaid skeleton for a document kind that requires a diagram.
 /// The model may replace/expand it, but the renderer always provides a valid
 /// baseline diagram even when the model omitted one.
@@ -166,14 +214,20 @@ fn template_has_mermaid(blocks : Array[Block]) -> Bool {
 ///   `补充说明` appendix in first-appearance order as an H3 subsection (so the
 ///   appendix stays the last H2 group); a model-provided `补充说明` is merged
 ///   into that appendix instead of duplicating it;
-/// - a validated Mermaid skeleton is added when the kind requires a diagram
-///   and the page has none (grounded in `evidence_id` when supplied). Diagram
-///   priority stays a C2 concern.
+/// - a supplied `system_diagram` with a valid Mermaid source and non-empty
+///   evidence ids is injected as the first content block of the anchored
+///   required section (Architecture -> `架构概览`, Module/Layer -> `定位与职责`,
+///   Flow -> `流程概述`, Api -> `接口概览`; ADR-008 C2, ADR-014); model
+///   diagrams stay as supplementary diagrams at their original positions;
+/// - a validated Mermaid skeleton is added when the kind requires a diagram,
+///   no system diagram was injected and the page has no diagram (grounded in
+///   `evidence_id` when supplied).
 pub fn apply_page_template(
   page : PageIr,
   doc_kind : DocKind,
   evidence_id? : String,
   diagram_source? : String,
+  system_diagram? : SystemDiagram,
 ) -> Result[PageIr, DocumentError] {
   let mut title : String? = None
   let preamble : Array[Block] = []
@@ -222,16 +276,59 @@ pub fn apply_page_template(
     blocks.push(block)
   }
   let required_sections = doc_kind.required_sections()
+  let anchor = template_system_diagram_anchor(doc_kind)
+  let mut system_block : MermaidBlock? = None
+  match anchor {
+    Some(_) =>
+      match system_diagram {
+        Some(diagram) => {
+          let ids : Array[String] = []
+          for id in diagram.evidence_ids() {
+            if id.length() > 0 {
+              ids.push(id)
+            }
+          }
+          if ids.length() > 0 {
+            match parse_mermaid(diagram.source()) {
+              Ok(parsed) =>
+                system_block = Some(MermaidBlock::{
+                  diagram: parsed,
+                  evidence_ids: ids,
+                })
+              Err(_) => ()
+            }
+          }
+        }
+        None => ()
+      }
+    None => ()
+  }
   for required in required_sections {
+    let is_anchor = match anchor {
+      Some(name) => required == name
+      None => false
+    }
     match template_section_position(sections, required) {
       Some(index) => {
         blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
+        if is_anchor {
+          match system_block {
+            Some(block) => blocks.push(Mermaid(block))
+            None => ()
+          }
+        }
         for block in sections[index].blocks {
           blocks.push(block)
         }
       }
       None => {
         blocks.push(Heading(HeadingBlock::{ level: 2, text: required, }))
+        if is_anchor {
+          match system_block {
+            Some(block) => blocks.push(Mermaid(block))
+            None => ()
+          }
+        }
         blocks.push(
           Paragraph(ParagraphBlock::{
             text: placeholder_paragraph_prefix() + required + "。",

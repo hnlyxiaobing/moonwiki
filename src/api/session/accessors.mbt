@@ -895,6 +895,7 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     @document.MermaidInvalid | @document.MermaidUnterminated => "mermaid"
     @document.ContractMissingSection
     | @document.ContractMissingDiagram
+    | @document.ContractMissingSystemDiagram
     | @document.ContractDiagramWithoutEvidence
     | @document.ContractInsufficientSources
     | @document.ContractTooShort
@@ -1012,6 +1013,7 @@ fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
   match code {
     @document.ContractMissingSection
     | @document.ContractMissingDiagram
+    | @document.ContractMissingSystemDiagram
     | @document.ContractDiagramWithoutEvidence
     | @document.ContractInsufficientSources
     | @document.ContractTooShort

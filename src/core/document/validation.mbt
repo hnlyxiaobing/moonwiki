@@ -75,6 +75,10 @@ pub(all) enum ValidationCode {
   ContractMissingSection
   /// A page kind that requires a diagram has fewer than the minimum count.
   ContractMissingDiagram
+  /// An Architecture page must carry at least one evidence-bearing Mermaid
+  /// diagram inside its anchored required section `架构概览` (ADR-008 C2,
+  /// ADR-014).
+  ContractMissingSystemDiagram
   /// A Mermaid diagram carries no evidence ids and therefore has no source.
   ContractDiagramWithoutEvidence
   /// A page contract requires more distinct source files than cited.
@@ -138,6 +142,7 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
     FrontmatterMalformed => "frontmatter_malformed"
     ContractMissingSection => "contract_missing_section"
     ContractMissingDiagram => "contract_missing_diagram"
+    ContractMissingSystemDiagram => "contract_missing_system_diagram"
     ContractDiagramWithoutEvidence => "contract_diagram_without_evidence"
     ContractInsufficientSources => "contract_insufficient_sources"
     ContractTooShort => "contract_too_short"

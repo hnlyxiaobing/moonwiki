@@ -281,10 +281,17 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
     @session.OutputFormat::Markdown.protocol_version() == "markdown-fallback@1",
     msg="historical markdown token preserved for old-state recognition",
   )
+  // ADR-013/ADR-014: protocol includes structure@2; the previous combined token
+  // is historical.
   assert_true(
     @session.OutputFormat::PageJson.protocol_version() ==
+    "page-json@1+citation-render@1+structure@2",
+    msg="PageJson protocol combines schema, citation-render contract and structure@2",
+  )
+  assert_true(
+    @session.OutputFormat::PageJson.protocol_version() !=
     "page-json@1+citation-render@1",
-    msg="PageJson protocol combines schema and citation-render contract",
+    msg="previous combined token is historical, not current",
   )
   assert_true(
     @session.workspace_state_prompt_version ==
@@ -300,6 +307,38 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
     Ok(_) => abort("unknown format must be rejected")
     Err(other) => abort("expected InvalidInput, got " + other.kind())
   }
+}
+
+///|
+test "page_contract_errors exposes the additive architecture system-diagram code" {
+  // ADR-008 C2 / ADR-014: contract_missing_system_diagram is part of the
+  // page-contract family exposed by the additive session accessor.
+  let ir_json = "{\"schema_version\":1,\"page_id\":\"architecture/demo\"," +
+    "\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Architecture\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"架构概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"组件边界\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖方向\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}" +
+    "]}"
+  let errors = @session.page_contract_errors(
+    "architecture/demo/architecture.md",
+    "",
+    ir_json,
+    [],
+  )
+  let mut found = false
+  for detail in errors {
+    if detail.contains("anchored section 架构概览") {
+      found = true
+    }
+  }
+  assert_true(
+    found,
+    msg="page_contract_errors reports the missing anchored system diagram",
+  )
 }
 
 ///|

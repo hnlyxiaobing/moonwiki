@@ -678,6 +678,80 @@ test "validate --strict fails a shell page with exit 6" {
 }
 
 ///|
+test "validate --strict reports contract_missing_system_diagram with exit 6" {
+  // ADR-008 C2 / ADR-014: an Architecture page whose anchored section
+  // `架构概览` has no evidence-bearing Mermaid diagram fails strict validation
+  // with exit 6 and the contract diagnostic family.
+  let session = vl3_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let body = "# Architecture\n\n**目录**\n\n- Architecture\n  - 架构概览\n  - 组件边界\n  - 依赖方向\n  - 关键流程\n\nBody.\n"
+  files.push(
+    (
+      "wiki/architecture/demo/architecture.md",
+      VL3_CANONICAL_FRONTMATTER + "\n" + body,
+    ),
+  )
+  let mut pad = ""
+  let mut i = 0
+  while i < 2400 {
+    pad = pad + "文"
+    i = i + 1
+  }
+  let blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Architecture\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"架构概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    pad +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"组件边界\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    pad +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖方向\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    pad +
+    "\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"" +
+    pad +
+    "\"}"
+  files.push(
+    (
+      ".moonwiki/ir/architecture/demo/architecture.json",
+      "{\"schema_version\":1,\"page_id\":\"architecture/demo\",\"confidence\":\"high\",\"blocks\":[" +
+      blocks +
+      "]}",
+    ),
+  )
+  let (io, out, err) = @cli.capturing_stdio()
+  let strict = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
+    fs,
+    session,
+    io,
+  )
+  assert_true(
+    @cli.exit_code_of(strict) == 6,
+    msg="missing anchored system diagram fails strict with exit 6, got " +
+      @cli.exit_code_of(strict).to_string() +
+      " err=" +
+      ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "error: contract:"),
+    msg="contract failure is reported under the contract category: " +
+      ac_dump(err),
+  )
+  assert_true(
+    ac_lines_contain(err, "anchored section 架构概览"),
+    msg="missing anchored system diagram is named: " + ac_dump(err),
+  )
+  assert_true(ac_lines_contain(out, "is_ok: false"), msg=ac_dump(out))
+  assert_true(ac_lines_contain(out, "error_pages: 1"), msg=ac_dump(out))
+  session.close()
+}
+
+///|
 test "validate --strict reports a page whose sections are out of order" {
   let session = vl3_session()
   let (fs, files, _dirs) = @cli.fake_file_system()

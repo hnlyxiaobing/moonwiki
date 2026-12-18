@@ -1030,12 +1030,23 @@ test "publish gate: Markdown output format is rejected before snapshot or model 
 }
 
 ///|
-test "publish gate: protocol and fingerprint identity carries citation-render@1" {
+test "publish gate: protocol and fingerprint identity carries citation-render@1 and structure@2" {
+  // ADR-013/ADR-014: the protocol token also carries structure@2 (C2 system
+  // diagram); the previous page-json@1+citation-render@1 token is historical.
   let json = @document.OutputFormat::PageJson
   let markdown = @document.OutputFormat::Markdown
   assert_true(
-    @usecases.page_protocol_version == "page-json@1+citation-render@1",
-    msg="page protocol combines PageJson schema and citation render contract",
+    @usecases.page_protocol_version ==
+    "page-json@1+citation-render@1+structure@2",
+    msg="page protocol combines PageJson schema, citation render contract and structure@2",
+  )
+  assert_true(
+    @usecases.page_protocol_version != "page-json@1+citation-render@1",
+    msg="the previous combined token is historical, not current",
+  )
+  assert_true(
+    @document.structure_version == "structure@2",
+    msg="structure version token is structure@2 (ADR-013/014)",
   )
   assert_true(
     @usecases.page_protocol_version == json.protocol_version(),
@@ -1085,7 +1096,13 @@ test "publish gate: protocol and fingerprint identity carries citation-render@1"
     @context.stable_hash(old_policy_payload),
     msg="old page-json@1 policy hash differs from the current one",
   )
-  let new_policy_payload = "moonwiki-generation-policy@1\npage-json@1+citation-render@1\n1\nm\np\nen"
+  let old_combined_policy_payload = "moonwiki-generation-policy@1\npage-json@1+citation-render@1\n1\nm\np\nen"
+  assert_true(
+    @usecases.generation_policy_hash("m", "p", "en") !=
+    @context.stable_hash(old_combined_policy_payload),
+    msg="previous combined protocol token yields a different policy hash (ADR-013/014)",
+  )
+  let new_policy_payload = "moonwiki-generation-policy@1\npage-json@1+citation-render@1+structure@2\n1\nm\np\nen"
   assert_true(
     @usecases.generation_policy_hash("m", "p", "en") ==
     @context.stable_hash(new_policy_payload),
@@ -1115,7 +1132,12 @@ test "publish gate: protocol and fingerprint identity carries citation-render@1"
     new_fp != @context.stable_hash(old_fp_payload),
     msg="stale page-json@1 fingerprint differs from the current PageJson one",
   )
-  let new_fp_payload = "moonwiki-page-fingerprint@1\u{1E}page-json@1+citation-render@1\u{1E}m\u{1E}p\u{1E}en\u{1E}overview\u{1E}Overview\u{1E}root\u{1F}src/a.mbt\u{1E}h1"
+  let old_combined_fp_payload = "moonwiki-page-fingerprint@1\u{1E}page-json@1+citation-render@1\u{1E}m\u{1E}p\u{1E}en\u{1E}overview\u{1E}Overview\u{1E}root\u{1F}src/a.mbt\u{1E}h1"
+  assert_true(
+    new_fp != @context.stable_hash(old_combined_fp_payload),
+    msg="previous combined protocol token yields a different page fingerprint (ADR-013/014)",
+  )
+  let new_fp_payload = "moonwiki-page-fingerprint@1\u{1E}page-json@1+citation-render@1+structure@2\u{1E}m\u{1E}p\u{1E}en\u{1E}overview\u{1E}Overview\u{1E}root\u{1F}src/a.mbt\u{1E}h1"
   assert_true(
     new_fp == @context.stable_hash(new_fp_payload),
     msg="page fingerprint payload carries the combined protocol token",

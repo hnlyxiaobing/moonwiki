@@ -596,12 +596,11 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     state.pages[0].page_id == "overview",
     msg="state page id is overview",
   )
-  // ADR-010 §G: the page protocol token carries the citation render contract
-  // version; new state never records the old page-json@1 / markdown-fallback@1
-  // token again.
+  // ADR-010 §G + ADR-013/ADR-014: the page protocol token carries the citation
+  // render contract and structure@2; new state never records an older token.
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="state prompt_version records page-json@1+citation-render@1, got " +
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="state prompt_version records page-json@1+citation-render@1+structure@2, got " +
       state.prompt_version,
   )
   // Strict validate over the published wiki exits 0.
@@ -827,11 +826,11 @@ fn ca_cli_update_flags(args : Array[String]) -> @cli.UpdateFlags {
 }
 
 ///|
-/// Rewrite the state prompt token to the retired page-json@1 token.
-fn ca_cli_retire_state_token(state_text : String) -> String {
+/// Rewrite the state prompt token to an arbitrary historical token.
+fn ca_cli_rewrite_state_token(state_text : String, token : String) -> String {
   let current = @session.workspace_state_prompt_version
   let old = "\"prompt_version\":\"" + current + "\""
-  let retired = "\"prompt_version\":\"page-json@1\""
+  let retired = "\"prompt_version\":\"" + token + "\""
   let updated = state_text.replace_all(old~, new=retired)
   if updated == state_text {
     abort(
@@ -842,6 +841,12 @@ fn ca_cli_retire_state_token(state_text : String) -> String {
     )
   }
   updated
+}
+
+///|
+/// Rewrite the state prompt token to the retired page-json@1 token.
+fn ca_cli_retire_state_token(state_text : String) -> String {
+  ca_cli_rewrite_state_token(state_text, "page-json@1")
 }
 
 ///|
@@ -1152,8 +1157,8 @@ test "citation acceptance CLI: old-protocol state auto-regenerates all pages on 
   let old_token = "page-json@1"
   let new_token = @session.workspace_state_prompt_version
   assert_true(
-    new_token == "page-json@1+citation-render@1",
-    msg="workspace_state_prompt_version carries the citation render contract: " +
+    new_token == "page-json@1+citation-render@1+structure@2",
+    msg="workspace_state_prompt_version carries the citation render contract and structure@2: " +
       new_token,
   )
   let (files, _gen_model, gen_session, fs, _gen_io) = ca_cli_generate_default(
@@ -1390,6 +1395,203 @@ test "citation acceptance CLI: old-protocol manual edit requires --force on upda
     msg="forced update writes the new protocol token: " + state_after,
   )
   forced_session.close()
+}
+
+///|
+test "citation acceptance CLI: pre-C2 combined protocol state upgrades and gates manual edits" {
+  // ADR-013/ADR-014: the previous combined token
+  // `page-json@1+citation-render@1` is treated exactly like any other retired
+  // protocol token (auto-regenerate without manual edits; exit 2 with manual
+  // edits unless --force).
+  let rfs = @cli.real_file_system()
+  let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
+  let body = ca_cli_trim_end(
+    ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
+  )
+  let old_token = "page-json@1+citation-render@1"
+  let new_token = @session.workspace_state_prompt_version
+  assert_true(
+    old_token != new_token,
+    msg="pre-C2 combined token must be retired: " + new_token,
+  )
+  let (files, _gen_model, gen_session, fs, _gen_io) = ca_cli_generate_default(
+    rfs,
+  )
+  gen_session.close()
+  let state0 = ca_cli_state_text(files)
+  ca_cli_replace_file(
+    files,
+    ".moonwiki/state.json",
+    ca_cli_rewrite_state_token(state0, old_token),
+  )
+  // Without manual edits: warning + full regeneration under the new token.
+  let (upd_session, upd_model) = ca_cli_session(rfs, body)
+  let (uio, _uout, uerr) = @cli.capturing_stdio()
+  let upd = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    upd_session,
+    fs,
+    uio,
+  )
+  assert_true(
+    @cli.exit_code_of(upd) == 0,
+    msg="pre-C2 retired-state update exits 0, got " +
+      @cli.exit_code_of(upd).to_string() +
+      " err=" +
+      ca_cli_dump(uerr),
+  )
+  assert_true(
+    upd_model.recorded_count() == 1,
+    msg="all planned pages regenerate, got " +
+      upd_model.recorded_count().to_string(),
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      uerr,
+      "warning: workspace state protocol " +
+      old_token +
+      " is retired; regenerating all pages under " +
+      new_token,
+    ),
+    msg="pre-C2 retirement warning names both tokens: " + ca_cli_dump(uerr),
+  )
+  assert_true(
+    ca_cli_page_text(files) == expected,
+    msg="regenerated page matches expected/overview.md",
+  )
+  let state1 = ca_cli_state_text(files)
+  assert_true(
+    state1.contains("\"prompt_version\":\"" + new_token + "\"") &&
+    !state1.contains("\"prompt_version\":\"" + old_token + "\""),
+    msg="state upgraded to the new token: " + state1,
+  )
+  upd_session.close()
+  // Manual edit under the retired token: exit 2 without --force, no model call.
+  let (files2, _gen_model2, gen_session2, fs2, _gen_io2) = ca_cli_generate_default(
+    rfs,
+  )
+  gen_session2.close()
+  let state2 = ca_cli_state_text(files2)
+  ca_cli_replace_file(
+    files2,
+    ".moonwiki/state.json",
+    ca_cli_rewrite_state_token(state2, old_token),
+  )
+  let manual = "# Hand edited\n\nMy own review notes for the Ledger demo.\n"
+  ca_cli_replace_file(files2, "wiki/overview/overview.md", manual)
+  let (blocked_session, blocked_model) = ca_cli_session(rfs, body)
+  let (bio, _bout, berr) = @cli.capturing_stdio()
+  let blocked = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    blocked_session,
+    fs2,
+    bio,
+  )
+  assert_true(
+    @cli.exit_code_of(blocked) == 2,
+    msg="pre-C2 retired state + manual edit exits 2, got " +
+      @cli.exit_code_of(blocked).to_string() +
+      " err=" +
+      ca_cli_dump(berr),
+  )
+  assert_true(
+    blocked_model.recorded_count() == 0,
+    msg="no model call before the retired-state gate",
+  )
+  assert_true(
+    ca_cli_page_text(files2) == manual,
+    msg="manual edit untouched on refusal",
+  )
+  let state_blocked = ca_cli_state_text(files2)
+  assert_true(
+    state_blocked.contains("\"prompt_version\":\"" + old_token + "\""),
+    msg="retired state untouched on refusal: " + state_blocked,
+  )
+  blocked_session.close()
+  let (forced_session, forced_model) = ca_cli_session(rfs, body)
+  let (fio, _fout, ferr) = @cli.capturing_stdio()
+  let forced = @cli.run_update_persist_fake(
+    ca_cli_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+      "--force",
+    ]),
+    forced_session,
+    fs2,
+    fio,
+  )
+  assert_true(
+    @cli.exit_code_of(forced) == 0,
+    msg="pre-C2 retired state + --force exits 0, got " +
+      @cli.exit_code_of(forced).to_string() +
+      " err=" +
+      ca_cli_dump(ferr),
+  )
+  assert_true(
+    forced_model.recorded_count() == 1,
+    msg="--force regenerates the page",
+  )
+  assert_true(
+    ca_cli_page_text(files2) == expected,
+    msg="--force overwrites the manual edit under the new protocol",
+  )
+  let state_forced = ca_cli_state_text(files2)
+  assert_true(
+    state_forced.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="forced run records the new token: " + state_forced,
+  )
+  forced_session.close()
+  // generate over the pre-C2 combined token without manual edits: warn + regenerate.
+  ca_cli_replace_file(
+    files2,
+    ".moonwiki/state.json",
+    ca_cli_rewrite_state_token(state_forced, old_token),
+  )
+  let (gen_session, gen_model) = ca_cli_session(rfs, body)
+  let (gio, _gout, gerr) = @cli.capturing_stdio()
+  let gen = @cli.run_generate_persist_fake(
+    ca_cli_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible",
+    ]),
+    gen_session,
+    fs2,
+    gio,
+  )
+  assert_true(
+    @cli.exit_code_of(gen) == 0,
+    msg="pre-C2 retired-state generate exits 0, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      ca_cli_dump(gerr),
+  )
+  assert_true(
+    gen_model.recorded_count() == 1,
+    msg="generate regenerates the page",
+  )
+  assert_true(
+    ca_cli_lines_contain(
+      gerr,
+      "warning: workspace state protocol " +
+      old_token +
+      " is retired; regenerating all pages under " +
+      new_token,
+    ),
+    msg="generate retirement warning names both tokens: " + ca_cli_dump(gerr),
+  )
+  assert_true(
+    ca_cli_page_text(files2) == expected,
+    msg="generate refreshed the page to expected/overview.md",
+  )
+  let state_gen = ca_cli_state_text(files2)
+  assert_true(
+    state_gen.contains("\"prompt_version\":\"" + new_token + "\""),
+    msg="generate wrote the new token: " + state_gen,
+  )
+  gen_session.close()
 }
 
 ///|

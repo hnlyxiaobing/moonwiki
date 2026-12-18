@@ -1,11 +1,17 @@
 // ADR-017 source-citation-ratio gate tests for app:usecases.
 //
 // Pure helper tests plus end-to-end generate / update / update_incremental
-// coverage over a dedicated deterministic fixture: 12 source files under
-// `src/` and 8 documentation files under `docs/`, all cited by the page, so the
-// aggregate gate sees exactly 12/20 = 6000 bps (denominator 20 >= 10, not
-// waived). Claimed page text never contains paths or line numbers; the renderer
-// injects citations.
+// coverage over a dedicated deterministic fixture.
+//
+// ADR-014 C2: the Module page now receives the system-injected file diagram
+// whose evidence ids are real first-line chunks of the page scope, so those
+// citations also count in the ADR-017 source-ratio metrics. The fixture is
+// 6 source files under `pkg/src/` and 4 documentation files under `pkg/docs/`:
+// all 10 chunkable files are cited once by claims and the system diagram
+// repeats the same 10 files (6 source + 4 non-source), so the aggregate gate
+// still sees exactly 12/20 = 6000 bps (denominator 20 >= 10, not waived).
+// Claimed page text never contains paths or line numbers; the renderer injects
+// citations.
 
 ///|
 fn cg_file(path : String, content : String) -> @spi.FakeFile {
@@ -18,7 +24,7 @@ fn cg_fixture_files() -> Array[@spi.FakeFile] {
     cg_file("pkg/moon.mod", "name = \"cg/fixture\"\nversion = \"0.1.0\"\n"),
   ]
   let mut i = 1
-  while i <= 12 {
+  while i <= 6 {
     let n = i.to_string()
     files.push(
       cg_file(
@@ -29,7 +35,7 @@ fn cg_fixture_files() -> Array[@spi.FakeFile] {
     i = i + 1
   }
   i = 1
-  while i <= 7 {
+  while i <= 4 {
     let n = i.to_string()
     files.push(
       cg_file(
@@ -87,8 +93,8 @@ fn cg_options(run_id : String) -> @usecases.GenerateOptions {
 }
 
 ///|
-/// Collect distinct evidence ids offered for `src/` and `docs/` paths in the
-/// rendered user prompt, in first-seen order.
+/// Collect distinct evidence ids offered for every `pkg/` path in the rendered
+/// user prompt, in first-seen order (manifest included; ADR-014 C2 fixture).
 fn cg_claim_ids(user : String) -> Array[String] {
   let out : Array[String] = []
   for raw in user.split("\n") {
@@ -109,7 +115,7 @@ fn cg_claim_ids(user : String) -> Array[String] {
     if id.length() == 0 {
       continue
     }
-    if !(path.has_prefix("pkg/src/") || path.has_prefix("pkg/docs/")) {
+    if !path.has_prefix("pkg/") {
       continue
     }
     let mut seen = false

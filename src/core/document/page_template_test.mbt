@@ -383,3 +383,190 @@ test "template merges duplicate H2 sections at their first position" {
     msg="merged content keeps first-appearance order and position",
   )
 }
+
+///|
+test "template injects the system diagram as the first block of the anchored section" {
+  // ADR-008 C2 / ADR-014: the system diagram is the main diagram, anchored at
+  // the fixed section of the kind; model diagrams stay as supplementary ones.
+  let page = template_page(
+    "architecture/demo",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Arch\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"架构概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"overview body\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"组件边界\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖方向\"}," +
+    "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  X[\\\"model\\\"] --> Y[\\\"extra\\\"]\",\"evidence_ids\":[\"ev_model\"]}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}",
+  )
+  let diagram = @document.SystemDiagram::make(
+    "flowchart TD\n  A[\"pkg_a\"] --> B[\"pkg_b\"]",
+    ["ev_sys", "ev_sys2"],
+  )
+  let templated = match
+    @document.apply_page_template(
+      page,
+      @document.DocKind::Architecture,
+      system_diagram=diagram,
+    ) {
+    Ok(p) => p
+    Err(e) => abort("template failed: " + e.message())
+  }
+  let second = match
+    @document.apply_page_template(
+      page,
+      @document.DocKind::Architecture,
+      system_diagram=diagram,
+    ) {
+    Ok(p) => p
+    Err(e) => abort("template failed: " + e.message())
+  }
+  assert_true(
+    templated == second,
+    msg="system diagram injection is deterministic",
+  )
+  let rendered = templated.render_body()
+  assert_true(
+    rendered.contains(
+      "## 架构概览\n\n```mermaid\nflowchart TD\nA[\"pkg_a\"] --> B[\"pkg_b\"]\n```",
+    ),
+    msg="system diagram is the first content block of 架构概览: " + rendered,
+  )
+  assert_true(
+    rendered.contains(
+      "```mermaid\nflowchart TD\nX[\"model\"] --> Y[\"extra\"]\n```",
+    ),
+    msg="model diagram is preserved as a supplementary diagram: " + rendered,
+  )
+  assert_true(
+    rendered.split("```mermaid").collect().length() == 3,
+    msg="anchor system diagram plus model supplemental diagram are both present: " +
+      rendered,
+  )
+  // The injected Mermaid block carries exactly the supplied evidence ids.
+  let mut found_system = false
+  for block in templated.blocks() {
+    match block {
+      @document.Block::Mermaid(mermaid) =>
+        if mermaid.diagram().source() ==
+          "flowchart TD\nA[\"pkg_a\"] --> B[\"pkg_b\"]\n" {
+          found_system = true
+          assert_true(
+            mermaid.evidence_ids().length() == 2 &&
+            mermaid.evidence_ids()[0] == "ev_sys" &&
+            mermaid.evidence_ids()[1] == "ev_sys2",
+            msg="system diagram keeps its real evidence ids",
+          )
+        }
+      _ => ()
+    }
+  }
+  assert_true(found_system, msg="system diagram block exists")
+}
+
+///|
+test "template anchors system diagrams per DocKind and skips other kinds" {
+  let cases : Array[(@document.DocKind, String, String?)] = [
+    (@document.DocKind::Module, "modules/core", Some("定位与职责")),
+    (@document.DocKind::Layer, "layers/core", Some("定位与职责")),
+    (@document.DocKind::Flow, "flows/run", Some("流程概述")),
+    (@document.DocKind::Api, "api/sdk", Some("接口概览")),
+    (@document.DocKind::Overview, "overview", None),
+    (@document.DocKind::Config, "config/app", None),
+  ]
+  let diagram = @document.SystemDiagram::make(
+    "flowchart TD\n  A[\"a\"] --> B[\"b\"]",
+    ["ev_sys"],
+  )
+  for (kind, page_id, anchor) in cases {
+    let body = "{\"type\":\"heading\",\"level\":1,\"text\":\"Title\"}," +
+      "{\"type\":\"toc\"}," +
+      "{\"type\":\"paragraph\",\"text\":\"body\"}"
+    let page = template_page(page_id, body)
+    let templated = match
+      @document.apply_page_template(page, kind, system_diagram=diagram) {
+      Ok(p) => p
+      Err(e) => abort("template failed: " + e.message())
+    }
+    let rendered = templated.render_body()
+    match anchor {
+      Some(section) =>
+        assert_true(
+          rendered.contains(
+            "## " +
+            section +
+            "\n\n```mermaid\nflowchart TD\nA[\"a\"] --> B[\"b\"]\n```",
+          ),
+          msg=kind.to_string() +
+            " injects the main system diagram into " +
+            section +
+            ": " +
+            rendered,
+        )
+      None =>
+        assert_true(
+          !rendered.contains("```mermaid"),
+          msg=kind.to_string() +
+            " has no anchored section and must not inject a system diagram: " +
+            rendered,
+        )
+    }
+  }
+}
+
+///|
+test "template ignores an invalid or evidence-less system diagram without failing" {
+  let page = template_page(
+    "modules/core",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"Core\"}," +
+    "{\"type\":\"toc\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"position\"}",
+  )
+  let invalid = @document.SystemDiagram::make("notADiagram\n  A --> B", [
+    "ev_sys",
+  ])
+  let invalid_templated = match
+    @document.apply_page_template(
+      page,
+      @document.DocKind::Module,
+      evidence_id="ev_fallback",
+      system_diagram=invalid,
+    ) {
+    Ok(p) => p
+    Err(e) => abort("invalid system diagram must not fail: " + e.message())
+  }
+  let invalid_rendered = invalid_templated.render_body()
+  assert_true(
+    !invalid_rendered.contains("notADiagram"),
+    msg="invalid system diagram source is not injected: " + invalid_rendered,
+  )
+  assert_true(
+    invalid_rendered.contains("```mermaid"),
+    msg="existing fallback skeleton still applies when the system diagram is unusable",
+  )
+  let no_evidence = @document.SystemDiagram::make(
+    "flowchart TD\n  A[\"a\"] --> B[\"b\"]",
+    [],
+  )
+  let no_evidence_templated = match
+    @document.apply_page_template(
+      page,
+      @document.DocKind::Module,
+      system_diagram=no_evidence,
+    ) {
+    Ok(p) => p
+    Err(e) =>
+      abort("empty-evidence system diagram must not fail: " + e.message())
+  }
+  let no_evidence_rendered = no_evidence_templated.render_body()
+  assert_true(
+    !no_evidence_rendered.contains("A[\"a\"]"),
+    msg="evidence-less system diagram is never injected: " +
+      no_evidence_rendered,
+  )
+  assert_true(
+    no_evidence_rendered.contains("```mermaid"),
+    msg="fallback skeleton applies when no system diagram evidence exists",
+  )
+}

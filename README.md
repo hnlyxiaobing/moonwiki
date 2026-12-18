@@ -13,9 +13,9 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 多数 AI 文档工具以在线问答体验为中心，而 MoonWiki 解决的是另一个问题：产出团队可以**提交、评审并持续与代码保持同步**的 Wiki 页面。
 
 - **引用可核对契约（ADR-010）** —— 核心以 `evidence_id` 白名单约束引用；PageJson 是唯一发布协议，系统渲染为 `[path:Lstart-Lend](...#Lstart-Lend)` 可见来源（`code`/`list` 等每个带证据 block 都有来源行，正文不出现裸 evidence id），并由产物级审计 `validate_rendered_citations` 逐 token / 逐 block / 全局覆盖校验标签、行号与 anchor；`mw validate` 与 `--strict` 均复跑同一审计。`--output-format markdown` 已退役（exit 2）。
-- **确定性控制面** —— 页面结构、导航、范围与预算均由确定性代码计算，只有页面正文由模型生成。
+- **确定性控制面** —— 页面结构、导航、范围与预算均由确定性代码计算，只有页面正文由模型生成；页内主系统图由系统按依赖/文件图注入锚定章节（Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览）并绑定真实文件 chunk 引用（ADR-008 C2 / ADR-014），模型图仅作补充图且必须带 evidence_id。
 - **成本可控** —— 每次模型尝试都先按最坏情况预留预算，结束后再结算；可用 `--max-tokens` / `--max-cost` 设置单次运行的硬上限（`--max-cost` 需价格表）。
-- **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；`update` 会保留人工修改并标记待复核（`needs_review` / `pending_regeneration` / 报告 warnings），`generate` 在已有 state 时也会保留人工修改并告警，`--force` 可覆盖；若 state 来自已退役的旧协议（`page-json@1` / `markdown-fallback@1`），无人工修改时自动全量重生成并告警，存在人工修改时须显式 `--force`（否则 exit 2，模型 0 调用、人工内容保留）。
+- **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；`update` 会保留人工修改并标记待复核（`needs_review` / `pending_regeneration` / 报告 warnings），`generate` 在已有 state 时也会保留人工修改并告警，`--force` 可覆盖；若 state 来自已退役的旧协议（`page-json@1` / `page-json@1+citation-render@1` / `markdown-fallback@1`），无人工修改时自动全量重生成并告警，存在人工修改时须显式 `--force`（否则 exit 2，模型 0 调用、人工内容保留）。
 - **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
 完整的产品与架构论证见 [docs/product-spec.md](docs/product-spec.md) 与 [docs/system-architecture.md](docs/system-architecture.md)。
@@ -170,7 +170,7 @@ mw search "parse toml"
 $env:TEMP = Join-Path $env:LOCALAPPDATA "Temp\mw-demo"; $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize   # 期望 11 passed
-moon test -p src/cli -f "*citation acceptance*" --no-parallelize            # 期望 8 passed
+moon test -p src/cli -f "*citation acceptance*" --no-parallelize            # 期望 9 passed
 ```
 
 固定输入在 [`scripts/testdata/citation_acceptance/`](scripts/testdata/citation_acceptance/README.md)：`repo/` 是 8 个 eligible 文件的演示仓库，`replay/overview.json` 是固定的 PageJson 响应，`expected/overview.md`（96 行 / 6,232 字节）是期望页面；命令与完整断言见 [`EXPECTED.md`](scripts/testdata/citation_acceptance/EXPECTED.md)。默认 `generate` 的产出与期望页面逐字节一致，关键片段如下：
@@ -193,7 +193,7 @@ Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之�
 **来源**：[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 ```
 
-要点：`src/ledger.mbt` 被默认 8,000 字节预算切成 `#L1-L11` 与 `#L12-L18` 两块，因此引用标签恒为 `src/ledger.mbt:L12-L18`、相对锚点恒为 `#L12-L18`；`claim`/`callout` 行内引用与 `**代码来源**`/`**列表来源**`/`**本节来源**` 等块级来源均可见；渲染后的可见正文不出现裸 evidence id 或裸 `#Lx-Ly` 锚点文本（合法链接目标除外）。离线测试同时覆盖 4 个 `citation_*` 审计负例、`mw validate` / `--strict` 篡改 exit 6、`--output-format markdown` exit 2、旧协议 state 自动重生成与人工修改 `--force` 门。
+要点：`src/ledger.mbt` 被默认 8,000 字节预算切成 `#L1-L11` 与 `#L12-L18` 两块，因此引用标签恒为 `src/ledger.mbt:L12-L18`、相对锚点恒为 `#L12-L18`；`claim`/`callout` 行内引用与 `**代码来源**`/`**列表来源**`/`**本节来源**` 等块级来源均可见；渲染后的可见正文不出现裸 evidence id 或裸 `#Lx-Ly` 锚点文本（合法链接目标除外）。离线测试同时覆盖 4 个 `citation_*` 审计负例、`mw validate` / `--strict` 篡改 exit 6、`--output-format markdown` exit 2、旧协议 state（含上一版组合 token `page-json@1+citation-render@1`）自动重生成与人工修改 `--force` 门。
 
 完整 CLI 演示（需要已按上方“快速开始”配置模型；会发起模型调用）：把夹具复制成临时 Git 仓库，生成后跑严格校验，期望 `validate --strict` exit 0：
 
@@ -260,14 +260,14 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 
 ### 产物
 
-`wiki/` 下包含树形页面（如 `overview/overview.md`、`modules/<pkg>/...`，正文为 PageJson 模板 → 渲染 → 审计通过后的产物）、`SUMMARY.md`、目录索引页、`report.json`、`coverage.md`、`coverage.json`（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`（`prompt_version = page-json@1+citation-render@1`）、`scope.json`、`ir/`（模板化 PageIr 侧车，`mw validate` 据此复跑引用审计与契约）与 BM25 chunk 索引（`index/chunks.jsonl` + `manifest.json`）。`generate`/`update` 通过 `.moonwiki/txn/` 发布事务写入产物（运行期目录），`state.json` 作为 terminal marker 最后提交；被扣留页面只写占位 Markdown、不写 IR 侧车。
+`wiki/` 下包含树形页面（如 `overview/overview.md`、`modules/<pkg>/...`，正文为 PageJson 模板 → 渲染 → 审计通过后的产物）、`SUMMARY.md`、目录索引页、`report.json`、`coverage.md`、`coverage.json`（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`（`prompt_version = page-json@1+citation-render@1+structure@2`）、`scope.json`、`ir/`（模板化 PageIr 侧车，`mw validate` 据此复跑引用审计与契约）与 BM25 chunk 索引（`index/chunks.jsonl` + `manifest.json`）。`generate`/`update` 通过 `.moonwiki/txn/` 发布事务写入产物（运行期目录），`state.json` 作为 terminal marker 最后提交；被扣留页面只写占位 Markdown、不写 IR 侧车。
 
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0；`scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分。
-- 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；仍一包一页，根清单仓库不额外产出独立 Architecture 页），但普通仓库只在命中确定性信号时生成文档信号页，且其优先级最低、页数收缩时先被丢弃；thin 包合并与包可见性已实现，厚包拆分、长文档分块与结构图强编排（C2）未完成。空壳页已由 blocking `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放（`min_chars_for_available_sources`）。
+- 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；仍一包一页，根清单仓库不额外产出独立 Architecture 页），但普通仓库只在命中确定性信号时生成文档信号页，且其优先级最低、页数收缩时先被丢弃；thin 包合并与包可见性已实现，厚包拆分、长文档分块与性能第二批未完成；结构图升主图（ADR-008 C2 / ADR-014）已落地：Architecture 依赖/文件图、Module/Layer/Flow/Api 文件图在模板阶段注入锚定必需章节并绑定真实 chunk 证据，Architecture 锚定章节缺带证据图由 additive blocking code `contract_missing_system_diagram` 阻断。空壳页已由 blocking `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放（`min_chars_for_available_sources`）。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。PageJson 中单个非法 Mermaid 走单图降级（`callout` + 原文 `text` 块 + warning），不再整页扣留；其余解析错误、臆造 evidence id 或降级后仍不满足契约依旧扣留。`--source-links remote` 因 CLI 未注入 commit/remote base 会被拒绝（API 层可用）；`--scope changed` 目前等价于全仓 `auto`（显式告警）。
-- 引用审计已知边界：`mw validate` 由页面形状推断 resolver（仅裸 label → `none`，含引用链接 → `relative`），remote 链接与混合形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接（视为导航；带 `:L`/`#L` 的伪造引用仍拒）；正文出现 `#L<digit>` 形状文本会触发 `citation_id_leaked`；审计不单独强制页首/节末来源行存在（只强制逐 block 可见来源与全局覆盖）；手工修改若删改引用，`validate --strict` 可能报 `citation_missing` 等。旧协议 state（`page-json@1`/`markdown-fallback@1`）不会被静默沿用：无人工修改自动重生成，有人工修改需 `--force`（否则 exit 2）。审计性能与大规模页面未基准。
+- 引用审计已知边界：`mw validate` 由页面形状推断 resolver（仅裸 label → `none`，含引用链接 → `relative`），remote 链接与混合形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接（视为导航；带 `:L`/`#L` 的伪造引用仍拒）；正文出现 `#L<digit>` 形状文本会触发 `citation_id_leaked`；审计不单独强制页首/节末来源行存在（只强制逐 block 可见来源与全局覆盖）；手工修改若删改引用，`validate --strict` 可能报 `citation_missing` 等。旧协议 state（`page-json@1`/`page-json@1+citation-render@1`/`markdown-fallback@1`）不会被静默沿用：无人工修改自动重生成，有人工修改需 `--force`（否则 exit 2）。审计性能与大规模页面未基准。
 - `.moonwiki/index/` 只导出 chunk 语料 + manifest，不是预构建倒排索引；`mw search` 每次从源码重建，`--json` 只返回摘要；分词为语言无关（无中文分词/词干化）。
 - VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；非 Git 本地目录当前 exit 7；embedding/hybrid 推迟到 v0.2（`--embed` 拒绝）；真实模型在新协议下的页面质量、契约通过率、引用行号准确率与审计通过率、真实故障矩阵、企业代理/CA 等仍为 `unverified`。完整清单见 [项目状态](docs/project-status.md)。
 

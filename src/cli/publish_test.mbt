@@ -423,7 +423,7 @@ test "the update path's recovery seam succeeds on a clean workspace" {
 /// A minimal canonical-shaped schema-v1 state document (test fixture only).
 /// It intentionally records the historical `page-json@1` token so upgrade and
 /// retired-protocol-gate paths can be exercised; new state only writes the
-/// current `page-json@1+citation-render@1` token.
+/// current `page-json@1+citation-render@1+structure@2` token.
 fn pub_min_state_json() -> String {
   "{\"schema_version\":1,\"commit\":null,\"snapshot_id\":\"snap-1\"," +
   "\"last_complete_commit\":null,\"complete\":false," +
@@ -464,9 +464,10 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
     msg="a full fake generate claims complete=true: " + state_text,
   )
   assert_true(state.pages.length() > 0, msg="every generated page is recorded")
+  // ADR-013/ADR-014: current protocol token includes structure@2.
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="default PageJson generate records the citation-render protocol token: " +
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="default PageJson generate records the combined protocol token: " +
       state_text,
   )
   assert_true(
@@ -660,8 +661,8 @@ test "default generate publishes PageJson state and renders JSON pages without f
     Err(e) => abort("published state must decode: " + e.message())
   }
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="default generate records the combined PageJson + citation-render protocol: " +
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="default generate records the combined protocol token including structure@2: " +
       state_text,
   )
   assert_true(
@@ -743,8 +744,8 @@ test "real generate publishes a canonical state file alongside the report and in
     msg="the on-disk state is the canonical form",
   )
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="the on-disk state records the combined PageJson + citation-render protocol",
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="the on-disk state records the combined protocol token including structure@2",
   )
   assert_false(
     ac_lines_contain(err, "markdown fallback"),

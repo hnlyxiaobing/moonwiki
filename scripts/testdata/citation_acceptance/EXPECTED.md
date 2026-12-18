@@ -52,7 +52,7 @@ cli:          8 passed, 0 failed
   模型 0 调用、FakeFileSystem 无任何产物；
 - 旧协议 state（`state.prompt_version = "page-json@1"`）：
   * 无人工修改：update 与 generate 均 exit 0、每个计划页重生成（本夹具 1 页 → 1 次模型调用）、
-    stderr 告警含旧 token 与新 token（`page-json@1+citation-render@1`），state 改写为新 token；
+    stderr 告警含旧 token 与新 token（`page-json@1+citation-render@1+structure@2`），state 改写为新 token；
   * 人工修改旧协议页且未传 `--force`：update 与 generate 均 exit 2、模型 0 调用、
     stderr 要求 `--force` 并说明旧协议已退役、人工页面内容与旧 state 原样保留；
   * 传 `--force`：exit 0、重生成覆盖人工页、页面 == `expected/overview.md`、state 写新 token；

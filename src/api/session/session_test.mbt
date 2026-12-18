@@ -556,8 +556,8 @@ test "default JSON generate sends schema and records page-json state protocol" {
     Err(e) => abort("state build failed: " + e.message())
   }
   assert_true(
-    state.prompt_version == "page-json@1+citation-render@1",
-    msg="state prompt_version records the combined PageJson + citation-render protocol",
+    state.prompt_version == "page-json@1+citation-render@1+structure@2",
+    msg="state prompt_version records the combined protocol token including structure@2 (ADR-013/014)",
   )
   assert_true(
     state.prompt_version == @session.workspace_state_prompt_version,

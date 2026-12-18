@@ -23,6 +23,8 @@ pub fn layer_flow_diagram(PackageGraph, Int32) -> String
 
 pub fn package_dependency_diagram(PackageGraph, Int32) -> String
 
+pub fn package_edge_diagram(Array[String], Array[(String, String)]) -> String
+
 pub fn package_file_diagram(String, Array[String], Int32) -> String
 
 pub fn skipped_package_manifests(@model.Snapshot) -> Array[(String, String)]

@@ -522,6 +522,9 @@ fn contract_distinct_sources(
 /// - a kind that requires diagrams has at least `min_diagrams` Mermaid blocks,
 ///   and every Mermaid block carries at least one evidence id (a diagram
 ///   without a source is blocking for every kind);
+/// - an Architecture page also carries at least one evidence-bearing Mermaid
+///   diagram inside its anchored required section `架构概览`
+///   (`ContractMissingSystemDiagram`, ADR-008 C2 / ADR-014);
 /// - at least `min_sources` distinct sources are cited (paths resolved through
 ///   `evidence` when supplied, distinct evidence ids otherwise); when the
 ///   caller supplies `available_sources` below that target (a small page scope
@@ -559,6 +562,36 @@ pub fn validate_page_contract(
   let mut current_section = ""
   let mut diagram_count = 0
   let mut has_toc = false
+  let required_sections = doc_kind.required_sections()
+  let sections = contract_sections(page)
+  // ADR-008 C2 / ADR-014: an Architecture page must carry at least one
+  // evidence-bearing Mermaid diagram inside its anchored section `架构概览`
+  // (either the injected system diagram or a supplementary model diagram).
+  if doc_kind == Architecture {
+    let mut anchor_grounded = false
+    for section in sections {
+      if heading_matches_required(section.title, "架构概览") {
+        for block in section.blocks {
+          match block {
+            Mermaid(mermaid) =>
+              if mermaid.evidence_ids().length() > 0 {
+                anchor_grounded = true
+              }
+            _ => ()
+          }
+        }
+      }
+    }
+    if !anchor_grounded {
+      errors.push(
+        ValidationIssue::make(
+          ContractMissingSystemDiagram,
+          "sections",
+          "architecture page requires at least one evidence-bearing Mermaid diagram in the anchored section 架构概览",
+        ),
+      )
+    }
+  }
   let blocks = page.blocks()
   let mut block_index = 0
   while block_index < blocks.length() {
@@ -591,8 +624,6 @@ pub fn validate_page_contract(
     }
     block_index = block_index + 1
   }
-  let required_sections = doc_kind.required_sections()
-  let sections = contract_sections(page)
   let appendix_title = appendix_section_title()
   let mut appendix_count = 0
   let mut first_appendix = -1

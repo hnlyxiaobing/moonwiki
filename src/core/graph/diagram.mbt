@@ -178,6 +178,55 @@ pub fn layer_flow_diagram(graph : PackageGraph, max_nodes : Int32) -> String {
 }
 
 ///|
+/// Deterministic edge diagram for an explicit, caller-ordered node and edge
+/// list (ADR-014 C2 system diagram). Labels are sanitized with `diagram_label`;
+/// node ids are positional (`N0`, `N1`, ...) and edges whose endpoints are not
+/// in `nodes` are skipped. The caller is responsible for passing a
+/// deterministic, evidence-backed node/edge list.
+pub fn package_edge_diagram(
+  nodes : Array[String],
+  edges : Array[(String, String)],
+) -> String {
+  let lines : Array[String] = ["flowchart TD"]
+  let mut i = 0
+  while i < nodes.length() {
+    let root = nodes[i]
+    let label = if root.length() == 0 {
+      "repository_root"
+    } else {
+      diagram_label(root)
+    }
+    lines.push("  N" + i.to_string() + "[\"" + label + "\"]")
+    i = i + 1
+  }
+  if nodes.length() == 0 {
+    lines.push("  N0[\"empty_graph\"]")
+  }
+  for edge in edges {
+    let mut from_idx = -1
+    let mut to_idx = -1
+    let mut j = 0
+    while j < nodes.length() {
+      if nodes[j] == edge.0 {
+        from_idx = j
+      }
+      if nodes[j] == edge.1 {
+        to_idx = j
+      }
+      j = j + 1
+    }
+    if from_idx >= 0 && to_idx >= 0 {
+      lines.push("  N" + from_idx.to_string() + " --> N" + to_idx.to_string())
+    }
+  }
+  let mut out = ""
+  for line in lines {
+    out = out + line + "\n"
+  }
+  out
+}
+
+///|
 /// Deterministic module-file diagram for one package root: the root connects
 /// to up to `max_files` repository files below it (sorted code-unit order).
 pub fn package_file_diagram(

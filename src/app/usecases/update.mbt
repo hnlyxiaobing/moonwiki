@@ -321,6 +321,9 @@ pub fn[
             InvalidInput("missing context for planned page: " + root_str),
           )
       }
+      for note in page_ctx.diagram_warnings {
+        warnings.push(page_label(page_plan) + ": " + note)
+      }
       let reserve_id_base = base.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
@@ -455,6 +458,7 @@ pub fn[
               diagram_source=structure_diagram_for_page(
                 graph, snapshot, page_plan,
               ),
+              system_diagram?=page_ctx.system_diagram,
             ) {
             Ok(value) => value
             Err(reason) => {
@@ -918,12 +922,14 @@ fn build_update_report(
 /// Page-generation protocol version recorded in state and in the per-page
 /// generation fingerprint. It combines the PageIr schema version
 /// (`page-json@1`) with the citation rendering contract version
-/// (`citation-render@1`, ADR-010 §G) and equals
+/// (`citation-render@1`, ADR-010 §G) and the page structure version
+/// (`structure@2`, ADR-013/ADR-014) and equals
 /// `@document.OutputFormat::PageJson.protocol_version()`. The api state module
 /// re-exports this value as the state prompt version, so a page from an older
-/// protocol (`page-json@1` or `markdown-fallback@1`) can never keep the same
-/// fingerprint and be preserved silently.
-pub let page_protocol_version : String = "page-json@1+citation-render@1"
+/// protocol (`page-json@1`, `page-json@1+citation-render@1` or
+/// `markdown-fallback@1`) can never keep the same fingerprint and be preserved
+/// silently.
+pub let page_protocol_version : String = @document.OutputFormat::PageJson.protocol_version()
 
 ///|
 /// Index schema version recorded with a generation (product-spec section 8.4).
@@ -1009,7 +1015,8 @@ pub fn page_generation_fingerprint(
 
 ///|
 /// Page protocol token for an output format: `PageJson` is the sole publish
-/// protocol and carries `page-json@1+citation-render@1` (ADR-010 §G).
+/// protocol and carries `page-json@1+citation-render@1+structure@2`
+/// (ADR-010 §G, ADR-013/ADR-014).
 /// `OutputFormat::Markdown` keeps only its historical `markdown-fallback@1`
 /// token so old state can be recognised and invalidated; no new run can
 /// produce it.
@@ -1020,8 +1027,9 @@ pub fn page_protocol_version_for(format : @document.OutputFormat) -> String {
 ///|
 /// Format-aware per-page generation fingerprint. The payload is identical to
 /// the JSON default except the protocol token reflects the output format, so
-/// the historical Markdown token and any pre-citation-render `page-json@1`
-/// fingerprint never match the current PageJson fingerprint.
+/// the historical Markdown token and any older `page-json@1` /
+/// `page-json@1+citation-render@1` fingerprint never match the current PageJson
+/// fingerprint.
 pub fn page_generation_fingerprint_for(
   format : @document.OutputFormat,
   model_name : String,
@@ -1100,8 +1108,9 @@ pub fn generation_policy_hash(
 ///|
 /// Format-aware generation-policy hash. The output format's protocol token is
 /// part of the policy identity, so the current PageJson protocol token
-/// (`page-json@1+citation-render@1`) differs from both the historical Markdown
-/// token and any pre-citation-render `page-json@1` policy hash.
+/// (`page-json@1+citation-render@1+structure@2`) differs from the historical
+/// Markdown token and any older `page-json@1` / `page-json@1+citation-render@1`
+/// policy hash.
 pub fn generation_policy_hash_for(
   format : @document.OutputFormat,
   model_name : String,
@@ -2041,6 +2050,9 @@ pub fn[
         Ok(value) => value
         Err(e) => return Err(e)
       }
+      for note in page_ctx.diagram_warnings {
+        warnings.push(page_label(page_plan) + ": " + note)
+      }
       sensitive_stats = sensitive_stats_merge(
         sensitive_stats,
         page_ctx.scan_stats,
@@ -2163,6 +2175,7 @@ pub fn[
               diagram_source=structure_diagram_for_page(
                 graph, snapshot, page_plan,
               ),
+              system_diagram?=page_ctx.system_diagram,
             ) {
             Ok(value) => value
             Err(reason) => {

@@ -435,7 +435,7 @@ fn raw_from_entry(e : @model.FileEntry) -> @inventory.RawFileEntry {
 /// categories and sensitive-path rules. Before this translation existed the
 /// user policy was silently replaced by the defaults, so repository limits and
 /// include/exclude never reached the inventory stage.
-fn build_canonical_snapshot(
+pub fn build_canonical_snapshot(
   handle : @spi.SnapshotHandle,
   source : @spi.Source,
   policy : @spi.InventoryPolicy,
@@ -581,26 +581,38 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
     }
     match git.read(handle, entry.path().to_string(), 1048576) {
       Err(_) =>
-        match record_chunk_skip(skipped, entry.path(), "read_failed") {
+        match record_chunk_skip(skipped, entry.path(), "read-failed") {
           Err(e) => return Err(e)
           Ok(_) => continue
         }
       Ok(view) => {
         let text = decode_text(view.content())
+        // ADR-019 C0: an eligible empty file cannot be chunked; record the
+        // stable `empty-text` category explicitly instead of counting it as an
+        // unbounded/unknown skip.
+        if text.length() == 0 {
+          match record_chunk_skip(skipped, entry.path(), "empty-text") {
+            Err(e) => return Err(e)
+            Ok(_) => continue
+          }
+        }
+        // ADR-019 C0: normalise an empty/unknown language deterministically to
+        // `text` (the index export uses the same helper, so index/generate/
+        // search produce identical chunks for the same file).
+        let language = @retrieval.normalize_chunk_language(entry.language())
         // ChunkInput::make takes a RepoPath (first arg) and returns Result
         // because it validates the line range / text invariants; chunk_file is
         // total on a valid input.
         match
           @retrieval.ChunkInput::make(
             entry.path(),
-            entry.language(),
+            language,
             entry.kind(),
             entry.content_hash(),
             text,
           ) {
           Err(_) =>
-            match
-              record_chunk_skip(skipped, entry.path(), "invalid_chunk_input") {
+            match record_chunk_skip(skipped, entry.path(), "chunk-failed") {
               Err(e) => return Err(e)
               Ok(_) => continue
             }
@@ -611,7 +623,7 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
                   chunks.push(c)
                 }
               Err(_) =>
-                match record_chunk_skip(skipped, entry.path(), "chunk_failed") {
+                match record_chunk_skip(skipped, entry.path(), "chunk-failed") {
                   Err(e) => return Err(e)
                   Ok(_) => continue
                 }
@@ -637,6 +649,40 @@ fn record_chunk_skip(
     }
     Err(e) => Err(from_reporting(e))
   }
+}
+
+///|
+/// Aggregate skipped eligible paths into deterministic `(reason, count)` pairs
+/// sorted by reason (ADR-019 C0). Every skipped file is represented so no skip
+/// category is hidden.
+fn skipped_reason_counts(
+  skipped : Array[@reporting.CoverageSkip],
+) -> Array[(String, Int32)] {
+  let reasons : Array[String] = []
+  let counts : Array[Int32] = []
+  for skip in skipped {
+    let reason = skip.reason()
+    let mut found = false
+    let mut i = 0
+    while i < reasons.length() {
+      if reasons[i] == reason {
+        counts[i] = counts[i] + 1
+        found = true
+        break
+      }
+      i = i + 1
+    }
+    if !found {
+      reasons.push(reason)
+      counts.push(1)
+    }
+  }
+  let out : Array[(String, Int32)] = []
+  for i in 0..<reasons.length() {
+    out.push((reasons[i], counts[i]))
+  }
+  out.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+  out
 }
 
 ///|
@@ -708,8 +754,12 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
   }
   match model.complete(request, cancel) {
     Err(e) => {
-      // Release the unused reservation before surfacing the error.
-      let _ = ledger.cancel(reserve_id)
+      // Release the reservation before surfacing the error. ADR-019: a failed
+      // or cancelled attempt has no observable usage, so record it as unknown
+      // (attempt count + reserved tokens/cost) instead of silently treating the
+      // attempt as zero-cost. The pending reserve is still released, keeping
+      // `is_idle` and the budget cap semantics unchanged.
+      let _ = ledger.release_unknown(reserve_id)
       Err(from_spi(e))
     }
     Ok(resp) => {
@@ -723,6 +773,35 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
       let _ = ledger.settle(reserve_id, tokens, cost)
       Ok(resp)
     }
+  }
+}
+
+///|
+/// Build the additive ADR-019 cost/usage accounting breakdown from the per-run
+/// ledger. Never converts unknown-usage attempts into a silent zero: the
+/// unknown counters are propagated verbatim and flip `complete` to false /
+/// `cost_status` to `"unknown"`.
+fn usage_accounting_of(
+  options : GenerateOptions,
+  ledger : @runner.BudgetLedger,
+) -> Result[@reporting.UsageAccounting, UseCaseError] {
+  let committed_tokens = ledger.committed_tokens()
+  let committed_cost_cents = ledger.committed_cost_cents()
+  let estimated_cost_micros = committed_cost_cents * 10000L
+  let price_table_applied = options.pricing_source != None ||
+    options.price_per_1k > 0.0
+  match
+    @reporting.UsageAccounting::make(
+      committed_tokens,
+      committed_cost_cents,
+      estimated_cost_micros,
+      ledger.unknown_attempts(),
+      ledger.unknown_reserved_tokens(),
+      ledger.unknown_reserved_cost_cents(),
+      price_table_applied,
+    ) {
+    Ok(value) => Ok(value)
+    Err(e) => Err(from_reporting(e))
   }
 }
 

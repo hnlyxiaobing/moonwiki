@@ -218,6 +218,8 @@ pub struct IndexManifest {
   complete : Bool
   bm25_index : Bm25IndexInfo?
   commit_reason : String?
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
 }
 pub fn IndexManifest::bm25_index(Self) -> Bm25IndexInfo?
 pub fn IndexManifest::chunk_count(Self) -> Int32
@@ -232,9 +234,12 @@ pub fn IndexManifest::languages(Self) -> ArrayView[String]
 pub fn IndexManifest::make(Int32, String, String?, String, Int32, Int32, Array[String], IndexMode, String?, Bool) -> Result[Self, ReportingError]
 pub fn IndexManifest::repo_url(Self) -> String
 pub fn IndexManifest::schema_version(Self) -> Int32
+pub fn IndexManifest::skipped_files(Self) -> Int32
+pub fn IndexManifest::skipped_reasons(Self) -> Array[(String, Int32)]
 pub fn IndexManifest::to_json(Self) -> String
 pub fn IndexManifest::with_bm25_index(Self, Bm25IndexInfo) -> Self
 pub fn IndexManifest::with_commit_reason(Self, String) -> Self
+pub fn IndexManifest::with_skipped_summary(Self, Int32, Array[(String, Int32)]) -> Result[Self, ReportingError]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum IndexMode {
@@ -388,6 +393,7 @@ pub fn Report::thin_packages(Self) -> Array[String]
 pub fn Report::to_json(Self) -> String
 pub fn Report::tool_version(Self) -> String
 pub fn Report::usage(Self) -> Usage
+pub fn Report::usage_accounting(Self) -> UsageAccounting?
 pub fn Report::validation(Self) -> ValidationSummary
 pub fn Report::warning_groups(Self) -> Array[WarningGroup]
 pub fn Report::warnings(Self) -> ArrayView[String]
@@ -420,6 +426,7 @@ pub struct ReportInput {
   deep_packages : Array[String]
   thin_packages : Array[String]
   listed_packages : Array[String]
+  usage_accounting : UsageAccounting?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
@@ -429,6 +436,7 @@ pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
 pub fn ReportInput::with_scope_summary(Self, Bool, Array[String], Array[String], Array[String]) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
 pub fn ReportInput::with_symbols(Self, SymbolSummary) -> Self
+pub fn ReportInput::with_usage_accounting(Self, UsageAccounting) -> Self
 
 #derive(Eq, @debug.Debug)
 pub enum ReportingError {
@@ -550,6 +558,28 @@ pub fn Usage::input_tokens(Self) -> Int64
 pub fn Usage::make(Int64, Int64, Int64) -> Result[Self, ReportingError]
 pub fn Usage::output_tokens(Self) -> Int64
 pub fn Usage::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct UsageAccounting {
+  committed_tokens : Int64
+  committed_cost_cents : Int64
+  estimated_cost_micros : Int64
+  unknown_attempts : Int64
+  unknown_reserved_tokens : Int64
+  unknown_reserved_cost_cents : Int64
+  complete : Bool
+  cost_status : String
+}
+pub fn UsageAccounting::committed_cost_cents(Self) -> Int64
+pub fn UsageAccounting::committed_tokens(Self) -> Int64
+pub fn UsageAccounting::complete(Self) -> Bool
+pub fn UsageAccounting::cost_status(Self) -> String
+pub fn UsageAccounting::estimated_cost_micros(Self) -> Int64
+pub fn UsageAccounting::make(Int64, Int64, Int64, Int64, Int64, Int64, Bool) -> Result[Self, ReportingError]
+pub fn UsageAccounting::unknown_attempts(Self) -> Int64
+pub fn UsageAccounting::unknown_reserved_cost_cents(Self) -> Int64
+pub fn UsageAccounting::unknown_reserved_tokens(Self) -> Int64
+pub fn UsageAccounting::zero() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ValidationCategory {

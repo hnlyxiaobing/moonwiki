@@ -17,6 +17,8 @@ import {
 }
 
 // Values
+pub fn build_canonical_snapshot(@spi.SnapshotHandle, @spi.Source, @spi.InventoryPolicy, Array[@inventory.RawFileEntry]) -> Result[@model.Snapshot, UseCaseError]
+
 pub fn canonical_page_id(String) -> String
 
 pub fn citation_gate_failure_error(@reporting.CitationSourceGate) -> UseCaseError
@@ -250,6 +252,8 @@ pub(all) struct GenerateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
 }
 pub fn GenerateReport::accepted_count(Self) -> Int32
 pub fn GenerateReport::failed_count(Self) -> Int32
@@ -318,6 +322,8 @@ pub(all) struct IncrementalUpdateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
 }
 pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
 
@@ -335,6 +341,8 @@ pub(all) struct IndexReport {
   files_eligible : Int32
   partial : Bool
   evidence : Array[@model.Evidence]
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
 }
 
 #derive(Eq, @debug.Debug)
@@ -443,6 +451,8 @@ pub(all) struct UpdateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
 }
 pub fn UpdateReport::regenerated_count(Self) -> Int32
 

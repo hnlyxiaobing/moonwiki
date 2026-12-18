@@ -39,8 +39,8 @@ fn local_scan_error(root : String, failure : LocalFsFailure) -> @spi.SpiError {
 
 ///|
 /// Deterministic language label for a local file: the same extension rules as
-/// the git manifest path, with unknown extensions mapped to `text` (ADR-019 C0
-/// wording: never an empty language).
+/// the git manifest path (ADR-019 C0: [`language_of`] maps unknown extensions
+/// to `text`, so the label is never empty on either path).
 fn local_language_of(path : String) -> String {
   let language = language_of(path)
   if language.length() > 0 {

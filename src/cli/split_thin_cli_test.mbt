@@ -64,10 +64,19 @@ fn st_thick_git() -> @spi.FakeGitAccess {
     st_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     st_file("a-arch/README.md", "# Arch\n\nArchitecture seed package.\n"),
     st_file("a-arch/a.mbt", st_body("arch")),
+    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so
+    // extra source files keep the ADR-017 source-citation ratio above 60%.
+    st_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
+    st_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
+    st_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
     st_file("packages/thick/package.json", "{\"name\":\"thick\"}\n"),
     st_file("packages/thick/README.md", "# Thick\n\nShared summary.\n"),
     st_file("packages/thick/AGENTS.md", "# Agents\n\nShared agent context.\n"),
     st_file("packages/thick/shared.mbt", st_body("shared")),
+    st_file("packages/thick/core1.mbt", "pub fn core1() -> Int { 1 }\n"),
+    st_file("packages/thick/core2.mbt", "pub fn core2() -> Int { 2 }\n"),
+    st_file("packages/thick/core3.mbt", "pub fn core3() -> Int { 3 }\n"),
+    st_file("packages/thick/core4.mbt", "pub fn core4() -> Int { 4 }\n"),
     st_file("packages/thick/alpha/a1.mbt", st_body("alpha1")),
     st_file("packages/thick/alpha/a2.mbt", st_body("alpha2")),
     st_file("packages/thick/alpha/a3.mbt", st_body("alpha3")),
@@ -262,15 +271,21 @@ fn st_thin_git() -> @spi.FakeGitAccess {
     st_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     st_file("a-arch/README.md", "# Arch\n"),
     st_file("a-arch/a.mbt", "pub fn arch() -> Int { 1 }\n"),
+    // ADR-019 C0 fixture migration: extra sources keep the ADR-017 ratio
+    // above 60% now that JSON chunks are retained.
+    st_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
+    st_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
+    st_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
     st_file("packages/small/package.json", "{\"name\":\"small\"}\n"),
     st_file("packages/small/x.mbt", "pub fn x() -> Int { 2 }\n"),
+    st_file("packages/small/x_extra.mbt", "pub fn x_extra() -> Int { 3 }\n"),
   ]
   st_must_spi(@spi.FakeGitAccess::make(files, None, None), "thin git")
 }
 
 ///|
 test "CLI --thin-max-files changes end-to-end planning" {
-  // Default thresholds: packages/small has 2 eligible files -> dedicated page.
+  // Default thresholds: packages/small has 3 eligible files -> dedicated page.
   let inner_default = @spi.RecordingModelProvider::make(st_caps(), st_script(4))
   let session_default = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
@@ -301,7 +316,7 @@ test "CLI --thin-max-files changes end-to-end planning" {
     msg="small package gets a dedicated page under defaults",
   )
   session_default.close()
-  // --thin-max-files 2 makes the 2-file small package thin (merged).
+  // --thin-max-files 3 makes the 3-file small package thin (merged).
   let inner_thin = @spi.RecordingModelProvider::make(st_caps(), st_script(4))
   let session_thin = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
@@ -314,7 +329,7 @@ test "CLI --thin-max-files changes end-to-end planning" {
   let gen2 = @cli.run_generate_persist_fake(
     ac_generate_flags([
       "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
-      "openai-compatible", "--thin-max-files", "2",
+      "openai-compatible", "--thin-max-files", "3",
     ]),
     session_thin,
     fs2,
@@ -326,7 +341,7 @@ test "CLI --thin-max-files changes end-to-end planning" {
   )
   assert_true(
     !st_contains_file(files2, "wiki/modules/packages/small/small.md"),
-    msg="--thin-max-files 2 merges the 2-file package (no dedicated page)",
+    msg="--thin-max-files 3 merges the 3-file package (no dedicated page)",
   )
   session_thin.close()
 }

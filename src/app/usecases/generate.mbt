@@ -242,6 +242,8 @@ pub fn[
       chunks_built: 0,
       warnings: plan_warnings,
       output_format: options.output_format,
+      skipped_files: 0,
+      skipped_reasons: [],
     })
   }
 
@@ -909,6 +911,8 @@ pub fn[
     chunks_built: chunks.length(),
     warnings,
     output_format: options.output_format,
+    skipped_files: skipped_chunks.length(),
+    skipped_reasons: skipped_reason_counts(skipped_chunks),
   })
 }
 
@@ -1878,8 +1882,34 @@ fn build_page_context(
     @retrieval.TokenPolicy::default(),
   )
   let terms = page_query_terms(page_plan, page_id)
+  // ADR-019 Q1: restrict BM25 scoring to the page's declared evidence scope
+  // (skipped paths, page scope and empty-text chunks excluded) instead of
+  // scoring every chunk in the repository. `search_allowed` uses the full-index
+  // statistics so scores/order stay identical to a whole-index search filtered
+  // to these candidates.
+  let candidate_chunks : Array[@retrieval.Chunk] = []
+  let candidate_ids : Array[String] = []
+  for chunk in chunks {
+    if @graph.is_skipped_evidence_path(chunk.path()) {
+      continue
+    }
+    if !path_in_page_scope(plan_result, page_plan, chunk.path()) {
+      continue
+    }
+    if chunk.text().length() == 0 {
+      continue
+    }
+    candidate_chunks.push(chunk)
+    candidate_ids.push(chunk.id())
+  }
   let bm25_scores : @hashmap.HashMap[String, Double] = @hashmap.HashMap([])
-  for hit in @retrieval.search(bm25, query_tokens, bm25.length()) {
+  for
+    hit in @retrieval.search_allowed(
+      bm25,
+      query_tokens,
+      candidate_ids,
+      bm25.length(),
+    ) {
     bm25_scores.set(hit.chunk().id(), hit.score())
   }
   let mut entry_path = ""
@@ -1922,16 +1952,7 @@ fn build_page_context(
   }
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
-  for chunk in chunks {
-    if @graph.is_skipped_evidence_path(chunk.path()) {
-      continue
-    }
-    if !path_in_page_scope(plan_result, page_plan, chunk.path()) {
-      continue
-    }
-    if chunk.text().length() == 0 {
-      continue
-    }
+  for chunk in candidate_chunks {
     let chunk_id = chunk.id()
     let mut score = match bm25_scores.get(chunk_id) {
       Some(value) => value
@@ -4183,6 +4204,11 @@ fn build_report(
   let report_input = match symbol_summary {
     None => report_input
     Some(value) => report_input.with_symbols(value)
+  }
+  // Additive ADR-019 cost/usage accounting: committed vs estimated vs unknown.
+  let report_input = match usage_accounting_of(options, ledger) {
+    Ok(value) => report_input.with_usage_accounting(value)
+    Err(e) => return Err(e)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let r_r = @reporting.Report::make(report_input, snapshot)

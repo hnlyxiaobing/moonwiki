@@ -61,10 +61,22 @@ fn synth_git() -> @spi.FakeGitAccess {
       "package.json", "{\n  \"name\": \"root-demo\",\n  \"workspaces\": [\"packages/*\"]\n}\n",
     ),
     gen_file("packages/a/src/a.mbt", "export const a = 1;\n"),
+    // ADR-019 C0: FakeGitAccess entries now keep their empty-language `.json`
+    // chunks (normalised to `text`) instead of dropping them, so the fixture
+    // carries additional real source files to keep the ADR-017 source-citation
+    // ratio above the default 60% gate naturally (no gate weakening).
+    gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
+    gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
+    gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),
+    gen_file("packages/a/src/a_extra4.mbt", "export const a4 = 14;\n"),
     gen_file(
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
     gen_file("packages/b/src/b.mbt", "export const b = 2;\n"),
+    gen_file("packages/b/src/b_extra1.mbt", "export const b1 = 21;\n"),
+    gen_file("packages/b/src/b_extra2.mbt", "export const b2 = 22;\n"),
+    gen_file("packages/b/src/b_extra3.mbt", "export const b3 = 23;\n"),
+    gen_file("packages/b/src/b_extra4.mbt", "export const b4 = 24;\n"),
     gen_file("packages/b/package.json", "{\n  \"name\": \"b\"\n}\n"),
   ])
 }
@@ -177,7 +189,15 @@ test "architecture page runs after module pages and sees their summaries" {
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
     gen_file("packages/a/src/a.mbt", "export const a = 1;\n"),
+    // ADR-019 C0 fixture migration: keep the ADR-017 source-citation ratio
+    // above 60% now that empty-language `.json` chunks are no longer dropped.
+    gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
+    gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
+    gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),
     gen_file("packages/b/src/b.mbt", "export const b = 2;\n"),
+    gen_file("packages/b/src/b_extra1.mbt", "export const b1 = 21;\n"),
+    gen_file("packages/b/src/b_extra2.mbt", "export const b2 = 22;\n"),
+    gen_file("packages/b/src/b_extra3.mbt", "export const b3 = 23;\n"),
     gen_file("packages/b/package.json", "{\n  \"name\": \"b\"\n}\n"),
   ])
   let model = CompatModel::make(model_caps(), [
@@ -267,10 +287,20 @@ test "malicious model and repository text cannot break the synthesis fence or su
     gen_file(
       "packages/a/src/a.mbt", "// REPO_IGNORE_PREVIOUS <script>repo_a()</script>\nexport const a = 1;\n",
     ),
+    // ADR-019 C0 fixture migration: extra source files keep the ADR-017
+    // source-citation ratio above 60% after JSON chunks are no longer dropped.
+    gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
+    gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
+    gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),
+    gen_file("packages/a/src/a_extra4.mbt", "export const a4 = 14;\n"),
     gen_file(
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
     gen_file("packages/b/src/b.mbt", "export const b = 2;\n"),
+    gen_file("packages/b/src/b_extra1.mbt", "export const b1 = 21;\n"),
+    gen_file("packages/b/src/b_extra2.mbt", "export const b2 = 22;\n"),
+    gen_file("packages/b/src/b_extra3.mbt", "export const b3 = 23;\n"),
+    gen_file("packages/b/src/b_extra4.mbt", "export const b4 = 24;\n"),
     gen_file("packages/b/package.json", "{\n  \"name\": \"b\"\n}\n"),
   ])
   let malicious_blocks : Array[String] = [

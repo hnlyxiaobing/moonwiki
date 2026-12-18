@@ -710,3 +710,31 @@ test "chunk_file recognises up to three leading spaces before ATX" {
     }
   }
 }
+
+///|
+test "normalize_chunk_language maps empty to deterministic text (ADR-019 C0)" {
+  assert_eq(@retrieval.normalize_chunk_language(""), "text")
+  assert_eq(@retrieval.normalize_chunk_language("text"), "text")
+  assert_eq(@retrieval.normalize_chunk_language("moonbit"), "moonbit")
+  assert_eq(@retrieval.DEFAULT_TEXT_LANGUAGE, "text")
+  // The normalised tag produces a valid chunk for an unknown extension file.
+  let input = match
+    @retrieval.ChunkInput::make(
+      fixture_path("notes/a.txt"),
+      @retrieval.normalize_chunk_language(""),
+      @model.FileKind::Other,
+      "sha256:txt",
+      "hello\nworld",
+    ) {
+    Ok(value) => value
+    Err(e) => abort("fixture: normalised input rejected: " + e.message())
+  }
+  match @retrieval.chunk_file(input, @retrieval.ChunkPolicy::default()) {
+    Ok(chunks) => {
+      assert_true(chunks.length() == 1, msg="one chunk")
+      assert_true(chunks[0].language() == "text", msg=chunks[0].language())
+      assert_true(chunks[0].id() == "notes/a.txt#L1-L2", msg=chunks[0].id())
+    }
+    Err(e) => abort("fixture: normalised chunk failed: " + e.message())
+  }
+}

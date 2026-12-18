@@ -207,3 +207,80 @@ test "BudgetLedger is_idle only tracks pending reserves (ICR fix)" {
   let _ = ledger.reserve("b", 5, 0)
   assert_true(!ledger.is_idle(), msg="pending reserve after settle is busy")
 }
+
+///|
+/// ADR-019 budget/cost accuracy: a failed attempt whose usage is unknown is
+/// released from pending (so is_idle / caps stay unchanged) but recorded in the
+/// unknown counters instead of silently becoming zero.
+test "BudgetLedger release_unknown records unknown usage and still releases pending" {
+  let caps = @runner.BudgetCaps::unlimited()
+  let ledger = @runner.BudgetLedger::make(caps)
+  let _ = must_reserve(ledger, "attempt-1", 100, 25)
+  let _ = must_reserve(ledger, "attempt-2", 40, 10)
+  assert_eq(ledger.pending_count(), 2)
+  match ledger.release_unknown("attempt-1") {
+    Ok(_) => ()
+    Err(e) => abort("release_unknown failed: " + e.message())
+  }
+  assert_eq(ledger.pending_count(), 1)
+  assert_true(ledger.unknown_attempts() == 1L, msg="one unknown attempt")
+  assert_true(
+    ledger.unknown_reserved_tokens() == 100L,
+    msg="reserved tokens recorded as unknown",
+  )
+  assert_true(
+    ledger.unknown_reserved_cost_cents() == 25L,
+    msg="reserved cost recorded as unknown",
+  )
+  // A successful attempt after an unknown one still commits normally; the
+  // unknown counters are independent of committed totals.
+  let _ = ledger.settle("attempt-2", 30, 8)
+  assert_true(ledger.committed_tokens() == 30L, msg="success committed")
+  assert_true(ledger.committed_cost_cents() == 8L, msg="success cost committed")
+  assert_true(ledger.unknown_attempts() == 1L, msg="unknown unchanged")
+  assert_true(ledger.is_idle(), msg="no pending reserves leaked")
+  assert_true(ledger.pending_tokens() == 0L, msg="pending tokens released")
+  // Releasing an absent id is an explicit error, not a panic.
+  match ledger.release_unknown("ghost") {
+    Err(_) => ()
+    Ok(_) => abort("unknown id must be rejected")
+  }
+  assert_true(
+    ledger.unknown_attempts() == 1L,
+    msg="failed release has no effect",
+  )
+}
+
+///|
+/// ADR-019: expected failure path must stay under the existing cap口径; a
+/// released unknown reserve no longer blocks new reserves.
+test "BudgetLedger unknown reserve release does not alter cap checks" {
+  let caps = @runner.BudgetCaps::make(100L, 0L)
+  let ledger = @runner.BudgetLedger::make(caps)
+  let _ = must_reserve(ledger, "a", 100, 0)
+  match ledger.release_unknown("a") {
+    Ok(_) => ()
+    Err(e) => abort("release_unknown failed: " + e.message())
+  }
+  assert_true(ledger.is_idle(), msg="released")
+  assert_true(ledger.unknown_reserved_tokens() == 100L, msg="recorded unknown")
+  // cap still applies to committed+pending: a 100-token reserve fits again.
+  let _ = must_reserve(ledger, "b", 100, 0)
+  match ledger.reserve("c", 1, 0) {
+    Err(_) => ()
+    Ok(_) => abort("cap must still reject over-limit reserve")
+  }
+}
+
+///|
+fn must_reserve(
+  ledger : @runner.BudgetLedger,
+  id : String,
+  tokens : Int64,
+  cost_cents : Int64,
+) -> @runner.Reserve {
+  match ledger.reserve(id, tokens, cost_cents) {
+    Ok(value) => value
+    Err(e) => abort("reserve fixture failed: " + e.message())
+  }
+}

@@ -230,7 +230,58 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   if cancel.is_cancelled() {
     return Err(@spi.Cancelled)
   }
+  // ADR-019 G-HANDOFF: reuse an already-prepared local Git snapshot with the
+  // same (repo_dir, resolved commit, subdir, policy_hash) key. This makes a
+  // `mw generate`/`update` followed by `export_index` in the same session reuse
+  // the snapshot instead of running `ls-tree` again, without adding a new
+  // prepared entry or changing snapshot_id determinism.
+  match
+    find_cached_local_snapshot(
+      self,
+      repo_dir,
+      commit,
+      subdir,
+      policy.policy_hash(),
+    ) {
+    Some(prepared) =>
+      match @spi.SnapshotHandle::make(prepared.id) {
+        Ok(handle) => return Ok(handle)
+        Err(e) => return Err(e)
+      }
+    None => ()
+  }
   snapshot_from_commit(self, repo_dir, commit, subdir, policy, cancel)
+}
+
+///|
+/// Find a previously prepared local Git snapshot matching the full cache key
+/// (repository directory, resolved commit, subdir, inventory policy hash).
+/// Local-directory snapshots (`local_root != None`) are never matched.
+fn find_cached_local_snapshot(
+  self : GitCliAccess,
+  repo_dir : String,
+  commit : String,
+  subdir : String,
+  policy_hash : String,
+) -> PreparedSnapshot? {
+  let mut i = 0
+  while i < self.prepared.length() {
+    let prepared = self.prepared[i]
+    if prepared.local_root == None &&
+      prepared.repo_dir == repo_dir &&
+      prepared.snapshot.subdir() == subdir &&
+      prepared.snapshot.inventory_policy_hash() == policy_hash {
+      match prepared.commit {
+        Some(cached_commit) =>
+          if cached_commit == commit {
+            return Some(prepared)
+          }
+        None => ()
+      }
+    }
+    i = i + 1
+  }
+  None
 }
 
 ///|

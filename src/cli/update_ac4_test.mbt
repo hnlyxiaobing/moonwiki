@@ -46,10 +46,15 @@ fn u4_git(
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
     ac_file("packages/a/package.json", "{\"name\":\"a\"}"),
     ac_file("packages/a/src/a.mbt", a_content),
+    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so each
+    // package carries an extra source file to keep the ADR-017 gate above 60%.
+    ac_file("packages/a/src/a_extra.mbt", "pub fn a_extra() -> Int { 11 }\n"),
     ac_file("packages/b/package.json", "{\"name\":\"b\"}"),
     ac_file("packages/b/src/b.mbt", "pub fn b() -> Int { 2 }\n"),
+    ac_file("packages/b/src/b_extra.mbt", "pub fn b_extra() -> Int { 22 }\n"),
     ac_file("packages/c/package.json", "{\"name\":\"c\"}"),
     ac_file("packages/c/src/c.mbt", "pub fn c() -> Int { 3 }\n"),
+    ac_file("packages/c/src/c_extra.mbt", "pub fn c_extra() -> Int { 33 }\n"),
   ]
   for file in extra {
     files.push(file)

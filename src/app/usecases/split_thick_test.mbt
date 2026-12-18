@@ -26,10 +26,20 @@ fn ts_files(alpha_a1 : String, thick_readme : String) -> Array[@spi.FakeFile] {
     gen_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     gen_file("a-arch/README.md", "# Arch\n\nArchitecture seed package.\n"),
     gen_file("a-arch/a.mbt", ts_body_text("arch")),
+    // ADR-019 C0 fixture migration: empty-language `.json` chunks are now kept
+    // as text, so extra source files keep the ADR-017 source-citation ratio
+    // above 60% without weakening the gate.
+    gen_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
+    gen_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
+    gen_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
     gen_file("packages/thick/package.json", "{\"name\":\"thick\"}\n"),
     gen_file("packages/thick/README.md", thick_readme),
     gen_file("packages/thick/AGENTS.md", "# Agents\n\nShared agent context.\n"),
     gen_file("packages/thick/shared.mbt", ts_body_text("shared")),
+    gen_file("packages/thick/core1.mbt", "pub fn core1() -> Int { 1 }\n"),
+    gen_file("packages/thick/core2.mbt", "pub fn core2() -> Int { 2 }\n"),
+    gen_file("packages/thick/core3.mbt", "pub fn core3() -> Int { 3 }\n"),
+    gen_file("packages/thick/core4.mbt", "pub fn core4() -> Int { 4 }\n"),
     gen_file("packages/thick/alpha/a1.mbt", alpha_a1),
     gen_file("packages/thick/alpha/a2.mbt", ts_body_text("alpha2")),
     gen_file("packages/thick/alpha/a3.mbt", ts_body_text("alpha3")),
@@ -402,7 +412,13 @@ test "thick split generate: plan identity, evidence scope and synthesis order" {
         let direct = path == "packages/thick/package.json" ||
           path == "packages/thick/README.md" ||
           path == "packages/thick/AGENTS.md" ||
-          path == "packages/thick/shared.mbt"
+          path == "packages/thick/shared.mbt" ||
+          // ADR-019 C0 fixture migration: extra package-root source files are
+          // shared context and therefore inside a split child's scope.
+          path == "packages/thick/core1.mbt" ||
+          path == "packages/thick/core2.mbt" ||
+          path == "packages/thick/core3.mbt" ||
+          path == "packages/thick/core4.mbt"
         assert_true(
           under_own || direct,
           msg="child " + generated.page_id + " evidence outside scope: " + path,

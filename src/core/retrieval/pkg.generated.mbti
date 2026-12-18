@@ -33,6 +33,8 @@ pub const DEFAULT_RRF_K : Int32 = 60
 
 pub const DEFAULT_SPLIT_IDENTIFIERS : Bool = true
 
+pub const DEFAULT_TEXT_LANGUAGE : String = "text"
+
 pub const DEFAULT_TOKEN_MIN_LENGTH : Int32 = 1
 
 pub const INDEX_SCHEMA_VERSION : Int32 = 1
@@ -53,9 +55,13 @@ pub fn fuse(Array[Array[String]], Int32) -> Array[FusedResult]
 
 pub fn fuse_default(Array[Array[String]]) -> Array[FusedResult]
 
+pub fn normalize_chunk_language(String) -> String
+
 pub fn parse_bm25_index(Array[(String, String)]) -> Result[Bm25Index, RetrievalError]
 
 pub fn search(Bm25Index, Array[Token], Int32) -> Array[ScoredChunk]
+
+pub fn search_allowed(Bm25Index, Array[Token], Array[String], Int32) -> Array[ScoredChunk]
 
 pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
 

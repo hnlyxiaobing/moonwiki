@@ -227,6 +227,8 @@ pub(all) struct IndexExport {
   files_indexed : Int32
   files_eligible : Int32
   partial : Bool
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
   chunks_jsonl : String
   manifest_json : String
   bm25_files : Array[(String, String)]

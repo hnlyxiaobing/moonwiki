@@ -274,6 +274,10 @@ pub(all) struct GenerateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  /// Additive ADR-019 C0: eligible files skipped while chunking.
+  skipped_files : Int32
+  /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
+  skipped_reasons : Array[(String, Int32)]
 }
 
 ///|
@@ -372,6 +376,10 @@ pub(all) struct UpdateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  /// Additive ADR-019 C0: eligible files skipped while chunking.
+  skipped_files : Int32
+  /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
+  skipped_reasons : Array[(String, Int32)]
 }
 
 ///|
@@ -530,6 +538,10 @@ pub(all) struct IndexReport {
   /// so reference checks can run without re-chunking (audit P0-2). Additive to
   /// the `api:session@v2` re-export surface.
   evidence : Array[@model.Evidence]
+  /// Additive ADR-019 C0: eligible files skipped while chunking.
+  skipped_files : Int32
+  /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
+  skipped_reasons : Array[(String, Int32)]
 }
 
 // ---------------------------------------------------------------------------

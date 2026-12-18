@@ -482,6 +482,11 @@ fn file_kind_of(path : String) -> @model.FileKind {
 
 ///|
 /// A deterministic language label derived from the file extension only.
+///
+/// ADR-019 C0: unknown extensions return the deterministic `text` label rather
+/// than an empty string. An empty language made `ChunkInput::make` fail with
+/// `EmptyLanguage`, which the index export counted as skipped (`partial=true`)
+/// and silently dropped eligible files such as `.txt`.
 fn language_of(path : String) -> String {
   if path.has_suffix(".mbt") {
     "moonbit"
@@ -506,6 +511,6 @@ fn language_of(path : String) -> String {
   } else if path.has_suffix(".h") {
     "c-header"
   } else {
-    ""
+    "text"
   }
 }

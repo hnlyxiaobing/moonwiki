@@ -59,6 +59,7 @@ pub fn[
     Err(e) => return Err(e)
   }
   let skipped = skipped_records.length()
+  let skipped_reasons = skipped_reason_counts(skipped_records)
   let eligible = eligible_paths(snapshot).length()
   let files_indexed = eligible - skipped
   let partial = skipped > 0
@@ -85,5 +86,7 @@ pub fn[
     files_eligible: eligible,
     partial,
     evidence,
+    skipped_files: skipped,
+    skipped_reasons,
   })
 }

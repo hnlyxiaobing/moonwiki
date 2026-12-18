@@ -68,21 +68,24 @@ fn ac_resp(
 /// are non-empty page identities; a manifest at the repository root is avoided
 /// because the frozen reporting contract rejects a blank page id).
 ///
-/// ADR-010 migration: the fake Git provider only assigns a language (and hence
-/// a chunk/evidence) to `.mbt` and `.md` files, so each package carries
-/// chunkable `.mbt` sources alongside its manifest. Packages stay below five
-/// eligible files, which legitimately exercises the page-scoped
-/// `sources_waived` exemption rather than fabricating sources.
+/// ADR-019 C0 migration: FakeGitAccess empty-language entries (for example
+/// `.json`) are now chunked as `text` instead of dropped, so each package also
+/// carries an extra `.mbt` source to keep the ADR-017 source-citation ratio
+/// above 60% while packages stay below five eligible files (the page-scoped
+/// `sources_waived` exemption still applies naturally).
 fn ac_fixture_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
     ac_file("packages/a/package.json", "{\"name\":\"a\"}"),
     ac_file("packages/a/index.mbt", "pub fn a_index() -> Int { 0 }\n"),
     ac_file("packages/a/src/a.mbt", "pub fn a() -> Int { 1 }\n"),
+    ac_file("packages/a/src/a_extra.mbt", "pub fn a_extra() -> Int { 11 }\n"),
     ac_file("packages/b/package.json", "{\"name\":\"b\"}"),
     ac_file("packages/b/src/b.mbt", "pub fn b() -> Int { 2 }\n"),
+    ac_file("packages/b/src/b_extra.mbt", "pub fn b_extra() -> Int { 22 }\n"),
     ac_file("packages/c/package.json", "{\"name\":\"c\"}"),
     ac_file("packages/c/src/c.mbt", "pub fn c() -> Int { 3 }\n"),
+    ac_file("packages/c/src/c_extra.mbt", "pub fn c_extra() -> Int { 33 }\n"),
   ]
   ac_must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
 }

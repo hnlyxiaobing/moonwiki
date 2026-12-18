@@ -114,6 +114,168 @@ pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
 }
 
 ///|
+/// Additive cost/usage accounting breakdown for `report.json` (ADR-019).
+///
+/// The pre-existing `usage` object keeps its exact meaning (input/output tokens
+/// and estimated cost micros). `usage_accounting` makes the accounting basis
+/// explicit instead of letting failed model attempts look like zero-cost
+/// successes:
+/// - `committed_tokens` / `committed_cost_cents`: actual usage settled from
+///   provider responses (`BudgetLedger::settle`), never estimated;
+/// - `estimated_cost_micros`: the price-table-derived estimate of the settled
+///   cost (`committed_cost_cents * 10000`, same conversion as `Usage`);
+/// - `unknown_attempts`: number of model attempts whose usage could not be
+///   observed (provider error or cancellation after the reserve was taken);
+/// - `unknown_reserved_tokens` / `unknown_reserved_cost_cents`: the reserved
+///   worst-case tokens/cost of those unknown attempts. The pending reserve is
+///   still released (the ledger returns to idle and cap checks are unchanged),
+///   but the nature of that spend is explicitly `unknown` instead of reported
+///   as a silent zero;
+/// - `complete`: true exactly when there were no unknown attempts;
+/// - `cost_status`: the documented accounting basis:
+///   * `"unknown"` when `unknown_attempts > 0` (cost cannot be fully known);
+///   * `"estimated"` when `unknown_attempts == 0` and a price table / non-zero
+///     price was applied (cost is a price-table estimate of settled usage);
+///   * `"committed"` when `unknown_attempts == 0` and no price table applied
+///     (only settled actual usage is recorded; the estimated cost is 0).
+///
+/// Costs are integer micro-units / cents and the member is excluded from
+/// `report_hash` (like `usage.estimated_cost_micros`), so accounting metadata
+/// never changes a report's semantic identity. No credential is ever carried.
+#derive(Eq, Debug)
+pub struct UsageAccounting {
+  committed_tokens : Int64
+  committed_cost_cents : Int64
+  estimated_cost_micros : Int64
+  unknown_attempts : Int64
+  unknown_reserved_tokens : Int64
+  unknown_reserved_cost_cents : Int64
+  complete : Bool
+  cost_status : String
+}
+
+///|
+/// Construct validated usage accounting from per-run ledger observations.
+///
+/// All counts must be non-negative. `price_table_applied` selects between
+/// `"estimated"` (a price table / non-zero price priced the run) and
+/// `"committed"` (settled actuals only) when no unknown attempt occurred; any
+/// unknown attempt always yields `"unknown"` and `complete = false`.
+pub fn UsageAccounting::make(
+  committed_tokens : Int64,
+  committed_cost_cents : Int64,
+  estimated_cost_micros : Int64,
+  unknown_attempts : Int64,
+  unknown_reserved_tokens : Int64,
+  unknown_reserved_cost_cents : Int64,
+  price_table_applied : Bool,
+) -> Result[UsageAccounting, ReportingError] {
+  if committed_tokens < 0L {
+    return Err(NegativeValue("usage_accounting.committed_tokens"))
+  }
+  if committed_cost_cents < 0L {
+    return Err(NegativeValue("usage_accounting.committed_cost_cents"))
+  }
+  if estimated_cost_micros < 0L {
+    return Err(NegativeValue("usage_accounting.estimated_cost_micros"))
+  }
+  if unknown_attempts < 0L {
+    return Err(NegativeValue("usage_accounting.unknown_attempts"))
+  }
+  if unknown_reserved_tokens < 0L {
+    return Err(NegativeValue("usage_accounting.unknown_reserved_tokens"))
+  }
+  if unknown_reserved_cost_cents < 0L {
+    return Err(NegativeValue("usage_accounting.unknown_reserved_cost_cents"))
+  }
+  let complete = unknown_attempts == 0L
+  let cost_status = if unknown_attempts > 0L {
+    "unknown"
+  } else if price_table_applied {
+    "estimated"
+  } else {
+    "committed"
+  }
+  Ok(UsageAccounting::{
+    committed_tokens,
+    committed_cost_cents,
+    estimated_cost_micros,
+    unknown_attempts,
+    unknown_reserved_tokens,
+    unknown_reserved_cost_cents,
+    complete,
+    cost_status,
+  })
+}
+
+///|
+/// Zero accounting: no committed usage, no unknown attempts, complete.
+pub fn UsageAccounting::zero() -> UsageAccounting {
+  UsageAccounting::{
+    committed_tokens: 0L,
+    committed_cost_cents: 0L,
+    estimated_cost_micros: 0L,
+    unknown_attempts: 0L,
+    unknown_reserved_tokens: 0L,
+    unknown_reserved_cost_cents: 0L,
+    complete: true,
+    cost_status: "committed",
+  }
+}
+
+///|
+/// Settled actual tokens across successful model attempts.
+pub fn UsageAccounting::committed_tokens(self : UsageAccounting) -> Int64 {
+  self.committed_tokens
+}
+
+///|
+/// Settled actual cost cents across successful model attempts.
+pub fn UsageAccounting::committed_cost_cents(self : UsageAccounting) -> Int64 {
+  self.committed_cost_cents
+}
+
+///|
+/// Price-table-derived cost estimate in micro-units for the settled usage.
+pub fn UsageAccounting::estimated_cost_micros(self : UsageAccounting) -> Int64 {
+  self.estimated_cost_micros
+}
+
+///|
+/// Number of attempts whose usage was unknown (provider error / cancellation).
+pub fn UsageAccounting::unknown_attempts(self : UsageAccounting) -> Int64 {
+  self.unknown_attempts
+}
+
+///|
+/// Reserved tokens of the unknown-usage attempts (released, not committed).
+pub fn UsageAccounting::unknown_reserved_tokens(
+  self : UsageAccounting,
+) -> Int64 {
+  self.unknown_reserved_tokens
+}
+
+///|
+/// Reserved cost cents of the unknown-usage attempts (released, not committed).
+pub fn UsageAccounting::unknown_reserved_cost_cents(
+  self : UsageAccounting,
+) -> Int64 {
+  self.unknown_reserved_cost_cents
+}
+
+///|
+/// True exactly when every attempt's usage was observed (`unknown_attempts == 0`).
+pub fn UsageAccounting::complete(self : UsageAccounting) -> Bool {
+  self.complete
+}
+
+///|
+/// The documented accounting basis: `"committed"`, `"estimated"` or `"unknown"`.
+pub fn UsageAccounting::cost_status(self : UsageAccounting) -> String {
+  self.cost_status
+}
+
+///|
 /// Fixed policy identifier recorded with every sensitive-scan aggregate
 /// (product-spec §10.3: the pre-send scan redacts every detected category and
 /// skips whole items for private-key blocks). The policy is a constant, never
@@ -800,6 +962,11 @@ pub struct ReportInput {
   /// Product package roots listed in the included other-modules index page
   /// (sorted; empty when no index page exists).
   listed_packages : Array[String]
+  /// Additive ADR-019 cost/usage accounting breakdown, attached with
+  /// [with_usage_accounting]. Serialized as `"usage_accounting":null` when
+  /// absent. Excluded from `report_hash` (cost/accounting metadata, like
+  /// `usage.estimated_cost_micros`).
+  usage_accounting : UsageAccounting?
 }
 
 ///|
@@ -881,6 +1048,7 @@ pub fn ReportInput::make(
     deep_packages: [],
     thin_packages: [],
     listed_packages: [],
+    usage_accounting: None,
   })
 }
 
@@ -966,6 +1134,16 @@ pub fn ReportInput::with_scope_summary(
     thin_packages: sort_and_dedupe(thin_packages),
     listed_packages: sort_and_dedupe(listed_packages),
   }
+}
+
+///|
+/// Attach the ADR-019 cost/usage accounting breakdown (committed vs estimated
+/// vs unknown). Additive and pure; excluded from `report_hash`.
+pub fn ReportInput::with_usage_accounting(
+  self : ReportInput,
+  accounting : UsageAccounting,
+) -> ReportInput {
+  { ..self, usage_accounting: Some(accounting), }
 }
 
 ///|
@@ -1194,6 +1372,12 @@ pub fn Report::symbols(self : Report) -> SymbolSummary? {
 }
 
 ///|
+/// Cost/usage accounting breakdown (ADR-019), or `None` when not attached.
+pub fn Report::usage_accounting(self : Report) -> UsageAccounting? {
+  self.input.usage_accounting
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -1288,6 +1472,11 @@ pub fn Report::to_json(self : Report) -> String {
   out = out + ",\"deep_packages\":" + json_string_array(input.deep_packages)
   out = out + ",\"thin_packages\":" + json_string_array(input.thin_packages)
   out = out + ",\"listed_packages\":" + json_string_array(input.listed_packages)
+  // Additive ADR-019 member appended last; deliberately excluded from
+  // `report_hash` (cost/accounting metadata, like estimated cost).
+  out = out +
+    ",\"usage_accounting\":" +
+    usage_accounting_json(input.usage_accounting)
   out + "}"
 }
 
@@ -1435,10 +1624,10 @@ fn warning_groups_json(warnings : Array[String]) -> String {
 /// The canonical payload hashed into `report_hash`.
 ///
 /// Deliberately omitted: `generated_at`, `run_id`, `phases` (timings),
-/// `estimated_cost_micros` and the `pricing` provenance. The price-table
-/// source/update time describes configuration, not generated content: the same
-/// page set priced by a newer table is still the same report identity, exactly
-/// like a retimestamped run.
+/// `estimated_cost_micros`, the `usage_accounting` breakdown (ADR-019) and the
+/// `pricing` provenance. The price-table source/update time describes
+/// configuration, not generated content: the same page set priced by a newer
+/// table is still the same report identity, exactly like a retimestamped run.
 fn hash_payload(
   input : ReportInput,
   commit : String?,
@@ -1581,6 +1770,34 @@ fn usage_json(usage : Usage) -> String {
   ",\"estimated_cost_micros\":" +
   usage.estimated_cost_micros.to_string() +
   "}"
+}
+
+///|
+/// Serialize the additive ADR-019 usage accounting object: `null` when absent,
+/// otherwise a fixed-key-order object with the committed/estimated/unknown
+/// breakdown. Carries numeric counts and a fixed status string only.
+fn usage_accounting_json(accounting : UsageAccounting?) -> String {
+  match accounting {
+    None => "null"
+    Some(value) =>
+      "{\"committed_tokens\":" +
+      value.committed_tokens.to_string() +
+      ",\"committed_cost_cents\":" +
+      value.committed_cost_cents.to_string() +
+      ",\"estimated_cost_micros\":" +
+      value.estimated_cost_micros.to_string() +
+      ",\"unknown_attempts\":" +
+      value.unknown_attempts.to_string() +
+      ",\"unknown_reserved_tokens\":" +
+      value.unknown_reserved_tokens.to_string() +
+      ",\"unknown_reserved_cost_cents\":" +
+      value.unknown_reserved_cost_cents.to_string() +
+      ",\"complete\":" +
+      (if value.complete { "true" } else { "false" }) +
+      ",\"cost_status\":" +
+      json_string(value.cost_status) +
+      "}"
+  }
 }
 
 ///|

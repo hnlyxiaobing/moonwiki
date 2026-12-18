@@ -12,10 +12,16 @@
 ///   * Reserves are identified by caller-supplied `String` ids so retries
 ///     can reuse or extend the same reservation; duplicate ids are rejected.
 ///
-/// The ledger tracks three quantities:
+/// The ledger tracks these quantities:
 ///   * `committed_tokens` — settled (actual) tokens across all reserves.
 ///   * `committed_cost_cents` — settled (actual) cost cents.
 ///   * `pending_tokens` — reserved-but-not-yet-settled tokens.
+///   * `unknown_attempts` / `unknown_reserved_tokens` /
+///     `unknown_reserved_cost_cents` — attempts whose provider call failed or
+///     was cancelled after the reserve was taken, so no usage could be
+///     observed (ADR-019). `release_unknown(id)` still releases the pending
+///     reserve (so `is_idle` and the cap check are unchanged) but records the
+///     reserved amount as unknown spend instead of silently treating it as 0.
 /// A reserve is accepted only when the new `committed + pending + reserve`
 /// stays within both `max_tokens` and `max_cost_cents` (if the cap is > 0).
 
@@ -111,17 +117,23 @@ pub struct BudgetLedger {
   reserves : Array[Reserve]
   committed_tokens : Array[Int64]
   committed_cost_cents : Array[Int64]
+  unknown_attempts : Array[Int64]
+  unknown_reserved_tokens : Array[Int64]
+  unknown_reserved_cost_cents : Array[Int64]
 }
 
 ///|
 /// Build a new ledger with the supplied hard caps and zero committed /
-/// pending state.
+/// pending / unknown state.
 pub fn BudgetLedger::make(caps : BudgetCaps) -> BudgetLedger {
   BudgetLedger::{
     caps,
     reserves: [],
     committed_tokens: [0],
     committed_cost_cents: [0],
+    unknown_attempts: [0],
+    unknown_reserved_tokens: [0],
+    unknown_reserved_cost_cents: [0],
   }
 }
 
@@ -141,6 +153,26 @@ pub fn BudgetLedger::committed_tokens(self : BudgetLedger) -> Int64 {
 /// Total cost cents settled so far.
 pub fn BudgetLedger::committed_cost_cents(self : BudgetLedger) -> Int64 {
   self.committed_cost_cents[0]
+}
+
+///|
+/// Number of attempts whose usage was unknown (failed/cancelled provider
+/// calls released through `release_unknown`; ADR-019).
+pub fn BudgetLedger::unknown_attempts(self : BudgetLedger) -> Int64 {
+  self.unknown_attempts[0]
+}
+
+///|
+/// Total reserved tokens of unknown-usage attempts (released, not committed).
+pub fn BudgetLedger::unknown_reserved_tokens(self : BudgetLedger) -> Int64 {
+  self.unknown_reserved_tokens[0]
+}
+
+///|
+/// Total reserved cost cents of unknown-usage attempts (released, not
+/// committed).
+pub fn BudgetLedger::unknown_reserved_cost_cents(self : BudgetLedger) -> Int64 {
+  self.unknown_reserved_cost_cents[0]
 }
 
 ///|
@@ -292,6 +324,41 @@ pub fn BudgetLedger::settle(
   self.committed_tokens[0] = self.committed_tokens[0] + actual_tokens
   self.committed_cost_cents[0] = self.committed_cost_cents[0] +
     actual_cost_cents
+  Ok(())
+}
+
+///|
+/// Release a live reserve whose attempt started but produced no observable
+/// usage (provider error or cancellation; ADR-019).
+///
+/// The pending reserve is removed exactly like `cancel` (so `is_idle`, the
+/// pending counters and the cap口径 do not change), but the attempt is
+/// recorded instead of silently treated as zero: `unknown_attempts` increases
+/// by 1 and the reserve's tokens/cost are accumulated into
+/// `unknown_reserved_tokens` / `unknown_reserved_cost_cents`.
+pub fn BudgetLedger::release_unknown(
+  self : BudgetLedger,
+  id : String,
+) -> Result[Unit, RunnerError] {
+  let mut idx : Int32 = -1
+  let mut i = 0
+  while i < self.reserves.length() {
+    if self.reserves[i].id() == id {
+      idx = i
+      break
+    }
+    i = i + 1
+  }
+  if idx < 0 {
+    return Err(ReserveNotFound("reserve not found: " + id))
+  }
+  let reserved = self.reserves[idx]
+  remove_reserve_at(self, idx)
+  self.unknown_attempts[0] = self.unknown_attempts[0] + 1L
+  self.unknown_reserved_tokens[0] = self.unknown_reserved_tokens[0] +
+    reserved.tokens()
+  self.unknown_reserved_cost_cents[0] = self.unknown_reserved_cost_cents[0] +
+    reserved.cost_cents()
   Ok(())
 }
 

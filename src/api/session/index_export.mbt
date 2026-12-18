@@ -33,6 +33,11 @@ pub(all) struct IndexExport {
   files_eligible : Int32
   /// True when any eligible file failed to read/chunk (never hidden).
   partial : Bool
+  /// Additive ADR-019 C0: eligible files skipped during chunking.
+  skipped_files : Int32
+  /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown sorted
+  /// by reason (`read-failed` / `empty-text` / `chunk-failed`).
+  skipped_reasons : Array[(String, Int32)]
   /// `chunks.jsonl` contents (one JSON object per line, LF terminated).
   chunks_jsonl : String
   /// `manifest.json` contents (single deterministic JSON object).
@@ -225,17 +230,13 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_export_snapshot(
-      handle,
-      options.source,
-      options.inventory_policy.policy_hash(),
-      raw,
-    ) {
+    build_export_snapshot(handle, options.source, options.inventory_policy, raw) {
     Ok(s) => s
     Err(e) => return Err(e)
   }
   let chunks : Array[@retrieval.Chunk] = []
   let mut skipped : Int32 = 0
+  let skip_reasons : Array[(String, Int32)] = []
   let mut eligible : Int32 = 0
   let mut last_reported : Int32 = 0
   for entry in snapshot.entries() {
@@ -247,29 +248,46 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
       return Err(UseCase(@usecases.UseCaseError::Cancelled))
     }
     match git.read(handle, entry.path().to_string(), 1048576) {
-      Err(_) => skipped = skipped + 1
+      Err(_) => {
+        skipped = skipped + 1
+        record_export_skip(skip_reasons, "read-failed")
+      }
       Ok(view) => {
         let text = @encoding/utf8.decode_lossy(
           Bytes::from_array(view.content()),
         )
-        match
-          @retrieval.ChunkInput::make(
-            entry.path(),
-            entry.language(),
-            entry.kind(),
-            entry.content_hash(),
-            text,
-          ) {
-          Err(_) => skipped = skipped + 1
-          Ok(input) =>
-            match
-              @retrieval.chunk_file(input, @retrieval.ChunkPolicy::default()) {
-              Ok(more) =>
-                for chunk in more {
-                  chunks.push(chunk)
-                }
-              Err(_) => skipped = skipped + 1
+        if text.length() == 0 {
+          skipped = skipped + 1
+          record_export_skip(skip_reasons, "empty-text")
+        } else {
+          // ADR-019 C0: the same deterministic language normalisation as the
+          // app chunk path keeps index/generate/search chunk identities equal.
+          let language = @retrieval.normalize_chunk_language(entry.language())
+          match
+            @retrieval.ChunkInput::make(
+              entry.path(),
+              language,
+              entry.kind(),
+              entry.content_hash(),
+              text,
+            ) {
+            Err(_) => {
+              skipped = skipped + 1
+              record_export_skip(skip_reasons, "chunk-failed")
             }
+            Ok(input) =>
+              match
+                @retrieval.chunk_file(input, @retrieval.ChunkPolicy::default()) {
+                Ok(more) =>
+                  for chunk in more {
+                    chunks.push(chunk)
+                  }
+                Err(_) => {
+                  skipped = skipped + 1
+                  record_export_skip(skip_reasons, "chunk-failed")
+                }
+              }
+          }
         }
       }
     }
@@ -360,16 +378,42 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     None => manifest
   }
   let manifest = manifest.with_bm25_index(bm25_info)
+  let skipped_sorted : Array[(String, Int32)] = []
+  for pair in skip_reasons {
+    skipped_sorted.push(pair)
+  }
+  skipped_sorted.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+  let manifest = match manifest.with_skipped_summary(skipped, skipped_sorted) {
+    Ok(value) => value
+    Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
+  }
   Ok(IndexExport::{
     run_id: options.run_id,
     chunk_count: chunks.length(),
     files_indexed: eligible - skipped,
     files_eligible: eligible,
     partial,
+    skipped_files: skipped,
+    skipped_reasons: skipped_sorted,
     chunks_jsonl,
     manifest_json: manifest.to_json(),
     bm25_files,
   })
+}
+
+///|
+/// Record one skipped eligible file's stable reason category in the
+/// deterministic skip breakdown (ADR-019 C0).
+fn record_export_skip(skips : Array[(String, Int32)], reason : String) -> Unit {
+  let mut i = 0
+  while i < skips.length() {
+    if skips[i].0 == reason {
+      skips[i] = (skips[i].0, skips[i].1 + 1)
+      return
+    }
+    i = i + 1
+  }
+  skips.push((reason, 1))
 }
 
 ///|
@@ -479,33 +523,20 @@ fn export_raw_entry(entry : @model.FileEntry) -> @inventory.RawFileEntry {
 }
 
 ///|
-/// Build the canonical snapshot (the same inventory policy + placeholder
-/// manifest hash the frozen use case uses), so chunk identity matches the
-/// `IndexReport` counts exactly.
+/// Build the canonical snapshot through the exact shared use-case helper
+/// (ADR-019 G-HANDOFF): the user inventory policy (limits + include/exclude
+/// narrowing) is translated exactly like generate/update/rebuild_index, so
+/// `export_index` and generate produce identical snapshots, chunks and
+/// manifests for the same source/policy.
 fn build_export_snapshot(
   handle : @spi.SnapshotHandle,
   source : @spi.Source,
-  policy_hash : String,
+  inventory_policy : @spi.InventoryPolicy,
   raw : Array[@inventory.RawFileEntry],
 ) -> Result[@model.Snapshot, SessionError] {
-  let source_kind = if source.is_local() {
-    @model.SourceKind::LocalDirectory
-  } else {
-    @model.SourceKind::Git
-  }
-  let policy = @inventory.InventoryPolicy::default_safe()
-  let manifest_hash = "m-" + handle.snapshot_id()
-  let input = @inventory.InventoryInput::make(
-    handle.snapshot_id(),
-    source.commit(),
-    source_kind,
-    source.subdir(),
-    policy_hash,
-    manifest_hash,
-    raw,
-  )
-  match @inventory.build_manifest(policy, input) {
-    Ok(result) => Ok(result.snapshot())
-    Err(e) => Err(UseCase(@usecases.from_inventory(e)))
+  match
+    @usecases.build_canonical_snapshot(handle, source, inventory_policy, raw) {
+    Ok(snapshot) => Ok(snapshot)
+    Err(e) => Err(UseCase(e))
   }
 }

@@ -416,3 +416,36 @@ test "prepared_count tracks prepared snapshots" {
   assert_true(access.prepared_count() == 1, msg="one prepared snapshot")
   assert_true(handle.snapshot_id().length() > 0, msg="non-empty snapshot id")
 }
+
+///|
+/// ADR-019 G-HANDOFF: a repeated local git prepare with the same
+/// (repo_dir, resolved commit, subdir, policy_hash) reuses the cached snapshot
+/// and does not run `ls-tree` again; a different policy prepares a new entry.
+test "prepare reuses cached local git snapshot and skips ls-tree" {
+  let steps = prepare_steps("commit-1") +
+    [step("rev-parse --verify HEAD^{commit}", "commit-1\n")] +
+    [step("rev-parse --verify HEAD^{commit}", "commit-1\n")] +
+    [step("ls-tree -r -l -z --full-tree", standard_tree())]
+  let (access, calls) = scripted_access(steps)
+  let first = prepare_ok(access, local_source("repo", ""), allow_all())
+  let second = prepare_ok(access, local_source("repo", ""), allow_all())
+  assert_eq(second.snapshot_id(), first.snapshot_id())
+  assert_eq(access.prepared_count(), 1)
+  assert_eq(calls.length(), 3)
+  assert_true(
+    calls[2].contains("rev-parse --verify HEAD^{commit}"),
+    msg="cache hit still resolves the commit but skips ls-tree: " + calls[2],
+  )
+  // A different policy hash is a cache miss and prepares a fresh snapshot.
+  let third = prepare_ok(
+    access,
+    local_source("repo", ""),
+    policy([], [], 10, 1000),
+  )
+  assert_true(
+    third.snapshot_id() != first.snapshot_id(),
+    msg="different policy must produce a new snapshot id",
+  )
+  assert_eq(access.prepared_count(), 2)
+  assert_eq(calls.length(), 5)
+}

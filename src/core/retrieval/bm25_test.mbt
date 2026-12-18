@@ -435,3 +435,70 @@ test "search result chunks keep schema v1 identities" {
   assert_true(chunk.start_line() == 1, msg="start line")
   assert_true(chunk.end_line() == 1, msg="end line")
 }
+
+///|
+/// ADR-019 Q1: `search_allowed` restricted to an allow-list must return the
+/// exact same chunks, scores and order as `search` filtered to that set (the
+/// corpus statistics remain full-index ones).
+test "search_allowed equals search restricted to the allow-list" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("a.mbt", "alpha beta"),
+      fixture_chunk("b.mbt", "beta gamma"),
+      fixture_chunk("c.mbt", "alpha alpha"),
+      fixture_chunk("d.mbt", "delta"),
+    ],
+    fixture_params(1.2, 0.75),
+  )
+  let tokens = fixture_tokens("alpha beta")
+  let full = @retrieval.search(index, tokens, 10)
+  let allowed : Array[String] = [
+    "a.mbt#L1-L1", "c.mbt#L1-L1", "b.mbt#L1-L1", "a.mbt#L1-L1",
+  ]
+  let scoped = @retrieval.search_allowed(index, tokens, allowed, 10)
+  let expected : Array[@retrieval.ScoredChunk] = []
+  for hit in full {
+    let id = hit.chunk().id()
+    if id == "a.mbt#L1-L1" || id == "b.mbt#L1-L1" || id == "c.mbt#L1-L1" {
+      expected.push(hit)
+    }
+  }
+  assert_eq(scoped.length(), expected.length())
+  let mut i = 0
+  while i < scoped.length() {
+    assert_eq(scoped[i].chunk().id(), expected[i].chunk().id())
+    assert_true(
+      scoped[i].score() == expected[i].score(),
+      msg="score must be bit-identical: " +
+        scoped[i].score().to_string() +
+        " vs " +
+        expected[i].score().to_string(),
+    )
+    i = i + 1
+  }
+  // `limit` truncates exactly like `search`.
+  let limited = @retrieval.search_allowed(index, tokens, allowed, 1)
+  assert_eq(limited.length(), 1)
+  assert_eq(limited[0].chunk().id(), scoped[0].chunk().id())
+  // Unknown and duplicate allowed ids are ignored without panicking.
+  let ghosts = @retrieval.search_allowed(
+    index,
+    tokens,
+    ["ghost#L1-L1", "ghost#L1-L1"],
+    10,
+  )
+  assert_eq(ghosts.length(), 0)
+  // Empty allowed list, empty query and invalid limits are all empty.
+  assert_eq(@retrieval.search_allowed(index, tokens, [], 10).length(), 0)
+  assert_eq(@retrieval.search_allowed(index, [], allowed, 10).length(), 0)
+  assert_eq(@retrieval.search_allowed(index, tokens, allowed, 0).length(), 0)
+  assert_eq(@retrieval.search_allowed(index, tokens, allowed, -1).length(), 0)
+  // No matching term in the allow-list yields an empty result.
+  assert_eq(
+    @retrieval.search_allowed(index, fixture_tokens("zulu"), allowed, 10).length(),
+    0,
+  )
+  // Determinism: repeated calls are equal.
+  let again = @retrieval.search_allowed(index, tokens, allowed, 10)
+  assert_true(again == scoped, msg="deterministic")
+}

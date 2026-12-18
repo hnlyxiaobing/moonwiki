@@ -57,13 +57,15 @@ test "index manifest JSON is complete and deterministic" {
   for key in keys {
     assert_true(first.contains(key), msg="missing " + key)
   }
-  // ADR-020/ADR-015: `bm25_index` and the additive `commit_reason` are appended
-  // last (`null` when absent / when a commit is present).
+  // ADR-020/ADR-015/ADR-019: `bm25_index`, `commit_reason` and the C0 skip
+  // summary are appended in this fixed additive order (`null` / zero / empty
+  // when absent), so every pre-existing key keeps its offset.
   assert_true(
     first.has_suffix(
-      ",\"complete\":true,\"bm25_index\":null,\"commit_reason\":null}",
+      ",\"complete\":true,\"bm25_index\":null,\"commit_reason\":null,\"skipped_files\":0,\"skipped_reasons\":[]}",
     ),
-    msg="bm25_index and commit_reason additive keys last: " + first,
+    msg="bm25_index, commit_reason and skip summary additive keys last: " +
+      first,
   )
   match manifest_commit_reason(first) {
     Some(value) =>
@@ -76,7 +78,10 @@ test "index manifest JSON is complete and deterministic" {
 /// Extract the additive commit_reason string from an index manifest JSON blob
 /// (`None` for JSON null).
 fn manifest_commit_reason(json : String) -> String? {
-  if json.has_suffix(",\"commit_reason\":null}") {
+  // ADR-019 C0 appended `skipped_files`/`skipped_reasons` after
+  // `commit_reason`, so the null probe matches the key prefix rather than the
+  // whole JSON suffix.
+  if json.contains(",\"commit_reason\":null") {
     return None
   }
   let marker = ",\"commit_reason\":\""
@@ -122,9 +127,10 @@ test "index manifest records prebuilt bm25 store info additively (ADR-020)" {
   let json = manifest.to_json()
   assert_true(
     json.has_suffix(
-      ",\"complete\":true,\"bm25_index\":{\"format_version\":1,\"chunk_count\":10,\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true},\"commit_reason\":null}",
+      ",\"complete\":true,\"bm25_index\":{\"format_version\":1,\"chunk_count\":10,\"files\":[\"bm25/manifest.json\",\"bm25/docs.jsonl\",\"bm25/postings.jsonl\"],\"complete\":true},\"commit_reason\":null,\"skipped_files\":0,\"skipped_reasons\":[]}",
     ),
-    msg="bm25_index serialized before the additive commit_reason: " + json,
+    msg="bm25_index serialized before commit_reason and the ADR-019 skip summary: " +
+      json,
   )
   // The base `make` contract stays additive: no bm25_index summary by default.
   match bm25_manifest().bm25_index() {
@@ -201,9 +207,59 @@ test "hybrid index requires and serializes an embedding model" {
     msg="local index commit stays null: " + local_json,
   )
   assert_true(
-    local_json.has_suffix(",\"commit_reason\":\"local-directory-no-commit\"}"),
+    local_json.contains(",\"commit_reason\":\"local-directory-no-commit\""),
     msg="local index records the explicit commit_reason: " + local_json,
   )
+  assert_true(
+    local_json.has_suffix(
+      ",\"commit_reason\":\"local-directory-no-commit\",\"skipped_files\":0,\"skipped_reasons\":[]}",
+    ),
+    msg="ADR-019 skip summary appended after commit_reason: " + local_json,
+  )
+}
+
+///|
+/// ADR-019 C0: skipped eligible files are recorded explicitly in the manifest
+/// (total count plus sorted per-reason counts), never silently dropped.
+test "index manifest records skipped files and reason counts additively" {
+  let manifest = match
+    bm25_manifest().with_skipped_summary(3, [
+      ("read-failed", 1),
+      ("empty-text", 2),
+    ]) {
+    Ok(value) => value
+    Err(e) => abort("fixture: skipped summary rejected: " + e.message())
+  }
+  assert_eq(manifest.skipped_files(), 3)
+  let reasons = manifest.skipped_reasons()
+  assert_eq(reasons.length(), 2)
+  assert_eq(reasons[0].0, "empty-text")
+  assert_eq(reasons[0].1, 2)
+  assert_eq(reasons[1].0, "read-failed")
+  assert_eq(reasons[1].1, 1)
+  let json = manifest.to_json()
+  assert_true(
+    json.has_suffix(
+      ",\"skipped_files\":3,\"skipped_reasons\":[{\"reason\":\"empty-text\",\"count\":2},{\"reason\":\"read-failed\",\"count\":1}]}",
+    ),
+    msg="skip summary serialized deterministically: " + json,
+  )
+  // The existing complete/file_count semantics are unchanged.
+  assert_true(manifest.complete(), msg="complete flag unchanged")
+  assert_eq(manifest.file_count(), 3)
+  // A mismatched total or duplicate reason is rejected, never silently absorbed.
+  match bm25_manifest().with_skipped_summary(2, [("empty-text", 1)]) {
+    Ok(_) => abort("mismatched skipped total must be rejected")
+    Err(e) => assert_true(e.message().contains("sum"), msg=e.message())
+  }
+  match
+    bm25_manifest().with_skipped_summary(2, [
+      ("empty-text", 1),
+      ("empty-text", 1),
+    ]) {
+    Ok(_) => abort("duplicate skip reason must be rejected")
+    Err(e) => assert_true(e.message().contains("duplicate"), msg=e.message())
+  }
 }
 
 ///|

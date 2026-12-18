@@ -1126,6 +1126,12 @@ fn budget_fixture_git() -> @spi.FakeGitAccess {
       path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode("pub fn a() -> Int { 1 }\n").to_array(),
     },
+    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so each
+    // package carries an extra source file to keep the ADR-017 gate above 60%.
+    @spi.FakeFile::{
+      path: "packages/a/src/a_extra.mbt",
+      content: @encoding/utf8.encode("pub fn a_extra() -> Int { 11 }\n").to_array(),
+    },
     @spi.FakeFile::{
       path: "packages/b/package.json",
       content: @encoding/utf8.encode("{\"name\":\"b\"}").to_array(),
@@ -1135,12 +1141,20 @@ fn budget_fixture_git() -> @spi.FakeGitAccess {
       content: @encoding/utf8.encode("pub fn b() -> Int { 2 }\n").to_array(),
     },
     @spi.FakeFile::{
+      path: "packages/b/src/b_extra.mbt",
+      content: @encoding/utf8.encode("pub fn b_extra() -> Int { 22 }\n").to_array(),
+    },
+    @spi.FakeFile::{
       path: "packages/c/package.json",
       content: @encoding/utf8.encode("{\"name\":\"c\"}").to_array(),
     },
     @spi.FakeFile::{
       path: "packages/c/src/c.mbt",
       content: @encoding/utf8.encode("pub fn c() -> Int { 3 }\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "packages/c/src/c_extra.mbt",
+      content: @encoding/utf8.encode("pub fn c_extra() -> Int { 33 }\n").to_array(),
     },
   ]
   must_spi(@spi.FakeGitAccess::make(files, None, None), "budget fixture git")

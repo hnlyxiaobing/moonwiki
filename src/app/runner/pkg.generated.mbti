@@ -58,6 +58,9 @@ pub struct BudgetLedger {
   reserves : Array[Reserve]
   committed_tokens : Array[Int64]
   committed_cost_cents : Array[Int64]
+  unknown_attempts : Array[Int64]
+  unknown_reserved_tokens : Array[Int64]
+  unknown_reserved_cost_cents : Array[Int64]
 }
 pub fn BudgetLedger::cancel(Self, String) -> Result[Unit, RunnerError]
 pub fn BudgetLedger::caps(Self) -> BudgetCaps
@@ -68,8 +71,12 @@ pub fn BudgetLedger::make(BudgetCaps) -> Self
 pub fn BudgetLedger::pending_cost_cents(Self) -> Int64
 pub fn BudgetLedger::pending_count(Self) -> Int32
 pub fn BudgetLedger::pending_tokens(Self) -> Int64
+pub fn BudgetLedger::release_unknown(Self, String) -> Result[Unit, RunnerError]
 pub fn BudgetLedger::reserve(Self, String, Int64, Int64) -> Result[Reserve, RunnerError]
 pub fn BudgetLedger::settle(Self, String, Int64, Int64) -> Result[Unit, RunnerError]
+pub fn BudgetLedger::unknown_attempts(Self) -> Int64
+pub fn BudgetLedger::unknown_reserved_cost_cents(Self) -> Int64
+pub fn BudgetLedger::unknown_reserved_tokens(Self) -> Int64
 
 pub struct DAG {
   nodes : Array[DAGNode]

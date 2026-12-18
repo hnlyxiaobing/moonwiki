@@ -177,6 +177,8 @@ pub fn[
       chunks_built: 0,
       warnings,
       output_format: base.output_format,
+      skipped_files: 0,
+      skipped_reasons: [],
     })
   }
 
@@ -792,6 +794,8 @@ pub fn[
     chunks_built: chunks.length(),
     warnings,
     output_format: base.output_format,
+    skipped_files: skipped_chunks.length(),
+    skipped_reasons: skipped_reason_counts(skipped_chunks),
   })
 }
 
@@ -940,6 +944,11 @@ fn build_update_report(
   let report_input = match symbol_summary {
     None => report_input
     Some(value) => report_input.with_symbols(value)
+  }
+  // Additive ADR-019 cost/usage accounting: committed vs estimated vs unknown.
+  let report_input = match usage_accounting_of(base, ledger) {
+    Ok(value) => report_input.with_usage_accounting(value)
+    Err(e) => return Err(e)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   match @reporting.Report::make(report_input, snapshot) {
@@ -1368,6 +1377,10 @@ pub(all) struct IncrementalUpdateReport {
   chunks_built : Int32
   warnings : Array[String]
   output_format : @document.OutputFormat
+  /// Additive ADR-019 C0: eligible files skipped while chunking.
+  skipped_files : Int32
+  /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
+  skipped_reasons : Array[(String, Int32)]
 }
 
 ///|
@@ -2104,6 +2117,8 @@ pub fn[
       chunks_built: 0,
       warnings,
       output_format: base.output_format,
+      skipped_files: 0,
+      skipped_reasons: [],
     })
   }
 
@@ -2807,6 +2822,8 @@ pub fn[
     chunks_built: chunks.length(),
     warnings,
     output_format: base.output_format,
+    skipped_files: skipped_chunks.length(),
+    skipped_reasons: skipped_reason_counts(skipped_chunks),
   })
 }
 
@@ -2956,6 +2973,11 @@ fn build_incremental_report(
   let report_input = match symbol_summary {
     None => report_input
     Some(value) => report_input.with_symbols(value)
+  }
+  // Additive ADR-019 cost/usage accounting: committed vs estimated vs unknown.
+  let report_input = match usage_accounting_of(base, ledger) {
+    Ok(value) => report_input.with_usage_accounting(value)
+    Err(e) => return Err(e)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let _ = change_report

@@ -448,3 +448,122 @@ pub fn search(
   }
   out
 }
+
+///|
+/// Binary-search an index's id-sorted entries for `id`; `None` when absent.
+fn find_entry_by_id(entries : Array[ChunkEntry], id : String) -> ChunkEntry? {
+  let mut low = 0
+  let mut high = entries.length()
+  while low < high {
+    let mid = (low + high) / 2
+    let ordering = entries[mid].chunk().id().lexical_compare(id)
+    if ordering == 0 {
+      return Some(entries[mid])
+    }
+    if ordering < 0 {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  None
+}
+
+///|
+/// Ranking restricted to a caller-supplied allow-list of chunk ids (ADR-019
+/// Q1: page-scoped evidence selection).
+///
+/// Scores only chunks whose id is present in `allowed_ids`, while every BM25
+/// statistic stays the full-index one (`N`, global document frequency and
+/// `avg_len` from `index`), so a chunk receives the exact same score, in the
+/// exact same sort order (descending score, ties by id ascending) and under the
+/// same `limit` truncation as [`search`] would give that chunk over the whole
+/// index. Duplicate or unknown allowed ids are ignored (a hash set is used);
+/// an empty allow-list, empty query, empty index or `limit <= 0` yields an
+/// empty array. Total and deterministic; never panics.
+pub fn search_allowed(
+  index : Bm25Index,
+  query_tokens : Array[Token],
+  allowed_ids : Array[String],
+  limit : Int32,
+) -> Array[ScoredChunk] {
+  let out : Array[ScoredChunk] = []
+  if limit <= 0 ||
+    query_tokens.length() == 0 ||
+    index.entries.length() == 0 ||
+    allowed_ids.length() == 0 {
+    return out
+  }
+  let seen : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+  let entries : Array[ChunkEntry] = []
+  for id in allowed_ids {
+    if seen.contains(id) {
+      continue
+    }
+    seen.set(id, ())
+    // `entries` is sorted by chunk id ascending, so a binary search locates
+    // each allowed chunk without scanning the whole index (ADR-019 Q1).
+    match find_entry_by_id(index.entries, id) {
+      Some(entry) => entries.push(entry)
+      None => ()
+    }
+  }
+  if entries.length() == 0 {
+    return out
+  }
+  let scores : Array[Double] = []
+  let mut seed = 0
+  while seed < entries.length() {
+    scores.push(0.0)
+    seed = seed + 1
+  }
+  let chunk_count = index.entries.length().to_double()
+  let average_length = index.average_token_count()
+  for token in query_tokens {
+    let term = token.text()
+    let document_frequency = index.document_frequency(term)
+    if document_frequency == 0 {
+      continue
+    }
+    let idf = @math.ln(
+      1.0 +
+      (chunk_count - document_frequency.to_double() + 0.5) /
+      (document_frequency.to_double() + 0.5),
+    )
+    let mut position = 0
+    while position < entries.length() {
+      let entry = entries[position]
+      let term_frequency = entry.term_frequency(term)
+      if term_frequency > 0 {
+        let frequency = term_frequency.to_double()
+        let length = entry.token_count().to_double()
+        let denominator = frequency +
+          index.params.k1() *
+          (1.0 - index.params.b() + index.params.b() * length / average_length)
+        scores[position] = scores[position] +
+          idf * frequency * (index.params.k1() + 1.0) / denominator
+      }
+      position = position + 1
+    }
+  }
+  let mut j = 0
+  while j < entries.length() {
+    if scores[j] > 0.0 {
+      out.push(ScoredChunk::{ chunk: entries[j].chunk(), score: scores[j], })
+    }
+    j = j + 1
+  }
+  out.sort_by(fn(a, b) {
+    if a.score() > b.score() {
+      -1
+    } else if a.score() < b.score() {
+      1
+    } else {
+      a.chunk().id().lexical_compare(b.chunk().id())
+    }
+  })
+  if out.length() > limit {
+    out.truncate(limit)
+  }
+  out
+}

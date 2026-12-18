@@ -613,3 +613,67 @@ test "price-table provenance rejects blank sources and control characters" {
       abort("fixture: empty updated_at must be accepted: " + e.message())
   }
 }
+
+///|
+/// ADR-019 cost/usage accounting: committed, estimated and unknown are
+/// distinguishable; unknown attempts never serialize as a zero-cost success and
+/// the breakdown does not change the report identity hash.
+test "usage accounting serializes committed/estimated/unknown and is excluded from hash" {
+  let committed = match
+    @reporting.UsageAccounting::make(150L, 20L, 200000L, 0L, 0L, 0L, false) {
+    Ok(value) => value
+    Err(e) => abort("fixture: accounting rejected: " + e.message())
+  }
+  assert_true(committed.complete(), msg="complete without unknown attempts")
+  assert_eq(committed.cost_status(), "committed")
+  let estimated = match
+    @reporting.UsageAccounting::make(150L, 20L, 200000L, 0L, 0L, 0L, true) {
+    Ok(value) => value
+    Err(e) => abort("fixture: accounting rejected: " + e.message())
+  }
+  assert_eq(estimated.cost_status(), "estimated")
+  let unknown = match
+    @reporting.UsageAccounting::make(150L, 20L, 200000L, 2L, 900L, 120L, true) {
+    Ok(value) => value
+    Err(e) => abort("fixture: accounting rejected: " + e.message())
+  }
+  assert_true(!unknown.complete(), msg="unknown attempts mean incomplete")
+  assert_eq(unknown.cost_status(), "unknown")
+  assert_eq(unknown.unknown_attempts(), 2L)
+  assert_eq(unknown.unknown_reserved_tokens(), 900L)
+  assert_eq(unknown.unknown_reserved_cost_cents(), 120L)
+  let with_unknown = report_of(base_input().with_usage_accounting(unknown))
+  let json = with_unknown.to_json()
+  assert_true(
+    json.contains(
+      "\"usage_accounting\":{\"committed_tokens\":150,\"committed_cost_cents\":20,\"estimated_cost_micros\":200000,\"unknown_attempts\":2,\"unknown_reserved_tokens\":900,\"unknown_reserved_cost_cents\":120,\"complete\":false,\"cost_status\":\"unknown\"}",
+    ),
+    msg="unknown accounting serialized explicitly: " + json,
+  )
+  match with_unknown.usage_accounting() {
+    Some(value) => assert_eq(value.cost_status(), "unknown")
+    None => abort("fixture: accounting missing from report")
+  }
+  let plain = report_of(base_input())
+  assert_true(
+    plain.to_json().contains("\"usage_accounting\":null"),
+    msg="absent accounting is explicit null",
+  )
+  // Cost/accounting metadata is excluded from the semantic report hash.
+  assert_eq(with_unknown.report_hash(), plain.report_hash())
+  assert_eq(
+    report_of(base_input().with_usage_accounting(committed)).report_hash(),
+    report_of(base_input().with_usage_accounting(estimated)).report_hash(),
+  )
+  // Negative values are rejected.
+  match @reporting.UsageAccounting::make(-1L, 0L, 0L, 0L, 0L, 0L, false) {
+    Ok(_) => abort("negative committed tokens must be rejected")
+    Err(e) =>
+      assert_true(e.message().contains("committed_tokens"), msg=e.message())
+  }
+  match @reporting.UsageAccounting::make(0L, 0L, 0L, -1L, 0L, 0L, false) {
+    Ok(_) => abort("negative unknown attempts must be rejected")
+    Err(e) =>
+      assert_true(e.message().contains("unknown_attempts"), msg=e.message())
+  }
+}

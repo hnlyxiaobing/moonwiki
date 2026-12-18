@@ -136,6 +136,14 @@ pub struct IndexManifest {
   /// Additive ADR-015 reason for an absent commit (`local-directory-no-commit`
   /// for a local directory). `None` when a commit is present or unknown.
   commit_reason : String?
+  /// Additive ADR-019 C0 count of eligible files that were skipped during
+  /// chunking (read failure / empty text / chunk failure). `0` for a complete
+  /// index; the existing `file_count`/`complete` semantics are unchanged.
+  skipped_files : Int32
+  /// Additive ADR-019 C0 per-reason skip counts, sorted by reason. Empty when
+  /// nothing was skipped; every skipped file is accounted for here so no skip
+  /// is silent.
+  skipped_reasons : Array[(String, Int32)]
 }
 
 ///|
@@ -209,6 +217,8 @@ pub fn IndexManifest::make(
     complete,
     bm25_index: None,
     commit_reason: None,
+    skipped_files: 0,
+    skipped_reasons: [],
   })
 }
 
@@ -232,7 +242,50 @@ pub fn IndexManifest::with_bm25_index(
     complete: self.complete,
     bm25_index: Some(info),
     commit_reason: self.commit_reason,
+    skipped_files: self.skipped_files,
+    skipped_reasons: self.skipped_reasons.copy(),
   }
+}
+
+///|
+/// Attach the explicit skip summary (additive, ADR-019 C0). `skipped_files`
+/// must be non-negative and match the sum of the per-reason counts; reason
+/// labels must be non-blank, control-free and unique. The array is normalised
+/// to ascending reason order so equal input serializes byte-identically.
+pub fn IndexManifest::with_skipped_summary(
+  self : IndexManifest,
+  skipped_files : Int32,
+  skipped_reasons : Array[(String, Int32)],
+) -> Result[IndexManifest, ReportingError] {
+  if skipped_files < 0 {
+    return Err(NegativeValue("index.skipped_files"))
+  }
+  let normalized : Array[(String, Int32)] = []
+  let mut sum : Int32 = 0
+  for pair in skipped_reasons {
+    let (reason, count) = pair
+    match require_text(reason, "index.skipped_reasons.reason") {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    if count < 0 {
+      return Err(NegativeValue("index.skipped_reasons.count"))
+    }
+    for existing in normalized {
+      if existing.0 == reason {
+        return Err(InvalidText("index.skipped_reasons duplicate reason"))
+      }
+    }
+    normalized.push((reason, count))
+    sum = sum + count
+  }
+  if sum != skipped_files {
+    return Err(
+      InvalidText("index.skipped_reasons counts do not sum to skipped_files"),
+    )
+  }
+  normalized.sort_by(fn(a, b) { a.0.lexical_compare(b.0) })
+  Ok({ ..self, skipped_files, skipped_reasons: normalized, })
 }
 
 ///|
@@ -321,6 +374,20 @@ pub fn IndexManifest::commit_reason(self : IndexManifest) -> String? {
 }
 
 ///|
+/// Number of eligible files skipped while chunking (additive, ADR-019 C0).
+pub fn IndexManifest::skipped_files(self : IndexManifest) -> Int32 {
+  self.skipped_files
+}
+
+///|
+/// Per-reason skip counts sorted by reason (additive, ADR-019 C0).
+pub fn IndexManifest::skipped_reasons(
+  self : IndexManifest,
+) -> Array[(String, Int32)] {
+  self.skipped_reasons.copy()
+}
+
+///|
 /// Serialize the manifest to deterministic JSON with a fixed field order.
 pub fn IndexManifest::to_json(self : IndexManifest) -> String {
   let mut out = "{"
@@ -337,10 +404,27 @@ pub fn IndexManifest::to_json(self : IndexManifest) -> String {
     json_optional_string(self.embedding_model)
   out = out + ",\"complete\":" + self.complete.to_string()
   out = out + ",\"bm25_index\":" + bm25_index_json(self.bm25_index)
-  // Additive ADR-015 member appended last: `null` when a commit is present,
+  // Additive ADR-015 member: `null` when a commit is present,
   // `local-directory-no-commit` for a commit-less local-directory index.
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
-  out + "}"
+  // Additive ADR-019 C0 skip summary appended last: explicit skipped count and
+  // sorted per-reason counts (never silently dropped).
+  out = out + ",\"skipped_files\":" + self.skipped_files.to_string()
+  out = out + ",\"skipped_reasons\":["
+  let mut first = true
+  for pair in self.skipped_reasons {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "{\"reason\":" +
+      json_string(pair.0) +
+      ",\"count\":" +
+      pair.1.to_string() +
+      "}"
+  }
+  out + "]}"
 }
 
 ///|

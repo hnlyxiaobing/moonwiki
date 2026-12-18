@@ -37,9 +37,10 @@ fn sd_dep_git() -> @spi.FakeGitAccess {
     gen_file(
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
-    // The source chunk references package b; the fake-git fixtures do not
-    // chunk package.json (empty language), so this real source chunk is the
-    // manifest/source evidence anchor for the a -> b edge.
+    // The source chunk references package b. ADR-019 C0: empty-language
+    // FakeGit entries are now chunked (as `text`) instead of being dropped, so
+    // the manifest `package.json` is also a real evidence anchor; the
+    // architecture edge anchors on the manifest chunk when available.
     gen_file(
       "packages/a/src/a.mbt", "import { \"b\" @b }\nexport const a = 1;\n",
     ),
@@ -98,12 +99,15 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     msg="architecture system diagram is the first block of 架构概览: " +
       arch.markdown,
   )
+  // ADR-019 C0 fixture migration: `package.json` chunks are no longer
+  // dropped, and ADR-014 anchors the dependency edge on the manifest chunk's
+  // import line range (a real snapshot coordinate).
   assert_true(
-    arch.markdown.contains("**图表来源**：[packages/a/src/a.mbt:L1-"),
-    msg="architecture edge cites the real source chunk: " + arch.markdown,
+    arch.markdown.contains("**图表来源**：[packages/a/package.json:L1-"),
+    msg="architecture edge cites the real manifest chunk: " + arch.markdown,
   )
   assert_true(
-    sd_has_id(arch.evidence_ids, "packages/a/src/a.mbt#L"),
+    sd_has_id(arch.evidence_ids, "packages/a/package.json#L"),
     msg="architecture page evidence pool contains the edge anchor",
   )
   assert_true(
@@ -126,8 +130,8 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     None => abort("report missing")
   }
   assert_true(
-    rendered.to_json().contains("packages/a/src/a.mbt#L"),
-    msg="report records the real anchored evidence id",
+    rendered.to_json().contains("packages/a/package.json#L"),
+    msg="report records the real anchored evidence id (ADR-019 C0 manifest chunk)",
   )
   assert_true(
     rendered.to_json().contains("\"not_run\":[]"),

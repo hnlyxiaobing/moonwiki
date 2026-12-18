@@ -72,6 +72,10 @@ fn pub_root_manifest_git() -> @spi.FakeGitAccess {
     ac_file("package.json", "{\"name\":\"root-demo\"}"),
     ac_file("src/index.ts", "export function main() { return 1; }\n"),
     ac_file("src/util.ts", "export function util() { return 2; }\n"),
+    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so two
+    // more source files keep the ADR-017 gate above 60%.
+    ac_file("src/extra1.ts", "export function extra1() { return 3; }\n"),
+    ac_file("src/extra2.ts", "export function extra2() { return 4; }\n"),
   ]
   ac_must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
 }

@@ -18,6 +18,16 @@ fn omc_package_files(name : String, readme : String) -> Array[@spi.FakeFile] {
       "packages/" + name + "/src/" + name + "_b.mbt",
       "pub fn " + name + "_b() -> Int { 2 }\n",
     ),
+    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so two
+    // more source files keep the ADR-017 source-citation ratio above 60%.
+    ac_file(
+      "packages/" + name + "/src/" + name + "_c.mbt",
+      "pub fn " + name + "_c() -> Int { 3 }\n",
+    ),
+    ac_file(
+      "packages/" + name + "/src/" + name + "_d.mbt",
+      "pub fn " + name + "_d() -> Int { 4 }\n",
+    ),
   ]
 }
 

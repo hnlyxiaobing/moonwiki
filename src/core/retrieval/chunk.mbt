@@ -6,6 +6,28 @@
 pub const CHUNK_SCHEMA_VERSION : Int32 = 1
 
 ///|
+/// Deterministic fallback language label for files with no recognised
+/// extension (ADR-019 C0). Never empty: chunk construction rejects an empty
+/// language, so an eligible text file must never be silently dropped because
+/// its language was unknown.
+pub const DEFAULT_TEXT_LANGUAGE : String = "text"
+
+///|
+/// Deterministically normalise a chunk language tag (ADR-019 C0).
+///
+/// An empty/unknown language becomes [`DEFAULT_TEXT_LANGUAGE`] (`"text"`) and a
+/// non-empty language is returned unchanged. Pure and total, so index export,
+/// generate/update chunking and search share the exact same language tag for
+/// the same file and produce identical chunk identities.
+pub fn normalize_chunk_language(language : String) -> String {
+  if language.length() == 0 {
+    DEFAULT_TEXT_LANGUAGE
+  } else {
+    language
+  }
+}
+
+///|
 /// Search-index kind of a chunk (product spec §8.4 `kind` field).
 ///
 /// The mapping from the inventory-level `FileKind` is deterministic:

@@ -18,7 +18,11 @@ fn cgc_file(path : String, content : String) -> @spi.FakeFile {
 ///|
 fn cgc_fixture_files() -> Array[@spi.FakeFile] {
   let files : Array[@spi.FakeFile] = [
-    cgc_file("pkg/moon.mod", "name = \"cgc/fixture\"\nversion = \"0.1.0\"\n"),
+    // ADR-019 C0 fixture migration: empty-language FakeGit entries are no
+    // longer dropped, so an empty manifest keeps the manifest unchunked
+    // (`empty-text` skip) and preserves the exact 17/31 = 5483 bps boundary
+    // fixture (7 docs + 5 source system-diagram anchors).
+    cgc_file("pkg/moon.mod", ""),
   ]
   let mut i = 1
   while i <= 12 {

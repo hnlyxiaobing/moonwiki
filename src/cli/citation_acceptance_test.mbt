@@ -41,10 +41,12 @@ const CA_CLI_BASE : String = "scripts/testdata/citation_acceptance/"
 const CA_CLI_LEDGER_LINK : String = "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)"
 
 ///|
-const CA_CLI_EXPECTED_CHECKSUM : String = "198429724"
+const CA_CLI_EXPECTED_CHECKSUM : String = "353507217"
 
 ///|
-const CA_CLI_EXPECTED_BODY_CHECKSUM : String = "245299594"
+/// ADR-014: README.md is split on ATX headings, so the cited section is
+/// README.md#L1-L6 (body checksum updated from 245299594).
+const CA_CLI_EXPECTED_BODY_CHECKSUM : String = "716832083"
 
 ///|
 fn ca_cli_repo_files() -> Array[String] {
@@ -200,7 +202,7 @@ fn ca_cli_bare_findings(
 fn ca_cli_evidence_ids() -> Array[String] {
   [
     "src/ledger.mbt#L1-L11", "src/ledger.mbt#L12-L18", "src/money.mbt#L1-L27", "src/formatter.mbt#L1-L30",
-    "src/storage.mbt#L1-L30", "src/report.mbt#L1-L18", "src/entry.mbt#L1-L12", "README.md#L1-L20",
+    "src/storage.mbt#L1-L30", "src/report.mbt#L1-L18", "src/entry.mbt#L1-L12", "README.md#L1-L6",
   ]
 }
 
@@ -474,10 +476,10 @@ test "citation acceptance CLI: on-disk fixture and expected page match the fixed
       " != 96",
   )
   assert_true(
-    ca_cli_bytes(expected).length() == 6238,
+    ca_cli_bytes(expected).length() == 6232,
     msg="expected page bytes " +
       ca_cli_bytes(expected).length().to_string() +
-      " != 6238",
+      " != 6232",
   )
   assert_true(
     ca_cli_checksum(expected) == CA_CLI_EXPECTED_CHECKSUM,
@@ -551,9 +553,7 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     msg="code source line present (ADR-010 C)",
   )
   assert_true(
-    page.contains(
-      "**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)",
-    ),
+    page.contains("**列表来源**：[README.md:L1-L6](../../README.md#L1-L6)"),
     msg="list source line present (ADR-010 C)",
   )
   assert_true(
@@ -743,7 +743,7 @@ const CA_CLI_REPORT_LINK : String = "[src/report.mbt:L1-L18](../../src/report.mb
 const CA_CLI_ENTRY_LINK : String = "[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)"
 
 ///|
-const CA_CLI_README_LINK : String = "[README.md:L1-L20](../../README.md#L1-L20)"
+const CA_CLI_README_LINK : String = "[README.md:L1-L6](../../README.md#L1-L6)"
 
 ///|
 fn ca_cli_citation_links() -> Array[String] {

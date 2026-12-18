@@ -17,7 +17,7 @@ sources:
   - "src/storage.mbt"
 ---
 
-> **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)、[README.md:L1-L20](../../README.md#L1-L20)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
+> **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)、[README.md:L1-L6](../../README.md#L1-L6)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 
 # Ledger Demo：离线引用验收示例
 
@@ -89,8 +89,8 @@ fn main {
 3. 运行严格校验命令，正常情况下期望退出码 0。
 4. 篡改页面中的引用行号或删除引用后再次运行严格校验，期望退出码 6。
 
-**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)
+**列表来源**：[README.md:L1-L6](../../README.md#L1-L6)
 
 **来源**：[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 
-**本节来源**：[README.md:L1-L20](../../README.md#L1-L20)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
+**本节来源**：[README.md:L1-L6](../../README.md#L1-L6)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)

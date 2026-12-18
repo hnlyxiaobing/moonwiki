@@ -70,7 +70,11 @@ const CA_REPORT_ID : String = "src/report.mbt#L1-L18"
 const CA_ENTRY_ID : String = "src/entry.mbt#L1-L12"
 
 ///|
-const CA_README_ID : String = "README.md#L1-L20"
+/// ADR-014: README.md is documentation split on its ATX heading boundaries
+/// (L1-L6 "# Ledger Demo", L7-L16 "## Files", L17-L20 "## Expected output").
+/// The acceptance fixture cites the first section; the later sections are
+/// still offered by the page evidence scope.
+const CA_README_ID : String = "README.md#L1-L6"
 
 ///|
 const CA_PREFIX : String = "../../"
@@ -94,7 +98,7 @@ const CA_REPORT_LINK : String = "[src/report.mbt:L1-L18](../../src/report.mbt#L1
 const CA_ENTRY_LINK : String = "[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)"
 
 ///|
-const CA_README_LINK : String = "[README.md:L1-L20](../../README.md#L1-L20)"
+const CA_README_LINK : String = "[README.md:L1-L6](../../README.md#L1-L6)"
 
 // Fixed PageJson body prose (shared by the builder and the rendered assertions).
 
@@ -454,7 +458,7 @@ fn ca_evidence_pool(snapshot : @model.Snapshot) -> Array[@model.Evidence] {
     ca_evidence_for(snapshot, CA_STORAGE_ID, "src/storage.mbt", 1, 30),
     ca_evidence_for(snapshot, CA_REPORT_ID, "src/report.mbt", 1, 18),
     ca_evidence_for(snapshot, CA_ENTRY_ID, "src/entry.mbt", 1, 12),
-    ca_evidence_for(snapshot, CA_README_ID, "README.md", 1, 20),
+    ca_evidence_for(snapshot, CA_README_ID, "README.md", 1, 6),
   ]
 }
 
@@ -686,7 +690,7 @@ fn ca_fixed_bindings() -> Array[(String, String, String)] {
     (CA_STORAGE_ID, "src/storage.mbt", "1-30"),
     (CA_REPORT_ID, "src/report.mbt", "1-18"),
     (CA_ENTRY_ID, "src/entry.mbt", "1-12"),
-    (CA_README_ID, "README.md", "1-20"),
+    (CA_README_ID, "README.md", "1-6"),
   ]
 }
 
@@ -703,7 +707,7 @@ fn ca_acceptance_page_json(
   let storage = ca_binding_id(bindings, "src/storage.mbt", "1-30")
   let report = ca_binding_id(bindings, "src/report.mbt", "1-18")
   let entry = ca_binding_id(bindings, "src/entry.mbt", "1-12")
-  let readme = ca_binding_id(bindings, "README.md", "1-20")
+  let readme = ca_binding_id(bindings, "README.md", "1-6")
   let table_rows : Array[Array[String]] = [
     ["算术入口", "提供 add 与 double 两个整数函数"],
     ["金额模块", "以整数分为单位完成换算与格式化"],
@@ -1039,8 +1043,43 @@ test "citation acceptance: fixture mirror and chunk ranges are fixed" {
     .has_suffix("pub fn double(n : Int) -> Int {\n  n + n\n}"),
     msg="L12-L18 ends at the double closing brace",
   )
+  // ADR-014: documentation inputs split on ATX heading boundaries, so the
+  // three-heading README fixture yields three contiguous section chunks.
+  let readme_chunks = ca_chunks(
+    "README.md",
+    ca_readme_text(),
+    "markdown",
+    @model.FileKind::Documentation,
+  )
+  assert_true(
+    readme_chunks.length() == 3,
+    msg="README.md yields three section chunks: " +
+      ca_chunk_ids_dump(readme_chunks),
+  )
+  assert_true(
+    readme_chunks[0].id() == CA_README_ID &&
+    readme_chunks[0].start_line() == 1 &&
+    readme_chunks[0].end_line() == 6,
+    msg="first README section is " +
+      CA_README_ID +
+      ", got " +
+      readme_chunks[0].id(),
+  )
+  assert_true(
+    readme_chunks[1].id() == "README.md#L7-L16" &&
+    readme_chunks[1].start_line() == 7 &&
+    readme_chunks[1].end_line() == 16,
+    msg="second README section is README.md#L7-L16, got " +
+      readme_chunks[1].id(),
+  )
+  assert_true(
+    readme_chunks[2].id() == "README.md#L17-L20" &&
+    readme_chunks[2].start_line() == 17 &&
+    readme_chunks[2].end_line() == 20,
+    msg="third README section is README.md#L17-L20, got " +
+      readme_chunks[2].id(),
+  )
   let singles : Array[(String, String, String)] = [
-    ("README.md", ca_readme_text(), CA_README_ID),
     ("src/money.mbt", ca_money_text(), CA_MONEY_ID),
     ("src/formatter.mbt", ca_formatter_text(), CA_FORMATTER_ID),
     ("src/storage.mbt", ca_storage_text(), CA_STORAGE_ID),
@@ -1134,7 +1173,7 @@ test "citation acceptance: default PageJson generate renders verified line-range
     msg="page scope offers both src/ledger.mbt chunks",
   )
   assert_true(
-    ca_has_binding(bindings, "README.md", "1-20") &&
+    ca_has_binding(bindings, "README.md", "1-6") &&
     ca_has_binding(bindings, "src/entry.mbt", "1-12") &&
     ca_has_binding(bindings, "src/report.mbt", "1-18"),
     msg="page scope offers the README and component sources",
@@ -1273,9 +1312,12 @@ test "citation acceptance: default PageJson generate renders verified line-range
     ca_count_occurrences(markdown, CA_LEDGER_LINK) >= 4,
     msg="the L12-L18 citation repeats legally in header, claim, figure source and section summaries",
   )
+  // ADR-014: README.md is now chunked on ATX headings, so the cited section is
+  // README.md#L1-L6. The checksum pins the rendered body under that section
+  // chunking (the pre-ADR-014 checksum was 245299594).
   assert_true(
-    ca_checksum(ca_strip_frontmatter(markdown)) == "245299594",
-    msg="rendered body matches scripts/testdata/citation_acceptance/expected/overview.md",
+    ca_checksum(ca_strip_frontmatter(markdown)) == "716832083",
+    msg="rendered body matches the ADR-014 section-chunked acceptance fixture",
   )
   // No bare evidence id (or anchor-shaped text) outside link targets, code fences
   // and frontmatter.

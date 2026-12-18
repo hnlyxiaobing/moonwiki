@@ -321,6 +321,7 @@ pub fn Report::run_id(Self) -> String
 pub fn Report::schema_version(Self) -> Int32
 pub fn Report::sensitive_scan(Self) -> SensitiveScanSummary?
 pub fn Report::snapshot_id(Self) -> String
+pub fn Report::symbols(Self) -> SymbolSummary?
 pub fn Report::to_json(Self) -> String
 pub fn Report::tool_version(Self) -> String
 pub fn Report::usage(Self) -> Usage
@@ -349,12 +350,14 @@ pub struct ReportInput {
   sensitive_scan : SensitiveScanSummary?
   package_visibility : PackageVisibilitySummary?
   citation_quality : CitationQualitySummary?
+  symbols : SymbolSummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
+pub fn ReportInput::with_symbols(Self, SymbolSummary) -> Self
 
 #derive(Eq, @debug.Debug)
 pub enum ReportingError {
@@ -448,6 +451,22 @@ pub fn SensitiveScanSummary::total(Self) -> Int32
 pub fn SensitiveScanSummary::warn_count(Self) -> Int32
 pub fn SensitiveScanSummary::with_files(Self, Array[SensitiveFileAggregate]) -> Result[Self, ReportingError]
 pub fn SensitiveScanSummary::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct SymbolSummary {
+  files_parsed : Int32
+  symbols : Int32
+  reference_edges : Int32
+  unresolved_imports : Int32
+  warnings : Array[String]
+}
+pub fn SymbolSummary::files_parsed(Self) -> Int32
+pub fn SymbolSummary::make(Int32, Int32, Int32, Int32, Array[String]) -> Result[Self, ReportingError]
+pub fn SymbolSummary::reference_edges(Self) -> Int32
+pub fn SymbolSummary::symbols(Self) -> Int32
+pub fn SymbolSummary::unresolved_imports(Self) -> Int32
+pub fn SymbolSummary::warnings(Self) -> Array[String]
+pub fn SymbolSummary::zero() -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct Usage {

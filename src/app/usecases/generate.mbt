@@ -266,6 +266,10 @@ pub fn[
     ),
   )
   seq[0] = seq[0] + 1
+  let symbol_summary = match symbol_summary_of(chunks) {
+    Ok(v) => Some(v)
+    Err(e) => return Err(e)
+  }
   let evidence_r = build_evidence(chunks)
   let evidence = match evidence_r {
     Ok(v) => v
@@ -774,6 +778,7 @@ pub fn[
   let report_r = build_report(
     options, snapshot, plan_result, pages, coverage, ledger, warnings, total_input,
     total_output, partial, cost_capped, sensitive_summary, citation_summary, visibility_summary,
+    symbol_summary,
   )
   let report = match report_r {
     Ok(r) => r
@@ -3111,6 +3116,7 @@ fn build_report(
   sensitive_summary : @reporting.SensitiveScanSummary?,
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
+  symbol_summary : @reporting.SymbolSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   let written : Array[String] = []
@@ -3206,6 +3212,10 @@ fn build_report(
   let report_input = match visibility_summary {
     None => report_input
     Some(value) => report_input.with_package_visibility(value)
+  }
+  let report_input = match symbol_summary {
+    None => report_input
+    Some(value) => report_input.with_symbols(value)
   }
   let r_r = @reporting.Report::make(report_input, snapshot)
   match r_r {

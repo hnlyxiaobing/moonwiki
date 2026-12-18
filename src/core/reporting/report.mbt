@@ -783,6 +783,9 @@ pub struct ReportInput {
   /// [with_citation_quality]. Serialized as `"citation_quality":null` when
   /// absent.
   citation_quality : CitationQualitySummary?
+  /// Symbol/reference extraction summary (ADR-014), attached additively with
+  /// [with_symbols]. Serialized as `"symbols":null` when absent.
+  symbols : SymbolSummary?
 }
 
 ///|
@@ -858,6 +861,7 @@ pub fn ReportInput::make(
     sensitive_scan: None,
     package_visibility: None,
     citation_quality: None,
+    symbols: None,
   })
 }
 
@@ -902,6 +906,17 @@ pub fn ReportInput::with_citation_quality(
   summary : CitationQualitySummary,
 ) -> ReportInput {
   { ..self, citation_quality: Some(summary), }
+}
+
+///|
+/// Attach the symbol/reference extraction summary (ADR-014). Additive and
+/// pure: every existing `ReportInput::make` caller keeps its behaviour except
+/// for the extra `"symbols"` JSON member (and its inclusion in the hash).
+pub fn ReportInput::with_symbols(
+  self : ReportInput,
+  summary : SymbolSummary,
+) -> ReportInput {
+  { ..self, symbols: Some(summary), }
 }
 
 ///|
@@ -1068,6 +1083,12 @@ pub fn Report::citation_quality(self : Report) -> CitationQualitySummary? {
 }
 
 ///|
+/// Symbol/reference extraction summary (ADR-014), or `None` when not attached.
+pub fn Report::symbols(self : Report) -> SymbolSummary? {
+  self.input.symbols
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -1152,6 +1173,7 @@ pub fn Report::to_json(self : Report) -> String {
   out = out +
     ",\"citation_quality\":" +
     citation_quality_json(input.citation_quality)
+  out = out + ",\"symbols\":" + symbols_json(input.symbols)
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
   out + "}"
 }
@@ -1346,6 +1368,7 @@ fn hash_payload(
   out = out +
     ",\"citation_quality\":" +
     citation_quality_json(input.citation_quality)
+  out = out + ",\"symbols\":" + symbols_json(input.symbols)
   out + "}"
 }
 

@@ -20,7 +20,7 @@ scripts/testdata/citation_acceptance/
 
 ## 固定行号与证据分块
 
-`repo/` 共 8 个 eligible 文件、9 个证据分块（默认 200 行 / 8000 字节策略）：
+`repo/` 共 8 个 eligible 文件、11 个证据分块（默认 200 行 / 8000 字节策略；文档按 ATX 标题边界切分，ADR-014）：
 
 | 文件 | 行数 | 证据 id | 说明 |
 |---|---:|---|---|
@@ -31,7 +31,9 @@ scripts/testdata/citation_acceptance/
 | `src/storage.mbt` | 30 | `src/storage.mbt#L1-L30` | 内存账本条目存储 |
 | `src/report.mbt` | 18 | `src/report.mbt#L1-L18` | 汇总文本渲染 |
 | `src/entry.mbt` | 12 | `src/entry.mbt#L1-L12` | 演示入口 |
-| `README.md` | 20 | `README.md#L1-L20` | 夹具说明 |
+| `README.md` | 20 | `README.md#L1-L6` | `# Ledger Demo` 章节（被引用） |
+| `README.md` | 20 | `README.md#L7-L16` | `## Files` 章节 |
+| `README.md` | 20 | `README.md#L17-L20` | `## Expected output` 章节 |
 | `moon.mod` | 7 | 不作为引用目标 | 根清单（`Overview` 页） |
 
 `src/ledger.mbt` 是专门做字节预算的：第 1–11 行合计 7,980 字节（含换行），再追加
@@ -55,7 +57,7 @@ scripts/testdata/citation_acceptance/
 | `src/storage.mbt` | 30 | 516 | `607652512` |
 | `src/report.mbt` | 18 | 468 | `431926559` |
 | `src/entry.mbt` | 12 | 335 | `545367464` |
-| `expected/overview.md` | 96 | 6238 | `198429724`（正文 `245299594`） |
+| `expected/overview.md` | 96 | 6232 | `353507217`（正文 `716832083`） |
 
 校验和为多项式滚动哈希：对每个 Unicode 标量值 `h = (h * 131 + (code + 128)) mod 1_000_000_007`。
 

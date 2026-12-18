@@ -648,6 +648,26 @@ fn build_bm25_index(chunks : Array[@retrieval.Chunk]) -> @retrieval.Bm25Index {
   @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
 }
 
+///|
+/// Extract symbols and reference edges from the already-materialized chunks
+/// and map the deterministic graph counts into the report summary (ADR-014).
+fn symbol_summary_of(
+  chunks : Array[@retrieval.Chunk],
+) -> Result[@reporting.SymbolSummary, UseCaseError] {
+  let graph = @retrieval.build_symbol_graph_from_chunks(chunks)
+  match
+    @reporting.SymbolSummary::make(
+      graph.files_parsed(),
+      graph.symbol_count(),
+      graph.reference_edge_count(),
+      graph.unresolved_import_count(),
+      graph.warnings(),
+    ) {
+    Ok(value) => Ok(value)
+    Err(e) => Err(from_reporting(e))
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Model attempt with budget discipline (the critical §8.1 boundary)
 // ---------------------------------------------------------------------------

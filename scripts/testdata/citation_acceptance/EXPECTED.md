@@ -58,16 +58,16 @@ cli:          8 passed, 0 failed
   * 传 `--force`：exit 0、重生成覆盖人工页、页面 == `expected/overview.md`、state 写新 token；
 - app 层 `update_incremental` 保留旧协议下人工修改（warning + pending）的语义不变；
   CLI 持久化层在其上增加了上述 `--force` 门禁（ADR-010 §G）；
-- CLI 默认生成页面与 `expected/overview.md` 逐字节一致（96 行 / 6,238 字节，全文校验和
-  `198429724`、正文 `245299594`），干净页 strict 与普通 validate 均 exit 0。
+- CLI 默认生成页面与 `expected/overview.md` 逐字节一致（96 行 / 6,232 字节，全文校验和
+  `353507217`、正文 `716832083`），干净页 strict 与普通 validate 均 exit 0。
 
 ## 2. 固定输出片段（`expected/overview.md`）
 
 默认 `--out wiki` 时页面落在 `wiki/overview/overview.md`，相对引用前缀为 `../../`。
-以下为期望页面中的关键行（完整 96 行、6,238 字节见 `expected/overview.md`）：
+以下为期望页面中的关键行（完整 96 行、6,232 字节见 `expected/overview.md`）：
 
 ```markdown
-> **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)、[README.md:L1-L20](../../README.md#L1-L20)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
+> **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)、[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)、[README.md:L1-L6](../../README.md#L1-L6)、[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 
 Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之和，double 返回一个整数与自身之和。[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)
 
@@ -81,7 +81,7 @@ Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之�
 
 > 警告：本仓库只用于离线验收：不要写入真实凭据或私有源码，也不要把夹具输出当作真实项目文档。[src/storage.mbt:L1-L30](../../src/storage.mbt#L1-L30)
 
-**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)
+**列表来源**：[README.md:L1-L6](../../README.md#L1-L6)
 
 **来源**：[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 ```

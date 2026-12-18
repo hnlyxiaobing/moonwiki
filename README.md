@@ -173,7 +173,7 @@ moon test -p src/app/usecases -f "*citation acceptance*" --no-parallelize   # �
 moon test -p src/cli -f "*citation acceptance*" --no-parallelize            # 期望 8 passed
 ```
 
-固定输入在 [`scripts/testdata/citation_acceptance/`](scripts/testdata/citation_acceptance/README.md)：`repo/` 是 8 个 eligible 文件的演示仓库，`replay/overview.json` 是固定的 PageJson 响应，`expected/overview.md`（96 行 / 6,238 字节）是期望页面；命令与完整断言见 [`EXPECTED.md`](scripts/testdata/citation_acceptance/EXPECTED.md)。默认 `generate` 的产出与期望页面逐字节一致，关键片段如下：
+固定输入在 [`scripts/testdata/citation_acceptance/`](scripts/testdata/citation_acceptance/README.md)：`repo/` 是 8 个 eligible 文件的演示仓库，`replay/overview.json` 是固定的 PageJson 响应，`expected/overview.md`（96 行 / 6,232 字节）是期望页面；命令与完整断言见 [`EXPECTED.md`](scripts/testdata/citation_acceptance/EXPECTED.md)。默认 `generate` 的产出与期望页面逐字节一致，关键片段如下：
 
 ```markdown
 > **本文引用的文件**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/money.mbt:L1-L27](../../src/money.mbt#L1-L27)、…
@@ -188,7 +188,7 @@ Ledger 的公开算术入口位于第 12 至 18 行：add 返回两个整数之�
 
 **代码来源**：[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)
 
-**列表来源**：[README.md:L1-L20](../../README.md#L1-L20)
+**列表来源**：[README.md:L1-L6](../../README.md#L1-L6)
 
 **来源**：[src/report.mbt:L1-L18](../../src/report.mbt#L1-L18)、[src/formatter.mbt:L1-L30](../../src/formatter.mbt#L1-L30)
 ```

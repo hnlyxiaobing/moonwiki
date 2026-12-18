@@ -78,6 +78,12 @@ pub fn ChunkPolicy::max_bytes(self : ChunkPolicy) -> Int32 {
 /// - documentation inputs track ATX headings (`#`..`######`) and record the
 ///   heading hierarchy in effect at the chunk's first line; code and other
 ///   inputs always have an empty heading path;
+/// - documentation inputs prefer ATX heading boundaries (ADR-014): when the
+///   next heading line is reached within the line/byte limits, the current
+///   chunk ends before it so the heading starts a new chunk. A single section
+///   longer than the limits still falls back to the existing line/byte split
+///   so coverage stays contiguous; a single over-long line remains its own
+///   chunk;
 /// - the chunk id is `path#Lstart-Lend` and the schema version is `1`.
 ///
 /// Empty text, empty language, an empty content hash or an invalid policy are
@@ -101,6 +107,10 @@ pub fn chunk_file(
     Documentation => heading_paths(lines)
     _ => []
   }
+  let heading_lines : Array[Bool] = match input.kind() {
+    Documentation => heading_flags(lines)
+    _ => []
+  }
   let chunks : Array[Chunk] = []
   let mut start = 0
   while start < count {
@@ -112,6 +122,13 @@ pub fn chunk_file(
       }
       let next_bytes = bytes + 1 + line_bytes[stop]
       if next_bytes > policy.max_bytes() {
+        break
+      }
+      // ADR-014: documentation chunks prefer to start on the next ATX
+      // heading when that heading fits within the limits. The heading line is
+      // therefore left for the next chunk; an over-long section falls back to
+      // the hard limits above.
+      if heading_lines.length() > 0 && heading_lines[stop] {
         break
       }
       bytes = next_bytes
@@ -338,16 +355,13 @@ fn only_whitespace_from(chars : Array[Char], end : Int32) -> Bool {
 }
 
 ///|
-/// Compute the heading hierarchy in effect at every line.
+/// Whether each line is an ATX heading outside fenced code blocks.
 ///
-/// A heading line belongs to its own heading section, so the heading on line
-/// `i` is applied before recording the path for `i`. Fenced code blocks
-/// (backtick or tilde fences) are skipped: their content never opens a heading.
-/// Setext headings are outside the v1 contract and are not recognised.
-fn heading_paths(lines : Array[String]) -> Array[Array[String]] {
-  let out : Array[Array[String]] = []
-  let levels : Array[Int32] = []
-  let texts : Array[String] = []
+/// This shares `parse_heading` and the fence state machine with
+/// `heading_paths`, so the heading boundaries used by chunk splitting and the
+/// recorded `heading_path` always agree.
+fn heading_flags(lines : Array[String]) -> Array[Bool] {
+  let out : Array[Bool] = []
   let mut fence_marker : Char? = None
   let mut fence_length = 0
   let mut i = 0
@@ -372,8 +386,37 @@ fn heading_paths(lines : Array[String]) -> Array[Array[String]] {
         }
       None => if fence_marker is None { is_heading = true }
     }
-    if is_heading {
+    let flag = if is_heading {
       match parse_heading(line) {
+        Some(_) => true
+        None => false
+      }
+    } else {
+      false
+    }
+    out.push(flag)
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// Compute the heading hierarchy in effect at every line.
+///
+/// A heading line belongs to its own heading section, so the heading on line
+/// `i` is applied before recording the path for `i`. Fenced code blocks
+/// (backtick or tilde fences) are skipped: their content never opens a heading.
+/// Setext headings are outside the v1 contract and are not recognised.
+fn heading_paths(lines : Array[String]) -> Array[Array[String]] {
+  let out : Array[Array[String]] = []
+  let levels : Array[Int32] = []
+  let texts : Array[String] = []
+  let flags = heading_flags(lines)
+  let mut i = 0
+  let n = lines.length()
+  while i < n {
+    if flags[i] {
+      match parse_heading(lines[i]) {
         Some((level, text)) => {
           let mut keep = levels.length()
           while keep > 0 && levels[keep - 1] >= level {

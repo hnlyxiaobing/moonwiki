@@ -41,7 +41,13 @@ pub fn build_index(Array[Chunk], Bm25Params) -> Bm25Index
 
 pub fn build_index_with_policy(Array[Chunk], Bm25Params, TokenPolicy) -> Bm25Index
 
+pub fn build_symbol_graph(Array[SymbolFile]) -> SymbolGraph
+
+pub fn build_symbol_graph_from_chunks(Array[Chunk]) -> SymbolGraph
+
 pub fn chunk_file(ChunkInput, ChunkPolicy) -> Result[Array[Chunk], RetrievalError]
+
+pub fn extract_symbols(String, String, String, known_paths? : Array[String]) -> (Array[SymbolEntry], Array[ReferenceEdge], Array[String])
 
 pub fn fuse(Array[Array[String]], Int32) -> Array[FusedResult]
 
@@ -171,6 +177,27 @@ pub fn FusedResult::id(Self) -> String
 pub fn FusedResult::score(Self) -> Double
 
 #derive(Eq, @debug.Debug)
+pub struct ReferenceEdge {
+  from_path : String
+  specifier : String
+  to_path : String?
+  kind : ReferenceEdgeKind
+  line : Int32
+}
+pub fn ReferenceEdge::from_path(Self) -> String
+pub fn ReferenceEdge::kind(Self) -> ReferenceEdgeKind
+pub fn ReferenceEdge::line(Self) -> Int32
+pub fn ReferenceEdge::specifier(Self) -> String
+pub fn ReferenceEdge::to_path(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReferenceEdgeKind {
+  Import
+  Require
+}
+pub fn ReferenceEdgeKind::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub enum RetrievalError {
   EmptyText
   EmptyLanguage
@@ -191,6 +218,62 @@ pub struct ScoredChunk {
 }
 pub fn ScoredChunk::chunk(Self) -> Chunk
 pub fn ScoredChunk::score(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub struct SymbolEntry {
+  name : String
+  kind : SymbolKind
+  path : String
+  start_line : Int32
+  end_line : Int32
+  container : String?
+}
+pub fn SymbolEntry::container(Self) -> String?
+pub fn SymbolEntry::end_line(Self) -> Int32
+pub fn SymbolEntry::kind(Self) -> SymbolKind
+pub fn SymbolEntry::name(Self) -> String
+pub fn SymbolEntry::path(Self) -> String
+pub fn SymbolEntry::start_line(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct SymbolFile {
+  path : String
+  language : String
+  text : String
+}
+pub fn SymbolFile::language(Self) -> String
+pub fn SymbolFile::make(String, String, String) -> Self
+pub fn SymbolFile::path(Self) -> String
+pub fn SymbolFile::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct SymbolGraph {
+  files_total : Int32
+  files_parsed : Int32
+  symbols : Array[SymbolEntry]
+  reference_edges : Array[ReferenceEdge]
+  unresolved_imports : Array[ReferenceEdge]
+  warnings : Array[String]
+}
+pub fn SymbolGraph::files_parsed(Self) -> Int32
+pub fn SymbolGraph::files_total(Self) -> Int32
+pub fn SymbolGraph::reference_edge_count(Self) -> Int32
+pub fn SymbolGraph::reference_edges(Self) -> Array[ReferenceEdge]
+pub fn SymbolGraph::symbol_count(Self) -> Int32
+pub fn SymbolGraph::symbols(Self) -> Array[SymbolEntry]
+pub fn SymbolGraph::unresolved_import_count(Self) -> Int32
+pub fn SymbolGraph::unresolved_imports(Self) -> Array[ReferenceEdge]
+pub fn SymbolGraph::warnings(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SymbolKind {
+  Function
+  Type
+  Value
+  Impl
+  Test
+}
+pub fn SymbolKind::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct TermFrequency {

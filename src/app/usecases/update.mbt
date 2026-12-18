@@ -185,6 +185,10 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let symbol_summary = match symbol_summary_of(chunks) {
+    Ok(v) => Some(v)
+    Err(e) => return Err(e)
+  }
   let evidence = match build_evidence(chunks) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -655,7 +659,7 @@ pub fn[
     build_update_report(
       base, snapshot, change_report, plan_result, regenerated, coverage, ledger,
       warnings, total_input, total_output, partial, cost_capped, sensitive_summary,
-      citation_summary, visibility_summary,
+      citation_summary, visibility_summary, symbol_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -728,6 +732,7 @@ fn build_update_report(
   sensitive_summary : @reporting.SensitiveScanSummary?,
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
+  symbol_summary : @reporting.SymbolSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -822,6 +827,10 @@ fn build_update_report(
   let report_input = match visibility_summary {
     None => report_input
     Some(value) => report_input.with_package_visibility(value)
+  }
+  let report_input = match symbol_summary {
+    None => report_input
+    Some(value) => report_input.with_symbols(value)
   }
   // `plan_result` is unused here but kept explicit for call-site clarity; the
   // report is derived from the run outcome, not the raw plan.
@@ -1808,6 +1817,7 @@ pub fn[
         None,
         None,
         visibility_summary,
+        None,
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -1841,6 +1851,10 @@ pub fn[
   let (chunks, skipped_chunks) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let symbol_summary = match symbol_summary_of(chunks) {
+    Ok(v) => Some(v)
     Err(e) => return Err(e)
   }
   let evidence = match build_evidence(chunks) {
@@ -2350,6 +2364,7 @@ pub fn[
       base, snapshot, change_report, plan_result, invalidated, regenerated, preserved,
       manual_preserved, coverage, ledger, warnings, total_input, total_output, partial,
       cost_capped, false, sensitive_summary, citation_summary, visibility_summary,
+      symbol_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -2428,6 +2443,7 @@ fn build_incremental_report(
   sensitive_summary : @reporting.SensitiveScanSummary?,
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
+  symbol_summary : @reporting.SymbolSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -2521,6 +2537,10 @@ fn build_incremental_report(
   let report_input = match visibility_summary {
     None => report_input
     Some(value) => report_input.with_package_visibility(value)
+  }
+  let report_input = match symbol_summary {
+    None => report_input
+    Some(value) => report_input.with_symbols(value)
   }
   let _ = change_report
   let _ = plan_result

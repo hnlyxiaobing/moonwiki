@@ -74,6 +74,10 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  /// `--source-base <url>`: trusted absolute http(s) base for remote source
+  /// links (ADR-016); only valid with `--source-links remote`. Validated and
+  /// sanitized at the api boundary; credentials are rejected and never echoed.
+  source_base : String?
   /// `--output-format <json>`: lexical only, validated at the api boundary.
   /// Default and only publishable protocol is PageIr JSON; `markdown` is
   /// rejected there (ADR-010 §B) because Markdown exists only as the rendering
@@ -162,6 +166,11 @@ pub struct UpdateFlags {
   min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
+  /// `--source-links relative|remote|none` (ADR-016; update shares generate's
+  /// citation policy so it can persist/validate it as well).
+  source_links : String?
+  /// `--source-base <url>` (ADR-016; see GenerateFlags).
+  source_base : String?
   /// `--output-format <json>` (lexical; validated at the api boundary; `markdown`
   /// is rejected there per ADR-010 §B).
   output_format : String
@@ -399,6 +408,7 @@ fn parse_generate(
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
+  let mut source_base : String? = None
   let mut output_format = "json"
   let include_globs : Array[String] = []
   let exclude_globs : Array[String] = []
@@ -596,6 +606,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--source-base" {
+      match take_value(argv, i, "--source-base") {
+        Ok(v) => source_base = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--output-format" {
       match take_value(argv, i, "--output-format") {
         Ok(v) => output_format = v
@@ -661,6 +677,7 @@ fn parse_generate(
     max_cost,
     scope,
     source_links,
+    source_base,
     output_format,
     include_globs,
     exclude_globs,
@@ -719,6 +736,8 @@ fn parse_update(
   let mut min_source_citation_ratio : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
+  let mut source_links : String? = None
+  let mut source_base : String? = None
   let mut output_format = "json"
   let packages : Array[String] = []
   let exclude_packages : Array[String] = []
@@ -867,6 +886,18 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--source-links" {
+      match take_value(argv, i, "--source-links") {
+        Ok(v) => source_links = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-base" {
+      match take_value(argv, i, "--source-base") {
+        Ok(v) => source_base = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--output-format" {
       match take_value(argv, i, "--output-format") {
         Ok(v) => output_format = v
@@ -937,6 +968,8 @@ fn parse_update(
     min_source_citation_ratio,
     max_cost,
     scope,
+    source_links,
+    source_base,
     output_format,
     lang_set,
     packages,

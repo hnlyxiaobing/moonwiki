@@ -121,6 +121,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_cost: None,
     scope: None,
     source_links: None,
+    source_base: None,
     output_format: "json",
     include_globs: [],
     exclude_globs: [],
@@ -183,6 +184,8 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     min_source_citation_ratio: None,
     max_cost: None,
     scope: None,
+    source_links: None,
+    source_base: None,
     output_format: "json",
     lang_set: false,
     packages: [],
@@ -522,6 +525,74 @@ fn resolve_min_source_citation_ratio_bps(
 }
 
 ///|
+/// Validate and sanitize `--source-base <url>` (ADR-016).
+///
+/// Requires an absolute http/https URL with a non-empty host, no userinfo
+/// credentials (`user:pass@`), no query or fragment (which could carry
+/// tokens), and strips trailing `/`. Diagnostics never echo the raw value so a
+/// credential embedded by mistake cannot leak to stderr/logs.
+fn sanitize_source_base(raw : String) -> Result[String, String] {
+  if raw.length() == 0 {
+    return Err("invalid --source-base: must be an absolute http(s) URL")
+  }
+  for c in raw {
+    let code = c.to_int()
+    if code <= 32 ||
+      code == 127 ||
+      c == '<' ||
+      c == '>' ||
+      c == '"' ||
+      c == '\'' ||
+      c == '`' ||
+      c == '\\' {
+      return Err(
+        "invalid --source-base: must be a single printable absolute http(s) URL",
+      )
+    }
+  }
+  if raw.contains_char('?') || raw.contains_char('#') {
+    return Err(
+      "invalid --source-base: query strings and fragments are not allowed",
+    )
+  }
+  let lowered = raw.to_lower()
+  let rest = if lowered.has_prefix("https://") {
+    raw[8:raw.length()].to_owned()
+  } else if lowered.has_prefix("http://") {
+    raw[7:raw.length()].to_owned()
+  } else {
+    return Err(
+      "invalid --source-base: must be an absolute http(s) URL (for example https://host/org/repo)",
+    )
+  }
+  let mut authority_end = 0
+  while authority_end < rest.length() {
+    let c = rest.at(authority_end)
+    if c == '/' {
+      break
+    }
+    if c == '@' {
+      return Err(
+        "invalid --source-base: credentials (userinfo) are not allowed; supply them out of band",
+      )
+    }
+    authority_end = authority_end + 1
+  }
+  if authority_end == 0 {
+    return Err("invalid --source-base: the URL has no host")
+  }
+  let mut trimmed = raw
+  while trimmed.length() > 0 && trimmed.at(trimmed.length() - 1).to_int() == 47 {
+    trimmed = trimmed[:trimmed.length() - 1].to_owned()
+  }
+  let lowered_trimmed = trimmed.to_lower()
+  if lowered_trimmed == "http:" || lowered_trimmed == "https:" {
+    return Err("invalid --source-base: the URL has no host")
+  }
+  Ok(trimmed)
+}
+
+///|
 /// Apply the M2 budget / scope / source-link flags on top of the base options.
 /// The primitive flag strings are converted by the api boundary, never here
 /// (the cli must not construct app/core policy values itself).
@@ -659,13 +730,50 @@ fn build_generate_options_for_source(
     }
     None => ()
   }
+  // ADR-016: `--source-base` is an explicit trusted parameter for
+  // `--source-links remote`; a missing base or a non-remote combination fails
+  // before any model call (exit 2).
+  let source_base = match f.source_base {
+    Some(raw) =>
+      match sanitize_source_base(raw) {
+        Ok(base) => Some(base)
+        Err(message) => return Err(ArgError(message))
+      }
+    None => None
+  }
   match f.source_links {
     Some(spec) =>
-      match @session.with_source_links(opts, spec, None, None) {
-        Ok(o) => opts = o
-        Err(e) => return Err(SessionFailed(e))
+      if spec == "remote" {
+        match source_base {
+          Some(base) =>
+            match @session.with_source_links(opts, spec, None, Some(base)) {
+              Ok(o) => opts = o
+              Err(e) => return Err(SessionFailed(e))
+            }
+          None =>
+            return Err(
+              ArgError(
+                "--source-links remote requires --source-base <absolute http(s) URL> (credential-free)",
+              ),
+            )
+        }
+      } else {
+        if source_base != None {
+          return Err(
+            ArgError("--source-base is only valid with --source-links remote"),
+          )
+        }
+        match @session.with_source_links(opts, spec, None, None) {
+          Ok(o) => opts = o
+          Err(e) => return Err(SessionFailed(e))
+        }
       }
-    None => ()
+    None =>
+      if source_base != None {
+        return Err(
+          ArgError("--source-base is only valid with --source-links remote"),
+        )
+      }
   }
   match @session.with_output_format(opts, f.output_format) {
     Ok(o) => opts = o
@@ -1153,7 +1261,8 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     min_source_citation_ratio: f.min_source_citation_ratio,
     max_cost: f.max_cost,
     scope: f.scope,
-    source_links: None,
+    source_links: f.source_links,
+    source_base: f.source_base,
     output_format: f.output_format,
     include_globs: [],
     exclude_globs: [],
@@ -1971,11 +2080,13 @@ pub fn[
   rc : @session.RunControl[P, C],
 ) -> CliOutcome {
   // ADR-017: validate the source-citation gate threshold before any snapshot
-  // work so an invalid CLI value is an entry error (exit 2).
-  let min_ratio_bps = match f.min_source_citation_ratio {
+  // work so an invalid CLI value is an entry error (exit 2). An explicit CLI
+  // value wins; otherwise the persisted citation policy (ADR-016) supplies the
+  // threshold; otherwise the default 6000 (60%).
+  let cli_min_ratio_bps : Int32? = match f.min_source_citation_ratio {
     Some(raw) =>
       match @session.parse_citation_ratio_bps(raw) {
-        Some(bps) => bps
+        Some(bps) => Some(bps)
         None => {
           let c = ArgError(
             "--min-source-citation-ratio must be a ratio in [0, 1] (e.g. 0.6; 0 disables the gate)",
@@ -1984,7 +2095,49 @@ pub fn[
           return c
         }
       }
-    None => 6_000
+    None => None
+  }
+  // ADR-016: validate reads the persisted citation policy so the rendered
+  // citation audit and the strict ratio gate use the policy the pages were
+  // generated with instead of guessing from page shape.
+  let mut state_exists = false
+  let mut state_policy : @session.WorkspaceCitationPolicy? = None
+  let mut state_pages : Array[@session.WorkspaceStatePage] = []
+  let validate_warnings : Array[String] = []
+  match fs.read_workspace_state(".") {
+    Ok(Some(state)) => {
+      state_exists = true
+      state_policy = state.citation_policy
+      state_pages = state.pages
+    }
+    Ok(None) => ()
+    Err(e) =>
+      io.err(
+        "warning: cannot read workspace state for citation policy: " +
+        e.message(),
+      )
+  }
+  if state_exists && state_policy == None {
+    validate_warnings.push(
+      "citation policy missing in state; inferred resolver from page shape; regenerate or update state",
+    )
+  }
+  // ADR-016: detect (never delete/migrate) a legacy flat layout in the output
+  // directory and surface a visible warning.
+  match legacy_layout_warning(fs, f.out, ".") {
+    Some(warning) => {
+      io.err("warning: " + warning)
+      validate_warnings.push(warning)
+    }
+    None => ()
+  }
+  let min_ratio_bps = match cli_min_ratio_bps {
+    Some(bps) => bps
+    None =>
+      match state_policy {
+        Some(policy) => policy.min_source_citation_ratio_bps
+        None => 6_000
+      }
   }
   let source = match source_of(f.source, f.subdir) {
     Ok(s) => s
@@ -2067,12 +2220,17 @@ pub fn[
     }
   }
   for depth in citation_depths {
-    for
-      href in @session.relative_citation_hrefs_for_page(
-        index_report.evidence,
-        out_depth,
-        depth,
-      ) {
+    let hrefs = match state_policy {
+      Some(policy) =>
+        @session.citation_hrefs_for_policy(index_report.evidence, policy, depth)
+      None =>
+        @session.relative_citation_hrefs_for_page(
+          index_report.evidence,
+          out_depth,
+          depth,
+        )
+    }
+    for href in hrefs {
       let mut seen_href = false
       for existing in allowed {
         if existing == href {
@@ -2096,13 +2254,14 @@ pub fn[
     match find_page_ir(ir_by_page, pair.0) {
       Some(ir_json) => {
         let page_dir_depth = validate_file_dir_depth(pair.0)
-        let details = @session.rendered_citation_errors_for_page(
+        let details = @session.rendered_citation_errors_for_page_with_policy(
           pair.0,
           pair.1,
           ir_json,
           index_report.evidence,
           out_depth,
           page_dir_depth,
+          state_policy,
         )
         if details.length() > 0 {
           citation_failed_pages.push(pair.0)
@@ -2112,6 +2271,37 @@ pub fn[
         }
       }
       None => ()
+    }
+  }
+  // ADR-016 manual-edit lifecycle hint: when a citation audit failure hits a
+  // page whose on-disk body no longer matches any recorded generated hash, the
+  // user most likely edited it by hand; point at the supported recovery path
+  // (an extra hint line; `error: citation:` lines stay unchanged).
+  let mut manual_edit_suspected = false
+  if citation_errors.length() > 0 && state_pages.length() > 0 {
+    let recorded_hashes : Array[String] = []
+    for page in state_pages {
+      match page.last_generated_hash {
+        Some(hash) => recorded_hashes.push(hash)
+        None => ()
+      }
+    }
+    for failed_page in citation_failed_pages {
+      for pair in page_pairs {
+        if pair.0 == failed_page {
+          let digest = @session.page_content_digest(pair.1)
+          let mut matched = false
+          for hash in recorded_hashes {
+            if hash == digest {
+              matched = true
+              break
+            }
+          }
+          if !matched {
+            manual_edit_suspected = true
+          }
+        }
+      }
     }
   }
   // ADR-017 strict aggregate gate: re-run the source-citation-ratio check over
@@ -2270,11 +2460,21 @@ pub fn[
       if strict_gate_failed {
         error_pages = error_pages + 1
       }
+      if state_exists && state_policy == None {
+        io.err(
+          "warning: citation policy missing in state; inferred resolver from page shape; regenerate or update state",
+        )
+      }
       for message in error_messages {
         io.err("error: " + message)
       }
       for message in citation_errors {
         io.err("error: citation: " + message)
+      }
+      if manual_edit_suspected {
+        io.err(
+          "hint: run mw update --force to regenerate preserved manual pages",
+        )
       }
       for message in strict_frontmatter_errors {
         io.err("error: frontmatter: " + message)
@@ -2292,13 +2492,14 @@ pub fn[
       }
       if f.json {
         io.out(
-          validate_finished_json(
+          validate_finished_json_with_warnings(
             report.run_id,
             effective_ok,
             report.unverified,
             report.page_results.length(),
             error_pages,
             exit_code_of(outcome),
+            validate_warnings,
           ),
         )
       } else {

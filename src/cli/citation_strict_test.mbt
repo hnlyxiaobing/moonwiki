@@ -1374,3 +1374,635 @@ test "cs: retired protocol state with a manual edit gates generate too" {
   )
   forced_session.close()
 }
+
+// ---------------------------------------------------------------------------
+// ADR-016: citation policy persistence, remote links, manual-edit lifecycle,
+// legacy flat layout
+// ---------------------------------------------------------------------------
+
+///|
+test "cp: --source-base validation rejects credentials, missing/invalid bases with exit 2 and zero model calls" {
+  let cases : Array[(Array[String], String)] = [
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-links", "remote",
+      ],
+      "--source-base",
+    ),
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-links", "remote", "--source-base", "https://user:pass@host/x",
+      ],
+      "userinfo",
+    ),
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-links", "remote", "--source-base", "ftp://host/x",
+      ],
+      "http(s)",
+    ),
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-links", "remote", "--source-base", "/local/path",
+      ],
+      "http(s)",
+    ),
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-base", "https://host/x",
+      ],
+      "--source-links remote",
+    ),
+    (
+      [
+        "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+        "openai-compatible", "--source-links", "relative", "--source-base", "https://host/x",
+      ],
+      "--source-links remote",
+    ),
+  ]
+  for case in cases {
+    let (fs, files, _dirs) = @cli.fake_file_system()
+    let model = cs_model("x")
+    let session = cs_open(cs_git(), model)
+    let (io, _out, err) = @cli.capturing_stdio()
+    let outcome = @cli.run_generate_persist_fake(
+      cs_generate_flags(case.0),
+      session,
+      fs,
+      io,
+    )
+    session.close()
+    assert_true(
+      @cli.exit_code_of(outcome) == 2,
+      msg="invalid --source-base case exits 2, got " +
+        @cli.exit_code_of(outcome).to_string() +
+        " args=" +
+        cs_dump(case.0) +
+        " err=" +
+        cs_dump(err),
+    )
+    assert_true(
+      model.calls[0] == 0,
+      msg="zero model calls for rejected source base: " +
+        model.calls[0].to_string(),
+    )
+    assert_true(
+      cs_lines_contain(err, case.1),
+      msg="diagnostic names " + case.1 + ": " + cs_dump(err),
+    )
+    assert_true(
+      !cs_lines_contain(err, "pass") && !cs_lines_contain(err, "user:pass"),
+      msg="credential must never be echoed: " + cs_dump(err),
+    )
+    let mut wrote_artifact = false
+    for (path, _content) in files {
+      if path.has_prefix("wiki/") || path == ".moonwiki/state.json" {
+        wrote_artifact = true
+      }
+    }
+    assert_true(!wrote_artifact, msg="no artifact written on rejected base")
+  }
+}
+
+///|
+test "cp: remote links end-to-end persist base+commit, validate offline strict/default, and reject non-git no-commit" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let model = cs_model("remote")
+  let session = cs_open(cs_git(), model)
+  let (io, _out, err) = @cli.capturing_stdio()
+  let gen = @cli.run_generate_persist_fake(
+    cs_generate_flags([
+      "mw", "generate", "https://example.com/org/repo", "--commit", "abc123", "--out",
+      "wiki", "--model", "model-x", "--provider", "openai-compatible", "--source-links",
+      "remote", "--source-base", "https://code.example.com/org/repo/",
+    ]),
+    session,
+    fs,
+    io,
+  )
+  assert_true(
+    @cli.exit_code_of(gen) == 0,
+    msg="remote generate exits 0, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      cs_dump(err),
+  )
+  assert_true(model.calls[0] > 0, msg="remote generate called the model")
+  let page = match cs_find(files, "wiki/architecture/packages/a/a.md") {
+    Some(content) => content
+    None => abort("remote page a missing")
+  }
+  assert_true(
+    page.contains("](https://code.example.com/org/repo/abc123/") &&
+    page.contains("#L"),
+    msg="remote links use <base>/<commit>/<path>#Lx-Ly: " + page,
+  )
+  assert_true(
+    !page.contains("](../") &&
+    !page.contains("](https://code.example.com/org/repo//"),
+    msg="no relative or double-slash links: " + page,
+  )
+  let state_text = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing after remote generate")
+  }
+  let expected_policy = "\"citation_policy\":{\"mode\":\"remote\",\"output_dir_depth\":1," +
+    "\"remote_base\":\"https://code.example.com/org/repo\",\"resolved_commit\":\"abc123\"," +
+    "\"min_source_citation_ratio_bps\":6000}"
+  assert_true(
+    state_text.contains(expected_policy),
+    msg="state records normalized base + resolved commit: " + state_text,
+  )
+  assert_true(!state_text.contains("pass"), msg="no credential in state")
+  // Offline validate (default and strict) re-runs the remote audit from the
+  // persisted policy without touching the network.
+  let (def_code, _def_out, def_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(
+    def_code == 0,
+    msg="default offline remote validate exits 0, got " +
+      def_code.to_string() +
+      " err=" +
+      cs_dump(def_err),
+  )
+  let (strict_code, _strict_out, strict_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki", "--strict",
+  ])
+  assert_true(
+    strict_code == 0,
+    msg="strict offline remote validate exits 0, got " +
+      strict_code.to_string() +
+      " err=" +
+      cs_dump(strict_err),
+  )
+  assert_true(
+    !cs_lines_contain(strict_err, "citation policy missing"),
+    msg="policy present: no fallback warning: " + cs_dump(strict_err),
+  )
+  session.close()
+  // Mark the page as manually edited (so incremental invalidation triggers)
+  // then update with the same remote policy and --force.
+  cs_set_file(
+    files,
+    "wiki/architecture/packages/a/a.md",
+    page + "\nmanual note\n",
+  )
+  let upd_model = cs_model("remoteupd")
+  let upd_session = cs_open(cs_git(), upd_model)
+  let (uio, _uout, uerr) = @cli.capturing_stdio()
+  let upd = @cli.run_update_persist_fake(
+    cs_update_flags([
+      "mw", "update", "https://example.com/org/repo", "--commit", "abc123", "--model",
+      "model-x", "--provider", "openai-compatible", "--source-links", "remote", "--source-base",
+      "https://code.example.com/org/repo", "--force",
+    ]),
+    upd_session,
+    fs,
+    uio,
+  )
+  assert_true(
+    @cli.exit_code_of(upd) == 0,
+    msg="remote update exits 0, got " +
+      @cli.exit_code_of(upd).to_string() +
+      " err=" +
+      cs_dump(uerr),
+  )
+  let page_after = match cs_find(files, "wiki/architecture/packages/a/a.md") {
+    Some(content) => content
+    None => abort("remote page a missing after update")
+  }
+  assert_true(
+    page_after.contains("Body remoteupd ") &&
+    page_after.contains("](https://code.example.com/org/repo/abc123/"),
+    msg="update refreshed remote page: " + page_after,
+  )
+  let state_after_update = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing after remote update")
+  }
+  assert_true(
+    state_after_update.contains(expected_policy),
+    msg="update keeps the remote citation policy: " + state_after_update,
+  )
+  let (upd_strict_code, _o, upd_strict_err) = cs_run_validate(fs, upd_session, [
+    "mw", "validate", ".", "--out", "wiki", "--strict",
+  ])
+  assert_true(
+    upd_strict_code == 0,
+    msg="strict validate after remote update exits 0, got " +
+      upd_strict_code.to_string() +
+      " err=" +
+      cs_dump(upd_strict_err),
+  )
+  upd_session.close()
+
+  // Non-git local snapshot (commit=None) with remote links fails before any
+  // model call, without fabricating a commit or writing artifacts.
+  let (fs2, files2, _dirs2) = @cli.fake_file_system()
+  let ng_model = cs_model("ng")
+  let ng_session = cs_open(cs_git(), ng_model)
+  let (io2, _out2, err2) = @cli.capturing_stdio()
+  let ng = @cli.run_generate_persist_fake(
+    cs_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible", "--source-links", "remote", "--source-base", "https://code.example.com/org/repo",
+    ]),
+    ng_session,
+    fs2,
+    io2,
+  )
+  assert_true(
+    @cli.exit_code_of(ng) == 2,
+    msg="non-git remote generate exits 2, got " +
+      @cli.exit_code_of(ng).to_string() +
+      " err=" +
+      cs_dump(err2),
+  )
+  assert_true(
+    ng_model.calls[0] == 0,
+    msg="non-git remote generate makes zero model calls",
+  )
+  assert_true(
+    cs_lines_contain(err2, "resolved commit"),
+    msg="diagnostic names the missing resolved commit: " + cs_dump(err2),
+  )
+  assert_true(
+    cs_find(files2, ".moonwiki/state.json") == None,
+    msg="no state written when remote has no commit",
+  )
+  ng_session.close()
+}
+
+///|
+test "cp: manual edit lifecycle preserves edit, validate hints exit 6, update --force recovers" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let model = cs_model("gen")
+  let session = cs_open(cs_git(), model)
+  let (gen_code, _gen_out, gen_err) = cs_generate_clean(fs, session, [
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+  ])
+  assert_true(gen_code == 0, msg="generate exits 0, err=" + cs_dump(gen_err))
+  let page_path = "wiki/architecture/packages/a/a.md"
+  let original = match cs_find(files, page_path) {
+    Some(content) => content
+    None => abort("page a missing")
+  }
+  let tokens = cs_collect_citations(original)
+  assert_true(tokens.length() > 0, msg="page has citations")
+  let token = tokens[0]
+  let (label, href) = cs_token_parts(token)
+  let path = cs_label_path(label)
+  let tampered = original.replace_all(
+    old=token,
+    new="[" + path + ":L9-L9](" + href + ")",
+  )
+  assert_true(tampered != original, msg="tamper applied")
+  cs_set_file(files, page_path, tampered)
+  // validate fails with exit 6 and prints the actionable --force hint.
+  let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(
+    v_code == 6,
+    msg="validate after manual edit exits 6, got " +
+      v_code.to_string() +
+      " err=" +
+      cs_dump(v_err),
+  )
+  assert_true(
+    cs_lines_contain(v_err, "error: citation:"),
+    msg="citation diagnostic kept: " + cs_dump(v_err),
+  )
+  assert_true(
+    cs_lines_contain(
+      v_err, "hint: run mw update --force to regenerate preserved manual pages",
+    ),
+    msg="actionable hint present: " + cs_dump(v_err),
+  )
+  session.close()
+  // update without --force preserves the manual edit and marks pending.
+  let keep_model = cs_model("keep")
+  let keep_session = cs_open(cs_git(), keep_model)
+  let (io1, _out1, err1) = @cli.capturing_stdio()
+  let kept = @cli.run_update_persist_fake(
+    cs_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    keep_session,
+    fs,
+    io1,
+  )
+  assert_true(
+    @cli.exit_code_of(kept) == 0,
+    msg="non-forced update exits 0, got " +
+      @cli.exit_code_of(kept).to_string() +
+      " err=" +
+      cs_dump(err1),
+  )
+  assert_true(
+    cs_lines_contain(err1, "manual edit preserved"),
+    msg="preservation warning present: " + cs_dump(err1),
+  )
+  assert_true(
+    match cs_find(files, page_path) {
+      Some(content) => content == tampered
+      None => false
+    },
+    msg="manual edit preserved on disk",
+  )
+  let state_kept = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing after preserved update")
+  }
+  assert_true(
+    state_kept.contains("\"status\":\"pending\"") &&
+    state_kept.contains("\"pending_regeneration\":true"),
+    msg="manual page marked pending_regeneration: " + state_kept,
+  )
+  let (v2_code, _v2_out, _v2_err) = cs_run_validate(fs, keep_session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(v2_code == 6, msg="validate still fails before --force")
+  keep_session.close()
+  // update --force regenerates the page and validate/strict pass.
+  let forced_model = cs_model("forced2")
+  let forced_session = cs_open(cs_git(), forced_model)
+  let (io2, _out2, err2) = @cli.capturing_stdio()
+  let forced = @cli.run_update_persist_fake(
+    cs_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+      "--force",
+    ]),
+    forced_session,
+    fs,
+    io2,
+  )
+  assert_true(
+    @cli.exit_code_of(forced) == 0,
+    msg="forced update exits 0, got " +
+      @cli.exit_code_of(forced).to_string() +
+      " err=" +
+      cs_dump(err2),
+  )
+  assert_true(forced_model.calls[0] > 0, msg="forced update called the model")
+  let refreshed = match cs_find(files, page_path) {
+    Some(content) => content
+    None => abort("page a missing after forced update")
+  }
+  assert_true(
+    refreshed != tampered && refreshed.contains("Body forced2 "),
+    msg="forced update regenerated the page",
+  )
+  let (v3_code, _v3_out, v3_err) = cs_run_validate(fs, forced_session, [
+    "mw", "validate", ".", "--out", "wiki", "--strict",
+  ])
+  assert_true(
+    v3_code == 0,
+    msg="strict validate after --force exits 0, got " +
+      v3_code.to_string() +
+      " err=" +
+      cs_dump(v3_err),
+  )
+  forced_session.close()
+}
+
+///|
+test "cp: legacy flat wiki layout warns (never deletes) and records legacy_layout_detected" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let legacy = "---\ngenerated_at: 1970-01-01T00:00:00Z\nsources: []\n---\n\n# Old Overview\n\nlegacy body\n"
+  files.push(("wiki/overview.md", legacy))
+  let model = cs_model("gen")
+  let session = cs_open(cs_git(), model)
+  let (gen_code, _gen_out, gen_err) = cs_generate_clean(fs, session, [
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+  ])
+  assert_true(gen_code == 0, msg="generate exits 0: " + cs_dump(gen_err))
+  assert_true(
+    cs_lines_contain(
+      gen_err, "warning: legacy flat wiki layout detected at wiki (1 top-level content Markdown file(s))",
+    ),
+    msg="legacy generate warning: " + cs_dump(gen_err),
+  )
+  assert_true(
+    match cs_find(files, "wiki/overview.md") {
+      Some(content) => content == legacy
+      None => false
+    },
+    msg="legacy file left untouched by generate",
+  )
+  let report = match cs_find(files, "wiki/report.json") {
+    Some(content) => content
+    None => abort("report.json missing")
+  }
+  assert_true(
+    report.contains("\"legacy_layout_detected\":true"),
+    msg="report records legacy_layout_detected true: " + report,
+  )
+  let coverage = match cs_find(files, "wiki/coverage.json") {
+    Some(content) => content
+    None => abort("coverage.json missing")
+  }
+  assert_true(
+    coverage.contains("\"legacy_layout_detected\":true"),
+    msg="coverage.json records legacy_layout_detected true",
+  )
+  // validate and update also warn and keep the file untouched.
+  let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(v_code == 0 || v_code == 6, msg="validate ran")
+  assert_true(
+    cs_lines_contain(v_err, "legacy flat wiki layout detected at wiki"),
+    msg="validate legacy warning: " + cs_dump(v_err),
+  )
+  assert_true(
+    match cs_find(files, "wiki/overview.md") {
+      Some(content) => content == legacy
+      None => false
+    },
+    msg="legacy file left untouched by validate",
+  )
+  session.close()
+  let upd_session = cs_open(cs_git(), cs_model("upd"))
+  let (uo, _uout, uerr) = @cli.capturing_stdio()
+  let upd = @cli.run_update_persist_fake(
+    cs_update_flags([
+      "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
+    ]),
+    upd_session,
+    fs,
+    uo,
+  )
+  assert_true(
+    @cli.exit_code_of(upd) == 0,
+    msg="update exits 0, got err=" + cs_dump(uerr),
+  )
+  assert_true(
+    cs_lines_contain(uerr, "legacy flat wiki layout detected at wiki"),
+    msg="update legacy warning: " + cs_dump(uerr),
+  )
+  assert_true(
+    match cs_find(files, "wiki/overview.md") {
+      Some(content) => content == legacy
+      None => false
+    },
+    msg="legacy file left untouched by update",
+  )
+  upd_session.close()
+}
+
+///|
+test "cp: new nested layout emits no legacy warning and reports legacy_layout_detected false" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let session = cs_open(cs_git(), cs_model("new"))
+  let (code, _out, err) = cs_generate_clean(fs, session, [
+    "mw", "generate", ".", "--out", "wiki/v2", "--model", "model-x", "--provider",
+    "openai-compatible",
+  ])
+  assert_true(code == 0, msg="generate exits 0: " + cs_dump(err))
+  assert_true(
+    !cs_lines_contain(err, "legacy flat wiki layout"),
+    msg="no legacy warning on clean nested layout: " + cs_dump(err),
+  )
+  let report = match cs_find(files, "wiki/v2/report.json") {
+    Some(content) => content
+    None => abort("report.json missing")
+  }
+  assert_true(
+    report.contains("\"legacy_layout_detected\":false"),
+    msg="report records legacy_layout_detected false",
+  )
+  let coverage = match cs_find(files, "wiki/v2/coverage.json") {
+    Some(content) => content
+    None => abort("coverage.json missing")
+  }
+  assert_true(
+    coverage.contains("\"legacy_layout_detected\":false"),
+    msg="coverage.json records legacy_layout_detected false",
+  )
+  let state = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing")
+  }
+  assert_true(
+    state.contains("\"output_dir_depth\":2") &&
+    state.contains("\"mode\":\"relative\""),
+    msg="state records the actual output depth: " + state,
+  )
+  let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki/v2", "--strict",
+  ])
+  assert_true(
+    v_code == 0,
+    msg="strict validate uses the persisted output depth and exits 0, got " +
+      v_code.to_string() +
+      " err=" +
+      cs_dump(v_err),
+  )
+  session.close()
+}
+
+///|
+test "cp: old state without citation_policy fails closed on remote-shaped pages" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let session = cs_open(cs_git(), cs_model("gen"))
+  let (gen_code, _o, gen_err) = cs_generate_clean(fs, session, [
+    "mw", "generate", "https://example.com/org/repo", "--commit", "abc123", "--out",
+    "wiki", "--model", "model-x", "--provider", "openai-compatible", "--source-links",
+    "remote", "--source-base", "https://code.example.com/org/repo",
+  ])
+  assert_true(gen_code == 0, msg="remote generate exit 0: " + cs_dump(gen_err))
+  let state0 = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing")
+  }
+  let policy_json = ",\"citation_policy\":{\"mode\":\"remote\",\"output_dir_depth\":1,\"remote_base\":\"https://code.example.com/org/repo\",\"resolved_commit\":\"abc123\",\"min_source_citation_ratio_bps\":6000}"
+  let legacy_state = state0.replace_all(old=policy_json, new="")
+  assert_true(
+    legacy_state != state0,
+    msg="state carried the remote policy to strip: " + state0,
+  )
+  cs_set_file(files, ".moonwiki/state.json", legacy_state)
+  let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(
+    v_code == 6,
+    msg="old state remote-shaped pages fail closed exit 6, got " +
+      v_code.to_string() +
+      " err=" +
+      cs_dump(v_err),
+  )
+  assert_true(
+    cs_lines_contain(v_err, "error: citation:") &&
+    cs_lines_contain(v_err, "citation_mismatch"),
+    msg="fail closed as citation_mismatch: " + cs_dump(v_err),
+  )
+  assert_true(
+    cs_lines_contain(
+      v_err, "warning: citation policy missing in state; inferred resolver from page shape; regenerate or update state",
+    ),
+    msg="fallback warning still visible: " + cs_dump(v_err),
+  )
+  session.close()
+}
+
+///|
+test "cp: old state missing citation_policy warns on stderr and JSON and falls back to inference" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let session = cs_open(cs_git(), cs_model("gen"))
+  let (gen_code, _o, gen_err) = cs_generate_clean(fs, session, [
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+  ])
+  assert_true(gen_code == 0, msg="generate exits 0: " + cs_dump(gen_err))
+  let state0 = match cs_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing")
+  }
+  let policy_json = ",\"citation_policy\":{\"mode\":\"relative\",\"output_dir_depth\":1,\"remote_base\":null,\"resolved_commit\":null,\"min_source_citation_ratio_bps\":6000}"
+  let legacy_state = state0.replace_all(old=policy_json, new="")
+  assert_true(legacy_state != state0, msg="state carried a policy to strip")
+  cs_set_file(files, ".moonwiki/state.json", legacy_state)
+  let warning = "citation policy missing in state; inferred resolver from page shape; regenerate or update state"
+  let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
+    "mw", "validate", ".", "--out", "wiki",
+  ])
+  assert_true(
+    v_code == 0,
+    msg="old state fallback validate exits 0, got " +
+      v_code.to_string() +
+      " err=" +
+      cs_dump(v_err),
+  )
+  assert_true(
+    cs_lines_contain(v_err, "warning: " + warning),
+    msg="stderr warning present: " + cs_dump(v_err),
+  )
+  let (jio, jout, jerr) = @cli.capturing_stdio()
+  let (joutcome, _jlines) = @cli.run_validate_json_capture(
+    cs_validate_flags(["mw", "validate", ".", "--out", "wiki", "--json"]),
+    fs,
+    session,
+    jio,
+  )
+  assert_true(
+    @cli.exit_code_of(joutcome) == 0,
+    msg="json validate exits 0, err=" + cs_dump(jerr),
+  )
+  assert_true(
+    cs_lines_contain(jout, "\"warnings\":[\"" + warning + "\"]"),
+    msg="JSON additive warnings carries the stable text: " + cs_dump(jout),
+  )
+  assert_true(
+    cs_lines_contain(jerr, "warning: " + warning),
+    msg="json stderr warning present: " + cs_dump(jerr),
+  )
+  session.close()
+}

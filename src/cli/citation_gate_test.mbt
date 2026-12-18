@@ -576,6 +576,24 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
   assert_true(has_ir, msg="IR sidecar written")
   session.close()
 
+  // ADR-016/017: state now persists citation_policy (including the threshold
+  // the seed run used, 0 = disabled), and validate strict prefers it. To keep
+  // exercising the historical pre-policy fallback (default 6000), strip the
+  // policy from the seeded state, mimicking an old workspace.
+  let policy_json = ",\"citation_policy\":{\"mode\":\"relative\",\"output_dir_depth\":1,\"remote_base\":null,\"resolved_commit\":null,\"min_source_citation_ratio_bps\":0}"
+  let mut si = 0
+  while si < files.length() {
+    if files[si].0 == ".moonwiki/state.json" {
+      let stripped = files[si].1.replace_all(old=policy_json, new="")
+      assert_true(
+        stripped != files[si].1,
+        msg="seed state carried citation_policy",
+      )
+      files[si] = (files[si].0, stripped)
+    }
+    si = si + 1
+  }
+
   // Default (non-strict) validate behaviour is unchanged: exit 0 despite the
   // ratio being below the default threshold.
   let (normal_code, normal_out, normal_err) = cgc_run_validate(
@@ -708,5 +726,74 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
       bad_code.to_string() +
       " err=" +
       cgc_dump(bad_err),
+  )
+}
+
+///|
+test "cgc: ADR-016 validate --strict uses state citation_policy threshold; CLI flag overrides" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let model = CgcJsonModel::make()
+  let (io, _out, err) = @cli.capturing_stdio()
+  let session = cgc_open(cgc_git(), model)
+  let gen = @cli.run_generate_persist_fake(
+    cgc_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible", "--min-source-citation-ratio", "0.5",
+    ]),
+    session,
+    fs,
+    io,
+  )
+  session.close()
+  assert_true(
+    @cli.exit_code_of(gen) == 0,
+    msg="generate with threshold 0.5 exits 0, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      cgc_dump(err),
+  )
+  let state_text = match cgc_find(files, ".moonwiki/state.json") {
+    Some(content) => content
+    None => abort("state missing after generate")
+  }
+  assert_true(
+    state_text.contains("\"min_source_citation_ratio_bps\":5000"),
+    msg="state records the custom threshold: " + state_text,
+  )
+  // No CLI flag: strict validate uses the persisted 5000 threshold (the
+  // fixture ratio 5714 passes, whereas the default 6000 would fail).
+  let (state_code, _so, state_err) = cgc_run_validate(
+    fs,
+    cgc_git(),
+    CgcJsonModel::make(),
+    ["mw", "validate", ".", "--out", "wiki", "--strict"],
+  )
+  assert_true(
+    state_code == 0,
+    msg="strict validate uses state threshold 5000, got " +
+      state_code.to_string() +
+      " err=" +
+      cgc_dump(state_err),
+  )
+  // Explicit CLI value wins over the persisted threshold.
+  let (cli_code, _co, cli_err) = cgc_run_validate(
+    fs,
+    cgc_git(),
+    CgcJsonModel::make(),
+    [
+      "mw", "validate", ".", "--out", "wiki", "--strict", "--min-source-citation-ratio",
+      "0.6",
+    ],
+  )
+  assert_true(
+    cli_code == 6,
+    msg="explicit CLI threshold 0.6 overrides state and fails, got " +
+      cli_code.to_string() +
+      " err=" +
+      cgc_dump(cli_err),
+  )
+  assert_true(
+    cgc_has(cli_err, "threshold_bps=6000"),
+    msg="CLI threshold reflected: " + cgc_dump(cli_err),
   )
 }

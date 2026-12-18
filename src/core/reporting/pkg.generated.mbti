@@ -189,6 +189,7 @@ pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]
 pub fn CoverageSummary::skipped_reasons(Self) -> ArrayView[ReasonCount]
 pub fn CoverageSummary::to_json(Self) -> String
 pub fn CoverageSummary::to_json_with_package_visibility(Self, PackageVisibilitySummary?) -> String
+pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(Self, PackageVisibilitySummary?, Bool?) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
 pub fn CoverageSummary::uncovered_entries(Self) -> ArrayView[CoverageUncovered]
 
@@ -356,6 +357,7 @@ pub fn Report::coverage(Self) -> CoverageSummary
 pub fn Report::errors(Self) -> ArrayView[String]
 pub fn Report::generated_at(Self) -> String
 pub fn Report::language(Self) -> String
+pub fn Report::legacy_layout_detected(Self) -> Bool
 pub fn Report::make(ReportInput, @model.Snapshot) -> Result[Self, ReportingError]
 pub fn Report::model(Self) -> String
 pub fn Report::package_visibility(Self) -> PackageVisibilitySummary?
@@ -376,6 +378,7 @@ pub fn Report::usage(Self) -> Usage
 pub fn Report::validation(Self) -> ValidationSummary
 pub fn Report::warning_groups(Self) -> Array[WarningGroup]
 pub fn Report::warnings(Self) -> ArrayView[String]
+pub fn Report::with_legacy_layout_detected(Self, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct ReportInput {
@@ -399,9 +402,11 @@ pub struct ReportInput {
   package_visibility : PackageVisibilitySummary?
   citation_quality : CitationQualitySummary?
   symbols : SymbolSummary?
+  legacy_layout_detected : Bool
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
+pub fn ReportInput::with_legacy_layout_detected(Self, Bool) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self

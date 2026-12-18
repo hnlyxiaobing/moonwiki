@@ -163,6 +163,49 @@ pub fn report_json(report : GenerateReport) -> String? {
 }
 
 ///|
+/// The contract `report.json` blob with the additive `legacy_layout_detected`
+/// flag applied (ADR-016). `None` for a dry run.
+pub fn report_json_with_legacy_layout(
+  report : GenerateReport,
+  detected : Bool,
+) -> String? {
+  match report.report {
+    Some(rendered) =>
+      Some(rendered.with_legacy_layout_detected(detected).to_json())
+    None => None
+  }
+}
+
+///|
+/// Build the persisted citation policy from the run options plus the resolved
+/// snapshot commit (ADR-016). Validates and sanitizes through the state schema
+/// (credential-free http(s) base, no trailing slash).
+pub fn citation_policy_from_options(
+  options : GenerateOptions,
+  resolved_commit : String?,
+) -> Result[WorkspaceCitationPolicy, SessionError] {
+  let mode = options.source_link_mode.to_string()
+  let remote_base = options.source_link_remote_base
+  match
+    WorkspaceCitationPolicy::make(
+      mode,
+      options.output_dir_depth,
+      remote_base,
+      resolved_commit,
+      options.min_source_citation_ratio_bps,
+    ) {
+    Ok(policy) => Ok(policy)
+    Err(e) => Err(InvalidInput(e.message()))
+  }
+}
+
+///|
+/// The snapshot commit of an incremental update (None for a local directory).
+pub fn incremental_snapshot_commit(report : IncrementalUpdateReport) -> String? {
+  report.snapshot.commit()
+}
+
+///|
 /// The pre-send sensitive-scan aggregate of a generate run (product-spec
 /// §10.3): the total finding count plus per-kind counts, as plain primitives
 /// so the cli never needs to import `core:reporting`. `None` for a dry run
@@ -562,8 +605,15 @@ fn scope_package_path(package_root : String) -> String {
 pub fn coverage_artifacts(
   options : GenerateOptions,
   report : GenerateReport,
+  legacy_layout_detected? : Bool,
 ) -> Result[CoverageArtifacts, SessionError] {
-  coverage_artifacts_of(report.plan, report.coverage, report.snapshot, options)
+  coverage_artifacts_of(
+    report.plan,
+    report.coverage,
+    report.snapshot,
+    options,
+    legacy_layout_detected?,
+  )
 }
 
 ///|
@@ -572,8 +622,15 @@ pub fn coverage_artifacts(
 pub fn coverage_artifacts_for_update(
   options : GenerateOptions,
   report : IncrementalUpdateReport,
+  legacy_layout_detected? : Bool,
 ) -> Result[CoverageArtifacts, SessionError] {
-  coverage_artifacts_of(report.plan, report.coverage, report.snapshot, options)
+  coverage_artifacts_of(
+    report.plan,
+    report.coverage,
+    report.snapshot,
+    options,
+    legacy_layout_detected?,
+  )
 }
 
 ///|
@@ -583,6 +640,7 @@ fn coverage_artifacts_of(
   coverage : @reporting.CoverageSummary,
   snapshot : @model.Snapshot,
   options : GenerateOptions,
+  legacy_layout_detected? : Bool,
 ) -> Result[CoverageArtifacts, SessionError] {
   let selected : Array[String] = []
   let deep : Array[String] = []
@@ -680,7 +738,9 @@ fn coverage_artifacts_of(
     Err(e) => return Err(InvalidInput(e.message()))
   }
   Ok(CoverageArtifacts::{
-    json: coverage.to_json_with_package_visibility(visibility),
+    json: coverage.to_json_with_package_visibility_and_legacy(
+      visibility, legacy_layout_detected,
+    ),
     markdown: @reporting.coverage_markdown(coverage, Some(manifest)),
     scope_json: manifest.to_json(),
   })
@@ -720,6 +780,10 @@ pub fn with_source_links(
     Err(e) => return Err(InvalidInput(e.message()))
   }
   // Fail fast on an unusable policy instead of failing per page later.
+  // ADR-016: CLI remote links resolve the commit from the snapshot after the
+  // options are built, so a remote base without an explicit commit is valid
+  // here as long as the base itself is safe; the app entry still fails closed
+  // when the snapshot has no resolved commit.
   let validation = match commit {
     Some(commit_value) =>
       match remote_base {
@@ -734,7 +798,19 @@ pub fn with_source_links(
     None =>
       match remote_base {
         Some(base_value) =>
-          @document.LinkResolver::make(mode, remote_base=base_value)
+          if mode is @document.SourceLinkMode::Remote {
+            match
+              @document.LinkResolver::make(
+                @document.SourceLinkMode::Relative,
+                remote_base=base_value,
+              ) {
+              Ok(_) =>
+                @document.LinkResolver::make(@document.SourceLinkMode::NoLinks)
+              Err(e) => Err(e)
+            }
+          } else {
+            @document.LinkResolver::make(mode, remote_base=base_value)
+          }
         None => @document.LinkResolver::make(mode)
       }
   }
@@ -1382,15 +1458,96 @@ pub fn rendered_citation_errors_for_page(
   out_dir_depth : Int32,
   page_dir_depth : Int32,
 ) -> Array[String] {
+  rendered_citation_errors_for_page_with_policy(
+    page_path,
+    markdown,
+    ir_json,
+    evidence,
+    out_dir_depth,
+    page_dir_depth,
+    None,
+  )
+}
+
+///|
+/// Resolve a `LinkResolver` from the persisted citation policy (ADR-016).
+///
+/// Relative uses the recorded `output_dir_depth` with the page depth rule;
+/// remote uses the recorded credential-free base and resolved commit; none is
+/// plain text. Incomplete coordinates fail closed with `UnsafeLink`.
+fn citation_resolver_for_policy(
+  policy : WorkspaceCitationPolicy,
+  page_dir_depth : Int32,
+) -> Result[@document.LinkResolver, String] {
+  let result = match policy.mode {
+    "none" => @document.LinkResolver::make(@document.SourceLinkMode::NoLinks)
+    "relative" => {
+      let prefix = @document.relative_source_prefix(
+        policy.output_dir_depth,
+        page_dir_depth,
+      )
+      @document.LinkResolver::make(
+        @document.SourceLinkMode::Relative,
+        relative_prefix=prefix,
+      )
+    }
+    "remote" =>
+      match (policy.remote_base, policy.resolved_commit) {
+        (Some(base), Some(commit)) =>
+          @document.LinkResolver::make(
+            @document.SourceLinkMode::Remote,
+            commit~,
+            remote_base=base,
+          )
+        (None, _) => return Err("citation policy remote_base is missing")
+        (_, None) => return Err("citation policy resolved_commit is missing")
+      }
+    _ => return Err("citation policy mode is not supported")
+  }
+  match result {
+    Ok(resolver) => Ok(resolver)
+    Err(e) => Err(e.message())
+  }
+}
+
+///|
+/// Rendered-citation audit errors for one page under an optional persisted
+/// citation policy (ADR-016).
+///
+/// With a policy the resolver is built from the recorded mode/base/commit and
+/// `output_dir_depth` (no page-shape guessing); an incomplete policy fails
+/// closed as `citation_mismatch` at `workspace-state`. Without a policy (old
+/// state) it falls back to the page-shape inference of
+/// [rendered_citation_errors_for_page]; mixed shapes that cannot be
+/// reconstructed fail closed through the audit's own mismatch rules.
+pub fn rendered_citation_errors_for_page_with_policy(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  out_dir_depth : Int32,
+  page_dir_depth : Int32,
+  policy : WorkspaceCitationPolicy?,
+) -> Array[String] {
   let _ = page_path
   let ir = match @document.PageIr::parse_json(ir_json) {
     Ok(value) => value
     Err(_) => return []
   }
-  let resolver = match
-    citation_audit_resolver_for_page(markdown, out_dir_depth, page_dir_depth) {
-    Ok(value) => value
-    Err(_) => return []
+  let resolver = match policy {
+    Some(recorded) =>
+      match citation_resolver_for_policy(recorded, page_dir_depth) {
+        Ok(value) => value
+        Err(e) => return ["citation_mismatch at workspace-state: " + e]
+      }
+    None =>
+      match
+        citation_audit_resolver_for_page(
+          markdown, out_dir_depth, page_dir_depth,
+        ) {
+        Ok(value) => value
+        Err(_) => return []
+      }
   }
   let report = @document.validate_rendered_citations(
     ir, markdown, evidence, resolver,
@@ -1406,6 +1563,19 @@ pub fn rendered_citation_errors_for_page(
     )
   }
   out
+}
+
+///|
+/// Whether a generated page body still matches the persisted content hash
+/// (manual-edit detection for validate hints, ADR-016).
+pub fn page_matches_recorded_hash(
+  markdown : String,
+  recorded_hash : String?,
+) -> Bool {
+  match recorded_hash {
+    Some(hash) => @local.content_digest(markdown) == hash
+    None => true
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1778,4 +1948,62 @@ pub fn incremental_report_json(report : IncrementalUpdateReport) -> String? {
     Some(rendered) => Some(rendered.to_json())
     None => None
   }
+}
+
+///|
+/// The incremental update `report.json` blob with the additive
+/// `legacy_layout_detected` flag applied (ADR-016).
+pub fn incremental_report_json_with_legacy_layout(
+  report : IncrementalUpdateReport,
+  detected : Bool,
+) -> String? {
+  match report.report {
+    Some(rendered) =>
+      Some(rendered.with_legacy_layout_detected(detected).to_json())
+    None => None
+  }
+}
+
+///|
+/// Citation hrefs for one page resolved under a persisted citation policy
+/// (ADR-016). Used by `mw validate` to build the link allowlist from the
+/// recorded policy instead of guessing: relative uses the recorded
+/// `output_dir_depth` + page depth, remote uses the recorded base + commit,
+/// none yields no hrefs.
+pub fn citation_hrefs_for_policy(
+  evidence : Array[@model.Evidence],
+  policy : WorkspaceCitationPolicy,
+  page_dir_depth : Int32,
+) -> Array[String] {
+  let out : Array[String] = []
+  match citation_resolver_for_policy(policy, page_dir_depth) {
+    Ok(resolver) =>
+      match resolver.mode() {
+        @document.SourceLinkMode::NoLinks => ()
+        _ =>
+          for item in evidence {
+            match resolver.resolve(item) {
+              Ok(citation) =>
+                match citation.href() {
+                  Some(href) => {
+                    let mut seen = false
+                    for existing in out {
+                      if existing == href {
+                        seen = true
+                        break
+                      }
+                    }
+                    if !seen {
+                      out.push(href)
+                    }
+                  }
+                  None => ()
+                }
+              Err(_) => ()
+            }
+          }
+      }
+    Err(_) => ()
+  }
+  out
 }

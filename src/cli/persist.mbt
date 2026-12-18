@@ -387,6 +387,19 @@ pub fn[
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
+  // ADR-016: detect (never delete/migrate) a legacy flat layout in the output
+  // directory and surface a visible warning; the flag is recorded in
+  // report.json / coverage.json.
+  let mut legacy_detected = false
+  if !f.dry_run {
+    match legacy_layout_warning(fs, f.out, workspace_root) {
+      Some(warning) => {
+        io.err("warning: " + warning)
+        legacy_detected = true
+      }
+      None => ()
+    }
+  }
   // A dry run promises "no writes": it neither publishes nor repairs, and it
   // has no use for the previous state baseline.
   let mut previous_state : @session.WorkspaceState? = None
@@ -471,14 +484,28 @@ pub fn[
         // come from. A builder failure is internal (the report is a frozen
         // contract) and must stop the publish instead of writing a state that
         // cannot be justified.
-        match
-          @session.generate_workspace_state(
-            report,
-            opts.model_name,
-            opts.provider,
-            opts.language,
-            previous_state,
+        let state_result = match
+          @session.citation_policy_from_options(
+            opts,
+            @session.generate_snapshot_commit(report),
           ) {
+          Ok(policy) =>
+            @session.generate_workspace_state(
+              report,
+              opts.model_name,
+              opts.provider,
+              opts.language,
+              previous_state,
+              citation_policy=policy,
+            )
+          Err(e) =>
+            Err(
+              @session.WorkspaceStateError::InvalidField(
+                "citation policy: " + e.message(),
+              ),
+            )
+        }
+        match state_result {
           Ok(state) => {
             // --force semantics, aligned with update: when a previous state
             // exists, a page whose on-disk body no longer matches
@@ -530,6 +557,7 @@ pub fn[
               f.single_file,
               report,
               state.to_json(),
+              legacy_detected,
             )
             // Replace generated bodies with the preserved manual edits.
             // The target path follows the new nested tree layout, so an old
@@ -567,7 +595,11 @@ pub fn[
             // from the same Coverage + ScopeManifest values (architecture
             // §5.6). A rendering failure stops before any publish.
             let coverage_bundle = match
-              @session.coverage_artifacts(opts, report) {
+              @session.coverage_artifacts(
+                opts,
+                report,
+                legacy_layout_detected=legacy_detected,
+              ) {
               Ok(bundle) => bundle
               Err(e) => {
                 let failure = Internal(
@@ -888,6 +920,90 @@ fn[FS : FileSystem] published_page_body(
 }
 
 ///|
+/// Whether Markdown content carries MoonWiki frontmatter markers
+/// (`generated_at:` / `sources:`) inside a leading frontmatter block.
+fn has_moonwiki_frontmatter(content : String) -> Bool {
+  let lines = content.split("\n").collect()
+  if lines.length() == 0 || lines[0].trim().to_owned() != "---" {
+    return false
+  }
+  let mut i = 1
+  while i < lines.length() {
+    let line = lines[i].trim().to_owned()
+    if line == "---" {
+      break
+    }
+    if line.has_prefix("generated_at:") || line.has_prefix("sources:") {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+/// Top-level legacy flat-layout content pages found directly under `out_dir`
+/// (ADR-016). Auxiliary artifacts (`SUMMARY.md`, `coverage.md`, `wiki.md`,
+/// directory index pages) and non-Markdown files are excluded. The files are
+/// never deleted or migrated; the caller only warns.
+fn[FS : FileSystem] legacy_flat_layout_files(
+  fs : FS,
+  out_dir : String,
+  workspace_root : String,
+) -> Array[String] {
+  let found : Array[String] = []
+  let dir = op_fs_path(workspace_root, out_dir)
+  let names = match fs.list_dir(dir) {
+    Ok(ns) => ns
+    Err(_) => return found
+  }
+  for name in names {
+    if !name.has_suffix(".md") {
+      continue
+    }
+    if name == "SUMMARY.md" || name == "coverage.md" || name == "wiki.md" {
+      continue
+    }
+    let content = match fs.read_file(dir + "/" + name) {
+      Ok(text) => text
+      Err(_) => continue
+    }
+    if is_directory_index_content(content) {
+      continue
+    }
+    if name == "overview.md" ||
+      name == "architecture.md" ||
+      has_moonwiki_frontmatter(content) {
+      found.push(name)
+    }
+  }
+  found.sort_by(fn(a : String, b : String) -> Int32 { a.compare(b) })
+  found
+}
+
+///|
+/// Detect a legacy flat `wiki/` layout and return the user-visible warning
+/// (or `None` when clean). Never deletes or migrates anything.
+fn[FS : FileSystem] legacy_layout_warning(
+  fs : FS,
+  out_dir : String,
+  workspace_root : String,
+) -> String? {
+  let files = legacy_flat_layout_files(fs, out_dir, workspace_root)
+  if files.length() == 0 {
+    None
+  } else {
+    Some(
+      "legacy flat wiki layout detected at " +
+      out_dir +
+      " (" +
+      files.length().to_string() +
+      " top-level content Markdown file(s)); legacy files are left untouched and not migrated - back them up and remove them, or generate into a new --out directory",
+    )
+  }
+}
+
+///|
 /// Manual-edit page ids among a persisted state's pages: a page whose current
 /// on-disk artifact digest differs from its recorded `last_generated_hash`
 /// (the same manual-edit base the preservation logic uses). A page without a
@@ -1125,6 +1241,15 @@ pub fn[
   // that priced it (same seam as generate).
   let base = with_pricing_provenance(fs, base)
   let out_dir = "wiki"
+  // ADR-016: legacy flat layout is detected and warned about, never deleted.
+  let mut legacy_detected = false
+  match legacy_layout_warning(fs, out_dir, workspace_root) {
+    Some(warning) => {
+      io.err("warning: " + warning)
+      legacy_detected = true
+    }
+    None => ()
+  }
   status_line("[workspace] preparing workspace")
   match recover_workspace_seam(fs, workspace_root, io) {
     Ok(_) => ()
@@ -1198,7 +1323,22 @@ pub fn[
       SessionFailed(e)
     }
     Ok(report) => {
-      // 1. Next workspace state (schema v1) from the run's provenance.
+      // 1. Next workspace state (schema v1) from the run's provenance plus
+      //    the persisted citation policy (ADR-016).
+      let citation_policy = match
+        @session.citation_policy_from_options(
+          base,
+          @session.incremental_snapshot_commit(report),
+        ) {
+        Ok(policy) => policy
+        Err(e) => {
+          let failure = Internal(
+            "cannot build the citation policy: " + e.message(),
+          )
+          report_outcome(failure, io)
+          return failure
+        }
+      }
       let state = match
         @session.workspace_state_from_update(
           report,
@@ -1206,6 +1346,7 @@ pub fn[
           base.model_name,
           base.provider,
           base.language,
+          citation_policy~,
         ) {
         Ok(state) => state
         Err(e) => {
@@ -1238,7 +1379,10 @@ pub fn[
       }
       let artifacts = update_artifacts(out_dir, report, preserved_bodies)
       // 3. report.json (the update statistics).
-      match @session.incremental_report_json(report) {
+      match
+        @session.incremental_report_json_with_legacy_layout(
+          report, legacy_detected,
+        ) {
         Some(json) =>
           artifacts.push(@session.PublishArtifact::{
             relative: out_dir + "/report.json",
@@ -1249,7 +1393,11 @@ pub fn[
       // 3b. coverage.md / coverage.json / .moonwiki/scope.json (same Coverage
       //     + ScopeManifest rendering as generate; deterministic bytes).
       let coverage_bundle = match
-        @session.coverage_artifacts_for_update(base, report) {
+        @session.coverage_artifacts_for_update(
+          base,
+          report,
+          legacy_layout_detected=legacy_detected,
+        ) {
         Ok(bundle) => bundle
         Err(e) => {
           let failure = Internal(

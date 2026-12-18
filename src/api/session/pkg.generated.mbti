@@ -16,6 +16,10 @@ pub const PAGE_HARD_CAP : Int32 = 30
 
 pub fn citation_gate_code_category(String) -> String
 
+pub fn citation_hrefs_for_policy(Array[@model.Evidence], WorkspaceCitationPolicy, Int32) -> Array[String]
+
+pub fn citation_policy_from_options(@usecases.GenerateOptions, String?) -> Result[WorkspaceCitationPolicy, SessionError]
+
 pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
 
 pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
@@ -24,9 +28,9 @@ pub fn config_key_kind(String) -> String
 
 pub fn config_key_reason(String) -> String
 
-pub fn coverage_artifacts(@usecases.GenerateOptions, @usecases.GenerateReport) -> Result[CoverageArtifacts, SessionError]
+pub fn coverage_artifacts(@usecases.GenerateOptions, @usecases.GenerateReport, legacy_layout_detected? : Bool) -> Result[CoverageArtifacts, SessionError]
 
-pub fn coverage_artifacts_for_update(@usecases.GenerateOptions, @usecases.IncrementalUpdateReport) -> Result[CoverageArtifacts, SessionError]
+pub fn coverage_artifacts_for_update(@usecases.GenerateOptions, @usecases.IncrementalUpdateReport, legacy_layout_detected? : Bool) -> Result[CoverageArtifacts, SessionError]
 
 pub fn coverage_artifacts_json(CoverageArtifacts) -> String
 
@@ -50,13 +54,17 @@ pub fn generate_sensitive_scan(@usecases.GenerateReport) -> (Int32, Array[(Strin
 
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
 
-pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?) -> Result[WorkspaceState, WorkspaceStateError]
+pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?, citation_policy? : WorkspaceCitationPolicy) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub fn incremental_plan_tree(@usecases.IncrementalUpdateReport) -> Array[PlanTreeEntry]
 
 pub fn incremental_report_json(@usecases.IncrementalUpdateReport) -> String?
 
+pub fn incremental_report_json_with_legacy_layout(@usecases.IncrementalUpdateReport, Bool) -> String?
+
 pub fn incremental_sensitive_scan(@usecases.IncrementalUpdateReport) -> (Int32, Array[(String, Int32)])?
+
+pub fn incremental_snapshot_commit(@usecases.IncrementalUpdateReport) -> String?
 
 pub fn incremental_update_options(@usecases.GenerateOptions, WorkspaceState, Array[(String, String?)], Bool) -> @usecases.IncrementalUpdateOptions
 
@@ -87,6 +95,8 @@ pub fn page_content_digest(String) -> String
 pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> Array[String]
 
 pub fn page_contract_warnings(String, String, String, Array[@model.Evidence]) -> Array[String]
+
+pub fn page_matches_recorded_hash(String, String?) -> Bool
 
 pub fn parse_citation_ratio_bps(String) -> Int32?
 
@@ -124,7 +134,11 @@ pub fn relative_citation_hrefs_for_page(Array[@model.Evidence], Int32, Int32) ->
 
 pub fn rendered_citation_errors_for_page(String, String, String, Array[@model.Evidence], Int32, Int32) -> Array[String]
 
+pub fn rendered_citation_errors_for_page_with_policy(String, String, String, Array[@model.Evidence], Int32, Int32, WorkspaceCitationPolicy?) -> Array[String]
+
 pub fn report_json(@usecases.GenerateReport) -> String?
+
+pub fn report_json_with_legacy_layout(@usecases.GenerateReport, Bool) -> String?
 
 pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
 
@@ -164,7 +178,7 @@ pub fn workspace_state_error_health(WorkspaceStateError) -> @runner.StateHealth
 
 pub fn workspace_state_error_to_session(WorkspaceStateError) -> SessionError
 
-pub fn workspace_state_from_update(@usecases.IncrementalUpdateReport, WorkspaceState?, String, String, String) -> Result[WorkspaceState, WorkspaceStateError]
+pub fn workspace_state_from_update(@usecases.IncrementalUpdateReport, WorkspaceState?, String, String, String, citation_policy? : WorkspaceCitationPolicy) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub let workspace_state_index_schema : Int32
 
@@ -333,6 +347,16 @@ pub(all) enum SessionError {
 pub fn SessionError::kind(Self) -> String
 pub fn SessionError::message(Self) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceCitationPolicy {
+  mode : String
+  output_dir_depth : Int32
+  remote_base : String?
+  resolved_commit : String?
+  min_source_citation_ratio_bps : Int32
+}
+pub fn WorkspaceCitationPolicy::make(String, Int32, String?, String?, Int32) -> Result[Self, WorkspaceStateError]
+
 pub(all) struct WorkspaceRecovery {
   milestone : @runner.JournalMilestone
   evidence : @runner.RecoveryEvidence
@@ -363,9 +387,10 @@ pub(all) struct WorkspaceState {
   generation_policy_hash : String
   prompt_version : String
   index_schema : Int32
+  citation_policy : WorkspaceCitationPolicy?
   pages : Array[WorkspaceStatePage]
 }
-pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage]) -> Result[Self, WorkspaceStateError]
+pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage], citation_policy? : WorkspaceCitationPolicy) -> Result[Self, WorkspaceStateError]
 pub fn WorkspaceState::to_json(Self) -> String
 
 pub(all) struct WorkspaceStateDependency {

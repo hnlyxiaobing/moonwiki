@@ -786,6 +786,9 @@ pub struct ReportInput {
   /// Symbol/reference extraction summary (ADR-014), attached additively with
   /// [with_symbols]. Serialized as `"symbols":null` when absent.
   symbols : SymbolSummary?
+  /// Whether the output directory still contained legacy flat-layout content
+  /// pages (ADR-016). Additive and included in `report_hash`.
+  legacy_layout_detected : Bool
 }
 
 ///|
@@ -862,6 +865,7 @@ pub fn ReportInput::make(
     package_visibility: None,
     citation_quality: None,
     symbols: None,
+    legacy_layout_detected: false,
   })
 }
 
@@ -920,6 +924,16 @@ pub fn ReportInput::with_symbols(
 }
 
 ///|
+/// Record whether a legacy flat output layout was detected (ADR-016).
+/// Additive and included in `report_hash`.
+pub fn ReportInput::with_legacy_layout_detected(
+  self : ReportInput,
+  detected : Bool,
+) -> ReportInput {
+  { ..self, legacy_layout_detected: detected, }
+}
+
+///|
 /// A complete report bound to a snapshot.
 ///
 /// The commit and snapshot id come from the snapshot, so the report can never
@@ -946,16 +960,47 @@ pub fn Report::make(
     Ok(summary) => summary
     Err(e) => return Err(e)
   }
-  let report_hash = stable_hash(hash_payload(input, snapshot, coverage))
+  let commit = snapshot.commit()
+  let commit_reason = snapshot_commit_reason(snapshot)
+  let snapshot_id = snapshot.snapshot_id()
+  let report_hash = stable_hash(
+    hash_payload(input, commit, commit_reason, snapshot_id, coverage),
+  )
   Ok(Report::{
     schema_version: REPORT_SCHEMA_VERSION,
+    commit,
+    commit_reason,
+    snapshot_id,
     input,
-    commit: snapshot.commit(),
-    commit_reason: snapshot_commit_reason(snapshot),
-    snapshot_id: snapshot.snapshot_id(),
     coverage,
     report_hash,
   })
+}
+
+///|
+/// Return a copy of this report with the legacy-layout flag set (ADR-016).
+/// Recomputes `report_hash` because the flag is part of the hashed semantics.
+pub fn Report::with_legacy_layout_detected(
+  self : Report,
+  detected : Bool,
+) -> Report {
+  let input = { ..self.input, legacy_layout_detected: detected, }
+  let report_hash = stable_hash(
+    hash_payload(
+      input,
+      self.commit,
+      self.commit_reason,
+      self.snapshot_id,
+      self.coverage,
+    ),
+  )
+  { ..self, input, report_hash, }
+}
+
+///|
+/// Whether a legacy flat output layout was detected in this run.
+pub fn Report::legacy_layout_detected(self : Report) -> Bool {
+  self.input.legacy_layout_detected
 }
 
 ///|
@@ -1174,6 +1219,9 @@ pub fn Report::to_json(self : Report) -> String {
     ",\"citation_quality\":" +
     citation_quality_json(input.citation_quality)
   out = out + ",\"symbols\":" + symbols_json(input.symbols)
+  out = out +
+    ",\"legacy_layout_detected\":" +
+    input.legacy_layout_detected.to_string()
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
   out + "}"
 }
@@ -1332,7 +1380,9 @@ fn warning_groups_json(warnings : Array[String]) -> String {
 /// like a retimestamped run.
 fn hash_payload(
   input : ReportInput,
-  snapshot : @model.Snapshot,
+  commit : String?,
+  commit_reason : String?,
+  snapshot_id : String,
   coverage : CoverageSummary,
 ) -> String {
   let mut out = "{"
@@ -1341,11 +1391,9 @@ fn hash_payload(
   out = out + ",\"model\":" + json_string(input.model)
   out = out + ",\"provider\":" + json_string(input.provider)
   out = out + ",\"language\":" + json_string(input.language)
-  out = out + ",\"commit\":" + json_optional_string(snapshot.commit())
-  out = out + ",\"snapshot_id\":" + json_string(snapshot.snapshot_id())
-  out = out +
-    ",\"commit_reason\":" +
-    json_optional_string(snapshot_commit_reason(snapshot))
+  out = out + ",\"commit\":" + json_optional_string(commit)
+  out = out + ",\"snapshot_id\":" + json_string(snapshot_id)
+  out = out + ",\"commit_reason\":" + json_optional_string(commit_reason)
   out = out + ",\"pages\":" + pages_json(input.pages)
   out = out +
     ",\"usage\":{\"input_tokens\":" +
@@ -1369,6 +1417,9 @@ fn hash_payload(
     ",\"citation_quality\":" +
     citation_quality_json(input.citation_quality)
   out = out + ",\"symbols\":" + symbols_json(input.symbols)
+  out = out +
+    ",\"legacy_layout_detected\":" +
+    input.legacy_layout_detected.to_string()
   out + "}"
 }
 

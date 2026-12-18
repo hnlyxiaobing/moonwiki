@@ -548,6 +548,7 @@ fn generate_artifacts(
   single_file : Bool,
   report : @session.GenerateReport,
   state_json : String,
+  legacy_layout_detected : Bool,
 ) -> Array[@session.PublishArtifact] {
   let (artifacts, entries) = artifact_pages(out_dir, report)
   let tree = @session.generate_plan_tree(report)
@@ -564,7 +565,8 @@ fn generate_artifacts(
       content: render_single_file(entries),
     })
   }
-  match @session.report_json(report) {
+  match
+    @session.report_json_with_legacy_layout(report, legacy_layout_detected) {
     Some(json) =>
       artifacts.push(@session.PublishArtifact::{
         relative: out_dir + "/report.json",

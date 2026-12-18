@@ -619,6 +619,25 @@ pub fn CoverageSummary::to_json_with_package_visibility(
 }
 
 ///|
+/// Render `coverage.json` with the optional additive `legacy_layout_detected`
+/// flag (ADR-016). When `legacy` is `None` the bytes stay identical to
+/// `to_json_with_package_visibility`.
+pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(
+  self : CoverageSummary,
+  visibility : PackageVisibilitySummary?,
+  legacy : Bool?,
+) -> String {
+  let body = self.to_json_with_package_visibility(visibility)
+  match legacy {
+    None => body
+    Some(detected) => {
+      let head = body[0:body.length() - 1].to_owned()
+      head + ",\"legacy_layout_detected\":" + detected.to_string() + "}"
+    }
+  }
+}
+
+///|
 /// Render `coverage.md` from the same `CoverageSummary` object.
 ///
 /// When a `ScopeManifest` is supplied, its scope explanation (mode, budget,

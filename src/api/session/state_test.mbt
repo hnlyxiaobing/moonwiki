@@ -18,7 +18,10 @@ fn state_min_json() -> String {
   "{\"schema_version\":1,\"commit\":null,\"snapshot_id\":\"snap-1\"," +
   "\"last_complete_commit\":null,\"complete\":false," +
   "\"plan_hash\":\"plan-1\",\"generation_policy_hash\":\"policy-1\"," +
-  "\"prompt_version\":\"page-json@1\",\"index_schema\":1,\"pages\":{}}"
+  "\"prompt_version\":\"page-json@1\",\"index_schema\":1," +
+  // ADR-016: canonical state now emits the additive citation_policy member
+  // (null when no policy was recorded); older files without it still decode.
+  "\"citation_policy\":null,\"pages\":{}}"
 }
 
 ///|
@@ -775,5 +778,133 @@ async test "an index publish keeps the manifest marker and never rewrites the st
     Some(text) =>
       assert_true(text.contains("\"schema_version\":9"), msg="state untouched")
     None => fail("the page state must not be removed by an index publish")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ADR-016: persisted citation policy
+// ---------------------------------------------------------------------------
+
+///|
+test "citation policy is additive: old state decodes without it, canonical writer emits null" {
+  // A pre-ADR-016 state has no citation_policy member at all.
+  let legacy = state_replace(state_min_json(), "\"citation_policy\":null,", "")
+  let state = match @session.parse_workspace_state(legacy) {
+    Ok(state) => state
+    Err(e) => fail("legacy state must still decode: " + e.message())
+  }
+  assert_true(
+    state.citation_policy == None,
+    msg="missing policy decodes to None",
+  )
+  // The canonical writer always emits the additive member (null when absent).
+  let canonical = state.to_json()
+  assert_true(
+    canonical.contains(",\"citation_policy\":null,\"pages\":{"),
+    msg="canonical state emits citation_policy:null: " + canonical,
+  )
+  let reparsed = match @session.parse_workspace_state(canonical) {
+    Ok(value) => value
+    Err(e) => fail("canonical state must round-trip: " + e.message())
+  }
+  assert_true(reparsed.citation_policy == None, msg="null policy stays None")
+}
+
+///|
+test "citation policy round-trips with a fixed canonical key order" {
+  let policy = match
+    @session.WorkspaceCitationPolicy::make(
+      "remote",
+      2,
+      Some("https://host/org/repo"),
+      Some("abc123"),
+      7500,
+    ) {
+    Ok(value) => value
+    Err(e) => fail("valid policy rejected: " + e.message())
+  }
+  let state = match
+    @session.WorkspaceState::make(
+      1,
+      Some("abc123"),
+      "snap",
+      None,
+      false,
+      "plan",
+      "policy",
+      "page-json@1",
+      1,
+      [],
+      citation_policy=policy,
+    ) {
+    Ok(value) => value
+    Err(e) => fail("state with citation policy rejected: " + e.message())
+  }
+  let expected = "{\"schema_version\":1,\"commit\":\"abc123\",\"snapshot_id\":\"snap\"," +
+    "\"last_complete_commit\":null,\"complete\":false,\"plan_hash\":\"plan\"," +
+    "\"generation_policy_hash\":\"policy\",\"prompt_version\":\"page-json@1\"," +
+    "\"index_schema\":1,\"citation_policy\":{\"mode\":\"remote\"," +
+    "\"output_dir_depth\":2,\"remote_base\":\"https://host/org/repo\"," +
+    "\"resolved_commit\":\"abc123\",\"min_source_citation_ratio_bps\":7500},\"pages\":{}}"
+  inspect(state.to_json(), content=expected)
+  let decoded = match @session.parse_workspace_state(expected) {
+    Ok(value) => value
+    Err(e) => fail("policy state must decode: " + e.message())
+  }
+  assert_true(
+    decoded.citation_policy == Some(policy),
+    msg="policy fields round-trip",
+  )
+}
+
+///|
+test "citation policy rejects credentials, unsafe bases, bad modes and bad ranges" {
+  let cases : Array[(String, Int32, String?, String?, Int32, String)] = [
+    (
+      "remote",
+      1,
+      Some("https://user:pass@host/repo"),
+      Some("abc"),
+      6000,
+      "credentials",
+    ),
+    (
+      "remote",
+      1,
+      Some("https://host/repo?token=secret"),
+      Some("abc"),
+      6000,
+      "query",
+    ),
+    (
+      "remote",
+      1,
+      Some("https://host/repo/"),
+      Some("abc"),
+      6000,
+      "trailing slash",
+    ),
+    ("remote", 1, Some("ftp://host/repo"), Some("abc"), 6000, "scheme"),
+    ("remote", 1, None, Some("abc"), 6000, "missing base"),
+    ("remote", 1, Some("https://host/repo"), None, 6000, "missing commit"),
+    ("bogus", 1, None, None, 6000, "mode"),
+    ("relative", -1, None, None, 6000, "negative depth"),
+    ("relative", 1, None, None, 10001, "ratio"),
+  ]
+  for case in cases {
+    match
+      @session.WorkspaceCitationPolicy::make(
+        case.0,
+        case.1,
+        case.2,
+        case.3,
+        case.4,
+      ) {
+      Ok(_) => fail("invalid policy accepted (" + case.5 + ")")
+      Err(@session.WorkspaceStateError::InvalidField(detail)) =>
+        assert_true(detail.length() > 0, msg="diagnostic present for " + case.5)
+      Err(e) =>
+        fail("expected InvalidField for " + case.5 + ", got " + e.message())
+    }
   }
 }

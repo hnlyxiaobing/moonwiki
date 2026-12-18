@@ -2199,6 +2199,16 @@ fn link_resolver_for(
   snapshot : @model.Snapshot,
   relative_prefix~ : String = "../",
 ) -> Result[@document.LinkResolver, String] {
+  // ADR-016: remote links need a resolved commit; a local-directory snapshot
+  // has none and must fail before any model call (no fabricated commit).
+  if options.source_link_mode is @document.SourceLinkMode::Remote &&
+    options.source_link_commit == None &&
+    snapshot.commit() == None &&
+    options.source_link_remote_base != None {
+    return Err(
+      "remote source links require a resolved commit; the local snapshot has no commit",
+    )
+  }
   let commit : String? = match options.source_link_commit {
     Some(value) => Some(value)
     None => snapshot.commit()

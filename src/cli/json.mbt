@@ -219,6 +219,32 @@ pub fn validate_finished_json(
 }
 
 ///|
+/// Final summary for validate with additive `warnings` (ADR-016: legacy state
+/// fallback / legacy layout warnings). The historical six-argument shape stays
+/// byte-identical for existing callers.
+pub fn validate_finished_json_with_warnings(
+  run_id : String,
+  is_ok : Bool,
+  unverified : Bool,
+  page_count : Int32,
+  error_pages : Int32,
+  exit_status : Int32,
+  warnings : Array[String],
+) -> String {
+  json_object([
+    ("kind", json_string("run_finished")),
+    ("run_id", json_string(run_id)),
+    ("command", json_string("validate")),
+    ("exit_status", exit_status.to_string()),
+    ("is_ok", json_bool(is_ok)),
+    ("unverified", json_bool(unverified)),
+    ("pages", page_count.to_string()),
+    ("error_pages", error_pages.to_string()),
+    ("warnings", json_string_array(warnings)),
+  ])
+}
+
+///|
 /// Final summary for search.
 pub fn search_finished_json(
   run_id : String,

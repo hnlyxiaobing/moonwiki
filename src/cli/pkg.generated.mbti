@@ -252,6 +252,8 @@ pub fn user_home() -> String?
 
 pub fn validate_finished_json(String, Bool, Bool, Int32, Int32, Int32) -> String
 
+pub fn validate_finished_json_with_warnings(String, Bool, Bool, Int32, Int32, Int32, Array[String]) -> String
+
 pub fn validate_pricing_model_name(String) -> Result[Unit, String]
 
 pub fn visible_warnings(Array[String], Bool) -> Array[String]
@@ -350,6 +352,7 @@ pub struct GenerateFlags {
   max_cost : String?
   scope : String?
   source_links : String?
+  source_base : String?
   output_format : String
   include_globs : Array[String]
   exclude_globs : Array[String]
@@ -501,6 +504,8 @@ pub struct UpdateFlags {
   min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
+  source_links : String?
+  source_base : String?
   output_format : String
   lang_set : Bool
   packages : Array[String]

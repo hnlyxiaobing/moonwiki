@@ -756,6 +756,51 @@ pub(all) struct WorkspaceStatePage {
 }
 
 ///|
+/// The persisted citation-link policy of a generation run (ADR-016).
+///
+/// `mode` is the canonical CLI spelling (`relative` / `remote` / `none`);
+/// `output_dir_depth` is the `--out` depth used for relative prefixes;
+/// `remote_base` is a credential-free absolute http(s) URL without a trailing
+/// slash; `resolved_commit` is the snapshot commit (absent for local
+/// directories); `min_source_citation_ratio_bps` is the ADR-017 gate threshold.
+/// Unknown state fields stay ignored; this record is additive.
+#derive(Eq, Debug)
+pub(all) struct WorkspaceCitationPolicy {
+  mode : String
+  output_dir_depth : Int32
+  remote_base : String?
+  resolved_commit : String?
+  min_source_citation_ratio_bps : Int32
+}
+
+///|
+/// Build a validated citation policy record.
+///
+/// Rejects unknown modes, negative/absurd depths, out-of-range ratios,
+/// incomplete remote coordinates (`remote` requires both base and commit),
+/// and any base that carries userinfo, a query/fragment, a non-http(s) scheme
+/// or a trailing slash (the canonical form strips it).
+pub fn WorkspaceCitationPolicy::make(
+  mode : String,
+  output_dir_depth : Int32,
+  remote_base : String?,
+  resolved_commit : String?,
+  min_source_citation_ratio_bps : Int32,
+) -> Result[WorkspaceCitationPolicy, WorkspaceStateError] {
+  let policy = WorkspaceCitationPolicy::{
+    mode,
+    output_dir_depth,
+    remote_base,
+    resolved_commit,
+    min_source_citation_ratio_bps,
+  }
+  match state_validate_citation_policy(policy) {
+    Ok(_) => Ok(policy)
+    Err(e) => Err(e)
+  }
+}
+
+///|
 /// The persisted workspace state, schema version 1 (architecture section 7.1).
 ///
 /// Canonical invariant (enforced by make and by the decoder): pages are sorted
@@ -781,6 +826,9 @@ pub(all) struct WorkspaceState {
   prompt_version : String
   /// Index schema version recorded with this generation.
   index_schema : Int32
+  /// Citation-link policy recorded by the run that wrote this state
+  /// (ADR-016). `None` for legacy state files written before the field existed.
+  citation_policy : WorkspaceCitationPolicy?
   /// Per-page provenance, sorted by page_id.
   pages : Array[WorkspaceStatePage]
 }
@@ -994,6 +1042,111 @@ fn state_validate_page(
 }
 
 ///|
+/// Whether a string is a normalized, credential-free absolute http(s) base.
+///
+/// Credentials must never enter a URL, log or state artifact (architecture
+/// §9.2), so userinfo, query strings and fragments are rejected.
+fn state_valid_remote_base(base : String) -> Bool {
+  if !state_clean_token(base) {
+    return false
+  }
+  for c in base {
+    let code = c.to_int()
+    if code <= 32 ||
+      c == '<' ||
+      c == '>' ||
+      c == '"' ||
+      c == '\'' ||
+      c == '`' ||
+      c == '\\' ||
+      c == '?' ||
+      c == '#' {
+      return false
+    }
+  }
+  if base.has_suffix("/") {
+    return false
+  }
+  let lowered = base.to_lower()
+  let rest = if lowered.has_prefix("https://") {
+    base[8:base.length()].to_owned()
+  } else if lowered.has_prefix("http://") {
+    base[7:base.length()].to_owned()
+  } else {
+    return false
+  }
+  if rest.length() == 0 {
+    return false
+  }
+  let mut authority_end = 0
+  while authority_end < rest.length() {
+    let c = rest.at(authority_end)
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    if c == '@' {
+      return false
+    }
+    authority_end = authority_end + 1
+  }
+  authority_end > 0
+}
+
+///|
+/// Validate one citation policy record against the schema invariants.
+fn state_validate_citation_policy(
+  policy : WorkspaceCitationPolicy,
+) -> Result[Unit, WorkspaceStateError] {
+  let mode_ok = policy.mode == "relative" ||
+    policy.mode == "remote" ||
+    policy.mode == "none"
+  if !mode_ok {
+    return Err(
+      InvalidField("citation_policy.mode must be relative|remote|none"),
+    )
+  }
+  if policy.output_dir_depth < 0 || policy.output_dir_depth > 64 {
+    return Err(InvalidField("citation_policy.output_dir_depth is out of range"))
+  }
+  if policy.min_source_citation_ratio_bps < 0 ||
+    policy.min_source_citation_ratio_bps > 10_000 {
+    return Err(
+      InvalidField(
+        "citation_policy.min_source_citation_ratio_bps must be in 0..=10000",
+      ),
+    )
+  }
+  match policy.remote_base {
+    Some(base) =>
+      if !state_valid_remote_base(base) {
+        return Err(
+          InvalidField(
+            "citation_policy.remote_base must be a normalized credential-free absolute http(s) URL",
+          ),
+        )
+      }
+    None => ()
+  }
+  match policy.resolved_commit {
+    Some(commit) =>
+      if !state_clean_token(commit) || commit.contains_char(' ') {
+        return Err(InvalidField("citation_policy.resolved_commit is invalid"))
+      }
+    None => ()
+  }
+  if policy.mode == "remote" {
+    if policy.remote_base == None || policy.resolved_commit == None {
+      return Err(
+        InvalidField(
+          "citation_policy mode remote requires remote_base and resolved_commit",
+        ),
+      )
+    }
+  }
+  Ok(())
+}
+
+///|
 /// Validate the whole state and normalize it to canonical order.
 pub fn WorkspaceState::make(
   schema_version : Int32,
@@ -1006,6 +1159,7 @@ pub fn WorkspaceState::make(
   prompt_version : String,
   index_schema : Int32,
   pages : Array[WorkspaceStatePage],
+  citation_policy? : WorkspaceCitationPolicy,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   if schema_version != workspace_state_schema_version {
     return Err(FutureSchemaVersion(schema_version))
@@ -1086,6 +1240,14 @@ pub fn WorkspaceState::make(
       }
     }
   }
+  match citation_policy {
+    Some(policy) =>
+      match state_validate_citation_policy(policy) {
+        Ok(_) => ()
+        Err(e) => return Err(e)
+      }
+    None => ()
+  }
   Ok(WorkspaceState::{
     schema_version,
     commit,
@@ -1096,8 +1258,29 @@ pub fn WorkspaceState::make(
     generation_policy_hash,
     prompt_version,
     index_schema,
+    citation_policy,
     pages: sorted,
   })
+}
+
+///|
+/// JSON serialization of the additive citation policy (`null` when absent).
+fn state_citation_policy_json(policy : WorkspaceCitationPolicy?) -> String {
+  match policy {
+    None => "null"
+    Some(value) =>
+      "{\"mode\":" +
+      state_json_string(value.mode) +
+      ",\"output_dir_depth\":" +
+      value.output_dir_depth.to_string() +
+      ",\"remote_base\":" +
+      state_json_optional(value.remote_base) +
+      ",\"resolved_commit\":" +
+      state_json_optional(value.resolved_commit) +
+      ",\"min_source_citation_ratio_bps\":" +
+      value.min_source_citation_ratio_bps.to_string() +
+      "}"
+  }
 }
 
 ///|
@@ -1122,6 +1305,9 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
     state_json_string(self.generation_policy_hash)
   out = out + ",\"prompt_version\":" + state_json_string(self.prompt_version)
   out = out + ",\"index_schema\":" + self.index_schema.to_string()
+  out = out +
+    ",\"citation_policy\":" +
+    state_citation_policy_json(self.citation_policy)
   out = out + ",\"pages\":{"
   let mut first_page = true
   for page in self.pages {
@@ -1487,6 +1673,86 @@ fn state_decode_page(
 }
 
 ///|
+/// Decode the additive `citation_policy` field (absent/null -> Ok(None)).
+fn state_decode_citation_policy(
+  fields : Array[(String, StateJsonValue)],
+) -> Result[WorkspaceCitationPolicy?, WorkspaceStateError] {
+  match state_field(fields, "citation_policy") {
+    None => Ok(None)
+    Some(value) =>
+      match value {
+        JsonNull => Ok(None)
+        JsonObject(entries) => {
+          let path = "workspace state.citation_policy"
+          let mode = match state_required_string(entries, "mode", path) {
+            Ok(text) => text
+            Err(e) => return Err(e)
+          }
+          let depth = match
+            state_required_int(entries, "output_dir_depth", path) {
+            Ok(number) => number
+            Err(e) => return Err(e)
+          }
+          let remote_base = match
+            state_optional_string(entries, "remote_base", path) {
+            Ok(text) => text
+            Err(e) => return Err(e)
+          }
+          let resolved_commit = match
+            state_optional_string(entries, "resolved_commit", path) {
+            Ok(text) => text
+            Err(e) => return Err(e)
+          }
+          let ratio = match
+            state_field(entries, "min_source_citation_ratio_bps") {
+            None => 6000
+            Some(rv) =>
+              match rv {
+                JsonNumber(token) =>
+                  match state_parse_int(token) {
+                    Some(number) => number
+                    None =>
+                      return Err(
+                        InvalidField(
+                          path +
+                          ".min_source_citation_ratio_bps must be a non-negative integer",
+                        ),
+                      )
+                  }
+                other =>
+                  return Err(
+                    InvalidField(
+                      path +
+                      ".min_source_citation_ratio_bps must be a number, found " +
+                      state_json_kind(other),
+                    ),
+                  )
+              }
+          }
+          let policy = WorkspaceCitationPolicy::{
+            mode,
+            output_dir_depth: depth,
+            remote_base,
+            resolved_commit,
+            min_source_citation_ratio_bps: ratio,
+          }
+          match state_validate_citation_policy(policy) {
+            Ok(_) => Ok(Some(policy))
+            Err(e) => Err(e)
+          }
+        }
+        other =>
+          Err(
+            InvalidField(
+              "workspace state.citation_policy must be an object or null, found " +
+              state_json_kind(other),
+            ),
+          )
+      }
+  }
+}
+
+///|
 /// Decode the pages object.
 fn state_decode_pages(
   fields : Array[(String, StateJsonValue)],
@@ -1603,13 +1869,26 @@ fn state_decode_root(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let citation_policy = match state_decode_citation_policy(fields) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let pages = match state_decode_pages(fields) {
     Ok(value) => value
     Err(e) => return Err(e)
   }
   WorkspaceState::make(
-    version, commit, snapshot_id, last_complete_commit, complete, plan_hash, generation_policy_hash,
-    prompt_version, index_schema, pages,
+    version,
+    commit,
+    snapshot_id,
+    last_complete_commit,
+    complete,
+    plan_hash,
+    generation_policy_hash,
+    prompt_version,
+    index_schema,
+    pages,
+    citation_policy?,
   )
 }
 
@@ -1757,6 +2036,7 @@ pub fn generate_workspace_state(
   provider : String,
   language : String,
   previous : WorkspaceState?,
+  citation_policy? : WorkspaceCitationPolicy,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   let included = report.plan.included_count()
   let accepted = report.accepted_count()
@@ -1881,6 +2161,7 @@ pub fn generate_workspace_state(
     @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
+    citation_policy?,
   )
 }
 
@@ -2058,6 +2339,7 @@ pub fn workspace_state_from_update(
   model_name : String,
   provider : String,
   language : String,
+  citation_policy? : WorkspaceCitationPolicy,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   if report.no_change {
     match previous {
@@ -2155,5 +2437,6 @@ pub fn workspace_state_from_update(
     @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
+    citation_policy?,
   )
 }

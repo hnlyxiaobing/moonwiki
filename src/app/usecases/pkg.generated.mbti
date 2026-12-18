@@ -19,11 +19,21 @@ import {
 // Values
 pub fn canonical_page_id(String) -> String
 
+pub fn citation_gate_failure_error(@reporting.CitationSourceGate) -> UseCaseError
+
+pub fn citation_gate_page_of(String, @document.DocKind, Array[@model.Evidence], @reporting.CitationPageMetrics) -> Result[@reporting.CitationGatePage, UseCaseError]
+
+pub fn citation_metrics_of(@document.PageIr, @model.Snapshot, Array[@model.Evidence], String) -> Result[@reporting.CitationPageMetrics, UseCaseError]
+
 pub fn classify_config_key(String) -> ConfigKeyFinding
 
 pub fn diagnose_environment(DiagnosticInput) -> DiagnosticReport
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] doctor(Services[G, M, E, P], DoctorOptions, C) -> Result[DoctorReport, UseCaseError]
+
+pub fn evaluate_citation_gate(Int32, Array[@reporting.CitationGatePage]) -> Result[@reporting.CitationSourceGate, UseCaseError]
+
+pub fn evidence_has_source_path(Array[@model.Evidence]) -> Bool
 
 pub fn format_micro_usd(Int64) -> String
 
@@ -53,6 +63,8 @@ pub fn generation_policy_hash(String, String, String) -> String
 
 pub fn generation_policy_hash_for(@document.OutputFormat, String, String, String) -> String
 
+pub fn is_source_code_path(String) -> Bool
+
 pub fn make_model_price(String, Int64, Int64) -> Result[ModelPrice, String]
 
 pub fn make_pricing_table(String, String, Array[ModelPrice]) -> PricingTable
@@ -72,6 +84,8 @@ pub fn page_kind_token(@plan.PageKind) -> String
 pub let page_protocol_version : String
 
 pub fn page_protocol_version_for(@document.OutputFormat) -> String
+
+pub fn parse_citation_ratio_bps(String) -> Int32?
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
@@ -214,6 +228,7 @@ pub(all) struct GenerateOptions {
   require_citations : Bool
   require_mermaid_check : Bool
   coverage_warn_below : Double
+  min_source_citation_ratio_bps : Int32
 }
 pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
 

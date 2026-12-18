@@ -1409,6 +1409,117 @@ pub fn rendered_citation_errors_for_page(
 }
 
 // ---------------------------------------------------------------------------
+// Source-citation-ratio gate (ADR-017, additive)
+// ---------------------------------------------------------------------------
+
+///|
+/// Parse a citation ratio spelling (`0.6`, `1`, `.5`) into basis points
+/// (0..10000); `None` for anything outside `[0, 1]` or non-numeric.
+pub fn parse_citation_ratio_bps(text : String) -> Int32? {
+  @usecases.parse_citation_ratio_bps(text)
+}
+
+///|
+/// Stable diagnostic category of an aggregate citation-gate code (ADR-017):
+/// `citation_source_ratio_low` belongs to the `citation` family, matching the
+/// four rendered-citation audit codes.
+pub fn citation_gate_code_category(code : String) -> String {
+  if code == @reporting.CITATION_SOURCE_RATIO_LOW_CODE {
+    "citation"
+  } else {
+    ""
+  }
+}
+
+///|
+/// Page-scoped evidence pool for the gate: evidence under the page package
+/// root, excluding skipped fixture/generated/archive paths.
+fn citation_gate_page_evidence(
+  evidence : Array[@model.Evidence],
+  root : String,
+) -> Array[@model.Evidence] {
+  let out : Array[@model.Evidence] = []
+  for item in evidence {
+    let path = item.path().to_string()
+    let under = if root.length() == 0 {
+      true
+    } else {
+      path == root || path.has_prefix(root + "/")
+    }
+    if !under || @graph.is_skipped_evidence_path(path) {
+      continue
+    }
+    out.push(item)
+  }
+  out
+}
+
+///|
+/// Aggregate ADR-017 source-citation-ratio gate for `mw validate --strict`.
+///
+/// Rebuilds the generate/update calibre from each content page's parseable
+/// PageIr sidecar, the document kind derived from the output-tree path, the
+/// page-scoped evidence pool (evidence under the page package root, skipped
+/// paths excluded) and the snapshot. Returns `(passed, detail)`: on failure
+/// `detail` is the stable aggregate diagnostic
+/// `citation_source_ratio_low at aggregate: ...` (aggregate numbers only).
+/// `threshold_bps` 0 explicitly disables the gate; pages without a parseable
+/// IR sidecar are skipped here because strict already fails them as unverified.
+pub fn strict_citation_source_ratio_gate(
+  page_paths : Array[String],
+  ir_jsons : Array[String],
+  evidence : Array[@model.Evidence],
+  snapshot : @model.Snapshot,
+  threshold_bps : Int32,
+) -> (Bool, String) {
+  let gate_pages : Array[@reporting.CitationGatePage] = []
+  let n = if page_paths.length() < ir_jsons.length() {
+    page_paths.length()
+  } else {
+    ir_jsons.length()
+  }
+  let mut i = 0
+  while i < n {
+    let page_path = page_paths[i]
+    let ir_json = ir_jsons[i]
+    i = i + 1
+    let ir = match @document.PageIr::parse_json(ir_json) {
+      Ok(value) => value
+      Err(_) => continue
+    }
+    let doc_kind = match @document.doc_kind_for_tree_path(page_path) {
+      Some(kind) => kind
+      None =>
+        if ir.page_id() == "overview" || ir.page_id().length() == 0 {
+          @document.DocKind::Overview
+        } else {
+          @document.DocKind::Module
+        }
+    }
+    let root = contract_page_root(page_path, ir.page_id())
+    let pool = citation_gate_page_evidence(evidence, root)
+    let metrics = match
+      @usecases.citation_metrics_of(ir, snapshot, pool, page_path) {
+      Ok(value) => value
+      Err(_) => continue
+    }
+    match @usecases.citation_gate_page_of(page_path, doc_kind, pool, metrics) {
+      Ok(gate_page) => gate_pages.push(gate_page)
+      Err(_) => ()
+    }
+  }
+  match @usecases.evaluate_citation_gate(threshold_bps, gate_pages) {
+    Ok(gate) =>
+      if gate.passed() {
+        (true, "")
+      } else {
+        (false, gate.failure_detail())
+      }
+    Err(e) => (false, "citation_source_ratio_low at aggregate: " + e.message())
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Credential masking (log-safe diagnostics)
 // ---------------------------------------------------------------------------
 

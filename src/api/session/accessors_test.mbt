@@ -339,3 +339,25 @@ test "relative_citation_hrefs returns deduped default relative links" {
     msg="depth-aware prefix: " + deep[0],
   )
 }
+
+///|
+test "ADR-017 citation gate code category and ratio parser" {
+  assert_true(
+    @session.citation_gate_code_category("citation_source_ratio_low") ==
+    "citation",
+    msg="citation_source_ratio_low is classified as citation",
+  )
+  assert_true(
+    @session.citation_gate_code_category("other") == "",
+    msg="unrelated code has no citation category",
+  )
+  assert_true(@session.parse_citation_ratio_bps("0.6") == Some(6000))
+  assert_true(@session.parse_citation_ratio_bps("0.8") == Some(8000))
+  assert_true(@session.parse_citation_ratio_bps("0") == Some(0))
+  assert_true(@session.parse_citation_ratio_bps("1") == Some(10_000))
+  assert_true(@session.parse_citation_ratio_bps("1.0") == Some(10_000))
+  assert_true(@session.parse_citation_ratio_bps("1.5") == None)
+  assert_true(@session.parse_citation_ratio_bps("-0.1") == None)
+  assert_true(@session.parse_citation_ratio_bps("abc") == None)
+  assert_true(@session.parse_citation_ratio_bps("") == None)
+}

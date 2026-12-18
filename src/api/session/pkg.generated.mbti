@@ -14,6 +14,8 @@ import {
 // Values
 pub const PAGE_HARD_CAP : Int32 = 30
 
+pub fn citation_gate_code_category(String) -> String
+
 pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
 
 pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
@@ -86,6 +88,8 @@ pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> A
 
 pub fn page_contract_warnings(String, String, String, Array[@model.Evidence]) -> Array[String]
 
+pub fn parse_citation_ratio_bps(String) -> Int32?
+
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
 pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateError]
@@ -127,6 +131,8 @@ pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
 pub fn scope_all_requires_allow_large(String, Bool) -> String?
 
 pub fn scope_degradation_warning(String) -> String?
+
+pub fn strict_citation_source_ratio_gate(Array[String], Array[String], Array[@model.Evidence], @model.Snapshot, Int32) -> (Bool, String)
 
 pub fn usecase_error_is_repo_limit(@usecases.UseCaseError) -> Bool
 

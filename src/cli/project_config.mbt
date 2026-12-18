@@ -37,6 +37,10 @@ pub(all) struct RepoConfig {
   require_citations : Bool?
   require_mermaid_check : Bool?
   coverage_warn_below : String?
+  /// Repository-supplied source-citation gate threshold (ADR-017). Only kept
+  /// when it is at least 0.60; lower values are ignored with a warning so a
+  /// repository config can never weaken the gate.
+  min_source_citation_ratio : String?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]
@@ -72,6 +76,7 @@ pub fn empty_repo_config() -> RepoConfig {
     require_citations: None,
     require_mermaid_check: None,
     coverage_warn_below: None,
+    min_source_citation_ratio: None,
     applied_keys: [],
     ignored_keys: [],
     ignored_trust_keys: [],
@@ -358,6 +363,25 @@ fn pc_apply_value(
     }
   } else if key == "quality.coverage_warn_below" {
     out = { ..out, coverage_warn_below: Some(value), }
+  } else if key == "quality.min_source_citation_ratio" {
+    // ADR-017: a repository config may only strengthen the gate (>= 0.60);
+    // anything lower is ignored with a warning and never weakens the default.
+    match @session.parse_citation_ratio_bps(value) {
+      Some(bps) =>
+        if bps < 6000 {
+          out.warnings.push(
+            "quality.min_source_citation_ratio from the repository config is ignored (a repository config may only raise the gate to >= 0.60; pass --min-source-citation-ratio on the command line)",
+          )
+        } else {
+          out = { ..out, min_source_citation_ratio: Some(value), }
+        }
+      None => {
+        out.warnings.push(
+          "invalid quality.min_source_citation_ratio (expected a ratio in [0, 1])",
+        )
+        return (out, false)
+      }
+    }
   }
   (out, true)
 }
@@ -573,6 +597,7 @@ pub fn apply_repo_config_to_generate_flags(
     cfg_require_citations: cfg.require_citations,
     cfg_require_mermaid_check: cfg.require_mermaid_check,
     cfg_coverage_warn_below: cfg.coverage_warn_below,
+    cfg_min_source_citation_ratio: cfg.min_source_citation_ratio,
   }
 }
 
@@ -625,6 +650,7 @@ pub fn apply_repo_config_to_update_flags(
     cfg_require_citations: cfg.require_citations,
     cfg_require_mermaid_check: cfg.require_mermaid_check,
     cfg_coverage_warn_below: cfg.coverage_warn_below,
+    cfg_min_source_citation_ratio: cfg.min_source_citation_ratio,
   }
 }
 
@@ -695,7 +721,7 @@ let config_key_order : Array[String] = [
   "project.language", "project.output", "project.max_pages", "repository.include",
   "repository.exclude", "repository.max_files", "repository.max_size_mib", "monorepo.scope",
   "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
-  "quality.require_mermaid_check", "quality.coverage_warn_below",
+  "quality.require_mermaid_check", "quality.coverage_warn_below", "quality.min_source_citation_ratio",
 ]
 
 ///|
@@ -789,6 +815,11 @@ fn config_effective_value(cfg : RepoConfig, key : String) -> String {
     match cfg.coverage_warn_below {
       Some(v) => v
       None => "0.9"
+    }
+  } else if key == "quality.min_source_citation_ratio" {
+    match cfg.min_source_citation_ratio {
+      Some(v) => v
+      None => "0.6"
     }
   } else {
     ""
@@ -1096,6 +1127,13 @@ pub fn[FS : FileSystem] run_doctor(
     cwd,
   }
   let report = @session.diagnose_environment(input)
+  // Surface repository-config warnings (for example ADR-017's ignored
+  // below-0.60 citation gate ratio) so doctor diagnoses a weakened-attempt
+  // config without ever echoing forbidden values.
+  report_project_config_warnings(cfg, io)
+  let effective_min_ratio = config_effective_value(
+    cfg, "quality.min_source_citation_ratio",
+  )
   let github_token = has_string(token_present, "GITHUB_TOKEN")
   let openai_key = has_string(token_present, "OPENAI_API_KEY")
   if f.json {
@@ -1107,6 +1145,7 @@ pub fn[FS : FileSystem] run_doctor(
       ("offline", json_bool(true)),
       ("project_config", json_bool(cfg.present)),
       ("project_config_ok", json_bool(cfg.valid)),
+      ("min_source_citation_ratio", json_string(effective_min_ratio)),
       ("pricing", json_bool(pricing.present)),
       ("pricing_models", json_array_strings(pricing_models)),
       ("credentials_present", json_array_strings(token_present)),
@@ -1126,6 +1165,7 @@ pub fn[FS : FileSystem] run_doctor(
     }
     io.out("github_token: " + (if github_token { "set" } else { "missing" }))
     io.out("openai_api_key: " + (if openai_key { "set" } else { "missing" }))
+    io.out("quality.min_source_citation_ratio: " + effective_min_ratio)
     for check in report.checks {
       // The git repository presence already has its compatibility line above
       // when it passes; a failure is printed with its actionable message.

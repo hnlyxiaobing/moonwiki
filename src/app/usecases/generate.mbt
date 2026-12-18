@@ -323,6 +323,7 @@ pub fn[
   let analyzed_paths : Array[@model.RepoPath] = []
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
+  let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let warnings : Array[String] = []
   for w in plan_warnings {
     warnings.push(w)
@@ -637,7 +638,19 @@ pub fn[
             push_source_if_new(documented_paths, source)
           }
           match processed.citation_metrics {
-            Some(metrics) => citation_pages.push(metrics)
+            Some(metrics) => {
+              citation_pages.push(metrics)
+              match
+                citation_gate_page_of(
+                  canonical_page_id(root_str),
+                  page_plan.doc_kind(),
+                  page_evidence,
+                  metrics,
+                ) {
+                Ok(gate_page) => citation_gate_pages.push(gate_page)
+                Err(e) => return Err(e)
+              }
+            }
             None => ()
           }
           match scheduler.dag().mark_settled(node_id) {
@@ -685,6 +698,23 @@ pub fn[
       "all model attempts failed"
     }
     return Err(Spi(@spi.SpiError::Provider(detail)))
+  }
+
+  // 7b. ADR-017 publish gate: aggregate the source-citation ratio over the
+  //     accepted package-identity pages before any artifact is published. A
+  //     failing gate returns a ValidationFailed error (exit 6) so no report or
+  //     page artifact is materialized; diagnostics carry aggregate numbers
+  //     only.
+  let citation_gate = match
+    evaluate_citation_gate(
+      options.min_source_citation_ratio_bps,
+      citation_gate_pages,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  if !citation_gate.passed() {
+    return Err(citation_gate_failure_error(citation_gate))
   }
 
   // 8. Coverage: analyzed = eligible paths referenced by at least one
@@ -773,7 +803,7 @@ pub fn[
   }
   let citation_summary = match
     @reporting.CitationQualitySummary::from_pages(citation_pages) {
-    Ok(value) => Some(value)
+    Ok(value) => Some(value.with_gate(citation_gate))
     Err(e) => return Err(from_reporting(e))
   }
   let visibility_summary = match package_visibility_summary_of(plan_result) {
@@ -2065,33 +2095,12 @@ fn accepted_sources(
 }
 
 ///|
-/// Whether a repository path is source code (for the L3-5 source citation
-/// ratio): `src/**` or a product-code extension.
-fn is_source_code_path(path : String) -> Bool {
-  if path.has_prefix("src/") {
-    return true
-  }
-  let lower = path.to_lower()
-  for
-    ext in [
-      ".mbt", ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".kt",
-      ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".scala",
-      ".sh", ".ps1", ".sql", ".vue", ".svelte", ".zig", ".lua", ".r", ".dart",
-    ] {
-    if lower.has_suffix(ext) {
-      return true
-    }
-  }
-  false
-}
-
-///|
 /// Compute the L3-5 citation-quality metrics of one parsed PageIr. Every
 /// evidence-id occurrence is either valid (resolves to a pool evidence item
 /// accepted by the snapshot) or dangling. Valid citations also contribute the
 /// distinct source path set and the source-code citation count; Mermaid blocks
 /// count as sourced when they carry at least one evidence id.
-fn citation_metrics_of(
+pub fn citation_metrics_of(
   ir : @document.PageIr,
   snapshot : @model.Snapshot,
   evidence : Array[@model.Evidence],

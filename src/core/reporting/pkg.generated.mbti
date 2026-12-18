@@ -7,9 +7,15 @@ import {
 }
 
 // Values
+pub const CITATION_SOURCE_RATIO_LOW_CODE : String = "citation_source_ratio_low"
+
 pub const COVERAGE_SCHEMA_VERSION : Int32 = 1
 
+pub const DEFAULT_MIN_SOURCE_CITATION_RATIO_BPS : Int32 = 6_000
+
 pub const INDEX_SCHEMA_VERSION : Int32 = 1
+
+pub const MIN_CITATION_GATE_DENOMINATOR : Int32 = 10
 
 pub const REPORT_SCHEMA_VERSION : Int32 = 1
 
@@ -40,6 +46,21 @@ pub fn Bm25IndexInfo::complete(Self) -> Bool
 pub fn Bm25IndexInfo::files(Self) -> Array[String]
 pub fn Bm25IndexInfo::format_version(Self) -> Int32
 pub fn Bm25IndexInfo::make(Int32, Int32, Array[String], Bool) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
+pub struct CitationGatePage {
+  page_id : String
+  package_identity : Bool
+  has_source_evidence : Bool
+  valid_citations : Int32
+  source_citations : Int32
+}
+pub fn CitationGatePage::has_source_evidence(Self) -> Bool
+pub fn CitationGatePage::make(String, Bool, Bool, Int32, Int32) -> Result[Self, ReportingError]
+pub fn CitationGatePage::package_identity(Self) -> Bool
+pub fn CitationGatePage::page_id(Self) -> String
+pub fn CitationGatePage::source_citations(Self) -> Int32
+pub fn CitationGatePage::valid_citations(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct CitationPageMetrics {
@@ -74,11 +95,13 @@ pub struct CitationQualitySummary {
   diagrams : Int32
   sourced_diagrams : Int32
   diagram_source_coverage_bps : Int32
+  gate : CitationSourceGate?
 }
 pub fn CitationQualitySummary::dangling_evidence_ids(Self) -> Int32
 pub fn CitationQualitySummary::diagram_source_coverage_bps(Self) -> Int32
 pub fn CitationQualitySummary::diagrams(Self) -> Int32
 pub fn CitationQualitySummary::from_pages(Array[CitationPageMetrics]) -> Result[Self, ReportingError]
+pub fn CitationQualitySummary::gate(Self) -> CitationSourceGate?
 pub fn CitationQualitySummary::pages(Self) -> Array[CitationPageMetrics]
 pub fn CitationQualitySummary::source_citations(Self) -> Int32
 pub fn CitationQualitySummary::source_ratio_bps(Self) -> Int32
@@ -86,6 +109,31 @@ pub fn CitationQualitySummary::sourced_diagrams(Self) -> Int32
 pub fn CitationQualitySummary::total_citations(Self) -> Int32
 pub fn CitationQualitySummary::valid_citations(Self) -> Int32
 pub fn CitationQualitySummary::valid_rate_bps(Self) -> Int32
+pub fn CitationQualitySummary::with_gate(Self, CitationSourceGate) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct CitationSourceGate {
+  threshold_bps : Int32
+  eligible_pages : Int32
+  exempt_pages : Int32
+  numerator : Int32
+  denominator : Int32
+  ratio_bps : Int32
+  waived : Bool
+  passed : Bool
+  code : String
+}
+pub fn CitationSourceGate::code(Self) -> String
+pub fn CitationSourceGate::denominator(Self) -> Int32
+pub fn CitationSourceGate::eligible_pages(Self) -> Int32
+pub fn CitationSourceGate::evaluate(Int32, Array[CitationGatePage]) -> Result[Self, ReportingError]
+pub fn CitationSourceGate::exempt_pages(Self) -> Int32
+pub fn CitationSourceGate::failure_detail(Self) -> String
+pub fn CitationSourceGate::numerator(Self) -> Int32
+pub fn CitationSourceGate::passed(Self) -> Bool
+pub fn CitationSourceGate::ratio_bps(Self) -> Int32
+pub fn CitationSourceGate::threshold_bps(Self) -> Int32
+pub fn CitationSourceGate::waived(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub struct CoverageInput {

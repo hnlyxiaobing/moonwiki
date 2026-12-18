@@ -68,6 +68,9 @@ pub struct GenerateFlags {
   /// Optional `--max-output-tokens <n>` per-page model output budget override
   /// (0/absent = derive from DocKind and evidence size; ADR-012 §A).
   max_output_tokens : String?
+  /// Optional `--min-source-citation-ratio <0..1>` aggregate source citation
+  /// gate threshold (ADR-017; absent = 0.6 default, 0 = disabled).
+  min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -108,6 +111,9 @@ pub struct GenerateFlags {
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
+  /// Resolved `quality.min_source_citation_ratio` from the repository config
+  /// (None = built-in default; CLI flag wins). Filled by the assembly layer.
+  cfg_min_source_citation_ratio : String?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -152,6 +158,8 @@ pub struct UpdateFlags {
   max_tokens : String?
   /// Optional `--max-output-tokens <n>` (see GenerateFlags).
   max_output_tokens : String?
+  /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
+  min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
   /// `--output-format <json>` (lexical; validated at the api boundary; `markdown`
@@ -177,6 +185,9 @@ pub struct UpdateFlags {
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
+  /// Resolved `quality.min_source_citation_ratio` from the repository config
+  /// (CLI flag wins). Filled by the assembly layer.
+  cfg_min_source_citation_ratio : String?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -193,6 +204,9 @@ pub struct ValidateFlags {
   verbose : Bool
   subdir : String
   strict : Bool
+  /// Optional `--min-source-citation-ratio <0..1>` gate threshold for
+  /// `--strict` (ADR-017; absent = 0.6 default, 0 = disabled).
+  min_source_citation_ratio : String?
 }
 
 ///|
@@ -381,6 +395,7 @@ fn parse_generate(
   let mut max_pages : String? = None
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut min_source_citation_ratio : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut source_links : String? = None
@@ -557,6 +572,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--min-source-citation-ratio" {
+      match take_value(argv, i, "--min-source-citation-ratio") {
+        Ok(v) => min_source_citation_ratio = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -636,6 +657,7 @@ fn parse_generate(
     max_pages,
     max_tokens,
     max_output_tokens,
+    min_source_citation_ratio,
     max_cost,
     scope,
     source_links,
@@ -656,6 +678,7 @@ fn parse_generate(
     cfg_require_citations: None,
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
+    cfg_min_source_citation_ratio: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -693,6 +716,7 @@ fn parse_update(
   let mut commit_ref = ""
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut min_source_citation_ratio : String? = None
   let mut max_cost : String? = None
   let mut scope : String? = None
   let mut output_format = "json"
@@ -825,6 +849,12 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--min-source-citation-ratio" {
+      match take_value(argv, i, "--min-source-citation-ratio") {
+        Ok(v) => min_source_citation_ratio = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--max-cost" {
       match take_value(argv, i, "--max-cost") {
         Ok(v) => max_cost = Some(v)
@@ -904,6 +934,7 @@ fn parse_update(
     commit_ref,
     max_tokens,
     max_output_tokens,
+    min_source_citation_ratio,
     max_cost,
     scope,
     output_format,
@@ -920,6 +951,7 @@ fn parse_update(
     cfg_require_citations: None,
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
+    cfg_min_source_citation_ratio: None,
     price_per_1k: None,
   }
   Ok(Update(flags))
@@ -963,6 +995,7 @@ fn parse_validate(
   let mut json = json_in
   let mut verbose = verbose_in
   let mut strict = false
+  let mut min_source_citation_ratio : String? = None
   let n = argv.length()
   let mut i = start
   while i < n {
@@ -996,6 +1029,12 @@ fn parse_validate(
       verbose = true
     } else if a == "--strict" {
       strict = true
+    } else if a == "--min-source-citation-ratio" {
+      match take_value(argv, i, "--min-source-citation-ratio") {
+        Ok(v) => min_source_citation_ratio = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else {
       return Err("unknown flag for validate: " + a)
     }
@@ -1010,6 +1049,7 @@ fn parse_validate(
       verbose,
       subdir,
       strict,
+      min_source_citation_ratio,
     }),
   )
 }

@@ -97,3 +97,57 @@ test "whitebox: negative --max-output-tokens is an arg error (exit 2)" {
   assert_true(files.length() == 0, msg="a rejected value writes nothing")
   session.close()
 }
+
+///|
+/// Build generation options from flags; returns the threshold or the outcome.
+fn m4_gate_bps(f : GenerateFlags) -> Result[Int32, CliOutcome] {
+  match build_generate_options(f, "run-gate", "2026-01-01T00:00:00Z") {
+    Ok(opts) => Ok(opts.min_source_citation_ratio_bps)
+    Err(c) => Err(c)
+  }
+}
+
+///|
+test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
+  let base = dry_generate_flags("/tmp/repo")
+  // Default threshold is 6000 bps (60%).
+  match m4_gate_bps(base) {
+    Ok(bps) => assert_eq(bps, 6_000)
+    Err(_) => abort("default gate options rejected")
+  }
+  // Explicit CLI value wins (0.8 -> 8000 bps; 0 disables).
+  match m4_gate_bps({ ..base, min_source_citation_ratio: Some("0.8"), }) {
+    Ok(bps) => assert_eq(bps, 8_000)
+    Err(_) => abort("0.8 gate options rejected")
+  }
+  match m4_gate_bps({ ..base, min_source_citation_ratio: Some("0"), }) {
+    Ok(bps) => assert_eq(bps, 0)
+    Err(_) => abort("0 gate options rejected")
+  }
+  // Repository-config value applies when the CLI flag is absent.
+  match m4_gate_bps({ ..base, cfg_min_source_citation_ratio: Some("0.9"), }) {
+    Ok(bps) => assert_eq(bps, 9_000)
+    Err(_) => abort("config gate options rejected")
+  }
+  // CLI value always wins over the repository config.
+  match
+    m4_gate_bps({
+      ..base,
+      min_source_citation_ratio: Some("0"),
+      cfg_min_source_citation_ratio: Some("0.9"),
+    }) {
+    Ok(bps) => assert_eq(bps, 0)
+    Err(_) => abort("CLI precedence options rejected")
+  }
+  // Invalid values (above 1, negative, non-numeric) are arg errors (exit 2).
+  for bad in ["1.5", "-0.1", "abc", ""] {
+    match m4_gate_bps({ ..base, min_source_citation_ratio: Some(bad), }) {
+      Err(c) =>
+        assert_true(
+          exit_code_of(c) == 2,
+          msg="invalid ratio '" + bad + "' is exit 2",
+        )
+      Ok(_) => abort("invalid ratio accepted: " + bad)
+    }
+  }
+}

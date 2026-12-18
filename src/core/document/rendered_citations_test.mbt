@@ -950,3 +950,100 @@ test "citation validation codes are blocking with frozen spellings" {
     msg=issue.render(),
   )
 }
+
+///|
+/// Drop every rendered line that starts with `prefix`.
+fn rc_drop_prefix_lines(markdown : String, prefix : String) -> String {
+  let buf = StringBuilder()
+  let mut first = true
+  for raw in markdown.split("\n") {
+    let line = raw.to_owned()
+    if line.has_prefix(prefix) {
+      continue
+    }
+    if !first {
+      buf.write_char('\n')
+    }
+    first = false
+    buf.write_string(line)
+  }
+  buf.to_string()
+}
+
+///|
+/// ADR-017 audit boundary (first principles): the page header
+/// (`> **本文引用的文件**：`) and the section-end line (`**本节来源**：`) are
+/// aggregate copies, not the source of truth. Verifiability is guaranteed by
+/// every evidence-bearing block carrying its own visible source plus global
+/// coverage and the leak scan; removing the aggregate copies does not hide any
+/// citation or line range, so the audit must still pass. The renderer keeps
+/// emitting them, but their presence is deliberately not enforced.
+test "ADR-017 audit boundary: removing aggregate header/section lines still passes" {
+  let page = rc_page(rc_all_blocks())
+  let pool = rc_pool()
+  let resolver = rc_relative()
+  let page_markdown = rc_render_page(page, resolver, pool)
+  assert_true(
+    page_markdown.contains("> **本文引用的文件**："),
+    msg="fixture renders the page header",
+  )
+  assert_true(
+    page_markdown.contains("**本节来源**："),
+    msg="fixture renders section-end source lines",
+  )
+  let no_header = rc_drop_prefix_lines(
+    page_markdown, "> **本文引用的文件**：",
+  )
+  let stripped = rc_drop_prefix_lines(no_header, "**本节来源**：")
+  assert_true(!stripped.contains("> **本文引用的文件**："))
+  assert_true(!stripped.contains("**本节来源**："))
+  // Per-block visible sources (claim suffix, **图表来源**, table/code/list
+  // sources, **来源**) remain intact and satisfy the audit.
+  assert_true(stripped.contains("**图表来源**："), msg=stripped)
+  assert_true(stripped.contains("**代码来源**："), msg=stripped)
+  assert_true(stripped.contains("**列表来源**："), msg=stripped)
+  assert_true(stripped.contains("**表格来源**："), msg=stripped)
+  assert_true(stripped.contains("**来源**："), msg=stripped)
+  rc_expect_ok(
+    rc_audit(page, stripped, pool, resolver),
+    "audit passes with aggregate copies removed",
+  )
+}
+
+///|
+/// ADR-017 audit boundary: removing or tampering with a per-block visible
+/// source is still blocking. Per-block visibility is the real verifiability
+/// guarantee, so dropping the Mermaid block's source line must report
+/// `citation_missing`, and pointing it at a wrong line range must report
+/// `citation_mismatch`.
+test "ADR-017 audit boundary: removing or tampering a per-block source still blocks" {
+  let page = rc_page(rc_all_blocks())
+  let pool = rc_pool()
+  let resolver = rc_relative()
+  let page_markdown = rc_render_page(page, resolver, pool)
+  let block_line = "**图表来源**：" + rc_relative_a()
+  assert_true(
+    page_markdown.contains(block_line),
+    msg="fixture renders the mermaid block source: " + page_markdown,
+  )
+  let removed = page_markdown.replace_all(old=block_line, new="")
+  let removed_report = rc_audit(page, removed, pool, resolver)
+  assert_true(!removed_report.is_ok(), msg=removed_report.render())
+  assert_true(
+    rc_count(removed_report, @document.ValidationCode::CitationMissing) > 0,
+    msg="dropping a block source is citation_missing: " +
+      removed_report.render(),
+  )
+  let forged = "[src/a.mbt:L9-L10](../src/a.mbt#L9-L10)"
+  let tampered = page_markdown.replace_all(
+    old=block_line,
+    new="**图表来源**：" + forged,
+  )
+  let tampered_report = rc_audit(page, tampered, pool, resolver)
+  assert_true(!tampered_report.is_ok(), msg=tampered_report.render())
+  assert_true(
+    rc_count(tampered_report, @document.ValidationCode::CitationMismatch) > 0,
+    msg="tampering a block source is citation_mismatch: " +
+      tampered_report.render(),
+  )
+}

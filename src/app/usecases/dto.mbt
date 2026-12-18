@@ -152,6 +152,9 @@ pub(all) struct GenerateOptions {
   require_mermaid_check : Bool
   /// Emit a quality warning when documented coverage falls below this ratio.
   coverage_warn_below : Double
+  /// Minimum source-code share of valid citations required before publishing
+  /// (ADR-017), in basis points (6000 = 60%); `0` explicitly disables the gate.
+  min_source_citation_ratio_bps : Int32
 }
 
 ///|
@@ -193,6 +196,7 @@ pub fn GenerateOptions::default(
     require_citations: true,
     require_mermaid_check: true,
     coverage_warn_below: 0.9,
+    min_source_citation_ratio_bps: 6_000,
   }
 }
 

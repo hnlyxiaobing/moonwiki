@@ -4,6 +4,7 @@
 import {
   "moonbitlang/core/bench",
   "hnlyxiaobing/moonwiki/src/core/model",
+  "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/core/retrieval",
   "hnlyxiaobing/moonwiki/src/platform/local",
 }

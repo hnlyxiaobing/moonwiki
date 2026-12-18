@@ -110,6 +110,7 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     require_mermaid_check: o.require_mermaid_check,
     output_dir_depth: o.output_dir_depth,
     coverage_warn_below: o.coverage_warn_below,
+    min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
   }
 }
 
@@ -145,6 +146,7 @@ fn with_budget(
     require_mermaid_check: o.require_mermaid_check,
     output_dir_depth: o.output_dir_depth,
     coverage_warn_below: o.coverage_warn_below,
+    min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
   }
 }
 

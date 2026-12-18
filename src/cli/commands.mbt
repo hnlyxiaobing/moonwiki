@@ -117,6 +117,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_pages: None,
     max_tokens: None,
     max_output_tokens: None,
+    min_source_citation_ratio: None,
     max_cost: None,
     scope: None,
     source_links: None,
@@ -137,6 +138,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     cfg_require_citations: None,
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
+    cfg_min_source_citation_ratio: None,
     price_per_1k: None,
   }
 }
@@ -178,6 +180,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     commit_ref: "",
     max_tokens: None,
     max_output_tokens: None,
+    min_source_citation_ratio: None,
     max_cost: None,
     scope: None,
     output_format: "json",
@@ -194,6 +197,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     cfg_require_citations: None,
     cfg_require_mermaid_check: None,
     cfg_coverage_warn_below: None,
+    cfg_min_source_citation_ratio: None,
     price_per_1k: None,
   }
 }
@@ -487,6 +491,37 @@ fn parse_coverage_ratio(raw : String?, fallback : Double) -> Double {
 }
 
 ///|
+/// Resolve the ADR-017 source-citation gate threshold in basis points.
+/// An explicit CLI `--min-source-citation-ratio` wins over the repository
+/// `quality.min_source_citation_ratio`; absent defaults to 6000 (60%) and `0`
+/// explicitly disables the gate. Invalid CLI values are argument errors
+/// (exit 2); invalid repository values were already rejected/ignored by the
+/// config layer and fall back to the default.
+fn resolve_min_source_citation_ratio_bps(
+  f : GenerateFlags,
+) -> Result[Int32, String] {
+  match f.min_source_citation_ratio {
+    Some(raw) =>
+      match @session.parse_citation_ratio_bps(raw) {
+        Some(bps) => Ok(bps)
+        None =>
+          Err(
+            "--min-source-citation-ratio must be a ratio in [0, 1] (e.g. 0.6; 0 disables the gate)",
+          )
+      }
+    None =>
+      match f.cfg_min_source_citation_ratio {
+        Some(raw) =>
+          match @session.parse_citation_ratio_bps(raw) {
+            Some(bps) => Ok(bps)
+            None => Ok(6_000)
+          }
+        None => Ok(6_000)
+      }
+  }
+}
+
+///|
 /// Apply the M2 budget / scope / source-link flags on top of the base options.
 /// The primitive flag strings are converted by the api boundary, never here
 /// (the cli must not construct app/core policy values itself).
@@ -500,6 +535,11 @@ fn build_generate_options_for_source(
     Ok(p) => p
     Err(c) => return Err(c)
   }
+  let min_source_citation_ratio_bps = match
+    resolve_min_source_citation_ratio_bps(f) {
+    Ok(value) => value
+    Err(message) => return Err(ArgError(message))
+  }
   let base = @session.GenerateOptions::default(
     run_id,
     source,
@@ -512,6 +552,7 @@ fn build_generate_options_for_source(
   let mut opts = @session.GenerateOptions::{
     ..base,
     dry_run: f.dry_run,
+    min_source_citation_ratio_bps,
     tool_version: "moonwiki " + CLI_VERSION,
     max_deep_packages: match f.cfg_max_deep_packages {
       Some(v) => if v > 0 { v } else { 8 }
@@ -1109,6 +1150,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_pages: None,
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
+    min_source_citation_ratio: f.min_source_citation_ratio,
     max_cost: f.max_cost,
     scope: f.scope,
     source_links: None,
@@ -1129,6 +1171,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     cfg_require_citations: f.cfg_require_citations,
     cfg_require_mermaid_check: f.cfg_require_mermaid_check,
     cfg_coverage_warn_below: f.cfg_coverage_warn_below,
+    cfg_min_source_citation_ratio: f.cfg_min_source_citation_ratio,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1208,6 +1251,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
   io.err(
     "  --max-output-tokens <n>  per-page model output budget (default: derived from DocKind and evidence; max 16384)",
+  )
+  io.err(
+    "  --min-source-citation-ratio <0..1>  minimum source-code share of valid citations in package pages (default: 0.6; 0 disables)",
   )
   io.err(
     "  validate --strict   fail on warnings, unverified pages, missing/invalid frontmatter, page contract or citation audit",
@@ -1924,6 +1970,22 @@ pub fn[
   io : Stdio,
   rc : @session.RunControl[P, C],
 ) -> CliOutcome {
+  // ADR-017: validate the source-citation gate threshold before any snapshot
+  // work so an invalid CLI value is an entry error (exit 2).
+  let min_ratio_bps = match f.min_source_citation_ratio {
+    Some(raw) =>
+      match @session.parse_citation_ratio_bps(raw) {
+        Some(bps) => bps
+        None => {
+          let c = ArgError(
+            "--min-source-citation-ratio must be a ratio in [0, 1] (e.g. 0.6; 0 disables the gate)",
+          )
+          report_outcome(c, io)
+          return c
+        }
+      }
+    None => 6_000
+  }
   let source = match source_of(f.source, f.subdir) {
     Ok(s) => s
     Err(c) => {
@@ -2052,6 +2114,38 @@ pub fn[
       None => ()
     }
   }
+  // ADR-017 strict aggregate gate: re-run the source-citation-ratio check over
+  // content pages with a parseable IR sidecar using the same calibre as
+  // generate/update (tree-path DocKind + page-scoped evidence pool + snapshot).
+  // Default (non-strict) validate behaviour is unchanged.
+  let strict_gate_failed = if f.strict {
+    let gate_paths : Array[String] = []
+    let gate_irs : Array[String] = []
+    for pair in page_pairs {
+      match find_page_ir(ir_by_page, pair.0) {
+        Some(ir_json) => {
+          gate_paths.push(pair.0)
+          gate_irs.push(ir_json)
+        }
+        None => ()
+      }
+    }
+    let (gate_passed, gate_detail) = @session.strict_citation_source_ratio_gate(
+      gate_paths,
+      gate_irs,
+      index_report.evidence,
+      snap,
+      min_ratio_bps,
+    )
+    if gate_passed {
+      false
+    } else {
+      citation_errors.push("<all-pages>: " + gate_detail)
+      true
+    }
+  } else {
+    false
+  }
   // Product-spec §8.3: Mermaid fence validation and rendered frontmatter
   // shape validation now run inside the validate use case and are merged into
   // its report. The entry layer only formats diagnostics and enforces
@@ -2173,6 +2267,9 @@ pub fn[
           error_pages = error_pages + 1
         }
       }
+      if strict_gate_failed {
+        error_pages = error_pages + 1
+      }
       for message in error_messages {
         io.err("error: " + message)
       }
@@ -2281,7 +2378,8 @@ const INIT_TOML : String = "# MoonWiki project config (repository-level safe pre
   "[quality]\n" +
   "require_citations = true\n" +
   "require_mermaid_check = true\n" +
-  "coverage_warn_below = 0.9\n"
+  "coverage_warn_below = 0.9\n" +
+  "min_source_citation_ratio = 0.6\n"
 
 ///|
 /// Suggested ignore entries for the user-maintained / generated MoonWiki files.

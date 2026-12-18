@@ -346,6 +346,7 @@ pub struct GenerateFlags {
   max_pages : String?
   max_tokens : String?
   max_output_tokens : String?
+  min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
   source_links : String?
@@ -366,6 +367,7 @@ pub struct GenerateFlags {
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
+  cfg_min_source_citation_ratio : String?
   price_per_1k : Double?
 }
 
@@ -440,6 +442,7 @@ pub(all) struct RepoConfig {
   require_citations : Bool?
   require_mermaid_check : Bool?
   coverage_warn_below : String?
+  min_source_citation_ratio : String?
   applied_keys : Array[String]
   ignored_keys : Array[String]
   ignored_trust_keys : Array[String]
@@ -495,6 +498,7 @@ pub struct UpdateFlags {
   commit_ref : String
   max_tokens : String?
   max_output_tokens : String?
+  min_source_citation_ratio : String?
   max_cost : String?
   scope : String?
   output_format : String
@@ -511,6 +515,7 @@ pub struct UpdateFlags {
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
+  cfg_min_source_citation_ratio : String?
   price_per_1k : Double?
 }
 
@@ -532,6 +537,7 @@ pub struct ValidateFlags {
   verbose : Bool
   subdir : String
   strict : Bool
+  min_source_citation_ratio : String?
 }
 
 pub enum WarningClass {

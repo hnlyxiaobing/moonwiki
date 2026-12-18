@@ -69,8 +69,63 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_conf
 let safe_config_keys : Array[String] = [
   "project.language", "project.output", "project.max_pages", "monorepo.scope", "monorepo.allow_partial",
   "monorepo.max_deep_packages", "quality.require_citations", "quality.require_mermaid_check",
-  "quality.coverage_warn_below",
+  "quality.coverage_warn_below", "quality.min_source_citation_ratio",
 ]
+
+///|
+/// Parse a citation ratio in `[0, 1]` into integer basis points (0..10000).
+///
+/// Accepts decimal strings such as `0.6`, `1`, `1.0` or `.5`; rejects empty
+/// strings, signs, non-digits, a second dot and values above 1. Fractional
+/// digits beyond the fourth are truncated deterministically. Pure: no float.
+pub fn parse_citation_ratio_bps(text : String) -> Int32? {
+  let s = text.trim()
+  if s.length() == 0 {
+    return None
+  }
+  let mut whole : Int64 = 0L
+  let mut frac : Int64 = 0L
+  let mut frac_digits = 0
+  let mut seen_dot = false
+  let mut any_digit = false
+  for c in s {
+    if c == '.' {
+      if seen_dot {
+        return None
+      }
+      seen_dot = true
+    } else if c >= '0' && c <= '9' {
+      any_digit = true
+      let d = (c.to_int() - '0'.to_int()).to_int64()
+      if seen_dot {
+        if frac_digits < 4 {
+          frac = frac * 10L + d
+          frac_digits = frac_digits + 1
+        }
+      } else {
+        whole = whole * 10L + d
+        if whole > 1L {
+          return None
+        }
+      }
+    } else {
+      return None
+    }
+  }
+  if !any_digit {
+    return None
+  }
+  while frac_digits < 4 {
+    frac = frac * 10L
+    frac_digits = frac_digits + 1
+  }
+  let bps = whole * 10_000L + frac
+  if bps < 0L || bps > 10_000L {
+    None
+  } else {
+    Some(bps.to_int())
+  }
+}
 
 ///|
 /// Keys honoured only when they narrow the built-in safety envelope.
@@ -367,6 +422,15 @@ pub fn validate_config_value(
       return Err("quality.coverage_warn_below must be a ratio in [0, 1]")
     }
     return Ok(())
+  }
+  if key == "quality.min_source_citation_ratio" {
+    match parse_citation_ratio_bps(trimmed) {
+      Some(_) => return Ok(())
+      None =>
+        return Err(
+          "quality.min_source_citation_ratio must be a ratio in [0, 1]",
+        )
+    }
   }
   Err("unknown config key: " + key)
 }

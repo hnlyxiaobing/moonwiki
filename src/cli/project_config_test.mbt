@@ -215,3 +215,128 @@ test "monorepo.scope all and disabling quality checks are refused" {
     msg="quality disable refusal surfaced",
   )
 }
+
+///|
+test "ADR-017 quality.min_source_citation_ratio may only strengthen the gate" {
+  // 0.8 is accepted and resolved into the flags.
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push((".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.8\n"))
+  let cfg = @cli.parse_project_config(
+    "[quality]\nmin_source_citation_ratio = 0.8\n",
+  )
+  assert_true(cfg.valid, msg="0.8 is a valid ratio")
+  assert_true(
+    cfg.min_source_citation_ratio == Some("0.8"),
+    msg="0.8 applied from repository config",
+  )
+  let (io, _out, err) = @cli.capturing_stdio()
+  let resolved = @cli.resolve_generate_trusted_flags_fake(
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
+  )
+  assert_true(
+    resolved.cfg_min_source_citation_ratio == Some("0.8"),
+    msg="0.8 reaches the flags",
+  )
+  assert_true(err.length() == 0, msg="no warnings for an accepted value")
+
+  // Below 0.60 is ignored with a warning (repository config cannot weaken the
+  // gate) and leaves the field empty so the built-in default (0.6) applies.
+  let weak = @cli.parse_project_config(
+    "[quality]\nmin_source_citation_ratio = 0.5\n",
+  )
+  assert_true(weak.valid, msg="0.5 passes the 0..1 domain check")
+  assert_true(
+    weak.min_source_citation_ratio == None,
+    msg="below 0.60 is ignored",
+  )
+  let mut warned = false
+  for w in weak.warnings {
+    if w.contains("min_source_citation_ratio") && w.contains("ignored") {
+      warned = true
+    }
+  }
+  assert_true(warned, msg="below 0.60 warning surfaced")
+
+  // Values outside [0, 1] are invalid and mark the config invalid for doctor.
+  let bad = @cli.parse_project_config(
+    "[quality]\nmin_source_citation_ratio = 1.5\n",
+  )
+  assert_true(!bad.valid, msg="1.5 marks the config invalid")
+  assert_true(
+    bad.min_source_citation_ratio == None,
+    msg="invalid value not applied",
+  )
+  let bad_negative = @cli.parse_project_config(
+    "[quality]\nmin_source_citation_ratio = -0.1\n",
+  )
+  assert_true(!bad_negative.valid, msg="negative is rejected")
+}
+
+///|
+test "ADR-017 config list/get/set round-trips quality.min_source_citation_ratio" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(must_config(["mw", "config", "list"]), fs, io)
+  assert_true(
+    pc_contains(out, "quality.min_source_citation_ratio = 0.6"),
+    msg="list shows the 0.6 default",
+  )
+  let (set_io, _set_out, _set_err) = @cli.capturing_stdio()
+  let set_outcome = @cli.run_config_fake(
+    must_config([
+      "mw", "config", "set", "quality.min_source_citation_ratio", "0.8",
+    ]),
+    fs,
+    set_io,
+  )
+  assert_true(@cli.exit_code_of(set_outcome) == 0, msg="set 0.8 exits 0")
+  let (get_io, get_out, _get_err) = @cli.capturing_stdio()
+  let _ = @cli.run_config_fake(
+    must_config(["mw", "config", "get", "quality.min_source_citation_ratio"]),
+    fs,
+    get_io,
+  )
+  assert_true(
+    get_out.length() == 1 && get_out[0] == "0.8",
+    msg="get returns the stored value",
+  )
+  let mut updated = false
+  for (path, content) in files {
+    if path == ".moonwiki.toml" && content.contains("0.8") {
+      updated = true
+    }
+  }
+  assert_true(updated, msg="repository file updated")
+  let (bad_io, _bad_out, _bad_err) = @cli.capturing_stdio()
+  let bad_outcome = @cli.run_config_fake(
+    must_config([
+      "mw", "config", "set", "quality.min_source_citation_ratio", "1.5",
+    ]),
+    fs,
+    bad_io,
+  )
+  assert_true(
+    @cli.exit_code_of(bad_outcome) == 2,
+    msg="out-of-domain ratio is an arg error (exit 2)",
+  )
+}
+
+///|
+test "ADR-017 doctor surfaces the effective gate ratio and config warning" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push((".git", ""))
+  files.push((".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.5\n"))
+  let (io, out, err) = @cli.capturing_stdio()
+  let _ = @cli.run_doctor_fake(must_doctor(["mw", "doctor"]), fs, io)
+  assert_true(
+    pc_contains(out, "quality.min_source_citation_ratio: 0.6"),
+    msg="doctor shows the effective default ratio",
+  )
+  assert_true(
+    pc_err_contains(err, "min_source_citation_ratio") &&
+    pc_err_contains(err, "ignored"),
+    msg="doctor surfaces the ignored below-0.60 warning",
+  )
+}

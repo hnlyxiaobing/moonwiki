@@ -236,6 +236,274 @@ pub fn CitationPageMetrics::sourced_diagrams(
 }
 
 ///|
+/// Default source-citation-ratio threshold in basis points (ADR-017: 60%).
+pub const DEFAULT_MIN_SOURCE_CITATION_RATIO_BPS : Int32 = 6_000
+
+///|
+/// Aggregate valid-citation denominator below which the source-ratio gate is
+/// waived as insufficient sample (ADR-017).
+pub const MIN_CITATION_GATE_DENOMINATOR : Int32 = 10
+
+///|
+/// Stable machine-readable code of the aggregate source-citation gate failure
+/// (ADR-017).
+pub const CITATION_SOURCE_RATIO_LOW_CODE : String = "citation_source_ratio_low"
+
+///|
+/// Per-page input of the aggregate source-citation-ratio gate (ADR-017).
+///
+/// `package_identity` is true only for package-identity DocKinds
+/// (Overview/Architecture/Layer/Module/Flow/Api); documentation-signal pages
+/// pass false and never enter the numerator/denominator. `has_source_evidence`
+/// is true when the page's evidence pool contains at least one source-code path
+/// (`src/**` or a product-code extension); a page without any source evidence
+/// is exempt as a whole. A page with source evidence but no citations is still
+/// eligible (its empty/unsourced state is handled by the existing contract and
+/// audit gates, not by exempting it here).
+#derive(Eq, Debug)
+pub struct CitationGatePage {
+  page_id : String
+  package_identity : Bool
+  has_source_evidence : Bool
+  valid_citations : Int32
+  source_citations : Int32
+}
+
+///|
+/// Construct a validated gate page input.
+pub fn CitationGatePage::make(
+  page_id : String,
+  package_identity : Bool,
+  has_source_evidence : Bool,
+  valid_citations : Int32,
+  source_citations : Int32,
+) -> Result[CitationGatePage, ReportingError] {
+  match require_text(page_id, "citation_gate.page_id") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if valid_citations < 0 || source_citations < 0 {
+    return Err(NegativeValue("citation_gate.page"))
+  }
+  if source_citations > valid_citations {
+    return Err(InvalidText("citation_gate.page source citations exceed valid"))
+  }
+  Ok(CitationGatePage::{
+    page_id,
+    package_identity,
+    has_source_evidence,
+    valid_citations,
+    source_citations,
+  })
+}
+
+///|
+pub fn CitationGatePage::page_id(self : CitationGatePage) -> String {
+  self.page_id
+}
+
+///|
+pub fn CitationGatePage::package_identity(self : CitationGatePage) -> Bool {
+  self.package_identity
+}
+
+///|
+pub fn CitationGatePage::has_source_evidence(self : CitationGatePage) -> Bool {
+  self.has_source_evidence
+}
+
+///|
+pub fn CitationGatePage::valid_citations(self : CitationGatePage) -> Int32 {
+  self.valid_citations
+}
+
+///|
+pub fn CitationGatePage::source_citations(self : CitationGatePage) -> Int32 {
+  self.source_citations
+}
+
+///|
+/// Aggregate verdict of the source-citation-ratio gate (ADR-017).
+///
+/// `ratio_bps` is the floor of `numerator * 10000 / denominator` (0 when the
+/// denominator is 0). `waived` is true when the aggregate valid-citation
+/// denominator is below [MIN_CITATION_GATE_DENOMINATOR]; a waived gate never
+/// blocks. `threshold_bps` 0 explicitly disables the gate (ratio >= 0 always
+/// passes) while still recording the aggregate numbers. `code` is the stable
+/// `citation_source_ratio_low` token on failure and empty otherwise.
+#derive(Eq, Debug)
+pub struct CitationSourceGate {
+  threshold_bps : Int32
+  eligible_pages : Int32
+  exempt_pages : Int32
+  numerator : Int32
+  denominator : Int32
+  ratio_bps : Int32
+  waived : Bool
+  passed : Bool
+  code : String
+}
+
+///|
+/// Evaluate the aggregate source-citation-ratio gate over per-page inputs.
+///
+/// Pure and deterministic: pages are sorted by page id, duplicate ids are
+/// rejected, documentation-signal pages are ignored, pages whose evidence pool
+/// has no source-code path are counted as `exempt_pages`, and the remaining
+/// pages aggregate `valid_citations` (denominator) and `source_citations`
+/// (numerator). A denominator below 10 waives the gate. Passing uses the exact
+/// integer inequality `numerator * 10000 >= threshold_bps * denominator`, so a
+/// ratio exactly equal to the threshold passes.
+pub fn CitationSourceGate::evaluate(
+  threshold_bps : Int32,
+  pages : Array[CitationGatePage],
+) -> Result[CitationSourceGate, ReportingError] {
+  if threshold_bps < 0 || threshold_bps > 10_000 {
+    return Err(InvalidText("citation_gate.threshold_bps must be in [0, 10000]"))
+  }
+  let sorted = pages.copy()
+  sorted.sort_by(fn(a, b) { a.page_id.lexical_compare(b.page_id) })
+  let mut eligible_pages : Int32 = 0
+  let mut exempt_pages : Int32 = 0
+  let mut numerator : Int32 = 0
+  let mut denominator : Int32 = 0
+  let mut last_id = ""
+  let mut first = true
+  for page in sorted {
+    if !first && page.page_id == last_id {
+      return Err(InvalidText("citation_gate duplicate page id"))
+    }
+    first = false
+    last_id = page.page_id
+    if !page.package_identity {
+      continue
+    }
+    if !page.has_source_evidence {
+      exempt_pages = exempt_pages + 1
+      continue
+    }
+    eligible_pages = eligible_pages + 1
+    numerator = numerator + page.source_citations
+    denominator = denominator + page.valid_citations
+  }
+  let ratio_bps = if denominator <= 0 {
+    0
+  } else {
+    (numerator.to_int64() * 10_000L / denominator.to_int64()).to_int()
+  }
+  let waived = denominator < MIN_CITATION_GATE_DENOMINATOR
+  let passed = waived ||
+    numerator.to_int64() * 10_000L >=
+    threshold_bps.to_int64() * denominator.to_int64()
+  let code = if passed { "" } else { CITATION_SOURCE_RATIO_LOW_CODE }
+  Ok(CitationSourceGate::{
+    threshold_bps,
+    eligible_pages,
+    exempt_pages,
+    numerator,
+    denominator,
+    ratio_bps,
+    waived,
+    passed,
+    code,
+  })
+}
+
+///|
+pub fn CitationSourceGate::threshold_bps(self : CitationSourceGate) -> Int32 {
+  self.threshold_bps
+}
+
+///|
+pub fn CitationSourceGate::eligible_pages(self : CitationSourceGate) -> Int32 {
+  self.eligible_pages
+}
+
+///|
+pub fn CitationSourceGate::exempt_pages(self : CitationSourceGate) -> Int32 {
+  self.exempt_pages
+}
+
+///|
+pub fn CitationSourceGate::numerator(self : CitationSourceGate) -> Int32 {
+  self.numerator
+}
+
+///|
+pub fn CitationSourceGate::denominator(self : CitationSourceGate) -> Int32 {
+  self.denominator
+}
+
+///|
+pub fn CitationSourceGate::ratio_bps(self : CitationSourceGate) -> Int32 {
+  self.ratio_bps
+}
+
+///|
+pub fn CitationSourceGate::waived(self : CitationSourceGate) -> Bool {
+  self.waived
+}
+
+///|
+pub fn CitationSourceGate::passed(self : CitationSourceGate) -> Bool {
+  self.passed
+}
+
+///|
+pub fn CitationSourceGate::code(self : CitationSourceGate) -> String {
+  self.code
+}
+
+///|
+/// Stable aggregate failure detail: `citation_source_ratio_low at aggregate:
+/// threshold_bps=... eligible_pages=... exempt_pages=... numerator=...
+/// denominator=... ratio_bps=...`. Contains aggregate numbers only, never page
+/// text, paths or credentials.
+pub fn CitationSourceGate::failure_detail(self : CitationSourceGate) -> String {
+  CITATION_SOURCE_RATIO_LOW_CODE +
+  " at aggregate: threshold_bps=" +
+  self.threshold_bps.to_string() +
+  " eligible_pages=" +
+  self.eligible_pages.to_string() +
+  " exempt_pages=" +
+  self.exempt_pages.to_string() +
+  " numerator=" +
+  self.numerator.to_string() +
+  " denominator=" +
+  self.denominator.to_string() +
+  " ratio_bps=" +
+  self.ratio_bps.to_string()
+}
+
+///|
+/// Serialize the gate object with a fixed key order; `null` when absent.
+fn citation_gate_json(gate : CitationSourceGate?) -> String {
+  match gate {
+    None => "null"
+    Some(value) =>
+      "{\"threshold_bps\":" +
+      value.threshold_bps.to_string() +
+      ",\"eligible_pages\":" +
+      value.eligible_pages.to_string() +
+      ",\"exempt_pages\":" +
+      value.exempt_pages.to_string() +
+      ",\"numerator\":" +
+      value.numerator.to_string() +
+      ",\"denominator\":" +
+      value.denominator.to_string() +
+      ",\"ratio_bps\":" +
+      value.ratio_bps.to_string() +
+      ",\"waived\":" +
+      value.waived.to_string() +
+      ",\"passed\":" +
+      value.passed.to_string() +
+      ",\"code\":" +
+      json_string(value.code) +
+      "}"
+  }
+}
+
+///|
 /// Aggregated citation-quality metrics across accepted pages (L3-5).
 #derive(Eq, Debug)
 pub struct CitationQualitySummary {
@@ -249,6 +517,10 @@ pub struct CitationQualitySummary {
   diagrams : Int32
   sourced_diagrams : Int32
   diagram_source_coverage_bps : Int32
+  /// Aggregate source-citation-ratio gate verdict (ADR-017), attached
+  /// additively with [CitationQualitySummary::with_gate]. Serialized as
+  /// `"gate":null` when absent.
+  gate : CitationSourceGate?
 }
 
 ///|
@@ -303,7 +575,27 @@ pub fn CitationQualitySummary::from_pages(
     diagrams,
     sourced_diagrams,
     diagram_source_coverage_bps: diagram_coverage,
+    gate: None,
   })
+}
+
+///|
+/// Attach the aggregate source-citation-ratio gate verdict (ADR-017).
+/// Additive and pure: without it the summary serializes `"gate":null` and
+/// every pre-existing field/hash relationship is unchanged.
+pub fn CitationQualitySummary::with_gate(
+  self : CitationQualitySummary,
+  gate : CitationSourceGate,
+) -> CitationQualitySummary {
+  { ..self, gate: Some(gate), }
+}
+
+///|
+/// The attached aggregate source-citation-ratio gate verdict, or `None`.
+pub fn CitationQualitySummary::gate(
+  self : CitationQualitySummary,
+) -> CitationSourceGate? {
+  self.gate
 }
 
 ///|
@@ -426,6 +718,8 @@ fn citation_quality_json(summary : CitationQualitySummary?) -> String {
       out +
       ",\"diagram_source_coverage_bps\":" +
       value.diagram_source_coverage_bps.to_string() +
+      ",\"gate\":" +
+      citation_gate_json(value.gate) +
       "}"
     }
   }

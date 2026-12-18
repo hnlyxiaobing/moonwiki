@@ -232,6 +232,7 @@ pub fn[
   let analyzed_paths : Array[@model.RepoPath] = []
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
+  let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let mut carried : Int32 = 0
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
@@ -543,7 +544,19 @@ pub fn[
             push_source_if_new(documented_paths, source)
           }
           match processed.citation_metrics {
-            Some(metrics) => citation_pages.push(metrics)
+            Some(metrics) => {
+              citation_pages.push(metrics)
+              match
+                citation_gate_page_of(
+                  canonical_page_id(root_str),
+                  page_plan.doc_kind(),
+                  page_evidence,
+                  metrics,
+                ) {
+                Ok(gate_page) => citation_gate_pages.push(gate_page)
+                Err(e) => return Err(e)
+              }
+            }
             None => ()
           }
           match scheduler.dag().mark_settled(node_id) {
@@ -567,6 +580,21 @@ pub fn[
 
   let failed_count = count_failures(regenerated)
   let partial = cancelled_run || failed_count > 0 || cost_capped
+
+  // 10b. ADR-017 publish gate over the pages actually regenerated and accepted
+  //      in this run (same aggregate calibre as generate); a failure blocks
+  //      before any artifact is published (ValidationFailed -> exit 6).
+  let citation_gate = match
+    evaluate_citation_gate(
+      base.min_source_citation_ratio_bps,
+      citation_gate_pages,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  if !citation_gate.passed() {
+    return Err(citation_gate_failure_error(citation_gate))
+  }
 
   // 11. Coverage.
   let indexed_paths = match chunk_paths(chunks) {
@@ -653,7 +681,7 @@ pub fn[
   }
   let citation_summary = match
     @reporting.CitationQualitySummary::from_pages(citation_pages) {
-    Ok(value) => Some(value)
+    Ok(value) => Some(value.with_gate(citation_gate))
     Err(e) => return Err(from_reporting(e))
   }
   let visibility_summary = match package_visibility_summary_of(plan_result) {
@@ -1890,6 +1918,7 @@ pub fn[
   let analyzed_paths : Array[@model.RepoPath] = []
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
+  let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let preserved : Array[String] = []
   let manual_preserved : Array[String] = []
   let failed : Array[String] = []
@@ -2225,7 +2254,19 @@ pub fn[
             push_source_if_new(documented_paths, source)
           }
           match processed.citation_metrics {
-            Some(metrics) => citation_pages.push(metrics)
+            Some(metrics) => {
+              citation_pages.push(metrics)
+              match
+                citation_gate_page_of(
+                  page_id,
+                  page_plan.doc_kind(),
+                  page_evidence,
+                  metrics,
+                ) {
+                Ok(gate_page) => citation_gate_pages.push(gate_page)
+                Err(e) => return Err(e)
+              }
+            }
             None => ()
           }
           outcomes.push(UpdatePageOutcome::{
@@ -2265,6 +2306,21 @@ pub fn[
   }
   let failed_count = count_failures(regenerated)
   let partial = cancelled_run || failed_count > 0 || cost_capped
+
+  // 7b. ADR-017 publish gate over the pages actually regenerated and accepted
+  //     in this incremental run; a failure blocks before any artifact is
+  //     published (ValidationFailed -> exit 6).
+  let citation_gate = match
+    evaluate_citation_gate(
+      base.min_source_citation_ratio_bps,
+      citation_gate_pages,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  if !citation_gate.passed() {
+    return Err(citation_gate_failure_error(citation_gate))
+  }
 
   // 8. Coverage: analyzed = eligible paths cited by at least one regenerated
   //    page's evidence scope; indexed = successfully chunked paths.
@@ -2362,7 +2418,7 @@ pub fn[
   }
   let citation_summary = match
     @reporting.CitationQualitySummary::from_pages(citation_pages) {
-    Ok(value) => Some(value)
+    Ok(value) => Some(value.with_gate(citation_gate))
     Err(e) => return Err(from_reporting(e))
   }
   let visibility_summary = match package_visibility_summary_of(plan_result) {

@@ -1077,8 +1077,8 @@ test "publish gate: protocol and fingerprint identity carries citation-render@1 
     msg="GenerateOptions::default selects PageJson",
   )
   assert_true(
-    opts.tool_version == "moonwiki 0.1.6",
-    msg="default tool_version is bumped to 0.1.6",
+    opts.tool_version == "moonwiki 0.1.7",
+    msg="default tool_version is bumped to 0.1.7",
   )
   // Policy hash identity: the new token is part of the payload, so the old
   // page-json@1 policy hash cannot collide with it.

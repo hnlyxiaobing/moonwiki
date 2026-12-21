@@ -40,9 +40,9 @@ MoonBit 实现的命令行工具：输入 Git 仓库或非 Git 本地目录 → 
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.trae/skills/` | 项目技能 `moonwiki-dev`（唯一副本） |
 
-## 当前状态（代码/证据快照 2026-12-18；文档基线 2026-12-21；v0.1.6 已发布，P1 收敛已落地，待真实模型/发布授权）
+## 当前状态（代码/证据快照 2026-12-18；文档基线与发布 2026-12-21；v0.1.7 已发布，P1 收敛已发布，待真实模型验证/Release 附件授权）
 
-- 版本 `0.1.6`（`moon.mod` / `CLI_VERSION` 同步；P1 收敛未改版本/未发布）。关键裁决已落地：ADR-008 C1+C2 系统图主图、ADR-010（唯一 PageJson + 渲染引用审计 + Markdown 退役）、ADR-011（提示词声明页内契约 + 扣留诊断后缀）、ADR-012（截断诊断/输出预算/空壳页/13 DocKind/L4 基准）、ADR-013（页面身份/厚包拆页/thin 阈值配置化/`structure@2`）、ADR-014（标题边界切块/符号引用图/C2/过滤规则）、ADR-015（其他模块索引/可见性/真实 `--scope changed`/非 Git 本地快照）、ADR-016（state 引用策略/remote/人工修改闭环/旧扁平布局告警）、ADR-017（源码引用占比 60% 门禁/审计边界/审计基准）、ADR-018（结构化摘要信任边界）、ADR-019（G-BULK/G-HANDOFF/C0/Q1/预算账目；G-MODEL BLOCKED）、ADR-020（预构建 BM25 搜索/CJK 分词）。
+- 版本 `0.1.7`（`moon.mod` / `CLI_VERSION` 同步；P1 收敛已随 0.1.7 发布到 mooncakes，2026-12-21）。关键裁决已落地：ADR-008 C1+C2 系统图主图、ADR-010（唯一 PageJson + 渲染引用审计 + Markdown 退役）、ADR-011（提示词声明页内契约 + 扣留诊断后缀）、ADR-012（截断诊断/输出预算/空壳页/13 DocKind/L4 基准）、ADR-013（页面身份/厚包拆页/thin 阈值配置化/`structure@2`）、ADR-014（标题边界切块/符号引用图/C2/过滤规则）、ADR-015（其他模块索引/可见性/真实 `--scope changed`/非 Git 本地快照）、ADR-016（state 引用策略/remote/人工修改闭环/旧扁平布局告警）、ADR-017（源码引用占比 60% 门禁/审计边界/审计基准）、ADR-018（结构化摘要信任边界）、ADR-019（G-BULK/G-HANDOFF/C0/Q1/预算账目；G-MODEL BLOCKED）、ADR-020（预构建 BM25 搜索/CJK 分词）。
 - 当前协议 token `page-json@1+citation-render@1+structure@2`；旧 token（含 `page-json@1+citation-render@1`）走旧协议自动全量重生成/人工修改 `--force` 门。
 - 文档基线（2026-12-21，ADR-021）：[docs/product-spec.md](docs/product-spec.md) v1.1 与 [docs/system-architecture.md](docs/system-architecture.md) v2.1 已受控重基线；实现细节真源为 [docs/wiki-generation-design.md](docs/wiki-generation-design.md)，状态/已知限制/`unverified` 只维护在 [docs/project-status.md](docs/project-status.md)。
 - 当前门禁结果、测试数、发布与附件状态、已验证证据、已知限制、`unverified` 清单与下一步只维护在 [docs/project-status.md](docs/project-status.md)（§1 快照、§4 证据、§5 限制、§6 unverified、§7 路线图）；对外表述不得越过 §5/§6。

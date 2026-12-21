@@ -197,7 +197,7 @@ pub fn GenerateOptions::default(
     source_link_remote_base: None,
     output_dir_depth: 1,
     output_format: @document.OutputFormat::PageJson,
-    tool_version: "moonwiki 0.1.6",
+    tool_version: "moonwiki 0.1.7",
     max_deep_packages: 8,
     require_citations: true,
     require_mermaid_check: true,

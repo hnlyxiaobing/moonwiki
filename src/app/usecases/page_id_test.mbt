@@ -122,7 +122,7 @@ test "generate root-manifest repository uses canonical overview page id" {
     msg="root evidence cites README and the src file",
   )
   assert_true(
-    rendered.tool_version() == "moonwiki 0.1.6",
+    rendered.tool_version() == "moonwiki 0.1.7",
     msg="report records the CLI tool version",
   )
   assert_true(page.references_checked, msg="references were machine-checked")

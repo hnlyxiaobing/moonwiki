@@ -1,16 +1,17 @@
-# MoonWiki 项目状态（代码/证据快照截至 2026-12-18；文档治理同步 2026-12-21）
+# MoonWiki 项目状态（截至 2026-12-21；代码/证据快照 2026-12-18，文档与版本发布同步 2026-12-21）
 
 本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md) v1.1，架构约束见 [system-architecture.md](system-architecture.md) v2.1，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，裁决见 [decisions.md](decisions.md) ADR-001～ADR-021。
 
 ## 1. 快照
 
-- 版本：`moon.mod` / `CLI_VERSION` = **0.1.6**（P1 收敛尚未提升版本/发布；`0.1.6` 已于 2026-12-16 发布到 mooncakes，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；尚未打 tag/上传 GitHub Release 附件，`moon publish`/Release 需另行授权）。
-- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.6 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **1980 passed / 0 failed**。
+- 版本：`moon.mod` / `CLI_VERSION` = **0.1.7**（P1 收敛 + 文档基线重基线已随 0.1.7 发布到 mooncakes，2026-12-21；`0.1.6` 于 2026-12-16 发布，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；0.1.7 registry checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；尚未打 tag/上传 GitHub Release 附件）。
+- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.7 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **1980 passed / 0 failed**。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`）：
   - 默认 auto（18 页上限）：exit 4（未传 `--allow-partial`，既有规格）；`eligible_files=684`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*` 等）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
 - P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
 - 文档基线（2026-12-21，ADR-021）：[product-spec.md](product-spec.md) v1.1 与 [system-architecture.md](system-architecture.md) v2.1 已受控重基线；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
+- 发布（2026-12-21）：`moon publish` 返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.7` checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装成功且 `mw version` 输出 `moonwiki 0.1.7`；尚未打 tag/上传 GitHub Release 附件。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
 
 ## 2. 已实现能力
@@ -108,7 +109,7 @@
 
 - 本轮未删除或弱化既有断言；因规格变化（C2 系统图、厚包拆页、文档标题切块、C0 语言归一、源码占比门禁、commit 缺失值、其他模块索引/报告字段、`cjk_bigrams` 默认行为）迁移了若干夹具/精确期望，均按对应 ADR 注释说明。
 - `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页描述保留为历史裁决；现行规范以 [product-spec.md](product-spec.md) v1.1、[system-architecture.md](system-architecture.md) v2.1（ADR-021 重基线）与 [wiki-generation-design.md](wiki-generation-design.md) 为准。
-- `src/eval` 离线 bench 夹具与阈值未下调；发布版本仍 0.1.6，P1 收敛改动未升版/未 `moon publish`/打 tag/建 Release。
+- `src/eval` 离线 bench 夹具与阈值未下调；发布版本已升至 0.1.7 并发布到 mooncakes（2026-12-21）；尚未打 tag/建 GitHub Release。
 
 ## 6. 未验证（unverified）
 
@@ -118,7 +119,7 @@
 - 真实工作区从旧 token（`page-json@1+citation-render@1` 等）升级到 `structure@2` 的完整端到端（离线测试覆盖，真实 provider 未跑）；非 Git 本地目录大仓库（>3000 文件）扫描/读取耗时与内存。
 - 3000+ 非索引语言文件 `index rebuild` 复测（仅 400 文件实测 0.9–1.1s；历史 453s 为旧基线）；预构建 BM25 大规模搜索与索引重建、Q1 整体生成收益、真实审计大页面内存。
 - G-MODEL 并发（当前 BLOCKED，无实现/数据）；跨 update 累计成本/外层预算；真实 provider 失败尝试的账单金额与 unknown 占比。
-- 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.6 二进制归档；macOS arm64 本地复核。
+- 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.7 二进制归档；macOS arm64 本地复核。
 - 符号抽取语法子集之外的复杂语法（宏/多行声明/条件编译）与真实大型 JS/TS 仓库覆盖率；CJK 检索人工相关性质量。
 
 ## 7. 下一步（按优先级）
@@ -127,4 +128,4 @@
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
 4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；模型响应缓存/`--no-cache`、六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
-5. **发布收尾（需授权）**：版本评估（P1 变更应升版本）、`moon publish`/tag/Release 三平台构建验证；按 ADR-021 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。
+5. **发布收尾（需授权）**：0.1.7 已发布到 mooncakes（2026-12-21）；剩余 tag/GitHub Release 三平台构建验证需授权；按 ADR-021 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。

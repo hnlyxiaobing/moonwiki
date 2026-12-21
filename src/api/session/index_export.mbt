@@ -136,6 +136,7 @@ pub fn[
     seq,
     self.git,
     options,
+    self.snapshot_commit_resolver[0],
     run_token,
   )
   reg.dispose()
@@ -218,6 +219,7 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
   seq : Array[Int32],
   git : G,
   options : IndexOptions,
+  snapshot_commit : (@spi.SnapshotHandle) -> String?,
   cancel : @spi.FakeCancellationToken,
 ) -> Result[IndexExport, SessionError] {
   let handle = match
@@ -230,7 +232,13 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_export_snapshot(handle, options.source, options.inventory_policy, raw) {
+    build_export_snapshot(
+      handle,
+      options.source,
+      options.inventory_policy,
+      raw,
+      snapshot_commit(handle),
+    ) {
     Ok(s) => s
     Err(e) => return Err(e)
   }
@@ -533,9 +541,12 @@ fn build_export_snapshot(
   source : @spi.Source,
   inventory_policy : @spi.InventoryPolicy,
   raw : Array[@inventory.RawFileEntry],
+  resolved_commit : String?,
 ) -> Result[@model.Snapshot, SessionError] {
   match
-    @usecases.build_canonical_snapshot(handle, source, inventory_policy, raw) {
+    @usecases.build_canonical_snapshot_with_commit(
+      handle, source, inventory_policy, raw, resolved_commit,
+    ) {
     Ok(snapshot) => Ok(snapshot)
     Err(e) => Err(UseCase(e))
   }

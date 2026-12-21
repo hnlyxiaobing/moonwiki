@@ -80,6 +80,13 @@ pub struct Session[G, M, E] {
   // `Session::with_model_cache` only for runs that did not pass `--no-cache`.
   // Defaults to None so existing sessions/tests make no cache/filesystem access.
   model_cache : Array[@usecases.ModelCacheHooks?]
+  // Optional resolved-snapshot-commit lookup (ADR-031). The frozen
+  // `api:spi@v2` GitAccess trait only exposes an opaque SnapshotHandle; the
+  // default assembly installs a lookup over the concrete git adapter so local
+  // Git repositories keep their resolved HEAD commit (and remote branch/tag /
+  // default keep their resolved commit). Defaults to `None` for fake/test
+  // sessions so existing behavior is byte-for-byte unchanged.
+  snapshot_commit_resolver : Array[(@spi.SnapshotHandle) -> String?]
 }
 
 ///|
@@ -100,6 +107,7 @@ pub fn[G, M, E] Session::open(
     run_token: [None],
     sleeper: [fn(_delay_ms : Int64) { () }],
     model_cache: [None],
+    snapshot_commit_resolver: [fn(_handle : @spi.SnapshotHandle) { None }],
   }
 }
 

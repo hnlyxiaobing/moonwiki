@@ -19,6 +19,8 @@ import {
 // Values
 pub fn build_canonical_snapshot(@spi.SnapshotHandle, @spi.Source, @spi.InventoryPolicy, Array[@inventory.RawFileEntry]) -> Result[@model.Snapshot, UseCaseError]
 
+pub fn build_canonical_snapshot_with_commit(@spi.SnapshotHandle, @spi.Source, @spi.InventoryPolicy, Array[@inventory.RawFileEntry], String?) -> Result[@model.Snapshot, UseCaseError]
+
 pub fn canonical_page_id(String) -> String
 
 pub fn citation_gate_failure_error(@reporting.CitationSourceGate) -> UseCaseError
@@ -437,11 +439,13 @@ pub struct Services[G, M, E, P] {
   progress : P
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
+  snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
 pub fn[G, M, E, P] Services::with_model_cache(Self[G, M, E, P], ModelCacheHooks) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]
+pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(Self[G, M, E, P], (@spi.SnapshotHandle) -> String?) -> Self[G, M, E, P]
 
 pub(all) struct UpdateOptions {
   base : GenerateOptions

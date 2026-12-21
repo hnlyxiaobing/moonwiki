@@ -110,6 +110,12 @@ pub fn ModelCacheHooks::save(
 /// The `model_cache` field is an optional injection seam for the user-level
 /// model response cache (architecture §7.3); `None` means no cache access at
 /// all (the default for L0 tests and `--no-cache` runs).
+///
+/// The `snapshot_commit_resolver` field is an optional injection seam for the
+/// resolved snapshot commit (ADR-031). The frozen `GitAccess` trait exposes
+/// only a `SnapshotHandle`, so the default assembly root injects a lookup over
+/// the concrete git adapter; the default returns `None` (existing tests and
+/// fake-git callers keep their exact behavior).
 pub struct Services[G, M, E, P] {
   git : G
   model : M
@@ -117,6 +123,7 @@ pub struct Services[G, M, E, P] {
   progress : P
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
+  snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
 }
 
 ///|
@@ -138,6 +145,7 @@ pub fn[G, M, E, P] Services::make(
     progress,
     sleeper: fn(_delay_ms : Int64) { () },
     model_cache: None,
+    snapshot_commit_resolver: fn(_handle : @spi.SnapshotHandle) { None },
   }
 }
 
@@ -159,6 +167,7 @@ pub fn[G, M, E, P] Services::with_sleeper(
     progress: self.progress,
     sleeper,
     model_cache: self.model_cache,
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
   }
 }
 
@@ -179,6 +188,31 @@ pub fn[G, M, E, P] Services::with_model_cache(
     progress: self.progress,
     sleeper: self.sleeper,
     model_cache: Some(hooks),
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
+  }
+}
+
+///|
+/// Attach an optional resolved-snapshot-commit lookup (ADR-031).
+///
+/// Additive: without this call `Services` behaves exactly as before and
+/// canonical snapshots derive `commit`/`source_kind` from `Source` alone. The
+/// real assembly root installs a lookup over the concrete git adapter so a
+/// local Git repository path records its resolved HEAD (and a remote branch /
+/// tag / default records the resolved commit) instead of degrading to
+/// `local-directory-no-commit` / `git-commit-missing`.
+pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(
+  self : Services[G, M, E, P],
+  resolver : (@spi.SnapshotHandle) -> String?,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: self.model_cache,
+    snapshot_commit_resolver: resolver,
   }
 }
 

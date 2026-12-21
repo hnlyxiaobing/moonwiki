@@ -63,7 +63,13 @@ pub fn[
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_canonical_snapshot(handle, base.source, base.inventory_policy, raw) {
+    canonical_snapshot_for_services(
+      services,
+      handle,
+      base.source,
+      base.inventory_policy,
+      raw,
+    ) {
     Ok(s) => s
     Err(e) => return Err(e)
   }
@@ -1876,7 +1882,13 @@ pub fn[
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_canonical_snapshot(handle, base.source, base.inventory_policy, raw) {
+    canonical_snapshot_for_services(
+      services,
+      handle,
+      base.source,
+      base.inventory_policy,
+      raw,
+    ) {
     Ok(s) => s
     Err(e) => return Err(e)
   }

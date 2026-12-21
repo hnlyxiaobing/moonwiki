@@ -363,6 +363,7 @@ pub struct Session[G, M, E] {
   run_token : Array[@spi.FakeCancellationToken?]
   sleeper : Array[(Int64) -> Unit]
   model_cache : Array[@usecases.ModelCacheHooks?]
+  snapshot_commit_resolver : Array[(@spi.SnapshotHandle) -> String?]
 }
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
@@ -376,6 +377,7 @@ pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationTok
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update_incremental(Self[G, M, E], @usecases.IncrementalUpdateOptions, RunControl[P, C]) -> Result[@usecases.IncrementalUpdateReport, SessionError]
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
+pub fn[G, M, E] Session::with_git_cli_snapshot_metadata(Self[G, M, E], @git.GitCliAccess) -> Self[G, M, E]
 pub fn[G, M, E] Session::with_model_cache(Self[G, M, E], ModelCacheIdentity, String?) -> Result[Self[G, M, E], SessionError]
 pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 

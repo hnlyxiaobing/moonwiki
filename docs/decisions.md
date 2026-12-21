@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.7 与 [system-architecture.md](system-architecture.md) v2.7（ADR-021/022/023/024/025/027/028 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.8 与 [system-architecture.md](system-architecture.md) v2.8（ADR-021/022/023/024/025/027/028/031 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本；ADR-031 为本地 Git commit 传播与修订选择口径）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -860,3 +860,19 @@ pub fn validate_rendered_citations(
   3. 预算记账：诊断运行消耗 5,989 committed tokens + 260 unknown_reserved tokens（另有 212 tokens 的直接 HTTP 端点探针，不计入 ledger）全部计入本轮 Q1 1,500,000 硬上限；因修复前 report.json 非法无法由 recorder 解析，该诊断 run 不写入 ledger，在 project-status §4 与后续 ledger notes 中披露。
 - **实现落点**：`src/app/usecases/generate.mbt`、`src/core/reporting/report.mbt`、`src/core/reporting/{report_test,coverage_test}.mbt`、`src/core/reporting/moon.pkg`、`src/app/usecases/strict_compact_test.mbt`（`WrongIdArchModel` 回归验证系统覆盖模型 page_id 且 compact 契约生效）。
 - **验收与不做**：`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS；不改 `api:spi@v2`、PageJson schema、协议 token、报告字段顺序之外的正常内容；不信任模型 page_id，不因模型输出回显任意字符串。
+
+## ADR-031：本地 Git 仓库路径的 commit 元数据传播与本地修订选择口径（product-spec v1.8 / system-architecture v2.8）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（缺陷修复 + 本地路径修订选择口径澄清）
+- **背景（阶段 2 真实运行与自跑）**：对本地 Git 仓库路径运行 generate 时，`snapshot_id` 为 `git-…`、Git HEAD 存在，但 `report.json`/state/frontmatter/index manifest 仍写 `commit:null`、`commit_reason:"local-directory-no-commit"`；`--branch`/`--tag`/`--commit` 对本地路径被静默忽略。根因：`app:usecases` 的 `build_canonical_snapshot` 只从冻结的 `api:spi@v2` `Source` 推导 `commit`/`source_kind`（`Source::is_local()` 即判 `LocalDirectory`；本地 `Source` 没有 commit 字段），没有消费 `platform/git` 在 `prepare` 时已解析的真实快照元数据；远程 URL 经 `--branch`/`--tag`/默认分支解析出的 commit 同样会在 canonical snapshot 处丢失。
+- **第一性原理**：commit/source_kind 是快照事实，必须来自 Git 适配器解析结果，不能从输入形态（本地/远程）猜测；非 Git 本地目录仍必须诚实记录无 commit（ADR-015 不倒退、不伪造 commit）；不得改动冻结的 `api:spi@v2` 公共契约。
+- **裁定**：
+  1. `app:usecases` 新增 additive `build_canonical_snapshot_with_commit(handle, source, policy, raw, resolved_commit?)`：当解析到非空 commit 时构造 `SourceKind::Git` + 该 commit；否则保持原回退（本地源 → `LocalDirectory`/None；远程/Fake → `Source.commit()`）。既有 `build_canonical_snapshot` 转为传入 `None` 的兼容包装。
+  2. `Services` 新增可选注入缝 `snapshot_commit_resolver : (SnapshotHandle) -> String?`（默认恒 `None`，不改既有四参 `Services::make` 行为）与 additive builder `Services::with_snapshot_commit_resolver`；`generate`、`update`、`update_incremental`、`rebuild_index`、`search`、`doctor` 的 canonical snapshot 统一经 `canonical_snapshot_for_services` 查询该解析器。
+  3. `api:session` 新增 additive 字段/构造器：`Session::with_git_cli_snapshot_metadata(git : @git.GitCliAccess)` 安装解析器（经 `GitCliAccess::snapshot_of(handle)` 取回 platform/git 快照的 `commit`；本地非 Git 目录返回 `None`）；`Session::open_default` 与 CLI 生产 assembly 的 `Session::open`（generate/update/rebuild_index）安装该解析器，`export_index` 走同一解析器。解析器捕获的 `GitCliAccess` 与 Session 内的副本共享 prepared 表（数组引用）。
+  4. 效果：本地 Git 仓库路径写解析出的 HEAD commit，frontmatter/state/report/`citation_policy.resolved_commit`/index manifest 一致且 `commit_reason=None`，remote 链接在已解析 commit 下可用；非 Git 本地目录继续 `commit=None` + `local-directory-no-commit`；远程 `--branch`/`--tag`/默认分支记录解析后的实际 commit。`report_hash`/state 字节在有 commit 时按新事实变化，属正确性修复。
+  5. 修订选择器口径：冻结的 `Source::make_local` 不携带 branch/tag/commit，`GitCliAccess::prepare` 对本地路径只解析当前 HEAD，因此 CLI 对本地路径（Git 或非 Git）继续忽略 `--branch`/`--tag`/`--commit`；`product-spec` 明确这些选择器仅对 remote URL 生效。本地修订选择支持需演进 SPI（新增 ADR），本轮不做。
+- **实现落点**：`src/app/usecases/{dto,pipeline,generate,update,index,search,doctor}.mbt`、新增 `src/app/usecases/snapshot_commit_test.mbt`；`src/api/session/{session,assembly,assembly_trusted,model_cache,facade,index_export}.mbt`；`src/cli/assembly.mbt`；`src/api/session/selfrun_test.mbt`（安装解析器后断言真实 HEAD commit/无 commit_reason）。
+- **影响面与迁移**：规格澄清 `product-spec.md` v1.7→v1.8（§5.1 输入类型表、§6.1/§6.2 `--branch/--tag/--commit` 口径、§6.4 commit 字段）与 `system-architecture.md` v2.7→v2.8（§5.1 快照不变量、§12 SPEC-17）；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`docs/development-guide.md`、`README.md`。
+- **验收与不做**：新增 L0 canonical snapshot 提交解析测试与真实本地 Git 自跑断言；非 Git 本地目录既有 e2e 断言保持通过；`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS。不改 `api:spi@v2`/`api:session@v2` 既有签名与默认行为；不伪造 commit、不新增凭据/URL 处理、不为本地路径新增修订选择器。

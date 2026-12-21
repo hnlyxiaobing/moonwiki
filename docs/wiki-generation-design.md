@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.7 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份由系统强制注入与覆盖率 JSON 序列化修复）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.7 与 `system-architecture.md` v2.7 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-030。
+本文是 [system-architecture.md](system-architecture.md) v2.8 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份由系统强制注入与覆盖率 JSON 序列化修复、ADR-031 本地 Git commit 传播/Session 解析器注入与本地修订选择口径）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.8 与 `system-architecture.md` v2.8 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-031。
 
 ## 1. 生成流水线（现行）
 
@@ -108,7 +108,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 
 ### 4.3 渲染
 
-- **frontmatter（系统注入）**：固定 9 字段 `title/slug/order/generated_at/commit/model/language/confidence/sources`。`commit`：快照有 commit 时写 commit；`LocalDirectory`/无 commit 快照写 `local-directory-no-commit`（诚实标注，ADR-015；旧页面 `commit: "local"` 仍可兼容读取）。`sources` 由实际接受 evidence 去重排序路径生成。
+- **frontmatter（系统注入）**：固定 9 字段 `title/slug/order/generated_at/commit/model/language/confidence/sources`。`commit`：快照有 commit 时写 commit（remote 解析后的 commit 或本地 Git 仓库解析的 HEAD，ADR-031）；`LocalDirectory`/无 commit 快照写 `local-directory-no-commit`（诚实标注，ADR-015；旧页面 `commit: "local"` 仍可兼容读取）。`sources` 由实际接受 evidence 去重排序路径生成。
 - **引用渲染契约（ADR-010 §C）**：`claim`/`callout` 行内引用；`mermaid/table/code/list` 输出 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 输出 `**来源**`；页首 `> **本文引用的文件**` 与节末 `**本节来源**`；每个引用 `[path:Lstart-Lend](href)`；`relative` href 为 `<prefix><path>#Lstart-Lend`，`remote` 为 `<base>/<commit>/<path>#Lstart-Lend`，`none` 保留纯文本 `path:Lstart-Lend`；无 evidence 的块不要求来源；模型文本经 `escape_text` 转义；发布路径只走 `render_page_with_citations` 后审计；`render_body`/`render_page` 仅低层诊断渲染器。
 - **C2 系统图渲染**：系统图同样经 `render_page_with_citations` 渲染，`**图表来源**` 引用其真实 evidence_id，受渲染引用审计与契约校验。
 - **Mermaid 修复/降级与受限规范化**：Parse 失败且仅 Mermaid 源非法时 `PageIr::parse_json_recovering` 单图降级（callout warning + 保留原文 `text` 块，最多一次，warning `mermaid diagram degraded to text after validation failure (N)`）；同一恢复入口还执行 ADR-024 的精确 `paragraph.evidence_ids`→`claim(fact)` 规范化（warning `schema-normalized: paragraph evidence_ids -> claim (N)`），其余严格规则不变。
@@ -121,6 +121,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **人工修改闭环**：`update` 增量保留人工修改并标 `needs_review`/`pending_regeneration`；`mw validate`（默认/strict）对人工修改导致的引用审计失败 exit 6 并额外输出 `hint: run mw update --force to regenerate preserved manual pages`；`mw update --force` 重新生成并覆盖人工修改后 validate/strict 恢复 exit 0；不引入隐式覆盖入口。
 - **旧扁平 `wiki/` 布局**：generate/update/validate 检测 out 根目录下顶层内容 Markdown（`overview.md`/`architecture.md` 或带 MoonWiki frontmatter 的内容页，排除 `SUMMARY.md/coverage.md/wiki.md`/目录索引页），输出可见 warning（数量 + 不自动删除/迁移 + 建议备份移除或换 `--out`），并在 report/coverage additive 记录 `legacy_layout_detected`；绝不删除/迁移用户文件。
 - **非 Git 本地目录（ADR-015）**：`platform/git` 在 `rev-parse` 失败且本地目录存在、无 revision 选择器、无 `.git` 标记时降级本地目录快照：递归扫描跳过 `.git`/符号链接/reparse point，哈希与 `@local.content_digest_bytes` 一致（FNV-1a 64-bit hex），`snapshot_id = "local-" + manifest_fingerprint(entries)`、`commit=None`、`SourceKind::LocalDirectory`；已知扩展名映射语言，未知扩展名 `text`；`read` 按 `byte_limit` 截断且二进制/NUL 安全；缺失/非法目录/超限显式错误；覆盖 generate/update/validate/search/index rebuild；frontmatter 写 `local-directory-no-commit`，state/report/index manifest 记录 `commit_reason = local-directory-no-commit`、commit 为 null；该模式下 remote 源链接按上条拒绝。
+- **本地 Git commit 传播与解析器注入（ADR-031）**：冻结的 `api:spi@v2` `GitAccess` 只暴露不透明 `SnapshotHandle`，`Source` 本地路径无 commit 字段；assembled Session 通过 additive `Session::with_git_cli_snapshot_metadata` 安装解析器（`GitCliAccess::snapshot_of(handle).commit()`），`Services::with_snapshot_commit_resolver` 注入 app 用例，`build_canonical_snapshot_with_commit` 构造 `SourceKind::Git` + 解析 commit（generate/update/update_incremental/rebuild_index/search/doctor/export_index 共用）。本地 Git 仓库写 HEAD commit、`commit_reason=None`；非 Git 本地目录解析为 None，仍走 `LocalDirectory` + `local-directory-no-commit`；remote branch/tag/默认分支记录解析后的实际 commit。`--branch/--tag/--commit` 仅对 remote URL 生效，本地路径始终当前 HEAD。
 
 ## 5. 校验与门禁
 

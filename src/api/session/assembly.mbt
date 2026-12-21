@@ -51,12 +51,13 @@ pub fn Session::open_default(
   let git = @git.GitCliAccess::system()
   let model = @spi.RecordingModelProvider::make(default_model_caps(), [])
   let embedding = @spi.RecordingEmbeddingProvider::make(default_emb_caps(), [])
-  Session::open(
+  let session = Session::open(
     SessionConfig::make(model_name, provider, language),
     git,
     model,
     embedding,
   )
+  session.with_git_cli_snapshot_metadata(git)
 }
 
 ///|

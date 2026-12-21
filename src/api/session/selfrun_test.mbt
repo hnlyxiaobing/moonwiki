@@ -47,12 +47,13 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     supports_structured_output: false,
   }
   let model = SelfrunJsonModel::make(caps)
+  let git = @git.GitCliAccess::system()
   let session = @session.Session::open(
     @session.SessionConfig::make("fake-model", "fake-provider", "zh"),
-    @git.GitCliAccess::system(),
+    git,
     model,
     @session.make_offline_embedding(),
-  )
+  ).with_git_cli_snapshot_metadata(git)
   let report = must(session.generate(opts, rc()), "self-run generate")
   let rendered = match report.report {
     Some(r) => r
@@ -198,10 +199,24 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     rendered.tool_version() == "moonwiki 0.1.7",
     msg="default tool version matches the 0.1.7 release candidate",
   )
-  assert_true(rendered.commit() == None, msg="local source has no commit")
+  // ADR-031: a local path that is a Git repository keeps its resolved HEAD
+  // commit instead of degrading to `local-directory-no-commit`.
+  match rendered.commit() {
+    Some(commit) => {
+      assert_true(
+        commit.length() > 0,
+        msg="local git source keeps resolved commit",
+      )
+      assert_true(
+        commit != "local-directory-no-commit",
+        msg="resolved commit is not the local-directory sentinel",
+      )
+    }
+    None => abort("local git source must record its resolved HEAD commit")
+  }
   assert_true(
-    rendered.commit_reason() == Some("local-directory-no-commit"),
-    msg="missing commit has an explicit reason",
+    rendered.commit_reason() == None,
+    msg="resolved commit has no absent-commit reason",
   )
   session.close()
 }
@@ -509,12 +524,13 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     supports_structured_output: false,
   }
   let model = SelfrunJsonModel::make(caps)
+  let git = @git.GitCliAccess::system()
   let session = @session.Session::open(
     @session.SessionConfig::make("fake-model", "fake-provider", "zh"),
-    @git.GitCliAccess::system(),
+    git,
     model,
     @session.make_offline_embedding(),
-  )
+  ).with_git_cli_snapshot_metadata(git)
   let report = must(session.generate(opts, rc()), "JSON self-run generate")
   assert_true(
     report.output_format == @document.OutputFormat::PageJson,

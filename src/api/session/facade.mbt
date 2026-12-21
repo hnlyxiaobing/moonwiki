@@ -187,6 +187,7 @@ pub fn[
     @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
     self.sleeper[0],
   )
+  let services = services_with_session_cache(self, services)
   let result = @usecases.rebuild_index(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None

@@ -479,8 +479,12 @@ fn[G, M, E, P] services_with_session_cache(
   session : Session[G, M, E],
   services : @usecases.Services[G, M, E, P],
 ) -> @usecases.Services[G, M, E, P] {
-  match session.model_cache[0] {
+  let services = match session.model_cache[0] {
     Some(hooks) => @usecases.Services::with_model_cache(services, hooks)
     None => services
   }
+  @usecases.Services::with_snapshot_commit_resolver(
+    services,
+    session.snapshot_commit_resolver[0],
+  )
 }

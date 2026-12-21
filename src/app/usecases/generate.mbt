@@ -95,7 +95,8 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let snap_r = build_canonical_snapshot(
+  let snap_r = canonical_snapshot_for_services(
+    services,
     handle,
     options.source,
     options.inventory_policy,

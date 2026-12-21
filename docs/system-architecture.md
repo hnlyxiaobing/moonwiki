@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.7（受控基线，替代 v2.6） |
+| 文档版本 | v2.8（受控基线，替代 v2.7） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.7 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.8 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-028（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-031（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -219,6 +219,7 @@ Evidence { evidence_id, path, start_line, end_line, content_hash, excerpt_hash }
 - 行号为 1-based 闭区间；证据内容必须来自同一 `Snapshot`。
 - 所有读取有字节上限；符号链接和 Windows reparse point 不跟随到快照外。清单层仓库级上限（文件数/总字节）在过滤前覆盖全部上报文件；单文件读取上限（`max_file_bytes`）只约束分类后 eligible（会被读取）的文件，被跳过或排除的文件从不读取，不因其大小拒绝整仓（ADR-025）。
 - `manifest_hash` 由排序后的路径、类型、大小和内容哈希计算；commit 相同但过滤策略不同，snapshot 也不同。
+- 本地 Git 仓库路径**记录解析出的 HEAD commit**：Git 适配器在 `prepare` 时解析 HEAD，canonical Snapshot 通过组装根注入的 additive 解析器取得该 commit（`SourceKind::Git`，ADR-031），frontmatter/state/report/index manifest 与 `citation_policy.resolved_commit` 写该 commit、`commit_reason=None`；remote 的 `--branch`/`--tag`/默认分支同样记录解析后的实际 commit。冻结的 `api:spi@v2` `Source` 对本地路径不携带 revision 字段，故 `--branch`/`--tag`/`--commit` 仅对 remote URL 生效，本地路径始终快照工作区当前 HEAD（ADR-031）。
 - 非 Git 本地目录**不伪造 commit**：构造确定性内容快照（跳过 `.git`/符号链接/reparse point，未知扩展名语言归一为 `text`），`snapshot_id = "local-" + manifest_fingerprint`、`commit=None`、`SourceKind::LocalDirectory`；frontmatter/state/report/index manifest 记录 `local-directory-no-commit`。该模式不支持 revision 选择器与 remote 链接。
 
 **证据生成流程**：系统读取代码 → 生成带行号证据块 → 分配页面内唯一 `evidence_id` → 将 ID、真实定位与内容发给模型；模型只能引用这些 ID。
@@ -674,9 +675,10 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-13 | 真实模型验证暴露提示词与严格 schema 对 `paragraph.evidence_ids` 矛盾、`--lang` 未进入提示词、`malformed-json` 无字段级诊断 | 已解决：ADR-024 块字段契约单一真源 + 精确 `paragraph.evidence_ids`→`claim(fact)` 受限规范化与 warning + 语言化 style constraint/必需章节标题 + 内容无关诊断与定向修复；预算估算系数/阈值保持 ADR-022 待复跑数据另议 |
 | SPEC-14 | 清单单文件上限在过滤前对全部上报文件生效，IDE 生成的 repowiki 元数据（`.qoder/**`）使自跑/真实运行因单文件超限失败 | 已解决：ADR-025 将 `max_file_bytes` 明确为只约束 eligible 文件的读取上限（仓库级文件数/总字节仍覆盖全部上报文件）；`.qoder` 归入 tooling 证据跳过列表，本仓库 `.moonwiki.toml` 以 `repository.exclude = [".qoder/**"]` 收窄；product-spec v1.5 |
 | SPEC-16 | ledger v1 仅 run 级 token、缺少逐页/逐次归因；报告计时语义与 coverage 分母歧义（analyzed/eligible 与 documented/eligible 混用） | 已解决（ADR-028）：`model.attempt.start`/`model.attempt` 事件 + ledger schema v2（attempts/pages.token_usage/compact_min_chars，v1 保持可读）；report 保持确定性不含墙钟、计时权威在事件+ledger v2；coverage JSON/report 新增 analyzed/indexed/documented_ratio_bps（分母 eligible）；破坏性 page_outcomes 细分留待独立 ADR；product-spec v1.7 / system-architecture v2.7 |
+| SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.7 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
+仍开放的产品/实现裁决见 product-spec v1.8 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
 
 ---
 

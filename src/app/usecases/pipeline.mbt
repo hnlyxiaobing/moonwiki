@@ -441,10 +441,39 @@ pub fn build_canonical_snapshot(
   policy : @spi.InventoryPolicy,
   raw : Array[@inventory.RawFileEntry],
 ) -> Result[@model.Snapshot, UseCaseError] {
-  let source_kind = if source.is_local() {
-    @model.SourceKind::LocalDirectory
-  } else {
-    @model.SourceKind::Git
+  build_canonical_snapshot_with_commit(handle, source, policy, raw, None)
+}
+
+///|
+/// Build the canonical snapshot with an optional resolved commit from the
+/// concrete git adapter (ADR-031).
+///
+/// The frozen `api:spi@v2` `GitAccess` trait only exposes an opaque
+/// `SnapshotHandle`; without this resolved commit a local Git repository path
+/// is indistinguishable from a non-Git local directory and is recorded as
+/// `local-directory-no-commit`. When `resolved_commit` is present the snapshot
+/// is `SourceKind::Git` with that commit; otherwise the source-based fallback
+/// keeps the existing behavior (non-git local paths stay `LocalDirectory`,
+/// remote/fake sources use `Source.commit()`).
+pub fn build_canonical_snapshot_with_commit(
+  handle : @spi.SnapshotHandle,
+  source : @spi.Source,
+  policy : @spi.InventoryPolicy,
+  raw : Array[@inventory.RawFileEntry],
+  resolved_commit : String?,
+) -> Result[@model.Snapshot, UseCaseError] {
+  let resolved = match resolved_commit {
+    Some(commit) => if commit.length() > 0 { Some(commit) } else { None }
+    None => None
+  }
+  let (source_kind, commit) = match resolved {
+    Some(value) => (@model.SourceKind::Git, Some(value))
+    None =>
+      if source.is_local() {
+        (@model.SourceKind::LocalDirectory, None)
+      } else {
+        (@model.SourceKind::Git, source.commit())
+      }
   }
   let defaults = @inventory.InventoryPolicy::default_safe()
   let includes : Array[String] = []
@@ -478,7 +507,7 @@ pub fn build_canonical_snapshot(
   let manifest_hash = "m-" + handle.snapshot_id()
   let input = @inventory.InventoryInput::make(
     handle.snapshot_id(),
-    source.commit(),
+    commit,
     source_kind,
     source.subdir(),
     policy.policy_hash(),
@@ -489,6 +518,20 @@ pub fn build_canonical_snapshot(
     Ok(r) => Ok(r.snapshot())
     Err(e) => Err(from_inventory(e))
   }
+}
+
+///|
+/// Canonical snapshot helper for use cases that hold a `Services` bundle:
+/// consult the optional resolved-commit hook (ADR-031) before falling back.
+fn[G, M, E, P] canonical_snapshot_for_services(
+  services : Services[G, M, E, P],
+  handle : @spi.SnapshotHandle,
+  source : @spi.Source,
+  policy : @spi.InventoryPolicy,
+  raw : Array[@inventory.RawFileEntry],
+) -> Result[@model.Snapshot, UseCaseError] {
+  let resolved = (services.snapshot_commit_resolver)(handle)
+  build_canonical_snapshot_with_commit(handle, source, policy, raw, resolved)
 }
 
 // ---------------------------------------------------------------------------

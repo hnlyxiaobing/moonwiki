@@ -883,3 +883,24 @@ pub fn[G, M, E] inject_real_sleeper(
     @local.sleep_blocking(delay_ms.to_int())
   })
 }
+
+///|
+/// Install the resolved-snapshot-commit lookup for the concrete git adapter
+/// (ADR-031). `api:spi@v2` is frozen and exposes only an opaque
+/// `SnapshotHandle`, so the assembly root queries `GitCliAccess::snapshot_of`
+/// after `prepare`: a local Git repository yields its resolved HEAD commit
+/// (`SourceKind::Git`), a non-Git local directory yields `None` (stays
+/// `LocalDirectory`), and a remote source yields its resolved commit. The
+/// adapter copy shares its prepared-snapshot table with the Session's copy.
+pub fn[G, M, E] Session::with_git_cli_snapshot_metadata(
+  self : Session[G, M, E],
+  git : @git.GitCliAccess,
+) -> Session[G, M, E] {
+  self.snapshot_commit_resolver[0] = fn(handle : @spi.SnapshotHandle) {
+    match git.snapshot_of(handle) {
+      Ok(snapshot) => snapshot.commit()
+      Err(_) => None
+    }
+  }
+  self
+}

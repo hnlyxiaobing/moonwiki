@@ -95,7 +95,8 @@ pub fn[
     Err(e) => return Err(e)
   }
   let snapshot = match
-    build_canonical_snapshot(
+    canonical_snapshot_for_services(
+      services,
       handle,
       options.source,
       options.inventory_policy,

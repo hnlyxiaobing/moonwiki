@@ -465,7 +465,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       git_access,
       @session.make_offline_model(),
       @session.make_offline_embedding(),
-    )
+    ).with_git_cli_snapshot_metadata(git_access)
     let outcome = if f.json {
       run_generate(f, session, io, make_json_control_clocked(io.out, clock))
     } else if f.no_progress {
@@ -495,7 +495,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       git_access,
       model,
       @session.make_offline_embedding(),
-    )
+    ).with_git_cli_snapshot_metadata(git_access)
     // Real assembly root: provider-retry backoff uses platform:local's blocking
     // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
@@ -620,7 +620,7 @@ fn run_update_cli_resolved(
       git_access,
       @session.make_offline_model(),
       @session.make_offline_embedding(),
-    )
+    ).with_git_cli_snapshot_metadata(git_access)
     // ADR-015: a `--scope changed` dry run goes through the incremental
     // persistence runner so the trusted-state gate applies identically (still
     // zero writes, zero model calls).
@@ -683,7 +683,7 @@ fn run_update_cli_resolved(
       git_access,
       model,
       @session.make_offline_embedding(),
-    )
+    ).with_git_cli_snapshot_metadata(git_access)
     let session = @session.inject_real_sleeper(session)
     let session = enable_model_cache_for_run(
       session,
@@ -752,7 +752,7 @@ pub fn run_rebuild_index_cli(f : IndexFlags, io : Stdio) -> Int32 {
     git_access,
     @session.make_offline_model(),
     @session.make_offline_embedding(),
-  )
+  ).with_git_cli_snapshot_metadata(git_access)
   let outcome = if f.json {
     run_rebuild_index_persist(
       f,

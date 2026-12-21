@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.7（受控基线，替代 v1.6） |
+| 文档版本 | v1.8（受控基线，替代 v1.7） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-028（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-031（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.7；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.8；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -129,9 +129,9 @@
 | 输入类型 | v0.1 状态 | 说明 |
 |---|---|---|
 | GitHub / GitLab / Gitee 公开与私有仓库 | 支持 | HTTPS URL；私有仓库通过环境变量提供 Token |
-| 本地 Git 仓库 | 支持 | 相对/绝对本地路径 |
+| 本地 Git 仓库 | 支持 | 相对/绝对本地路径；解析当前 HEAD 为 commit，frontmatter/state/report/index manifest 记录该 commit（ADR-031）；`--branch`/`--tag`/`--commit` 仅对 remote URL 生效 |
 | 非 Git 本地目录 | 支持 | 降级为确定性内容快照：无 commit，`snapshot_id="local-"+manifest_fingerprint`，frontmatter `commit: "local-directory-no-commit"`；不支持 revision 选择器 |
-| 分支 / Tag / Commit | 支持 | `--branch` / `--tag` / `--commit` |
+| 分支 / Tag / Commit | 支持（仅 remote URL） | `--branch` / `--tag` / `--commit`；本地路径（含 Git 仓库）始终快照工作区当前 HEAD，忽略修订选择器（ADR-031） |
 | 子目录 | 支持 | `--subdir` |
 | 多包 monorepo | 支持（范围收缩） | 自动选包、显式纳入/排除、预算与可见性；见 §5.6 |
 | 非 Git 压缩包 / 任意 URL | 不支持 | 后续评估 |
@@ -293,7 +293,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--lang <zh\|en>` | `zh` | 输出语言；显式进入提示词 style constraint 与必需章节标题（中文 canonical / 非 zh 用已接受英文 canonical），不只作为请求元数据 |
 | `--output-format <json>` | `json` | 唯一发布协议；`markdown` 已退役，传入 exit 2（模型 0 调用、无产物） |
 | `--single-file` | 关 | 额外生成 `wiki.md` |
-| `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本；非 Git 本地目录不支持修订选择 |
+| `--branch` / `--tag` / `--commit` | 默认分支 | 仅对 remote URL 指定版本；本地路径（Git 或非 Git）始终使用工作区当前 HEAD 并忽略修订选择器（ADR-031） |
 | `--subdir <path>` | 无 | 只分析子目录 |
 | `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
 | `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；deterministic auto 按规模取 10/18/25；llm 模式 auto 用 30 硬上限约束模型选择（ADR-023）；auto 收缩发布子集+告警（exit 0），显式上限收缩需 `--allow-partial` |
@@ -481,7 +481,7 @@ output_usd_per_million = 0.0
 系统为每个发布页面注入固定 9 字段：`title`、`slug`、`order`、`generated_at`、`commit`、`model`、`language`、`confidence`、`sources`。
 
 - 模型不能覆盖 frontmatter；`sources` 由实际接受的 evidence 去重排序生成。
-- `commit`：有 commit 写 commit；非 Git 本地目录/无 commit 快照写 `local-directory-no-commit`（不伪造 commit）。
+- `commit`：有 commit（remote 解析后的 commit 或本地 Git 仓库解析的 HEAD）写 commit；非 Git 本地目录/无 commit 快照写 `local-directory-no-commit`（不伪造 commit，ADR-015/ADR-031）。
 - `generated_at`：为保证产物确定性，当前固定为 `1970-01-01T00:00:00Z` 占位（不是实际生成时间；真实耗时只在终端状态行/运行事件中呈现）。
 
 ### 8.2 引用规范

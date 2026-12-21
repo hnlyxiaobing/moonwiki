@@ -107,6 +107,50 @@ fn failed_event_text(
   class_label
 }
 
+///|
+/// Classify a finish reason into a fixed content-free token (ADR-028).
+fn finish_reason_label(finish : @spi.FinishReason) -> String {
+  match finish {
+    @spi.FinishReason::Stop => "stop"
+    @spi.FinishReason::Length => "length"
+    _ => "other"
+  }
+}
+
+///|
+/// Event text for one completed model attempt (ADR-028): stable token/timing
+/// attribution for the ledger v2 recorder. Carries only fixed labels and
+/// numeric counts, never prompt/response text or credentials.
+fn attempt_event_text(
+  page_id : String,
+  attempt : Int32,
+  input_tokens : Int64,
+  output_tokens : Int64,
+  total_tokens : Int64,
+  finish : String,
+  cache : String,
+  error : String?,
+) -> String {
+  let base = "page=" +
+    page_id +
+    " attempt=" +
+    attempt.to_string() +
+    " input_tokens=" +
+    input_tokens.to_string() +
+    " output_tokens=" +
+    output_tokens.to_string() +
+    " total_tokens=" +
+    total_tokens.to_string() +
+    " finish=" +
+    finish +
+    " cache=" +
+    cache
+  match error {
+    Some(label) => base + " error=" + label
+    None => base
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Attempt loop
 // ---------------------------------------------------------------------------
@@ -170,7 +214,28 @@ fn[
       match hooks.load(request) {
         Hit(response) =>
           match @spi.Usage::make(0, 0, 0) {
-            Ok(zero_usage) =>
+            Ok(zero_usage) => {
+              // ADR-028: cache hits are visible as a zero-token attempt so the
+              // ledger can separate cached page calls from provider calls.
+              emit_progress(
+                services.progress,
+                run_event(
+                  "model.attempt",
+                  run_id,
+                  seq[0],
+                  attempt_event_text(
+                    page_id,
+                    0,
+                    0L,
+                    0L,
+                    0L,
+                    finish_reason_label(response.finish_reason()),
+                    "hit",
+                    None,
+                  ),
+                ),
+              )
+              seq[0] = seq[0] + 1
               return Ok(
                 @spi.ModelResponse::make(
                   response.text(),
@@ -179,6 +244,7 @@ fn[
                   false,
                 ),
               )
+            }
             Err(_) => ()
           }
         Miss => ()
@@ -203,6 +269,16 @@ fn[
       }
       Ok(_) => {
         let reserve_id = reserve_id_base + ":attempt-" + attempt.to_string()
+        emit_progress(
+          services.progress,
+          run_event(
+            "model.attempt.start",
+            run_id,
+            seq[0],
+            "page=" + page_id + " attempt=" + attempt.to_string(),
+          ),
+        )
+        seq[0] = seq[0] + 1
         match
           model_attempt(
             services.model,
@@ -215,6 +291,25 @@ fn[
             cancel,
           ) {
           Ok(resp) => {
+            emit_progress(
+              services.progress,
+              run_event(
+                "model.attempt",
+                run_id,
+                seq[0],
+                attempt_event_text(
+                  page_id,
+                  attempt,
+                  resp.usage().input_tokens().to_int64(),
+                  resp.usage().output_tokens().to_int64(),
+                  resp.usage().total_tokens().to_int64(),
+                  finish_reason_label(resp.finish_reason()),
+                  "miss",
+                  None,
+                ),
+              ),
+            )
+            seq[0] = seq[0] + 1
             // Cache successful provider responses with put-if-absent semantics.
             // A conflict/failure is only a warning; the response is still used.
             match services.model_cache {
@@ -232,11 +327,49 @@ fn[
           Err(err) =>
             match err {
               Cancelled => {
+                emit_progress(
+                  services.progress,
+                  run_event(
+                    "model.attempt",
+                    run_id,
+                    seq[0],
+                    attempt_event_text(
+                      page_id,
+                      attempt,
+                      0L,
+                      0L,
+                      0L,
+                      "cancelled",
+                      "miss",
+                      Some("cancelled"),
+                    ),
+                  ),
+                )
+                seq[0] = seq[0] + 1
                 // Cancellation is never retried; the run ends partially.
                 result = Err(err)
                 done = true
               }
               _ => {
+                emit_progress(
+                  services.progress,
+                  run_event(
+                    "model.attempt",
+                    run_id,
+                    seq[0],
+                    attempt_event_text(
+                      page_id,
+                      attempt,
+                      0L,
+                      0L,
+                      0L,
+                      "error",
+                      "miss",
+                      Some(failure_class_label(err)),
+                    ),
+                  ),
+                )
+                seq[0] = seq[0] + 1
                 let class = retry_class_of(err)
                 if !policy.should_retry(class) || attempt >= max_attempts {
                   let label = failure_class_label(err)

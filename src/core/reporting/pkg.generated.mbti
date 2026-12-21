@@ -179,12 +179,15 @@ pub struct CoverageSummary {
 }
 pub fn CoverageSummary::analyzed(Self) -> Int32
 pub fn CoverageSummary::analyzed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::analyzed_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::documented(Self) -> Int32
 pub fn CoverageSummary::documented_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::documented_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::eligible(Self) -> Int32
 pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
 pub fn CoverageSummary::indexed(Self) -> Int32
 pub fn CoverageSummary::indexed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::indexed_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::is_documented(Self, @model.RepoPath) -> Bool
 pub fn CoverageSummary::skipped(Self) -> Int32
 pub fn CoverageSummary::skipped_entries(Self) -> ArrayView[CoverageSkip]

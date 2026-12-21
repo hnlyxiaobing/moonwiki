@@ -306,6 +306,33 @@ fn kv_in_text(text : String, key : String) -> String? {
 }
 
 ///|
+/// Parse `key=<int>` from an event text, or return the fallback.
+fn kv_i64_or(text : String, key : String, fallback : Int64) -> Int64 {
+  match kv_in_text(text, key) {
+    Some(v) =>
+      match parse_i64(v) {
+        Some(n) => n
+        None => fallback
+      }
+    None => fallback
+  }
+}
+
+///|
+/// One model attempt recorded from `model.attempt` events (ADR-028 v2).
+struct AttemptRecord {
+  page : String
+  attempt : Int64
+  input_tokens : Int64
+  output_tokens : Int64
+  total_tokens : Int64
+  elapsed_ms : Int64?
+  finish : String
+  cache : String
+  error : String?
+}
+
+///|
 struct EventMetrics {
   phase_ms : Map[String, Int64]
   phase_order : Array[String]
@@ -313,6 +340,8 @@ struct EventMetrics {
   retry_events : Array[(String, String)]
   retry_class_counts : Map[String, Int64]
   metric_values : Map[String, Int64]
+  attempt_starts : Map[String, Int64]
+  attempts : Array[AttemptRecord]
   mut first_ts : Int64?
   mut last_ts : Int64?
   mut index_start_ts : Int64?
@@ -333,6 +362,8 @@ fn new_event_metrics() -> EventMetrics {
     retry_events: [],
     retry_class_counts: Map([]),
     metric_values: Map([]),
+    attempt_starts: Map([]),
+    attempts: [],
     first_ts: None,
     last_ts: None,
     index_start_ts: None,
@@ -426,6 +457,66 @@ async fn load_events(run_dir : String) -> EventMetrics {
           }
           ev.retry_events.push((page, cls))
           inc_map(ev.retry_class_counts, cls, 1L)
+        }
+        None => ()
+      }
+    } else if kind == "model.attempt.start" {
+      match (payload_text(payload), ts) {
+        (Some(txt), Some(t)) => {
+          let page = match kv_in_text(txt, "page") {
+            Some(v) => v
+            None => "unknown"
+          }
+          let attempt = kv_i64_or(txt, "attempt", 0L)
+          ev.attempt_starts[page + "#" + attempt.to_string()] = t
+        }
+        _ => ()
+      }
+    } else if kind == "model.attempt" {
+      match payload_text(payload) {
+        Some(txt) => {
+          let page = match kv_in_text(txt, "page") {
+            Some(v) => v
+            None => "unknown"
+          }
+          let attempt = kv_i64_or(txt, "attempt", 0L)
+          let input_tokens = kv_i64_or(txt, "input_tokens", 0L)
+          let output_tokens = kv_i64_or(txt, "output_tokens", 0L)
+          let total_tokens = kv_i64_or(
+            txt,
+            "total_tokens",
+            input_tokens + output_tokens,
+          )
+          let finish = match kv_in_text(txt, "finish") {
+            Some(v) => v
+            None => "unknown"
+          }
+          let cache = match kv_in_text(txt, "cache") {
+            Some(v) => v
+            None => "miss"
+          }
+          let error = kv_in_text(txt, "error")
+          let key = page + "#" + attempt.to_string()
+          let elapsed_ms = match (ev.attempt_starts.get(key), ts) {
+            (Some(start), Some(end)) =>
+              if end >= start {
+                Some((end - start) / 1_000_000L)
+              } else {
+                None
+              }
+            _ => None
+          }
+          ev.attempts.push(AttemptRecord::{
+            page,
+            attempt,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            elapsed_ms,
+            finish,
+            cache,
+            error,
+          })
         }
         None => ()
       }
@@ -698,6 +789,17 @@ async fn main {
   } else {
     Json::null()
   }
+  let state_compact_map : Map[String, Int64] = Map([])
+  match jget(state, "pages") {
+    Some(Json::Object(pages_map)) =>
+      for pid, page in pages_map {
+        match jint(page, "compact_min_chars") {
+          Some(value) => state_compact_map[pid] = value
+          None => ()
+        }
+      }
+    _ => ()
+  }
   let state_policy = jget_or_null(state, "citation_policy")
   let state_prompt_version = jstr(state, "prompt_version")
   let state_plan_hash = jstr(state, "plan_hash")
@@ -865,6 +967,14 @@ async fn main {
           ("rendered_utf8_bytes", jn(rendered_bytes)),
           ("evidence", evidence),
           ("wall_ms", jopt_int(wall_ms)),
+          (
+            "compact_min_chars",
+            match state_compact_map.get(pid) {
+              Some(value) => jn(value)
+              None => jnull()
+            },
+          ),
+          ("token_usage", attempt_usage_json(pid, ev.attempts)),
           ("retry_classes", Json::object(page_retries)),
           ("citations", citations),
           ("warnings", Json::array(page_warnings)),
@@ -896,6 +1006,14 @@ async fn main {
                 ("rendered_utf8_bytes", jn(0L)),
                 ("evidence", jnull()),
                 ("wall_ms", jopt_int(wall_ms)),
+                (
+                  "compact_min_chars",
+                  match state_compact_map.get(pid) {
+                    Some(value) => jn(value)
+                    None => jnull()
+                  },
+                ),
+                ("token_usage", attempt_usage_json(pid, ev.attempts)),
                 ("retry_classes", Json::object(Map([]))),
                 ("citations", jnull()),
                 ("warnings", Json::array([])),
@@ -1131,8 +1249,29 @@ async fn main {
     ("plain_errors", jget_or_null(validation_cli, "plain_errors")),
     ("strict_errors", jget_or_null(validation_cli, "strict_errors")),
   ])
+  let attempts_json : Array[Json] = []
+  for a in ev.attempts {
+    attempts_json.push(
+      jo([
+        ("page", js(a.page)),
+        ("attempt", jn(a.attempt)),
+        ("input_tokens", jn(a.input_tokens)),
+        ("output_tokens", jn(a.output_tokens)),
+        ("total_tokens", jn(a.total_tokens)),
+        ("elapsed_ms", jopt_int(a.elapsed_ms)),
+        ("finish", js(a.finish)),
+        ("cache", js(a.cache)),
+        ("error", jopt_str(a.error)),
+      ]),
+    )
+  }
+  let token_scope = if ev.attempts.length() > 0 {
+    "run_total_with_attempts"
+  } else {
+    "run_total"
+  }
   let record = jo([
-    ("schema_version", jn(1L)),
+    ("schema_version", jn(2L)),
     ("recorded_at", js(iso_utc(now_ms))),
     ("recorded_at_unix_ms", jn(now_ms)),
     ("label", js(option_or(opts, "--label", "unnamed"))),
@@ -1238,7 +1377,7 @@ async fn main {
         ("total_tokens", jn(total_tokens)),
         ("estimated_cost_micros", jn(estimated_cost_micros)),
         ("committed_cost_cents", jn(committed_cost_cents)),
-        ("token_scope", js("run_total")),
+        ("token_scope", js(token_scope)),
         ("budget_utilization_bps", budget_utilization_bps),
         ("output_share_bps", output_share_bps),
         (
@@ -1295,6 +1434,7 @@ async fn main {
       ]),
     ),
     ("pages", Json::array(page_records)),
+    ("attempts", Json::array(attempts_json)),
     ("validation", validation_report_json),
     (
       "quality",
@@ -1315,4 +1455,47 @@ async fn main {
     }
     None => println(record.stringify())
   }
+}
+
+///|
+/// Per-page token attribution derived from attempt events (ADR-028 v2).
+fn attempt_usage_json(
+  page_id : String,
+  attempts : Array[AttemptRecord],
+) -> Json {
+  let mut calls = 0L
+  let mut cached = 0L
+  let mut input_tokens = 0L
+  let mut output_tokens = 0L
+  let mut total_tokens = 0L
+  let mut timed = 0L
+  let mut wall_ms = 0L
+  for a in attempts {
+    if a.page == page_id {
+      calls += 1L
+      if a.cache == "hit" {
+        cached += 1L
+      }
+      input_tokens += a.input_tokens
+      output_tokens += a.output_tokens
+      total_tokens += a.total_tokens
+      match a.elapsed_ms {
+        Some(ms) => {
+          timed += 1L
+          wall_ms += ms
+        }
+        None => ()
+      }
+    }
+  }
+  jo([
+    ("calls", jn(calls)),
+    ("cached_calls", jn(cached)),
+    ("provider_calls", jn(calls - cached)),
+    ("input_tokens", jn(input_tokens)),
+    ("output_tokens", jn(output_tokens)),
+    ("total_tokens", jn(total_tokens)),
+    ("attempts_timed", jn(timed)),
+    ("attempt_wall_ms_total", jn(wall_ms)),
+  ])
 }

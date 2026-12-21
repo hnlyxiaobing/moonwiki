@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.6 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.6 与 `system-architecture.md` v2.6 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-027。
+本文是 [system-architecture.md](system-architecture.md) v2.7 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.7 与 `system-architecture.md` v2.7 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-028。
 
 ## 1. 生成流水线（现行）
 
@@ -186,6 +186,13 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **响应与持久化**：`EditorialPlan` 只保存规范化决策（按 unit_id 排序）、闭集 `reason_code`、advisory 建议页数、拒绝计数、模型名、prompt 版本、结构键和 `proposal_hash`（对规范化 payload 的 FNV-1a 32 位哈希，与 JSON 决策顺序无关）；`EditorialPlan::to_json` 固定键序/无时间戳；`editorial_plan_from_json` 严格拒绝坏 schema/重复 id/非法 action/非 `pkg:` 段或 `..` 路径形状/超限/非法数值。`.moonwiki/plan.json` 随 generate/update 发布事务写入（仍是普通 artifact，`.moonwiki/state.json` 为 terminal marker）；deterministic/fallback 不写也不删旧文件（旧结构键自然失效），损坏文件告警忽略。
 - **报告与事件**：`report.json` 仅在 `--planning llm` 且计划阶段有结论时追加 `editorial_planning`（`outcome=accepted|fallback|reused|skipped`、`fallback_reason`、计数、哈希、planner input/output tokens）；不参与 `report_hash`，`None` 时完全省略字段；每次编辑规划结论发 `plan.decision` progress 事件（固定计数文本）；回退/跳过/中和非法决策追加固定 warning（不含模型原文）。
 - **边界与已知限制**：不合并跨包内容/证据；不做多轮修复；候选超过上限/上下文窗口时未展示单位默认 omitted（仍入索引）；真实模型的规划质量、服从性、回退率、规划 token 成本与 `suggested_page_count` 有用性仍 `unverified`。
+
+### 5.9 观测与归因（ADR-028）
+
+- **逐次模型调用事件**：`model_attempt_with_retry` 在每次 provider 尝试前后发出 `model.attempt.start`（`page=<id> attempt=<n>`）与 `model.attempt`（`page=<id> attempt=<n> input_tokens=<i> output_tokens=<o> total_tokens=<t> finish=<stop|length|other|error|cancelled> cache=<hit|miss>[ error=<class>]`）；命中用户级缓存时发出 `attempt=0 cache=hit` 且 token 全 0 的事件；失败尝试记录 `error=<固定分类>` 且 token 0。事件复用 `RunEventPayload::Text`（不改 `api:spi@v2`），只含稳定标签与数字，不含 prompt/response/凭据；CLI 为事件注入的单调 `ts`（ns）用于计算 attempt 耗时。
+- **ledger schema v2**：`benchmarks/real_model_runs.schema.json` 的 `schema_version` 允许 1/2；v2 新增顶层 `attempts[]`、`pages[].token_usage`（calls/cached_calls/provider_calls/input_tokens/output_tokens/total_tokens/attempts_timed/attempt_wall_ms_total）与 `pages[].compact_min_chars`（从 state 读取，ADR-027），`usage.token_scope` 为 `run_total` 或 `run_total_with_attempts`；v1 记录保持可读。`scripts/record_model_run.mbtx` 解析事件并输出 v2。
+- **报告计时语义**：`report.json` 保持确定性内容产物（`generated_at` 为占位、不写墙钟时间/阶段耗时；`report_hash` 排除时间、run ID、事件顺序与估算费用）；真实耗时口径为运行事件流 + ledger v2 的 `performance`/`attempts[].elapsed_ms`。
+- **覆盖率比例（additive）**：`coverage.json` 与 `report.json` 的 `coverage` 对象新增 `analyzed_ratio_bps`（analyzed/eligible）、`indexed_ratio_bps`（indexed/eligible）、`documented_ratio_bps`（documented/eligible，对应 `quality.coverage_warn_below`）；分母均为 eligible，三个口径不得混用；既有 count 字段与告警行为不变。破坏性 `page_outcomes` 枚举细分留待独立 ADR。
 
 ## 6. 产物、报告与索引
 

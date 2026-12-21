@@ -2232,6 +2232,15 @@ fn coverage_json(summary : CoverageSummary) -> String {
     first = false
     out = out + json_string(path.to_string())
   }
+  out = out +
+    "],\"analyzed_ratio_bps\":" +
+    summary.analyzed_ratio_bps().to_string()
+  out = out +
+    ",\"indexed_ratio_bps\":" +
+    summary.indexed_ratio_bps().to_string()
+  out = out +
+    ",\"documented_ratio_bps\":" +
+    summary.documented_ratio_bps().to_string()
   out + "]}"
 }
 

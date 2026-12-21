@@ -276,3 +276,32 @@ test "coverage markdown lists uncovered and reasons without full file dumps" {
   assert_true(json.contains("\"documented\":1"), msg=json)
   assert_true(json.contains("\"documented_files\":[\"README.md\"]"), msg=json)
 }
+
+///|
+test "ADR-028 coverage ratios expose explicit eligible denominators" {
+  let input = @reporting.CoverageInput::make([path("src/lib.mbt")], [])
+    .with_indexed([path("src/lib.mbt"), path("README.md")])
+    .with_documented([path("src/lib.mbt")])
+  let summary = match
+    @reporting.CoverageSummary::from_input(sample_snapshot(), input) {
+    Ok(value) => value
+    Err(e) => abort("fixture: coverage rejected: " + e.message())
+  }
+  assert_eq(summary.eligible(), 4)
+  assert_eq(summary.analyzed_ratio_bps(), 2_500)
+  assert_eq(summary.indexed_ratio_bps(), 5_000)
+  assert_eq(summary.documented_ratio_bps(), 2_500)
+  let json = summary.to_json()
+  assert_true(
+    json.contains("\"analyzed_ratio_bps\":2500"),
+    msg="coverage JSON exposes analyzed ratio: " + json,
+  )
+  assert_true(
+    json.contains("\"indexed_ratio_bps\":5000"),
+    msg="coverage JSON exposes indexed ratio: " + json,
+  )
+  assert_true(
+    json.contains("\"documented_ratio_bps\":2500"),
+    msg="coverage JSON exposes documented ratio: " + json,
+  )
+}

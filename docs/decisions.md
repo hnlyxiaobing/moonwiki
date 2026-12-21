@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.6 与 [system-architecture.md](system-architecture.md) v2.6（ADR-021/022/023/024/025/027 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.7 与 [system-architecture.md](system-architecture.md) v2.7（ADR-021/022/023/024/025/027/028 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -801,3 +801,29 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：上述 L0/L1/CLI 回归与 `moon run scripts/gate.mbtx` PASS；阶段 2 首个真实运行（3 包夹具 zh）验证 strict/契约一致。
   - 不做：不实现 G-MODEL 并发；不调整 auto 页数档位/六因子评分；不改引用/源码占比硬门禁；不改变 `model.max_output_tokens` 可信声明与未知能力回退值；不把 compact 下限用于 `mw validate` 非 strict 路径的其它检查。
+
+## ADR-028：观测与报告契约收敛——逐次模型调用归因、ledger v2、计时语义与覆盖率分母（product-spec v1.7 / system-architecture v2.7）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（待随 v0.1.9 发布；真实运行数据将在阶段 2/4 写入 ledger v2）
+- **背景**：ADR-026 明确遗留 report schema / coverage 分母重构与报告计时语义；ledger v1 只有 run 级 token（`token_scope=run_total`），无法做逐页/逐次预算校准；ADR-027 的 `compact_min_chars` 也需要进入运行数据；真实模型大规模验证前必须先补齐可观测基础。
+- **第一性原理与裁定**：
+  - **A. 逐次调用归因走事件通道，不改确定性报告与冻结 SPI**
+    - `app/**` 不得读时钟；CLI 已为每个 NDJSON 事件注入单调 `ts`/`seq`。在 `model_attempt_with_retry` 增加 `model.attempt.start`（`page=<id> attempt=<n>`）与 `model.attempt`（`page=<id> attempt=<n> input_tokens=<n> output_tokens=<n> total_tokens=<n> finish=<stop|length|other|error|cancelled> cache=<hit|miss>[ error=<class>]`）两类事件，复用 `RunEventPayload::Text`，不改 `api:spi@v2`。
+    - 缓存命中在 `reserve`/provider 调用前返回时也发出 `model.attempt`（`attempt=0 cache=hit` 且 token 全 0），使缓存命中可在 ledger 中与真实 provider 调用区分；失败尝试记录 `error=<固定分类>` 且 token 0；事件文本只含稳定标签与数字，不含 prompt/response/凭据/模型正文。
+    - `report.json` 不加入墙钟时间/逐次 timing（否则每次运行污染可提交产物与确定性哈希）；events 是实时与耗时权威来源，ledger 将它固化为可分析数据。
+  - **B. ledger schema v2（additive，v1 记录保持可读）**
+    - `benchmarks/real_model_runs.schema.json`：`schema_version` 由 `const 1` 放宽为 `enum [1, 2]`；新增顶层可选 `attempts[]`（page/attempt/input_tokens/output_tokens/total_tokens/elapsed_ms/finish/cache/error）、`pages[].token_usage`（calls/cached_calls/provider_calls/input_tokens/output_tokens/total_tokens/attempts_timed/attempt_wall_ms_total）与 `pages[].compact_min_chars`；`usage.token_scope` 允许 `run_total` 或 `run_total_with_attempts`。新记录写 v2；旧记录字段不变仍通过 schema。
+    - `scripts/record_model_run.mbtx` 解析 `model.attempt.start`/`model.attempt`（匹配 page+attempt 计算 `elapsed_ms`）、按页汇总 token_usage、从 state.json 读取 compact_min_chars、输出 `attempts[]`；无 attempt 事件的历史 run 输出空数组与 `token_scope=run_total`。
+  - **C. 报告计时语义（settled）**
+    - `report.json` 继续作为**确定性内容产物**：`generated_at` 保持确定性占位（CLI 固定输出，不承载真实墙钟），`report_hash` 明确排除时间、run ID、事件顺序与估算费用；不在 report 中写入 `phases` 墙钟时间。
+    - 真实耗时/逐次延迟的权威口径 = 带 CLI 注入 `ts`（ns）的事件流 + ledger v2 `performance`（阶段/逐页）与 `attempts[].elapsed_ms`；`report.json` 不伪装提供计时。测试锁定：修改 `generated_at`/run_id/费用不改变 `report_hash`；attempt 事件与 ledger v2 正确归因 tokens/耗时。
+  - **D. 覆盖率分母显式化（coverage 分母重构的 additive 落地）**
+    - `coverage.json` 与 `report.json` 的 `coverage` 对象新增 additive `analyzed_ratio_bps`（`analyzed/eligible`，产品规格代码文件覆盖率口径）、`indexed_ratio_bps`（`indexed/eligible`）、`documented_ratio_bps`（`documented/eligible`，对应 `quality.coverage_warn_below` 既有告警口径）；分母统一为 eligible，三者不得混用；既有 count/数组字段与告警行为不变，新比例字段进入 `report_hash`。
+    - ADR-026 遗留的 `pages.planned` 语义 / `page_outcomes` 将 listed/blocked 细分的**破坏性** schema 重构不在本 ADR 内强行更名：现有 `page_outcomes` 已覆盖 planned/written/failed/preserved/manual/pending（测试锁定）；更细的 outcome 枚举会改变确定性报告哈希与下游消费者，需单独 ADR 与迁移方案，明确列入 `project-status.md` §7。
+- **实现落点**：`src/app/usecases/retry.mbt` 及新增 `attempt_events_test.mbt`；`scripts/record_model_run.mbtx`、`benchmarks/real_model_runs.schema.json`；`src/core/reporting/{coverage,report}.mbt` 及 `coverage_test.mbt`；相关既有测试期望按本 ADR 迁移（仅新增 ratio 字段/report hash 变化，不弱化断言）。
+- **影响面与迁移**：
+  - 规格变更：`product-spec.md` v1.6→v1.7（§8.5 报告契约、§9.1 覆盖率口径）、`system-architecture.md` v2.6→v2.7（§5.5 事件词汇、§5.6 产物契约、§8.2 指标口径、§12 SPEC-16）；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`docs/development-guide.md`、`README.md`。
+- **验收与不做**：
+  - 验收：L0/L1 覆盖 attempt 事件（成功/缓存命中/零用量）、ledger v2 对 fixture run-dir 的记录验证、coverage ratio/分母测试、report 哈希排除计时；`moon run scripts/gate.mbtx` PASS。
+  - 不做：不改 `api:spi@v2`/`api:session@v2` 既有字段；不把墙钟时间写入 `report.json`；不改变 `model.retry` 分类/重试上限/预算账本；不改变 warning 阈值口径；不做破坏性 page_outcomes 枚举重构（列入后续）。

@@ -523,6 +523,37 @@ fn aggregate_reasons(skips : Array[CoverageSkip]) -> Array[ReasonCount] {
 pub const COVERAGE_SCHEMA_VERSION : Int32 = 1
 
 ///|
+/// Safe basis-point ratio (0 when the denominator is 0), ADR-028.
+fn coverage_ratio_bps(numerator : Int32, denominator : Int32) -> Int32 {
+  if denominator <= 0 {
+    0
+  } else {
+    (numerator.to_int64() * 10_000L / denominator.to_int64()).to_int()
+  }
+}
+
+///|
+/// `analyzed / eligible` in basis points (ADR-028): the product-spec code-file
+/// coverage ratio. Denominated by the eligible snapshot set, 0 when empty.
+pub fn CoverageSummary::analyzed_ratio_bps(self : CoverageSummary) -> Int32 {
+  coverage_ratio_bps(self.analyzed, self.eligible)
+}
+
+///|
+/// `indexed / eligible` in basis points (ADR-028): the indexing ratio.
+pub fn CoverageSummary::indexed_ratio_bps(self : CoverageSummary) -> Int32 {
+  coverage_ratio_bps(self.indexed, self.eligible)
+}
+
+///|
+/// `documented / eligible` in basis points (ADR-028): the documented-evidence
+/// ratio used by `quality.coverage_warn_below` (denominator is eligible, not
+/// analyzed). Distinct from `analyzed_ratio_bps`.
+pub fn CoverageSummary::documented_ratio_bps(self : CoverageSummary) -> Int32 {
+  coverage_ratio_bps(self.documented, self.eligible)
+}
+
+///|
 /// Render `coverage.json` with a fixed field order (deterministic bytes).
 pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
   let mut out = "{"
@@ -602,7 +633,14 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
     first = false
     out = out + json_string(path.to_string())
   }
-  out + "]}"
+  out = out +
+    "],\"analyzed_ratio_bps\":" +
+    self.analyzed_ratio_bps().to_string()
+  out = out + ",\"indexed_ratio_bps\":" + self.indexed_ratio_bps().to_string()
+  out = out +
+    ",\"documented_ratio_bps\":" +
+    self.documented_ratio_bps().to_string()
+  out + "}"
 }
 
 ///|

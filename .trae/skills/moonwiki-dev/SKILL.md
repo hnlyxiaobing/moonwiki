@@ -7,10 +7,10 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 本技能是开发和评审的速查约束，不替代完整阅读。项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`；不要在其他路径维护副本。
 
-- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.6 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.6（受控基线，ADR-021/022/023/024/025/027）；冲突时以架构文档与 `docs/decisions.md` 为准。
+- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.7 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.7（受控基线，ADR-021/022/023/024/025/027/028）；冲突时以架构文档与 `docs/decisions.md` 为准。
 - **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（实现状态/证据以 `project-status.md` 为准；基线文档按 ADR-021 受控变更）。
 - **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
-- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010～027）。
+- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010～028）。
 
 ## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
@@ -51,7 +51,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 - 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留并记录 unknown（`release_unknown`，报告 `usage_accounting` 区分 committed/estimated/unknown，不静默当 0）；每次尝试都计入同一仓库预算。重试必须是“每次尝试一次 reserve/settle”，禁止一次预留内重试；per-run ledger 无全局单例。
 - 增量正确性以 manifest/fingerprint 为最终依据，**不得**用 git diff 或 commit 判断替代。
 - **模型响应缓存（architecture §7.3，已实现）**：真实 `generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭，dry-run 不挂载；位于用户 OS 缓存目录（不在仓库 `.moonwiki/cache/`），POSIX 0700/0600 owner-only、Windows 继承当前用户 ACL，拒绝缓存根内 symlink/reparse 路径；完整身份键包含 provider/规范化 endpoint/provider 参数/model/revision/schema/language/temperature/max_output_tokens/完整 messages/协议与脱敏策略版本（排除 transport `request_id`）；`put-if-absent` 冲突不覆盖并告警；损坏/版本不兼容/校验和不符按 miss + 固定 warning 回退；命中在 `BudgetLedger.reserve` 之前返回且 usage 归零（不重复计费），不改变计划/索引/覆盖口径。embedding 缓存仍未实现（v0.2）。
-- **真实模型运行记录（每次获授权真实运行必做）**：运行结束后用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 从 run 产物与操作者元数据生成并追加结构化记录；字段 schema 见 `benchmarks/real_model_runs.schema.json`（provider/model/language/planning/max-output/max-tokens/cache/strict_quality、源仓库/Git HEAD、usage/预算剩余、阶段与逐页耗时、重试/扣留、validation/strict validate、引用/覆盖/敏感统计）；如运行离线 validate/strict，将输出保存为 `<run-dir>/validation/validate_{plain,strict}.stdout.ndjson` 与 `.stderr.log` 以便 recorder 解析退出码与错误。记录用于后续预算校准与性能优化；不记录凭据，既有行只追加不覆盖。schema v1 的 token 仅为 run 级（`token_scope=run_total`），不得把平均值当作逐页 token。
+- **真实模型运行记录（每次获授权真实运行必做）**：运行结束后用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 从 run 产物与操作者元数据生成并追加结构化记录；字段 schema 见 `benchmarks/real_model_runs.schema.json`（provider/model/language/planning/max-output/max-tokens/cache/strict_quality、源仓库/Git HEAD、usage/预算剩余、阶段与逐页耗时、重试/扣留、validation/strict validate、引用/覆盖/敏感统计）；如运行离线 validate/strict，将输出保存为 `<run-dir>/validation/validate_{plain,strict}.stdout.ndjson` 与 `.stderr.log` 以便 recorder 解析退出码与错误。记录用于后续预算校准与性能优化；不记录凭据，既有行只追加不覆盖。schema v1 的 token 仅为 run 级（`token_scope=run_total`）；schema v2（ADR-028）由 `model.attempt.start`/`model.attempt` 事件提供 `attempts[]` 与 `pages[].token_usage`（缓存命中 attempt=0 零 token、失败固定 error 分类、compact_min_chars 从 state 读取），旧 v1 记录保持可读；仍不得在无 attempt 事件时把平均值当作逐页 token。
 - 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。确定性产物（canonical JSON、报告哈希、bench 输出）不得包含时间戳/run ID/事件顺序/估算费用。
 
 ## 交付门禁（每任务硬性）
@@ -110,7 +110,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 ## 文档与技能同步
 
 - `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
-- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.6 / `system-architecture.md` v2.6 为现行受控基线；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
+- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.7 / `system-architecture.md` v2.7 为现行受控基线；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
 - `docs/tasks/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
 - 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
 - 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、`SKILL.md` 与代码注释中的引用。

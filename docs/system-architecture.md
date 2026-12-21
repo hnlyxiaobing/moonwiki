@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.6（受控基线，替代 v2.5） |
+| 文档版本 | v2.7（受控基线，替代 v2.6） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.6 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.7 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-027（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-028（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -330,7 +330,7 @@ ProgressSink / CancellationToken:
   - **人类状态通道**：stderr 里程碑行（`--no-progress` 可关、`--json` 隐含关闭、无 ANSI/光标控制，`elapsed`/ETA 由 CLI 注入时钟计算）；
   - **机器事件通道**：`--json` stdout NDJSON，CLI 注入 `ts` 并保证同 run `seq` 单调；
   - **持久化报告**：`report.json` 确定性产物，不含墙钟时间/run ID 依赖的哈希字段。
-- 事件词汇使用既有 `RunEventPayload`（`Stage`/`Metric`/`Text`/`Error`）+ 稳定 kind：`generate.phase.start/done`、`generate.metric`、`page.start/done/failed`、`model.retry/failed`、`index.export.start/done/progress` 等；新增事件/可选字段属于同一 major 兼容扩展。
+- 事件词汇使用既有 `RunEventPayload`（`Stage`/`Metric`/`Text`/`Error`）+ 稳定 kind：`generate.phase.start/done`、`generate.metric`、`page.start/done/failed`、`model.attempt.start`、`model.attempt`、`model.retry/failed`、`index.export.start/done/progress` 等；新增事件/可选字段属于同一 major 兼容扩展。`model.attempt.start`/`model.attempt`（ADR-028）以 Text 固定键值记录每次模型尝试的 page/attempt/token 用量/finish/cache/error（缓存命中为 attempt=0、cache=hit、tokens=0），只含固定标签与数字，不含 prompt/response/凭据。
 - 进度事件可按页限流/合并；**模型 usage、预算、页面终态、校验、错误和 run/stage 终态事件不可丢弃**；NDJSON 慢消费者使用有界队列与背压，关键事件写失败必须进入可诊断失败。
 - 每条可操作告警在 stderr 恰好打印一次（`cli/warnings.mbt` 单点渲染）；逐条敏感 finding 属 InternalOnly，只保留 `report.json` 的聚合计数。
 
@@ -341,7 +341,7 @@ ProgressSink / CancellationToken:
 | `wiki/*.md` | 树形路径页面（`overview/`、`architecture/`、`layers/`、`flows/`、`api/`、`modules/`、`index/other-modules/`、信号页等）；frontmatter 固定 9 字段（title/slug/order/generated_at/commit/model/language/confidence/sources）；`generated_at` 当前为确定性占位 `1970-01-01T00:00:00Z`，`commit` 无 commit 快照写 `local-directory-no-commit` |
 | `wiki/SUMMARY.md`、`wiki.md`、目录索引页 | 均由同一 PagePlan 和已接受 IR 生成；`wiki.md` 仅 `--single-file`；单文件保留目录、全部已接受页面、图与引用 |
 | `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令 |
-| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence、token/usage_accounting、校验、警告分组、覆盖率、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；当前 `phases` 计数为 0（真实耗时仅在终端/事件） |
+| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
 | `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（当前为优先级代理）、budget_pages、contracted |
 | `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；只含可安全提交的确定性状态 |
 | `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
@@ -349,7 +349,7 @@ ProgressSink / CancellationToken:
 | `index/bm25/` | 私有确定性格式（manifest/docs/postings），可演进；公共 JSONL/manifest 兼容承诺不变；随发布事务原子写入 |
 | `mkdocs.yml`、`vectors.sqlite` | **当前不产出**；向量文件属 v0.2（ADR-001） |
 
-所有 JSON/JSONL 使用 UTF-8、LF、稳定键序和稳定集合顺序；正文允许模型波动，schema、计划、索引和覆盖率的确定性哈希不包含时间戳。确定性报告不含墙钟时间，因此当前报告中的 `generated_at`/`phases` 为占位值，真实耗时只出现在终端状态行与运行事件中（见 project-status 已知偏差与待决问题）。
+所有 JSON/JSONL 使用 UTF-8、LF、稳定键序和稳定集合顺序；正文允许模型波动，schema、计划、索引和覆盖率的确定性哈希不包含时间戳。确定性报告不含墙钟时间，因此 `generated_at` 保持确定性占位，真实耗时只出现在终端状态行、带 `ts` 的运行事件与由事件派生的 ledger v2（ADR-028；报告不声称提供计时）。
 
 ---
 
@@ -515,8 +515,9 @@ flowchart LR
 | 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | L3 评测工具存在；真实结果 `unverified` |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
 | 覆盖 | 全仓/范围内图分析率 | `graph_analyzed / eligible_*` | **未按独立指标输出**（见 project-status 待决） |
-| 覆盖 | 索引率 | `indexed / eligible_scope` | 已输出（coverage.json） |
-| 覆盖 | 文档证据覆盖率 | 被接受页面事实证据实际引用的 eligible 文件比例，单独报告 | 部分体现为 coverage `documented`；未按完整口径独立验证 |
+| 覆盖 | 代码文件覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
+| 覆盖 | 索引率 | `indexed / eligible`（`indexed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
+| 覆盖 | 文档证据覆盖率 | 被接受页面事实证据实际引用的 eligible 文件比例（`documented / eligible`，`documented_ratio_bps`）；与 analyzed 分母同为 eligible 但不得混用 | 已输出 additive 比例；与 `quality.coverage_warn_below` 告警口径一致；真实质量分布未验证 |
 | 覆盖 | 包可见性 | `(deep + thin + listed) / recognized = 100%` | 已实现并输出 |
 | 性能 | 冷/暖启动、更新时间 | 墙钟 p50/p95；分阶段列明 | 离线基准存在；真实仓库/模型未测 |
 | 资源 | RSS、磁盘、文件数 | M 档峰值 ≤2 GiB；拒绝/降级有原因 | 未实测 |
@@ -672,9 +673,10 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-12 | auto 页数只按 eligible 文件数取 10/18/25，无法判断内容与仓库结构 | 已解决（可选，ADR-023）：显式 `--planning llm` 做一次有界编辑规划选择候选知识单元，系统校验/规范化/确定性展开并保持可见性/预算/收缩不变量；持久计划结构匹配复用；失败回退确定性；默认 deterministic 与报告字节/hash 不变；真实模型规划效果 `unverified` |
 | SPEC-13 | 真实模型验证暴露提示词与严格 schema 对 `paragraph.evidence_ids` 矛盾、`--lang` 未进入提示词、`malformed-json` 无字段级诊断 | 已解决：ADR-024 块字段契约单一真源 + 精确 `paragraph.evidence_ids`→`claim(fact)` 受限规范化与 warning + 语言化 style constraint/必需章节标题 + 内容无关诊断与定向修复；预算估算系数/阈值保持 ADR-022 待复跑数据另议 |
 | SPEC-14 | 清单单文件上限在过滤前对全部上报文件生效，IDE 生成的 repowiki 元数据（`.qoder/**`）使自跑/真实运行因单文件超限失败 | 已解决：ADR-025 将 `max_file_bytes` 明确为只约束 eligible 文件的读取上限（仓库级文件数/总字节仍覆盖全部上报文件）；`.qoder` 归入 tooling 证据跳过列表，本仓库 `.moonwiki.toml` 以 `repository.exclude = [".qoder/**"]` 收窄；product-spec v1.5 |
+| SPEC-16 | ledger v1 仅 run 级 token、缺少逐页/逐次归因；报告计时语义与 coverage 分母歧义（analyzed/eligible 与 documented/eligible 混用） | 已解决（ADR-028）：`model.attempt.start`/`model.attempt` 事件 + ledger schema v2（attempts/pages.token_usage/compact_min_chars，v1 保持可读）；report 保持确定性不含墙钟、计时权威在事件+ledger v2；coverage JSON/report 新增 analyzed/indexed/documented_ratio_bps（分母 eligible）；破坏性 page_outcomes 细分留待独立 ADR；product-spec v1.7 / system-architecture v2.7 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.6 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.7 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
 
 ---
 

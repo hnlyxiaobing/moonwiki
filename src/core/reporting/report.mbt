@@ -2241,7 +2241,7 @@ fn coverage_json(summary : CoverageSummary) -> String {
   out = out +
     ",\"documented_ratio_bps\":" +
     summary.documented_ratio_bps().to_string()
-  out + "]}"
+  out + "}"
 }
 
 ///|

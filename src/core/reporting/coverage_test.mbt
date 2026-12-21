@@ -305,3 +305,20 @@ test "ADR-028 coverage ratios expose explicit eligible denominators" {
     msg="coverage JSON exposes documented ratio: " + json,
   )
 }
+
+///|
+test "ADR-028 coverage JSON with documented files is valid JSON" {
+  let input = @reporting.CoverageInput::make([path("src/lib.mbt")], []).with_documented([
+      path("src/lib.mbt"),
+    ],
+  )
+  let summary = match
+    @reporting.CoverageSummary::from_input(sample_snapshot(), input) {
+    Ok(value) => value
+    Err(e) => abort("fixture: coverage rejected: " + e.message())
+  }
+  let parsed = @json.parse(summary.to_json()) catch {
+    e => abort("coverage JSON must parse: " + e.to_string())
+  }
+  let _ = parsed
+}

@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.7 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.7 与 `system-architecture.md` v2.7 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-028。
+本文是 [system-architecture.md](system-architecture.md) v2.7 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份由系统强制注入与覆盖率 JSON 序列化修复）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.7 与 `system-architecture.md` v2.7 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-030。
 
 ## 1. 生成流水线（现行）
 

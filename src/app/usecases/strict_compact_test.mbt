@@ -364,3 +364,79 @@ test "ADR-027 en architecture at 8192 keeps the full 8000-char contract" {
     msg="a 6000-char en architecture page still fails the full 8000-char contract as advisory",
   )
 }
+
+///|
+/// Model returns a fabricated `page_id`; the system must normalize the IR to
+/// the planned page identity so state/compact lookup and strict validate work.
+struct WrongIdArchModel {
+  caps : @spi.ModelCapabilities
+}
+
+///|
+impl @spi.ModelProvider for WrongIdArchModel with fn capabilities(
+  self : WrongIdArchModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for WrongIdArchModel with fn[T : @spi.CancellationToken] complete(
+  self : WrongIdArchModel,
+  request : @spi.ModelRequest,
+  cancel : T,
+) -> Result[@spi.ModelResponse, @spi.SpiError] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let _ = self
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  let body = compact_arch_json_page(user, 1500).replace_all(
+    old="\"page_id\":\"widget\"",
+    new="\"page_id\":\"model-made-id\"",
+  )
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+test "ADR-030 system overrides a model-supplied page_id in the IR sidecar" {
+  let model = WrongIdArchModel::{ caps: caps_with_output_tokens(0), }
+  let services = @usecases.Services::make(
+    compact_arch_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      compact_options("zh", 8_192, true),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "model page id is normalized",
+  )
+  let mut found = false
+  for page in report.pages {
+    if page.page_id == "widget" {
+      found = true
+      match page.ir_json {
+        Some(ir) =>
+          assert_true(
+            ir.contains("\"page_id\":\"widget\"") &&
+            !ir.contains("model-made-id"),
+            msg="IR page_id is normalized to the plan identity: " +
+              ir[:200].to_owned(),
+          )
+        None => ()
+      }
+    }
+  }
+  assert_true(found, msg="widget page generated")
+}

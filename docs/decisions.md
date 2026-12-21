@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.7 与 [system-architecture.md](system-architecture.md) v2.7（ADR-021/022/023/024/025/027/028 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.7 与 [system-architecture.md](system-architecture.md) v2.7（ADR-021/022/023/024/025/027/028 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -827,3 +827,36 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：L0/L1 覆盖 attempt 事件（成功/缓存命中/零用量）、ledger v2 对 fixture run-dir 的记录验证、coverage ratio/分母测试、report 哈希排除计时；`moon run scripts/gate.mbtx` PASS。
   - 不做：不改 `api:spi@v2`/`api:session@v2` 既有字段；不把墙钟时间写入 `report.json`；不改变 `model.retry` 分类/重试上限/预算账本；不改变 warning 阈值口径；不做破坏性 page_outcomes 枚举重构（列入后续）。
+
+## ADR-029：G-MODEL 有界并发——多进程隔离 worker 与确定性归并（设计裁决；本轮不启用运行时并发）
+
+- **日期**：2026-12-21
+- **状态**：已采纳为**设计裁决**（实现待后续独立变更；本轮保持串行，不新增无效 `--concurrency`，不修改 `api:spi@v2`；不改变现行规范目标/现状，故不递增基线版本）
+- **背景**：ADR-019 将 G-MODEL 并发记为 BLOCKED：当前 provider/HTTP/模型缓存桥是同步实现，单进程单 event loop 下不得在 async 上下文调用，Windows 嵌套会 fail-fast `0xc0000409`；`--concurrency` 因此未启用，真实/离线吞吐均为串行。用户要求本轮产出 G-MODEL 并发 ADR 设计，决定实现路线或调整性能目标，但不得修改运行时并发或添加无效参数。
+- **第一性原理与选项**：
+  - **A. 把 provider/HTTP/缓存桥整体改成 async**：改动跨 `platform/model_*`、`platform/local/network/model_cache` 与所有调用点，Windows/libuv 下仍有嵌套风险；需要重写同步桥契约与全部 provider 测试，风险高且不能保证确定性归并。保留为长期可能方向，不作为首发路线。
+  - **B. 进程内多线程共享同步桥**：仍共享同一 OS 进程运行时与可能的事件循环/回调状态，无法从结构上排除 Windows fail-fast；预算账本/缓存/进度事件还需粗粒度锁，失败面更大。排除。
+  - **C（采纳）：多进程隔离 worker + 父进程确定性归并**。每个 page 任务在独立 worker 进程中执行“加载证据上下文 → 同步 provider 调用（含每回合 reserve/settle 额度校验）→ 解析/模板/渲染/校验”或在父进程做纯校验；worker 进程内没有 async event loop，单线程同步 HTTP/缓存桥与现状完全一致，从结构上规避嵌套 fail-fast；父进程继续拥有计划、DAG、预算、事件、发布事务与 state 的权威。
+- **设计契约（实现时必须满足）**：
+  1. **进程与入口**：引入独立内部 worker 入口（建议 `mw __worker` 或独立二进制/子命令，仅由父进程按绝对路径与环境变量拉起，不进入普通用户文档/稳定性承诺；不得把凭据写入 argv/文件/日志，仅经继承环境变量传递）。worker 与 cli/api 的依赖方向遵守架构 §4.1：worker 入口只调用 `api`；调度/归并留在 app/runner 与 cli 边界。
+  2. **任务切分与隔离**：并发单位是单页生成任务（含其自适应回合与网络重试）；编辑规划（`--planning llm`）仍在父进程串行执行一次，不并行；合成页/确定性页不进入 worker。默认 `--concurrency 1`（串行、与现状等价），opt-in `--concurrency N` 上限 4，显式参数 >4 夹到 4；无 `--concurrency` 时不得改变任何字节/哈希/事件顺序。
+  3. **预算账本纪律**：预算权威只在父进程 per-run `BudgetLedger`。每个 worker 尝试前由父进程 `reserve(worst_case)`；worker 返回实际 usage 后父进程 `settle(actual)`；worker 崩溃/超时/取消/无 usage 响应必须 `release_unknown` 记入 `unknown_attempts/unknown_reserved_*`，不得静默记 0。每个自适应回合与网络重试仍是独立 reserve/settle；父进程对在途任务预留上限求和，保证不超 `--max-tokens`/`--max-cost`（预算不足时不再派发新任务）。
+  4. **确定性归并**：页面结果、报告页面顺序、报告哈希、导航/索引/state 写入顺序仍按确定性 Plan 顺序生成，与 worker 完成顺序无关；`report_hash`/state 字节与同模型输出下的串行运行一致。CLI 事件的 `seq` 由父进程单调分配；worker 局部事件通过 IPC 上报后由父进程重排/合并，模型 usage、页面终态、校验、错误等关键事件不可丢弃；允许耗时/事件时序不同（它们本就不进入 report_hash）。用户级模型缓存仍以共享缓存目录 + `put-if-absent` 语义写入，父/子进程并发写入冲突只告警不覆盖，命中不重复计费（ADR-022/§7.3 既有规则不变）。
+  5. **失败、取消与收敛**：单页失败/扣留只终结该页（ADR-026 失败隔离），不影响其它 worker 或根 overview；用户取消（一级/二级）先停止派发，再等待有限收尾，超时则终止 worker 并把未返回任务记为取消/unknown；崩溃/超时的在途任务最多有限重派一次（可配置，默认 0：直接按页面失败记录并保留原因为 `worker-crashed`/`worker-timeout`），不无限重试。
+  6. **Windows 安全**：父进程是唯一 async 上下文；worker 是独立 OS 进程，内部只运行既有同步桥，不允许 worker 再创建 event loop/嵌套 async HTTP；新增 Windows 回归测试覆盖“父 async + N 个同步 provider worker”不触发 fail-fast，覆盖 worker 崩溃/超时/取消后的账本与发布一致性。
+  7. **验证与启用边界**：先以 Replay/Recording 假实现验证“串行 vs 并发 report 字节/哈希/state 完全一致、预算总账一致、事件关键项一致、故障/取消/崩溃恢复一致”，再用 2/4 并发做真实模型对照（需单独授权与预算上限，写入 ledger v2 的 attempts/timing）；只有离线契约测试 + 真实对照通过后才考虑把默认值从 1 调整；任何回归可立即回到 `--concurrency 1`。
+  8. **性能目标口径**：product-spec §9.1 与 architecture §8.1 的目标不变；并发潜在收益（M 档 p50）在实现与真实测量前仍为 `unverified`，不得以设计文档宣称收益；若后续实现仍不能接近目标，需另立 ADR 调整性能目标而非伪造数据。
+- **影响面与不做**：本 ADR 仅记录设计与边界；本轮不新增 `--concurrency`、不新增 worker 进程代码、不改 `platform/model_*`/缓存/HTTP/预算实现、不改 `api:spi@v2` 与 `api:session@v2`。实现时需新增 L0/L1 契约测试与 Windows fail-fast 回归，并同步 `project-status.md` §6/§7 与架构 §8.1 状态。
+
+## ADR-030：页面身份由系统强制注入 IR 与报告覆盖率 JSON 序列化修正（ADR-027/ADR-028 缺陷修复）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（缺陷修复，不改规范条款/基线版本）
+- **背景（真实诊断运行）**：阶段 2 首次连接用户配置的 Ark `doubao-seed-2.1-pro` 时，3 包夹具在默认 30s/180s 请求超时下全部 `retryable_timeout`（0 committed tokens）；改用小型 1 页诊断夹具（`diag_small`，`--max-output-tokens 2048`）后生成成功（1 page accepted，input 2990/output 2999 tokens），但暴露两个缺陷：① 模型返回的 PageIr `page_id` 为 `"diag-small-architecture"` 而非计划身份 `"overview"`，系统原样写入 IR 侧车，导致 state 按 page_id 查找 `compact_min_chars`/可用源数失败，`mw validate --strict` 回退完整 1500 契约（正文 932 chars）并 exit 6，ADR-027 的 compact provenance 失效；② ADR-028 的 `report.coverage` 序列化在对象结束前多写一个 `]`，使 `report.json` 不是合法 JSON（既有 L0 测试未对完整 report JSON 做解析）。
+- **第一性原理**：页面身份、树路径、模板与状态 provenance 属于系统控制面；模型只填内容，不得改变 `page_id`，IR 侧车/校验/state 必须共享同一系统身份。可提交/机器消费的 JSON 必须始终可被严格解析器解析，序列化修复须配解析级回归而非字符串片段断言。
+- **裁定**：
+  1. `process_page_output` 在 `apply_page_template` 后强制把 IR `page_id` 归一为 `page_plan.page_identity()`（用 `PageIr::from_blocks` 重建；重建失败按 `page-id` 原因扣留整页）。不采用/不回显模型提供的 page_id；正常正文/渲染字节不变，历史测试夹具中固定写 `"overview"` 的 IR 侧车会被归一为计划身份（测试期望如受影响按本 ADR 迁移）。
+  2. 修正 `report.mbt` `coverage_json` 多余的 `]`；在 `core:reporting` 测试包引入 `moonbitlang/core/json`，新增 L0 测试用 `@json.parse(report.to_json())` 与 `@json.parse(coverage.to_json())` 验证完整 JSON 合法且含 ADR-028 ratio 字段。
+  3. 预算记账：诊断运行消耗 5,989 committed tokens + 260 unknown_reserved tokens（另有 212 tokens 的直接 HTTP 端点探针，不计入 ledger）全部计入本轮 Q1 1,500,000 硬上限；因修复前 report.json 非法无法由 recorder 解析，该诊断 run 不写入 ledger，在 project-status §4 与后续 ledger notes 中披露。
+- **实现落点**：`src/app/usecases/generate.mbt`、`src/core/reporting/report.mbt`、`src/core/reporting/{report_test,coverage_test}.mbt`、`src/core/reporting/moon.pkg`、`src/app/usecases/strict_compact_test.mbt`（`WrongIdArchModel` 回归验证系统覆盖模型 page_id 且 compact 契约生效）。
+- **验收与不做**：`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS；不改 `api:spi@v2`、PageJson schema、协议 token、报告字段顺序之外的正常内容；不信任模型 page_id，不因模型输出回显任意字符串。

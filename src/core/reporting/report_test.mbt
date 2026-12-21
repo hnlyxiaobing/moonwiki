@@ -677,3 +677,19 @@ test "usage accounting serializes committed/estimated/unknown and is excluded fr
       assert_true(e.message().contains("unknown_attempts"), msg=e.message())
   }
 }
+
+///|
+test "ADR-028 report serialization is valid JSON with coverage ratios" {
+  let report = base_report()
+  let json = report.to_json()
+  let parsed = @json.parse(json) catch {
+    e => abort("report JSON must parse: " + e.to_string())
+  }
+  let _ = parsed
+  assert_true(
+    json.contains("\"analyzed_ratio_bps\"") &&
+    json.contains("\"indexed_ratio_bps\"") &&
+    json.contains("\"documented_ratio_bps\""),
+    msg="coverage ratios are serialized: " + json,
+  )
+}

@@ -3495,6 +3495,23 @@ fn process_page_output(
     Ok(value) => value
     Err(e) => return Err("template: " + e.message())
   }
+  // The system owns page identity (ADR-027/ADR-030): a model-supplied PageIr
+  // page_id is never trusted; normalize the sidecar/template IR to the planned
+  // page identity so state lookup, compact contract provenance and validate
+  // agree for every kind of model output.
+  let ir = if ir.page_id() == page_plan.page_identity() {
+    ir
+  } else {
+    match
+      @document.PageIr::from_blocks(
+        page_plan.page_identity(),
+        ir.confidence(),
+        ir.blocks().to_owned(),
+      ) {
+      Ok(value) => value
+      Err(e) => return Err("page-id: " + e.message())
+    }
+  }
   let (initial_markdown, render_context) = match
     render_ir_page(ir, snapshot, evidence, options, page_plan, resolver) {
     Ok(value) => value

@@ -8,3 +8,7 @@ import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "hnlyxiaobing/moonwiki/src/core/model",
 }
+
+import {
+  "moonbitlang/core/json",
+} for "test"

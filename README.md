@@ -18,7 +18,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 - **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；`update`（以及 `generate --scope changed`）只重生成受影响页（厚包拆分下改一个子目录只重生成对应子页），无变化 0 次模型调用；保留人工修改并标记待复核（`needs_review` / `pending_regeneration` / 报告 warnings），`mw validate` 失败时给 `mw update --force` 提示，`--force` 可覆盖；旧协议 state（`page-json@1` / `page-json@1+citation-render@1` / `markdown-fallback@1`）无人工修改时自动全量重生成并告警，存在人工修改时须显式 `--force`（否则 exit 2，模型 0 调用、人工内容保留）。
 - **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
-完整的产品与架构论证见 [docs/product-spec.md](docs/product-spec.md) 与 [docs/system-architecture.md](docs/system-architecture.md)。
+现行规范基线为 [docs/product-spec.md](docs/product-spec.md) v1.1 与 [docs/system-architecture.md](docs/system-architecture.md) v2.1（ADR-021 受控重基线）；当前状态、已知限制与 `unverified` 清单只维护在 [docs/project-status.md](docs/project-status.md)。
 
 ## 架构一览
 
@@ -247,7 +247,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 ### 范围与页数
 
 - `--max-pages <n|auto>`：页数硬上限；`auto` 按 eligible 文件数分档取 10（≤500）/ 18（≤5,000）/ 25（>5,000），所有取值最终封顶 30；页面少于 6 页时输出 “content may be insufficient” 警告。
-- `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；`changed` 目前降级为 `auto` 并显式告警；`all` 必须配合 `--allow-large-repo`。
+- `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；`changed` 走 state 驱动增量引擎（需已有可信旧 state，缺/损坏 exit 2；无变化 0 调用；输出固定 `wiki`、不接受 `--single-file`）；`all` 必须配合 `--allow-large-repo`。
 - `--package <glob>` / `--exclude-package <glob>`：在 `auto` 基础上强制纳入/排除包；排除优先；`update` 同样支持。`--include` / `--exclude` 追加 inventory 过滤规则（仅 `generate` CLI）。
 - `--allow-large-repo`：仅 CLI 显式参数可放宽仓库上限（仓库配置只能收窄）；默认上限 50,000 文件 / 1 GiB，放宽到 1,000,000 文件 / 2,147,483,647 字节（Int32 上限）。规划收缩未传 `--allow-partial` 时返回 exit 4。
 - `update` 不支持 `--out`、`--max-pages`、`--single-file`、`--include`、`--exclude`、`--source-links`；输出固定为当前目录的 `wiki/`，`project.max_pages` 等仓库配置仍会生效。
@@ -269,6 +269,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0；`scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分。
+- 模型响应缓存/`--no-cache`、embedding 缓存、`mkdocs.yml` 与 `vectors.sqlite` 当前未实现；`manual_edit_preserved` 无独立报告字段（以 `needs_review`/`pending_regeneration`/warnings 表达）；`doctor` 仅离线检查，不检查模型连通性或磁盘容量。
 - 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；根清单仓库不额外产出独立 Architecture 页；**厚包确定性拆页** `modules/<pkg>/<seg>` 与 thin 阈值配置化按 ADR-013 落地，拆页阈值固定常量、按一级子目录而非符号簇；被排除 product 包生成系统合成“其他模块索引”页并使 `package_visibility.listed` 达到 100%，未传 `--allow-partial` 且计划收缩时仍 exit 4）；文档信号页优先级低、收缩先丢子页再丢信号页；C2 系统图主图已落地（Architecture/Module/Layer/Flow/Api 锚定章节、真实 chunk 证据、模型图为补充、Architecture 缺带证据锚定图由 `contract_missing_system_diagram` 阻断）。空壳页由 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计 + 源码引用占比门禁（默认 60%，包身份页聚合，文档信号页/纯文档作用域/有效引用<10 豁免，未达阈值 exit 6 不发布；`mw validate --strict` 同口径复跑）；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。单个非法 Mermaid 走单图降级；其余解析错误、臆造 evidence id 或降级后不满足契约仍扣留。`--source-links remote` 支持显式 `--source-base`（非 Git 无 commit/缺失 base exit 2，validate 离线复跑）。`--scope changed` 为真实增量范围（generate/update 共用 state 驱动增量引擎，缺可信 state exit 2、无变化 0 调用）。
 - 引用审计已知边界：`mw validate` 优先读取 state `citation_policy` 构造 resolver，旧 state 缺字段时按形状推断回退并输出 warning，混合/不可重建形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接；正文出现裸 evidence id 或 `#L<digit>` 形状触发 `citation_id_leaked`（保守明文扫描）；审计不单独强制页首/节末来源行存在（逐 block 可见来源+全局覆盖为准，ADR-017）；手工修改删改引用时 validate exit 6 并提示 `mw update --force` 恢复。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用。审计性能已加 release 微基准（200 blocks/1000 与 2000 evidence 池约 152.9ms/246.2ms），超长页与真实模型误报率未验证。
@@ -333,7 +334,7 @@ moon bench
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；代理/CA 的真实网络分支仍未验证 |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
 | M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.6 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，2026-12-16；上一版本 0.1.5）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
-| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛与 L4 离线基准 | L0～L3、ADR-010、ADR-012 已完成；厚包拆分/长文档分块/结构图强编排部分完成；L4 离线基准与阈值门禁已完成，真实 3 仓库基准待授权，详见 [项目状态](docs/project-status.md) |
+| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目） | P0 与 P1 收敛已完成（离线）；L4 离线基准与阈值门禁已完成；真实模型/3 仓库基准与 G-MODEL 并发待授权/另立 ADR，详见 [项目状态](docs/project-status.md) |
 | 下一步 | GitHub Release 标签/附件发布（推送 tag 自动上传；三平台构建 dry run 已通过）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证

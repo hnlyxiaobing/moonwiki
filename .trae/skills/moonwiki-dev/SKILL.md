@@ -1,16 +1,16 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012/013–020）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
+description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012/013–021）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
 ---
 
 # MoonWiki 开发规则（项目技能）
 
 本技能是开发和评审的速查约束，不替代完整阅读。项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`；不要在其他路径维护副本。
 
-- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.0 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.0；冲突时以架构文档为准。
-- **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（架构 §14 是 2026-12-12 历史快照）。
+- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.1 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.1（受控基线，ADR-021）；冲突时以架构文档与 `docs/decisions.md` 为准。
+- **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（实现状态/证据以 `project-status.md` 为准；基线文档按 ADR-021 受控变更）。
 - **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
-- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012、013～020）。
+- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012、013～021）。
 
 ## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
@@ -99,13 +99,13 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
   - 警告是否被忽略或压制（`moon check --deny-warn` 是唯一口径）；
   - Recording/Replay 的 miss、重复消费、脚本耗尽是否显式失败。
 - 测试期望变更审计：若 diff 改/删既有断言或夹具期望，必须追问是否在用改测试掩盖缺陷；未经任务书或规格依据的期望变更一律按 blocker。
-- 文档一致性：行为变化是否同步 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化是否同步 `AGENTS.md`、`development-guide.md`、README 与 `SKILL.md`；是否出现越过 `project-status.md` §5/§6 的对外承诺；冻结文档是否被改动。
+- 文档一致性：行为变化是否同步 `wiki-generation-design.md` 与 `project-status.md`；门禁/工作流变化是否同步 `AGENTS.md`、`development-guide.md`、README 与 `SKILL.md`；是否出现越过 `project-status.md` §5/§6 的对外承诺；规范级变更是否经 ADR 并同步基线版本与条款（不得把未实现/未验证写成现状）。
 - 评审只产出 `review.md`；不修改源码；不更新任务板或任务书。
 
 ## 文档与技能同步
 
 - `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
-- 规范变更先评审并记入 `docs/decisions.md`；冻结文档（`product-spec.md`、`system-architecture.md`、`moonwiki-application.md`）不随代码修改。
+- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.1 / `system-architecture.md` v2.1 为现行受控基线；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
 - `docs/tasks/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
 - 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
 - 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、`SKILL.md` 与代码注释中的引用。

@@ -20,7 +20,7 @@
 
 ## 更新摘要
 
-本次更新把 ADR-022 的行为变化纳入现有参考：`generate` 与 `update` 新增 `--strict-quality` 标志；自动页数上限收缩和 `--dry-run` 预览不再返回退出码 4，只有显式 `--max-pages <n>` 且未传 `--allow-partial` 的收缩才返回 4；用户级可信配置新增 `model.max_output_tokens`（256..16384），用于声明 provider 真实输出能力并影响契约驱动的单页输出预算。
+本次更新把 `product-spec.md` v1.1 的文档职责约定纳入现有参考：产品说明书不再重复完整 CLI 参数表、配置默认值与运维细节，只保留契约级命令清单、关键参数、退出码、配置文件信任域与版本规划；详细参数、默认值、配置键、产物布局、反馈通道、发布流程与维护恢复统一维护在 `operations-and-release.md`。外部文档不得继续从 `product-spec.md` 逐字复制参数列表，而应以 `operations-and-release.md` §2～§4 为真源同步刷新，避免再次漂移。
 
 ## 目录
 
@@ -144,8 +144,6 @@ Doctor --> MapExit
 - 未知子命令返回解析错误，最终映射为退出码 2。
 - `--no-progress` 同时出现在 `GenerateFlags` 与 `UpdateFlags` 中，用于关闭人类可读状态通道。
 - `--output-format` 同时出现在 `GenerateFlags` 与 `UpdateFlags` 中，默认值为 `json`，其合法取值在 API 边界由 `OutputFormat::parse` 校验。
-- `--strict-quality` 同时出现在 `GenerateFlags` 与 `UpdateFlags` 中，用于把完整性软质量与源码引用占比门禁从告警升级为阻断发布。
-- `--max-output-tokens` 同时出现在 `GenerateFlags` 与 `UpdateFlags` 中，覆盖契约驱动的单页输出预算；未设置时由 DocKind 字数、语言与 JSON 结构开销派生，并受可信用户配置 `model.max_output_tokens` 约束。
 
 **本节来源**
 - [args.mbt:6-221](file://src/cli/args.mbt#L6-L221)
@@ -153,8 +151,6 @@ Doctor --> MapExit
 - [args.mbt:359-362](file://src/cli/args.mbt#L359-L362)
 - [args.mbt:544-550](file://src/cli/args.mbt#L544-L550)
 - [args.mbt:658-661](file://src/cli/args.mbt#L658-L661)
-- [args.mbt:668-669](file://src/cli/args.mbt#L668-L669)
-- [args.mbt:726-727](file://src/cli/args.mbt#L726-L727)
 - [args.mbt:794-800](file://src/cli/args.mbt#L794-L800)
 - [output_format.mbt:17-29](file://src/core/document/output_format.mbt#L17-L29)
 
@@ -303,7 +299,7 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 
 #### 用户级配置
 
-用户级可信配置位于用户主目录下的 `.moonwiki/config.toml`，Windows 对应 `%USERPROFILE%\.moonwiki\config.toml`。它只接受以下五个键：
+用户级可信配置位于用户主目录下的 `.moonwiki/config.toml`，Windows 对应 `%USERPROFILE%\.moonwiki\config.toml`。它只接受以下四个键：
 
 | 配置键 | 说明 |
 | --- | --- |
@@ -311,7 +307,6 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 | `model.model` | 模型名称 |
 | `model.base_url` | 模型 API 地址 |
 | `model.token_env` | 保存 Token 的环境变量名 |
-| `model.max_output_tokens` | 声明 provider 的真实输出上限，取值 256..16384 |
 
 优先级顺序为：
 
@@ -322,19 +317,12 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 
 平台会依次探测 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`MOONWIKI_API_KEY`、`ANTHROPIC_API_KEY`、`GEMINI_API_KEY`、`AZURE_OPENAI_API_KEY`。只有命令行显式传入 `--token-env` 时，该变量名才可能回退为远程 Git 凭据；用户级配置或平台推断的名称不会自动复用，避免把模型 API Key 发送给 Git 远端。
 
-`model.max_output_tokens` 是可信能力声明，不是每运行次数的硬配额。它参与契约驱动的单页输出预算推导：当 provider 未声明输出能力时，不再按 2048 硬上限猜测；已知能力与 `--max-output-tokens` 共同约束自适应恢复与有界恢复尝试。写入时由 `mw config --user set model.max_output_tokens <value>` 强制校验为 256..16384 的整数，否则返回退出码 2。
-
 **本节来源**
 - [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
 - [user_config.mbt:20-29](file://src/cli/user_config.mbt#L20-L29)
-- [user_config.mbt:74-98](file://src/cli/user_config.mbt#L74-L98)
-- [user_config.mbt:127-151](file://src/cli/user_config.mbt#L127-L151)
 - [user_config.mbt:150-186](file://src/cli/user_config.mbt#L150-L186)
 - [user_config.mbt:188-253](file://src/cli/user_config.mbt#L188-L253)
-- [user_config.mbt:222-231](file://src/cli/user_config.mbt#L222-L231)
-- [user_config.mbt:264-273](file://src/cli/user_config.mbt#L264-L273)
 - [user_config.mbt:306-455](file://src/cli/user_config.mbt#L306-L455)
-- [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 
 ### 退出码映射层
 
@@ -345,19 +333,13 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 | 0 | 成功 |
 | 2 | 参数、用法或配置错误 |
 | 3 | 仓库访问失败，例如网络、权限、Token、无效源或路径不存在 |
-| 4 | 显式范围或页数约束导致 Monorepo 规划收缩且未传 `--allow-partial` |
+| 4 | 仓库限制被触发，或 Monorepo 范围收缩且未传 `--allow-partial` |
 | 5 | 达到 token 或成本上限，但保留了部分输出 |
-| 6 | 严格校验失败，包括引用、链接、Mermaid、文档问题、引用审计、完整性软质量门禁或源码引用占比门禁 |
+| 6 | 校验失败，包括引用、链接、Mermaid、文档问题或引用审计 |
 | 7 | 模型调用失败且无法重试 |
 | 8 | 内部错误、取消、会话关闭或其他实现层失败 |
 
-ADR-022 修订了范围收缩与 dry-run 的分类逻辑：
-
-- `classify_generate_outcome_with_policy` 首先接受 `--dry-run` 预览，只要参数与配置正确就返回成功，即使计划发生收缩。
-- 非 partial 结果直接返回成功。
-- 若警告包含 `budget exhausted`，返回退出码 5。
-- 仅当 `plan_included < plan_total`、未传 `--allow-partial`，且收缩不是由自动页数上限触发时，返回退出码 4。
-- 自动页数上限触发的收缩属于系统选择，发布已规划子集并记录收缩警告，退出码为 0。
+生成与更新结果还会根据报告中的 partial、warnings、计划页数与被包含页数进行分类，从而区分“预算耗尽”和“范围收缩”。
 
 **本节来源**
 - [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
@@ -365,7 +347,6 @@ ADR-022 修订了范围收缩与 dry-run 的分类逻辑：
 - [exit_codes.mbt:31-44](file://src/cli/exit_codes.mbt#L31-L44)
 - [exit_codes.mbt:46-99](file://src/cli/exit_codes.mbt#L46-L99)
 - [exit_codes.mbt:101-141](file://src/cli/exit_codes.mbt#L101-L141)
-- [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
 
 ## 架构总览
 
@@ -498,16 +479,11 @@ mw generate <source> [标志]
 | `--max-pages <n\|auto>` | `auto` | 页面数上限；最终封顶 30 |
 | `--max-cost <usd>` | 未设置 | 美元硬上限，需价格表 |
 | `--max-tokens <n>` | 未设置 | token 硬上限 |
-| `--max-output-tokens <n>` | 契约派生 | 覆盖单页输出预算（256..16384）；自动值由 DocKind 字数×语言+JSON结构开销+余量派生，并受可信用户配置 `model.max_output_tokens` 约束 |
-| `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比质量阈值；0 禁用；仓库配置只能提高到 ≥0.60；默认告警，`--strict-quality` 或 `validate --strict` 才阻断 |
-| `--thin-max-files <0..8>` | 1 | thin 包文件阈值 |
-| `--thin-max-bytes <4096..65536>` | 4096 | thin 包字节阈值 |
 | `--scope <auto\|all\|changed\|packages:<glob>>` | `auto` | Monorepo 范围策略 |
 | `--package <glob>` | 无 | 强制纳入包 |
 | `--exclude-package <glob>` | 无 | 强制排除包 |
 | `--allow-partial` | 关 | 允许部分范围生成 |
 | `--allow-large-repo` | 关 | 放宽仓库限制并解锁 `--scope all` |
-| `--strict-quality` | 关 | 把完整性软质量与源码引用占比门禁从告警升级为阻断发布（exit 6） |
 | `--model <name>` | 用户配置 | 覆盖模型 |
 | `--provider <name>` | `openai-compatible` | 模型提供商 |
 | `--base-url <url>` | 用户配置 | 模型 API 地址 |
@@ -519,10 +495,10 @@ mw generate <source> [标志]
 | `--deployment <name>` | 空 | 模型部署名 |
 | `--token-env <ENV>` | 平台推断 | 读取 Token 的环境变量名 |
 | `--source-token-env <ENV>` | 回退 `--token-env` | 仅用于远程 Git 凭据 |
-| `--embed` | 关 | v0.2 特性被拒绝 |
+| `--embed` | 关 | 请求向量索引 |
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
 | `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式 |
-| `--dry-run` | 关 | 只输出计划与成本估算，预览成功时返回退出码 0 |
+| `--dry-run` | 关 | 只输出计划与成本估算 |
 | `--force` | 关 | 覆盖人工修改页面 |
 | `--json` | 关 | 机器可读 NDJSON 输出 |
 | `--verbose` | 关 | 详细日志 |
@@ -534,15 +510,13 @@ mw generate <source> [标志]
 - `--scope all` 必须配合 `--allow-large-repo`。
 - `--max-pages auto` 会根据仓库规模选择 10、18 或 25，最终不超过 30。
 - 页面少于 6 页时会输出内容可能不足的警告。
-- `--dry-run` 不写产物、不调用模型；即使计划收缩也返回退出码 0，除非参数或配置本身非法。
+- `--dry-run` 不写产物、不调用模型。
 - JSON 模式输出 NDJSON；人类可读模式输出 `run_id`、`pages`、`chunks_built`、`partial`、`tokens`、`cost_cents` 及警告。
 - 人类可读状态行通过 `Stdio.status` 输出，默认写入标准错误，但语义独立于警告与错误。
 - `--no-progress` 关闭人类可读状态行，不影响警告、错误、NDJSON 与终端摘要。
 - `--json` 隐含关闭人类可读状态通道。
 - `--output-format markdown` 不在 CLI 参数边界放行，而是由 `generate` 与 `update` 在获取快照或调用模型之前返回 `InvalidInput`，最终映射为退出码 2。
 - `--output-format` 的未知取值会返回 `ArgError`，最终映射为退出码 2。
-- `--strict-quality` 把占位/空壳页、字数不足、逐章字数不足、来源数不足、图表数不足以及源码引用占比低于 `--min-source-citation-ratio` 的质量问题从告警升级为阻断发布，返回退出码 6。
-- 自动页数上限触发的规划收缩不再返回退出码 4；只有显式 `--max-pages <n>` 导致的收缩且未传 `--allow-partial` 时才返回 4。
 
 #### 产物
 
@@ -577,11 +551,8 @@ mw generate <source> [标志]
 
 **本节来源**
 - [args.mbt:20-96](file://src/cli/args.mbt#L20-L96)
-- [args.mbt:135-140](file://src/cli/args.mbt#L135-L140)
 - [args.mbt:311-602](file://src/cli/args.mbt#L311-L602)
 - [args.mbt:544-550](file://src/cli/args.mbt#L544-L550)
-- [args.mbt:668-669](file://src/cli/args.mbt#L668-L669)
-- [args.mbt:726-727](file://src/cli/args.mbt#L726-L727)
 - [commands.mbt:119-123](file://src/cli/commands.mbt#L119-L123)
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:533-592](file://src/cli/commands.mbt#L533-L592)
@@ -594,9 +565,7 @@ mw generate <source> [标志]
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [generate.mbt:45-51](file://src/app/usecases/generate.mbt#L45-L51)
 - [generate.mbt:495-529](file://src/app/usecases/generate.mbt#L495-L529)
-- [generate.mbt:734-740](file://src/app/usecases/generate.mbt#L734-L740)
 - [generate.mbt:1148-1155](file://src/app/usecases/generate.mbt#L1148-L1155)
-- [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
 - [README.md:180-208](file://README.md#L180-L208)
 - [product-spec.md:286-314](file://docs/product-spec.md#L286-L314)
 - [operations-and-release.md:56-58](file://docs/operations-and-release.md#L56-L58)
@@ -636,17 +605,12 @@ mw update [path] [标志]
 | `--commit` | 默认提交 | 指定远程提交引用 |
 | `--max-tokens <n>` | 未设置 | token 硬上限 |
 | `--max-cost <usd>` | 未设置 | 美元硬上限，需价格表 |
-| `--max-output-tokens <n>` | 契约派生 | 覆盖单页输出预算（256..16384）；自动值受可信用户配置 `model.max_output_tokens` 与 provider 能力约束 |
-| `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比质量阈值；默认告警，`--strict-quality` 或 `validate --strict` 才阻断 |
-| `--thin-max-files <0..8>` | 1 | thin 包文件阈值 |
-| `--thin-max-bytes <4096..65536>` | 4096 | thin 包字节阈值 |
 | `--scope <auto\|all\|changed\|packages:<glob>>` | `auto` | Monorepo 范围策略 |
 | `--package <glob>` | 无 | 强制纳入包 |
 | `--exclude-package <glob>` | 无 | 强制排除包 |
 | `--allow-partial` | 关 | 允许部分范围 |
 | `--allow-large-repo` | 关 | 放宽仓库限制 |
-| `--strict-quality` | 关 | 把完整性软质量与源码引用占比门禁从告警升级为阻断发布（exit 6） |
-| `--dry-run` | 关 | 只输出计划与成本估算，预览成功时返回退出码 0 |
+| `--dry-run` | 关 | 只输出计划与成本估算 |
 | `--force` | 关 | 覆盖人工修改页面 |
 | `--json` | 关 | 机器可读 NDJSON 输出 |
 | `--verbose` | 关 | 详细日志 |
@@ -663,12 +627,9 @@ mw update [path] [标志]
 - `--json` 隐含关闭人类可读状态通道。
 - `--output-format` 通过 `generate_flags_of_update` 透传到内部 `GenerateFlags`，因此增量更新与初始生成共享相同的输出协议、schema、状态版本与引用检查行为。
 - `--output-format markdown` 不在 CLI 参数边界放行，而是在 `update` 与 `update_incremental` 中返回 `InvalidInput`，最终映射为退出码 2。
-- `--strict-quality` 对增量更新采用与初始生成相同的完整性与源码引用占比门禁语义。
-- `--dry-run` 预览同样适用 ADR-022 的退出码规则：参数与配置合法时返回 0，即使计划收缩也不会返回 4。
 
 **本节来源**
 - [args.mbt:98-152](file://src/cli/args.mbt#L98-L152)
-- [args.mbt:182-185](file://src/cli/args.mbt#L182-L185)
 - [args.mbt:604-800](file://src/cli/args.mbt#L604-L800)
 - [args.mbt:794-800](file://src/cli/args.mbt#L794-L800)
 - [commands.mbt:173-178](file://src/cli/commands.mbt#L173-L178)
@@ -692,7 +653,7 @@ mw update [path] [标志]
 | --- | --- |
 | 语法 | `mw validate [path]` |
 | 可选参数 | `[path]`，默认为 wiki 目录 |
-| 可选标志 | `--json`、`--verbose`、`--strict`、`--min-source-citation-ratio` |
+| 可选标志 | `--json`、`--verbose` |
 | 成功退出码 | 0 |
 | 校验失败退出码 | 6 |
 
@@ -765,13 +726,12 @@ mw update [path] [标志]
 | get | `mw config --user get <key>` | 读取用户级配置项 |
 | set | `mw config --user set <key> <value>` | 写入用户级配置项 |
 
-用户级配置只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`、`model.max_output_tokens`。`model.token_env` 必须是环境变量名，不能是 Token 值；`model.max_output_tokens` 必须是 256..16384 的整数。
+用户级配置只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`。`model.token_env` 必须是环境变量名，不能是 Token 值。
 
 **本节来源**
 - [args.mbt:193-221](file://src/cli/args.mbt#L193-L221)
 - [project_config.mbt:783-800](file://src/cli/project_config.mbt#L783-L800)
 - [user_config.mbt:306-455](file://src/cli/user_config.mbt#L306-L455)
-- [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 - [README.md:96-143](file://README.md#L96-L143)
 
 ### `mw doctor`
@@ -830,12 +790,10 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 ## 性能与成本注意事项
 
-- `--dry-run` 只输出页面计划与成本估算，不写产物、不调用模型；预览成功时返回退出码 0。
+- `--dry-run` 只输出页面计划与成本估算，不写产物、不调用模型。
 - `--max-tokens` 不需要价格表即可生效。
 - `--max-cost` 需要 `.moonwiki/pricing.toml` 中对应模型的输入与输出单价；缺少价格表时返回退出码 2。
-- `--max-pages auto` 会根据仓库规模选择 10、18 或 25，最终封顶 30；自动收缩发布已规划子集并告警，不再返回退出码 4。
-- `--max-output-tokens` 覆盖契约驱动的单页输出预算；未设置时由 DocKind 字数、语言与 JSON 结构开销派生，并受可信用户配置 `model.max_output_tokens` 约束。
-- `--min-source-citation-ratio` 默认 0.6，0 表示禁用；仓库配置只能提高到 ≥0.60；默认告警，`--strict-quality` 或 `validate --strict` 才阻断。
+- `--max-pages auto` 会根据仓库规模选择 10、18 或 25，最终封顶 30。
 - `--scope changed` 在无 git-diff 输入时会降级为 `auto`，并显式告警。
 - `--allow-large-repo` 只能由命令行显式传入，仓库配置不能放宽仓库限制。
 - `report.json` 的 `generated_at` 是确定性占位时间戳，不读取时钟，以保证产物可复现。
@@ -845,8 +803,6 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - 敏感扫描聚合行只在 `--verbose` 且存在命中时输出，且不包含证据细节。
 - `--output-format markdown` 不再作为独立输出协议；它在 `generate` 与 `update` 中提前返回退出码 2，不会发送模型请求，也不会产生工作区状态。
 - `--output-format json` 是默认且推荐的生产协议；它的 schema、state 版本与指纹与 `page-json@1+citation-render@1` 绑定，便于比较不同构建的产物。
-- 未知 provider 输出上限不再按 2048 硬上限猜测；可信用户配置中的 `model.max_output_tokens` 应反映 provider 真实能力。
-- 每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。
 
 **本节来源**
 - [commands.mbt:418-498](file://src/cli/commands.mbt#L418-L498)
@@ -859,8 +815,6 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [progress.mbt:513-558](file://src/cli/progress.mbt#L513-L558)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [project_config.mbt:650-677](file://src/cli/project_config.mbt#L650-L677)
-- [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
-- [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
 - [README.md:180-219](file://README.md#L180-L219)
 - [product-spec.md:286-314](file://docs/product-spec.md#L286-L314)
 - [operations-and-release.md:56-58](file://docs/operations-and-release.md#L56-L58)
@@ -871,11 +825,11 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 | 退出码 | 典型原因 | 建议操作 |
 | --- | --- | --- |
-| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、显式传入 `--output-format markdown`、写入敏感配置键、`model.max_output_tokens` 超出 256..16384 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `--output-format json`、修正用户级配置 |
+| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、显式传入 `--output-format markdown`、写入敏感配置键 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `--output-format json` |
 | 3 | 网络不可达、权限不足、Token 缺失、无效 Git 源 | 检查 `--source-token-env`、代理、CA、SSH 与 HTTPS 凭据 |
-| 4 | 显式 `--max-pages <n>` 或仓库配置导致 Monorepo 规划收缩且未传 `--allow-partial` | 添加 `--allow-partial`、缩小范围，或改用 `--max-pages auto` |
+| 4 | 文件数或字节数超限、Monorepo 范围收缩 | 调整 `--include`、`--exclude`、`--allow-partial` 或 `--allow-large-repo` |
 | 5 | 达到 token 或成本上限 | 提高 `--max-tokens`、`--max-cost`，或缩小范围 |
-| 6 | 严格校验失败、`--strict-quality` 阻断、`validate --strict` 失败 | 查看警告中的 `[category:code xN]` 诊断，修复引用、链接、Mermaid、frontmatter、完整性或源码引用占比问题 |
+| 6 | 链接、Mermaid、frontmatter、引用或引用审计校验失败 | 运行 `mw validate`，修复 broken link、frontmatter 与未验证引用 |
 | 7 | 模型调用失败且无法重试 | 检查 `--provider`、`--base-url`、`--token-env`、代理与 CA |
 | 8 | 内部错误、取消、会话关闭 | 查看 `--verbose` 输出，收集完整错误栈 |
 
@@ -889,15 +843,6 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 | 状态文件中 `prompt_version` 不是 `page-json@1+citation-render@1` | 使用了历史状态或旧指纹 | 确认是否需要重新生成；CI 中应固定协议 |
 | 同一仓库多次生成的指纹不一致 | 切换了 `--output-format` 或升级了引用渲染契约 | 保持 `--output-format` 稳定，或在比较前显式指定 |
 | 期望 strict JSON 却收到普通 Markdown | 显式传入了 `markdown` | 移除 `--output-format markdown`，恢复默认 `json` |
-
-### 范围收缩与 dry-run 排查
-
-| 现象 | 可能原因 | 建议操作 |
-| --- | --- | --- |
-| 自动页数上限收缩后退出码为 0 | ADR-022 把 auto 收缩视为系统选择 | 查看收缩警告与 `run_finished.partial`；如需完全控制，显式设置 `--max-pages <n>` 并传 `--allow-partial` |
-| 显式 `--max-pages <n>` 收缩后退出码为 4 | 用户明确约束了页数但未允许部分结果 | 添加 `--allow-partial`，或降低 `--max-pages` |
-| `--dry-run` 返回退出码 0，但计划被收缩 | dry-run 是只读预览 | 根据收缩警告调整范围、包过滤或 `--max-pages` |
-| 非 TTY 环境收缩后退出码为 4 | 显式范围或页数约束未传 `--allow-partial` | 在流水线中添加 `--allow-partial`，或显式限定范围 |
 
 ### 进度与状态排查
 
@@ -919,7 +864,6 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 | 同一警告出现多次 | 原始警告列表未去重 | CLI 的 `visible_warnings` 已去重；脚本应解析 JSON 而非正则匹配 stderr |
 | 预算告警被过滤 | 告警被标记为仅详细或内部 | 使用 `--verbose` 或检查 `run_finished.warnings` |
 | 看到 `validation-failed` 警告 | 页面未通过 contract、citation audit、links、mermaid 或 frontmatter 检查 | 查看警告末尾的 `[category:code xN]` 诊断，定位具体校验项 |
-| 完整性或源码引用占比告警未阻断 | 默认 `--strict-quality` 为关 | 添加 `--strict-quality` 或 `validate --strict` 以启用阻断 |
 
 ### 凭据相关排查
 
@@ -932,15 +876,12 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 ### 配置相关排查
 
 - 仓库级 `.moonwiki.toml` 不接受 provider、base_url、proxy、CA、model、pricing。
-- 用户级 `.moonwiki/config.toml` 只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`、`model.max_output_tokens`。
+- 用户级 `.moonwiki/config.toml` 只接受 `model.provider`、`model.model`、`model.base_url`、`model.token_env`。
 - `mw config --user set model.token_env` 的值必须是环境变量名，不能是 Token 值。
-- `mw config --user set model.max_output_tokens` 的值必须是 256..16384 的整数，否则返回退出码 2。
 - 仓库配置只能收窄内置限制；超出安全信封的值会被钳制并输出警告。
-- `model.max_output_tokens` 是可信能力声明，不应设置为远大于 provider 真实输出的值，否则契约驱动的单页预算可能超出模型实际响应容量。
 
 **本节来源**
 - [exit_codes.mbt:31-99](file://src/cli/exit_codes.mbt#L31-L99)
-- [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
 - [commands.mbt:418-460](file://src/cli/commands.mbt#L418-L460)
 - [commands.mbt:541-544](file://src/cli/commands.mbt#L541-L544)
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
@@ -950,21 +891,12 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [user_config.mbt:150-186](file://src/cli/user_config.mbt#L150-L186)
 - [user_config.mbt:410-433](file://src/cli/user_config.mbt#L410-L433)
-- [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 - [project_config.mbt:428-470](file://src/cli/project_config.mbt#L428-L470)
 - [README.md:145-153](file://README.md#L145-L153)
 
 ## 结论
 
 MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、输出协议选择、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
-
-ADR-022 进一步收敛生成体验：
-
-- `--strict-quality` 把完整性软质量与源码引用占比门禁从告警升级为阻断发布，返回退出码 6。
-- 自动页数上限收缩不再返回退出码 4；只有显式 `--max-pages <n>` 且未传 `--allow-partial` 的收缩才返回 4。
-- `--dry-run` 预览始终返回退出码 0，除非参数或配置本身非法。
-- 用户级可信配置新增 `model.max_output_tokens`（256..16384），用于声明 provider 真实输出能力，并影响契约驱动的单页输出预算。
-- 未知 provider 输出上限不再按 2048 硬上限猜测，每页自适应恢复尝试同样计入运行 token 总量。
 
 `--output-format` 现在明确收敛到 PageJson-only 协议：默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1+citation-render@1` 状态指纹，并启用机器校验的引用检查；显式 `markdown` 不再作为独立输出协议，而是在 `generate` 与 `update` 中提前返回退出码 2。未知取值在 API 边界被拒绝，最终返回退出码 2。
 
@@ -980,7 +912,7 @@ ADR-022 进一步收敛生成体验：
 对于生产环境，建议：
 
 1. 使用 `mw init` 初始化仓库配置与价格表模板。
-2. 通过 `mw config --user` 保存 provider、model、base_url、token 环境变量名与 `model.max_output_tokens`。
+2. 通过 `mw config --user` 保存 provider、model、base_url 与 token 环境变量名。
 3. 在 CI 中先用 `--dry-run` 验证计划与成本。
 4. 使用 `--max-tokens` 或 `--max-cost` 保护预算。
 5. 显式固定 `--output-format json`，避免默认值在未来发生破坏性变化。
@@ -989,8 +921,6 @@ ADR-022 进一步收敛生成体验：
 8. 在长时间运行的生成任务中，优先解析 `--json` 的 `run_finished` 事件；人类可读状态行更适合交互式调试。
 9. 使用 `--no-progress` 抑制终端刷屏，但仍保留 JSON 与警告通道。
 10. 不要把 `--output-format markdown` 用于任何流水线；它已退役，会立即返回退出码 2。
-11. 对完整性要求严格的流水线添加 `--strict-quality`，让字数、章节、来源与图表不足以及源码引用占比不足直接阻断发布。
-12. 在可信用户配置中设置 `model.max_output_tokens`，使契约驱动的单页输出预算与 provider 真实能力保持一致。
 
 **本节来源**
 - [README.md:155-221](file://README.md#L155-L221)
@@ -1002,8 +932,6 @@ ADR-022 进一步收敛生成体验：
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
-- [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
-- [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 
 ## 附录：常用命令序列
 
@@ -1019,10 +947,9 @@ export DEEPSEEK_API_KEY=sk-...
 mw generate https://github.com/owner/repo
 ```
 
-### 声明可信输出能力并查看计划
+### 只查看计划与成本
 
 ```text
-mw config --user set model.max_output_tokens 8192
 mw generate https://github.com/owner/repo --dry-run --json
 ```
 
@@ -1042,13 +969,6 @@ mw generate https://github.com/owner/repo --json --no-progress
 
 ```text
 mw generate https://github.com/owner/repo --output-format json --json
-```
-
-### 严格质量门禁
-
-```text
-mw generate https://github.com/owner/repo --strict-quality --json
-mw validate --strict
 ```
 
 ### 增量更新

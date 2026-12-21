@@ -777,7 +777,7 @@ pub fn validate_rendered_citations(
 ## ADR-027：compact 输出预算与严格校验统一口径（product-spec v1.6 / system-architecture v2.6）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地（待随 v0.1.9 发布；真实模型复跑证据见 [project-status.md](project-status.md) §4）
+- **状态**：已采纳并落地，已随 v0.1.9 于 2026-12-21 发布到 mooncakes（registry checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；真实模型复跑证据见 [project-status.md](project-status.md) §4
 - **背景**：P3 真实验证中 3 包夹具 zh 运行的 Architecture 页（`packages/alpha`）正文 6,016 chars，默认生成按 ADR-022 以 `incomplete-content accepted (advisory): contract_too_short` 发布，但 `mw validate --strict` 以 `error: contract: ... page body has 6016 chars, minimum for architecture is 8000` exit 6。根因是三套口径不一致：`page_contract_output_tokens(Architecture,"zh")=8000+2400=10400`、preferred=13000，未知能力回退/显式 8192 均触发 compact；compact 提示同时声明“必须 8,000 chars”和“完整性 advisory 可接受”，而 `validate --strict` 仍按完整 8000 chars 判定且无 compact 信息。ADR-026 将结构开销校准到 2400 后该冲突在默认 8192 预算下必然复现；en Architecture（required 5200）与 zh Module（required 6400）不 compact，故此前未暴露。
 - **第一性原理与选项**：
   - **问题本质是契约不自洽**：授予的输出预算低于完整契约的确定性 token 需求时，系统同时要求模型达到预算无法容纳的字数，并在 strict 入口拒绝生成门禁已接受的页面。信任硬门禁（引用/渲染审计/结构/占位空壳等）必须保持二元阻断；完整性字数目标必须与系统实际授予的资源一致，且 prompt、生成门禁、strict 校验必须使用同一个数。
@@ -805,7 +805,7 @@ pub fn validate_rendered_citations(
 ## ADR-028：观测与报告契约收敛——逐次模型调用归因、ledger v2、计时语义与覆盖率分母（product-spec v1.7 / system-architecture v2.7）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地（待随 v0.1.9 发布；真实运行数据将在阶段 2/4 写入 ledger v2）
+- **状态**：已采纳并落地，已随 v0.1.9 于 2026-12-21 发布到 mooncakes（registry checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；真实运行数据见 [project-status.md](project-status.md) §4 与 `benchmarks/real_model_runs.jsonl`（v1/v2）
 - **背景**：ADR-026 明确遗留 report schema / coverage 分母重构与报告计时语义；ledger v1 只有 run 级 token（`token_scope=run_total`），无法做逐页/逐次预算校准；ADR-027 的 `compact_min_chars` 也需要进入运行数据；真实模型大规模验证前必须先补齐可观测基础。
 - **第一性原理与裁定**：
   - **A. 逐次调用归因走事件通道，不改确定性报告与冻结 SPI**

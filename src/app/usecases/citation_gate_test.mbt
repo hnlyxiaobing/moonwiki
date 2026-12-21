@@ -382,6 +382,49 @@ test "ADR-017 gate helpers classify doc kinds, source paths and exemptions" {
 }
 
 ///|
+test "ADR-022 default source-ratio gate is advisory and still publishes trusted pages" {
+  let options = {
+    ..cg_options("gate-advisory"),
+    min_source_citation_ratio_bps: 6_001,
+  }
+  let report = match
+    @usecases.generate(
+      cg_services(CgJsonModel::make()),
+      options,
+      @spi.FakeCancellationToken::make(),
+    ) {
+    Ok(r) => r
+    Err(e) => abort("advisory gate must publish trusted pages: " + e.message())
+  }
+  assert_true(report.pages.length() == 1, msg="page is published")
+  assert_true(report.pages[0].success, msg="trusted page accepted")
+  assert_true(report.accepted_count() == 1, msg="accepted count")
+  assert_true(
+    !report.partial,
+    msg="advisory quality warning is not partial failure",
+  )
+  let mut warned = false
+  for w in report.warnings {
+    if w.contains("quality warning: citation_source_ratio_low at aggregate:") {
+      warned = true
+    }
+  }
+  assert_true(warned, msg="advisory quality warning recorded")
+  let rendered = match report.report {
+    Some(r) => r
+    None => abort("advisory gate run must produce a report")
+  }
+  match rendered.citation_quality() {
+    Some(s) =>
+      match s.gate() {
+        Some(g) => assert_true(!g.passed(), msg="gate records failed quality")
+        None => abort("gate record missing")
+      }
+    None => abort("citation_quality missing")
+  }
+}
+
+///|
 test "ADR-017 generate gate: exact threshold passes and records gate in report" {
   let report = match
     @usecases.generate(
@@ -442,6 +485,7 @@ test "ADR-017 generate gate: below threshold blocks with aggregate-only error" {
   let options = {
     ..cg_options("gate-block"),
     min_source_citation_ratio_bps: 6_001,
+    strict_quality: true,
   }
   match
     @usecases.generate(
@@ -481,6 +525,7 @@ test "ADR-017 update and incremental update apply the same gate" {
   let base = {
     ..cg_options("gate-update"),
     min_source_citation_ratio_bps: 6_500,
+    strict_quality: true,
   }
   let update_opts = @usecases.UpdateOptions::make(base, baseline.snapshot, [
     fingerprint_changed_page("pkg"),
@@ -505,7 +550,11 @@ test "ADR-017 update and incremental update apply the same gate" {
   let stale = "page-json@1:legacy-fingerprint"
   let provenance = ca_provenance(baseline, "h-same", "h-same", stale)
   let inc_options = @usecases.IncrementalUpdateOptions::make(
-    { ..cg_options("gate-incremental"), min_source_citation_ratio_bps: 6_500, },
+    {
+      ..cg_options("gate-incremental"),
+      min_source_citation_ratio_bps: 6_500,
+      strict_quality: true,
+    },
     provenance,
     Some(@usecases.plan_structural_hash(baseline.plan)),
     true,

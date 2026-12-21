@@ -96,6 +96,7 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     scope: o.scope,
     max_pages: o.max_pages,
     max_output_tokens: o.max_output_tokens,
+    strict_quality: o.strict_quality,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -134,6 +135,7 @@ fn with_budget(
     scope: o.scope,
     max_pages: o.max_pages,
     max_output_tokens: o.max_output_tokens,
+    strict_quality: o.strict_quality,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -1716,6 +1718,7 @@ fn protocol_json_placeholder_page(user : String) -> String {
 struct PlaceholderPageModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]
+  first_key : Array[String]
 }
 
 ///|
@@ -1744,14 +1747,61 @@ impl @spi.ModelProvider for PlaceholderPageModel with fn[
     Ok(u) => u
     Err(e) => return Err(e)
   }
-  let first = self.calls[0] == 0
+  let key = test_page_key(user)
+  if self.first_key[0].length() == 0 {
+    self.first_key[0] = key
+  }
+  let first_page = key == self.first_key[0]
   self.calls[0] = self.calls[0] + 1
-  let body = if first {
+  let body = if first_page {
     protocol_json_placeholder_page(user)
   } else {
     protocol_json_page(user)
   }
   Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+/// ADR-022 fixture: all required section headings carry real (but short) prose
+/// and five grounded sources, so only completeness advisories trigger and no
+/// renderer placeholder shell is present.
+fn protocol_json_advisory_short_page(user : String) -> String {
+  let bindings = protocol_evidence_bindings(user)
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"项目概览\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Grounded summary.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"核心组件\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Core components.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"快速开始\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Quick start.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"定位与职责\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Positioning.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"文件与符号\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Files and symbols.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"依赖与被依赖\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Dependencies.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"关键流程\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Key flows.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"常见改动点\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Common changes.\"}," +
+    "{\"type\":\"heading\",\"level\":2,\"text\":\"排障\"}," +
+    "{\"type\":\"paragraph\",\"text\":\"Troubleshooting.\"}"
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"Cited claim " +
+      cited.to_string() +
+      ".\",\"evidence_ids\":[\"" +
+      pair.1 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
 }
 
 ///|
@@ -1999,6 +2049,7 @@ struct InvalidMermaidModel {
   forged : Bool
   first_call_only : Bool
   calls : Array[Int32]
+  first_key : Array[String]
 }
 
 ///|
@@ -2007,7 +2058,13 @@ fn InvalidMermaidModel::make(
   forged : Bool,
   first_call_only : Bool,
 ) -> InvalidMermaidModel {
-  InvalidMermaidModel::{ caps, forged, first_call_only, calls: [0], }
+  InvalidMermaidModel::{
+    caps,
+    forged,
+    first_call_only,
+    calls: [0],
+    first_key: [""],
+  }
 }
 
 ///|
@@ -2032,7 +2089,14 @@ impl @spi.ModelProvider for InvalidMermaidModel with fn[
   } else {
     ""
   }
-  let forged = self.forged && (!self.first_call_only || self.calls[0] == 0)
+  // ADR-022: adaptive correction retries repeat the first page's fault so
+  // tests cover the persistent-withhold path; later pages stay clean.
+  let key = test_page_key(user)
+  if self.first_key[0].length() == 0 {
+    self.first_key[0] = key
+  }
+  let forged = self.forged &&
+    (!self.first_call_only || key == self.first_key[0])
   self.calls[0] = self.calls[0] + 1
   let usage = match @spi.Usage::make(100, 50, 150) {
     Ok(u) => u
@@ -2049,13 +2113,25 @@ impl @spi.ModelProvider for InvalidMermaidModel with fn[
 }
 
 ///|
-/// Provider whose first response is a fixed bad body and whose later responses
-/// are grounded PageIr JSON.
+/// Stable page identity for test fixtures: the prompt header up to the
+/// "Include reason" line (keeps include scope, drops correction notes).
+fn test_page_key(user : String) -> String {
+  match user.find("\nInclude reason:") {
+    Some(pos) => user[:pos].to_owned()
+    None => user
+  }
+}
+
+///|
+/// Provider whose first page receives a fixed bad body (across adaptive
+/// retries) and whose later pages receive grounded PageIr JSON.
 struct WithholdFirstModel {
   caps : @spi.ModelCapabilities
   bad_body : String
   short_first : Bool
+  short_real : Bool
   calls : Array[Int32]
+  first_key : Array[String]
 }
 
 ///|
@@ -2063,14 +2139,42 @@ fn WithholdFirstModel::make(
   caps : @spi.ModelCapabilities,
   bad_body : String,
 ) -> WithholdFirstModel {
-  WithholdFirstModel::{ caps, bad_body, calls: [0], short_first: false, }
+  WithholdFirstModel::{
+    caps,
+    bad_body,
+    calls: [0],
+    short_first: false,
+    short_real: false,
+    first_key: [""],
+  }
 }
 
 ///|
 fn WithholdFirstModel::make_short_contract_first(
   caps : @spi.ModelCapabilities,
 ) -> WithholdFirstModel {
-  WithholdFirstModel::{ caps, bad_body: "", calls: [0], short_first: true, }
+  WithholdFirstModel::{
+    caps,
+    bad_body: "",
+    calls: [0],
+    short_first: true,
+    short_real: false,
+    first_key: [""],
+  }
+}
+
+///|
+fn WithholdFirstModel::make_advisory_short_first(
+  caps : @spi.ModelCapabilities,
+) -> WithholdFirstModel {
+  WithholdFirstModel::{
+    caps,
+    bad_body: "",
+    calls: [0],
+    short_first: true,
+    short_real: true,
+    first_key: [""],
+  }
 }
 
 ///|
@@ -2095,8 +2199,14 @@ impl @spi.ModelProvider for WithholdFirstModel with fn[
   } else {
     ""
   }
-  let body = if self.calls[0] == 0 {
-    if self.short_first {
+  let key = test_page_key(user)
+  if self.first_key[0].length() == 0 {
+    self.first_key[0] = key
+  }
+  let body = if key == self.first_key[0] {
+    if self.short_real {
+      protocol_json_advisory_short_page(user)
+    } else if self.short_first {
       protocol_json_short_page(user)
     } else {
       self.bad_body
@@ -2257,15 +2367,19 @@ test "generate withholds a PageJson page that fails the page contract" {
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
   )
+  let strict_options = { ..json_options(), strict_quality: true, }
   let report = must(
     @usecases.generate(
       services,
-      json_options(),
+      strict_options,
       @spi.FakeCancellationToken::make(),
     ),
-    "contract failure on one page still yields a partial report",
+    "strict contract failure on one page still yields a partial report",
   )
-  assert_true(report.partial, msg="contract-failed page makes run partial")
+  assert_true(
+    report.partial,
+    msg="strict contract-failed page makes run partial",
+  )
   assert_true(
     gen_contains(report.warnings, "output withheld (validation-failed)"),
     msg="contract failure withholds with validation-failed warning",
@@ -2327,13 +2441,14 @@ test "withheld page warning names the blocking validation code" {
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
   )
+  let strict_options = { ..json_options(), strict_quality: true, }
   let report = must(
     @usecases.generate(
       services,
-      json_options(),
+      strict_options,
       @spi.FakeCancellationToken::make(),
     ),
-    "contract failure on one page still yields a partial report",
+    "strict contract failure on one page still yields a partial report",
   )
   assert_true(
     gen_contains(
@@ -2350,17 +2465,24 @@ test "generate withholds a placeholder page and keeps the legacy warning" {
   // ADR-012 §D: a page whose required section body is only the renderer
   // placeholder is no longer published; the old advisory warning is still
   // recorded on the withheld page (no rename, no weakening).
-  let model = PlaceholderPageModel::{ caps: model_caps(), calls: [0], }
+  let model = PlaceholderPageModel::{
+    caps: model_caps(),
+    calls: [0],
+    first_key: [""],
+  }
   let services = @usecases.Services::make(
     protocol_multi_git(),
     model,
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
   )
+  // ADR-022: strict quality keeps per-section length as a blocking finding;
+  // the placeholder-ratio shell guard also blocks under the default policy.
+  let strict_options = { ..json_options(), strict_quality: true, }
   let report = must(
     @usecases.generate(
       services,
-      json_options(),
+      strict_options,
       @spi.FakeCancellationToken::make(),
     ),
     "placeholder page yields a partial report",

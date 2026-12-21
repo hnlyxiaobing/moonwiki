@@ -1461,3 +1461,67 @@ test "generate and update reject --output-format markdown with exit 2 before any
   assert_true(out2.length() == 0, msg="update prints no success summary")
   session.close()
 }
+
+///|
+test "ADR-022 auto-cap contraction and dry-run preview do not fail" {
+  assert_true(
+    code_of(
+      @cli.classify_generate_outcome_with_policy(
+        true,
+        [],
+        26,
+        18,
+        false,
+        true,
+        false,
+      ),
+    ) ==
+    0,
+    msg="auto page-cap contraction publishes with warning and exit 0",
+  )
+  assert_true(
+    code_of(
+      @cli.classify_generate_outcome_with_policy(
+        true,
+        [],
+        26,
+        18,
+        false,
+        false,
+        true,
+      ),
+    ) ==
+    0,
+    msg="dry-run is a preview even for an explicit cap contraction",
+  )
+  assert_true(
+    code_of(
+      @cli.classify_generate_outcome_with_policy(
+        true,
+        [],
+        26,
+        18,
+        false,
+        false,
+        false,
+      ),
+    ) ==
+    4,
+    msg="explicit cap contraction still requires --allow-partial",
+  )
+  assert_true(
+    code_of(
+      @cli.classify_generate_outcome_with_policy(
+        true,
+        ["budget exhausted: cap"],
+        10,
+        10,
+        true,
+        true,
+        false,
+      ),
+    ) ==
+    5,
+    msg="budget exhaustion keeps exit 5",
+  )
+}

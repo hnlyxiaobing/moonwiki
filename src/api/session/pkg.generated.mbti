@@ -305,6 +305,7 @@ pub struct ProviderSettings {
 pub fn ProviderSettings::make(ProviderKind, String, NetworkSettings) -> Self
 pub fn ProviderSettings::with_azure(Self, String, String?) -> Self
 pub fn ProviderSettings::with_capabilities(Self, @spi.ModelCapabilities) -> Self
+pub fn ProviderSettings::with_max_output_tokens(Self, Int32) -> Self
 pub fn ProviderSettings::with_token_env(Self, String) -> Self
 
 pub(all) struct PublishArtifact {

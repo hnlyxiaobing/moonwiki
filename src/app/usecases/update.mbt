@@ -439,45 +439,44 @@ pub fn[
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
       )
-      let request = match
-        build_model_request(
-          base,
-          page_plan,
-          page_ctx.pack,
-          phase_context,
-          services.model.capabilities().max_output_tokens,
-        ) {
-        Ok(r) => r
-        Err(e) => return Err(e)
-      }
+      let page_evidence = page_scoped_evidence(evidence, page_ctx)
+      let diagram_source = structure_diagram_for_page(
+        graph, snapshot, page_plan, plan_result,
+      )
       // `page.start` is emitted before the blocking model call (§7.2).
       emit_progress(
         services.progress,
         run_event("page.start", base.run_id, seq[0], page_identity),
       )
       seq[0] = seq[0] + 1
-      let attempt = model_attempt_with_retry(
+      let run = generate_page_adaptive(
         services,
         retry_policy,
         ledger,
-        request,
+        base,
+        page_plan,
+        page_ctx.pack,
+        phase_context,
+        snapshot,
+        page_evidence,
+        page_ctx.available_sources,
+        Some(diagram_source),
+        page_ctx.system_diagram,
         reserve_id_base,
-        page_plan.token_estimate(),
-        page_plan.cost_estimate_cents(),
-        base.price_per_1k,
-        base.run_id,
-        page_identity,
         seq,
         warnings,
         cancel,
       )
-      match attempt {
-        Err(Cancelled) => {
+      total_input = total_input + run.input_tokens
+      total_output = total_output + run.output_tokens
+      let processed = match run.outcome {
+        PageAccepted(value) => value
+        PageCancelled => {
           scheduler.dag().cancel_all()
           cancelled_run = true
           break
         }
-        Err(BudgetExhausted(msg)) => {
+        PageBudgetExhausted(msg) => {
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           regenerated.push(failed_page(page_plan, "budget exhausted"))
@@ -488,9 +487,8 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        Err(e) => {
+        PageModelFailed(msg) => {
           let _ = scheduler.dag().cancel_node(node_id)
-          let msg = e.message()
           warnings.push(root_str + ": " + msg)
           regenerated.push(failed_page(page_plan, msg))
           emit_progress(
@@ -500,26 +498,18 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        Ok(resp) => {
-          total_input = total_input + resp.usage().input_tokens().to_int64()
-          total_output = total_output + resp.usage().output_tokens().to_int64()
-          // Pre-publish output gate (architecture section 9.3, task-1): the same
-          // gate as generate. A malformed or unreferenceable model body is
-          // withheld and replaced by an explicit placeholder; the raw content
-          // never becomes an artifact. PageJson is the sole protocol
-          // (ADR-010 §A), so no Markdown body can bypass this gate.
-          let page_evidence = page_scoped_evidence(evidence, page_ctx)
-          let truncated = resp.finish_reason() is @spi.FinishReason::Length
-          match
-            output_withhold_reason(
-              resp.text(),
-              snapshot,
-              page_evidence,
-              page_ctx.available_sources,
-              truncated,
-            ) {
-            Some(reason) => {
-              let _ = scheduler.dag().cancel_node(node_id)
+        PageWithheld(reason, processed_opt) => {
+          let _ = scheduler.dag().cancel_node(node_id)
+          match processed_opt {
+            Some(processed) => {
+              warnings.push(
+                page_label(page_plan) +
+                ": model output withheld (validation-failed)" +
+                blocking_validation_diagnostic(processed.validation_items),
+              )
+              regenerated.push(failed_validation_page(page_plan, processed))
+            }
+            None => {
               warnings.push(
                 page_label(page_plan) +
                 ": model output withheld (" +
@@ -529,131 +519,81 @@ pub fn[
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
               )
-              emit_progress(
-                services.progress,
-                run_event("page.failed", base.run_id, seq[0], page_identity),
-              )
-              seq[0] = seq[0] + 1
-              continue
             }
-            None => ()
-          }
-          let processed = match
-            process_page_output(
-              resp.text(),
-              snapshot,
-              page_evidence,
-              page_ctx.available_sources,
-              base.output_format,
-              base,
-              page_plan,
-              diagram_source=structure_diagram_for_page(
-                graph, snapshot, page_plan, plan_result,
-              ),
-              system_diagram?=page_ctx.system_diagram,
-            ) {
-            Ok(value) => value
-            Err(reason) => {
-              let _ = scheduler.dag().cancel_node(node_id)
-              warnings.push(
-                page_label(page_plan) +
-                ": model output withheld (" +
-                reason +
-                ")",
-              )
-              regenerated.push(
-                failed_page(page_plan, "output withheld: " + reason),
-              )
-              emit_progress(
-                services.progress,
-                run_event("page.failed", base.run_id, seq[0], page_identity),
-              )
-              seq[0] = seq[0] + 1
-              continue
-            }
-          }
-          for note in processed.output_warnings {
-            warnings.push(page_label(page_plan) + ": " + note)
-          }
-          if !processed.validation_ok {
-            let _ = scheduler.dag().cancel_node(node_id)
-            warnings.push(
-              page_label(page_plan) +
-              ": model output withheld (validation-failed)" +
-              blocking_validation_diagnostic(processed.validation_items),
-            )
-            regenerated.push(failed_validation_page(page_plan, processed))
-            emit_progress(
-              services.progress,
-              run_event("page.failed", base.run_id, seq[0], page_identity),
-            )
-            seq[0] = seq[0] + 1
-            continue
-          }
-          let fingerprint = @context.stable_hash(processed.markdown)
-          regenerated.push(GeneratedPage::{
-            page_id: page_identity,
-            package_root: root_str,
-            markdown: processed.markdown,
-            fingerprint,
-            validation_ok: processed.validation_ok,
-            success: true,
-            ir_json: processed.ir_json,
-            evidence_ids: page_ctx.evidence_ids.copy(),
-            evidence_top_k: page_ctx.top_k,
-            evidence_budget_chars: page_ctx.budget_chars,
-            validation_items: processed.validation_items,
-            links_checked: processed.links_checked,
-            references_checked: processed.references_checked,
-            mermaid_checked: processed.mermaid_checked,
-            frontmatter_checked: processed.frontmatter_checked,
-            contract_checked: processed.contract_checked,
-          })
-          let summary = module_page_summary(
-            page_plan,
-            processed.ir_json,
-            page_evidence,
-            snapshot,
-          )
-          match page_plan.doc_kind() {
-            @document.DocKind::Overview => ()
-            @document.DocKind::Architecture =>
-              architecture_summaries.push((page_identity, summary))
-            _ => module_summaries.push((page_identity, summary))
-          }
-          for evidence_path in page_ctx.evidence_paths {
-            push_source_if_new(analyzed_paths, evidence_path)
-          }
-          for source in processed.cited_sources {
-            push_source_if_new(documented_paths, source)
-          }
-          match processed.citation_metrics {
-            Some(metrics) => {
-              citation_pages.push(metrics)
-              match
-                citation_gate_page_of(
-                  page_identity,
-                  page_plan.doc_kind(),
-                  page_evidence,
-                  metrics,
-                ) {
-                Ok(gate_page) => citation_gate_pages.push(gate_page)
-                Err(e) => return Err(e)
-              }
-            }
-            None => ()
-          }
-          match scheduler.dag().mark_settled(node_id) {
-            Err(e) => return Err(from_runner(e))
-            Ok(_) => ()
           }
           emit_progress(
             services.progress,
-            run_event("update.page.done", base.run_id, seq[0], page_identity),
+            run_event("page.failed", base.run_id, seq[0], page_identity),
           )
           seq[0] = seq[0] + 1
+          continue
         }
       }
+      for note in processed.output_warnings {
+        warnings.push(page_label(page_plan) + ": " + note)
+      }
+      let fingerprint = @context.stable_hash(processed.markdown)
+      regenerated.push(GeneratedPage::{
+        page_id: page_identity,
+        package_root: root_str,
+        markdown: processed.markdown,
+        fingerprint,
+        validation_ok: processed.validation_ok,
+        success: true,
+        ir_json: processed.ir_json,
+        evidence_ids: page_ctx.evidence_ids.copy(),
+        evidence_top_k: page_ctx.top_k,
+        evidence_budget_chars: page_ctx.budget_chars,
+        validation_items: processed.validation_items,
+        links_checked: processed.links_checked,
+        references_checked: processed.references_checked,
+        mermaid_checked: processed.mermaid_checked,
+        frontmatter_checked: processed.frontmatter_checked,
+        contract_checked: processed.contract_checked,
+      })
+      let summary = module_page_summary(
+        page_plan,
+        processed.ir_json,
+        page_evidence,
+        snapshot,
+      )
+      match page_plan.doc_kind() {
+        @document.DocKind::Overview => ()
+        @document.DocKind::Architecture =>
+          architecture_summaries.push((page_identity, summary))
+        _ => module_summaries.push((page_identity, summary))
+      }
+      for evidence_path in page_ctx.evidence_paths {
+        push_source_if_new(analyzed_paths, evidence_path)
+      }
+      for source in processed.cited_sources {
+        push_source_if_new(documented_paths, source)
+      }
+      match processed.citation_metrics {
+        Some(metrics) => {
+          citation_pages.push(metrics)
+          match
+            citation_gate_page_of(
+              page_identity,
+              page_plan.doc_kind(),
+              page_evidence,
+              metrics,
+            ) {
+            Ok(gate_page) => citation_gate_pages.push(gate_page)
+            Err(e) => return Err(e)
+          }
+        }
+        None => ()
+      }
+      match scheduler.dag().mark_settled(node_id) {
+        Err(e) => return Err(from_runner(e))
+        Ok(_) => ()
+      }
+      emit_progress(
+        services.progress,
+        run_event("update.page.done", base.run_id, seq[0], page_identity),
+      )
+      seq[0] = seq[0] + 1
     }
   }
 
@@ -672,7 +612,14 @@ pub fn[
     Err(e) => return Err(e)
   }
   if !citation_gate.passed() {
-    return Err(citation_gate_failure_error(citation_gate))
+    if base.strict_quality {
+      return Err(citation_gate_failure_error(citation_gate))
+    }
+    warnings.push(
+      "quality warning: " +
+      citation_gate.failure_detail() +
+      " (published with advisory quality; re-run with --strict-quality to enforce)",
+    )
   }
 
   // 11. Coverage.
@@ -2412,17 +2359,10 @@ pub fn[
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
       )
-      let request = match
-        build_model_request(
-          base,
-          page_plan,
-          page_ctx.pack,
-          phase_context,
-          services.model.capabilities().max_output_tokens,
-        ) {
-        Ok(r) => r
-        Err(e) => return Err(e)
-      }
+      let page_evidence = page_scoped_evidence(evidence, page_ctx)
+      let diagram_source = structure_diagram_for_page(
+        graph, snapshot, page_plan, plan_result,
+      )
       let reserve_id_base = base.run_id + ":" + node_id.id()
       // `page.start` before the blocking model call (§7.2).
       emit_progress(
@@ -2430,28 +2370,34 @@ pub fn[
         run_event("page.start", base.run_id, seq[0], page_id),
       )
       seq[0] = seq[0] + 1
-      let attempt = model_attempt_with_retry(
+      let run = generate_page_adaptive(
         services,
         retry_policy,
         ledger,
-        request,
+        base,
+        page_plan,
+        page_ctx.pack,
+        phase_context,
+        snapshot,
+        page_evidence,
+        page_ctx.available_sources,
+        Some(diagram_source),
+        page_ctx.system_diagram,
         reserve_id_base,
-        page_plan.token_estimate(),
-        page_plan.cost_estimate_cents(),
-        base.price_per_1k,
-        base.run_id,
-        page_id,
         seq,
         warnings,
         cancel,
       )
-      match attempt {
-        Err(Cancelled) => {
+      total_input = total_input + run.input_tokens
+      total_output = total_output + run.output_tokens
+      let processed = match run.outcome {
+        PageAccepted(value) => value
+        PageCancelled => {
           scheduler.dag().cancel_all()
           cancelled_run = true
           break
         }
-        Err(BudgetExhausted(msg)) => {
+        PageBudgetExhausted(msg) => {
           let _ = scheduler.dag().cancel_node(node_id)
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
           failed.push(page_id)
@@ -2463,9 +2409,8 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        Err(e) => {
+        PageModelFailed(msg) => {
           let _ = scheduler.dag().cancel_node(node_id)
-          let msg = e.message()
           warnings.push(page_id + ": " + msg)
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
@@ -2476,26 +2421,18 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        Ok(resp) => {
-          total_input = total_input + resp.usage().input_tokens().to_int64()
-          total_output = total_output + resp.usage().output_tokens().to_int64()
-          // Pre-publish output gate (architecture section 9.3, task-1): the
-          // same gate as generate / update. A malformed or unreferenceable
-          // model body is withheld and replaced by an explicit failure
-          // placeholder; the raw content never becomes an artifact. PageJson is
-          // the sole protocol (ADR-010 §A).
-          let page_evidence = page_scoped_evidence(evidence, page_ctx)
-          let truncated = resp.finish_reason() is @spi.FinishReason::Length
-          match
-            output_withhold_reason(
-              resp.text(),
-              snapshot,
-              page_evidence,
-              page_ctx.available_sources,
-              truncated,
-            ) {
-            Some(reason) => {
-              let _ = scheduler.dag().cancel_node(node_id)
+        PageWithheld(reason, processed_opt) => {
+          let _ = scheduler.dag().cancel_node(node_id)
+          match processed_opt {
+            Some(processed) => {
+              warnings.push(
+                page_label(page_plan) +
+                ": model output withheld (validation-failed)" +
+                blocking_validation_diagnostic(processed.validation_items),
+              )
+              regenerated.push(failed_validation_page(page_plan, processed))
+            }
+            None => {
               warnings.push(
                 page_label(page_plan) +
                 ": model output withheld (" +
@@ -2505,156 +2442,96 @@ pub fn[
               regenerated.push(
                 failed_page(page_plan, "output withheld: " + reason),
               )
-              failed.push(page_id)
-              outcomes.push(incomplete_outcome(page_id, "failed", prov))
-              emit_progress(
-                services.progress,
-                run_event("page.failed", base.run_id, seq[0], page_id),
-              )
-              seq[0] = seq[0] + 1
-              continue
-            }
-            None => ()
-          }
-          let processed = match
-            process_page_output(
-              resp.text(),
-              snapshot,
-              page_evidence,
-              page_ctx.available_sources,
-              base.output_format,
-              base,
-              page_plan,
-              diagram_source=structure_diagram_for_page(
-                graph, snapshot, page_plan, plan_result,
-              ),
-              system_diagram?=page_ctx.system_diagram,
-            ) {
-            Ok(value) => value
-            Err(reason) => {
-              let _ = scheduler.dag().cancel_node(node_id)
-              warnings.push(
-                page_label(page_plan) +
-                ": model output withheld (" +
-                reason +
-                ")",
-              )
-              regenerated.push(
-                failed_page(page_plan, "output withheld: " + reason),
-              )
-              // ADR-010 §E: every withheld page is recorded as failed, exactly
-              // like the pre-render withhold branch above, so report.failed
-              // carries it and the final fallback loop cannot downgrade the
-              // outcome to pending.
-              failed.push(page_id)
-              outcomes.push(incomplete_outcome(page_id, "failed", prov))
-              emit_progress(
-                services.progress,
-                run_event("page.failed", base.run_id, seq[0], page_id),
-              )
-              seq[0] = seq[0] + 1
-              continue
             }
           }
-          for note in processed.output_warnings {
-            warnings.push(page_label(page_plan) + ": " + note)
-          }
-          if !processed.validation_ok {
-            let _ = scheduler.dag().cancel_node(node_id)
-            warnings.push(
-              page_label(page_plan) +
-              ": model output withheld (validation-failed)" +
-              blocking_validation_diagnostic(processed.validation_items),
-            )
-            regenerated.push(failed_validation_page(page_plan, processed))
-            // ADR-010 §E: a page withheld by the post-render gate (contract,
-            // audit, ...) is a failed page for report.failed and for the state
-            // outcome; otherwise the final fallback loop would record it as
-            // pending instead of failed.
-            failed.push(page_id)
-            outcomes.push(incomplete_outcome(page_id, "failed", prov))
-            emit_progress(
-              services.progress,
-              run_event("page.failed", base.run_id, seq[0], page_id),
-            )
-            seq[0] = seq[0] + 1
-            continue
-          }
-          // Advisory content hash for the outcome; the api state builder
-          // recomputes the schema-v1 content digest from the published markdown.
-          let content_hash = @context.stable_hash(processed.markdown)
-          regenerated.push(GeneratedPage::{
-            page_id,
-            package_root: root_str,
-            markdown: processed.markdown,
-            fingerprint: content_hash,
-            validation_ok: processed.validation_ok,
-            success: true,
-            ir_json: processed.ir_json,
-            evidence_ids: page_ctx.evidence_ids.copy(),
-            evidence_top_k: page_ctx.top_k,
-            evidence_budget_chars: page_ctx.budget_chars,
-            validation_items: processed.validation_items,
-            links_checked: processed.links_checked,
-            references_checked: processed.references_checked,
-            mermaid_checked: processed.mermaid_checked,
-            frontmatter_checked: processed.frontmatter_checked,
-            contract_checked: processed.contract_checked,
-          })
-          let summary = module_page_summary(
-            page_plan,
-            processed.ir_json,
-            page_evidence,
-            snapshot,
-          )
-          match page_plan.doc_kind() {
-            @document.DocKind::Overview => ()
-            @document.DocKind::Architecture =>
-              architecture_summaries.push((page_id, summary))
-            _ => module_summaries.push((page_id, summary))
-          }
-          for evidence_path in page_ctx.evidence_paths {
-            push_source_if_new(analyzed_paths, evidence_path)
-          }
-          for source in processed.cited_sources {
-            push_source_if_new(documented_paths, source)
-          }
-          match processed.citation_metrics {
-            Some(metrics) => {
-              citation_pages.push(metrics)
-              match
-                citation_gate_page_of(
-                  page_id,
-                  page_plan.doc_kind(),
-                  page_evidence,
-                  metrics,
-                ) {
-                Ok(gate_page) => citation_gate_pages.push(gate_page)
-                Err(e) => return Err(e)
-              }
-            }
-            None => ()
-          }
-          outcomes.push(UpdatePageOutcome::{
-            page_id,
-            status_token: "generated",
-            last_generated_hash: Some(content_hash),
-            observed_hash: Some(content_hash),
-            generation_fingerprint: Some(info.fingerprint),
-            deps: dep_strings(info.deps),
-            source_commit: snapshot.commit(),
-          })
-          match scheduler.dag().mark_settled(node_id) {
-            Err(e) => return Err(from_runner(e))
-            Ok(_) => ()
-          }
+          // ADR-010 §E: every withheld page is recorded as failed so
+          // report.failed carries it and the fallback loop cannot downgrade it.
+          failed.push(page_id)
+          outcomes.push(incomplete_outcome(page_id, "failed", prov))
           emit_progress(
             services.progress,
-            run_event("update.page.done", base.run_id, seq[0], page_id),
+            run_event("page.failed", base.run_id, seq[0], page_id),
           )
           seq[0] = seq[0] + 1
+          continue
         }
       }
+      for note in processed.output_warnings {
+        warnings.push(page_label(page_plan) + ": " + note)
+      }
+      // Advisory content hash for the outcome; the api state builder
+      // recomputes the schema-v1 content digest from the published markdown.
+      let content_hash = @context.stable_hash(processed.markdown)
+      regenerated.push(GeneratedPage::{
+        page_id,
+        package_root: root_str,
+        markdown: processed.markdown,
+        fingerprint: content_hash,
+        validation_ok: processed.validation_ok,
+        success: true,
+        ir_json: processed.ir_json,
+        evidence_ids: page_ctx.evidence_ids.copy(),
+        evidence_top_k: page_ctx.top_k,
+        evidence_budget_chars: page_ctx.budget_chars,
+        validation_items: processed.validation_items,
+        links_checked: processed.links_checked,
+        references_checked: processed.references_checked,
+        mermaid_checked: processed.mermaid_checked,
+        frontmatter_checked: processed.frontmatter_checked,
+        contract_checked: processed.contract_checked,
+      })
+      let summary = module_page_summary(
+        page_plan,
+        processed.ir_json,
+        page_evidence,
+        snapshot,
+      )
+      match page_plan.doc_kind() {
+        @document.DocKind::Overview => ()
+        @document.DocKind::Architecture =>
+          architecture_summaries.push((page_id, summary))
+        _ => module_summaries.push((page_id, summary))
+      }
+      for evidence_path in page_ctx.evidence_paths {
+        push_source_if_new(analyzed_paths, evidence_path)
+      }
+      for source in processed.cited_sources {
+        push_source_if_new(documented_paths, source)
+      }
+      match processed.citation_metrics {
+        Some(metrics) => {
+          citation_pages.push(metrics)
+          match
+            citation_gate_page_of(
+              page_id,
+              page_plan.doc_kind(),
+              page_evidence,
+              metrics,
+            ) {
+            Ok(gate_page) => citation_gate_pages.push(gate_page)
+            Err(e) => return Err(e)
+          }
+        }
+        None => ()
+      }
+      outcomes.push(UpdatePageOutcome::{
+        page_id,
+        status_token: "generated",
+        last_generated_hash: Some(content_hash),
+        observed_hash: Some(content_hash),
+        generation_fingerprint: Some(info.fingerprint),
+        deps: dep_strings(info.deps),
+        source_commit: snapshot.commit(),
+      })
+      match scheduler.dag().mark_settled(node_id) {
+        Err(e) => return Err(from_runner(e))
+        Ok(_) => ()
+      }
+      emit_progress(
+        services.progress,
+        run_event("update.page.done", base.run_id, seq[0], page_id),
+      )
+      seq[0] = seq[0] + 1
     }
   }
   // Pages never attempted (blocked / cancelled) stay pending; the next run
@@ -2685,7 +2562,14 @@ pub fn[
     Err(e) => return Err(e)
   }
   if !citation_gate.passed() {
-    return Err(citation_gate_failure_error(citation_gate))
+    if base.strict_quality {
+      return Err(citation_gate_failure_error(citation_gate))
+    }
+    warnings.push(
+      "quality warning: " +
+      citation_gate.failure_detail() +
+      " (published with advisory quality; re-run with --strict-quality to enforce)",
+    )
   }
 
   // 8. Coverage: analyzed = eligible paths cited by at least one regenerated

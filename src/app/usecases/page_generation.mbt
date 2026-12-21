@@ -1,0 +1,382 @@
+// ADR-022 adaptive per-page generation recovery shared by generate, update and
+// incremental update. Each adaptive round still goes through the existing
+// provider-retry helper (fresh reserve/settle per attempt); this layer only
+// decides whether a bounded second/third request can recover a truncation or
+// an invalid/blocked output.
+//
+// Bounded policy: at most 3 adaptive rounds per page.
+//   1. initial request (contract-driven budget; compact prompt when the
+//      available output room is below the contract target);
+//   2. on FinishReason::Length: escalate once only when a declared provider
+//      limit is higher than the current request and no explicit override is
+//      active; otherwise compact retry; on malformed/invalid/blocked output:
+//      one targeted correction retry (fixed instructions/codes only);
+//   3. one final fallback (compact retry after an escalated truncation, or
+//      correction retry if not yet used) before withholding the page.
+// All returned response usage is accumulated so the caller's totals include
+// every adaptive attempt; unknown-usage attempts still flow through the ledger.
+
+///|
+priv enum PageRunOutcome {
+  PageAccepted(ProcessedPage)
+  PageWithheld(String, ProcessedPage?)
+  PageCancelled
+  PageBudgetExhausted(String)
+  PageModelFailed(String)
+}
+
+///|
+priv struct PageRunResult {
+  outcome : PageRunOutcome
+  input_tokens : Int64
+  output_tokens : Int64
+}
+
+///|
+fn PageRunResult::make(
+  outcome : PageRunOutcome,
+  input_tokens : Int64,
+  output_tokens : Int64,
+) -> PageRunResult {
+  PageRunResult::{ outcome, input_tokens, output_tokens, }
+}
+
+///|
+fn[P : @spi.ProgressSink] emit_adaptive_retry_event(
+  progress : P,
+  run_id : String,
+  seq : Array[Int32],
+  page_id : String,
+  attempt : Int32,
+  class_label : String,
+) -> Unit {
+  emit_progress(
+    progress,
+    run_event(
+      "model.retry",
+      run_id,
+      seq[0],
+      "page=" +
+      page_id +
+      " attempt=" +
+      attempt.to_string() +
+      " delay_ms=0 class=" +
+      class_label,
+    ),
+  )
+  seq[0] = seq[0] + 1
+}
+
+///|
+fn repair_instruction_for(reason : String) -> String {
+  if reason == "malformed-json" {
+    "The previous reply was not valid strict PageIr JSON. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
+  } else if reason == "invalid-references" {
+    "The previous reply referenced evidence that is not in this page's evidence pool. Use only evidence_id values listed in the evidence block and keep each fact evidence-backed."
+  } else {
+    "Return a strict PageIr JSON page that satisfies the page contract."
+  }
+}
+
+///|
+fn validation_repair_instruction(
+  items : Array[@reporting.ValidationItem],
+) -> String {
+  let suffix = blocking_validation_diagnostic(items)
+  "The previous reply failed blocking page validation" +
+  suffix +
+  ". Fix only those blocking findings and return a complete strict PageIr JSON page using only the listed evidence_id values."
+}
+
+///|
+fn[
+  G,
+  M : @spi.ModelProvider,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
+] generate_page_adaptive(
+  services : Services[G, M, E, P],
+  retry_policy : @runner.RetryPolicy,
+  ledger : @runner.BudgetLedger,
+  options : GenerateOptions,
+  page_plan : @plan.PagePlan,
+  ctx_pack : @context.ContextPack,
+  phase_context : String,
+  snapshot : @model.Snapshot,
+  page_evidence : Array[@model.Evidence],
+  available_sources : Int32,
+  diagram_source : String?,
+  system_diagram : @document.SystemDiagram?,
+  reserve_id_base : String,
+  seq : Array[Int32],
+  warnings : Array[String],
+  cancel : C,
+) -> PageRunResult {
+  let provider_max = services.model.capabilities().max_output_tokens
+  let budget_plan = @document.plan_page_output_tokens(
+    page_plan.doc_kind(),
+    options.language,
+    options.max_output_tokens,
+    provider_max,
+  )
+  let max_rounds = 3
+  let mut round = 0
+  let mut output_tokens = budget_plan.request_tokens()
+  let mut compact = budget_plan.compact()
+  let mut escalated = false
+  let mut compact_retried = false
+  let mut repair_retried = false
+  let mut correction : String? = None
+  let mut fallback_reason : String? = None
+  let mut fallback_processed : ProcessedPage? = None
+  let mut total_input : Int64 = 0L
+  let mut total_output : Int64 = 0L
+  let label = page_label(page_plan)
+  while round < max_rounds {
+    round = round + 1
+    let request = match
+      build_page_request(
+        options, page_plan, ctx_pack, phase_context, output_tokens, compact, correction,
+      ) {
+      Ok(r) => r
+      Err(e) =>
+        return PageRunResult::make(
+          PageModelFailed(e.message()),
+          total_input,
+          total_output,
+        )
+    }
+    let round_base = if round == 1 {
+      reserve_id_base
+    } else {
+      reserve_id_base + ":round-" + round.to_string()
+    }
+    let attempt = model_attempt_with_retry(
+      services,
+      retry_policy,
+      ledger,
+      request,
+      round_base,
+      page_plan.token_estimate(),
+      page_plan.cost_estimate_cents(),
+      options.price_per_1k,
+      options.run_id,
+      page_plan.page_identity(),
+      seq,
+      warnings,
+      cancel,
+    )
+    match attempt {
+      Err(Cancelled) =>
+        return PageRunResult::make(PageCancelled, total_input, total_output)
+      Err(BudgetExhausted(msg)) =>
+        return PageRunResult::make(
+          PageBudgetExhausted(msg),
+          total_input,
+          total_output,
+        )
+      Err(e) =>
+        match fallback_reason {
+          Some(reason) => {
+            warnings.push(
+              label +
+              ": recovery retry failed (" +
+              e.message() +
+              "); keeping the original withhold reason " +
+              reason,
+            )
+            return PageRunResult::make(
+              PageWithheld(reason, fallback_processed),
+              total_input,
+              total_output,
+            )
+          }
+          None =>
+            return PageRunResult::make(
+              PageModelFailed(e.message()),
+              total_input,
+              total_output,
+            )
+        }
+      Ok(resp) => {
+        total_input = total_input + resp.usage().input_tokens().to_int64()
+        total_output = total_output + resp.usage().output_tokens().to_int64()
+        let truncated = resp.finish_reason() is @spi.FinishReason::Length
+        if truncated {
+          let can_escalate = !escalated &&
+            !compact &&
+            options.max_output_tokens <= 0 &&
+            provider_max > output_tokens &&
+            round < max_rounds
+          if can_escalate {
+            let doubled = if output_tokens >
+              @document.PAGE_OUTPUT_TOKENS_MAX / 2 {
+              @document.PAGE_OUTPUT_TOKENS_MAX
+            } else {
+              output_tokens * 2
+            }
+            let candidate = if budget_plan.preferred_tokens() > doubled {
+              budget_plan.preferred_tokens()
+            } else {
+              doubled
+            }
+            let next = if candidate > provider_max {
+              provider_max
+            } else if candidate > @document.PAGE_OUTPUT_TOKENS_MAX {
+              @document.PAGE_OUTPUT_TOKENS_MAX
+            } else {
+              candidate
+            }
+            escalated = true
+            fallback_reason = Some("truncated-output")
+            warnings.push(
+              label +
+              ": truncated-output at max_output_tokens=" +
+              output_tokens.to_string() +
+              "; retrying with declared provider budget " +
+              next.to_string(),
+            )
+            emit_adaptive_retry_event(
+              services.progress,
+              options.run_id,
+              seq,
+              page_plan.page_identity(),
+              round,
+              "truncated-output",
+            )
+            output_tokens = next
+            continue
+          }
+          if !compact_retried && round < max_rounds {
+            compact_retried = true
+            compact = true
+            fallback_reason = Some("truncated-output")
+            correction = Some(
+              "The previous response was truncated by the output limit. Return a compact page that fits: keep every required section heading and evidence-backed citations, and shorten prose.",
+            )
+            warnings.push(
+              label +
+              ": truncated-output at max_output_tokens=" +
+              output_tokens.to_string() +
+              "; retrying once with compact completeness",
+            )
+            emit_adaptive_retry_event(
+              services.progress,
+              options.run_id,
+              seq,
+              page_plan.page_identity(),
+              round,
+              "truncated-output",
+            )
+            continue
+          }
+          return PageRunResult::make(
+            PageWithheld("truncated-output", None),
+            total_input,
+            total_output,
+          )
+        }
+        match
+          output_withhold_reason(
+            resp.text(),
+            snapshot,
+            page_evidence,
+            available_sources,
+            false,
+          ) {
+          Some(reason) =>
+            if (reason == "malformed-json" || reason == "invalid-references") &&
+              !repair_retried &&
+              round < max_rounds {
+              repair_retried = true
+              correction = Some(repair_instruction_for(reason))
+              fallback_reason = Some(reason)
+              warnings.push(
+                label +
+                ": model output withheld (" +
+                reason +
+                "); retrying once with a correction instruction",
+              )
+              emit_adaptive_retry_event(
+                services.progress,
+                options.run_id,
+                seq,
+                page_plan.page_identity(),
+                round,
+                reason,
+              )
+              continue
+            } else {
+              return PageRunResult::make(
+                PageWithheld(reason, None),
+                total_input,
+                total_output,
+              )
+            }
+          None => ()
+        }
+        let processed = match
+          process_page_output(
+            resp.text(),
+            snapshot,
+            page_evidence,
+            available_sources,
+            options.output_format,
+            options,
+            page_plan,
+            diagram_source?,
+            system_diagram?,
+          ) {
+          Ok(value) => value
+          Err(reason) =>
+            return PageRunResult::make(
+              PageWithheld(reason, None),
+              total_input,
+              total_output,
+            )
+        }
+        if !processed.validation_ok {
+          if !repair_retried && round < max_rounds {
+            repair_retried = true
+            correction = Some(
+              validation_repair_instruction(processed.validation_items),
+            )
+            fallback_reason = Some("validation-failed")
+            fallback_processed = Some(processed)
+            warnings.push(
+              label +
+              ": model output withheld (validation-failed)" +
+              blocking_validation_diagnostic(processed.validation_items) +
+              "; retrying once with a correction instruction",
+            )
+            emit_adaptive_retry_event(
+              services.progress,
+              options.run_id,
+              seq,
+              page_plan.page_identity(),
+              round,
+              "validation-failed",
+            )
+            continue
+          }
+          return PageRunResult::make(
+            PageWithheld("validation-failed", Some(processed)),
+            total_input,
+            total_output,
+          )
+        }
+        return PageRunResult::make(
+          PageAccepted(processed),
+          total_input,
+          total_output,
+        )
+      }
+    }
+  }
+  PageRunResult::make(
+    PageWithheld("truncated-output", None),
+    total_input,
+    total_output,
+  )
+}

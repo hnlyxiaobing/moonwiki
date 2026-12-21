@@ -36,6 +36,7 @@ fn model_settings_of_flags(
   timeout_ms_flag : String,
   api_version : String,
   deployment : String,
+  cfg_model_max_output_tokens : String,
 ) -> Result[@session.ProviderSettings, CliOutcome] {
   let provider = resolve_provider(provider_flag)
   let kind = match @session.ProviderKind::parse(provider) {
@@ -90,6 +91,24 @@ fn model_settings_of_flags(
     }
     settings = settings.with_azure(api_version, non_empty(deployment))
   }
+  if cfg_model_max_output_tokens.length() > 0 {
+    match parse_int32(cfg_model_max_output_tokens) {
+      Ok(tokens) =>
+        if tokens < 256 || tokens > 16_384 {
+          return Err(
+            ArgError(
+              "model.max_output_tokens must be an integer in [256, 16384]",
+            ),
+          )
+        } else {
+          settings = settings.with_max_output_tokens(tokens)
+        }
+      Err(_) =>
+        return Err(
+          ArgError("model.max_output_tokens must be an integer in [256, 16384]"),
+        )
+    }
+  }
   Ok(settings)
 }
 
@@ -114,6 +133,10 @@ pub fn model_of_generate_flags(
       },
       f.api_version,
       f.deployment,
+      match f.cfg_model_max_output_tokens {
+        Some(v) => v
+        None => ""
+      },
     ) {
     Ok(s) => s
     Err(c) => return Err(c)

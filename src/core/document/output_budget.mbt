@@ -24,6 +24,25 @@ pub const PAGE_OUTPUT_TOKENS_OVERRIDE_MIN : Int32 = 256
 pub const PAGE_OUTPUT_CHARS_PER_TOKEN : Int32 = 8
 
 ///|
+/// Unknown-provider safety ceiling for automatic output requests (ADR-022).
+///
+/// `ModelCapabilities.max_output_tokens == 0` means "not declared", not
+/// "2048 is the model limit". Until the user declares a real capability with
+/// `model.max_output_tokens`, the planner requests at most this common output
+/// budget and lets the per-page adaptive recovery choose a compact retry.
+pub const PAGE_OUTPUT_UNKNOWN_PROVIDER_FALLBACK : Int32 = 8_192
+
+///|
+/// Fixed output-token overhead for the PageJson envelope, headings, citation
+/// lines and diagram metadata (deterministic approximation, not a tokenizer
+/// claim; ADR-022).
+pub const PAGE_OUTPUT_STRUCTURE_OVERHEAD : Int32 = 1_200
+
+///|
+/// Preferred-output margin over the contract minimum, in percent (25%).
+pub const PAGE_OUTPUT_PREFERRED_MARGIN_PERCENT : Int32 = 25
+
+///|
 /// Clamp `value` into `[lo, hi]`.
 fn clamp_output_tokens(value : Int32, lo : Int32, hi : Int32) -> Int32 {
   if value < lo {
@@ -81,6 +100,176 @@ pub fn page_output_token_budget(
     PAGE_OUTPUT_TOKENS_MIN,
     PAGE_OUTPUT_TOKENS_MAX,
   )
+}
+
+///|
+/// Estimated output tokens per 100 body characters for the output language.
+///
+/// Chinese and unknown languages use the conservative 1 token per character;
+/// English uses 35 tokens per 100 characters. This is a deterministic budget
+/// input, not a tokenizer claim (ADR-022).
+pub fn page_output_language_tokens_per_100_chars(language : String) -> Int32 {
+  let lower = language.to_lower()
+  if lower.has_prefix("en") {
+    35
+  } else {
+    100
+  }
+}
+
+///|
+/// Contract-driven minimum output tokens for one page (ADR-022).
+///
+/// Derived from the page contract's required body length (`DocKind::min_chars`,
+/// scaled by output language) plus the fixed PageJson/citation/structure
+/// overhead. Evidence size deliberately does not inflate the output requirement:
+/// evidence affects the input side, while the page contract sets the output
+/// target.
+pub fn page_contract_output_tokens(
+  doc_kind : DocKind,
+  language : String,
+) -> Int32 {
+  let chars = doc_kind.min_chars()
+  let per_100 = page_output_language_tokens_per_100_chars(language)
+  let body_tokens = (chars * per_100 + 99) / 100
+  clamp_output_tokens(
+    body_tokens + PAGE_OUTPUT_STRUCTURE_OVERHEAD,
+    PAGE_OUTPUT_TOKENS_MIN,
+    PAGE_OUTPUT_TOKENS_MAX,
+  )
+}
+
+///|
+/// Preferred output budget for one page: the contract minimum plus a 25%
+/// safety margin, clamped to the product ceiling (ADR-022).
+pub fn page_preferred_output_tokens(
+  doc_kind : DocKind,
+  language : String,
+) -> Int32 {
+  let required = page_contract_output_tokens(doc_kind, language)
+  let preferred = required +
+    (required * PAGE_OUTPUT_PREFERRED_MARGIN_PERCENT + 99) / 100
+  clamp_output_tokens(preferred, PAGE_OUTPUT_TOKENS_MIN, PAGE_OUTPUT_TOKENS_MAX)
+}
+
+///|
+/// Resolved output-budget plan for one page request (ADR-022).
+///
+/// * `required_tokens`: minimum room for the full page contract;
+/// * `preferred_tokens`: required + safety margin;
+/// * `request_tokens`: value sent as `max_output_tokens`;
+/// * `compact`: the request cannot fit the full contract target (unknown
+///   fallback, declared provider cap, or an explicit lower override), so the
+///   prompt asks for a concise but trust-preserving page and completeness
+///   findings are advisory;
+/// * `capability_unknown`: the provider did not declare an output limit.
+#derive(Eq, Debug)
+pub struct PageOutputTokenPlan {
+  required_tokens : Int32
+  preferred_tokens : Int32
+  request_tokens : Int32
+  compact : Bool
+  capability_unknown : Bool
+}
+
+///|
+/// The contract minimum in tokens.
+pub fn PageOutputTokenPlan::required_tokens(
+  self : PageOutputTokenPlan,
+) -> Int32 {
+  self.required_tokens
+}
+
+///|
+/// The preferred budget (contract minimum + margin).
+pub fn PageOutputTokenPlan::preferred_tokens(
+  self : PageOutputTokenPlan,
+) -> Int32 {
+  self.preferred_tokens
+}
+
+///|
+/// The `max_output_tokens` value to send on the request.
+pub fn PageOutputTokenPlan::request_tokens(self : PageOutputTokenPlan) -> Int32 {
+  self.request_tokens
+}
+
+///|
+/// Whether the attempt must use the compact completeness instruction.
+pub fn PageOutputTokenPlan::compact(self : PageOutputTokenPlan) -> Bool {
+  self.compact
+}
+
+///|
+/// Whether the provider output capability is unknown (`provider_max <= 0`).
+pub fn PageOutputTokenPlan::capability_unknown(
+  self : PageOutputTokenPlan,
+) -> Bool {
+  self.capability_unknown
+}
+
+///|
+/// Plan one page's output budget from its contract, language, optional explicit
+/// override and declared provider capability (ADR-022).
+///
+/// Precedence:
+/// 1. an explicit positive `requested` override is trusted input, clamped to
+///    `[256, 16384]`, and never silently raised; it is marked compact when it
+///    is below the contract minimum;
+/// 2. `provider_max <= 0` means unknown: request `min(preferred, 8192)` and let
+///    the caller's bounded recovery handle truncation;
+/// 3. a declared `provider_max > 0` uses `preferred` when it fits, otherwise
+///    the declared cap, marking compact when the cap is below the contract
+///    minimum.
+pub fn plan_page_output_tokens(
+  doc_kind : DocKind,
+  language : String,
+  requested : Int32,
+  provider_max : Int32,
+) -> PageOutputTokenPlan {
+  let required = page_contract_output_tokens(doc_kind, language)
+  let preferred = page_preferred_output_tokens(doc_kind, language)
+  let capability_unknown = provider_max <= 0
+  if requested > 0 {
+    let request_tokens = clamp_output_tokens(
+      requested,
+      PAGE_OUTPUT_TOKENS_OVERRIDE_MIN,
+      PAGE_OUTPUT_TOKENS_MAX,
+    )
+    return PageOutputTokenPlan::{
+      required_tokens: required,
+      preferred_tokens: preferred,
+      request_tokens,
+      compact: request_tokens < required,
+      capability_unknown,
+    }
+  }
+  if capability_unknown {
+    let fallback = if preferred < PAGE_OUTPUT_UNKNOWN_PROVIDER_FALLBACK {
+      preferred
+    } else {
+      PAGE_OUTPUT_UNKNOWN_PROVIDER_FALLBACK
+    }
+    return PageOutputTokenPlan::{
+      required_tokens: required,
+      preferred_tokens: preferred,
+      request_tokens: fallback,
+      compact: required > fallback,
+      capability_unknown: true,
+    }
+  }
+  let request_tokens = if provider_max >= preferred {
+    preferred
+  } else {
+    clamp_output_tokens(provider_max, 1, PAGE_OUTPUT_TOKENS_MAX)
+  }
+  PageOutputTokenPlan::{
+    required_tokens: required,
+    preferred_tokens: preferred,
+    request_tokens,
+    compact: provider_max < required,
+    capability_unknown: false,
+  }
 }
 
 ///|

@@ -118,6 +118,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_pages: None,
     max_tokens: None,
     max_output_tokens: None,
+    strict_quality: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
     thin_max_bytes: None,
@@ -145,6 +146,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     cfg_min_source_citation_ratio: None,
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
+    cfg_model_max_output_tokens: None,
     price_per_1k: None,
   }
 }
@@ -187,6 +189,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     commit_ref: "",
     max_tokens: None,
     max_output_tokens: None,
+    strict_quality: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
     thin_max_bytes: None,
@@ -211,12 +214,13 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     cfg_min_source_citation_ratio: None,
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
+    cfg_model_max_output_tokens: None,
     price_per_1k: None,
   }
 }
 
 ///|
-const CLI_VERSION : String = "0.1.7"
+const CLI_VERSION : String = "0.1.8"
 
 ///|
 /// Deterministic `generated_at` placeholder for every artifact this build
@@ -663,6 +667,7 @@ fn build_generate_options_for_source(
   let mut opts = @session.GenerateOptions::{
     ..base,
     dry_run: f.dry_run,
+    strict_quality: f.strict_quality,
     min_source_citation_ratio_bps,
     tool_version: "moonwiki " + CLI_VERSION,
     max_deep_packages: match f.cfg_max_deep_packages {
@@ -1135,12 +1140,14 @@ pub fn[
   }
   match session.generate(opts, rc) {
     Ok(report) => {
-      let outcome = classify_generate_outcome(
+      let outcome = classify_generate_outcome_with_policy(
         report.partial,
         report.warnings,
         report.plan.pages.length(),
         report.plan.included_count,
         f.allow_partial,
+        requested_max_pages(f) is Ok(0),
+        f.dry_run,
       )
       // Warnings are filtered ONCE here: the terminal and the JSON
       // run_finished carry the same actionable list; the exit-code
@@ -1260,12 +1267,14 @@ pub fn[
   let opts = @session.UpdateOptions::make(base, prev_snapshot, [])
   match session.update(opts, rc) {
     Ok(report) => {
-      let outcome = classify_generate_outcome(
+      let outcome = classify_generate_outcome_with_policy(
         report.partial,
         report.warnings,
         report.plan.pages.length(),
         report.plan.included_count,
         f.allow_partial,
+        requested_max_pages(generate_flags_of_update(f)) is Ok(0),
+        f.dry_run,
       )
       let visible = visible_warnings(report.warnings, f.verbose)
       let elapsed_ms : Int64? = match (clock, started_ms) {
@@ -1433,6 +1442,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     commit_ref: f.commit_ref,
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
+    strict_quality: f.strict_quality,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
     thin_max_bytes: f.thin_max_bytes,
@@ -1457,6 +1467,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     cfg_min_source_citation_ratio: f.cfg_min_source_citation_ratio,
     cfg_thin_max_files: f.cfg_thin_max_files,
     cfg_thin_max_bytes: f.cfg_thin_max_bytes,
+    cfg_model_max_output_tokens: f.cfg_model_max_output_tokens,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1496,6 +1507,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_pages: None,
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
+    strict_quality: f.strict_quality,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
     thin_max_bytes: f.thin_max_bytes,
@@ -1523,6 +1535,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     cfg_min_source_citation_ratio: f.cfg_min_source_citation_ratio,
     cfg_thin_max_files: f.cfg_thin_max_files,
     cfg_thin_max_bytes: f.cfg_thin_max_bytes,
+    cfg_model_max_output_tokens: f.cfg_model_max_output_tokens,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1592,8 +1605,13 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err(
     "  --scope <auto|all|changed|packages:..|exclude:..>  planning scope; changed is a real incremental scope that requires a trusted existing workspace state (.moonwiki/state.json) and the default --out wiki",
   )
-  io.err("  --dry-run           do not write files")
+  io.err(
+    "  --dry-run           do not write files (preview; contraction does not fail)",
+  )
   io.err("  --allow-partial     allow a partial/scope-contracted run")
+  io.err(
+    "  --strict-quality    enforce completeness and source-citation-ratio gates (default: advisory)",
+  )
   io.err(
     "  --force             regenerate every page (required to overwrite manual edits when a workspace state protocol is retired)",
   )
@@ -1607,10 +1625,10 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --no-progress       suppress human progress status lines")
   io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
   io.err(
-    "  --max-output-tokens <n>  per-page model output budget (default: derived from DocKind and evidence; max 16384)",
+    "  --max-output-tokens <n>  per-page model output budget override (default: contract-derived; max 16384; configure model.max_output_tokens in user config for provider capability)",
   )
   io.err(
-    "  --min-source-citation-ratio <0..1>  minimum source-code share of valid citations in package pages (default: 0.6; 0 disables)",
+    "  --min-source-citation-ratio <0..1>  source-code share quality threshold (default: 0.6; 0 disables; enforced in publish only with --strict-quality)",
   )
   io.err(
     "  --thin-max-files <0..8>  thin-package max eligible files (default: 1)",

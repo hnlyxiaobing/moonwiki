@@ -137,3 +137,142 @@ test "output budget: provider capability caps derived budgets only" {
     msg="provider cap below the floor is still honoured for derived budgets",
   )
 }
+
+// ADR-022: contract-driven output budget and unknown-capability handling.
+
+///|
+test "ADR-022 contract output budget derives from page contract and language" {
+  assert_eq(
+    @document.page_contract_output_tokens(@document.DocKind::Architecture, "zh"),
+    9_200,
+  )
+  assert_eq(
+    @document.page_contract_output_tokens(@document.DocKind::Architecture, "en"),
+    4_000,
+  )
+  assert_eq(
+    @document.page_contract_output_tokens(@document.DocKind::Module, "zh"),
+    5_200,
+  )
+  assert_eq(
+    @document.page_preferred_output_tokens(
+      @document.DocKind::Architecture,
+      "zh",
+    ),
+    11_500,
+  )
+  assert_eq(
+    @document.page_preferred_output_tokens(@document.DocKind::Module, "zh"),
+    6_500,
+  )
+}
+
+///|
+test "ADR-022 output plan: unknown capability is not a 2048 hard cap" {
+  let arch = @document.plan_page_output_tokens(
+    @document.DocKind::Architecture,
+    "zh",
+    0,
+    0,
+  )
+  assert_true(arch.capability_unknown())
+  assert_eq(arch.required_tokens(), 9_200)
+  assert_eq(arch.preferred_tokens(), 11_500)
+  assert_eq(arch.request_tokens(), 8_192)
+  assert_true(arch.compact(), msg="required 9200 exceeds unknown fallback 8192")
+  let module_plan = @document.plan_page_output_tokens(
+    @document.DocKind::Module,
+    "zh",
+    0,
+    0,
+  )
+  assert_eq(module_plan.request_tokens(), 6_500)
+  assert_true(
+    !module_plan.compact(),
+    msg="module preferred 6500 fits the fallback",
+  )
+}
+
+///|
+test "ADR-022 output plan: declared capability and explicit override precedence" {
+  let cap_low = @document.plan_page_output_tokens(
+    @document.DocKind::Module,
+    "zh",
+    0,
+    2_048,
+  )
+  assert_eq(cap_low.request_tokens(), 2_048)
+  assert_true(cap_low.compact(), msg="declared 2048 is below module minimum")
+  let cap_mid = @document.plan_page_output_tokens(
+    @document.DocKind::Architecture,
+    "zh",
+    0,
+    10_000,
+  )
+  assert_eq(cap_mid.request_tokens(), 10_000)
+  assert_true(!cap_mid.compact(), msg="10000 covers 9200 minimum")
+  let cap_high = @document.plan_page_output_tokens(
+    @document.DocKind::Architecture,
+    "zh",
+    0,
+    16_384,
+  )
+  assert_eq(cap_high.request_tokens(), 11_500)
+  let override_ok = @document.plan_page_output_tokens(
+    @document.DocKind::Module,
+    "zh",
+    7_000,
+    2_048,
+  )
+  assert_eq(override_ok.request_tokens(), 7_000)
+  assert_true(!override_ok.compact())
+  let override_low = @document.plan_page_output_tokens(
+    @document.DocKind::Module,
+    "zh",
+    3_000,
+    0,
+  )
+  assert_eq(override_low.request_tokens(), 3_000)
+  assert_true(override_low.compact())
+  let override_clamped = @document.plan_page_output_tokens(
+    @document.DocKind::Module,
+    "zh",
+    99_999,
+    0,
+  )
+  assert_eq(override_clamped.request_tokens(), @document.PAGE_OUTPUT_TOKENS_MAX)
+}
+
+///|
+test "ADR-022 completeness advisory classification keeps trust codes blocking" {
+  assert_true(
+    @document.ValidationCode::ContractTooShort.is_completeness_advisory(),
+  )
+  assert_true(
+    @document.ValidationCode::ContractSectionTooShort.is_completeness_advisory(),
+  )
+  assert_true(
+    @document.ValidationCode::ContractInsufficientSources.is_completeness_advisory(),
+  )
+  assert_true(
+    @document.ValidationCode::ContractMissingDiagram.is_completeness_advisory(),
+  )
+  assert_true(
+    @document.ValidationCode::ContractPlaceholderSections.is_completeness_advisory(),
+  )
+  assert_true(
+    !@document.ValidationCode::CitationMismatch.is_completeness_advisory(),
+  )
+  assert_true(
+    !@document.ValidationCode::ContractPlaceholderRatio.is_completeness_advisory(),
+  )
+  assert_true(
+    !@document.ValidationCode::ContractMissingSystemDiagram.is_completeness_advisory(),
+  )
+  assert_true(
+    !@document.ValidationCode::ContractDiagramWithoutEvidence.is_completeness_advisory(),
+  )
+  assert_true(
+    !@document.ValidationCode::UnknownEvidenceId.is_completeness_advisory(),
+  )
+}

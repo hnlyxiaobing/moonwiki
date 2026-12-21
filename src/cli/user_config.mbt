@@ -25,7 +25,7 @@ pub const USER_CONFIG_RELATIVE : String = ".moonwiki/config.toml"
 /// Keys accepted in the user-level trusted config. `model.token_env` is an
 /// environment variable NAME, never a credential value.
 let user_config_keys : Array[String] = [
-  "model.provider", "model.model", "model.base_url", "model.token_env",
+  "model.provider", "model.model", "model.base_url", "model.token_env", "model.max_output_tokens",
 ]
 
 ///|
@@ -79,6 +79,7 @@ pub struct UserConfig {
   model : String?
   base_url : String?
   token_env : String?
+  max_output_tokens : String?
   warnings : Array[String]
 }
 
@@ -91,6 +92,7 @@ pub fn empty_user_config() -> UserConfig {
     model: None,
     base_url: None,
     token_env: None,
+    max_output_tokens: None,
     warnings: [],
   }
 }
@@ -143,6 +145,7 @@ pub fn[FS : FileSystem] load_user_config(fs : FS) -> UserConfig {
     model: user_get(text, "model"),
     base_url: user_get(text, "base_url"),
     token_env: user_get(text, "token_env"),
+    max_output_tokens: user_get(text, "max_output_tokens"),
     warnings: [],
   }
 }
@@ -216,7 +219,16 @@ pub fn apply_user_config_to_generate_flags(
     out.token_env_explicit,
     cfg,
   )
-  { ..out, token_env, token_env_explicit, }
+  let cfg_model_max_output_tokens = match cfg.max_output_tokens {
+    Some(v) =>
+      if v.length() > 0 {
+        Some(v)
+      } else {
+        out.cfg_model_max_output_tokens
+      }
+    None => out.cfg_model_max_output_tokens
+  }
+  { ..out, token_env, token_env_explicit, cfg_model_max_output_tokens, }
 }
 
 ///|
@@ -249,7 +261,16 @@ pub fn apply_user_config_to_update_flags(
     out.token_env_explicit,
     cfg,
   )
-  { ..out, token_env, token_env_explicit, }
+  let cfg_model_max_output_tokens = match cfg.max_output_tokens {
+    Some(v) =>
+      if v.length() > 0 {
+        Some(v)
+      } else {
+        out.cfg_model_max_output_tokens
+      }
+    None => out.cfg_model_max_output_tokens
+  }
+  { ..out, token_env, token_env_explicit, cfg_model_max_output_tokens, }
 }
 
 ///|
@@ -320,6 +341,7 @@ pub fn[FS : FileSystem] run_config_user(
       ("model.model", cfg.model),
       ("model.base_url", cfg.base_url),
       ("model.token_env", cfg.token_env),
+      ("model.max_output_tokens", cfg.max_output_tokens),
     ]
     if f.json {
       let pairs : Array[(String, String)] = [
@@ -430,6 +452,25 @@ pub fn[FS : FileSystem] run_config_user(
     )
     report_outcome(c, io)
     return c
+  }
+  if k == "model.max_output_tokens" {
+    match parse_int32(v) {
+      Ok(tokens) =>
+        if tokens < 256 || tokens > 16_384 {
+          let c = ArgError(
+            "model.max_output_tokens must be an integer in [256, 16384]",
+          )
+          report_outcome(c, io)
+          return c
+        }
+      Err(_) => {
+        let c = ArgError(
+          "model.max_output_tokens must be an integer in [256, 16384]",
+        )
+        report_outcome(c, io)
+        return c
+      }
+    }
   }
   let name = match split_key(k) {
     Some(pair) => pair.1

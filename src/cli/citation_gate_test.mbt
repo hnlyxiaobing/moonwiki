@@ -343,7 +343,8 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   assert_true(files_bad.length() == 0, msg="invalid ratio writes nothing")
   session_bad.close()
 
-  // Default 0.6 blocks the 5483 bps fixture with exit 6 and no artifacts.
+  // ADR-022 default: the 0.6 source-ratio threshold is advisory; trusted
+  // pages publish with a quality warning instead of losing all artifacts.
   let (fs_def, files_def, _d2) = @cli.fake_file_system()
   let model_def = CgcJsonModel::make()
   let (io_def, _out_def, err_def) = @cli.capturing_stdio()
@@ -358,15 +359,15 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
     io_def,
   )
   assert_true(
-    @cli.exit_code_of(outcome_def) == 6,
-    msg="default gate blocks with exit 6, got " +
+    @cli.exit_code_of(outcome_def) == 0,
+    msg="default advisory gate exits 0, got " +
       @cli.exit_code_of(outcome_def).to_string() +
       " err=" +
       cgc_dump(err_def),
   )
   assert_true(
-    cgc_has(err_def, "citation_source_ratio_low at aggregate:"),
-    msg="aggregate gate diagnostic: " + cgc_dump(err_def),
+    cgc_has(err_def, "quality warning: citation_source_ratio_low at aggregate:"),
+    msg="advisory gate diagnostic: " + cgc_dump(err_def),
   )
   assert_true(
     cgc_has(err_def, "threshold_bps=6000") &&
@@ -378,8 +379,46 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
     !cgc_has(err_def, "pkg/src/") && !cgc_has(err_def, "pkg/docs/"),
     msg="diagnostic leaks no paths: " + cgc_dump(err_def),
   )
-  assert_true(files_def.length() == 0, msg="blocked run publishes no artifacts")
+  assert_true(
+    cgc_has_file(files_def, "wiki/report.json"),
+    msg="advisory gate publishes artifacts",
+  )
   session_def.close()
+
+  // ADR-022 strict-quality restores the blocking gate: exit 6, no artifacts.
+  let (fs_strict, files_strict, _ds) = @cli.fake_file_system()
+  let model_strict = CgcJsonModel::make()
+  let (io_strict, _out_strict, err_strict) = @cli.capturing_stdio()
+  let session_strict = cgc_open(cgc_git(), model_strict)
+  let outcome_strict = @cli.run_generate_persist_fake(
+    cgc_generate_flags([
+      "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
+      "openai-compatible", "--strict-quality",
+    ]),
+    session_strict,
+    fs_strict,
+    io_strict,
+  )
+  assert_true(
+    @cli.exit_code_of(outcome_strict) == 6,
+    msg="--strict-quality blocks with exit 6, got " +
+      @cli.exit_code_of(outcome_strict).to_string() +
+      " err=" +
+      cgc_dump(err_strict),
+  )
+  assert_true(
+    cgc_has(err_strict, "citation_source_ratio_low at aggregate:"),
+    msg="strict aggregate gate diagnostic: " + cgc_dump(err_strict),
+  )
+  assert_true(
+    !cgc_has(err_strict, "pkg/src/") && !cgc_has(err_strict, "pkg/docs/"),
+    msg="strict diagnostic leaks no paths: " + cgc_dump(err_strict),
+  )
+  assert_true(
+    files_strict.length() == 0,
+    msg="strict blocked run publishes no artifacts",
+  )
+  session_strict.close()
 
   // CLI 0 explicitly disables the gate; 0.5 (trusted CLI) also passes.
   let (fs_zero, files_zero, _d3) = @cli.fake_file_system()
@@ -457,7 +496,7 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
   let flags_cfg = @cli.resolve_generate_trusted_flags_fake(
     cgc_generate_flags([
       "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
-      "openai-compatible",
+      "openai-compatible", "--strict-quality",
     ]),
     fs_cfg,
     io_cfg,
@@ -519,7 +558,7 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
   let flags_weak = @cli.resolve_generate_trusted_flags_fake(
     cgc_generate_flags([
       "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider",
-      "openai-compatible",
+      "openai-compatible", "--strict-quality",
     ]),
     fs_weak,
     io_weak,

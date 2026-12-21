@@ -203,6 +203,31 @@ pub fn ProviderSettings::with_capabilities(
 }
 
 ///|
+/// Declare the provider's real output-token limit (ADR-022, trusted user config
+/// `model.max_output_tokens`). This is a capability declaration, not a per-run
+/// request override; other limits keep the conservative defaults.
+pub fn ProviderSettings::with_max_output_tokens(
+  self : ProviderSettings,
+  max_output_tokens : Int32,
+) -> ProviderSettings {
+  let base = match self.capabilities {
+    Some(c) => c
+    None => conservative_provider_capabilities()
+  }
+  let cap = if max_output_tokens < 0 { 0 } else { max_output_tokens }
+  {
+    ..self,
+    capabilities: Some(@spi.ModelCapabilities::{
+      max_input_tokens: base.max_input_tokens,
+      max_output_tokens: cap,
+      context_window: base.context_window,
+      supports_tools: base.supports_tools,
+      supports_structured_output: base.supports_structured_output,
+    }),
+  }
+}
+
+///|
 /// Azure-only trusted values (`api-version` and optional explicit deployment).
 pub fn ProviderSettings::with_azure(
   self : ProviderSettings,
@@ -248,13 +273,14 @@ pub struct ModelDispatcher {
 ///|
 /// Conservative, model-name-independent capability default used when the
 /// caller declares none. It promises no tools, no structured output and a
-/// modest context window; it is not derived from a model name and contains no
-/// pricing data (a real deployment passes its configured limits through
-/// `ProviderSettings::with_capabilities`).
+/// modest context window; `max_output_tokens = 0` means "unknown" (ADR-022),
+/// never a hard 2048-token model limit. It is not derived from a model name
+/// and contains no pricing data (a real deployment declares its real output
+/// limit through `ProviderSettings::with_max_output_tokens` / `with_capabilities`).
 fn conservative_provider_capabilities() -> @spi.ModelCapabilities {
   @spi.ModelCapabilities::{
     max_input_tokens: 8192,
-    max_output_tokens: 2048,
+    max_output_tokens: 0,
     context_window: 8192,
     supports_tools: false,
     supports_structured_output: false,

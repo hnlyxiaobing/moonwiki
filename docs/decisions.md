@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.1 与 [system-architecture.md](system-architecture.md) v2.1（ADR-021 受控重基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.2 与 [system-architecture.md](system-architecture.md) v2.2（ADR-021/022 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -605,3 +605,39 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：两份基线无死链、无时间戳实现快照、无与现行实现矛盾的规范条款；doc 内状态/证据只指向 project-status；受影响文档治理表述一致；`moon run scripts/gate.mbtx` 不受文档变更影响（本次仅文档治理，不要求重跑代码门禁；后续正常门禁仍生效）。
   - 不做：不降低产品目标/安全红线；不把未实现项写成已实现；不改 `moonwiki-application.md` 历史申报内容；不修改冻结 SPI；不在本次文档变更中顺带实现模型缓存/并发/评分等产品缺口。
+
+## ADR-022：生成体验收敛——契约驱动输出预算、逐页有界恢复与信任/完整性分级（v0.1.8）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（本轮实现；真实模型复跑仍 `unverified`）
+- **背景**：默认生成把三套互不校验的自动值叠在一起：`auto` 页数档位（10/18/25，按 eligible 文件数）、按 `DocKind` 基线 + `evidence_chars/8` 派生的单页输出预算、以及未声明模型能力时的保守占位 `max_output_tokens=2048`。派生值再与占位值取 min，等于用 2048 token 去完成需要数千至万 token 的严格 PageJson 页面（ADR-012 §A 的目标字数 + JSON/引用/图开销）：`FinishReason::Length` 默认发生，页面被扣留为 `truncated-output`，网络重试不覆盖截断，下一相同请求继续失败；全页失败 exit 7 不发布，聚合源码引用占比门禁（ADR-017）在花完费用后以 exit 6 阻止全部已接受页面发布；auto 页数收缩在未传 `--allow-partial` 时连 `--dry-run` 也 exit 4。用户必须记住隐藏参数 `--max-output-tokens` 才能避免默认失败。
+- **第一性原理与裁定**：
+  - **预算必须从任务反推并有可行性边界**：请求供给（输出 token 上限）不得小于任务需求（页面契约的必需产出）；未知模型能力不是低能力，不能用占位值暗中夹取。
+  - **信任是二元底线，完整性是连续可交易变量**：引用/证据审计、坏图/坏链接、空壳页不得发布；正文偏短、来源偏少、图表不足应记录质量警告并按可发布页面交付，而不是让已付费内容变成零价值占位页；严格口径保留为显式 opt-in。
+  - **失败要早停并可恢复，但尝试有界、账目完整**：每次尝试仍独立 `reserve -> settle/release_unknown`；只为明确的失败类型做有限恢复，不为同一系统性失败无限重试。
+  - **系统自动选择不应表现为用户失败**：auto 收缩、`--dry-run` 是系统/预览行为，不应以 exit 4 伪装失败；用户显式约束（显式页数上限等）仍要求 `--allow-partial`。
+- **裁定 A：契约驱动的单页输出预算（取代 ADR-012 §A 的派生公式）**
+  - 新增 `core:document` 纯函数 `page_contract_output_tokens(doc_kind, language)`：由 `DocKind::min_chars` 按语言折算（中文/默认 1 token/字符，英文 0.35 token/字符）加固定 PageJson/引用/图结构开销（1200 tokens），下限 1024；`preferred = ceil(required * 1.25)` 夹到 `[1024, 16384]`。`plan_page_output_tokens(doc_kind, language, requested_override, provider_max)` 返回请求 token 与是否启用 compact 档位。
+  - 自动值不再使用 `evidence_chars/8`（输入证据量不等于输出需求）；旧 `page_output_token_budget` / `resolve_page_output_token_budget` 仅为 `api` 兼容保留、生成链路不再调用。`provider_max <= 0` 表示未知：请求 `min(preferred, 8192)` 的未知安全值（不是 2048 硬上限），超出该值时进入 compact 提示；已知 `provider_max` 时：`>= preferred` 取 preferred，处于 `[required, preferred)` 取 `provider_max`，`< required` 取 `provider_max` 并启用 compact 档位（允许较短但可信的页面）。显式 `--max-output-tokens` 仍是可信覆盖（256..16384），不会被自动提升；低于契约目标时进入 compact 提示。
+  - 新增可信用户级配置 `model.max_output_tokens`（256..16384，仅用户级 `~/.moonwiki/config.toml` 的 `model.*` 白名单，仓库配置仍禁止），装配层经 additive `ProviderSettings::with_max_output_tokens` 声明真实能力；未配置时 CLI 默认装配的占位能力改为“未知”（`max_output_tokens = 0`），不再把 2048 当硬上限。
+- **裁定 B：逐页有界自适应恢复（generate / update / incremental update 共用）**
+  - 每页最多 3 个自适应回合（每个回合内部沿用既有 3 次网络重试策略）：
+    1. 首次请求按裁定 A 的 token 与 compact 标志构造；每次自适应回合使用独立 `reserve_id` 前缀，所有成功响应的 usage 计入本次运行 `total_input/total_output` 与账本，未知 usage 仍按既有 `unknown_*` 记账。
+    2. `FinishReason::Length`：若未使用显式覆盖且已声明 provider 上限高于当前请求，先做一次升级请求（不超过 provider 上限与 16384）；否则/升级后仍截断时，做一次 compact 重试（同一 token 上限，提示词要求保留必需章节与可信引用、压缩正文）。仍截断则扣留 `truncated-output`，不发布半页。
+    3. `malformed-json` / `invalid-references` / 硬门禁校验失败：做一次针对性修正重试，提示只携带固定原因码/阻断诊断后缀与“仅使用证据池 evidence_id”等指令，不夹带模型正文；仍失败则按既有 `validation-failed` 扣留并保留 `validation_items`。
+    4. 无恢复路径的失败类型（`oversized-output` 等）不重试。
+  - 自适应重试在 `warnings` 记录固定文本（含原因、旧/新 token 值，不含模型正文）并发出既有 `model.retry` 事件（`class=truncated-output` / `malformed-json` / `invalid-references` / `validation-failed`，`delay_ms=0`）。
+- **裁定 C：信任硬门禁 vs 完整性软质量（取代“全部契约阻断”的默认发布口径）**
+  - **硬门禁（仍逐页阻断，不发布）**：PageJson 严格解析/单图降级后解析、evidence 白名单与引用校验、渲染引用审计 4 类 `citation_*`、链接、Mermaid、frontmatter，以及契约结构/空壳码：`contract_missing_section` / `contract_section_order` / `contract_unexpected_section` / `contract_appendix_misplaced` / `contract_missing_toc` / `contract_toc_mismatch` / `contract_diagram_without_evidence` / `contract_missing_system_diagram` / `contract_placeholder_ratio`。
+  - **完整性软质量（默认不阻断，记录 `warning` 并随页发布）**：`contract_too_short`、`contract_section_too_short`、`contract_insufficient_sources`、`contract_missing_diagram`（以及既有 `contract_placeholder_sections` warning）。生成侧把它们写入 `validation_items` 的 Warning 项并追加一条聚合 `output warning`（仅稳定 code 与计数），`GeneratedPage.validation_ok` 表示通过可发布硬门禁。
+  - 既有 `--min-source-citation-ratio` 仍计算并在 `report.citation_quality.gate` 记录；默认未达阈值不再阻止发布，改为 warning（`quality warning: citation_source_ratio_low at aggregate: ...`）且已接受页面正常交付。`--strict-quality`（generate/update 新增，默认关闭）恢复旧严格行为：完整性软质量与源码占比门禁均阻断（exit 6、不发布）。`mw validate --strict` 不变，仍按完整页面契约与源码占比门禁 exit 6。
+- **裁定 D：默认 auto 收缩与 dry-run 不伪装失败**
+  - `--max-pages auto`（未显式设页数上限）触发的规划收缩是系统自身选择：发布已规划页面、保留收缩 warning/`scope_contracted`/`partial=true` 与报告字段，但未传 `--allow-partial` 时不再返回 exit 4；显式 `--max-pages <n>`/`project.max_pages` 收缩仍需 `--allow-partial`（否则 exit 4）。
+  - `--dry-run` 是只读预览：规划收缩（无论 auto 或显式上限）返回 exit 0 并打印计划/收缩 warning；其它参数/配置错误仍按原退出码。
+- **影响面与迁移**：
+  - `src/core/document/{output_budget,validation,page_contract}.mbt` 及测试；`src/api/session/assembly_trusted.mbt`、`accessors.mbt`、`pkg.generated.mbti`；`src/cli/{args,user_config,assembly,exit_codes,commands,persist}.mbt`；`src/app/usecases/{dto,retry,generate,update}.mbt` 及新增共享自适应辅助；不修改 `api:spi@v2` 与 PageJson/IR/模板/frontmatter 产物字节（正常页在未触发 compact/修正时提示词保持兼容）。
+  - 规格变更：`product-spec.md` 升 v1.2、`system-architecture.md` 升 v2.2；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`；版本升 `0.1.8`（未发布，发布需授权）。
+  - 迁移测试：原 `truncated-output` 首错即扣留、默认完整契约阻断、默认源码占比阻断、auto 收缩 exit 4、dry-run exit 4 的断言按本 ADR 显式改写，并新增严格模式/恢复/软质量/能力配置回归；不得删除断言或用夹具规避。
+- **验收与不做**：
+  - 验收：L0 输出预算/软硬分级/能力配置解析测试；L1 首错截断恢复、持续截断有界扣留、非法输出修正、软完整性发布、strict-quality 阻断、auto 收缩/dry-run exit 0、聚合门禁默认警告与 strict 阻断；`moon run scripts/gate.mbtx` PASS。真实 provider 下的恢复率、compact 质量与成本分布仍 `unverified`，不得用离线结果宣称。
+  - 不做：不改 `api:spi@v2`；不改 PageJson schema/模板/引用渲染审计；不做真实网络/真实模型验收；不在本轮重构页数档位算法（auto 10/18/25 保留为兼容上限，价值驱动/预算驱动的联合规划留待后续 ADR）；不新增逐页渐进发布事务或跨 update 累计预算；不读取仓库配置的模型能力/价格（信任域不变）。

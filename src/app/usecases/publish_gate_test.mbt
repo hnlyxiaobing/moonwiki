@@ -131,6 +131,7 @@ fn pg_copy_options(
     scope: o.scope,
     max_pages: o.max_pages,
     max_output_tokens: o.max_output_tokens,
+    strict_quality: o.strict_quality,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -913,9 +914,11 @@ test "publish gate: Markdown model output is withheld as malformed-json" {
     ),
     "Markdown output under PageJson yields a partial report",
   )
+  // ADR-022: the malformed page gets one adaptive correction retry; the
+  // clean sibling is called once (2 calls for packages/a + 1 for the sibling).
   assert_true(
-    model.recorded.length() == 2,
-    msg="both planned pages called the model once",
+    model.recorded.length() == 3,
+    msg="bad page attempted twice plus one clean sibling call",
   )
   assert_true(
     report.partial,
@@ -1252,6 +1255,7 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
   let provenance = pg_provenance_from_plan(baseline, Some(old_md_fp))
   let script : Array[@spi.ModelResponse] = [
     pg_model_resp("# Overview\n\nOld Markdown fallback body.\n"),
+    pg_model_resp("# Overview\n\nOld Markdown fallback body.\n"),
   ]
   let model = @spi.RecordingModelProvider::make(pg_model_caps(), script)
   let services = @usecases.Services::make(
@@ -1284,9 +1288,10 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
     !pg_contains(report.manual_preserved, "overview"),
     msg="the old Markdown page is not silently kept as a manual edit",
   )
+  // ADR-022: one initial request plus one adaptive correction retry.
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 1,
-    msg="the stale page called the model once",
+    @spi.RecordingModelProvider::recorded_count(model) == 2,
+    msg="the stale page was attempted twice (initial + correction)",
   )
   assert_true(
     report.regenerated.length() == 1,
@@ -1355,7 +1360,11 @@ test "publish gate: incremental update records audit-withheld pages as failed ou
     ),
     "audit-withheld incremental update",
   )
-  assert_true(model.recorded.length() == 1, msg="exactly one model call")
+  // ADR-022: initial request + adaptive correction retry for the leaky page.
+  assert_true(
+    model.recorded.length() == 2,
+    msg="two model calls: initial + correction",
+  )
   assert_true(!report.no_change, msg="the audit-withheld run is not a no-op")
   assert_true(report.partial, msg="a withheld page makes the run partial")
   assert_true(

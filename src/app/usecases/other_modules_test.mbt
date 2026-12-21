@@ -18,6 +18,7 @@ fn om_options(max_pages : Int32) -> @usecases.GenerateOptions {
     scope: o.scope,
     max_pages,
     max_output_tokens: o.max_output_tokens,
+    strict_quality: o.strict_quality,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,

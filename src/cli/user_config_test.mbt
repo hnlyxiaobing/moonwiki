@@ -195,3 +195,66 @@ test "repo-config refusal now points at an existing --user command" {
     msg="the hint names a command that actually exists",
   )
 }
+
+///|
+test "ADR-022 user config declares model.max_output_tokens capability" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let outcome = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.max_output_tokens", "8192",
+    ]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(outcome) == 0, msg="capability key is settable")
+  let cfg = @cli.load_user_config_fake(fs)
+  assert_true(
+    cfg.max_output_tokens == Some("8192"),
+    msg="user config carries the declared output limit",
+  )
+  let filled = @cli.apply_user_config_to_generate_flags(
+    uc_must_generate(["mw", "generate", "."]),
+    cfg,
+  )
+  assert_true(
+    filled.cfg_model_max_output_tokens == Some("8192"),
+    msg="flags receive the trusted capability declaration",
+  )
+  // Out-of-range values are rejected at write time (exit 2).
+  let (io_bad, _ob, err_bad) = @cli.capturing_stdio()
+  let bad = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.max_output_tokens", "99",
+    ]),
+    fs,
+    io_bad,
+  )
+  assert_true(
+    @cli.exit_code_of(bad) == 2,
+    msg="out-of-range output capability is rejected",
+  )
+  assert_true(
+    uc_any_contains(err_bad, "256, 16384"),
+    msg="error states the accepted range",
+  )
+}
+
+///|
+test "ADR-022 --strict-quality is parsed for generate and update" {
+  match @cli.parse_args(["mw", "generate", ".", "--strict-quality"]) {
+    Ok(@cli.Command::Generate(f)) =>
+      assert_true(f.strict_quality, msg="generate strict-quality parsed")
+    _ => abort("expected generate flags")
+  }
+  match @cli.parse_args(["mw", "update", ".", "--strict-quality"]) {
+    Ok(@cli.Command::Update(f)) =>
+      assert_true(f.strict_quality, msg="update strict-quality parsed")
+    _ => abort("expected update flags")
+  }
+  match @cli.parse_args(["mw", "generate", "."]) {
+    Ok(@cli.Command::Generate(f)) =>
+      assert_true(!f.strict_quality, msg="generate default is advisory")
+    _ => abort("expected generate flags")
+  }
+}

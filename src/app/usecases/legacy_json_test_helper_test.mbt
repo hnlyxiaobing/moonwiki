@@ -484,6 +484,7 @@ struct LegacyBlocksModel {
   first_only : Bool
   calls : Array[Int32]
   recorded : Array[@spi.ModelRequest]
+  first_key : Array[String]
 }
 
 ///|
@@ -497,6 +498,7 @@ fn LegacyBlocksModel::make(
     first_only: false,
     calls: [0],
     recorded: [],
+    first_key: [""],
   }
 }
 
@@ -511,6 +513,7 @@ fn LegacyBlocksModel::make_first_only(
     first_only: true,
     calls: [0],
     recorded: [],
+    first_key: [""],
   }
 }
 
@@ -540,9 +543,15 @@ impl @spi.ModelProvider for LegacyBlocksModel with fn[
   }
   let user = legacy_prompt_user(request)
   self.recorded.push(request)
-  let first = self.calls[0] == 0
+  // ADR-022: first_only keeps the supplied blocks for the first page across
+  // adaptive correction retries; later pages stay clean.
+  let key = test_page_key(user)
+  if self.first_key[0].length() == 0 {
+    self.first_key[0] = key
+  }
+  let first_page = key == self.first_key[0]
   self.calls[0] = self.calls[0] + 1
-  let body = if self.first_only && !first {
+  let body = if self.first_only && !first_page {
     legacy_json_page_with_blocks(user, [])
   } else {
     legacy_json_page_with_blocks(user, self.blocks)

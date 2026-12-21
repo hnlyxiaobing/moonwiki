@@ -44,6 +44,8 @@ pub fn clamp_inventory_flags(Int32, Int32, Stdio) -> (Int32, Int32)
 
 pub fn classify_generate_outcome(Bool, Array[String], Int32, Int32, Bool) -> CliOutcome
 
+pub fn classify_generate_outcome_with_policy(Bool, Array[String], Int32, Int32, Bool, Bool, Bool) -> CliOutcome
+
 pub fn classify_validate_outcome(Bool) -> CliOutcome
 
 pub fn classify_warning(String) -> WarningClass
@@ -357,6 +359,7 @@ pub struct GenerateFlags {
   max_pages : String?
   max_tokens : String?
   max_output_tokens : String?
+  strict_quality : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
   thin_max_bytes : String?
@@ -384,6 +387,7 @@ pub struct GenerateFlags {
   cfg_min_source_citation_ratio : String?
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
+  cfg_model_max_output_tokens : String?
   price_per_1k : Double?
 }
 
@@ -520,6 +524,7 @@ pub struct UpdateFlags {
   commit_ref : String
   max_tokens : String?
   max_output_tokens : String?
+  strict_quality : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
   thin_max_bytes : String?
@@ -544,6 +549,7 @@ pub struct UpdateFlags {
   cfg_min_source_citation_ratio : String?
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
+  cfg_model_max_output_tokens : String?
   price_per_1k : Double?
 }
 
@@ -554,6 +560,7 @@ pub struct UserConfig {
   model : String?
   base_url : String?
   token_env : String?
+  max_output_tokens : String?
   warnings : Array[String]
 }
 

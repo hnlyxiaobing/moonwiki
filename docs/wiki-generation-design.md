@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.1 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-18 的实现状态，行为变化时同步更新）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.1 与 `system-architecture.md` v2.1 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-021。
+本文是 [system-architecture.md](system-architecture.md) v2.2 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.2 与 `system-architecture.md` v2.2 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-022。
 
 ## 1. 生成流水线（现行）
 
@@ -12,7 +12,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
       排除包“其他模块索引”、thin 阈值）
   → 页面上下文（按页作用域证据选择：BM25 仅对作用域候选打分 + 结构排序 + 来源多样性；
       系统图锚点证据强制入池；两阶段合成上下文用不可伪造围栏的结构化摘要）
-  → 模型生成（唯一 PageJson 协议；Markdown 已退役；先查用户级响应缓存，命中直接复用且不重复计费；index/other-modules 为确定性合成页、不调用模型）
+  → 模型生成（唯一 PageJson 协议；Markdown 已退役；先查用户级响应缓存，命中直接复用且不重复计费；ADR-022 逐页有界自适应恢复；index/other-modules 为确定性合成页、不调用模型）
   → 模板与渲染（PageIr → 模板归一/主系统图注入 → 注入 frontmatter 与 resolver 引用链接的 Markdown）
   → 校验门禁（links / references / mermaid / frontmatter / contract）
   → 渲染引用审计（对最终 Markdown 执行 validate_rendered_citations，并入 references / validation_ok）
@@ -54,6 +54,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **厚包拆分阈值（确定性常量）**：包内 eligible 文件总数 ≥12，一级子目录分组中各含 ≥3 eligible 文件且组字节 ≥4096，且合格组 ≥2；按（文件数降序、段名升序）取前 4 组。父页证据作用域=包根下除已拆出子目录外的文件（含包根直接文件/清单/README/AGENTS/未拆子目录）；子页作用域=对应子目录递归文件 + 包根直接共享文件；不纳入兄弟子目录。父子页 `depends_on_packages` 为空（Delta 按各自文件依赖计算），改一个子目录仅重生成对应子页；改共享文件重生成父页及所有子页；无变化 0 次模型调用。
 - **thin 包阈值配置化**：默认 ≤1 eligible 文件且总字节 ≤4096 bytes 判 thin 并入父页（计入可见性）。可信仓库配置 `planner.thin_max_files`（0..8，默认 1）、`planner.thin_max_bytes`（4096..65536，默认 4096）或 CLI `--thin-max-files/--thin-max-bytes`（CLI 优先）；非法值 exit 2；只能收窄页面深度生成、不得放宽信任域。
 - `monorepo.max_deep_packages`、scope、include/exclude、`filters.*` 继续参与规划与 inventory 过滤；`plan_structural_hash` 将页面身份/树路径/DocKind/parent/children/DAG key/thin 纳入结构投影。
+- **auto 收缩与 dry-run（ADR-022）**：`--max-pages auto`（未显式设上限）触发的规划收缩属于系统自身选择：发布已规划页面并保留收缩 warning/报告字段，不再因未传 `--allow-partial` 返回 exit 4；显式 `--max-pages <n>`/`project.max_pages` 收缩仍需 `--allow-partial`（否则 exit 4）。`--dry-run` 为只读预览：规划收缩（含显式上限）也返回 exit 0，只打印计划/收缩 warning。
 
 ### 2.3 角色分类与过滤
 
@@ -116,10 +117,12 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 
 ### 5.1 生成侧门禁
 
-`process_page_output` 执行严格解析（含单图降级）→ 模板（C1 + C2 系统图）→ 渲染 → Mermaid 修复/降级 → 五类校验 `links/references/mermaid/frontmatter/contract` + 渲染引用审计 `validate_rendered_citations`。任一 blocking 错误（含 `citation_*` 审计错误、契约 blocking 错误）→ 页面扣留为占位 + warning `[<category>:<code> x<count>]`（首个 blocking 项）+ 保留 `validation_items`、不写 IR 侧车；其他页继续发布。
+`process_page_output` 执行严格解析（含单图降级）→ 模板（C1 + C2 系统图）→ 渲染 → Mermaid 修复/降级 → 五类校验 `links/references/mermaid/frontmatter/contract` + 渲染引用审计 `validate_rendered_citations`。
 
-- **源码引用占比门禁（ADR-017）**：生成/更新在发布前对成功发布页聚合评估：仅计包身份页（Overview/Architecture/Layer/Module/Flow/Api）；文档信号页不计入分子分母；证据池无源码路径的页面整页豁免；聚合有效引用 <10 时样本不足豁免（waived）；分子=有效源码引用次数（`is_source_code_path`：`src/**` 或产品代码扩展名），分母=有效引用次数。默认阈值 60%（6000 bps）；CLI `--min-source-citation-ratio <0..1>`（0 显式禁用，非法 exit 2）；仓库配置 `quality.min_source_citation_ratio` 仅允许提高到 ≥0.60（低于默认忽略并告警），CLI 优先；阈值随 state `citation_policy.min_source_citation_ratio_bps` 持久化。未达阈值返回 `ValidationFailed("citation_source_ratio_low at aggregate: ...")`（CLI exit 6，不发布产物）；通过/豁免在 `report.json` 的 `citation_quality.gate` 记录 `{threshold_bps, eligible_pages, exempt_pages, numerator, denominator, ratio_bps, waived, passed, code}`（纳入 report hash）。
-- **诊断与退出码**：`generate/update` 页面扣留 warning 带诊断后缀；全页失败经 provider 错误映射 exit 7；源码占比门禁/严格校验失败 exit 6。
+- **信任硬门禁 vs 完整性软质量（ADR-022）**：硬门禁在任一阻断错误（解析、evidence 白名单/引用校验、`citation_*` 渲染审计、链接、Mermaid、frontmatter，以及契约结构/空壳码 `contract_missing_section`/`contract_section_order`/`contract_unexpected_section`/`contract_appendix_misplaced`/`contract_missing_toc`/`contract_toc_mismatch`/`contract_diagram_without_evidence`/`contract_missing_system_diagram`/`contract_placeholder_ratio`）时页面扣留为占位 + warning `[<category>:<code> x<count>]` + 保留 `validation_items`、不写 IR 侧车；其他页继续发布。完整性码 `contract_too_short`/`contract_section_too_short`/`contract_insufficient_sources`/`contract_missing_diagram`（及既有 `contract_placeholder_sections` warning）默认记为 Warning 并追加聚合 `incomplete-content accepted (advisory): ...` warning，页面仍可发布；`--strict-quality`（generate/update）恢复为全部契约阻断。
+- **逐页有界自适应恢复（ADR-022）**：每页最多 3 个自适应回合（每个回合内部沿用 provider 重试策略）：`FinishReason::Length` 在已声明 provider 上限高于当前请求且无显式覆盖时先升级一次，否则/升级后做一次 compact 重试；`malformed-json`/`invalid-references`/硬门禁校验失败做一次只含固定原因码/诊断后缀的针对性修正重试；仍失败才扣留；所有回合的响应 usage 计入运行总量与账本，每回合独立 reserve/settle。
+- **源码引用占比门禁（ADR-017/022）**：生成/更新在发布前对成功发布页聚合评估：仅计包身份页（Overview/Architecture/Layer/Module/Flow/Api）；文档信号页不计入分子分母；证据池无源码路径的页面整页豁免；聚合有效引用 <10 时样本不足豁免（waived）；分子=有效源码引用次数（`is_source_code_path`：`src/**` 或产品代码扩展名），分母=有效引用次数。默认阈值 60%（6000 bps）；CLI `--min-source-citation-ratio <0..1>`（0 显式禁用，非法 exit 2）；仓库配置 `quality.min_source_citation_ratio` 仅允许提高到 ≥0.60（低于默认忽略并告警），CLI 优先；阈值随 state `citation_policy.min_source_citation_ratio_bps` 持久化。默认未达阈值只记录 `quality warning: citation_source_ratio_low at aggregate: ...` 并正常发布已接受页面；`--strict-quality` 才返回 `ValidationFailed("citation_source_ratio_low at aggregate: ...")`（CLI exit 6，不发布产物）；通过/豁免在 `report.json` 的 `citation_quality.gate` 记录 `{threshold_bps, eligible_pages, exempt_pages, numerator, denominator, ratio_bps, waived, passed, code}`（纳入 report hash）。
+- **诊断与退出码**：`generate/update` 页面扣留 warning 带诊断后缀；全页失败经 provider 错误映射 exit 7；`--strict-quality` 或 `validate --strict` 的严格校验失败 exit 6。
 
 ### 5.2 页面契约校验器
 
@@ -131,7 +134,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - 去重来源数 ≥ `min(5, available_sources)`：`contract_insufficient_sources`；小作用域豁免只记录 `SourceExemption`。
 - 字数：必需章节内正文（剔除占位、H1/TOC/前言/附录）≥ `DocKind::min_chars_for_available_sources(available_sources)`（≥5 或未知用原阈值；<5 线性缩放 `max(min_chars*available/5, min(min_chars,240))`）：`contract_too_short`；逐章 ≥ `max(40, 有效下限/(章节数*4))`：`contract_section_too_short`；占位字符占比 >25%：`contract_placeholder_ratio`；旧 warning `contract_placeholder_sections` 保留。
 - `toc` block 存在且与标题一致（`contract_missing_toc`/`contract_toc_mismatch`）；提供 markdown/context 时校验渲染 frontmatter。
-- 全部契约 code 经 `api:session.is_page_contract_code` / `validation_code_category` 分类（additive，strict 诊断一致）。
+- 全部契约 code 经 `api:session.is_page_contract_code` / `validation_code_category` 分类（additive，strict 诊断一致）；`ValidationCode::is_completeness_advisory()` 标识默认仅警告的完整性码（ADR-022）。
 
 ### 5.3 `mw validate` 与 `--strict`
 
@@ -144,9 +147,12 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 
 冻结签名 `validate_rendered_citations(page, markdown, evidence_pool, resolver)`：对实际渲染产物逐 token（label/anchor/href 与独立推导期望一致）、逐 block 可见来源、全局覆盖与泄漏扫描；4 个 Blocking code `citation_missing / citation_line_missing / citation_mismatch / citation_id_leaked`；忽略 frontmatter、围栏代码、导航链接、池内未 IR 无行号裸路径；重复有效引用合法。审计不单独强制页首 `**本文引用的文件**` 与节末 `**本节来源**` 存在——第一性原理：可核对性由逐 block 可见来源+全局覆盖+泄漏扫描保证，页首/节末是聚合副本，删除不影响逐条来源可追溯（ADR-017，新增篡改回归：删页首/节末仍通过，删/篡改逐块来源阻断）。`citation_id_leaked` 按 ADR-012 §B 保持保守明文扫描 + 提示词禁止，不做渲染层转义。审计性能基准见 `benchmarks/audit_bench.mbt`。
 
-### 5.5 模型输出预算与截断诊断（ADR-012 §A，不变）
+### 5.5 模型输出预算、能力声明与自适应恢复（ADR-022，取代 ADR-012 §A 派生公式）
 
-`model_request.max_output_tokens` 按 DocKind + evidence_chars 派生并夹到 `[1024,16384]`，`--max-output-tokens`（256..16384）可覆盖；自动值再与 `ModelCapabilities.max_output_tokens` 取 min；`FinishReason::Length` 一律扣留 `truncated-output`，非截断非法 JSON 为 `malformed-json`。
+- **契约驱动预算**：`page_contract_output_tokens(doc_kind, language)` 由 `DocKind::min_chars`（中文/默认 1 token/字符，英文 0.35 token/字符）加固定 PageJson/引用/图结构开销 1200 tokens 得出，下限 1024；`page_preferred_output_tokens` 加 25% 安全余量夹到 `[1024,16384]`；证据大小不再放大输出预算（旧 `page_output_token_budget` 仅为 API 兼容保留、生成链路不调用）。
+- **能力优先级**：显式 `--max-output-tokens`（256..16384）为可信覆盖且不会被自动抬高；未覆盖时按 `ModelCapabilities.max_output_tokens` 计划：`0` 表示未知（请求 `min(preferred, 8192)`，不是 2048 硬上限；低于 required 时进入 compact），已知上限 `>= preferred` 取 preferred、处于 `[required, preferred)` 取上限、`< required` 取上限并 compact。新增可信用户级配置 `model.max_output_tokens`（256..16384）经 `ProviderSettings::with_max_output_tokens` 声明真实上限；默认装配占位能力为未知（0）。
+- **截断与恢复**：`FinishReason::Length` 不再首错即扣留：已声明 provider 上限高于当前请求且无显式覆盖时先升级一次（不超过 provider 上限/16384），否则或升级后仍截断时做一次 compact 重试（同上限，提示保留必需章节与可信引用、压缩正文）；仍截断才扣留 `truncated-output`。`malformed-json`/`invalid-references`/硬门禁校验失败做一次只含固定原因码/诊断后缀的修正重试（不夹带模型正文）；仍失败按既有 `malformed-json`/`invalid-references`/`validation-failed` 扣留。恢复失败（如修正重试时 provider 错误）保留原始扣留原因。`oversized-output` 等无恢复路径不重试。
+- **账目与事件**：每回合独立 `reserve -> settle/release_unknown`，响应 usage 计入运行 `total_input/total_output`；自适应重试在 warnings 记录含原因/旧新 token 值的固定文本并发出 `model.retry`（`class=truncated-output|malformed-json|invalid-references|validation-failed`，`delay_ms=0`）。
 
 ### 5.6 预算账目与成本准确性（ADR-019）
 

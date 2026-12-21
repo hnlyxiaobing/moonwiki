@@ -162,6 +162,23 @@ pub fn ValidationCode::to_string(self : ValidationCode) -> String {
 }
 
 ///|
+/// Whether a blocking contract code is an advisory completeness finding
+/// (ADR-022). Hard trust/structural findings remain blocking; these codes
+/// describe how complete a trust-verified page is and are accepted with a
+/// warning under the default publish policy (strict mode can still enforce
+/// them).
+pub fn ValidationCode::is_completeness_advisory(self : ValidationCode) -> Bool {
+  match self {
+    ContractTooShort
+    | ContractSectionTooShort
+    | ContractInsufficientSources
+    | ContractMissingDiagram
+    | ContractPlaceholderSections => true
+    _ => false
+  }
+}
+
+///|
 /// The severity that always applies to a code.
 pub fn ValidationCode::severity(self : ValidationCode) -> ValidationSeverity {
   match self {

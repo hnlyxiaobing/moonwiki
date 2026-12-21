@@ -68,6 +68,10 @@ test "model dispatcher builds the five providers from trusted settings" {
     openai.capabilities().context_window > 0,
     msg="conservative capabilities declared",
   )
+  assert_true(
+    openai.capabilities().max_output_tokens == 0,
+    msg="ADR-022: undeclared output capability is unknown (0), not a 2048 cap",
+  )
   // Anthropic allows an unauthenticated in-memory config (gateway scenario).
   match
     @session.ModelDispatcher::make(
@@ -579,4 +583,25 @@ test "session sleeper is injected into the provider retry loop" {
   assert_true(provider.calls[0] >= 2, msg="provider was retried")
   assert_true(sleeps.length() >= 1, msg="injected sleeper was used")
   assert_true(report.pages.length() >= 1, msg="page produced after retry")
+}
+
+///|
+test "ADR-022 with_max_output_tokens declares a trusted provider capability" {
+  let settings = @session.ProviderSettings::make(
+    @session.ProviderKind::OpenAiCompatible,
+    "model-x",
+    am_net("http://127.0.0.1:8080/v1"),
+  ).with_max_output_tokens(8_192)
+  let dispatcher = match @session.ModelDispatcher::make(settings) {
+    Ok(m) => m
+    Err(e) => abort("assembly with output capability: " + e.message())
+  }
+  assert_true(
+    dispatcher.capabilities().max_output_tokens == 8_192,
+    msg="declared output capability is exposed by the dispatcher",
+  )
+  assert_true(
+    dispatcher.capabilities().context_window > 0,
+    msg="other conservative capabilities remain present",
+  )
 }

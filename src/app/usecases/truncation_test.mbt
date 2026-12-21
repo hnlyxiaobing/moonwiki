@@ -9,13 +9,22 @@ struct TruncatingFirstModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]
   recorded : Array[@spi.ModelRequest]
+  fail_calls : Int32
 }
 
 ///|
 fn TruncatingFirstModel::make(
   caps : @spi.ModelCapabilities,
 ) -> TruncatingFirstModel {
-  TruncatingFirstModel::{ caps, calls: [0], recorded: [], }
+  TruncatingFirstModel::{ caps, calls: [0], recorded: [], fail_calls: 1, }
+}
+
+///|
+fn TruncatingFirstModel::failing_first(
+  caps : @spi.ModelCapabilities,
+  n : Int32,
+) -> TruncatingFirstModel {
+  TruncatingFirstModel::{ caps, calls: [0], recorded: [], fail_calls: n, }
 }
 
 ///|
@@ -48,7 +57,7 @@ impl @spi.ModelProvider for TruncatingFirstModel with fn[
   } else {
     ""
   }
-  let first = self.calls[0] == 0
+  let first = self.calls[0] < self.fail_calls
   self.calls[0] = self.calls[0] + 1
   let usage = match @spi.Usage::make(100, 50, 150) {
     Ok(u) => u
@@ -95,6 +104,7 @@ fn with_output_tokens(
     scope: o.scope,
     max_pages: o.max_pages,
     max_output_tokens: tokens,
+    strict_quality: o.strict_quality,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,
@@ -155,8 +165,51 @@ test "provider capability caps every derived page budget" {
 }
 
 ///|
-test "length finish reason is withheld as truncated-output" {
+test "ADR-022 first truncation recovers with one compact retry" {
   let model = TruncatingFirstModel::make(model_caps())
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate runs to a recovered report",
+  )
+  assert_true(
+    report.pages[0].success,
+    msg="first page recovers after the compact retry: " +
+      report.pages[0].markdown,
+  )
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="every page accepted after recovery",
+  )
+  let requests = model.requests()
+  assert_true(requests.length() >= 2, msg="first page attempted twice")
+  assert_true(
+    requests[1].messages()[1].content().contains("Output budget note:"),
+    msg="second request carries the compact completeness instruction",
+  )
+  let mut retried = false
+  for w in report.warnings {
+    if w.contains("truncated-output") && w.contains("compact completeness") {
+      retried = true
+    }
+  }
+  assert_true(retried, msg="retry warning records the reason and strategy")
+}
+
+///|
+test "ADR-022 persistent truncation is withheld after bounded retries" {
+  // Provider cap is 500: no escalation is possible, so the first page gets
+  // the initial request plus one compact retry before being withheld.
+  let model = TruncatingFirstModel::failing_first(model_caps(), 2)
   let services = @usecases.Services::make(
     protocol_multi_git(),
     model,
@@ -185,12 +238,16 @@ test "length finish reason is withheld as truncated-output" {
       )
     }
   }
-  assert_true(truncated == 1, msg="exactly the first page is truncated")
+  assert_true(truncated == 1, msg="the persistently truncated page is withheld")
   assert_true(
     gen_contains(report.warnings, "output withheld (truncated-output)"),
     msg="report distinguishes truncation from malformed-json",
   )
   assert_true(report.partial, msg="truncated output marks the run partial")
+  assert_true(
+    model.requests().length() <= 2 + 3,
+    msg="adaptive attempts are bounded, not unbounded retries",
+  )
 }
 
 ///|
@@ -293,5 +350,132 @@ test "page prompt forbids raw citation shapes and states effective limits" {
   assert_true(
     user.contains("characters of its own"),
     msg="prompt states the effective per-section number",
+  )
+}
+
+///|
+struct RepairingMalformedModel {
+  caps : @spi.ModelCapabilities
+  calls : Array[Int32]
+}
+
+///|
+impl @spi.ModelProvider for RepairingMalformedModel with fn capabilities(
+  self : RepairingMalformedModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for RepairingMalformedModel with fn[
+  T : @spi.CancellationToken,
+] complete(
+  self : RepairingMalformedModel,
+  request : @spi.ModelRequest,
+  cancel : T,
+) -> Result[@spi.ModelResponse, @spi.SpiError] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  let first = self.calls[0] == 0
+  self.calls[0] = self.calls[0] + 1
+  if first {
+    Ok(
+      @spi.ModelResponse::make(
+        "<html><body>not PageJson</body></html>",
+        @spi.FinishReason::Stop,
+        usage,
+        false,
+      ),
+    )
+  } else {
+    Ok(
+      @spi.ModelResponse::make(
+        protocol_json_page(user),
+        @spi.FinishReason::Stop,
+        usage,
+        false,
+      ),
+    )
+  }
+}
+
+///|
+test "ADR-022 malformed output recovers with one correction retry" {
+  let model = RepairingMalformedModel::{ caps: model_caps(), calls: [0], }
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "malformed first reply recovers via correction",
+  )
+  assert_true(report.pages[0].success, msg="first page recovered")
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="all pages accepted",
+  )
+  assert_true(
+    gen_contains(
+      report.warnings,
+      "model output withheld (malformed-json); retrying once with a correction instruction",
+    ),
+    msg="correction retry warning recorded",
+  )
+}
+
+///|
+test "ADR-022 completeness advisory still publishes a short trust-verified page" {
+  let model = WithholdFirstModel::make_advisory_short_first(model_caps())
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      json_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "short but trust-verified page publishes with advisory quality",
+  )
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="all pages accepted",
+  )
+  let page = report.pages[0]
+  assert_true(
+    page.success && page.validation_ok,
+    msg="short page is publishable",
+  )
+  let mut saw_advisory = false
+  for item in page.validation_items {
+    if item.code() == "contract_too_short" &&
+      item.severity() == @reporting.ValidationSeverity::Warning {
+      saw_advisory = true
+    }
+  }
+  assert_true(saw_advisory, msg="completeness finding is recorded as a warning")
+  assert_true(
+    gen_contains(report.warnings, "incomplete-content accepted (advisory)"),
+    msg="advisory summary warning recorded",
   )
 }

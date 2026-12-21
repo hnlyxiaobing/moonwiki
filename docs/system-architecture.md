@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.1（受控基线，替代 v2.0） |
+| 文档版本 | v2.2（受控基线，替代 v2.1） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.1 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.2 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-021（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-022（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -236,9 +236,9 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 2. 生成最大候选页面集合，估算每页输入/输出上界与可选费用。
 3. 超限时按固定顺序降低深度（低优先级流程/信号页 → 厚包子页 → 低分深度页）；每轮重新估算并记录原因；概览、架构与“其他模块索引”的可见性不被静默删除。
 4. 平局按路径字典序；达到下限仍无法满足硬限制时，在调用模型前失败并给出可操作建议。
-5. 非 TTY 的计划性范围收缩仍遵守 `--allow-partial`；运行中成本耗尽产生部分结果，不受该参数阻断。
+5. 非 TTY 的显式范围/页数约束导致的收缩仍遵守 `--allow-partial`（exit 4）；`auto` 页数上限触发的系统收缩发布已规划子集并告警（exit 0）；`--dry-run` 预览始终 exit 0（参数/配置错误除外）；运行中成本耗尽产生部分结果，不受该参数阻断（ADR-022）。
 6. 包识别、触发阈值与评分权重以 [product-spec.md](product-spec.md) §5.6 为唯一权威来源，代码不维护第二套漂移默认值；当前实现评分为优先级代理分值，六因子公式为目标口径（见 project-status §5）。
-7. `auto` 页数：≤500 eligible 文件 → 10 页；≤5,000 → 18 页；>5,000 → 25 页；硬上限 30；少于 6 页输出内容不足警告。
+7. `auto` 页数：≤500 eligible 文件 → 10 页；≤5,000 → 18 页；>5,000 → 25 页；硬上限 30；少于 6 页输出内容不足警告；auto 上限触发的收缩不要求 `--allow-partial`（ADR-022）。
 
 两个哈希职责不同：
 
@@ -373,8 +373,8 @@ flowchart LR
 ```
 
 - 模块、流程和 API 页优先生成；架构/概览只等待其真实依赖；完成顺序不影响最终导航顺序。
-- 每页最多进行一次证据/结构修复；网络重试另有统一上限，所有尝试都先预留预算。
-- 页面校验通过才进入可发布集合；引用/契约/截断失败页面扣留为占位（只写占位 Markdown、不写 IR 侧车），坏引用不得夹带发布。
+- 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试；非法/引用失败/硬校验失败做一次只含固定诊断的定向修正；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
+- 信任硬门禁（引用/证据审计、链接、Mermaid、frontmatter、页面结构与占位空壳）失败才扣留为占位（只写占位 Markdown、不写 IR 侧车）；完整性软质量（字数/逐章/来源数/图表数）默认记录警告并发布可信页面，`--strict-quality` 才阻断；坏引用不得夹带发布。
 - 失败页可使用明确占位；SUMMARY 不链接不存在的页面，部分集合内跨页链接必须可解析。
 - 单文件由同一批已接受 IR 生成，不重新解析 Markdown。
 
@@ -493,6 +493,7 @@ flowchart LR
 | 背压 | 文件、chunk、HTTP、事件使用有界队列；不无上限常驻内存 | 契约保留；大仓库驻留内存未实测 |
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留 | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
+| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正；恢复错误保留原始扣留原因 | 已实现（ADR-022，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
 | 降级 | embedding 失败可降级 BM25；语言解析失败降级目录图并标低置信度；图失败降级文字；引用失败不能降级为无引用事实页 | 引用/图降级已实现；embedding 未启用 |
@@ -553,7 +554,7 @@ flowchart LR
 |---|---|---|---|
 | 输出语言、页数偏好、范围偏好 | 白名单字段允许，仍做值域限制 | 不允许（不属于 model.* 键） | 允许 |
 | include/exclude、filters | 只能进一步收窄安全范围 | 不允许 | 允许 |
-| provider、model、base_url、api_key_env | **默认不接受**（忽略并告警） | 允许（仅 `model.*` 四键） | 允许 |
+| provider、model、base_url、api_key_env、max_output_tokens | **默认不接受**（忽略并告警） | 允许（仅 `model.*` 五键；`max_output_tokens` 为 256..16384 可信能力声明） | 允许 |
 | proxy、no_proxy、CA、auth | **默认不接受** | 当前不保存网络键 | 仅显式 CLI/环境变量 |
 | 输出/缓存根、仓库上限放宽、关闭质量校验 | **不接受** | 不允许 | 仅显式参数，不可逃逸/关闭硬安全规则 |
 | pricing | **不接受** | 用户维护独立价格表文件 | 显式可信价格表路径 |
@@ -580,7 +581,7 @@ flowchart LR
 | README/代码包含 prompt 注入 | 数据围栏、无工具权限、严格 schema | 注入文本不获得网络/FS/配置能力 |
 | 模型返回伪造 evidence、裸 HTML、Mermaid click | schema/AST/证据白名单拒绝 | 一次有界修复，否则扣留或文字降级；坏内容不发布 |
 | 恶意/错误 base_url、重定向到元数据服务 | 仅可信用户配置；重定向/协议策略 | 仓库不能触发；跨源不转发凭据 |
-| 429、5xx、超时、空 usage、截断 JSON | 分类重试、上限、usage estimated 标记 | 每次尝试计费/预留；超预算优雅停止 |
+| 429、5xx、超时、空 usage、截断 JSON | 分类重试、有界自适应恢复（升级/compact/修正）、usage estimated 标记 | 每次尝试计费/预留；超预算优雅停止；恢复失败保留原扣留原因 |
 | embedding 持续失败或向量文件损坏 | 降级 BM25 并记录非零警告 | `index_mode=bm25`，不声称 hybrid（v0.2 适用） |
 | 两个 update 同时写同一 workspace | OS 锁拒绝/等待第二个 | 不使用 TTL 强杀活跃写者；state 不交叉 |
 | kill、断电、磁盘满、rename 失败 | temp+journal+恢复备份+state 最后提交 | 下次恢复完整旧版或完成已记录提交；无半 JSON（真实矩阵待验证） |
@@ -660,8 +661,9 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-8 | `--max-cost` 硬上限被理解为真实账单保证 | 已解决：估算硬限制，不是 provider 真实账单保证；`usage_accounting` 区分 committed/estimated/unknown |
 | SPEC-9 | DeepWiki 附录规模/成本数字口径不一致 | 已解决：不用于容量/SLO；product-spec v1.1 附录 A 加注说明 |
 | SPEC-10 | 多文件“原子写入”被理解为跨平台目录事务 | 已解决：§7.2 明确无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性 |
+| SPEC-11 | 自动页数/输出预算/能力占位叠乘导致默认截断；截断首错扣留、聚合质量门禁与 auto 收缩阻断全部交付 | 已解决：ADR-022 契约驱动输出预算 + `model.max_output_tokens` 可信能力声明 + 逐页有界自适应恢复 + 信任/完整性分级（`--strict-quality` opt-in）+ auto/dry-run 不伪装失败；真实 provider 恢复率/质量仍 `unverified` |
 
-仍开放的产品/实现裁决见 product-spec v1.1 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.2 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

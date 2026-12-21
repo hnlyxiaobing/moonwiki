@@ -469,12 +469,14 @@ pub fn[
           accepted = accepted + 1
         }
       }
-      let mut outcome = classify_generate_outcome(
+      let mut outcome = classify_generate_outcome_with_policy(
         report.partial,
         report.warnings,
         report.plan.pages.length(),
         report.plan.included_count,
         f.allow_partial,
+        requested_max_pages(f) is Ok(0),
+        f.dry_run,
       )
       // A real (non-dry) run where every planned page failed on the model is an
       // unretryable model failure (product-spec 搂6.4 exit 7), not a "successful
@@ -1380,12 +1382,14 @@ pub fn[
       // ADR-015: a `--scope changed` dry run reports the incremental plan and
       // validation result but writes no artifacts and advances no state.
       if f.dry_run {
-        let outcome = classify_generate_outcome(
+        let outcome = classify_generate_outcome_with_policy(
           report.partial,
           report.warnings,
           report.plan.pages.length(),
           report.plan.included_count,
           f.allow_partial,
+          requested_max_pages(generate_flags_of_update(f)) is Ok(0),
+          f.dry_run,
         )
         let visible = visible_warnings(report.warnings, f.verbose)
         if f.json {
@@ -1547,12 +1551,14 @@ pub fn[
         Err(c) => return c
       }
       // 6. Outcome classification + terminal output.
-      let mut outcome = classify_generate_outcome(
+      let mut outcome = classify_generate_outcome_with_policy(
         report.partial,
         report.warnings,
         report.plan.pages.length(),
         report.plan.included_count,
         f.allow_partial,
+        requested_max_pages(generate_flags_of_update(f)) is Ok(0),
+        f.dry_run,
       )
       // Every attempted regeneration failed: an unretryable model failure
       // (product-spec section 6.4), not a silent "partial success".

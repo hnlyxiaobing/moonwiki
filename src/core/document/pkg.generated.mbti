@@ -13,11 +13,17 @@ pub const PAGE_IR_SCHEMA : String = "{\"title\":\"PageIr\",\"type\":\"object\",\
 
 pub const PAGE_OUTPUT_CHARS_PER_TOKEN : Int32 = 8
 
+pub const PAGE_OUTPUT_PREFERRED_MARGIN_PERCENT : Int32 = 25
+
+pub const PAGE_OUTPUT_STRUCTURE_OVERHEAD : Int32 = 1_200
+
 pub const PAGE_OUTPUT_TOKENS_MAX : Int32 = 16_384
 
 pub const PAGE_OUTPUT_TOKENS_MIN : Int32 = 1_024
 
 pub const PAGE_OUTPUT_TOKENS_OVERRIDE_MIN : Int32 = 256
+
+pub const PAGE_OUTPUT_UNKNOWN_PROVIDER_FALLBACK : Int32 = 8_192
 
 pub fn appendix_section_title() -> String
 
@@ -29,13 +35,21 @@ pub fn doc_kind_for_tree_path(String) -> DocKind?
 
 pub fn is_placeholder_paragraph(String) -> Bool
 
+pub fn page_contract_output_tokens(DocKind, String) -> Int32
+
 pub fn page_output_base_tokens(DocKind) -> Int32
 
+pub fn page_output_language_tokens_per_100_chars(String) -> Int32
+
 pub fn page_output_token_budget(DocKind, Int32) -> Int32
+
+pub fn page_preferred_output_tokens(DocKind, String) -> Int32
 
 pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
 
 pub fn placeholder_paragraph_prefix() -> String
+
+pub fn plan_page_output_tokens(DocKind, String, Int32, Int32) -> PageOutputTokenPlan
 
 pub fn relative_source_prefix(Int32, Int32) -> String
 
@@ -325,6 +339,20 @@ pub fn PageIrRecovery::degraded_diagrams(Self) -> Int32
 pub fn PageIrRecovery::page(Self) -> PageIr
 
 #derive(Eq, @debug.Debug)
+pub struct PageOutputTokenPlan {
+  required_tokens : Int32
+  preferred_tokens : Int32
+  request_tokens : Int32
+  compact : Bool
+  capability_unknown : Bool
+}
+pub fn PageOutputTokenPlan::capability_unknown(Self) -> Bool
+pub fn PageOutputTokenPlan::compact(Self) -> Bool
+pub fn PageOutputTokenPlan::preferred_tokens(Self) -> Int32
+pub fn PageOutputTokenPlan::request_tokens(Self) -> Int32
+pub fn PageOutputTokenPlan::required_tokens(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
 pub struct ParagraphBlock {
   text : String
 }
@@ -431,6 +459,7 @@ pub(all) enum ValidationCode {
   CitationMismatch
   CitationIdLeaked
 }
+pub fn ValidationCode::is_completeness_advisory(Self) -> Bool
 pub fn ValidationCode::severity(Self) -> ValidationSeverity
 pub fn ValidationCode::to_string(Self) -> String
 

@@ -1,6 +1,6 @@
 # MoonWiki 运行、部署与发布维护
 
-面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码版本为 `moon.mod` 的 `0.1.7`（2026-12-21 发布到 mooncakes；GitHub Releases 尚无 `0.1.7` 附件，推送 `v*` tag 后由 release workflow 自动发布），`mw version` 输出 `moonwiki 0.1.7`。
+面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码版本为 `moon.mod` 的 `0.1.8`（ADR-022，未发布；mooncakes 最新已发布版本为 `0.1.7`，2026-12-21；GitHub Releases 尚无 `0.1.7` 附件，推送 `v*` tag 后由 release workflow 自动发布），`mw version` 输出 `moonwiki 0.1.8`。
 
 ## 1. 安装与运行环境
 
@@ -17,7 +17,7 @@
 | 来源 | 可以设置什么 | 说明 |
 |---|---|---|
 | CLI flags | 全部参数 | 优先级最高；仓库内配置不能放宽安全默认值（如仓库上限、关闭校验） |
-| 用户级可信配置 `~/.moonwiki/config.toml`（Windows：`%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` | 由 `mw config [list|get|set] --user` 读写；只保存 token 的**环境变量名**，拒绝 `sk-` 前缀或含空格的值，绝不保存凭据值 |
+| 用户级可信配置 `~/.moonwiki/config.toml`（Windows：`%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` | 由 `mw config [list|get|set] --user` 读写；只保存 token 的**环境变量名**，拒绝 `sk-` 前缀或含空格的值，绝不保存凭据值；`model.max_output_tokens` 声明 provider 真实输出上限（256..16384） |
 | 仓库内 `.moonwiki.toml` | 安全白名单键（见下） | 被当作**不可信输入**；`provider` / `model` / `base_url` / `api_key_env` / proxy / CA / pricing 等键不会生效；`mw config set` 写入被拒绝（exit 2），手工写入在加载时被忽略并告警，`mw doctor` 报告被忽略键 |
 | 环境变量 | `model.token_env` 指定的模型凭据变量；`--source-token-env` / `--token-env` 指定的凭据 | 凭据只在内存中使用，不进入 URL、argv、日志、缓存键或报告 |
 
@@ -53,9 +53,9 @@
 
 `[source]` 在 `validate` / `search` / `index rebuild` 中默认 `.`；本地路径既支持 Git 仓库，也支持非 Git 本地目录（降级为确定性内容快照：`snapshot_id` 由清单内容摘要得出、无 commit、frontmatter 写 `local-directory-no-commit`，不伪造 commit）；上述命令也支持 `--subdir`、`--json`、`--verbose`（`validate` 另有 `--lang`、`--out`、`--strict`、`--min-source-citation-ratio`；`search` 另有 `--limit`、`--index`；`index rebuild` 另有 `--index`、`--embed`）。
 
-`generate` 常用参数：`--out <dir>`（默认 `wiki`）、`--lang zh|en`、`--output-format json`（默认且唯一发布协议；`markdown` 已退役，传入在真实入口预检 exit 2）、`--source-links relative|none|remote`（默认 `relative`；`remote` 需 `--source-base <absolute http/https URL>` 与已解析 commit，否则在调用模型前 exit 2）、`--source-base <url>`、`--dry-run`、`--allow-partial`、`--max-pages <n|auto>`、`--max-tokens`、`--max-cost`、`--max-output-tokens <n>`、`--min-source-citation-ratio <0..1>`（默认 0.6，0 禁用；仓库配置只能提高到 ≥0.6）、`--thin-max-files <0..8>`、`--thin-max-bytes <4096..65536>`、`--scope auto|all|changed|packages:<glob>`（`changed` 要求已有可信 state 并走真实增量引擎，输出固定为 `wiki`、不接受 `--single-file`）、`--package` / `--exclude-package`（排除优先）、`--include` / `--exclude`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、`--model` / `--provider` / `--base-url`、`--token-env` / `--source-token-env`、`--proxy` / `--no-proxy` / `--ca-bundle`、`--timeout-ms`、`--api-version` / `--deployment`（Azure）、`--force`、`--no-cache`、`--single-file`、`--index <dir>`、`--json` / `--no-progress` / `--verbose`。
+`generate` 常用参数：`--out <dir>`（默认 `wiki`）、`--lang zh|en`、`--output-format json`（默认且唯一发布协议；`markdown` 已退役，传入在真实入口预检 exit 2）、`--source-links relative|none|remote`（默认 `relative`；`remote` 需 `--source-base <absolute http/https URL>` 与已解析 commit，否则在调用模型前 exit 2）、`--source-base <url>`、`--dry-run`（只读预览，含收缩也 exit 0）、`--allow-partial`、`--strict-quality`（完整性/源码占比门禁阻断；默认仅告警并发布可信页）、`--max-pages <n|auto>`、`--max-tokens`、`--max-cost`、`--max-output-tokens <n>`（覆盖契约驱动输出预算；自动值受 `model.max_output_tokens`/已声明能力约束，未知能力不再按 2048 硬上限）、`--min-source-citation-ratio <0..1>`（默认 0.6，0 禁用；仓库配置只能提高到 ≥0.6；默认告警、strict 阻断）、`--thin-max-files <0..8>`、`--thin-max-bytes <4096..65536>`、`--scope auto|all|changed|packages:<glob>`（`changed` 要求已有可信 state 并走真实增量引擎，输出固定为 `wiki`、不接受 `--single-file`）、`--package` / `--exclude-package`（排除优先）、`--include` / `--exclude`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、`--model` / `--provider` / `--base-url`、`--token-env` / `--source-token-env`、`--proxy` / `--no-proxy` / `--ca-bundle`、`--timeout-ms`、`--api-version` / `--deployment`（Azure）、`--force`、`--no-cache`、`--single-file`、`--index <dir>`、`--json` / `--no-progress` / `--verbose`。
 
-`update` 常用参数：`--lang`、`--output-format`（仅 `json`；`markdown` 同 generate 被拒）、`--dry-run`、`--allow-partial`、`--max-tokens`、`--max-cost`、`--max-output-tokens`、`--min-source-citation-ratio`、`--thin-max-files`、`--thin-max-bytes`、`--scope`（含 `changed` 真实增量，缺可信 state 时 exit 2）、`--package` / `--exclude-package`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、模型/网络/凭据参数（同上）、`--source-links relative|remote|none` + `--source-base <url>`、`--force`、`--no-cache`、`--json` / `--no-progress` / `--verbose`。`update` **不支持** `--out`（固定 `wiki`）、`--max-pages`、`--single-file`、`--include` / `--exclude`；`project.max_pages` 与仓库配置的 include/exclude/过滤开关仍会生效。
+`update` 常用参数：`--lang`、`--output-format`（仅 `json`；`markdown` 同 generate 被拒）、`--dry-run`、`--allow-partial`、`--strict-quality`、`--max-tokens`、`--max-cost`、`--max-output-tokens`、`--min-source-citation-ratio`、`--thin-max-files`、`--thin-max-bytes`、`--scope`（含 `changed` 真实增量，缺可信 state 时 exit 2）、`--package` / `--exclude-package`、`--allow-large-repo`、`--subdir` / `--branch` / `--tag` / `--commit`、模型/网络/凭据参数（同上）、`--source-links relative|remote|none` + `--source-base <url>`、`--force`、`--no-cache`、`--json` / `--no-progress` / `--verbose`。`update` **不支持** `--out`（固定 `wiki`）、`--max-pages`、`--single-file`、`--include` / `--exclude`；`project.max_pages` 与仓库配置的 include/exclude/过滤开关仍会生效。
 
 旧协议 state 升级：`generate` / `update` / `--scope changed` 检测到 `state.prompt_version` 与当前 `page-json@1+citation-render@1+structure@2` 不同（旧值含 `page-json@1+citation-render@1`、`page-json@1`、`markdown-fallback@1`）时，无人工修改则告警并全量重生成；存在人工修改且未传 `--force` 时 exit 2（模型 0 调用、人工内容与旧 state 保留），传 `--force` 后覆盖并按新协议重写 state。
 
@@ -64,9 +64,9 @@
 | 0 | 成功 |
 | 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 `relative` 链接冲突、`--embed`、`--output-format markdown`（已退役）、旧协议 state 有人工修改且未传 `--force`、`--source-links remote` 缺 `--source-base`/无 commit、非法阈值/thin 参数、`--max-cost` 缺价格表、doctor 发现 blocking 问题等） |
 | 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
-| 4 | 仓库限制（文件数/总字节/单文件大小），或 Monorepo 规划收缩且未传 `--allow-partial` |
+| 4 | 仓库限制（文件数/总字节/单文件大小），或显式范围/页数约束导致 Monorepo 规划收缩且未传 `--allow-partial`（auto 页数上限收缩与 `--dry-run` 预览不返回 4） |
 | 5 | 超出成本/token 上限，保留部分输出 |
-| 6 | 校验失败（引用/渲染引用审计 `citation_*`/链接/Mermaid/frontmatter/页面契约/源码引用占比门禁 `citation_source_ratio_low`，或 `validate --strict` 失败）；stderr 输出 `error: citation: <page>: <code> at <location>: <detail>`、`error: contract:` 等 |
+| 6 | 严格校验失败（引用/渲染引用审计 `citation_*`/链接/Mermaid/frontmatter/硬页面契约，或 `--strict-quality` 的完整性/源码占比门禁、`validate --strict` 失败）；默认完整性/源码占比问题仅 `quality warning` 并发布（exit 0）；stderr 输出 `error: citation: <page>: <code> at <location>: <detail>`、`error: contract:` 等 |
 | 7 | 模型调用失败（含全部页面失败/全部被扣留）；非 Git 本地目录不再 exit 7（降级本地快照） |
 | 8 | 内部错误（含发布事务锁被占用、取消、状态损坏等） |
 
@@ -115,9 +115,9 @@ wiki/
 
 ## 6. 发布流程（维护者）
 
-**版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。当前两者均为 `0.1.7`。
+**版本单一来源**：`moon.mod` 的 `version` 与 `src/cli/commands.mbt` 的 `CLI_VERSION` 必须一致，`gate.mbtx` 的 version-sync 步骤会强制检查（v0.1.2 曾因不一致踩坑）。当前两者均为 `0.1.8`（未发布）。
 
-**当前发布状态（2026-12-21）**：`0.1.7`（ADR-012～020 P1 收敛 + 文档基线重基线）已发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry index 已收录 version `0.1.7`、checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装验证 `mw version` = `moonwiki 0.1.7`）；`0.1.6` 为上一已发布版本（2026-12-16，提示词页内契约 + 扣留诊断，registry checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）。本地 `moon run scripts/release.mbtx -- all` 的 0.1.7 归档尚未生成。**尚未**打 tag 或上传 GitHub Release 附件；tag 推送后将由 `publish` job 自动上传。
+**当前发布状态（2026-12-21）**：`0.1.8`（ADR-022 生成体验收敛：契约驱动输出预算 + 逐页有界恢复 + 信任/完整性分级）为当前源码版本、**尚未发布**；`0.1.7`（ADR-012～020 P1 收敛 + 文档基线重基线）为最新已发布版本，已发布到 mooncakes（`moon publish` 返回 `Server status: 200 OK`；registry index 已收录 version `0.1.7`、checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装验证 `mw version` = `moonwiki 0.1.7`）；`0.1.6` 为上一已发布版本（2026-12-16，提示词页内契约 + 扣留诊断，registry checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）。本地 `moon run scripts/release.mbtx -- all` 的 0.1.7 归档尚未生成。**尚未**打 tag 或上传 GitHub Release 附件；tag 推送后将由 `publish` job 自动上传。
 
 发布脚本 `scripts/release.mbtx`（无网络、无模型调用、无凭据）：
 
@@ -135,7 +135,7 @@ wiki/
 2. 本地验证（当前平台）：`moon run scripts/release.mbtx -- all`；产物位于 `_build/release/dist/`（`mw-<version>-<os>-<arch>.zip` 或 `.tar.gz` + `SHA256SUMS`）。可另行复验：`moon run scripts/release.mbtx -- verify --archive _build/release/dist/<archive> --sha256sums _build/release/dist/SHA256SUMS` 与 `moon run scripts/release.mbtx -- checksums --dist _build/release/dist --expect 1`。
 3. 推送 tag `v<version>`（必须与 `moon.mod` 一致）或手动触发 `.github/workflows/release.yml`。CI 在三平台 runner（`linux-x86_64` / `windows-x86_64` / `macos-arm64`）执行 build+verify，再由 assemble job 合并 `SHA256SUMS --expect 3` 并上传 `mw-release` artifact（保留 7 天）。
 4. **tag 推送会自动发布 GitHub Release**：`.github/workflows/release.yml` 的 `publish` job 下载 `mw-release`、复算 `SHA256SUMS`，然后用内置 `GITHUB_TOKEN`（job 级 `contents: write`）执行 `gh release create`；若 Release 已存在则用 `gh release upload --clobber` 更新附件并刷新 notes。上传内容为三个平台归档 + `SHA256SUMS`。手动触发 `workflow_dispatch` 只构建并上传 `mw-release` artifact，不会创建或修改 Release。需要人工补齐时仍可下载 artifact 后执行 `gh release upload <tag> mw-<version>-*.zip mw-<version>-*.tar.gz SHA256SUMS --clobber`（无 Release 时用 `gh release create <tag> --verify-tag --title ...`）。
-5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前 `0.1.7` 已发布到 mooncakes（2026-12-21，registry index 已收录；checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install ...@0.1.7` 验证 `moonwiki 0.1.7`；`0.1.6` 为上一版本）；GitHub Release 附件/标签待执行（tag 推送自动发布）。
+5. mooncakes：在干净工作树执行 `moon publish --dry-run` 校验，再 `moon publish`；确认 registry 版本与校验和。当前源码 `0.1.8` 尚未发布；最新已发布版本 `0.1.7` 已发布到 mooncakes（2026-12-21，registry index 已收录；checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install ...@0.1.7` 验证 `moonwiki 0.1.7`；`0.1.6` 为上一版本）；GitHub Release 附件/标签待执行（tag 推送自动发布）。
 
 发布约束与已知限制：
 

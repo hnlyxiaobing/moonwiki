@@ -219,6 +219,11 @@ pub(all) struct GenerateOptions {
   /// (ADR-012 §A); a positive value overrides it (clamped to the documented
   /// bounds). This is a request parameter, not a budget-ledger change.
   max_output_tokens : Int32
+  /// ADR-022: when true, completeness (short/section/source/diagram) findings
+  /// and the aggregate source-citation-ratio gate block publication as before;
+  /// the default (false) records them as warnings and publishes trust-verified
+  /// pages. Hard trust/structural gates are always blocking.
+  strict_quality : Bool
   bytes_per_token : Double
   price_per_1k : Double
   /// User-maintained price-table path that produced `price_per_1k`
@@ -290,6 +295,7 @@ pub fn GenerateOptions::default(
     scope: @plan.ScopePolicy::Auto,
     max_pages: 0,
     max_output_tokens: 0,
+    strict_quality: false,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,

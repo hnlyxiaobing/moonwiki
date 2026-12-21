@@ -218,6 +218,7 @@ pub(all) struct GenerateOptions {
   scope : @plan.ScopePolicy
   max_pages : Int32
   max_output_tokens : Int32
+  strict_quality : Bool
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?

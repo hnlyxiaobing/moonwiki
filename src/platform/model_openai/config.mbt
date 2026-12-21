@@ -21,7 +21,8 @@
 fn conservative_capabilities() -> @spi.ModelCapabilities {
   @spi.ModelCapabilities::{
     max_input_tokens: 8192,
-    max_output_tokens: 2048,
+    // ADR-022: 0 means "unknown output capability", not a 2048-token limit.
+    max_output_tokens: 0,
     context_window: 8192,
     supports_tools: false,
     supports_structured_output: false,

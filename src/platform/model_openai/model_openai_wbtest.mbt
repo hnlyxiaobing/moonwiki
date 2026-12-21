@@ -347,8 +347,9 @@ test "capabilities default to conservative model-name-independent values" {
         msg="default max_input",
       )
       assert_true(
-        capabilities.max_output_tokens == 2048,
-        msg="default max_output",
+        // ADR-022: 0 means "unknown output capability", not a 2048-token limit.
+        capabilities.max_output_tokens == 0,
+        msg="default max_output is unknown (0)",
       )
       assert_true(
         capabilities.context_window == 8192,

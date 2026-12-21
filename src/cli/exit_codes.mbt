@@ -113,6 +113,32 @@ pub fn classify_generate_outcome(
   plan_included : Int32,
   allow_partial : Bool,
 ) -> CliOutcome {
+  classify_generate_outcome_with_policy(
+    partial, warnings, plan_total, plan_included, allow_partial, false, false,
+  )
+}
+
+///|
+/// ADR-022 outcome classifier:
+/// * `--dry-run` is a preview: planning contraction never turns it into a
+///   failure; argument/config errors are rejected earlier;
+/// * `auto_page_cap` marks a contraction caused by the automatic page cap
+///   (no explicit `--max-pages`/`project.max_pages` value): it publishes the
+///   planned subset with warnings and exits 0; an explicit cap still requires
+///   `--allow-partial` (exit 4);
+/// * budget exhaustion still maps to exit 5 with partial output preserved.
+pub fn classify_generate_outcome_with_policy(
+  partial : Bool,
+  warnings : Array[String],
+  plan_total : Int32,
+  plan_included : Int32,
+  allow_partial : Bool,
+  auto_page_cap : Bool,
+  dry_run : Bool,
+) -> CliOutcome {
+  if dry_run {
+    return Ok
+  }
   if !partial {
     return Ok
   }
@@ -121,7 +147,7 @@ pub fn classify_generate_outcome(
       return BudgetPartial
     }
   }
-  if plan_included < plan_total && !allow_partial {
+  if plan_included < plan_total && !allow_partial && !auto_page_cap {
     return ScopeContracted
   }
   Ok

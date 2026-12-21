@@ -87,7 +87,8 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 - **不得删测试、放宽断言或改夹具期望来“变绿”**；若规格/契约确有变更，必须显式记录理由并在评审中确认。
 - PageJson 页面受真实页面契约约束：测试夹具需提供满足字数（小作用域按可用源数缩放）、必需章节顺序与逐章下限、Architecture/Flow/Module 至少 1 张带证据图、5 个不同来源（或小作用域豁免）的响应；占位超限/逐章过短会被 `contract_placeholder_ratio` / `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留；相关夹具调整必须保持原有断言强度。
 - 默认发布协议为 PageJson，渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）在生成门禁与 `mw validate`（默认与 `--strict`）均执行；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`，旧 Markdown 夹具已迁移为 PageJson 或“拒绝/扣留”断言（PageJson 适配器仅存在于 `*_test.mbt`）。
-- 截断输出（`FinishReason::Length`）扣留为 `truncated-output`，与 `malformed-json` 区分；请求携带派生的 `max_output_tokens`（`--max-output-tokens` 可覆盖），测试需覆盖预算/夹取与预算账本不变。真实 provider 复跑须显式覆盖输出上限并记录 `truncated-output`/400 计数（见 project-status §5）。
+- 输出预算与恢复（ADR-022）：`max_output_tokens` 由页面契约/语言/结构开销派生，未知 provider 能力（0）不是 2048 硬上限，可信用户配置 `model.max_output_tokens` 声明真实上限；`FinishReason::Length` 与非法/引用/硬校验失败按每页最多 3 个自适应回合做升级/compact/定向修正，仍失败才扣留并保留 `validation_items`；测试需覆盖预算、能力、恢复上界、账本 per-attempt 与失败回退。真实 provider 复跑记录 `truncated-output`/400/恢复率（见 project-status §5/§6）。
+- 信任/完整性分级（ADR-022）：硬门禁（引用/证据审计、链接、Mermaid、frontmatter、结构/占位空壳）逐页扣留；字数/逐章/来源数/图表数与源码占比默认仅警告并发布，`--strict-quality`（generate/update）或 `validate --strict` 才阻断；迁移旧“契约全阻断/源码占比默认 exit 6”断言时须引用 ADR-022 并保留严格模式回归。
 - L4 离线基准 `moon run src/eval --mode bench` 的输出必须逐字节确定，阈值（契约/引用/行号/rubric/支持度/占位）已接入 gate，不得伪造不可测指标。
 - 期望失败走 `Result`/`error`，不用 `abort`/`panic` 表示预期失败；公共 `.mbti` 与关键行为变更要更新契约测试。
 - 无法实测的结论一律标注 `unverified`，不宣称质量/成本/延迟数字。
@@ -104,7 +105,7 @@ git show --name-only --format="" HEAD     # 复核写域
 - 提交前工作树应干净；`gate.mbtx` 对脏工作树只给 WARN，不视为通过依据。
 - 交付前跑 `moon run scripts/gate.mbtx`（Windows 先设隔离 TEMP）。
 - 需要联网的发布动作（`moon publish`、GitHub Release、真实 provider 调用）必须逐项获得用户授权，凭据只经进程环境变量注入。
-- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.1 与 `docs/system-architecture.md` v2.1 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
+- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.2 与 `docs/system-architecture.md` v2.2 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
 
 ## 7. Windows / 运行时工程坑位
 

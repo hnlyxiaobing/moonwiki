@@ -68,8 +68,12 @@ pub struct GenerateFlags {
   max_pages : String?
   max_tokens : String?
   /// Optional `--max-output-tokens <n>` per-page model output budget override
-  /// (0/absent = derive from DocKind and evidence size; ADR-012 §A).
+  /// (0/absent = derive from the page contract and language; ADR-022).
   max_output_tokens : String?
+  /// `--strict-quality`: enforce completeness (length/section/source/diagram)
+  /// and the aggregate source-citation-ratio gate; default is advisory
+  /// (ADR-022). Hard trust/structural gates are always enforced.
+  strict_quality : Bool
   /// Optional `--min-source-citation-ratio <0..1>` aggregate source citation
   /// gate threshold (ADR-017; absent = 0.6 default, 0 = disabled).
   min_source_citation_ratio : String?
@@ -128,6 +132,9 @@ pub struct GenerateFlags {
   /// repository config (None = built-in default; CLI flags win, ADR-013).
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
+  /// Resolved `model.max_output_tokens` from the user-level trusted config
+  /// (declared provider output capability; ADR-022).
+  cfg_model_max_output_tokens : String?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -174,6 +181,8 @@ pub struct UpdateFlags {
   max_tokens : String?
   /// Optional `--max-output-tokens <n>` (see GenerateFlags).
   max_output_tokens : String?
+  /// `--strict-quality` (see GenerateFlags; ADR-022).
+  strict_quality : Bool
   /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
   min_source_citation_ratio : String?
   /// Optional `--thin-max-files` / `--thin-max-bytes` (see GenerateFlags).
@@ -215,6 +224,8 @@ pub struct UpdateFlags {
   /// Resolved `planner.thin_max_files` / `planner.thin_max_bytes` (ADR-013).
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
+  /// Resolved `model.max_output_tokens` from the user-level trusted config.
+  cfg_model_max_output_tokens : String?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -423,6 +434,7 @@ fn parse_generate(
   let mut max_pages : String? = None
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut strict_quality = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
   let mut thin_max_bytes : String? = None
@@ -653,6 +665,8 @@ fn parse_generate(
       i = i + 1
     } else if a == "--dry-run" {
       dry_run = true
+    } else if a == "--strict-quality" {
+      strict_quality = true
     } else if a == "--allow-partial" {
       allow_partial = true
     } else if a == "--force" {
@@ -709,6 +723,7 @@ fn parse_generate(
     max_pages,
     max_tokens,
     max_output_tokens,
+    strict_quality,
     min_source_citation_ratio,
     thin_max_files,
     thin_max_bytes,
@@ -736,6 +751,7 @@ fn parse_generate(
     cfg_min_source_citation_ratio: None,
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
+    cfg_model_max_output_tokens: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -774,6 +790,7 @@ fn parse_update(
   let mut commit_ref = ""
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut strict_quality = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
   let mut thin_max_bytes : String? = None
@@ -975,6 +992,8 @@ fn parse_update(
       allow_large_repo = true
     } else if a == "--dry-run" {
       dry_run = true
+    } else if a == "--strict-quality" {
+      strict_quality = true
     } else if a == "--allow-partial" {
       allow_partial = true
     } else if a == "--force" {
@@ -1023,6 +1042,7 @@ fn parse_update(
     commit_ref,
     max_tokens,
     max_output_tokens,
+    strict_quality,
     min_source_citation_ratio,
     thin_max_files,
     thin_max_bytes,
@@ -1047,6 +1067,7 @@ fn parse_update(
     cfg_min_source_citation_ratio: None,
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
+    cfg_model_max_output_tokens: None,
     price_per_1k: None,
   }
   Ok(Update(flags))

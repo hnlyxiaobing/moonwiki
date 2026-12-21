@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.1（受控基线，替代 v1.0） |
+| 文档版本 | v1.2（受控基线，替代 v1.1） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-021（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-022（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.1；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.2；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -182,10 +182,10 @@ wiki/
 规划器产出 13 种 `DocKind`：`Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。
 
 - 页面集合与顺序由确定性规划器决定；模型只写已确定页面的正文。
-- 页面模板固定 H1、TOC、必需章节集合与顺序；模型多出的 H2 收进页末“补充说明”附录；占位/空壳页会被契约阻断。
+- 页面模板固定 H1、TOC、必需章节集合与顺序；模型多出的 H2 收进页末“补充说明”附录；占位/空壳页（占位占比 >25%）会被契约阻断；字数/逐章字数/来源数/图表数不足属于完整性软质量，默认记录警告并发布可信页面，`--strict-quality` 才阻断（ADR-022）。
 - 系统图（C2）由系统按真实证据构造并注入锚定章节：Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览；模型图仅作补充且必须带 `evidence_id`。
 - 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index）在存在对应信号时生成，不承诺每个仓库都生成固定页数的“术语表/FAQ”。
-- **页面数策略**：`--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30；`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。
+- **页面数策略**：`--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30；`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。auto 上限触发的规划收缩属于系统选择：发布已规划子集并记录收缩警告/部分报告，不再因未传 `--allow-partial` 退出 4；显式上限收缩仍需 `--allow-partial`；`--dry-run` 预览始终退出 0（参数/配置错误除外）。
 - 已知限制：根清单仓库不额外产出独立 Architecture 页；厚包拆页阈值为确定性常量（12/3/4096/2/4，取前 4 组），按一级子目录而非符号簇拆分；thin 阈值可配置（`planner.thin_max_files` 0..8 默认 1、`planner.thin_max_bytes` 4096..65536 默认 4096）；详见 [project-status.md](project-status.md) §5。
 
 ### 5.4 检索索引范围
@@ -218,7 +218,7 @@ wiki/
 #### 触发与收缩
 
 - 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。
-- 非 TTY 环境需要收缩但未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；`--scope all` 需要同时传 `--allow-large-repo`。
+- 显式范围/页数约束导致收缩且未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；auto 页数上限导致的系统收缩发布已规划子集并告警、exit 0；`--dry-run` 只读预览（含显式上限收缩）exit 0；`--scope all` 需要同时传 `--allow-large-repo`。
 - 成本触发的提前收缩属于规划目标；当前实现以页数、包识别与显式过滤为主，真实成本触发待验证。
 
 #### 包识别
@@ -295,9 +295,10 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本；非 Git 本地目录不支持修订选择 |
 | `--subdir <path>` | 无 | 只分析子目录 |
 | `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
-| `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；auto 按规模取 10/18/25 |
+| `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；auto 按规模取 10/18/25；auto 收缩发布子集+告警（exit 0），显式上限收缩需 `--allow-partial` |
 | `--max-cost <usd>` / `--max-tokens <n>` | 未设置 | 单次运行硬上限；`--max-cost` 需有效价格表（缺表 exit 2） |
-| `--max-output-tokens <n>` | 自动派生 | 覆盖单页输出预算（256..16384） |
+| `--max-output-tokens <n>` | 契约派生 | 覆盖单页输出预算（256..16384）；自动值由 DocKind 字数×语言+JSON结构开销+余量派生并受已声明 provider 上限约束；能力由可信用户配置 `model.max_output_tokens` 声明 |
+| `--strict-quality` | 关 | 完整性软质量与源码引用占比门禁阻断发布（exit 6）；默认仅告警并发布可信页面 |
 | `--scope <auto\|all\|changed\|packages:glob>` | `auto` | 范围策略；`all` 需 `--allow-large-repo`；`changed` 需可信旧 state |
 | `--package` / `--exclude-package <glob>` | 无 | 强制纳入/排除包，可重复（排除优先） |
 | `--allow-partial` | 关 | 非交互环境允许部分范围生成 |
@@ -306,7 +307,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--token-env <ENV>` / `--source-token-env <ENV>` | 按平台推断 / 显式 | 模型 / 源凭据环境变量名；只有显式 `--token-env` 才可回退为 git 凭据 |
 | `--proxy` / `--no-proxy` / `--ca-bundle` | 环境或配置 | 代理与自定义 CA（当前用户级配置不保存网络键；由 CLI/环境提供） |
 | `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式；`remote` 需显式 `--source-base <http(s) URL>` 与已解析 commit |
-| `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比门禁；0 禁用；仓库配置只能提高到 ≥0.60 |
+| `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比质量阈值；0 禁用；仓库配置只能提高到 ≥0.60；默认告警，`--strict-quality`/`validate --strict` 才阻断 |
 | `--thin-max-files` / `--thin-max-bytes` | 1 / 4096 | thin 包阈值（0..8 / 4096..65536） |
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
 | `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
@@ -363,9 +364,9 @@ mw search "请求如何进入 handler" --json
 | 0 | 成功 |
 | 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 relative 冲突、`--embed`、`--output-format markdown`、旧协议 state 有人工修改且未 `--force`、`--source-links remote` 缺 base/commit、非法阈值、`--max-cost` 缺价格表、doctor blocking 等） |
 | 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
-| 4 | 超出仓库限制，或 Monorepo 规划收缩且未传 `--allow-partial` |
+| 4 | 超出仓库限制，或显式范围/页数约束导致 Monorepo 规划收缩且未传 `--allow-partial`（auto 页数上限收缩与 `--dry-run` 预览不返回 4） |
 | 5 | 超出成本/token 上限，已保留部分输出 |
-| 6 | 校验失败（引用/渲染引用审计/链接/Mermaid/frontmatter/页面契约/源码引用占比门禁，或 `validate --strict` 失败） |
+| 6 | 严格校验失败（引用/渲染引用审计/链接/Mermaid/frontmatter/硬页面契约，或 `--strict-quality` 的完整性/源码占比门禁、`validate --strict`）；默认完整性/源码占比问题仅警告并发布（exit 0） |
 | 7 | 模型调用失败且无法重试（含全部页面失败/全部被扣留）；非 Git 本地目录不再走 exit 7 |
 | 8 | 内部错误（含发布事务锁被占用、取消、状态损坏等） |
 
@@ -487,7 +488,8 @@ output_usd_per_million = 0.0
 - 每页至少引用 5 个不同源文件；页面可用证据池天然不足 5 个时按可用数豁免并记录，不为数量伪造引用。
 - 无法确认的内容必须显式标注（如 `claim.kind=inference`，渲染为推断说明）。
 - 渲染后引用审计检查 4 类 blocking code：`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked`；`mw validate` 与 `--strict` 复跑同一契约。
-- 源码引用占比门禁：默认 60%，仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/纯文档作用域/有效引用 <10 豁免；阈值可由 CLI `--min-source-citation-ratio` 设置，仓库配置只能提高到 ≥0.60；未达阈值 generate/update exit 6 不发布，`validate --strict` 同口径；不得伪造引用达标。
+- 源码引用占比质量阈值：默认 60%，仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/纯文档作用域/有效引用 <10 豁免；阈值可由 CLI `--min-source-citation-ratio` 设置，仓库配置只能提高到 ≥0.60；未达阈值默认在 generate/update 记录 `quality warning: citation_source_ratio_low ...` 并发布已接受页面，`--strict-quality` 才 exit 6 不发布，`validate --strict` 同口径 exit 6；不得伪造引用达标。
+- 信任与完整性分级（ADR-022）：引用/证据审计、链接、Mermaid、frontmatter、页面结构/占位空壳为硬门禁（逐页扣留）；字数/逐章字数/来源数/图表数不足为完整性软质量（默认警告并发布，`--strict-quality` 阻断）。`FinishReason::Length` 与非法/阻断输出最多做有界自适应恢复（升级或 compact、单次修正），仍失败才扣留。
 
 ### 8.3 Mermaid 规范
 
@@ -617,6 +619,7 @@ output_usd_per_million = 0.0
 - 达到上限 80% 告警，100% 停止，保留已完成页面并写报告；退出码 5。
 - `--max-cost` 是按用户价格表与本地 usage 计算的**估算硬限制**，不是 provider 真实账单保证（SPEC-8）。
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
+- 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。
 - 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 
 ### 10.3 隐私

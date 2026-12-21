@@ -474,6 +474,7 @@ test "an incomplete generate records pending pages and keeps the last complete c
         pending_regeneration: false,
         deps: [],
         summary_hash: None,
+        compact_min_chars: None,
       },
     ],
   )
@@ -534,6 +535,7 @@ test "state maker rejects internal inconsistencies" {
     pending_regeneration: true,
     deps: [],
     summary_hash: None,
+    compact_min_chars: None,
   }
   // complete=true with a pending page.
   match
@@ -923,5 +925,59 @@ test "citation policy rejects credentials, unsafe bases, bad modes and bad range
       Err(e) =>
         fail("expected InvalidField for " + case.5 + ", got " + e.message())
     }
+  }
+}
+
+///|
+test "ADR-027 state round-trips compact_min_chars and rejects non-positive values" {
+  let state = match
+    @session.WorkspaceState::make(
+      1,
+      None,
+      "snap",
+      None,
+      true,
+      "plan",
+      "policy",
+      "page-json@1+citation-render@1+structure@2",
+      1,
+      [
+        @session.WorkspaceStatePage::{
+          page_id: "architecture/widget",
+          status: @runner.StatePageStatus::Generated,
+          source_commit: None,
+          last_generated_hash: Some("hash"),
+          observed_hash: Some("hash"),
+          generation_fingerprint: Some("fp"),
+          pending_regeneration: false,
+          deps: [],
+          summary_hash: None,
+          compact_min_chars: Some(5_792),
+        },
+      ],
+    ) {
+    Ok(state) => state
+    Err(e) => fail("state fixture: " + e.message())
+  }
+  let json = state.to_json()
+  assert_true(
+    json.contains("\"compact_min_chars\":5792"),
+    msg="compact_min_chars is serialized: " + json,
+  )
+  let reparsed = match @session.parse_workspace_state(json) {
+    Ok(value) => value
+    Err(e) => fail("compact state failed to parse: " + e.message())
+  }
+  assert_true(
+    reparsed.pages[0].compact_min_chars == Some(5_792),
+    msg="compact_min_chars round-trips",
+  )
+  let bad = json.replace_all(
+    old="\"compact_min_chars\":5792",
+    new="\"compact_min_chars\":0",
+  )
+  match @session.parse_workspace_state(bad) {
+    Ok(_) => abort("zero compact_min_chars must be rejected")
+    Err(_) => ()
   }
 }

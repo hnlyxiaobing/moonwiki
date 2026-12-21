@@ -280,6 +280,7 @@ pub(all) struct GeneratedPage {
   mermaid_checked : Bool
   frontmatter_checked : Bool
   contract_checked : Bool
+  compact_min_chars : Int32?
 }
 
 pub(all) struct IncrementalPageProvenance {

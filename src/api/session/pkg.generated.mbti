@@ -27,6 +27,8 @@ pub fn commit_generation_artifacts(String, String, Array[PublishArtifact], Strin
 
 pub async fn commit_generation_artifacts_async(String, String, Array[PublishArtifact], String) -> Result[GenerationPublishReport, SessionError]
 
+pub fn compact_min_chars_from_state(String, Array[WorkspaceStatePage]) -> Int32?
+
 pub fn config_key_kind(String) -> String
 
 pub fn config_key_reason(String) -> String
@@ -112,6 +114,8 @@ pub fn page_content_digest(String) -> String
 pub fn page_contract_errors(String, String, String, Array[@model.Evidence]) -> Array[String]
 
 pub fn page_contract_errors_with_available_sources(String, String, String, Array[@model.Evidence], Int32) -> Array[String]
+
+pub fn page_contract_errors_with_available_sources_and_compact_min(String, String, String, Array[@model.Evidence], Int32, compact_min_chars? : Int32) -> Array[String]
 
 pub fn page_contract_warnings(String, String, String, Array[@model.Evidence]) -> Array[String]
 
@@ -466,6 +470,7 @@ pub(all) struct WorkspaceStatePage {
   pending_regeneration : Bool
   deps : Array[WorkspaceStateDependency]
   summary_hash : String?
+  compact_min_chars : Int32?
 }
 
 // Type aliases

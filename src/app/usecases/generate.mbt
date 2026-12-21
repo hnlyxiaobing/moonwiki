@@ -497,6 +497,7 @@ pub fn[
               mermaid_checked: processed.mermaid_checked,
               frontmatter_checked: processed.frontmatter_checked,
               contract_checked: processed.contract_checked,
+              compact_min_chars: processed.compact_min_chars,
             })
             for evidence_path in page_ctx.evidence_paths {
               push_source_if_new(analyzed_paths, evidence_path)
@@ -648,6 +649,7 @@ pub fn[
         mermaid_checked: processed.mermaid_checked,
         frontmatter_checked: processed.frontmatter_checked,
         contract_checked: processed.contract_checked,
+        compact_min_chars: processed.compact_min_chars,
       })
       let summary = module_page_summary(
         page_plan,
@@ -2544,10 +2546,14 @@ fn first_required_section_title(
 
 ///|
 /// Page structure contract prompt localized for the output language (ADR-024).
+///
+/// ADR-027: when `compact_min_chars` is supplied the prompt declares the same
+/// compact effective floor the validator uses, so prompt and gate agree.
 fn page_contract_prompt(
   page_plan : @plan.PagePlan,
   available_sources : Int32,
   language : String,
+  compact_min_chars : Int32?,
 ) -> String {
   let doc_kind = page_plan.doc_kind()
   let required_sections = doc_kind.required_sections_for_language(language)
@@ -2558,10 +2564,15 @@ fn page_contract_prompt(
     }
     section_list = section_list + section
   }
-  let effective_min = doc_kind.min_chars_for_available_sources(
-    available_sources,
+  let full_min = doc_kind.min_chars_for_available_sources(available_sources)
+  let effective_min = match compact_min_chars {
+    Some(value) => if value > 0 && value < full_min { value } else { full_min }
+    None => full_min
+  }
+  let section_min = @document.section_min_chars_for_effective_min(
+    effective_min,
+    required_sections.length(),
   )
-  let section_min = doc_kind.section_min_chars(available_sources)
   let mut out = "\nPage structure contract (system-enforced; a page that violates it is withheld):\n" +
     "- The H1 title and the table of contents are inserted by the system; write content blocks only.\n" +
     "- Use exactly these H2 sections in this order: " +
@@ -2572,7 +2583,14 @@ fn page_contract_prompt(
     "\", as H3 subsections.\n" +
     "- The text inside the required sections must reach at least " +
     effective_min.to_string() +
-    " characters; each required section needs at least " +
+    (if effective_min < full_min {
+      " characters (compact output-budget contract; the full contract target is " +
+      full_min.to_string() +
+      ")"
+    } else {
+      " characters"
+    }) +
+    "; each required section needs at least " +
     section_min.to_string() +
     " characters of its own. Placeholder paragraphs do not count and placeholder text may not exceed 25% of the required-section body.\n" +
     "- Never write a bare evidence id, a \"#L12-L18\" anchor-shaped string, or a \"path:L1-L2\" citation-shaped string in the page text. Cite only through the structured evidence_ids field; the system renders the path/line links. Describe line numbers in natural language (for example \"" +
@@ -2701,8 +2719,19 @@ fn build_page_request(
       ")"
     None => ""
   }
+  let compact_min_chars = if compact {
+    Some(
+      @document.page_compact_min_chars(
+        page_plan.doc_kind(),
+        options.language,
+        output_tokens,
+      ),
+    )
+  } else {
+    None
+  }
   let compact_note = if compact {
-    "\nOutput budget note: produce a concise but complete page within the available output tokens. Keep every required section heading and only evidence-backed citations; shorten prose rather than omitting required sections. Completeness advisories are acceptable on this attempt.\n"
+    "\nOutput budget note: the available output tokens are below the full page contract, so the contract minimum above is the compact floor derived from this budget. Keep every required section heading and only evidence-backed citations; shorten extra prose rather than omitting required sections.\n"
   } else {
     ""
   }
@@ -2717,7 +2746,12 @@ fn build_page_request(
     page_kind_label(page_plan.page_kind()) +
     "\nInclude reason: " +
     page_plan.include_reason() +
-    page_contract_prompt(page_plan, available_sources, options.language) +
+    page_contract_prompt(
+      page_plan,
+      available_sources,
+      options.language,
+      compact_min_chars,
+    ) +
     compact_note +
     correction_note +
     phase_context +
@@ -2778,6 +2812,9 @@ priv struct ProcessedPage {
   /// Per-page L3-5 citation-quality metrics computed from the templated IR and
   /// the evidence whitelist.
   citation_metrics : @reporting.CitationPageMetrics?
+  /// ADR-027 compact contract floor when a compact output budget lowered it
+  /// below the full kind minimum; carried into workspace state.
+  compact_min_chars : Int32?
 }
 
 ///|
@@ -3372,6 +3409,7 @@ fn process_page_output(
   page_plan : @plan.PagePlan,
   diagram_source? : String,
   system_diagram? : @document.SystemDiagram,
+  compact_min_chars? : Int32,
 ) -> Result[ProcessedPage, String] {
   // ADR-010 §B: the Markdown publish branch is deleted. An internal mis-call
   // with the retired protocol is rejected with a fixed reason so it can never
@@ -3566,6 +3604,7 @@ fn process_page_output(
     context=render_context,
     evidence~,
     available_sources=usable_sources,
+    compact_min_chars?,
   )
   // ADR-022: trust/structural findings stay blocking; completeness findings
   // (body/section length, source count, diagram presence) are advisory unless
@@ -3656,6 +3695,15 @@ fn process_page_output(
     (!mermaid_must_pass || mermaid_report.is_ok()) &&
     frontmatter_report.is_ok() &&
     contract_hard_ok
+  let stored_compact_min = match compact_min_chars {
+    Some(value) =>
+      if value > 0 && value < page_plan.doc_kind().min_chars() {
+        Some(value)
+      } else {
+        None
+      }
+    None => None
+  }
   Ok(ProcessedPage::{
     markdown,
     validation_ok,
@@ -3669,6 +3717,7 @@ fn process_page_output(
     cited_sources: cited,
     output_warnings,
     citation_metrics,
+    compact_min_chars: stored_compact_min,
   })
 }
 
@@ -3826,6 +3875,7 @@ fn failed_page(page_plan : @plan.PagePlan, reason : String) -> GeneratedPage {
     mermaid_checked: false,
     frontmatter_checked: false,
     contract_checked: false,
+    compact_min_chars: None,
   }
 }
 
@@ -3855,6 +3905,7 @@ fn failed_validation_page(
     mermaid_checked: processed.mermaid_checked,
     frontmatter_checked: processed.frontmatter_checked,
     contract_checked: processed.contract_checked,
+    compact_min_chars: None,
   }
 }
 

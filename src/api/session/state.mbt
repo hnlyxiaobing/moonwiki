@@ -753,6 +753,10 @@ pub(all) struct WorkspaceStatePage {
   deps : Array[WorkspaceStateDependency]
   /// Hash of the module summary this page was rendered from, when known.
   summary_hash : String?
+  /// ADR-027: compact body-length floor persisted when a compact output
+  /// budget lowered this page's completeness contract below the full kind
+  /// minimum. Absent for full-contract and older pages.
+  compact_min_chars : Int32?
 }
 
 ///|
@@ -1002,6 +1006,17 @@ fn state_validate_page(
         return Err(
           InvalidField(
             "page '" + page.page_id + "' has an invalid summary hash",
+          ),
+        )
+      }
+    None => ()
+  }
+  match page.compact_min_chars {
+    Some(value) =>
+      if value <= 0 || value > 16_384 {
+        return Err(
+          InvalidField(
+            "page '" + page.page_id + "' has an invalid compact_min_chars",
           ),
         )
       }
@@ -1358,6 +1373,10 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
     }
     out = out + "]"
     out = out + ",\"summary_hash\":" + state_json_optional(page.summary_hash)
+    match page.compact_min_chars {
+      Some(value) => out = out + ",\"compact_min_chars\":" + value.to_string()
+      None => ()
+    }
     out = out + "}"
   }
   out = out + "}}"
@@ -1455,6 +1474,56 @@ fn state_optional_string(
               "." +
               name +
               " must be a string or null, found " +
+              state_json_kind(other),
+            ),
+          )
+      }
+  }
+}
+
+///|
+/// Decode an optional positive integer field (absent or null mean None).
+fn state_optional_int(
+  fields : Array[(String, StateJsonValue)],
+  name : String,
+  path : String,
+) -> Result[Int32?, WorkspaceStateError] {
+  match state_field(fields, name) {
+    None => Ok(None)
+    Some(value) =>
+      match value {
+        JsonNull => Ok(None)
+        JsonNumber(token) =>
+          match state_parse_int(token) {
+            Some(number) =>
+              if number > 0 {
+                Ok(Some(number))
+              } else {
+                Err(
+                  InvalidField(
+                    path + "." + name + " must be a positive integer",
+                  ),
+                )
+              }
+            None =>
+              Err(
+                InvalidField(
+                  path +
+                  "." +
+                  name +
+                  " must be a positive integer, found '" +
+                  token +
+                  "'",
+                ),
+              )
+          }
+        other =>
+          Err(
+            InvalidField(
+              path +
+              "." +
+              name +
+              " must be a number or null, found " +
               state_json_kind(other),
             ),
           )
@@ -1673,6 +1742,11 @@ fn state_decode_page(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let compact_min_chars = match
+    state_optional_int(fields, "compact_min_chars", path) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let page = WorkspaceStatePage::{
     page_id,
     status,
@@ -1683,6 +1757,7 @@ fn state_decode_page(
     pending_regeneration,
     deps,
     summary_hash,
+    compact_min_chars,
   }
   match state_validate_page(page) {
     Ok(_) => Ok(page)
@@ -2166,6 +2241,11 @@ pub fn generate_workspace_state(
         []
       },
       summary_hash: None,
+      compact_min_chars: if page.success {
+        page.compact_min_chars
+      } else {
+        None
+      },
     })
   }
   // The builder feeds only values it can justify from the frozen report
@@ -2438,6 +2518,31 @@ pub fn workspace_state_from_update(
     for (path, hash) in outcome.deps {
       deps.push(WorkspaceStateDependency::{ path, hash, })
     }
+    let mut regenerated_compact : Int32? = None
+    let mut is_regenerated = false
+    for page in report.regenerated {
+      if page.page_id == outcome.page_id && page.success {
+        is_regenerated = true
+        regenerated_compact = page.compact_min_chars
+      }
+    }
+    let compact_min_chars = if is_regenerated {
+      regenerated_compact
+    } else if outcome.status_token == "failed" {
+      None
+    } else {
+      let mut carried : Int32? = None
+      match previous {
+        Some(prev) =>
+          for page in prev.pages {
+            if page.page_id == outcome.page_id {
+              carried = page.compact_min_chars
+            }
+          }
+        None => ()
+      }
+      carried
+    }
     pages.push(WorkspaceStatePage::{
       page_id: outcome.page_id,
       status,
@@ -2448,6 +2553,7 @@ pub fn workspace_state_from_update(
       pending_regeneration: status.needs_regeneration(),
       deps,
       summary_hash: None,
+      compact_min_chars,
     })
   }
   WorkspaceState::make(

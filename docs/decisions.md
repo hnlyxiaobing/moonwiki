@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.5 与 [system-architecture.md](system-architecture.md) v2.5（ADR-021/022/023/024/025 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.6 与 [system-architecture.md](system-architecture.md) v2.6（ADR-021/022/023/024/025/027 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -773,3 +773,31 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：L0/L1 回归覆盖预算新值/Flow-Api 下限、7 条 citation leak 聚合修复、失败页不取消 overview、import/test 路径不误报且真秘密仍脱敏、warning 分级与 verbose 门控；全仓 `moon run scripts/gate.mbtx` PASS。真实 provider 的新预算恢复率/质量/成本仍 `unverified`，不做真实网络请求。
   - 不做：不改 auto 10/18/25 与硬上限 30；不做 file-count 细分/复合评分（留待 ADR）；不做未知 provider 自动探测；不改 report JSON schema/coverage 分母；不弱化 `citation_id_leaked` 信任门禁；不改变 `api:spi@v2` 与 `api:session@v2`。
+
+## ADR-027：compact 输出预算与严格校验统一口径（product-spec v1.6 / system-architecture v2.6）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（待随 v0.1.9 发布；真实模型复跑证据见 [project-status.md](project-status.md) §4）
+- **背景**：P3 真实验证中 3 包夹具 zh 运行的 Architecture 页（`packages/alpha`）正文 6,016 chars，默认生成按 ADR-022 以 `incomplete-content accepted (advisory): contract_too_short` 发布，但 `mw validate --strict` 以 `error: contract: ... page body has 6016 chars, minimum for architecture is 8000` exit 6。根因是三套口径不一致：`page_contract_output_tokens(Architecture,"zh")=8000+2400=10400`、preferred=13000，未知能力回退/显式 8192 均触发 compact；compact 提示同时声明“必须 8,000 chars”和“完整性 advisory 可接受”，而 `validate --strict` 仍按完整 8000 chars 判定且无 compact 信息。ADR-026 将结构开销校准到 2400 后该冲突在默认 8192 预算下必然复现；en Architecture（required 5200）与 zh Module（required 6400）不 compact，故此前未暴露。
+- **第一性原理与选项**：
+  - **问题本质是契约不自洽**：授予的输出预算低于完整契约的确定性 token 需求时，系统同时要求模型达到预算无法容纳的字数，并在 strict 入口拒绝生成门禁已接受的页面。信任硬门禁（引用/渲染审计/结构/占位空壳等）必须保持二元阻断；完整性字数目标必须与系统实际授予的资源一致，且 prompt、生成门禁、strict 校验必须使用同一个数。
+  - **选项 A（提高默认/未知回退预算到 ≥10400）**：违反 ADR-026 “不自动放大未知 provider 请求以避免 400”的结论，也与本轮默认 8192 预算冲突，且不能解决任意显式低覆盖或其他语言/文档类型。排除。
+  - **选项 B（全局降低 Architecture `min_chars`）**：无差别削弱预算充足场景的质量目标，也无法推广到其它 DocKind/语言/预算；排除。
+  - **选项 C（保持 strict 完整契约、compact 仅作生成侧 advisory）**：现有矛盾保留，默认预算下 zh Architecture 永远无法通过 `validate --strict`/`--strict-quality`；排除。
+  - **选项 D（采纳）**：定义确定性的“compact 有效完整性契约”，由预算/语言/DocKind 派生，提示词、生成门禁与 strict 校验共用，并把实际生效的 compact 下限作为逐页 provenance 持久化；旧 state 与完整预算维持完整契约。
+- **裁定 A：compact 有效下限单一公式（`core:document`）**
+  - `page_compact_min_chars(doc_kind, language, request_tokens)`：`body_tokens = max(0, request_tokens - 2400)`；`budget_chars = floor(body_tokens * 100 / per_100)`；结果 = `min(full_min_chars, max(budget_chars, full_min_chars * 50%))`。50% 地板防止过低预算把契约变成 vacuous；超过完整下限时封顶回完整下限。
+  - 仅当 `plan_page_output_tokens(...).compact()` 为 true 且该下限低于完整契约时启用。预期值：zh Architecture 8192 → 5792 chars；en Architecture 8192 → 8000（不 compact）；zh Module 8192 → 4000（不 compact）；zh Module 显式 3072 → 2000（50% 地板，低于该预算仍会 strict 失败，诚实反映预算不足）。
+  - `validate_page_contract(..., compact_min_chars?)` 将传入值夹紧到 `[min(完整小作用域下限, 完整下限×50%), 完整小作用域下限]`，小作用域缩放仍优先；任何持久化/篡改值都不能把契约降到地板以下或抬高到完整下限以上。逐章下限同步由有效下限派生（`max(40, effective_min / (section_count*4))`）。
+- **裁定 B：提示词、生成门禁、`validate --strict` 共用一个数**
+  - `page_contract_prompt` 声明有效下限（compact 时同时注明完整目标），`section_min` 由同一有效下限派生；compact note 不再声称“completeness advisories are acceptable”，只说明契约下限来自当前 compact 预算。
+  - 生成侧 `process_page_output` 将同一 compact floor 传给 `validate_page_contract`；默认策略下低于下限仍按 ADR-022 作为 advisory 发布，`--strict-quality` 在达到有效下限时通过、低于有效下限或任何硬门禁失败仍阻断扣留。
+  - 生效的 compact 下限仅在确实降低完整性合同时写入 `.moonwiki/state.json` 逐页 additive `compact_min_chars`（正常/完整页与旧 state 字节不变）；update/增量对复用页沿用上一 state 值，失败页不写；`mw validate --strict` 通过新增 additive session accessor 从 state 读取并传入校验器；旧 state 无该字段时按完整契约判定（fail closed，不静默放宽）。
+  - 信任硬门禁（引用白名单/渲染引用审计/链接/Mermaid/frontmatter/结构/占位空壳）与 `validate --strict` 的源码引用占比门禁保持不变；不修改 `api:spi@v2`、不提升未知 provider 预算、不改 PageJson schema/IR 侧车格式/正常页渲染字节/协议 token。
+- **实现落点**：`src/core/document/{output_budget,page_contract}.mbt` 及 L0 测试；`src/app/usecases/{dto,generate,page_generation,update}.mbt` 与新增 L1 回归；`src/api/session/{state,accessors}.mbt`（state additive 字段 + 新 accessor）；`src/cli/commands.mbt`（validate strict 传入 state compact floor）与 CLI 回归。
+- **影响面与迁移**：
+  - 规格变更：`product-spec.md` v1.5→v1.6（§8.2 有效完整性契约、§10.2 输出恢复同口径）、`system-architecture.md` v2.5→v2.6（§5.3、§7.1、§8.1、§12 SPEC-15）；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`（并修正 SKILL 中仍写 1200 结构开销/ADR 列表止于 025 的陈旧内容）。
+  - 测试迁移：不删除/弱化既有断言；新增 L0 预算公式、compact 接受/低于下限/篡改夹紧、en Architecture/zh Module 不 compact；新增 L1 `--strict-quality` 通过 compact 页、低于下限仍阻断、zh Module/en Architecture prompt 契约；新增 CLI 生成紧凑 zh Architecture 后 `validate --strict` 通过、移除 state `compact_min_chars` 后同页 strict 回到 8000 契约并 exit 6；新增 state 字段 round-trip 与非法值拒绝。
+- **验收与不做**：
+  - 验收：上述 L0/L1/CLI 回归与 `moon run scripts/gate.mbtx` PASS；阶段 2 首个真实运行（3 包夹具 zh）验证 strict/契约一致。
+  - 不做：不实现 G-MODEL 并发；不调整 auto 页数档位/六因子评分；不改引用/源码占比硬门禁；不改变 `model.max_output_tokens` 可信声明与未知能力回退值；不把 compact 下限用于 `mw validate` 非 strict 路径的其它检查。

@@ -357,6 +357,17 @@ fn[
             }
           None => ()
         }
+        let compact_min = if compact {
+          Some(
+            @document.page_compact_min_chars(
+              page_plan.doc_kind(),
+              options.language,
+              output_tokens,
+            ),
+          )
+        } else {
+          None
+        }
         let processed = match
           process_page_output(
             resp.text(),
@@ -368,6 +379,7 @@ fn[
             page_plan,
             diagram_source?,
             system_diagram?,
+            compact_min_chars?=compact_min,
           ) {
           Ok(value) => value
           Err(reason) =>

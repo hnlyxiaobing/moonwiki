@@ -816,3 +816,193 @@ test "validate --strict reports a page whose sections are out of order" {
   assert_true(ac_lines_contain(out, "is_ok: false"), msg=ac_dump(out))
   session.close()
 }
+
+///|
+/// Six-source fixture whose single top-level scope is planned as an
+/// Architecture page (ADR-027 compact contract tests).
+fn vl3_arch_git() -> @spi.FakeGitAccess {
+  let files : Array[@spi.FakeFile] = []
+  let mut i = 0
+  while i < 6 {
+    let body = "///|\npub fn w" +
+      i.to_string() +
+      "() -> Int { " +
+      i.to_string() +
+      " }\n"
+    files.push(@spi.FakeFile::{
+      path: "widget/w" + i.to_string() + ".mbt",
+      content: vl3_bytes(body),
+    })
+    i = i + 1
+  }
+  ac_must_spi(@spi.FakeGitAccess::make(files, None, None), "vl3 arch git")
+}
+
+///|
+fn vl3_compact_arch_json_page(user : String) -> String {
+  let bindings = vl3_evidence_bindings(user)
+  let id0 = if bindings.length() > 0 { bindings[0].0 } else { "ev-missing" }
+  let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"架构\"},{\"type\":\"toc\"}"
+  let sections = [
+    "架构概览", "组件边界", "依赖方向", "关键流程",
+  ]
+  let mut si = 0
+  while si < sections.length() {
+    let section = sections[si]
+    blocks = blocks +
+      ",{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      section +
+      "\"}"
+    if si == 0 {
+      blocks = blocks +
+        ",{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"" +
+        id0 +
+        "\"]}"
+    }
+    let mut pad = ""
+    let mut i = 0
+    while i < 1500 {
+      pad = pad + "文"
+      i = i + 1
+    }
+    blocks = blocks + ",{\"type\":\"paragraph\",\"text\":\"" + pad + "\"}"
+    si = si + 1
+  }
+  let mut cited = 0
+  for pair in bindings {
+    if cited >= 5 {
+      break
+    }
+    blocks = blocks +
+      ",{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"来源说明 " +
+      cited.to_string() +
+      "。\",\"evidence_ids\":[\"" +
+      pair.0 +
+      "\"]}"
+    cited = cited + 1
+  }
+  "{\"schema_version\":1,\"page_id\":\"" +
+  vl3_page_id(user) +
+  "\",\"confidence\":\"high\",\"blocks\":[" +
+  blocks +
+  "]}"
+}
+
+///|
+struct Vl3CompactArchModel {
+  caps : @spi.ModelCapabilities
+}
+
+///|
+impl @spi.ModelProvider for Vl3CompactArchModel with fn capabilities(
+  self : Vl3CompactArchModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for Vl3CompactArchModel with fn[
+  T : @spi.CancellationToken,
+] complete(self : Vl3CompactArchModel, request : @spi.ModelRequest, cancel : T) -> Result[
+  @spi.ModelResponse,
+  @spi.SpiError,
+] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  let _ = self.caps
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  let body = if user.contains("Page kind: Architecture") {
+    vl3_compact_arch_json_page(user)
+  } else {
+    vl3_json_page(user)
+  }
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+test "ADR-027 validate --strict honors the persisted compact contract" {
+  let session = @session.Session::open(
+    @session.SessionConfig::make("model-x", "openai-compatible", "zh"),
+    vl3_arch_git(),
+    Vl3CompactArchModel::{ caps: vl3_caps(), },
+    @spi.RecordingEmbeddingProvider::make(ac_emb_caps(), []),
+  )
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, gen_err) = @cli.capturing_stdio()
+  let gen_flags = ac_generate_flags([
+    "mw", "generate", ".", "--out", "wiki", "--model", "model-x", "--provider", "openai-compatible",
+    "--lang", "zh", "--max-output-tokens", "8192", "--strict-quality",
+  ])
+  let gen = @cli.run_generate_persist_fake(gen_flags, session, fs, io)
+  assert_true(
+    @cli.exit_code_of(gen) == 0,
+    msg="compact zh architecture generation succeeds with --strict-quality, got " +
+      @cli.exit_code_of(gen).to_string() +
+      " err=" +
+      ac_dump(gen_err),
+  )
+  let state_text = match ac_find(files, ".moonwiki/state.json") {
+    Some(text) => text
+    None => abort("expected .moonwiki/state.json after generate")
+  }
+  assert_true(
+    state_text.contains("\"compact_min_chars\":5792"),
+    msg="state persists the compact floor: " + state_text,
+  )
+  let (io2, out2, err2) = @cli.capturing_stdio()
+  let strict = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
+    fs,
+    session,
+    io2,
+  )
+  assert_true(
+    @cli.exit_code_of(strict) == 0,
+    msg="strict validate honors compact contract, got " +
+      @cli.exit_code_of(strict).to_string() +
+      " out=" +
+      ac_dump(out2) +
+      " err=" +
+      ac_dump(err2),
+  )
+  assert_true(
+    !ac_lines_contain(err2, "error: contract:"),
+    msg="no contract error on compact page: " + ac_dump(err2),
+  )
+  // Removing the persisted compact floor restores the full 8000-char contract:
+  // the same 6016-char page must fail strict validation.
+  let (fs2, files2, _dirs2) = @cli.fake_file_system()
+  for pair in files {
+    files2.push(
+      (pair.0, pair.1.replace_all(old=",\"compact_min_chars\":5792", new="")),
+    )
+  }
+  let (io3, _out3, err3) = @cli.capturing_stdio()
+  let legacy_strict = @cli.run_validate_fake(
+    ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
+    fs2,
+    session,
+    io3,
+  )
+  assert_true(
+    @cli.exit_code_of(legacy_strict) == 6,
+    msg="without compact provenance the full 8000-char contract fails, got " +
+      @cli.exit_code_of(legacy_strict).to_string() +
+      " err=" +
+      ac_dump(err3),
+  )
+  assert_true(
+    ac_lines_contain(err3, "minimum for architecture is 8000"),
+    msg="full contract failure is explicit: " + ac_dump(err3),
+  )
+  session.close()
+}

@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.5（受控基线，替代 v1.4） |
+| 文档版本 | v1.6（受控基线，替代 v1.5） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-025（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-027（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.5；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.6；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -494,6 +494,7 @@ output_usd_per_million = 0.0
 - 渲染后引用审计检查 4 类 blocking code：`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked`；`mw validate` 与 `--strict` 复跑同一契约。
 - 源码引用占比质量阈值：默认 60%，仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/纯文档作用域/有效引用 <10 豁免；阈值可由 CLI `--min-source-citation-ratio` 设置，仓库配置只能提高到 ≥0.60；未达阈值默认在 generate/update 记录 `quality warning: citation_source_ratio_low ...` 并发布已接受页面，`--strict-quality` 才 exit 6 不发布，`validate --strict` 同口径 exit 6；不得伪造引用达标。
 - 信任与完整性分级（ADR-022）：引用/证据审计、链接、Mermaid、frontmatter、页面结构/占位空壳为硬门禁（逐页扣留）；字数/逐章字数/来源数/图表数不足为完整性软质量（默认警告并发布，`--strict-quality` 阻断）。`FinishReason::Length` 与非法/阻断输出最多做有界自适应恢复（升级或 compact、单次修正），仍失败才扣留。
+- compact 有效完整性契约（ADR-027）：当授予的输出预算低于完整页面契约的 token 需求（compact）时，提示词、生成门禁与 `mw validate --strict` 共用同一确定性有效字数下限：`min(完整下限, max(预算扣除结构开销后可容纳的正文字数, 完整下限 × 50%))`（中文 Architecture 在 8192 预算下为 5792 chars；en Architecture 与中文 Module 在 8192 下仍为完整 8000/4000 chars）。实际生效的 compact 下限仅在确实降低合同时持久化到 `.moonwiki/state.json` 逐页 `compact_min_chars`；旧 state/完整预算仍按完整契约判定，信任硬门禁不变。
 - 契约对齐与受限恢复（ADR-024）：块字段契约单一真源（提示词、`PAGE_IR_SCHEMA`、严格解析器一致）；严格入口仍拒绝任何未知字段，恢复入口仅将“`paragraph` 且额外字段恰为非空合法字符串数组 `evidence_ids`、`text` 合法”确定性规范化为 `claim(kind=fact)`（保留 text/ids，记 `schema-normalized` warning，仍走白名单校验），空/非法 ids 或其他额外字段仍拒绝；解析诊断只含固定类别 + schema 字段名，不回显模型文本。ADR-022 的预算估算系数、unknown 回退、compact/advisory 与长度阈值均不变（复跑后再评估是否另立校准）。
 
 ### 8.3 Mermaid 规范
@@ -625,7 +626,7 @@ output_usd_per_million = 0.0
 - 达到上限 80% 告警，100% 停止，保留已完成页面并写报告；退出码 5。
 - `--max-cost` 是按用户价格表与本地 usage 计算的**估算硬限制**，不是 provider 真实账单保证（SPEC-8）。
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
-- 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。
+- 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。compact 预算下的有效完整性下限与 `validate --strict` 同口径（ADR-027），不改变未知能力回退与恢复回合数。
 - 编辑规划成本（ADR-023）：`--planning llm` 每次运行最多 1 次规划模型调用，同样先 reserve/settle、计入 `--max-tokens/--max-cost` 与 `usage_accounting.unknown_*`；预算不足/提供方失败回退确定性计划并告警；`--dry-run` 与 deterministic 模式不产生规划调用。
 - 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 

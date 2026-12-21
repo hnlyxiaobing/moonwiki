@@ -2716,14 +2716,18 @@ pub fn[
                 index_report.evidence,
                 state_pages,
               )
+              let state_compact = @session.compact_min_chars_from_state(
+                ir_json, state_pages,
+              )
               let contract_details = match available {
                 Some(count) =>
-                  @session.page_contract_errors_with_available_sources(
+                  @session.page_contract_errors_with_available_sources_and_compact_min(
                     pair.0,
                     pair.1,
                     ir_json,
                     index_report.evidence,
                     count,
+                    compact_min_chars?=state_compact,
                   )
                 None =>
                   @session.page_contract_errors(

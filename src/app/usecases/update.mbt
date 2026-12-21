@@ -412,6 +412,7 @@ pub fn[
               mermaid_checked: processed.mermaid_checked,
               frontmatter_checked: processed.frontmatter_checked,
               contract_checked: processed.contract_checked,
+              compact_min_chars: processed.compact_min_chars,
             })
             for evidence_path in page_ctx.evidence_paths {
               push_source_if_new(analyzed_paths, evidence_path)
@@ -563,6 +564,7 @@ pub fn[
         mermaid_checked: processed.mermaid_checked,
         frontmatter_checked: processed.frontmatter_checked,
         contract_checked: processed.contract_checked,
+        compact_min_chars: processed.compact_min_chars,
       })
       let summary = module_page_summary(
         page_plan,
@@ -2358,6 +2360,7 @@ pub fn[
               mermaid_checked: processed.mermaid_checked,
               frontmatter_checked: processed.frontmatter_checked,
               contract_checked: processed.contract_checked,
+              compact_min_chars: processed.compact_min_chars,
             })
             for evidence_path in page_ctx.evidence_paths {
               push_source_if_new(analyzed_paths, evidence_path)
@@ -2526,6 +2529,7 @@ pub fn[
         mermaid_checked: processed.mermaid_checked,
         frontmatter_checked: processed.frontmatter_checked,
         contract_checked: processed.contract_checked,
+        compact_min_chars: processed.compact_min_chars,
       })
       let summary = module_page_summary(
         page_plan,

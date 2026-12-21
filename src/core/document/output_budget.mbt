@@ -154,6 +154,50 @@ pub fn page_preferred_output_tokens(
 }
 
 ///|
+/// Minimum share of the full body-length contract that a compact request may
+/// still require (50%, ADR-027).
+///
+/// A compact budget below the full contract target lowers the effective
+/// completeness floor, but never by more than half: a budget too small to
+/// support that floor cannot satisfy the contract and must not make the
+/// contract vacuous.
+pub const PAGE_COMPACT_MIN_RATIO_PERCENT : Int32 = 50
+
+///|
+/// Effective body-length floor for a compact request (ADR-027).
+///
+/// The full contract minimum is derived from the page character target. When
+/// the granted output budget is below the full contract token requirement, the
+/// prompt and the validator use this reduced floor instead: the body tokens
+/// the budget can hold after the fixed PageJson structure overhead, clamped to
+/// `[full * 50%, full]`. A non-positive budget returns the full minimum.
+pub fn page_compact_min_chars(
+  doc_kind : DocKind,
+  language : String,
+  request_tokens : Int32,
+) -> Int32 {
+  let full = doc_kind.min_chars()
+  if request_tokens <= 0 {
+    return full
+  }
+  let per_100 = page_output_language_tokens_per_100_chars(language)
+  let body_tokens = if request_tokens > PAGE_OUTPUT_STRUCTURE_OVERHEAD {
+    request_tokens - PAGE_OUTPUT_STRUCTURE_OVERHEAD
+  } else {
+    0
+  }
+  let budget_chars = body_tokens * 100 / per_100
+  let ratio_floor = full * PAGE_COMPACT_MIN_RATIO_PERCENT / 100
+  let floor = if ratio_floor > full { full } else { ratio_floor }
+  let target = if budget_chars > floor { budget_chars } else { floor }
+  if target > full {
+    full
+  } else {
+    target
+  }
+}
+
+///|
 /// Resolved output-budget plan for one page request (ADR-022).
 ///
 /// * `required_tokens`: minimum room for the full page contract;

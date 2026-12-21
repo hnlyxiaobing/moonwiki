@@ -370,6 +370,11 @@ pub(all) struct GeneratedPage {
   /// minimum length, TOC) was executed for this page. Additive; the PageJson
   /// gate always executes it before publication.
   contract_checked : Bool
+  /// ADR-027 compact contract provenance: the reduced body-length floor
+  /// derived from a granted output budget below the full contract requirement
+  /// (None when the page used the full contract). Persisted in workspace state
+  /// so `mw validate --strict` re-checks the same effective contract.
+  compact_min_chars : Int32?
 }
 
 ///|

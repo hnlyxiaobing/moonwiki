@@ -232,6 +232,29 @@ pub fn DocKind::min_chars_for_available_sources(
 }
 
 ///|
+/// Minimum per-section body length derived from one effective overall minimum
+/// (ADR-012 §D, ADR-027).
+///
+/// The overall minimum is split across the required sections, leaving room for
+/// uneven prose while still rejecting a section that is only a heading plus a
+/// token sentence: `max(40, effective_min / (section_count * 4))`.
+pub fn section_min_chars_for_effective_min(
+  effective_min : Int32,
+  section_count : Int32,
+) -> Int32 {
+  let scaled = if section_count > 0 {
+    effective_min / (section_count * 4)
+  } else {
+    effective_min
+  }
+  if scaled < 40 {
+    40
+  } else {
+    scaled
+  }
+}
+
+///|
 /// Deterministic minimum real content per required section (ADR-012 §D).
 ///
 /// The overall minimum is split across the required sections, leaving room for
@@ -243,11 +266,36 @@ pub fn DocKind::section_min_chars(
 ) -> Int32 {
   let effective = self.min_chars_for_available_sources(available_sources)
   let sections = self.required_sections().length()
-  let scaled = if sections > 0 { effective / (sections * 4) } else { effective }
-  if scaled < 40 {
-    40
-  } else {
-    scaled
+  section_min_chars_for_effective_min(effective, sections)
+}
+
+///|
+/// Effective body-length minimum for contract validation (ADR-027).
+///
+/// `full_min` is the small-scope-adjusted kind minimum. A compact budget
+/// override may lower it, but the override is clamped into
+/// `[min(full_min, full_nominal * 50%), full_min]` so a tampered or stale
+/// persisted value can never make the contract vacuous or raise it above the
+/// full minimum.
+fn contract_effective_min_chars(
+  doc_kind : DocKind,
+  full_min : Int32,
+  compact_min_chars : Int32?,
+) -> Int32 {
+  match compact_min_chars {
+    None => full_min
+    Some(value) => {
+      let nominal = doc_kind.min_chars()
+      let ratio_floor = nominal * PAGE_COMPACT_MIN_RATIO_PERCENT / 100
+      let lower = if ratio_floor < full_min { ratio_floor } else { full_min }
+      if value < lower {
+        lower
+      } else if value > full_min {
+        full_min
+      } else {
+        value
+      }
+    }
   }
 }
 
@@ -579,6 +627,11 @@ fn contract_distinct_sources(
 ///   supplied, otherwise by shape (`FrontmatterMalformed`,
 ///   `FrontmatterMissingField`, ...).
 ///
+/// When `compact_min_chars` is supplied (ADR-027), it is the compact floor
+/// derived from the granted output budget; the effective body and per-section
+/// minima are lowered to it (clamped to the deterministic 50% floor and the
+/// full minimum) so generation and `validate --strict` share one contract.
+///
 /// Issues are appended in a fixed order, so the result is deterministic.
 pub fn validate_page_contract(
   page : PageIr,
@@ -587,6 +640,7 @@ pub fn validate_page_contract(
   context? : RenderContext,
   evidence? : Array[@model.Evidence],
   available_sources? : Int32,
+  compact_min_chars? : Int32,
 ) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
   let all_headings : Array[HeadingBlock] = []
@@ -814,7 +868,10 @@ pub fn validate_page_contract(
     placeholder_chars = placeholder_chars + section_body.placeholder_chars
   }
   let chars = body_chars
-  let min_chars = doc_kind.min_chars_for_available_sources(required_sources)
+  let full_min = doc_kind.min_chars_for_available_sources(required_sources)
+  let min_chars = contract_effective_min_chars(
+    doc_kind, full_min, compact_min_chars,
+  )
   if chars < min_chars {
     errors.push(
       ValidationIssue::make(
@@ -831,7 +888,10 @@ pub fn validate_page_contract(
   }
   // ADR-012 §D: every required section must carry real content, and
   // placeholder text may not dominate the counted body.
-  let section_min = doc_kind.section_min_chars(required_sources)
+  let section_min = section_min_chars_for_effective_min(
+    min_chars,
+    required_sections.length(),
+  )
   for section_body in section_bodies {
     let section_chars = contract_char_count(section_body.text)
     if section_chars < section_min {

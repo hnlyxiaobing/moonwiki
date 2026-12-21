@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.5（受控基线，替代 v2.4） |
+| 文档版本 | v2.6（受控基线，替代 v2.5） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.5 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.6 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-025（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-027（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -270,6 +270,7 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 - 输出语言（ADR-024）：`--lang` 必须进入提示词 style constraint、必需章节标题与本地化示例（zh 用中文 canonical；非 zh 用已接受英文 canonical 别名，其他标签安全化后写入固定模板），不能只作为 `ModelRequest.language` 元数据；校验别名与模板行为不变。
 - `fact` 至少一个已知 `evidence_id`；`inference` 显式标注，可有证据但不能伪装成事实。
 - 每页至少引用 5 个不同源文件；可用证据池天然不足 5 个时按可用数豁免并记录 `SourceExemption`，不为数量伪造引用；小作用域字数下限按可用源数缩放。
+- 有效完整性契约（ADR-027）：完整预算按 DocKind 完整下限；compact（授予输出预算低于契约 token 需求）时提示词、生成门禁与 `validate --strict` 共用 `min(完整小作用域下限, max(预算可容纳正文字数, 完整下限 × 50%))`；逐章下限由同一有效下限派生。传入的持久化 compact 值被夹紧到 `[min(完整小作用域下限, 完整下限×50%), 完整小作用域下限]`，旧 state 缺字段时按完整契约。
 - `title/slug/order/generated_at/commit/model/language/confidence` 由系统注入，模型不可覆盖；`sources` 由实际接受 evidence 去重排序。
 - 普通文本按纯文本转义；原始 HTML、脚本、`javascript:`、data URI、远程图片和模型自创链接不进入产物。
 - 引用链接由 `LinkResolver` 根据 evidence 与 `--source-links` 生成：`relative`（默认，按 `--out` 深度计算）、`remote`（必须绑定已解析 commit 与显式可信 `--source-base`；不自动读取 origin）、`none`（保留 `path:Lx-Ly` 文本）。
@@ -453,6 +454,7 @@ flowchart LR
 ```
 
 - 可提交的 state 只含确定性 provenance 和页面状态，不含绝对路径、Token、代理信息、PID、主机名、锁或 journal。
+- 逐页可选 `compact_min_chars`（ADR-027）记录 compact 输出预算下确实降低的完整性下限；仅在实际降低时写出，正常/旧 state 字节不变。`mw validate --strict` 读取该字段并按同一公式夹紧后复用，缺失时按完整契约。
 - `complete=false` 时，`commit` 不得被解释为“所有页面均来自该 commit”；每页 `source_commit/status` 才是事实。
 - 损坏或未来 major 的 state 不得被静默改写；先报错并提供重建路径；旧 state 缺 `citation_policy` 时按形状推断回退并 warning，混合/不可重建 fail closed。
 
@@ -497,7 +499,7 @@ flowchart LR
 | 背压 | 文件、chunk、HTTP、事件使用有界队列；不无上限常驻内存 | 契约保留；大仓库驻留内存未实测 |
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留 | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
-| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
+| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024/ADR-027，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
@@ -670,8 +672,9 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-12 | auto 页数只按 eligible 文件数取 10/18/25，无法判断内容与仓库结构 | 已解决（可选，ADR-023）：显式 `--planning llm` 做一次有界编辑规划选择候选知识单元，系统校验/规范化/确定性展开并保持可见性/预算/收缩不变量；持久计划结构匹配复用；失败回退确定性；默认 deterministic 与报告字节/hash 不变；真实模型规划效果 `unverified` |
 | SPEC-13 | 真实模型验证暴露提示词与严格 schema 对 `paragraph.evidence_ids` 矛盾、`--lang` 未进入提示词、`malformed-json` 无字段级诊断 | 已解决：ADR-024 块字段契约单一真源 + 精确 `paragraph.evidence_ids`→`claim(fact)` 受限规范化与 warning + 语言化 style constraint/必需章节标题 + 内容无关诊断与定向修复；预算估算系数/阈值保持 ADR-022 待复跑数据另议 |
 | SPEC-14 | 清单单文件上限在过滤前对全部上报文件生效，IDE 生成的 repowiki 元数据（`.qoder/**`）使自跑/真实运行因单文件超限失败 | 已解决：ADR-025 将 `max_file_bytes` 明确为只约束 eligible 文件的读取上限（仓库级文件数/总字节仍覆盖全部上报文件）；`.qoder` 归入 tooling 证据跳过列表，本仓库 `.moonwiki.toml` 以 `repository.exclude = [".qoder/**"]` 收窄；product-spec v1.5 |
+| SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.5 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.6 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

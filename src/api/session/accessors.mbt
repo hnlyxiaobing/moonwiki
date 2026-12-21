@@ -1257,6 +1257,7 @@ fn page_contract_report(
   ir_json : String,
   evidence : Array[@model.Evidence],
   available_override : Int32?,
+  compact_min_chars? : Int32,
 ) -> @document.ValidationReport? {
   let ir = match @document.PageIr::parse_json(ir_json) {
     Ok(value) => value
@@ -1290,6 +1291,7 @@ fn page_contract_report(
       markdown~,
       evidence~,
       available_sources=available,
+      compact_min_chars?,
     ),
   )
 }
@@ -1365,10 +1367,16 @@ fn contract_errors_impl(
   ir_json : String,
   evidence : Array[@model.Evidence],
   available_override : Int32?,
+  compact_min_chars? : Int32,
 ) -> Array[String] {
   let report = match
     page_contract_report(
-      page_path, markdown, ir_json, evidence, available_override,
+      page_path,
+      markdown,
+      ir_json,
+      evidence,
+      available_override,
+      compact_min_chars?,
     ) {
     Some(value) => value
     None => return []
@@ -1410,6 +1418,49 @@ pub fn page_contract_errors_with_available_sources(
     evidence,
     Some(available_sources),
   )
+}
+
+///|
+/// Contract errors with an explicit page-scope available-source count and the
+/// persisted compact contract floor (additive, ADR-027). Used by
+/// `mw validate --strict` so a page generated with a compact output budget is
+/// re-checked against the same effective contract the prompt declared.
+pub fn page_contract_errors_with_available_sources_and_compact_min(
+  page_path : String,
+  markdown : String,
+  ir_json : String,
+  evidence : Array[@model.Evidence],
+  available_sources : Int32,
+  compact_min_chars? : Int32,
+) -> Array[String] {
+  contract_errors_impl(
+    page_path,
+    markdown,
+    ir_json,
+    evidence,
+    Some(available_sources),
+    compact_min_chars?,
+  )
+}
+
+///|
+/// Compact contract floor persisted for the page whose sidecar is `ir_json`
+/// (additive, ADR-027); `None` for full-contract or older state entries.
+pub fn compact_min_chars_from_state(
+  ir_json : String,
+  state_pages : Array[WorkspaceStatePage],
+) -> Int32? {
+  match ir_page_id_of(ir_json) {
+    Some(identity) => {
+      for page in state_pages {
+        if page.page_id == identity {
+          return page.compact_min_chars
+        }
+      }
+      None
+    }
+    None => None
+  }
 }
 
 ///|

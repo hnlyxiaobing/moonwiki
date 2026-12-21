@@ -291,3 +291,48 @@ test "ADR-022 completeness advisory classification keeps trust codes blocking" {
     !@document.ValidationCode::UnknownEvidenceId.is_completeness_advisory(),
   )
 }
+// ADR-027: compact contract floor derived from the granted output budget.
+
+///|
+test "ADR-027 compact min chars derives from granted budget and the 50% floor" {
+  assert_eq(
+    @document.page_compact_min_chars(
+      @document.DocKind::Architecture,
+      "zh",
+      8_192,
+    ),
+    5_792,
+  )
+  assert_eq(
+    @document.page_compact_min_chars(
+      @document.DocKind::Architecture,
+      "en",
+      8_192,
+    ),
+    8_000,
+  )
+  assert_eq(
+    @document.page_compact_min_chars(@document.DocKind::Module, "zh", 3_072),
+    2_000,
+  )
+  assert_eq(
+    @document.page_compact_min_chars(
+      @document.DocKind::Architecture,
+      "zh",
+      4_096,
+    ),
+    4_000,
+  )
+  assert_eq(
+    @document.page_compact_min_chars(
+      @document.DocKind::Architecture,
+      "zh",
+      13_000,
+    ),
+    8_000,
+  )
+  assert_eq(
+    @document.page_compact_min_chars(@document.DocKind::Module, "zh", 8_192),
+    4_000,
+  )
+}

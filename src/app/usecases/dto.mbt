@@ -224,6 +224,12 @@ pub(all) struct GenerateOptions {
   /// the default (false) records them as warnings and publishes trust-verified
   /// pages. Hard trust/structural gates are always blocking.
   strict_quality : Bool
+  /// ADR-023 planning mode: deterministic (default, file-count auto tiers) or
+  /// llm (bounded editorial planner with deterministic expansion/fallback).
+  planning : @plan.PlanningMode
+  /// ADR-023 persisted editorial plan offered for reuse when its structure key
+  /// and model/prompt identity still match the current candidate set.
+  previous_editorial_plan : @plan.EditorialPlan?
   bytes_per_token : Double
   price_per_1k : Double
   /// User-maintained price-table path that produced `price_per_1k`
@@ -296,6 +302,8 @@ pub fn GenerateOptions::default(
     max_pages: 0,
     max_output_tokens: 0,
     strict_quality: false,
+    planning: @plan.PlanningMode::Deterministic,
+    previous_editorial_plan: None,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,
@@ -386,6 +394,9 @@ pub(all) struct GenerateReport {
   skipped_files : Int32
   /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
   skipped_reasons : Array[(String, Int32)]
+  /// Additive ADR-023: accepted/reused editorial plan to persist (only when
+  /// `--planning llm` produced or reused one; `None` on deterministic/fallback).
+  editorial_plan : @plan.EditorialPlan?
 }
 
 ///|
@@ -488,6 +499,8 @@ pub(all) struct UpdateReport {
   skipped_files : Int32
   /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
   skipped_reasons : Array[(String, Int32)]
+  /// Additive ADR-023: accepted/reused editorial plan for `.moonwiki/plan.json`.
+  editorial_plan : @plan.EditorialPlan?
 }
 
 ///|

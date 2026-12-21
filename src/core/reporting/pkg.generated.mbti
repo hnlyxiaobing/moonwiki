@@ -205,6 +205,41 @@ pub fn CoverageUncovered::path(Self) -> @model.RepoPath
 pub fn CoverageUncovered::reason(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct EditorialPlanningSummary {
+  mode : String
+  outcome : String
+  prompt_version : String
+  structure_key : String
+  proposal_hash : String
+  candidate_count : Int32
+  prompt_unit_count : Int32
+  selected_count : Int32
+  merged_count : Int32
+  omitted_count : Int32
+  rejected_count : Int32
+  fallback_reason : String?
+  suggested_page_count : Int32?
+  planner_input_tokens : Int64
+  planner_output_tokens : Int64
+}
+pub fn EditorialPlanningSummary::candidate_count(Self) -> Int32
+pub fn EditorialPlanningSummary::fallback_reason(Self) -> String?
+pub fn EditorialPlanningSummary::make(String, String, String, String, String, Int32, Int32, Int32, Int32, Int32, Int32, String?, Int32?, Int64, Int64) -> Result[Self, ReportingError]
+pub fn EditorialPlanningSummary::merged_count(Self) -> Int32
+pub fn EditorialPlanningSummary::mode(Self) -> String
+pub fn EditorialPlanningSummary::omitted_count(Self) -> Int32
+pub fn EditorialPlanningSummary::outcome(Self) -> String
+pub fn EditorialPlanningSummary::planner_input_tokens(Self) -> Int64
+pub fn EditorialPlanningSummary::planner_output_tokens(Self) -> Int64
+pub fn EditorialPlanningSummary::prompt_unit_count(Self) -> Int32
+pub fn EditorialPlanningSummary::prompt_version(Self) -> String
+pub fn EditorialPlanningSummary::proposal_hash(Self) -> String
+pub fn EditorialPlanningSummary::rejected_count(Self) -> Int32
+pub fn EditorialPlanningSummary::selected_count(Self) -> Int32
+pub fn EditorialPlanningSummary::structure_key(Self) -> String
+pub fn EditorialPlanningSummary::suggested_page_count(Self) -> Int32?
+
+#derive(Eq, @debug.Debug)
 pub struct IndexManifest {
   schema_version : Int32
   repo_url : String
@@ -369,6 +404,7 @@ pub fn Report::commit_reason(Self) -> String?
 pub fn Report::cost_capped(Self) -> Bool
 pub fn Report::coverage(Self) -> CoverageSummary
 pub fn Report::deep_packages(Self) -> Array[String]
+pub fn Report::editorial_planning(Self) -> EditorialPlanningSummary?
 pub fn Report::errors(Self) -> ArrayView[String]
 pub fn Report::generated_at(Self) -> String
 pub fn Report::language(Self) -> String
@@ -427,9 +463,11 @@ pub struct ReportInput {
   thin_packages : Array[String]
   listed_packages : Array[String]
   usage_accounting : UsageAccounting?
+  editorial_planning : EditorialPlanningSummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
+pub fn ReportInput::with_editorial_planning(Self, EditorialPlanningSummary) -> Self
 pub fn ReportInput::with_legacy_layout_detected(Self, Bool) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self

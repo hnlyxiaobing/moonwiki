@@ -219,6 +219,8 @@ pub(all) struct GenerateOptions {
   max_pages : Int32
   max_output_tokens : Int32
   strict_quality : Bool
+  planning : @plan.PlanningMode
+  previous_editorial_plan : @plan.EditorialPlan?
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?
@@ -255,6 +257,7 @@ pub(all) struct GenerateReport {
   output_format : @document.OutputFormat
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
+  editorial_plan : @plan.EditorialPlan?
 }
 pub fn GenerateReport::accepted_count(Self) -> Int32
 pub fn GenerateReport::failed_count(Self) -> Int32
@@ -325,6 +328,7 @@ pub(all) struct IncrementalUpdateReport {
   output_format : @document.OutputFormat
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
+  editorial_plan : @plan.EditorialPlan?
 }
 pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
 
@@ -477,6 +481,7 @@ pub(all) struct UpdateReport {
   output_format : @document.OutputFormat
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
+  editorial_plan : @plan.EditorialPlan?
 }
 pub fn UpdateReport::regenerated_count(Self) -> Int32
 

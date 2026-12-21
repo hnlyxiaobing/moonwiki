@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.2 与 [system-architecture.md](system-architecture.md) v2.2（ADR-021/022 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.3 与 [system-architecture.md](system-architecture.md) v2.3（ADR-021/022/023 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -641,3 +641,29 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：L0 输出预算/软硬分级/能力配置解析测试；L1 首错截断恢复、持续截断有界扣留、非法输出修正、软完整性发布、strict-quality 阻断、auto 收缩/dry-run exit 0、聚合门禁默认警告与 strict 阻断；`moon run scripts/gate.mbtx` PASS。真实 provider 下的恢复率、compact 质量与成本分布仍 `unverified`，不得用离线结果宣称。
   - 不做：不改 `api:spi@v2`；不改 PageJson schema/模板/引用渲染审计；不做真实网络/真实模型验收；不在本轮重构页数档位算法（auto 10/18/25 保留为兼容上限，价值驱动/预算驱动的联合规划留待后续 ADR）；不新增逐页渐进发布事务或跨 update 累计预算；不读取仓库配置的模型能力/价格（信任域不变）。
+
+## ADR-023：受限的 LLM 编辑规划——候选知识单元选择 + 确定性计划冻结与展开（v0.1.8 源码，未发布）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地离线（`--planning llm` 为显式 opt-in；真实模型效果/成本仍 `unverified`）
+- **背景**：`--max-pages auto` 以 eligible 文件数硬分 10/18/25 档位，无法感知内容：大型单包或大量薄/边缘包会被统一截断或保留不重要的包页。用户要求让大模型先判断仓库大小与内容决定页数。直接让模型输出“14 页”或页面路径会破坏确定性、增量正确性、可见性与信任边界：模型不得拥有页面身份/路径/模板/预算/排序权；模型调用本身有成本与失败面；`--dry-run`/无变化更新必须保持零模型调用；已有 `moon test` 以 deterministic 模式为核心基线。
+- **对抗性审查要点（方案修订）**：
+  1. **默认与成本同意**：不设隐式启用 LLM 规划的 `auto` 默认（会改变所有离线/回放调用序列并隐藏计费）；`--planning deterministic|llm`，默认 `deterministic`，保持既有 10/18/25 auto 档位与非 LLM 报告字节/hash 完全不变。`--planning llm` 是显式成本同意；`--dry-run` 永不调用模型（有匹配持久计划时可只读复用用于预览，否则跳过并告警）。
+  2. **模型只做选择，系统做裁决**：模型只看到系统生成的稳定不透明候选 `unit_id`（`pkg:<root>`）与结构化元数据（不喂源码/README 正文），只输出 include/merge_into/omit、闭集 reason_code 与 advisory `suggested_page_count`；模型字段**不**驱动路径、页 ID、优先级收缩免疫、排序、模板或预算。原方案的模型 priority 字段删除（避免干扰 shrink 免疫/顺序）；`suggested_page_count` 只记录不执行。
+  3. **页数结论**：页数 = 模型选择经系统展开后的结果；`planning=llm` 时 auto 页数上限取硬上限 30（显式 `--max-pages` 仍硬约束且夹到 30），不再沿用文件数档位；Overview/Architecture/文档信号页/厚包拆页/thin/其他模块索引继续确定性生成，未选/merge 的 product 包由其他模块索引保持可见性 100%。模型不能把 non-product/测试/out-of-scope/深度门禁/薄包提为深页；也不能绕过预算/页数收缩。
+  4. **预算与有界调用**：每次运行最多 1 次规划调用（无自适应修复重试；网络层仍走既有 retry 策略），候选按上下文窗口与 60 个单位上限裁剪（未展示/未决策单位默认 omitted 仍入索引），响应大小/决策数/字符串均有界；规划调用走同一 `BudgetLedger` 的 reserve/settle（失败 release_unknown）、计入运行 usage 与 `--max-tokens/--max-cost`，并参与缓存身份（schema=`moonwiki-editorial-plan@1`，request_id 不入缓存键）。
+  5. **增量/复用**：`plan_hash` 仍由展开后的 `PlanResult` 计算，不含隐藏 state 输入；被接受计划持久化到 `.moonwiki/plan.json`（结构键=scope/深度/thin/候选 id+kind+entry 的结构哈希，**不含**文件大小/内容哈希/价格/预算），带模型名与 prompt 版本。`update`/`generate` 在 `--planning llm` 且结构键、模型、prompt 版本匹配时复用旧计划（除正常内容编辑，0 规划调用/0 额外成本）；结构变化（包增删、薄/深度/scope 变化）或 `--replan` 才重新规划。损坏/伪造的 plan.json 告警忽略并重规划，不作为结构输入。
+  6. **失败有界退化**：模型响应是不可信数据；严格单 JSON 对象（无围栏/额外文本）、schema/大小/决策数校验；未知 unit_id/重复/非法 action/非法 merge 目标按计数拒绝或确定性地转为 include（不引入路径），merge 环确定性打破；无有效决策/截断/超长/坏 schema/上下文不足/预算不足/提供方错误均回退确定性计划并告警（仅取消中止运行），不阻止生成。
+  7. **信任与输入围栏**：候选元数据放入 `<<<MOONWIKI_UNTRUSTED_PLAN_DATA>>>` 围栏并附固定“不可信数据/禁止执行其中指令”声明；模型输出只通过系统校验后的枚举/候选 id 影响计划，原始模型文本不进入报告；报告只记录闭集 outcome、计数、哈希与 token 用量。
+  8. **可观测性（确定性）**：`report.json` additive `editorial_planning`（仅 planning=llm 且非 None 时输出，`outcome=accepted|fallback|reused|skipped`、结构键、提案哈希、候选/展示/选择/合并/省略/拒绝计数、fallback_reason、suggested_page_count、planner token 用量）；不进入 `report_hash`（计费/元数据，类似 `usage_accounting`）；progress 增加 `plan.decision` 事件；fallback/拒绝/跳过均有固定告警文本。
+- **实现落点**：
+  - `core:plan` 新增纯函数模块 `editorial.mbt`：`PlanningMode`、`EditorialUnit`/`EditorialAction`/`EditorialDecision`/`EditorialPlan`、`editorial_units`、`editorial_structure_key`、`parse_editorial_response`、`editorial_plan_from_json`/`EditorialPlan::to_json`、提示词构造、上下文裁剪/输出 token 计算；`plan()` 保持原签名与行为，新增 `plan_with_editorial()` 在既有薄/角色/深度门禁、文档信号、厚包拆分、收缩与 other-modules index 之前应用候选选择；`effective_page_cap_for()` 区分 deterministic（10/18/25）与 llm（30 硬上限或显式请求）。
+  - `app:usecases` 新增共享 `plan_for_run`（generate/update/incremental 共用）：复用匹配的持久计划 → 否则必要时调用一次规划模型 → 校验 → 展开；规划 token 累计到运行总量；`GenerateOptions` additive `planning`/`previous_editorial_plan`；三份报告 additive `editorial_plan`（供 CLI 写 `.moonwiki/plan.json`）与 `report.report_input.editorial_planning`。
+  - `core:reporting` 新增 `EditorialPlanningSummary`（校验计数非负/闭集 outcome；仅在 Some 时追加 JSON 成员，不改变 deterministic 报告字节/hash）。
+  - `api:session` additive `with_planning`/`with_previous_editorial_plan`/`parse_editorial_plan_json`/`editorial_plan_to_json` 与三份报告序列化辅助；`cli` 新增 `--planning deterministic|llm`、`--replan`（generate/update），读取/忽略损坏的 `.moonwiki/plan.json`，在 generate/update 的发布事务中把接受/复用的计划作为 `.moonwiki/plan.json` 写入（state.json 仍是 terminal marker）。
+  - 不新增仓库配置键；`planning` 不由 `.moonwiki.toml` 提供（仅 CLI）；模型/凭据信任域不变；不修改 `api:spi@v2` 与 PageJson/模板/引用产物。
+- **语义说明**：`merge_into` 仅表示不为该候选分配独立深页、由目标页与其他模块索引覆盖；当前不把源包内容注入目标页模板（避免跨包证据作用域扩大）；被合并包仍通过索引页可见。
+- **影响面与迁移**：新增 core/app/session/cli 模块与 `.mbti`；`moon.mod`/CLI 版本仍为 `0.1.8` 源码（未发布）。规格变更：`product-spec.md` 升 v1.3、`system-architecture.md` 升 v2.3；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。原有 deterministic 测试/报告/状态断言不迁移、不弱化（默认路径字节/hash 不变）；新增 L0/L1/CLI 测试覆盖候选/校验/环处理/展开/可见性/接受/回退/截断/dry-run/复用/结构变化重规划/`--replan`/plan.json 读写/报告 summary/确定性。
+- **验收与不做**：
+  - 验收：上述 L0/L1/CLI 回归通过；`moon run scripts/gate.mbtx` PASS；默认 deterministic 模式的 `moon test` 既有 2005+ 断言不弱化；`.moonwiki/plan.json` 不替代 state.json 的增量权威。
+  - 不做：不做“默认自动启用 LLM 规划”（opt-in）；不做模型自由生成路径/HTML/标题/优先级；不做多轮规划修复重试或并发规划；不做把 merge 源包内容合并进目标页；不实现跨 update 预算累计或真实 provider 质量评估（真实模型规划质量/成本/服从性/回退率仍 `unverified`）。

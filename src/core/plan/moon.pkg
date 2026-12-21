@@ -7,4 +7,6 @@ import {
   "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/core/graph",
   "hnlyxiaobing/moonwiki/src/core/document",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
 }

@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.2（受控基线，替代 v1.1） |
+| 文档版本 | v1.3（受控基线，替代 v1.2） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-022（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-023（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.2；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.3；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -181,11 +181,11 @@ wiki/
 
 规划器产出 13 种 `DocKind`：`Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。
 
-- 页面集合与顺序由确定性规划器决定；模型只写已确定页面的正文。
+- 页面集合与顺序由确定性规划器决定；模型只写已确定页面的正文。唯一例外是显式 `--planning llm`（ADR-023）：模型只能对系统生成的候选知识单元做 include/merge_into/omit 选择，系统校验/规范化后按确定性规则展开、补齐系统页与索引并执行预算/页数收缩；模型不得给路径、页 ID、HTML、标题或改变优先级免疫。
 - 页面模板固定 H1、TOC、必需章节集合与顺序；模型多出的 H2 收进页末“补充说明”附录；占位/空壳页（占位占比 >25%）会被契约阻断；字数/逐章字数/来源数/图表数不足属于完整性软质量，默认记录警告并发布可信页面，`--strict-quality` 才阻断（ADR-022）。
 - 系统图（C2）由系统按真实证据构造并注入锚定章节：Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览；模型图仅作补充且必须带 `evidence_id`。
 - 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index）在存在对应信号时生成，不承诺每个仓库都生成固定页数的“术语表/FAQ”。
-- **页面数策略**：`--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30；`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。auto 上限触发的规划收缩属于系统选择：发布已规划子集并记录收缩警告/部分报告，不再因未传 `--allow-partial` 退出 4；显式上限收缩仍需 `--allow-partial`；`--dry-run` 预览始终退出 0（参数/配置错误除外）。
+- **页面数策略**：默认 `--planning deterministic` 下 `--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30。显式 `--planning llm`（ADR-023，opt-in）时，auto 不再使用文件数档位：系统用硬上限 30 约束模型对候选知识单元的选择（显式 `--max-pages <n>` 仍硬约束且夹到 30）；被接受计划持久化到 `.moonwiki/plan.json` 供结构未变的后续运行复用（不含内容大小/价格/预算，仅结构哈希+模型/prompt 版本+决策）；模型失败/截断/无效/预算不足时回退确定性计划并告警（仅取消中止）；`--dry-run` 与无模型调用场景永不调用规划模型（有匹配持久计划时可只读复用预览）。`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。auto 上限触发的规划收缩属于系统选择：发布已规划子集并记录收缩警告/部分报告，不再因未传 `--allow-partial` 退出 4；显式上限收缩仍需 `--allow-partial`；`--dry-run` 预览始终退出 0（参数/配置错误除外）。
 - 已知限制：根清单仓库不额外产出独立 Architecture 页；厚包拆页阈值为确定性常量（12/3/4096/2/4，取前 4 组），按一级子目录而非符号簇拆分；thin 阈值可配置（`planner.thin_max_files` 0..8 默认 1、`planner.thin_max_bytes` 4096..65536 默认 4096）；详见 [project-status.md](project-status.md) §5。
 
 ### 5.4 检索索引范围
@@ -217,7 +217,7 @@ wiki/
 
 #### 触发与收缩
 
-- 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。
+- 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。在 `--planning llm` 下模型选择只决定哪些候选包争取深页，不改变上述确定性顺序/免疫集合；未被选择/被合并的 product 包由其他模块索引保持可见性 100%。
 - 显式范围/页数约束导致收缩且未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；auto 页数上限导致的系统收缩发布已规划子集并告警、exit 0；`--dry-run` 只读预览（含显式上限收缩）exit 0；`--scope all` 需要同时传 `--allow-large-repo`。
 - 成本触发的提前收缩属于规划目标；当前实现以页数、包识别与显式过滤为主，真实成本触发待验证。
 
@@ -295,7 +295,9 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本；非 Git 本地目录不支持修订选择 |
 | `--subdir <path>` | 无 | 只分析子目录 |
 | `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
-| `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；auto 按规模取 10/18/25；auto 收缩发布子集+告警（exit 0），显式上限收缩需 `--allow-partial` |
+| `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；deterministic auto 按规模取 10/18/25；llm 模式 auto 用 30 硬上限约束模型选择（ADR-023）；auto 收缩发布子集+告警（exit 0），显式上限收缩需 `--allow-partial` |
+| `--planning <deterministic\|llm>` | `deterministic` | 规划模式（ADR-023）：llm 做一次有界编辑规划调用（仅候选 unit_id 选择，候选按上下文窗口≤60、输出≤2048）；失败/截断/无效/预算不足回退确定性并告警；dry-run/无模型不调用；规划用量计入预算与报告 |
+| `--replan` | 关 | 忽略 `.moonwiki/plan.json`，强制重跑编辑规划（配合 `--planning llm`） |
 | `--max-cost <usd>` / `--max-tokens <n>` | 未设置 | 单次运行硬上限；`--max-cost` 需有效价格表（缺表 exit 2） |
 | `--max-output-tokens <n>` | 契约派生 | 覆盖单页输出预算（256..16384）；自动值由 DocKind 字数×语言+JSON结构开销+余量派生并受已声明 provider 上限约束；能力由可信用户配置 `model.max_output_tokens` 声明 |
 | `--strict-quality` | 关 | 完整性软质量与源码引用占比门禁阻断发布（exit 6）；默认仅告警并发布可信页面 |
@@ -448,7 +450,7 @@ output_usd_per_million = 0.0
 解析输入（远程 URL / 本地 Git / 非 Git 本地目录，可带 subdir）
   → 快照与清单（过滤、路径安全、敏感路径识别、哈希）
   → 包图（清单识别、依赖边、入口、角色分类）
-  → 确定性页面计划（范围、页数 auto、DocKind、树布局、厚包拆页、thin、排除包索引）
+  → 页面计划（范围/页数上限、可选的 ADR-023 编辑规划候选选择、DocKind、树布局、厚包拆页、thin、排除包索引）
   → 页面上下文（按页作用域选择证据 + 结构排序 + 多样性 + 系统图锚点入池）
   → 模型生成（唯一 PageJson 协议；系统合成页不调用模型）
   → 模板/渲染（固定页内结构 + 系统图注入 + 系统 frontmatter 与引用链接）
@@ -460,7 +462,7 @@ output_usd_per_million = 0.0
 
 ### 7.1 关键设计
 
-1. **确定性控制面**：页面集合、顺序、树路径、模板章节、系统图数据来源与预算由代码决定；模型只写已确定章节的正文。
+1. **确定性控制面**：页面集合、顺序、树路径、模板章节、系统图数据来源与预算由代码决定；模型只写已确定章节的正文。ADR-023 的 `--planning llm` 只允许模型对系统候选 unit 做 include/merge/omit 提议，校验/展开/收缩/索引/可见性仍由代码决定并可回退确定性。
 2. **证据与引用白名单**：模型只能引用系统提供的 `evidence_id`；系统映射真实路径/行号并渲染可核对引用，写前与产物级双重审计。
 3. **证据作用域与分层摘要**：按页作用域选择证据限流 BM25 打分；跨页合成摘要只使用系统可验证的结构化信息（ADR-018），不传播模型自由正文。
 4. **成本前置与预算账目**：`--dry-run` 估算；每次模型尝试先 `reserve(worst_case)` 后 `settle(actual)`；失败/取消无 usage 记 `unknown`，不静默当 0；per-run ledger 无全局单例。
@@ -537,6 +539,7 @@ output_usd_per_million = 0.0
 - 覆盖率（eligible/analyzed/skipped/skipped_reasons/uncovered/indexed/documented）；
 - 范围与可见性（`scope_contracted`、`deep_packages/thin_packages/listed_packages`、`package_visibility`）；
 - 源码引用占比门禁（`citation_quality.gate`）、符号/引用图统计（`symbols`）、敏感扫描聚合（`sensitive_scan`）、`legacy_layout_detected`、`partial`/`cost_capped`。
+- ADR-023 additive `editorial_planning`（仅 `--planning llm` 时出现，deterministic 报告字节/hash 不变；不计入 `report_hash`）：`outcome`（accepted/fallback/reused/skipped）、prompt/structure/proposal 哈希、候选/展示/选择/合并/省略/拒绝计数、`fallback_reason`、advisory `suggested_page_count` 与 planner input/output token 用量；不含模型原文/路径。
 
 确定性约束：JSON/JSONL 使用 UTF-8、LF、稳定键序与稳定集合顺序；报告哈希不包含时间戳、run ID、事件顺序或估算费用；报告不包含凭据；逐条敏感命中明细不进入报告/终端/事件，仅保留聚合计数。**当前未在报告中携带真实生成时间/阶段耗时**（见 §8.1 与 project-status 已知偏差）。
 
@@ -620,6 +623,7 @@ output_usd_per_million = 0.0
 - `--max-cost` 是按用户价格表与本地 usage 计算的**估算硬限制**，不是 provider 真实账单保证（SPEC-8）。
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
 - 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。
+- 编辑规划成本（ADR-023）：`--planning llm` 每次运行最多 1 次规划模型调用，同样先 reserve/settle、计入 `--max-tokens/--max-cost` 与 `usage_accounting.unknown_*`；预算不足/提供方失败回退确定性计划并告警；`--dry-run` 与 deterministic 模式不产生规划调用。
 - 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 
 ### 10.3 隐私

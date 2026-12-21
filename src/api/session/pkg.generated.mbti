@@ -43,6 +43,8 @@ pub fn coverage_artifacts_scope_json(CoverageArtifacts) -> String
 
 pub fn diagnose_environment(@usecases.DiagnosticInput) -> @usecases.DiagnosticReport
 
+pub fn editorial_plan_to_json(@plan.EditorialPlan) -> String
+
 pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
 
 pub fn format_micro_usd(Int64) -> String
@@ -50,6 +52,8 @@ pub fn format_micro_usd(Int64) -> String
 pub fn fresh_incremental_update_options(@usecases.GenerateOptions, Bool) -> @usecases.IncrementalUpdateOptions
 
 pub fn frontmatter_shape_errors(String) -> Array[String]
+
+pub fn generate_editorial_plan_json(@usecases.GenerateReport) -> String?
 
 pub fn generate_plan_tree(@usecases.GenerateReport) -> Array[PlanTreeEntry]
 
@@ -68,6 +72,8 @@ pub fn incremental_report_json_with_legacy_layout(@usecases.IncrementalUpdateRep
 pub fn incremental_sensitive_scan(@usecases.IncrementalUpdateReport) -> (Int32, Array[(String, Int32)])?
 
 pub fn incremental_snapshot_commit(@usecases.IncrementalUpdateReport) -> String?
+
+pub fn incremental_update_editorial_plan_json(@usecases.IncrementalUpdateReport) -> String?
 
 pub fn incremental_update_options(@usecases.GenerateOptions, WorkspaceState, Array[(String, String?)], Bool) -> @usecases.IncrementalUpdateOptions
 
@@ -114,6 +120,8 @@ pub fn page_contract_warnings_with_available_sources(String, String, String, Arr
 pub fn page_matches_recorded_hash(String, String?) -> Bool
 
 pub fn parse_citation_ratio_bps(String) -> Int32?
+
+pub fn parse_editorial_plan_json(String) -> Result[@plan.EditorialPlan, String]
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
 
@@ -167,6 +175,8 @@ pub fn scope_degradation_warning(String) -> String?
 
 pub fn strict_citation_source_ratio_gate(Array[String], Array[String], Array[@model.Evidence], @model.Snapshot, Int32) -> (Bool, String)
 
+pub fn update_editorial_plan_json(@usecases.UpdateReport) -> String?
+
 pub fn usecase_error_is_repo_limit(@usecases.UseCaseError) -> Bool
 
 pub fn validate_config_value(String, String) -> Result[Unit, String]
@@ -186,6 +196,10 @@ pub fn with_max_pages(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOpt
 pub fn with_output_format(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
 pub fn with_package_filters(@usecases.GenerateOptions, Array[String], Array[String]) -> @usecases.GenerateOptions
+
+pub fn with_planning(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
+
+pub fn with_previous_editorial_plan(@usecases.GenerateOptions, @plan.EditorialPlan) -> @usecases.GenerateOptions
 
 pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
 
@@ -462,6 +476,8 @@ pub type DefaultSession = Session[@git.GitCliAccess, @spi.RecordingModelProvider
 pub using @usecases {type DiagnosticInput}
 
 pub using @usecases {type DiagnosticReport}
+
+pub using @plan {type EditorialPlan}
 
 pub using @usecases {type GenerateOptions}
 

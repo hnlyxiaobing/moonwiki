@@ -20,6 +20,34 @@ pub fn plan(
   bytes_per_token : Double,
   price_per_1k : Double,
 ) -> PlanResult {
+  plan_with_selection(input, bytes_per_token, price_per_1k, None)
+}
+
+///|
+/// ADR-023: expand an accepted editorial plan against the current snapshot,
+/// budget and deterministic planner rules. The plan can only select among
+/// candidate package units; scope/depth/role/thin gates, documentation-signal
+/// pages, thick-package splitting, shrinking and the other-modules index stay
+/// system-owned and deterministic.
+pub fn plan_with_editorial(
+  input : PlanInput,
+  bytes_per_token : Double,
+  price_per_1k : Double,
+  editorial : EditorialPlan,
+) -> PlanResult {
+  plan_with_selection(input, bytes_per_token, price_per_1k, Some(editorial))
+}
+
+///|
+/// Shared planner implementation: `None` selection is the historical
+/// deterministic plan; `Some` applies the editorial selection to eligible
+/// product packages.
+fn plan_with_selection(
+  input : PlanInput,
+  bytes_per_token : Double,
+  price_per_1k : Double,
+  editorial : EditorialPlan?,
+) -> PlanResult {
   let graph = input.graph()
   let snapshot = input.snapshot()
   let budget = input.budget()
@@ -152,6 +180,31 @@ pub fn plan(
       let thin = is_thin_package(
         snapshot, graph, root, kind, thin_max_files, thin_max_bytes,
       )
+      let root_str = root.to_string()
+      let editorial_eligible = !thin &&
+        root_str.length() > 0 &&
+        role is @graph.Product &&
+        manifest_backed
+      let (included, exclude_reason) = if thin {
+        (false, Some("thin package merged into parent page"))
+      } else if !editorial_eligible {
+        (true, None)
+      } else {
+        match editorial {
+          None => (true, None)
+          Some(plan) =>
+            match plan.action_for(editorial_unit_id(root_str)) {
+              Some(Include) => (true, None)
+              Some(MergeInto(target)) =>
+                (false, Some("editorial plan: merged into " + target))
+              _ =>
+                (
+                  false,
+                  Some("editorial plan: omitted (kept in other-modules index)"),
+                )
+            }
+        }
+      }
       all_plan.push(
         build_page_plan(
           snapshot,
@@ -160,13 +213,9 @@ pub fn plan(
           kind,
           tok,
           cost,
-          !thin,
+          included,
           include_reason_for(kind),
-          if thin {
-            Some("thin package merged into parent page")
-          } else {
-            None
-          },
+          exclude_reason,
           thin,
         ),
       )

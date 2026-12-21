@@ -903,6 +903,259 @@ pub fn PageReport::with_page_outcomes(
 }
 
 ///|
+/// Additive ADR-023 editorial-planning summary (`report.json`
+/// `editorial_planning`).
+///
+/// Attached only when editorial planning was requested (`--planning llm`) and
+/// omitted from the JSON when `None`, so deterministic-mode reports stay byte-
+/// identical. It records only closed-set tokens, counts, hashes and token
+/// usage — never model prose, raw paths supplied by the model or credentials.
+/// Excluded from `report_hash` (planning/accounting metadata, like
+/// `usage_accounting`).
+#derive(Eq, Debug)
+pub struct EditorialPlanningSummary {
+  mode : String
+  outcome : String
+  prompt_version : String
+  structure_key : String
+  proposal_hash : String
+  candidate_count : Int32
+  prompt_unit_count : Int32
+  selected_count : Int32
+  merged_count : Int32
+  omitted_count : Int32
+  rejected_count : Int32
+  fallback_reason : String?
+  suggested_page_count : Int32?
+  planner_input_tokens : Int64
+  planner_output_tokens : Int64
+}
+
+///|
+/// Construct a validated editorial-planning summary. `outcome` must be one of
+/// `accepted` / `fallback` / `reused` / `skipped`; counts and token totals
+/// must be non-negative.
+pub fn EditorialPlanningSummary::make(
+  mode : String,
+  outcome : String,
+  prompt_version : String,
+  structure_key : String,
+  proposal_hash : String,
+  candidate_count : Int32,
+  prompt_unit_count : Int32,
+  selected_count : Int32,
+  merged_count : Int32,
+  omitted_count : Int32,
+  rejected_count : Int32,
+  fallback_reason : String?,
+  suggested_page_count : Int32?,
+  planner_input_tokens : Int64,
+  planner_output_tokens : Int64,
+) -> Result[EditorialPlanningSummary, ReportingError] {
+  match require_text(mode, "editorial_planning.mode") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match
+    require_optional_line(prompt_version, "editorial_planning.prompt_version") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match
+    require_optional_line(structure_key, "editorial_planning.structure_key") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  match
+    require_optional_line(proposal_hash, "editorial_planning.proposal_hash") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
+  if outcome != "accepted" &&
+    outcome != "fallback" &&
+    outcome != "reused" &&
+    outcome != "skipped" {
+    return Err(InvalidText("editorial_planning.outcome"))
+  }
+  if candidate_count < 0 {
+    return Err(NegativeValue("editorial_planning.candidate_count"))
+  }
+  if prompt_unit_count < 0 {
+    return Err(NegativeValue("editorial_planning.prompt_unit_count"))
+  }
+  if selected_count < 0 {
+    return Err(NegativeValue("editorial_planning.selected_count"))
+  }
+  if merged_count < 0 {
+    return Err(NegativeValue("editorial_planning.merged_count"))
+  }
+  if omitted_count < 0 {
+    return Err(NegativeValue("editorial_planning.omitted_count"))
+  }
+  if rejected_count < 0 {
+    return Err(NegativeValue("editorial_planning.rejected_count"))
+  }
+  if planner_input_tokens < 0L {
+    return Err(NegativeValue("editorial_planning.planner_input_tokens"))
+  }
+  if planner_output_tokens < 0L {
+    return Err(NegativeValue("editorial_planning.planner_output_tokens"))
+  }
+  match fallback_reason {
+    Some(reason) =>
+      match require_text(reason, "editorial_planning.fallback_reason") {
+        Ok(_) => ()
+        Err(e) => return Err(e)
+      }
+    None => ()
+  }
+  match suggested_page_count {
+    Some(value) =>
+      if value < 0 {
+        return Err(NegativeValue("editorial_planning.suggested_page_count"))
+      }
+    None => ()
+  }
+  Ok(EditorialPlanningSummary::{
+    mode,
+    outcome,
+    prompt_version,
+    structure_key,
+    proposal_hash,
+    candidate_count,
+    prompt_unit_count,
+    selected_count,
+    merged_count,
+    omitted_count,
+    rejected_count,
+    fallback_reason,
+    suggested_page_count,
+    planner_input_tokens,
+    planner_output_tokens,
+  })
+}
+
+///|
+/// Planning mode token (`llm`).
+pub fn EditorialPlanningSummary::mode(
+  self : EditorialPlanningSummary,
+) -> String {
+  self.mode
+}
+
+///|
+/// Outcome token (`accepted` / `fallback` / `reused` / `skipped`).
+pub fn EditorialPlanningSummary::outcome(
+  self : EditorialPlanningSummary,
+) -> String {
+  self.outcome
+}
+
+///|
+/// Prompt/protocol version recorded with the decision.
+pub fn EditorialPlanningSummary::prompt_version(
+  self : EditorialPlanningSummary,
+) -> String {
+  self.prompt_version
+}
+
+///|
+/// Structural identity of the candidate set.
+pub fn EditorialPlanningSummary::structure_key(
+  self : EditorialPlanningSummary,
+) -> String {
+  self.structure_key
+}
+
+///|
+/// Proposal hash of the normalised model answer (empty on fallback/skipped).
+pub fn EditorialPlanningSummary::proposal_hash(
+  self : EditorialPlanningSummary,
+) -> String {
+  self.proposal_hash
+}
+
+///|
+/// Total candidate knowledge units in the repository structure.
+pub fn EditorialPlanningSummary::candidate_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.candidate_count
+}
+
+///|
+/// Candidate units included in the bounded prompt.
+pub fn EditorialPlanningSummary::prompt_unit_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.prompt_unit_count
+}
+
+///|
+/// Units the plan selected for dedicated pages.
+pub fn EditorialPlanningSummary::selected_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.selected_count
+}
+
+///|
+/// Units merged into another selected unit.
+pub fn EditorialPlanningSummary::merged_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.merged_count
+}
+
+///|
+/// Units omitted (or unprompted) from dedicated pages.
+pub fn EditorialPlanningSummary::omitted_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.omitted_count
+}
+
+///|
+/// Decisions dropped/converted while validating the proposal.
+pub fn EditorialPlanningSummary::rejected_count(
+  self : EditorialPlanningSummary,
+) -> Int32 {
+  self.rejected_count
+}
+
+///|
+/// Stable fallback/skip reason token, if any.
+pub fn EditorialPlanningSummary::fallback_reason(
+  self : EditorialPlanningSummary,
+) -> String? {
+  self.fallback_reason
+}
+
+///|
+/// Advisory model page-count suggestion, if valid.
+pub fn EditorialPlanningSummary::suggested_page_count(
+  self : EditorialPlanningSummary,
+) -> Int32? {
+  self.suggested_page_count
+}
+
+///|
+/// Input tokens billed for the planning call.
+pub fn EditorialPlanningSummary::planner_input_tokens(
+  self : EditorialPlanningSummary,
+) -> Int64 {
+  self.planner_input_tokens
+}
+
+///|
+/// Output tokens billed for the planning call.
+pub fn EditorialPlanningSummary::planner_output_tokens(
+  self : EditorialPlanningSummary,
+) -> Int64 {
+  self.planner_output_tokens
+}
+
+///|
 /// Everything the caller observed during a run.
 ///
 /// `make` normalizes every list (sort, de-duplicate), rejects blank identity
@@ -967,6 +1220,10 @@ pub struct ReportInput {
   /// absent. Excluded from `report_hash` (cost/accounting metadata, like
   /// `usage.estimated_cost_micros`).
   usage_accounting : UsageAccounting?
+  /// Additive ADR-023 editorial-planning summary, attached with
+  /// [with_editorial_planning]. Omitted from the JSON when `None`; excluded
+  /// from `report_hash`.
+  editorial_planning : EditorialPlanningSummary?
 }
 
 ///|
@@ -1049,6 +1306,7 @@ pub fn ReportInput::make(
     thin_packages: [],
     listed_packages: [],
     usage_accounting: None,
+    editorial_planning: None,
   })
 }
 
@@ -1144,6 +1402,16 @@ pub fn ReportInput::with_usage_accounting(
   accounting : UsageAccounting,
 ) -> ReportInput {
   { ..self, usage_accounting: Some(accounting), }
+}
+
+///|
+/// Attach the ADR-023 editorial-planning summary. Additive and pure; excluded
+/// from `report_hash`.
+pub fn ReportInput::with_editorial_planning(
+  self : ReportInput,
+  summary : EditorialPlanningSummary,
+) -> ReportInput {
+  { ..self, editorial_planning: Some(summary), }
 }
 
 ///|
@@ -1378,6 +1646,12 @@ pub fn Report::usage_accounting(self : Report) -> UsageAccounting? {
 }
 
 ///|
+/// Editorial-planning summary when `--planning llm` ran, else `None`.
+pub fn Report::editorial_planning(self : Report) -> EditorialPlanningSummary? {
+  self.input.editorial_planning
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -1477,6 +1751,11 @@ pub fn Report::to_json(self : Report) -> String {
   out = out +
     ",\"usage_accounting\":" +
     usage_accounting_json(input.usage_accounting)
+  match input.editorial_planning {
+    Some(summary) =>
+      out = out + ",\"editorial_planning\":" + editorial_planning_json(summary)
+    None => ()
+  }
   out + "}"
 }
 
@@ -1674,6 +1953,37 @@ fn hash_payload(
   out = out + ",\"deep_packages\":" + json_string_array(input.deep_packages)
   out = out + ",\"thin_packages\":" + json_string_array(input.thin_packages)
   out = out + ",\"listed_packages\":" + json_string_array(input.listed_packages)
+  out + "}"
+}
+
+///|
+/// Serialize one editorial-planning summary as a compact JSON object.
+fn editorial_planning_json(summary : EditorialPlanningSummary) -> String {
+  let mut out = "{\"mode\":" + json_string(summary.mode)
+  out = out + ",\"outcome\":" + json_string(summary.outcome)
+  out = out + ",\"prompt_version\":" + json_string(summary.prompt_version)
+  out = out + ",\"structure_key\":" + json_string(summary.structure_key)
+  out = out + ",\"proposal_hash\":" + json_string(summary.proposal_hash)
+  out = out + ",\"candidate_count\":" + summary.candidate_count.to_string()
+  out = out + ",\"prompt_unit_count\":" + summary.prompt_unit_count.to_string()
+  out = out + ",\"selected_count\":" + summary.selected_count.to_string()
+  out = out + ",\"merged_count\":" + summary.merged_count.to_string()
+  out = out + ",\"omitted_count\":" + summary.omitted_count.to_string()
+  out = out + ",\"rejected_count\":" + summary.rejected_count.to_string()
+  out = out +
+    ",\"fallback_reason\":" +
+    json_optional_string(summary.fallback_reason)
+  let suggested = match summary.suggested_page_count {
+    Some(value) => value.to_string()
+    None => "null"
+  }
+  out = out + ",\"suggested_page_count\":" + suggested
+  out = out +
+    ",\"planner_input_tokens\":" +
+    summary.planner_input_tokens.to_string()
+  out = out +
+    ",\"planner_output_tokens\":" +
+    summary.planner_output_tokens.to_string()
   out + "}"
 }
 

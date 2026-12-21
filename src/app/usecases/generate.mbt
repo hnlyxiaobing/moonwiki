@@ -161,37 +161,39 @@ pub fn[
   )
   seq[0] = seq[0] + 1
 
-  // 3. Plan. The page cap comes from `--max-pages` / `project.max_pages`
-  //    (0 = auto), clamped to the 30-page hard upper bound by core:plan.
+  // 3. Plan (ADR-023 shared planning helper: deterministic or editorial LLM
+  //    selection expanded by core:plan). The ledger exists before planning so
+  //    an editorial planning call is reserved/settled like any model attempt.
   emit_progress(
     services.progress,
     stage_event("generate.phase.start", options.run_id, seq[0], "plan"),
   )
   seq[0] = seq[0] + 1
-  let budget_limit = @plan.BudgetLimit::make(
-    options.budget.max_tokens(),
-    options.budget.max_cost_cents(),
-    @plan.effective_page_cap(snapshot, options.max_pages),
-  )
-  let plan_input = @plan.PlanInput::make(
+  let ledger = @runner.BudgetLedger::make(options.budget)
+  let retry_policy = @runner.RetryPolicy::default()
+  let plan_warnings : Array[String] = []
+  let planned = match
+    plan_for_run(
+      services,
+      options,
       snapshot,
       graph,
-      options.scope,
-      budget_limit,
-      options.model_name,
-    )
-    .with_max_deep_packages(options.max_deep_packages)
-    .with_thin_thresholds(options.thin_max_files, options.thin_max_bytes)
-  let plan_result = @plan.plan(
-    plan_input,
-    options.bytes_per_token,
-    options.price_per_1k,
-  )
+      ledger,
+      retry_policy,
+      options.run_id,
+      seq,
+      plan_warnings,
+      cancel,
+      !options.dry_run,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let plan_result = planned.plan_result
   let cost_capped = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
   }
-  let plan_warnings : Array[String] = []
   for w in @plan.page_count_warnings(plan_result) {
     plan_warnings.push(w)
   }
@@ -244,6 +246,7 @@ pub fn[
       output_format: options.output_format,
       skipped_files: 0,
       skipped_reasons: [],
+      editorial_plan: None,
     })
   }
 
@@ -253,7 +256,6 @@ pub fn[
     stage_event("generate.phase.start", options.run_id, seq[0], "context"),
   )
   seq[0] = seq[0] + 1
-  let ledger = @runner.BudgetLedger::make(options.budget)
   // Chunks + per-page BM25-ranked evidence scopes. Every planned page receives
   // only its own package-root evidence (never a shared global pack) and the
   // selected items are sanitized before any request is built.
@@ -338,10 +340,9 @@ pub fn[
   for w in sensitive_stats.warnings {
     warnings.push(w)
   }
-  let mut total_input : Int64 = 0L
-  let mut total_output : Int64 = 0L
+  let mut total_input : Int64 = planned.input_tokens
+  let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
-  let retry_policy = @runner.RetryPolicy::default()
   // Two-phase synthesis summaries keyed by canonical page id; only accepted
   // pages contribute and the scheduler guarantees module pages run first.
   let module_summaries : Array[(String, String)] = []
@@ -835,9 +836,22 @@ pub fn[
     Err(e) => return Err(e)
   }
   let report_r = build_report(
-    options, snapshot, plan_result, pages, coverage, ledger, warnings, total_input,
-    total_output, partial, cost_capped, sensitive_summary, citation_summary, visibility_summary,
+    options,
+    snapshot,
+    plan_result,
+    pages,
+    coverage,
+    ledger,
+    warnings,
+    total_input,
+    total_output,
+    partial,
+    cost_capped,
+    sensitive_summary,
+    citation_summary,
+    visibility_summary,
     symbol_summary,
+    planned.summary,
   )
   let report = match report_r {
     Ok(r) => r
@@ -860,6 +874,7 @@ pub fn[
     output_format: options.output_format,
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
+    editorial_plan: planned.editorial_plan,
   })
 }
 
@@ -4134,6 +4149,7 @@ fn build_report(
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
+  editorial_summary : @reporting.EditorialPlanningSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   let written : Array[String] = []
@@ -4238,6 +4254,10 @@ fn build_report(
   let report_input = match usage_accounting_of(options, ledger) {
     Ok(value) => report_input.with_usage_accounting(value)
     Err(e) => return Err(e)
+  }
+  let report_input = match editorial_summary {
+    None => report_input
+    Some(value) => report_input.with_editorial_planning(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let r_r = @reporting.Report::make(report_input, snapshot)

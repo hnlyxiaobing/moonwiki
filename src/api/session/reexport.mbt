@@ -64,6 +64,10 @@ pub type IndexReport = @usecases.IndexReport
 /// recognition, rejected by `with_output_format` before any model call.
 pub type OutputFormat = @document.OutputFormat
 
+///|
+/// Persisted editorial plan type (ADR-023; re-exported from core:plan@v1).
+pub type EditorialPlan = @plan.EditorialPlan
+
 // --- Error type -----------------------------------------------------------
 
 ///|

@@ -105,6 +105,8 @@ fn with_output_tokens(
     max_pages: o.max_pages,
     max_output_tokens: tokens,
     strict_quality: o.strict_quality,
+    planning: o.planning,
+    previous_editorial_plan: o.previous_editorial_plan,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,

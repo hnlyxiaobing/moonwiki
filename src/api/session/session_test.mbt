@@ -207,6 +207,8 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     max_pages: o.max_pages,
     max_output_tokens: o.max_output_tokens,
     strict_quality: o.strict_quality,
+    planning: o.planning,
+    previous_editorial_plan: o.previous_editorial_plan,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: None,

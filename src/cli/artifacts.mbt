@@ -571,6 +571,16 @@ fn generate_artifacts(
       })
     None => ()
   }
+  // ADR-023: persist the accepted/reused editorial plan when present. The
+  // schema-v1 state remains the terminal marker and is always applied last.
+  match @session.generate_editorial_plan_json(report) {
+    Some(content) =>
+      artifacts.push(@session.PublishArtifact::{
+        relative: ".moonwiki/plan.json",
+        content,
+      })
+    None => ()
+  }
   // The schema-v1 workspace state is the terminal marker (architecture section
   // 7.1): the durable transaction applies it after every other artifact.
   artifacts.push(@session.PublishArtifact::{

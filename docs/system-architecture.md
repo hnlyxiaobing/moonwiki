@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.2（受控基线，替代 v2.1） |
+| 文档版本 | v2.3（受控基线，替代 v2.2） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.2 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.3 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-022（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-023（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -45,7 +45,7 @@ v1.0 的方向正确：本地单二进制、确定性页面计划、结构化页
 ### 1.3 不变的架构红线
 
 - 不引入 Web 服务、在线问答、常驻向量数据库或仓库内代码执行。
-- 不让模型决定全局页面结构、预算、输出路径、网络目标或可信配置。
+- 不让模型决定全局页面结构、预算、输出路径、网络目标或可信配置。唯一收窄后的例外（ADR-023）：显式 `--planning llm` 下模型只能对系统生成的候选知识单元提出 include/merge/omit 建议；系统做严格校验、规范化和确定性展开，候选之外的路径/身份/优先级/模板/预算均不可由模型控制，失败回退确定性计划。
 - 不在任何模型/embedding 尝试之前跳过预算预留。
 - 不直接覆盖用户文件；不把锁、journal、临时文件和机器路径写入建议提交的 `state.json`。
 - 不宣称未实测的质量、延迟、成本、内存或“优于业界平均”。
@@ -238,7 +238,7 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 4. 平局按路径字典序；达到下限仍无法满足硬限制时，在调用模型前失败并给出可操作建议。
 5. 非 TTY 的显式范围/页数约束导致的收缩仍遵守 `--allow-partial`（exit 4）；`auto` 页数上限触发的系统收缩发布已规划子集并告警（exit 0）；`--dry-run` 预览始终 exit 0（参数/配置错误除外）；运行中成本耗尽产生部分结果，不受该参数阻断（ADR-022）。
 6. 包识别、触发阈值与评分权重以 [product-spec.md](product-spec.md) §5.6 为唯一权威来源，代码不维护第二套漂移默认值；当前实现评分为优先级代理分值，六因子公式为目标口径（见 project-status §5）。
-7. `auto` 页数：≤500 eligible 文件 → 10 页；≤5,000 → 18 页；>5,000 → 25 页；硬上限 30；少于 6 页输出内容不足警告；auto 上限触发的收缩不要求 `--allow-partial`（ADR-022）。
+7. `auto` 页数：默认 `--planning deterministic` 下 ≤500 eligible 文件 → 10 页；≤5,000 → 18 页；>5,000 → 25 页；硬上限 30；少于 6 页输出内容不足警告；auto 上限触发的收缩不要求 `--allow-partial`（ADR-022）。显式 `--planning llm`（ADR-023）时 auto 以 30 硬上限约束模型候选选择（显式 `--max-pages` 仍硬约束）；模型只能引用系统候选 `unit_id`，校验/规范化/展开/收缩/可见性/文档信号/拆页/thin 仍由确定性规划器完成；接受的计划以结构哈希（不含大小/内容/预算/价格）+ 模型/prompt 版本冻结于 `.moonwiki/plan.json`，结构匹配时复用（0 规划调用），变化或 `--replan` 才重新规划；规划调用先 reserve/settle、计入运行 usage 与预算、失败/截断/无效/预算不足回退确定性并告警；`--dry-run` 与无变化/无模型场景不调用（可只读复用）。
 
 两个哈希职责不同：
 
@@ -359,7 +359,7 @@ flowchart LR
   TRUST --> SNAP[安全获取只读快照]
   SNAP --> INV[清单/过滤/敏感信息策略]
   INV --> GRAPH[模块图与置信度]
-  GRAPH --> PLAN[统一范围/页面/成本计划]
+  GRAPH --> PLAN[统一范围/页面/成本计划（可选编辑规划选择→确定性展开/回退）]
   PLAN -->|dry-run| DRY[只输出计划]
   PLAN --> IDX[切块与 BM25/预构建索引]
   IDX --> CTX[证据表与上下文打包]
@@ -374,6 +374,7 @@ flowchart LR
 
 - 模块、流程和 API 页优先生成；架构/概览只等待其真实依赖；完成顺序不影响最终导航顺序。
 - 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试；非法/引用失败/硬校验失败做一次只含固定诊断的定向修正；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
+- 规划阶段（ADR-023）：`--planning llm` 最多 1 次规划调用（候选≤60、按上下文窗口裁剪、输出≤2048、响应≤64KiB/决策≤128），严格 JSON 校验后只保留候选 id 的闭集动作，合并环/非法目标确定性归并；任何失败回退确定性计划并告警（仅取消中止），不阻断生成；模型原文不进入报告。
 - 信任硬门禁（引用/证据审计、链接、Mermaid、frontmatter、页面结构与占位空壳）失败才扣留为占位（只写占位 Markdown、不写 IR 侧车）；完整性软质量（字数/逐章/来源数/图表数）默认记录警告并发布可信页面，`--strict-quality` 才阻断；坏引用不得夹带发布。
 - 失败页可使用明确占位；SUMMARY 不链接不存在的页面，部分集合内跨页链接必须可解析。
 - 单文件由同一批已接受 IR 生成，不重新解析 Markdown。
@@ -494,6 +495,7 @@ flowchart LR
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留 | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
 | 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正；恢复错误保留原始扣留原因 | 已实现（ADR-022，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
+| 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
 | 降级 | embedding 失败可降级 BM25；语言解析失败降级目录图并标低置信度；图失败降级文字；引用失败不能降级为无引用事实页 | 引用/图降级已实现；embedding 未启用 |
@@ -578,7 +580,7 @@ flowchart LR
 | clone bomb、超大 blob、50k+ 文件、超时 | 资源限制、终止进程树 | 部分缓存隔离；不写 Wiki/state |
 | symlink/reparse 指向用户目录 | 不跟随并记录 skip | 输出和缓存根不可逃逸 |
 | 路径 `../`、绝对路径、Windows 保留名、大小写/Unicode 冲突 | 计划与写出双重拒绝 | 不写冲突文件，返回可操作错误 |
-| README/代码包含 prompt 注入 | 数据围栏、无工具权限、严格 schema | 注入文本不获得网络/FS/配置能力 |
+| README/代码包含 prompt 注入 | 数据围栏、无工具权限、严格 schema | 注入文本不获得网络/FS/配置能力；ADR-023 规划候选元数据置于 `<<<MOONWIKI_UNTRUSTED_PLAN_DATA>>>` 围栏，模型只能回显系统 `unit_id`，未知 id/非法动作被拒绝，原文不入报告 |
 | 模型返回伪造 evidence、裸 HTML、Mermaid click | schema/AST/证据白名单拒绝 | 一次有界修复，否则扣留或文字降级；坏内容不发布 |
 | 恶意/错误 base_url、重定向到元数据服务 | 仅可信用户配置；重定向/协议策略 | 仓库不能触发；跨源不转发凭据 |
 | 429、5xx、超时、空 usage、截断 JSON | 分类重试、有界自适应恢复（升级/compact/修正）、usage estimated 标记 | 每次尝试计费/预留；超预算优雅停止；恢复失败保留原扣留原因 |
@@ -662,8 +664,9 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-9 | DeepWiki 附录规模/成本数字口径不一致 | 已解决：不用于容量/SLO；product-spec v1.1 附录 A 加注说明 |
 | SPEC-10 | 多文件“原子写入”被理解为跨平台目录事务 | 已解决：§7.2 明确无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性 |
 | SPEC-11 | 自动页数/输出预算/能力占位叠乘导致默认截断；截断首错扣留、聚合质量门禁与 auto 收缩阻断全部交付 | 已解决：ADR-022 契约驱动输出预算 + `model.max_output_tokens` 可信能力声明 + 逐页有界自适应恢复 + 信任/完整性分级（`--strict-quality` opt-in）+ auto/dry-run 不伪装失败；真实 provider 恢复率/质量仍 `unverified` |
+| SPEC-12 | auto 页数只按 eligible 文件数取 10/18/25，无法判断内容与仓库结构 | 已解决（可选，ADR-023）：显式 `--planning llm` 做一次有界编辑规划选择候选知识单元，系统校验/规范化/确定性展开并保持可见性/预算/收缩不变量；持久计划结构匹配复用；失败回退确定性；默认 deterministic 与报告字节/hash 不变；真实模型规划效果 `unverified` |
 
-仍开放的产品/实现裁决见 product-spec v1.2 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.3 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

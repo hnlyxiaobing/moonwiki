@@ -119,6 +119,8 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_tokens: None,
     max_output_tokens: None,
     strict_quality: false,
+    planning: "deterministic",
+    replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
     thin_max_bytes: None,
@@ -190,6 +192,8 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_tokens: None,
     max_output_tokens: None,
     strict_quality: false,
+    planning: "deterministic",
+    replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
     thin_max_bytes: None,
@@ -688,6 +692,18 @@ fn build_generate_options_for_source(
       None => true
     },
     coverage_warn_below: parse_coverage_ratio(f.cfg_coverage_warn_below, 0.9),
+  }
+  // ADR-023 planning mode (default deterministic; llm is opt-in).
+  match f.planning {
+    "deterministic" | "llm" => ()
+    _ =>
+      return Err(
+        ArgError("--planning must be deterministic or llm, got: " + f.planning),
+      )
+  }
+  match @session.with_planning(opts, f.planning) {
+    Ok(o) => opts = o
+    Err(e) => return Err(SessionFailed(e))
   }
   // Hard caps (product-spec §6.2/§6.5/§10.2):
   //   * --max-tokens is always available and does not depend on a price table;
@@ -1443,6 +1459,8 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
     strict_quality: f.strict_quality,
+    planning: f.planning,
+    replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
     thin_max_bytes: f.thin_max_bytes,
@@ -1508,6 +1526,8 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
     strict_quality: f.strict_quality,
+    planning: f.planning,
+    replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
     thin_max_bytes: f.thin_max_bytes,
@@ -1611,6 +1631,12 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --allow-partial     allow a partial/scope-contracted run")
   io.err(
     "  --strict-quality    enforce completeness and source-citation-ratio gates (default: advisory)",
+  )
+  io.err(
+    "  --planning <deterministic|llm>  planning mode (default deterministic; llm uses one bounded editorial planning call with deterministic expansion and fallback)",
+  )
+  io.err(
+    "  --replan            ignore .moonwiki/plan.json and re-run the editorial planner (with --planning llm)",
   )
   io.err(
     "  --force             regenerate every page (required to overwrite manual edits when a workspace state protocol is retired)",

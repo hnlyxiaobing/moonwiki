@@ -1,6 +1,6 @@
 # MoonWiki — Agent 速读入口
 
-本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/README.md](docs/README.md)（文档索引）、[docs/system-architecture.md](docs/system-architecture.md) v2.2（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.2、[docs/wiki-generation-design.md](docs/wiki-generation-design.md)（现行生成设计）、[docs/development-guide.md](docs/development-guide.md)（开发与门禁）与 [docs/project-status.md](docs/project-status.md)（当前状态、边界与未验证清单）。
+本文件是任何 subagent 进入本仓库的第一站。更多细节见 [docs/README.md](docs/README.md)（文档索引）、[docs/system-architecture.md](docs/system-architecture.md) v2.3（技术真源）、[docs/product-spec.md](docs/product-spec.md) v1.3、[docs/wiki-generation-design.md](docs/wiki-generation-design.md)（现行生成设计）、[docs/development-guide.md](docs/development-guide.md)（开发与门禁）与 [docs/project-status.md](docs/project-status.md)（当前状态、边界与未验证清单）。
 
 ## 这是什么
 
@@ -13,7 +13,7 @@ MoonBit 实现的命令行工具：输入 Git 仓库或非 Git 本地目录 → 
 - **依赖方向**：`core/**` 纯函数，不得 import app/api/cli/platform；`app/**` 只依赖 core + API 注入的 SPI；`platform/**` 只实现 api 声明的 SPI，不得 import app/cli；`cli/**` 只调用 api；`api` 是唯一默认组装根；`eval` 不被产品二进制依赖。
 - **信任域**：仓库内 `.moonwiki.toml` 不得提供 base_url/api_key_env/proxy/CA/pricing；凭据不得写入 URL/argv/日志/缓存；引用走 `evidence_id` 白名单映射，模型不得直接制造路径/行号/HTML/链接；frontmatter 与来源链接由系统注入。
 - **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve`，结束 `settle`（失败/取消无 usage 走 `release_unknown` 记账为 unknown，不静默当 0）；provider 不自重试，重试归 app/runner；per-run ledger 无全局单例。
-- **契约冻结与基线变更**：`api:spi@v2` 冻结；`api:session@v2` 只允许 additive。`docs/product-spec.md` v1.2 与 `docs/system-architecture.md` v2.2 是受控基线（ADR-021/022）：规范级变更须先形成 ADR 并记录到 `docs/decisions.md`，同一变更中递增版本并同步条款；`docs/moonwiki-application.md` 保持历史申报不改。冻结≠不可修改，禁止把未实现/未验证写成现状。
+- **契约冻结与基线变更**：`api:spi@v2` 冻结；`api:session@v2` 只允许 additive。`docs/product-spec.md` v1.3 与 `docs/system-architecture.md` v2.3 是受控基线（ADR-021/022/023）：规范级变更须先形成 ADR 并记录到 `docs/decisions.md`，同一变更中递增版本并同步条款；`docs/moonwiki-application.md` 保持历史申报不改。冻结≠不可修改，禁止把未实现/未验证写成现状。
 - **门禁**：一键运行 `moon run scripts/gate.mbtx`（依次：版本同步 → `moon fmt --check` → `moon check --deny-warn` → `moon test` → 依赖审计及其自测 → L4 离线基准阈值 `moon run src/eval --mode bench` → 可选覆盖率棘轮 `--coverage-max N`）。CI 不另设重复检查。
 - **开发期禁真实模型 API 与外部网络**，只用 L0/L1 离线测试 + Recording/Replay 假实现；真实 provider 验证需用户授权与预算上限。
 - **文档纪律**：`docs/` 只放长期有效文档；交付记录/任务书/临时计划不进 `docs/`（写提交信息/任务板即可）。行为变化同步更新 `docs/wiki-generation-design.md` 与 `docs/project-status.md`；规范条款变化走 ADR + 版本同步；门禁/工作流变化同步 `AGENTS.md`、`docs/development-guide.md`、README 与 `SKILL.md`。
@@ -40,15 +40,15 @@ MoonBit 实现的命令行工具：输入 Git 仓库或非 Git 本地目录 → 
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.trae/skills/` | 项目技能 `moonwiki-dev`（唯一副本） |
 
-## 当前状态（代码/证据快照 2026-12-21；文档基线与发布 2026-12-21；源码 v0.1.8 含 ADR-022 未发布 / 最新已发布 v0.1.7；P1 收敛已发布，P2 离线模型响应缓存已落地，待真实模型验证/Release 附件授权）
+## 当前状态（代码/证据快照 2026-12-21；文档基线与发布 2026-12-21；源码 v0.1.8 含 ADR-022/023 未发布 / 最新已发布 v0.1.7；P1 收敛已发布，P2 离线模型响应缓存已落地，待真实模型验证/Release 附件授权）
 
-- 版本 `0.1.8`（`moon.mod` / `CLI_VERSION` 同步；ADR-022 生成体验收敛，源码未发布；最新已发布 0.1.7，2026-12-21）。关键裁决已落地：ADR-008 C1+C2 系统图主图、ADR-010（唯一 PageJson + 渲染引用审计 + Markdown 退役）、ADR-011（提示词声明页内契约 + 扣留诊断后缀）、ADR-012（截断诊断/输出预算/空壳页/13 DocKind/L4 基准）、ADR-013（页面身份/厚包拆页/thin 阈值配置化/`structure@2`）、ADR-014（标题边界切块/符号引用图/C2/过滤规则）、ADR-015（其他模块索引/可见性/真实 `--scope changed`/非 Git 本地快照）、ADR-016（state 引用策略/remote/人工修改闭环/旧扁平布局告警）、ADR-017（源码引用占比 60% 门禁/审计边界/审计基准）、ADR-018（结构化摘要信任边界）、ADR-019（G-BULK/G-HANDOFF/C0/Q1/预算账目；G-MODEL BLOCKED）、ADR-020（预构建 BM25 搜索/CJK 分词）、ADR-022（契约驱动输出预算/能力声明/逐页有界自适应恢复/信任硬门禁与完整性软质量分级/auto 与 dry-run 不伪装失败）。
+- 版本 `0.1.8`（`moon.mod` / `CLI_VERSION` 同步；ADR-022 生成体验收敛，源码未发布；最新已发布 0.1.7，2026-12-21）。关键裁决已落地：ADR-008 C1+C2 系统图主图、ADR-010（唯一 PageJson + 渲染引用审计 + Markdown 退役）、ADR-011（提示词声明页内契约 + 扣留诊断后缀）、ADR-012（截断诊断/输出预算/空壳页/13 DocKind/L4 基准）、ADR-013（页面身份/厚包拆页/thin 阈值配置化/`structure@2`）、ADR-014（标题边界切块/符号引用图/C2/过滤规则）、ADR-015（其他模块索引/可见性/真实 `--scope changed`/非 Git 本地快照）、ADR-016（state 引用策略/remote/人工修改闭环/旧扁平布局告警）、ADR-017（源码引用占比 60% 门禁/审计边界/审计基准）、ADR-018（结构化摘要信任边界）、ADR-019（G-BULK/G-HANDOFF/C0/Q1/预算账目；G-MODEL BLOCKED）、ADR-020（预构建 BM25 搜索/CJK 分词）、ADR-022（契约驱动输出预算/能力声明/逐页有界自适应恢复/信任硬门禁与完整性软质量分级/auto 与 dry-run 不伪装失败）、ADR-023（opt-in `--planning llm` 受限编辑规划：候选知识单元选择→系统校验/规范化/确定性展开/冻结与复用/失败回退；默认 deterministic 不变）。
 - 当前协议 token `page-json@1+citation-render@1+structure@2`；旧 token（含 `page-json@1+citation-render@1`）走旧协议自动全量重生成/人工修改 `--force` 门。
-- 文档基线（2026-12-21，ADR-021）：[docs/product-spec.md](docs/product-spec.md) v1.2 与 [docs/system-architecture.md](docs/system-architecture.md) v2.2 已受控重基线（ADR-021/022）；实现细节真源为 [docs/wiki-generation-design.md](docs/wiki-generation-design.md)，状态/已知限制/`unverified` 只维护在 [docs/project-status.md](docs/project-status.md)。
+- 文档基线（2026-12-21，ADR-021）：[docs/product-spec.md](docs/product-spec.md) v1.3 与 [docs/system-architecture.md](docs/system-architecture.md) v2.3 已受控重基线（ADR-021/022/023）；实现细节真源为 [docs/wiki-generation-design.md](docs/wiki-generation-design.md)，状态/已知限制/`unverified` 只维护在 [docs/project-status.md](docs/project-status.md)。
 - 当前门禁结果、测试数、发布与附件状态、已验证证据、已知限制、`unverified` 清单与下一步只维护在 [docs/project-status.md](docs/project-status.md)（§1 快照、§4 证据、§5 限制、§6 unverified、§7 路线图）；对外表述不得越过 §5/§6。
 - 真实模型复跑建议在可信用户配置声明 `model.max_output_tokens`（或显式 `--max-output-tokens`），并记录 `truncated-output`/400/自适应恢复/compact/扣留计数；真实 provider 恢复率与全量通过率、外部 3 仓库基准、G-MODEL 并发（BLOCKED）仍待授权/另立 ADR；详见 project-status §5–§7。
 - P2 离线进展：模型响应缓存 + `--no-cache` 已实现（真实 generate/update/update --scope changed 默认开启；用户 OS 缓存目录 `moonwiki/model-cache`；POSIX owner-only/Windows 用户 ACL；完整身份键、put-if-absent、损坏/不兼容 warning miss、命中不重复计费；embedding 缓存仍未实现）；设计见 `docs/wiki-generation-design.md` §5.7，证据与未验证项见 project-status §4/§6。
-- 未做/后续：G-MODEL 有界并发（已按 ADR-019 给阻塞证明，未启用）、真实 provider/3 仓库 L4 基准、价值/预算驱动页数联合规划（当前 auto 10/18/25 保留为兼容上限）、逐页渐进发布/跨 update 外层预算/低质量页 `--improve`、厚包阈值配置化/符号簇拆分、v0.2 插件/embedding；详见 project-status §5–§7。
+- 未做/后续：G-MODEL 有界并发（已按 ADR-019 给阻塞证明，未启用）、真实 provider/3 仓库 L4 基准、真实模型下的编辑规划质量/服从性/成本验证（ADR-023 已落地离线 opt-in；默认 deterministic auto 10/18/25 保留为兼容档位）、逐页渐进发布/跨 update 外层预算/低质量页 `--improve`、厚包阈值配置化/符号簇拆分、v0.2 插件/embedding；详见 project-status §5–§7。
 - 工程坑位（新会话必读）：
   - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
   - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP（推荐独立外部目录，如 `$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"`）；把 TEMP 放在仓库 `_build` 内可能受 TGitCache 干扰真实 git 测试；`_build` 有文件锁，多个 agent 不要并发构建/测试。

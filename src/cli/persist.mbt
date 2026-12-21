@@ -129,6 +129,64 @@ fn[FS : FileSystem] read_previous_state_seam(
 }
 
 ///|
+/// Workspace-relative persisted editorial plan path (ADR-023).
+const EDITORIAL_PLAN_FILE : String = ".moonwiki/plan.json"
+
+///|
+/// Resolve the persisted plan path against the workspace root.
+fn editorial_plan_path(root : String) -> String {
+  if root.length() == 0 || root == "." {
+    EDITORIAL_PLAN_FILE
+  } else if root.has_suffix("/") {
+    root + EDITORIAL_PLAN_FILE
+  } else {
+    root + "/" + EDITORIAL_PLAN_FILE
+  }
+}
+
+///|
+/// Attach a persisted `.moonwiki/plan.json` as the reuse candidate when the
+/// run requested `--planning llm` and not `--replan`. A missing file is
+/// normal; a corrupt/unusable file is a warning and is ignored so the planner
+/// re-plans (never silently trusts a malformed file).
+fn[FS : FileSystem] attach_previous_plan(
+  fs : FS,
+  workspace_root : String,
+  planning : String,
+  replan : Bool,
+  opts : @session.GenerateOptions,
+  io : Stdio,
+) -> @session.GenerateOptions {
+  if planning != "llm" || replan {
+    return opts
+  }
+  let path = editorial_plan_path(workspace_root)
+  if !fs.exists(path) {
+    return opts
+  }
+  match fs.read_file(path) {
+    Ok(text) =>
+      match @session.parse_editorial_plan_json(text) {
+        Ok(plan) => @session.with_previous_editorial_plan(opts, plan)
+        Err(reason) => {
+          io.err(
+            "warning: ignored unusable .moonwiki/plan.json (" +
+            reason +
+            "); the editorial planner will re-plan",
+          )
+          opts
+        }
+      }
+    Err(_) => {
+      io.err(
+        "warning: cannot read .moonwiki/plan.json; the editorial planner will re-plan",
+      )
+      opts
+    }
+  }
+}
+
+///|
 /// Publish one artifact group through the durable transaction.
 ///
 /// A deferred cleanup or an automatic pre-publish recovery is surfaced as a
@@ -408,6 +466,14 @@ pub fn[
   // run. A dry run performs no model call and writes nothing, so it skips the
   // extra trusted read.
   let opts = if f.dry_run { opts } else { with_pricing_provenance(fs, opts) }
+  let opts = attach_previous_plan(
+    fs,
+    workspace_root,
+    f.planning,
+    f.replan,
+    opts,
+    io,
+  )
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
@@ -1241,6 +1307,14 @@ pub fn[
       return c
     }
   }
+  let base = attach_previous_plan(
+    fs,
+    workspace_root,
+    gen_flags.planning,
+    gen_flags.replan,
+    base,
+    io,
+  )
   // Startup feedback (plan G1): before any blocking I/O (recovery, state
   // read, remote clone, model call).
   if progress_enabled(gen_flags) {
@@ -1532,6 +1606,16 @@ pub fn[
             artifacts.push(artifact)
           }
         Err(e) => io.err("warning: BM25 index export failed: " + e.message())
+      }
+      // ADR-023: persist the accepted editorial plan when one was produced or
+      // reused; deterministic/fallback runs leave existing files untouched.
+      match @session.incremental_update_editorial_plan_json(report) {
+        Some(content) =>
+          artifacts.push(@session.PublishArtifact::{
+            relative: ".moonwiki/plan.json",
+            content,
+          })
+        None => ()
       }
       // 5. The schema-v1 state is the terminal marker (applied last).
       artifacts.push(@session.PublishArtifact::{

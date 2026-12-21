@@ -1,18 +1,19 @@
 # MoonWiki 项目状态（截至 2026-12-21；代码/证据快照 2026-12-21，文档与版本发布同步 2026-12-21）
 
-本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md) v1.2，架构约束见 [system-architecture.md](system-architecture.md) v2.2，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，裁决见 [decisions.md](decisions.md) ADR-001～ADR-022。
+本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md) v1.3，架构约束见 [system-architecture.md](system-architecture.md) v2.3，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，裁决见 [decisions.md](decisions.md) ADR-001～ADR-023。
 
 ## 1. 快照
 
-- 版本：`moon.mod` / `CLI_VERSION` = **0.1.8**（ADR-022 生成体验收敛，工作区源码、**尚未发布**；最新已发布版本为 0.1.7，2026-12-21；`0.1.6` 于 2026-12-16 发布，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；0.1.7 registry checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；尚未打 tag/上传 GitHub Release 附件）。
-- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **2005 passed / 0 failed**。
+- 版本：`moon.mod` / `CLI_VERSION` = **0.1.8**（ADR-022 生成体验收敛 + ADR-023 opt-in 编辑规划，工作区源码、**尚未发布**；最新已发布版本为 0.1.7，2026-12-21；`0.1.6` 于 2026-12-16 发布，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；0.1.7 registry checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；尚未打 tag/上传 GitHub Release 附件）。
+- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **2020 passed / 0 failed**。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`，ADR-022 后实测）：
   - 默认 auto（18 页上限）：exit 0（auto 上限收缩不再因未传 `--allow-partial` 返回 4，见 ADR-022）；`eligible_files=697`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*`）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`eligible_files=697`、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
 - P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
 - ADR-022 生成体验收敛（2026-12-21，v0.1.8 源码，未发布）：契约驱动输出预算（取代证据量放大公式）+ `model.max_output_tokens` 可信能力声明 + 未知能力不再按 2048 硬上限 + generate/update/增量共用每页最多 3 回合的升级/compact/修正恢复 + 信任硬门禁与完整性软质量分级（`--strict-quality` opt-in）+ 聚合源码占比默认警告 + auto 收缩/`--dry-run` 不伪装失败；详见 §2/§4 与 ADR-022。
+- ADR-023 受限 LLM 编辑规划（2026-12-21，v0.1.8 源码，未发布，opt-in `--planning llm`）：默认 deterministic 的 10/18/25 auto 档位与非 LLM 报告字节/hash 不变；llm 模式一次有界规划调用只让模型对系统候选知识单元 `unit_id` 做 include/merge_into/omit 选择（围栏元数据、无源码/README 正文、候选≤60、输出≤2048、严格 JSON/大小/决策数有界），系统校验/规范化/确定性展开并保持薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；规划调用先 reserve/settle、计入 usage/预算，失败/截断/无效/预算不足回退确定性并告警（仅取消中止）；接受/复用计划写 `.moonwiki/plan.json` 按结构键+模型+prompt 版本复用（无变化更新 0 模型调用），`--replan` 或结构变化才重规划；`--dry-run` 不调用模型；`report.json` 仅 llm 输出 additive `editorial_planning`（不入 report_hash）；详见 §2/§4 与 ADR-023。
 - P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；真实模型复跑/L4 真实基准/GitHub Release 附件未在未授权情况下执行。
-- 文档基线（2026-12-21，ADR-021/022）：[product-spec.md](product-spec.md) v1.2 与 [system-architecture.md](system-architecture.md) v2.2 已受控更新；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
+- 文档基线（2026-12-21，ADR-021/022/023）：[product-spec.md](product-spec.md) v1.3 与 [system-architecture.md](system-architecture.md) v2.3 已受控更新；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
 - 发布（2026-12-21）：最新已发布版本 0.1.7；`moon publish` 当时返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.7` checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装成功且 `mw version` 输出 `moonwiki 0.1.7`；0.1.8 待授权发布，尚未打 tag/上传 GitHub Release 附件。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
 
@@ -27,6 +28,7 @@
 - **检索索引与搜索（ADR-020）**：`.moonwiki/index/bm25/{manifest.json,docs.jsonl,postings.jsonl}` 私有确定性倒排索引随发布事务原子写入（manifest 含版本/token policy/完整性摘要/complete）；`mw search` 优先加载预构建索引（不读源码），缺失/损坏/不兼容 warning 回退内存重建；`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`；CJK 默认单字+bigram 分词且可恢复索引 policy。
 - **性能与预算（ADR-019）**：**G-BULK** `cat-file --batch` 预取 + 64 MiB 有界 blob 缓存 + 逐文件回退（400 混合文件 `index rebuild` 79–81s → 0.9–1.1s，git 调用 403→5 次）；**G-HANDOFF** 共用 `build_canonical_snapshot`/语言归一/ChunkPolicy 与 `prepare` PreparedSnapshot 缓存（重复 `ls-tree` 消除、输出共用 blob 缓存）；**Q1** 作用域打分；**预算账目** `UsageAccounting`（committed/estimated/unknown、`unknown_attempts/unknown_reserved_*`，失败/取消无 usage 经 `release_unknown` 记录，不静默当 0，per-run ledger 无全局单例）；**G-MODEL 并发 BLOCKED**（见 §5）。
 - **模型响应缓存（architecture §7.3，P2 离线已落地）**：真实 `generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 完全关闭，dry-run 不挂载；位于用户 OS 缓存目录 `moonwiki/model-cache`（不写入仓库 `.moonwiki/cache/`）；POSIX 0700/0600 owner-only、Windows 继承当前用户 ACL（`%LOCALAPPDATA%`）；拒绝缓存根自身/根下组件/条目的 symlink/reparse 路径；完整身份键包含 provider、规范化 endpoint、Azure `api_version/deployment`、model、revision、schema、language、temperature、`max_output_tokens`、完整 messages、协议 token 与脱敏策略版本（排除 transport `request_id`）；记录保存完整 key 与 FNV-1a 64 checksum，严格 JSON 解析/版本/身份/校验和验证；写入为同目录临时文件 + 不覆盖 rename（`put-if-absent`），冲突不覆盖并记录；损坏/版本不兼容/校验失败/不可用/冲突均按固定 warning miss 回退；缓存命中在 `BudgetLedger.reserve` 前返回且 usage 归零，不调用 provider、不重复计费；不改变安全策略、计划、索引算法或覆盖口径；embedding 缓存仍未实现（v0.2）。
+- **编辑规划（ADR-023，opt-in `--planning llm`）**：`core:plan/editorial.mbt` 纯函数构造候选知识单元（非根 product 清单包，排除 thin/depth/role/scope 门禁，附文件数/字节/主语言/fan_in/entry，稳定 `pkg:<root>` id，按 kind rank→字节降序→路径排序、上下文窗口裁剪≤60）、`editorial_structure_key`（仅 scope/max_deep/thin/候选 id+kind+entry，不含大小/内容哈希/价格/预算）、严格响应/文件解析（未知/重复/非法 action 计数拒绝、非法/自合并转 include、合并链/环确定性重整、空决策/坏 JSON/错 schema/超长拒绝）、fenced prompt 与 `plan_with_editorial`（仍走既有门禁/信号/拆页/收缩/索引）。`app:usecases/planning.mbt` 共用规划：max 1 次有界规划调用（先 reserve/settle、计入 usage/预算与 `usage_accounting.unknown_*`，输出 token ≤2048/最小 256、响应≤64KiB/决策≤128）、失败/截断/无效/上下文不足/预算不足/provider 错误固定告警并回退确定性（取消除外）；`planning=llm` auto 页数上限 30 硬上限（显式 `--max-pages` 仍硬约束）；`--dry-run`/无模型调用不调用（现有匹配计划可只读复用）；接受计划持久化 `.moonwiki/plan.json`，生成/更新/增量复用（结构键+模型+prompt 版本+候选 id 匹配时 0 规划调用/无变化更新 0 模型调用），`--replan` 忽略旧文件，损坏文件告警忽略。`report.json` 仅 llm 输出 additive `editorial_planning`（outcome accepted/fallback/reused/skipped、哈希、计数、fallback_reason、suggested_page_count、planner tokens；不入 report_hash，`None` 时省略保持 deterministic 报告字节/hash）；progress `plan.decision` 事件；`merge_into` 仅抑制独立页不跨包注入内容。
 - **生成体验（ADR-022）**：`page_contract_output_tokens`（DocKind::min_chars×语言 token 比例+1200 结构开销）与 25% 余量驱动输出预算，证据大小不再放大预算；未知 provider 能力（`ModelCapabilities.max_output_tokens=0`）请求 `min(preferred,8192)`，不当作 2048 硬上限；可信用户配置 `model.max_output_tokens`（256..16384）可声明真实上限（仍只允许用户级 `model.*` 五键，仓库配置禁止）；`--max-output-tokens`（256..16384）为可信覆盖且不被自动抬高。generate/update/增量共用“每页最多 3 个自适应回合”：截断在已声明上限更高且无显式覆盖时升级一次，否则/升级后 compact 重试一次（保留必需章节与可信引用、压缩正文）；`malformed-json`/`invalid-references`/硬校验失败做一次只含固定原因码/诊断后缀的定向修正；每回合独立 reserve/settle 并计入 usage 总量，恢复错误保留原始扣留原因。信任硬门禁（解析/证据与引用审计/链接/Mermaid/frontmatter/结构/占位空壳）仍逐页扣留；完整性软质量（`contract_too_short`/`contract_section_too_short`/`contract_insufficient_sources`/`contract_missing_diagram`/旧 `contract_placeholder_sections`）默认记 Warning 并追加聚合 `incomplete-content accepted (advisory)` warning；存在任一 placeholder 必填章节的壳页仍按旧阻断；`--strict-quality`（generate/update）恢复全部契约阻断。聚合源码引用占比默认未达阈值只记 `quality warning: citation_source_ratio_low at aggregate: ...` 并发布已接受页，`--strict-quality` 才 exit 6；`validate --strict` 不变。auto 页数上限收缩发布已规划子集+告警 exit 0（显式上限仍需 `--allow-partial`），`--dry-run` 只读预览始终 exit 0（参数/配置错误除外）。
 - **配置与安全**：`.moonwiki.toml` 白名单新增 `filters.exclude_tests/fixtures/archives`、`quality.min_source_citation_ratio`、`planner.thin_max_files/thin_max_bytes`；禁止键/信任域不变；凭据不进 URL/argv/日志/缓存/state/report；敏感扫描后置且聚合。
 - **发布**：三平台 native 单二进制 + `SHA256SUMS` + 干净环境 verify；mooncakes 安装导出 `mw`（本轮未执行发布/打 tag）。
@@ -69,6 +71,11 @@
 - 实现：`src/core/document/{output_budget,validation}.mbt`（契约驱动输出预算/计划、`is_completeness_advisory`）；`src/api/session/assembly_trusted.mbt`（默认能力 `max_output_tokens=0` 未知、`ProviderSettings::with_max_output_tokens`）；`src/cli/{args,user_config,assembly,exit_codes,commands,persist}.mbt`（`model.max_output_tokens` 可信用户配置、`--strict-quality`、auto/dry-run 结果分类）；`src/app/usecases/{page_generation,dto,generate,update}.mbt`（共享自适应恢复、信任/完整性分级、聚合门禁 advisory、usage 累计、恢复失败保留原扣留原因）；未改 `api:spi@v2` 与 PageJson/IR/模板正常页字节。
 - 离线验证：新增/更新测试覆盖契约预算/未知能力/显式覆盖/完整性分类（core/document）、能力声明装配（api/session）、用户配置读写与范围/`--strict-quality` 解析（cli）、首错截断 compact 恢复/持续截断有界扣留/非法输出定向修正/短但可信页 advisory 发布/硬门禁与壳页仍阻断/strict-quality 阻断/聚合门禁默认 advisory 与 strict 阻断/auto 收缩与 dry-run exit 0（app/cli）；迁移旧“每页一次调用/首错即扣留/默认源码占比 exit 6/契约全阻断/auto 收缩 exit 4”断言均按 ADR-022 注释说明；`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 / fmt --check / check --deny-warn / test / dependency audit 24 packages / 0 violations / audit self-test / L4 threshold；coverage ratchet SKIP）；`moon test` **2005 passed / 0 failed**。真实 provider 的恢复率/compact 质量/成本收益仍 `unverified`。
 
+**ADR-023 编辑规划离线验证（2026-12-21，隔离 TEMP `%LOCALAPPDATA%\Temp\mw-gate`）**
+
+- 实现：`src/core/plan/editorial.mbt`（候选/结构键/提示/响应校验与规范化/环处理/plan 文件解析与序列化）、`src/core/plan/plan.mbt`（`plan_with_editorial` 在既有门禁/信号/拆页/收缩前应用选择，`plan()` 兼容不变）、`src/core/plan/pages.mbt`（`effective_page_cap_for` deterministic/llm）；`src/core/reporting/report.mbt`（`EditorialPlanningSummary` additive、None 省略、不入 hash）；`src/app/usecases/planning.mbt`（共享规划/预算/降级/复用）与 `{dto,generate,update}.mbt`；`src/api/session/{planning,reexport}.mbt`；`src/cli/{args,commands,persist,artifacts}.mbt`（`--planning`/`--replan`/`.moonwiki/plan.json` 读写/help）。
+- 离线验证：新增 core/plan 7 项（候选稳定/结构键不受大小影响/thin 与根排除/页数与模式/提示边界/响应校验与合并环/展开可见性与系统页/plan 文件伪造拒绝）、app/usecases 5 项（接受+报告 summary+规划 token/失败与截断回退/dry-run 0 调用/复用 0 规划调用与结构变化重规划/同输入确定性 report hash 与 deterministic 无 summary）、cli 2 项（`--planning`/`--replan` 解析与非法值 exit 2、generate 写 plan.json+report summary、无变化 update 0 调用复用、`--replan` 1 次规划调用）；未调用真实模型/网络；未改动 deterministic 默认路径既有报告/状态断言；`moon test` **2020 passed / 0 failed**；`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 / fmt --check / check --deny-warn / test / dependency audit 24 packages / 0 violations / audit self-test / L4 threshold；coverage ratchet SKIP）。真实模型编辑规划质量/服从性/成本仍 `unverified`。
+
 **既有离线证据（2026-12-15～17，仍有效）**
 
 - ADR-010 引用验收夹具（现随 ADR-013/014/015/019 更新期望）：app CLI 直跑与 replay 逐字节一致、4 个 `citation_*` 审计负例、markdown 退役 exit 2、旧协议 state 门。
@@ -95,7 +102,7 @@
 - `mw validate` 的 remote 审计依赖 state `citation_policy` 中的 base/commit；CLI `--source-links remote` 不自动读取仓库 `origin` remote，需显式 `--source-base`（且必须是可信绝对 http/https、无 userinfo/query）；API 层可显式提供。
 - 旧 state 无 `citation_policy` 时保留形状推断回退并 warning；混合形状仍 fail closed。旧扁平布局只告警记录，不提供自动清理/迁移命令；不删除用户文件。
 - 真实模型对当前 PageJson + structure@2 + 系统图契约/源码占比门禁/两段摘要的通过率、行号准确率、成本、延迟与误报漏报均 `unverified`；ADR-022 的契约驱动预算/自适应恢复（升级、compact、定向修正）/soft 可发布率/恢复率/额外 token 成本未在真实 provider 上验证（需授权复跑；建议在用户配置声明 `model.max_output_tokens` 或显式 `--max-output-tokens`，并记录 `truncated-output`/400/恢复/扣留计数）。
-- 页数 auto 档位（10/18/25，按 eligible 文件数）本轮未改为价值/预算驱动联合规划；页数上限仍是系统兼容预算上限（ADR-022 仅消除其造成的 exit 4 阻断）；逐页渐进发布/跨 update 外层预算/低质量页针对性 `--improve` 循环尚未实现。
+- 页数 auto 档位（10/18/25，按 eligible 文件数）保留为 deterministic 默认兼容档位；ADR-023 提供显式 opt-in `--planning llm` 的受限编辑规划（模型仅在系统候选内选择，默认不启用），尚未在真实模型上验证规划质量/服从性/成本；`merge_into` 只抑制独立深页并由其他模块索引覆盖，不把源包内容/证据注入目标页；候选超过 60/上下文窗口时未展示候选默认 omitted；逐页渐进发布/跨 update 外层预算/低质量页针对性 `--improve` 循环尚未实现。
 
 **本地快照、范围、性能与预算**
 
@@ -123,7 +130,7 @@
 **文档、测试与发布**
 
 - 本轮未删除或弱化既有断言；因规格变化（C2 系统图、厚包拆页、文档标题切块、C0 语言归一、源码占比门禁、commit 缺失值、其他模块索引/报告字段、`cjk_bigrams` 默认行为）迁移了若干夹具/精确期望，均按对应 ADR 注释说明；ADR-022 又按新规格迁移了“首错截断即扣留/每页仅一次调用/默认契约全阻断/默认源码占比 exit 6/auto 收缩 exit 4”相关夹具，并保留 `--strict-quality`、`validate --strict`、壳页阻断与持续截断有界回归。
-- `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页/输出预算派生公式描述保留为历史裁决；现行规范以 [product-spec.md](product-spec.md) v1.2、[system-architecture.md](system-architecture.md) v2.2（ADR-021/022 基线）与 [wiki-generation-design.md](wiki-generation-design.md) 为准。
+- `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页/输出预算派生公式描述保留为历史裁决；现行规范以 [product-spec.md](product-spec.md) v1.3、[system-architecture.md](system-architecture.md) v2.3（ADR-021/022/023 基线）与 [wiki-generation-design.md](wiki-generation-design.md) 为准。ADR-023 未删除或弱化既有断言，仅新增测试与 additive 字段/flag。
 - `src/eval` 离线 bench 夹具与阈值未下调；源码版本已升至 0.1.8（ADR-022，未发布）；最新已发布版本仍为 0.1.7（2026-12-21，mooncakes）；0.1.8 尚未打 tag/建 GitHub Release。
 
 ## 6. 未验证（unverified）
@@ -135,14 +142,15 @@
 - 真实工作区从旧 token（`page-json@1+citation-render@1` 等）升级到 `structure@2` 的完整端到端（离线测试覆盖，真实 provider 未跑）；非 Git 本地目录大仓库（>3000 文件）扫描/读取耗时与内存。
 - 3000+ 非索引语言文件 `index rebuild` 复测（仅 400 文件实测 0.9–1.1s；历史 453s 为旧基线）；预构建 BM25 大规模搜索与索引重建、Q1 整体生成收益、真实审计大页面内存。
 - G-MODEL 并发（当前 BLOCKED，无实现/数据）；跨 update 累计成本/外层预算；真实 provider 失败尝试的账单金额与 unknown 占比。
+- ADR-023 编辑规划在真实模型上的选择质量/服从性（是否遵守闭集 JSON 与候选 id）、回退率与 fallback 原因分布、规划 token 成本、`suggested_page_count` 有用性、实际页数/覆盖率改善、结构变化重规划频率与真实 `.moonwiki/plan.json` 复用收益均未实测（仅离线假模型/夹具验证）。
 - 模型响应缓存真实跨运行命中率、磁盘占用/清理策略与成本收益；Windows 当前用户 ACL 的实机审计；真实 provider 下的缓存命中与损坏恢复（离线 L0/L1 已覆盖，真实模型未测）。
 - 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.7 二进制归档；macOS arm64 本地复核。
 - 符号抽取语法子集之外的复杂语法（宏/多行声明/条件编译）与真实大型 JS/TS 仓库覆盖率；CJK 检索人工相关性质量。
 
 ## 7. 下一步（按优先级）
 
-1. **真实模型与 L4 复跑（需授权）**：固定 commit/模型配置与预算上限（声明 `model.max_output_tokens` 或显式 `--max-output-tokens`），复跑自仓与 3 仓库基准，记录 `truncated-output`/400/自适应恢复/compact/扣留诊断 `[category:code]` 与通过率、成本分布；不得以离线结果宣称真实通过率。
+1. **真实模型与 L4 复跑（需授权）**：固定 commit/模型配置与预算上限（声明 `model.max_output_tokens` 或显式 `--max-output-tokens`），复跑自仓与 3 仓库基准，记录 `truncated-output`/400/自适应恢复/compact/扣留诊断 `[category:code]` 与通过率、成本分布；同时对比默认 deterministic 与 `--planning llm` 的 `editorial_planning.outcome`/selected/omitted/planning tokens/页数与质量，评估编辑规划是否值得未来默认；不得以离线结果宣称真实通过率。
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
 4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
-5. **发布收尾（需授权）**：源码 0.1.8（ADR-022）尚未发布；最新已发布 0.1.7 到 mooncakes（2026-12-21）；0.1.8 发布、tag/GitHub Release 三平台构建验证需授权；按 ADR-021/022 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。
+5. **发布收尾（需授权）**：源码 0.1.8（ADR-022/023）尚未发布；最新已发布 0.1.7 到 mooncakes（2026-12-21）；0.1.8 发布、tag/GitHub Release 三平台构建验证需授权；按 ADR-021/022 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。

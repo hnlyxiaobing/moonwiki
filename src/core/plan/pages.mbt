@@ -85,6 +85,34 @@ pub fn effective_page_cap(
 }
 
 ///|
+/// Effective page cap for a run under the selected planning mode (ADR-023).
+///
+/// `Deterministic` keeps the historical file-count-derived auto tiers
+/// (`10/18/25`). `Llm` (editorial planning) replaces the size proxy with the
+/// model's unit selection, bounded only by the 30-page hard cap (or a smaller
+/// explicit `--max-pages` request). Explicit requests are always clamped to
+/// the hard cap in both modes.
+pub fn effective_page_cap_for(
+  snapshot : @model.Snapshot,
+  requested : Int32,
+  planning : PlanningMode,
+) -> Int32 {
+  match planning {
+    Deterministic => effective_page_cap(snapshot, requested)
+    Llm => {
+      let base = if requested <= 0 { PAGE_COUNT_HARD_CAP } else { requested }
+      if base > PAGE_COUNT_HARD_CAP {
+        PAGE_COUNT_HARD_CAP
+      } else if base < 1 {
+        1
+      } else {
+        base
+      }
+    }
+  }
+}
+
+///|
 /// Whether an explicit request was clamped by the 30-page hard cap.
 pub fn page_cap_clamped(requested : Int32) -> Bool {
   requested > PAGE_COUNT_HARD_CAP

@@ -74,6 +74,11 @@ pub struct GenerateFlags {
   /// and the aggregate source-citation-ratio gate; default is advisory
   /// (ADR-022). Hard trust/structural gates are always enforced.
   strict_quality : Bool
+  /// `--planning deterministic|llm` (ADR-023; default deterministic).
+  planning : String
+  /// `--replan`: ignore a persisted `.moonwiki/plan.json` and re-run the
+  /// editorial planner (only meaningful with `--planning llm`).
+  replan : Bool
   /// Optional `--min-source-citation-ratio <0..1>` aggregate source citation
   /// gate threshold (ADR-017; absent = 0.6 default, 0 = disabled).
   min_source_citation_ratio : String?
@@ -183,6 +188,10 @@ pub struct UpdateFlags {
   max_output_tokens : String?
   /// `--strict-quality` (see GenerateFlags; ADR-022).
   strict_quality : Bool
+  /// `--planning deterministic|llm` (see GenerateFlags; ADR-023).
+  planning : String
+  /// `--replan` (see GenerateFlags; ADR-023).
+  replan : Bool
   /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
   min_source_citation_ratio : String?
   /// Optional `--thin-max-files` / `--thin-max-bytes` (see GenerateFlags).
@@ -435,6 +444,8 @@ fn parse_generate(
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
   let mut strict_quality = false
+  let mut planning = "deterministic"
+  let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
   let mut thin_max_bytes : String? = None
@@ -667,6 +678,14 @@ fn parse_generate(
       dry_run = true
     } else if a == "--strict-quality" {
       strict_quality = true
+    } else if a == "--planning" {
+      match take_value(argv, i, "--planning") {
+        Ok(v) => planning = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--replan" {
+      replan = true
     } else if a == "--allow-partial" {
       allow_partial = true
     } else if a == "--force" {
@@ -724,6 +743,8 @@ fn parse_generate(
     max_tokens,
     max_output_tokens,
     strict_quality,
+    planning,
+    replan,
     min_source_citation_ratio,
     thin_max_files,
     thin_max_bytes,
@@ -791,6 +812,8 @@ fn parse_update(
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
   let mut strict_quality = false
+  let mut planning = "deterministic"
+  let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
   let mut thin_max_bytes : String? = None
@@ -994,6 +1017,14 @@ fn parse_update(
       dry_run = true
     } else if a == "--strict-quality" {
       strict_quality = true
+    } else if a == "--planning" {
+      match take_value(argv, i, "--planning") {
+        Ok(v) => planning = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--replan" {
+      replan = true
     } else if a == "--allow-partial" {
       allow_partial = true
     } else if a == "--force" {
@@ -1043,6 +1074,8 @@ fn parse_update(
     max_tokens,
     max_output_tokens,
     strict_quality,
+    planning,
+    replan,
     min_source_citation_ratio,
     thin_max_files,
     thin_max_bytes,

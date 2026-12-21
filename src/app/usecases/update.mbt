@@ -116,26 +116,29 @@ pub fn[
   let no_change = change_report.no_change()
 
   // 5. Plan the current snapshot (needed for the DAG and the report even on a
-  //    no-op / dry-run).
-  let budget_limit = @plan.BudgetLimit::make(
-    base.budget.max_tokens(),
-    base.budget.max_cost_cents(),
-    @plan.effective_page_cap(snapshot, base.max_pages),
-  )
-  let plan_input = @plan.PlanInput::make(
+  //    no-op / dry-run). ADR-023: shared planning helper; the ledger exists
+  //    before planning so an editorial call is reserved/settled like any
+  //    model attempt.
+  let ledger = @runner.BudgetLedger::make(base.budget)
+  let seq : Array[Int32] = [1]
+  let planned = match
+    plan_for_run(
+      services,
+      base,
       snapshot,
       graph,
-      base.scope,
-      budget_limit,
-      base.model_name,
-    )
-    .with_max_deep_packages(base.max_deep_packages)
-    .with_thin_thresholds(base.thin_max_files, base.thin_max_bytes)
-  let plan_result = @plan.plan(
-    plan_input,
-    base.bytes_per_token,
-    base.price_per_1k,
-  )
+      ledger,
+      @runner.RetryPolicy::default(),
+      base.run_id,
+      seq,
+      warnings,
+      cancel,
+      !(no_change || base.dry_run),
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let plan_result = planned.plan_result
   let cost_capped = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
@@ -179,14 +182,18 @@ pub fn[
       output_format: base.output_format,
       skipped_files: 0,
       skipped_reasons: [],
+      editorial_plan: if base.dry_run {
+        None
+      } else {
+        planned.editorial_plan
+      },
     })
   }
 
   // 7. Invalidated page-id set: everything outside it is carried forward.
   let invalidated = invalidated_ids(change_report)
 
-  // 8. Budget ledger + retrieval side-product + per-page evidence / context.
-  let ledger = @runner.BudgetLedger::make(base.budget)
+  // 8. Retrieval side-product + per-page evidence / context.
   let (chunks, skipped_chunks) = match
     read_chunks_tracked(services.git, handle, snapshot, cancel) {
     Ok(v) => v
@@ -208,7 +215,6 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let seq : Array[Int32] = [1]
   emit_sensitive_metrics(
     services.progress,
     "update.metric",
@@ -241,8 +247,8 @@ pub fn[
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let mut carried : Int32 = 0
-  let mut total_input : Int64 = 0L
-  let mut total_output : Int64 = 0L
+  let mut total_input : Int64 = planned.input_tokens
+  let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
   // Shared run-event sequence counter (continues from the context-phase
   // metrics emitted above).
@@ -716,9 +722,23 @@ pub fn[
   }
   let report = match
     build_update_report(
-      base, snapshot, change_report, plan_result, regenerated, coverage, ledger,
-      warnings, total_input, total_output, partial, cost_capped, sensitive_summary,
-      citation_summary, visibility_summary, symbol_summary,
+      base,
+      snapshot,
+      change_report,
+      plan_result,
+      regenerated,
+      coverage,
+      ledger,
+      warnings,
+      total_input,
+      total_output,
+      partial,
+      cost_capped,
+      sensitive_summary,
+      citation_summary,
+      visibility_summary,
+      symbol_summary,
+      planned.summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -744,6 +764,7 @@ pub fn[
     output_format: base.output_format,
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
+    editorial_plan: planned.editorial_plan,
   })
 }
 
@@ -794,6 +815,7 @@ fn build_update_report(
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
+  editorial_summary : @reporting.EditorialPlanningSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -897,6 +919,10 @@ fn build_update_report(
   let report_input = match usage_accounting_of(base, ledger) {
     Ok(value) => report_input.with_usage_accounting(value)
     Err(e) => return Err(e)
+  }
+  let report_input = match editorial_summary {
+    None => report_input
+    Some(value) => report_input.with_editorial_planning(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   match @reporting.Report::make(report_input, snapshot) {
@@ -1329,6 +1355,8 @@ pub(all) struct IncrementalUpdateReport {
   skipped_files : Int32
   /// Additive ADR-019 C0: deterministic `(reason, count)` skip breakdown.
   skipped_reasons : Array[(String, Int32)]
+  /// Additive ADR-023: accepted/reused editorial plan for `.moonwiki/plan.json`.
+  editorial_plan : @plan.EditorialPlan?
 }
 
 ///|
@@ -1856,25 +1884,27 @@ pub fn[
     Ok(g) => g
     Err(e) => return Err(e)
   }
-  let budget_limit = @plan.BudgetLimit::make(
-    base.budget.max_tokens(),
-    base.budget.max_cost_cents(),
-    @plan.effective_page_cap(snapshot, base.max_pages),
-  )
-  let plan_input = @plan.PlanInput::make(
+  let ledger = @runner.BudgetLedger::make(base.budget)
+  let seq : Array[Int32] = [1]
+  let warnings : Array[String] = []
+  let planned = match
+    plan_for_run(
+      services,
+      base,
       snapshot,
       graph,
-      base.scope,
-      budget_limit,
-      base.model_name,
-    )
-    .with_max_deep_packages(base.max_deep_packages)
-    .with_thin_thresholds(base.thin_max_files, base.thin_max_bytes)
-  let plan_result = @plan.plan(
-    plan_input,
-    base.bytes_per_token,
-    base.price_per_1k,
-  )
+      ledger,
+      @runner.RetryPolicy::default(),
+      base.run_id,
+      seq,
+      warnings,
+      cancel,
+      !base.dry_run,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let plan_result = planned.plan_result
   let cost_capped = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
@@ -1977,7 +2007,6 @@ pub fn[
     explicit.length() == 0 &&
     orphans.length() == 0 &&
     manual_edited.length() == 0
-  let warnings : Array[String] = []
   for w in @plan.page_count_warnings(plan_result) {
     warnings.push(w)
   }
@@ -1995,7 +2024,6 @@ pub fn[
       "plan structure changed without a page-content change; invalidation stays manifest/fingerprint based",
     )
   }
-  let ledger = @runner.BudgetLedger::make(base.budget)
 
   if no_change || base.dry_run {
     let coverage = match build_coverage(snapshot, [], [], [], []) {
@@ -2030,8 +2058,8 @@ pub fn[
         coverage,
         ledger,
         warnings,
-        0L,
-        0L,
+        planned.input_tokens,
+        planned.output_tokens,
         cost_capped,
         cost_capped,
         no_change,
@@ -2039,6 +2067,7 @@ pub fn[
         None,
         visibility_summary,
         None,
+        planned.summary,
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -2057,8 +2086,8 @@ pub fn[
       change_report,
       coverage,
       report: Some(report),
-      committed_tokens: 0L,
-      committed_cost_cents: 0L,
+      committed_tokens: ledger.committed_tokens(),
+      committed_cost_cents: ledger.committed_cost_cents(),
       publish_phase: @runner.PublishPhase::Idle,
       partial: cost_capped,
       no_change,
@@ -2067,6 +2096,11 @@ pub fn[
       output_format: base.output_format,
       skipped_files: 0,
       skipped_reasons: [],
+      editorial_plan: if base.dry_run {
+        None
+      } else {
+        planned.editorial_plan
+      },
     })
   }
 
@@ -2114,10 +2148,9 @@ pub fn[
   let failed : Array[String] = []
   let outcomes : Array[UpdatePageOutcome] = []
   let mut carried : Int32 = 0
-  let mut total_input : Int64 = 0L
-  let mut total_output : Int64 = 0L
+  let mut total_input : Int64 = planned.input_tokens
+  let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
-  let seq : Array[Int32] = [1]
   // Aggregate sensitive-scan findings across every regenerated page's scoped
   // scan (each page's evidence scope is sanitized before its model request).
   let mut sensitive_stats = SensitiveScanStats::{
@@ -2677,10 +2710,27 @@ pub fn[
   }
   let report = match
     build_incremental_report(
-      base, snapshot, change_report, plan_result, invalidated, regenerated, preserved,
-      manual_preserved, coverage, ledger, warnings, total_input, total_output, partial,
-      cost_capped, false, sensitive_summary, citation_summary, visibility_summary,
+      base,
+      snapshot,
+      change_report,
+      plan_result,
+      invalidated,
+      regenerated,
+      preserved,
+      manual_preserved,
+      coverage,
+      ledger,
+      warnings,
+      total_input,
+      total_output,
+      partial,
+      cost_capped,
+      false,
+      sensitive_summary,
+      citation_summary,
+      visibility_summary,
       symbol_summary,
+      planned.summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -2710,6 +2760,7 @@ pub fn[
     output_format: base.output_format,
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
+    editorial_plan: planned.editorial_plan,
   })
 }
 
@@ -2762,6 +2813,7 @@ fn build_incremental_report(
   citation_summary : @reporting.CitationQualitySummary?,
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
+  editorial_summary : @reporting.EditorialPlanningSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -2864,6 +2916,10 @@ fn build_incremental_report(
   let report_input = match usage_accounting_of(base, ledger) {
     Ok(value) => report_input.with_usage_accounting(value)
     Err(e) => return Err(e)
+  }
+  let report_input = match editorial_summary {
+    None => report_input
+    Some(value) => report_input.with_editorial_planning(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let _ = change_report

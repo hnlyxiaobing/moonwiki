@@ -41,6 +41,7 @@ pub fn[
     @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
     self.sleeper[0],
   )
+  let services = services_with_session_cache(self, services)
   let result = @usecases.generate(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None
@@ -78,6 +79,7 @@ pub fn[
     @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
     self.sleeper[0],
   )
+  let services = services_with_session_cache(self, services)
   let result = @usecases.update(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None
@@ -223,6 +225,7 @@ pub fn[
     @usecases.Services::make(self.git, self.model, self.embedding, rc.progress),
     self.sleeper[0],
   )
+  let services = services_with_session_cache(self, services)
   let result = @usecases.update_incremental(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None

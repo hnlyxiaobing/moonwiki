@@ -397,3 +397,140 @@ fn is_env_name(name : String) -> Bool {
   }
   true
 }
+
+///|
+/// The canonical endpoint identity of the configured base URL.
+///
+/// Architecture §7.3: the endpoint identity includes the normalized scheme,
+/// host, port and base path, and never includes userinfo, tokens or a query.
+/// The input was already validated by [`NetworkConfig::new`]; this helper is
+/// deliberately defensive (it strips any userinfo/query/fragment and drops a
+/// trailing slash or duplicate path slashes) so it remains credential-free
+/// even if called directly.
+pub fn NetworkConfig::canonical_endpoint(self : NetworkConfig) -> String {
+  canonical_endpoint_of(self.base_url)
+}
+
+///|
+/// Canonicalize an absolute http(s) endpoint for cache identity purposes.
+fn canonical_endpoint_of(url : String) -> String {
+  let lowered = url.to_lower()
+  let (scheme, rest) = if lowered.has_prefix("https://") {
+    ("https", url[8:].to_owned())
+  } else if lowered.has_prefix("http://") {
+    ("http", url[7:].to_owned())
+  } else {
+    // Should be unreachable after NetworkConfig validation; keep the value
+    // credential-free by dropping any userinfo prefix defensively below.
+    ("http", url)
+  }
+  // The authority ends at the first '/', '?' or '#'; query/fragment are not
+  // part of the endpoint identity.
+  let mut end = 0
+  while end < rest.length() {
+    let c = rest.at(end)
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    end = end + 1
+  }
+  let authority = rest[:end].to_owned()
+  let tail = rest[end:].to_owned()
+  // Defensive userinfo stripping: never let a credential reach a cache key.
+  let mut host_port = authority
+  let mut at = -1
+  let mut i = 0
+  while i < host_port.length() {
+    if host_port.at(i) == '@' {
+      at = i
+    }
+    i = i + 1
+  }
+  if at >= 0 {
+    host_port = host_port[at + 1:].to_owned()
+  }
+  let mut host = host_port
+  let mut port = ""
+  if host_port.has_prefix("[") {
+    match host_port.find("]") {
+      Some(close) => {
+        host = host_port[:close + 1].to_owned()
+        let after = host_port[close + 1:].to_owned()
+        if after.has_prefix(":") {
+          port = after[1:].to_owned()
+        }
+      }
+      None => ()
+    }
+  } else {
+    match host_port.find(":") {
+      Some(colon) => {
+        host = host_port[:colon].to_owned()
+        port = host_port[colon + 1:].to_owned()
+      }
+      None => ()
+    }
+  }
+  host = host.to_lower()
+  let default_port = if scheme == "https" { 443 } else { 80 }
+  let mut port_text = ""
+  if port.length() > 0 {
+    let mut digits_only = true
+    for c in port {
+      let code = c.to_int()
+      if code < 48 || code > 57 {
+        digits_only = false
+        break
+      }
+    }
+    if digits_only {
+      let mut normalized_port = port
+      while normalized_port.length() > 1 && normalized_port.at(0) == 48 {
+        normalized_port = normalized_port[1:].to_owned()
+      }
+      let mut parsed_value : Int32 = 0
+      if normalized_port.length() <= 9 {
+        for c in normalized_port {
+          parsed_value = parsed_value * 10 + (c.to_int() - 48)
+        }
+      } else {
+        parsed_value = -1
+      }
+      let parsed = parsed_value
+      if parsed != default_port {
+        port_text = ":" + normalized_port
+      }
+    } else {
+      port_text = ":" + port.to_lower()
+    }
+  }
+  // Path: remove query/fragment, collapse duplicate separators and drop a
+  // trailing slash. Path case is significant and therefore preserved.
+  let path_end = match (tail.find("?"), tail.find("#")) {
+    (Some(q), Some(h)) => if q < h { q } else { h }
+    (Some(q), None) => q
+    (None, Some(h)) => h
+    (None, None) => tail.length()
+  }
+  let raw_path = tail[:path_end].to_owned()
+  let mut path = ""
+  let mut previous_slash = false
+  for c in raw_path {
+    if c == '/' {
+      if !previous_slash {
+        path = path + "/"
+      }
+      previous_slash = true
+    } else {
+      path = path + c.to_string()
+      previous_slash = false
+    }
+  }
+  while path.has_suffix("/") {
+    path = path[:path.length() - 1].to_owned()
+  }
+  if path.length() > 0 && !path.has_prefix("/") {
+    path = "/" + path
+  }
+  scheme + "://" + host + port_text + path
+}

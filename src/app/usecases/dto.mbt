@@ -18,8 +18,82 @@
 // ---------------------------------------------------------------------------
 
 ///|
+/// Result of a model-response cache lookup (architecture §7.3).
+///
+/// The cache is an optimization only: corrupt/incompatible entries become a
+/// warning miss and the provider is called normally. A `Hit` response is
+/// already zero-cost for this run (it must carry zero usage so a cache hit is
+/// never billed twice and never settles tokens on the budget ledger).
+#derive(Eq, Debug)
+pub(all) enum ModelCacheLookup {
+  /// A validated cached response (zero usage; no provider call, no reserve).
+  Hit(@spi.ModelResponse)
+  /// No usable entry exists; call the provider normally.
+  Miss
+  /// A corrupt/incompatible entry or cache failure was ignored; surface the
+  /// fixed warning and call the provider normally.
+  WarningMiss(String)
+}
+
+///|
+/// Result of a put-if-absent cache store attempt.
+///
+/// A conflict is reported as a warning and never overwrites the existing
+/// entry; a store failure is likewise non-fatal (cache is an optimization).
+#derive(Eq, Debug)
+pub(all) enum ModelCacheStore {
+  /// The response was stored without replacing an existing entry.
+  Stored
+  /// The target already exists; the existing entry was left untouched.
+  Conflict(String)
+  /// The entry could not be stored; the run continues without failing.
+  Failed(String)
+}
+
+///|
+/// Injected model-response cache seam (architecture §7.3).
+///
+/// Like the sleeper seam, this is a caller-injected boundary, not a new public
+/// SPI: `app/**` performs no filesystem I/O and owns no cache path. The
+/// api/session assembly root builds these closures from `platform:local`'s
+/// owner-only cache store and the complete request identity key.
+pub struct ModelCacheHooks {
+  priv load : (@spi.ModelRequest) -> ModelCacheLookup
+  priv save : (@spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore
+}
+
+///|
+/// Build model-cache hooks from the injected lookup and store functions.
+pub fn ModelCacheHooks::make(
+  load : (@spi.ModelRequest) -> ModelCacheLookup,
+  save : (@spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore,
+) -> ModelCacheHooks {
+  ModelCacheHooks::{ load, save, }
+}
+
+///|
+/// Look up one request in the injected cache.
+pub fn ModelCacheHooks::load(
+  self : ModelCacheHooks,
+  request : @spi.ModelRequest,
+) -> ModelCacheLookup {
+  (self.load)(request)
+}
+
+///|
+/// Store one successful response in the injected cache (put-if-absent).
+pub fn ModelCacheHooks::save(
+  self : ModelCacheHooks,
+  request : @spi.ModelRequest,
+  response : @spi.ModelResponse,
+) -> ModelCacheStore {
+  (self.save)(request, response)
+}
+
+///|
 /// The four injected public SPI implementations for one use-case run, plus the
-/// injected backoff sleeper used by the provider retry loop.
+/// injected backoff sleeper used by the provider retry loop and an optional
+/// model-response cache seam.
 ///
 /// Generic over the concrete provider types so the use-case layer stays
 /// provider-agnostic: api/session passes platform adapters, L0 tests pass
@@ -32,19 +106,25 @@
 /// from `Services::make` is a no-op, which keeps offline L0 tests instant and
 /// deterministic; the real assembly root (task-10) injects
 /// `platform/local`'s blocking sleep.
+///
+/// The `model_cache` field is an optional injection seam for the user-level
+/// model response cache (architecture §7.3); `None` means no cache access at
+/// all (the default for L0 tests and `--no-cache` runs).
 pub struct Services[G, M, E, P] {
   git : G
   model : M
   embedding : E
   progress : P
   sleeper : (Int64) -> Unit
+  model_cache : ModelCacheHooks?
 }
 
 ///|
 /// Build a Services bundle from the four SPI implementations. Unconstrained:
 /// it is a pure data constructor. Trait bounds live on the use-case callers.
 /// The retry sleeper defaults to a no-op (instant, test-safe); replace it with
-/// `Services::with_sleeper` when a real blocking sleep is wanted.
+/// `Services::with_sleeper` when a real blocking sleep is wanted. The model
+/// cache is disabled by default; attach it with `Services::with_model_cache`.
 pub fn[G, M, E, P] Services::make(
   git : G,
   model : M,
@@ -57,6 +137,7 @@ pub fn[G, M, E, P] Services::make(
     embedding,
     progress,
     sleeper: fn(_delay_ms : Int64) { () },
+    model_cache: None,
   }
 }
 
@@ -77,6 +158,27 @@ pub fn[G, M, E, P] Services::with_sleeper(
     embedding: self.embedding,
     progress: self.progress,
     sleeper,
+    model_cache: self.model_cache,
+  }
+}
+
+///|
+/// Attach the injected model-response cache hooks (architecture §7.3).
+///
+/// Additive: without this call `Services` behaves exactly as before and makes
+/// no cache/filesystem access. The api/session facade attaches hooks only when
+/// the CLI did not pass `--no-cache`.
+pub fn[G, M, E, P] Services::with_model_cache(
+  self : Services[G, M, E, P],
+  hooks : ModelCacheHooks,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: Some(hooks),
   }
 }
 

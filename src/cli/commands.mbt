@@ -107,6 +107,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     no_progress: false,
     allow_partial: false,
     force: false,
+    no_cache: false,
     single_file: false,
     embed: false,
     index_dir: ".moonwiki/index",
@@ -179,6 +180,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     no_progress: false,
     allow_partial: false,
     force: false,
+    no_cache: false,
     subdir: "",
     branch: "",
     tag: "",
@@ -1424,6 +1426,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     no_progress: f.no_progress,
     allow_partial: f.allow_partial,
     force: f.force,
+    no_cache: f.no_cache,
     subdir: f.subdir,
     branch: f.branch,
     tag: f.tag,
@@ -1482,6 +1485,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     no_progress: f.no_progress,
     allow_partial: f.allow_partial,
     force: f.force,
+    no_cache: f.no_cache,
     single_file: false,
     embed: false,
     index_dir: ".moonwiki/index",
@@ -1592,6 +1596,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --allow-partial     allow a partial/scope-contracted run")
   io.err(
     "  --force             regenerate every page (required to overwrite manual edits when a workspace state protocol is retired)",
+  )
+  io.err(
+    "  --no-cache          disable the user-level model response cache for this run",
   )
   io.err("  --subdir <path>     subdirectory inside the source")
   io.err("  --model, --provider override model/provider")

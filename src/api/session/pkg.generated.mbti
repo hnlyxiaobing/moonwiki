@@ -93,6 +93,12 @@ pub fn mask_secret(String) -> String
 
 pub fn mermaid_fence_errors(String) -> Array[String]
 
+pub let model_cache_key_version : String
+
+pub let model_cache_redaction_policy_version : String
+
+pub let model_cache_schema_version : Int32
+
 pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
 
 pub fn page_content_digest(String) -> String
@@ -234,9 +240,15 @@ pub(all) struct IndexExport {
   bm25_files : Array[(String, String)]
 }
 
+pub struct ModelCacheIdentity {
+  // private fields
+}
+pub fn ModelCacheIdentity::make(String, String, String, String) -> Result[Self, SessionError]
+
 pub struct ModelDispatcher {
   // private fields
 }
+pub fn ModelDispatcher::cache_identity(Self) -> ModelCacheIdentity
 pub fn ModelDispatcher::capabilities(Self) -> @spi.ModelCapabilities
 pub fn ModelDispatcher::describe(Self) -> String
 pub fn ModelDispatcher::has_api_key(Self) -> Bool
@@ -331,6 +343,7 @@ pub struct Session[G, M, E] {
   closed : Array[Bool]
   run_token : Array[@spi.FakeCancellationToken?]
   sleeper : Array[(Int64) -> Unit]
+  model_cache : Array[@usecases.ModelCacheHooks?]
 }
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
@@ -344,6 +357,7 @@ pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationTok
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update(Self[G, M, E], @usecases.UpdateOptions, RunControl[P, C]) -> Result[@usecases.UpdateReport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::update_incremental(Self[G, M, E], @usecases.IncrementalUpdateOptions, RunControl[P, C]) -> Result[@usecases.IncrementalUpdateReport, SessionError]
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::validate(Self[G, M, E], @usecases.ValidateOptions, RunControl[P, C]) -> Result[@usecases.ValidateReport, SessionError]
+pub fn[G, M, E] Session::with_model_cache(Self[G, M, E], ModelCacheIdentity, String?) -> Result[Self[G, M, E], SessionError]
 pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 
 pub(all) struct SessionConfig {

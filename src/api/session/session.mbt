@@ -76,6 +76,10 @@ pub struct Session[G, M, E] {
   // `platform/local`'s blocking sleep via `Session::with_sleeper`. Array cell so
   // the update survives MoonBit's by-value `self` passing, like `closed`.
   sleeper : Array[(Int64) -> Unit]
+  // Optional model-response cache seam (architecture §7.3), installed by
+  // `Session::with_model_cache` only for runs that did not pass `--no-cache`.
+  // Defaults to None so existing sessions/tests make no cache/filesystem access.
+  model_cache : Array[@usecases.ModelCacheHooks?]
 }
 
 ///|
@@ -95,6 +99,7 @@ pub fn[G, M, E] Session::open(
     closed: [false],
     run_token: [None],
     sleeper: [fn(_delay_ms : Int64) { () }],
+    model_cache: [None],
   }
 }
 

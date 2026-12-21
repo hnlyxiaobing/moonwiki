@@ -468,6 +468,7 @@ pub fn[
         base.run_id,
         page_identity,
         seq,
+        warnings,
         cancel,
       )
       match attempt {
@@ -2441,6 +2442,7 @@ pub fn[
         base.run_id,
         page_id,
         seq,
+        warnings,
         cancel,
       )
       match attempt {

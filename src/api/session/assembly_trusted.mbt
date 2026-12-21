@@ -238,6 +238,11 @@ pub struct ModelDispatcher {
   priv model_name : String
   priv has_key : Bool
   priv network_description : String
+  // Complete cache endpoint identity (normalized scheme/host/port/base path,
+  // credential-free) plus provider-specific parameters (architecture §7.3).
+  priv cache_endpoint : String
+  priv api_version : String
+  priv deployment : String
 }
 
 ///|
@@ -293,6 +298,12 @@ pub fn ModelDispatcher::make(
     Err(e) => return Err(e)
   }
   let network_description = network.describe()
+  let cache_endpoint = network.canonical_endpoint()
+  let cache_api_version = settings.api_version
+  let cache_deployment = match settings.deployment {
+    Some(value) => value
+    None => ""
+  }
   let capabilities = match settings.capabilities {
     Some(c) => c
     None => conservative_provider_capabilities()
@@ -325,6 +336,9 @@ pub fn ModelDispatcher::make(
             model_name: model,
             has_key,
             network_description,
+            cache_endpoint,
+            api_version: cache_api_version,
+            deployment: cache_deployment,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -344,6 +358,9 @@ pub fn ModelDispatcher::make(
             model_name: model,
             has_key,
             network_description,
+            cache_endpoint,
+            api_version: cache_api_version,
+            deployment: cache_deployment,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -368,6 +385,9 @@ pub fn ModelDispatcher::make(
             model_name: model,
             has_key,
             network_description,
+            cache_endpoint,
+            api_version: cache_api_version,
+            deployment: cache_deployment,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -388,6 +408,9 @@ pub fn ModelDispatcher::make(
             model_name: model,
             has_key,
             network_description,
+            cache_endpoint,
+            api_version: cache_api_version,
+            deployment: cache_deployment,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -414,6 +437,9 @@ pub fn ModelDispatcher::make(
             model_name: model,
             has_key,
             network_description,
+            cache_endpoint,
+            api_version: cache_api_version,
+            deployment: cache_deployment,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -438,6 +464,21 @@ pub fn ModelDispatcher::model(self : ModelDispatcher) -> String {
 /// public accessor.
 pub fn ModelDispatcher::has_api_key(self : ModelDispatcher) -> Bool {
   self.has_key
+}
+
+///|
+/// The complete cache identity for this assembled provider (architecture
+/// §7.3). The endpoint is canonical and credential-free; provider-specific
+/// Azure parameters are carried alongside the endpoint.
+pub fn ModelDispatcher::cache_identity(
+  self : ModelDispatcher,
+) -> ModelCacheIdentity {
+  ModelCacheIdentity::{
+    provider: self.provider_name,
+    endpoint: self.cache_endpoint,
+    api_version: self.api_version,
+    deployment: self.deployment,
+  }
 }
 
 ///|

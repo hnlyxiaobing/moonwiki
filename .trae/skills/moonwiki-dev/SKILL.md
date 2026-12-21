@@ -47,6 +47,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 - 任何模型/embedding 尝试前先 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；取消/异常释放未使用预留并记录 unknown（`release_unknown`，报告 `usage_accounting` 区分 committed/estimated/unknown，不静默当 0）；每次尝试都计入同一仓库预算。重试必须是“每次尝试一次 reserve/settle”，禁止一次预留内重试；per-run ledger 无全局单例。
 - 增量正确性以 manifest/fingerprint 为最终依据，**不得**用 git diff 或 commit 判断替代。
+- **模型响应缓存（architecture §7.3，已实现）**：真实 `generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭，dry-run 不挂载；位于用户 OS 缓存目录（不在仓库 `.moonwiki/cache/`），POSIX 0700/0600 owner-only、Windows 继承当前用户 ACL，拒绝缓存根内 symlink/reparse 路径；完整身份键包含 provider/规范化 endpoint/provider 参数/model/revision/schema/language/temperature/max_output_tokens/完整 messages/协议与脱敏策略版本（排除 transport `request_id`）；`put-if-absent` 冲突不覆盖并告警；损坏/版本不兼容/校验和不符按 miss + 固定 warning 回退；命中在 `BudgetLedger.reserve` 之前返回且 usage 归零（不重复计费），不改变计划/索引/覆盖口径。embedding 缓存仍未实现（v0.2）。
 - 提交顺序：所有产物写完并校验后 state/marker 最后提交；不得让 state 早于产物。确定性产物（canonical JSON、报告哈希、bench 输出）不得包含时间戳/run ID/事件顺序/估算费用。
 
 ## 交付门禁（每任务硬性）
@@ -61,7 +62,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 8. 不做 TODO/占位实现；确需占位必须写入报告偏差说明并得到允许。
 9. 不宣称未实测的质量/延迟/成本/内存/真实模型通过率；无法验证的结论标注 `unverified`。
 10. **开发期禁止调用真实模型 API 或外部网络**；只用 L0/L1 离线测试与 Recording/Replay 假实现。真实 provider、3 仓库真实基准、`moon publish`、tag/Release 上传均需用户显式授权 + 预算上限，凭据只经进程环境变量注入。
-11. 测试中的同步 provider/HTTP 调用**只能**在普通 `test`/普通 `fn` 中执行；**不得**在 `async test` 或任何 async 上下文里调用同步桥接（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）。in-process loopback 服务器不能与同步桥接共存；adapter 测试用包内私有 transport seam 注入 fake。
+11. 测试中的同步 provider/HTTP/缓存桥调用**只能**在普通 `test`/普通 `fn` 中执行；**不得**在 `async test` 或任何 async 上下文里调用同步桥接（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）。in-process loopback 服务器不能与同步桥接共存；adapter 测试用包内私有 transport seam 注入 fake。
 12. Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可临时（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键。
 13. CI 用官方 `cli.moonbitlang.com` 安装脚本；不要再引用不存在的 `moonbitlang/install` action；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。
 14. 发布相关改动：POSIX 归档必须对暂存文件 `chmod +x`（`copy_file` 不保留可执行位），否则自检 `cannot run .../mw`；版本以 `moon.mod` 为准，`CLI_VERSION` 必须与之一致（gate version sync）。

@@ -12,7 +12,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
       排除包“其他模块索引”、thin 阈值）
   → 页面上下文（按页作用域证据选择：BM25 仅对作用域候选打分 + 结构排序 + 来源多样性；
       系统图锚点证据强制入池；两阶段合成上下文用不可伪造围栏的结构化摘要）
-  → 模型生成（唯一 PageJson 协议；Markdown 已退役；index/other-modules 为确定性合成页、不调用模型）
+  → 模型生成（唯一 PageJson 协议；Markdown 已退役；先查用户级响应缓存，命中直接复用且不重复计费；index/other-modules 为确定性合成页、不调用模型）
   → 模板与渲染（PageIr → 模板归一/主系统图注入 → 注入 frontmatter 与 resolver 引用链接的 Markdown）
   → 校验门禁（links / references / mermaid / frontmatter / contract）
   → 渲染引用审计（对最终 Markdown 执行 validate_rendered_citations，并入 references / validation_ok）
@@ -153,6 +153,15 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - 每次模型尝试 `BudgetLedger.reserve` → `settle(actual)`；失败/取消无法取得 usage 时调用 `release_unknown`：释放 pending 预留（`is_idle`/cap 口径不变），并累计 `unknown_attempts`、`unknown_reserved_tokens`、`unknown_reserved_cost_cents`，不静默当 0。
 - `report.json` additive `usage_accounting`：`committed_tokens`、`committed_cost_cents`、`estimated_cost_micros`、`unknown_attempts`、`unknown_reserved_tokens`、`unknown_reserved_cost_cents`、`complete`（unknown_attempts==0）、`cost_status`（`unknown` 有未知尝试；否则应用价格表为 `estimated`，否则 `committed`）；不参与 `report_hash`、不含凭据；per-run ledger 无全局单例，跨 update 不做隐式累计。
 
+### 5.7 模型响应缓存与 `--no-cache`（architecture §7.3）
+
+- **启用与关闭**：真实 `mw generate` / `mw update` / `update --scope changed` 默认挂载用户级模型响应缓存；`--no-cache` 完全关闭（0 缓存读写、行为回到不缓存路径）。dry-run 使用离线模型，不挂载缓存。库调用通过 additive `Session::with_model_cache` 显式开启。缓存是纯优化：不改变安全策略、页面计划、索引算法与覆盖口径；删除缓存可改变模型正文与延迟。
+- **物理位置与权限**：缓存位于用户 OS 缓存目录 `<user cache dir>/moonwiki/model-cache`（Windows `%LOCALAPPDATA%\moonwiki\model-cache`，POSIX `$XDG_CACHE_HOME` 或 `~/.cache` 下的 `moonwiki/model-cache`），不写入被分析仓库的 `.moonwiki/cache/`。目录/文件使用 owner-only 权限（POSIX 0700/0600；Windows 使用 `%LOCALAPPDATA%` 当前用户继承 ACL）；缓存根缺失时以 0700 递归创建，拒绝 cache root 自身或根下任意路径组件/条目为 symlink/reparse point（同时校验 `realpath` 仍位于根下）；不安全/不可读/超限（16 MiB/条）按 miss/warning 处理。
+- **完整身份键**：`api/session/model_cache.mbt` 计算 canonical JSON 身份串，包含 key format 版本、脱敏策略版本（`sensitive-scan@1:redact_except_private_key_skip`）、生成协议 token、provider、规范化 endpoint（`NetworkConfig::canonical_endpoint`：scheme/host/port/base path，默认端口归一，无 userinfo/query/fragment）、Azure `api_version`/`deployment`、model、revision、schema、language、temperature、`max_output_tokens`、完整 messages（role/name/content）。`request_id`（含 run id 的传输标识）不参与身份键。文件名定位器是完整身份串的 FNV-1a 64 位摘要，记录本身保存完整身份串并逐字比对，哈希碰撞按不匹配/miss 处理，不假定同键语义等价。
+- **记录与完整性**：条目是严格 JSON：`schema_version=1`、`key`（完整身份串）、`response`（text/finish_reason/usage/usage_estimated）、`checksum`（对 canonical record body 的 FNV-1a 64 位摘要）。读取时严格解析并校验 schema 版本、完整 key 一致、usage 非负与 checksum；未知字段/版本不兼容/JSON 损坏/校验和不符均按 warning miss 并回退真实 provider，不执行缓存内容。写入采用“同目录唯一临时文件（`CreateNew`+0600+Full sync）+ 不覆盖 rename（`replace=false`）”的 `put-if-absent`；已存在条目（含并发竞态）不覆盖并产生固定 warning。
+- **预算与计费**：缓存查询发生在 `BudgetLedger.reserve` 与 provider 调用之前（`app/usecases/retry.mbt`）；命中直接返回响应，**不 reserve/settle、不调用 provider**，返回的 usage 归一为 0，因此不重复计费。成功 provider 响应在返回前尝试写入缓存；缓存写冲突/失败只追加固定 warning（进入 `warnings`/`report.json`），不影响页面结果。损坏/不兼容/冲突/写失败 warning 为固定文本，不含缓存内容或凭据；缓存根不可用时 CLI 输出一条可诊断 warning 并按不缓存继续。
+- **验证与边界**：离线测试覆盖完整身份因子差异（provider/endpoint/模型参数/消息等）、`request_id` 排除、记录篡改/版本/key 不匹配/checksum、put-if-absent、symlink/reparse 拒绝、同步桥接、app 层命中 0 调用/0 token 结算、warning miss/冲突回退与 CLI `--no-cache` 解析/路由透传；真实模型下的缓存命中率、磁盘占用与成本收益、Windows 当前用户 ACL 实机审计仍 `unverified`。单条缓存上限 16 MiB，当前无全局容量上限/自动淘汰（删除缓存目录即可安全回收）。embedding 缓存仍未实现（v0.2）。
+
 ## 6. 产物、报告与索引
 
 | 产物 | 现行要点 |
@@ -191,6 +200,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 | 引用质量门禁、报告/覆盖/指标、符号/账目 | `src/core/reporting/{metrics,report,coverage,index_manifest}.mbt`、`src/app/usecases/citation_gate.mbt` |
 | 生成/更新编排、两阶段合成、增量/state 投影 | `src/app/usecases/{generate,update,validate}.mbt`、`src/api/session/{state,accessors}.mbt` |
 | 本地 Git/非 Git 快照、批量读取、缓存 | `src/platform/git/{git_access,manifest,local_dir,bulk,fssync,command,stub.c}.mbt` |
+| 模型响应缓存（身份/记录/hooks、owner-only 存储） | `src/api/session/model_cache.mbt`、`src/platform/local/model_cache.mbt`、`src/app/usecases/{dto,retry}.mbt` |
 | CLI 参数/退出码/产物/持久化 | `src/cli/{args,commands,persist,assembly,artifacts,project_config}.mbt` |
 
 已知边界与未验证项统一维护在 [project-status.md](project-status.md)，本文不重复维护两份清单。

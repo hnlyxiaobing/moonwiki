@@ -169,7 +169,7 @@ wiki/
   txn/                          # 发布事务 journal/staging/backup/lock（运行期）
 ```
 
-**当前不生成的产物**：`mkdocs.yml` 与 `vectors.sqlite`（v0.2 可选向量索引，ADR-001）。`.moonwiki/cache/` 仅为历史逻辑命名；当前 git bare 缓存放置在用户 OS 缓存目录，模型响应缓存尚未实现，见 §11.3。
+**当前不生成的产物**：`mkdocs.yml` 与 `vectors.sqlite`（v0.2 可选向量索引，ADR-001）。`.moonwiki/cache/` 仅为历史逻辑命名；git bare 缓存与模型响应缓存均放置在用户 OS 缓存目录（不写入仓库），模型响应缓存的实现状态与安全约束见 §11.3。
 
 **提交建议**：
 
@@ -310,7 +310,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--thin-max-files` / `--thin-max-bytes` | 1 / 4096 | thin 包阈值（0..8 / 4096..65536） |
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
 | `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
-| `--dry-run` / `--force` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / NDJSON 机器输出 / 关闭状态行 / 详细日志 |
+| `--dry-run` / `--force` / `--no-cache` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / 传入后关闭用户级模型响应缓存（缓存默认开启，命中不重复计费）/ NDJSON 机器输出 / 关闭状态行 / 详细日志 |
 | `--timeout-ms` / `--api-version` / `--deployment` | 默认 | 请求超时与 Azure 部署参数 |
 
 ### 6.3 使用示例
@@ -657,9 +657,10 @@ output_usd_per_million = 0.0
 
 ### 11.3 缓存
 
-- **当前已实现**：远程 Git 来源的 bare 缓存位于当前用户 OS 缓存目录（不在被分析仓库 checkout 内）；本地 Git 批量读取（G-BULK）为每次快照内的内存/对象缓存，非跨运行响应缓存。
-- **未实现（目标，不得在文档/宣传中宣称已启用）**：模型响应缓存与 `--no-cache`、embedding 缓存、`.moonwiki/cache/` 下的模型缓存文件。当前每次模型调用不会命中本地响应缓存。
-- 若后续实现缓存，必须遵循 architecture §7.3 的完整身份键（provider/endpoint/model revision/完整 canonical request/schema/生成参数/脱敏策略版本）、`put-if-absent`、owner-only 权限、缓存内容不可信（反序列化失败按 miss/警告）、缓存不得改变安全策略/计划/索引算法/覆盖口径，且 `--no-cache` 可关闭。
+- **已实现**：远程 Git 来源的 bare 缓存位于当前用户 OS 缓存目录（不在被分析仓库 checkout 内）；本地 Git 批量读取（G-BULK）为每次快照内的内存/对象缓存，非跨运行响应缓存。
+- **已实现（模型响应缓存）**：真实 `generate`/`update`/`update --scope changed` 默认启用用户级模型响应缓存，位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入 `.moonwiki/cache/`）；`--no-cache` 可完全关闭，dry-run 不挂载缓存。实现遵循 architecture §7.3：完整身份键（provider/规范化 endpoint/模型 revision/完整 canonical request/schema/生成参数/脱敏策略与协议版本）、`put-if-absent` 不覆盖冲突、owner-only 权限、缓存根内拒绝 symlink/reparse 路径、缓存内容不可信（反序列化失败/版本不兼容/校验和不符按 miss + 固定 warning 回退）；缓存命中在预算预留前返回且 usage 归零（不重复计费），不改变安全策略、计划、索引算法或覆盖口径。
+- **未实现（目标，不得在文档/宣传中宣称已启用）**：embedding 缓存（随 v0.2）；向量文件 `vectors.sqlite`。
+- 若后续实现 embedding 缓存，必须与模型缓存同级保护（architecture §7.3 完整身份键、owner-only、损坏回退、不改变计划/索引/覆盖口径）。
 
 ---
 
@@ -751,7 +752,7 @@ output_usd_per_million = 0.0
 | 真实模型在严格契约下通过率/质量不达标 | 核心价值假设失败 | 真实复跑与 L4 基准优先验证；保留扣留/修复/预算机制；按数据决定是否调整规范条款（走 ADR） |
 | 大仓库质量下降 | 用户不信任 | 模块图 + 分层摘要 + 覆盖率报告 + 范围收缩 + 最终以真实基准验证 |
 | 引用幻觉 / 语义无依据 | 文档不可信 | `evidence_id` 白名单 + 渲染审计 + 断言支持度评测（待真实校准） |
-| 成本超支 | 用户不敢用 | 预估 + 硬上限 + 缓存（待实现）+ 增量 |
+| 成本超支 | 用户不敢用 | 预估 + 硬上限 + 模型响应缓存（已实现，`--no-cache` 可关）+ 增量 |
 | 语言解析不足 | 模块图错误 | 分级支持；无法解析时降级文件级并明确标注；符号图当前仅报告消费 |
 | 模型输出不稳定/截断 | 页面质量波动 | 结构化输出、有界修复、校验、预算、截断诊断与扣留 |
 | Prompt 注入 | 错误内容/安全风险 | 数据隔离、严格 schema、不执行仓库指令、敏感扫描、结构化摘要 |
@@ -768,7 +769,7 @@ output_usd_per_million = 0.0
 
 1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
 2. **G-MODEL 并发裁决**：目标默认并发 4 与当前串行运行时冲突；需多进程隔离 worker + 预算/事件归并的 ADR，或正式调整性能目标。
-3. **模型响应缓存**：实现（含 `--no-cache`、完整身份键）或正式 de-scope；当前未实现。
+3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存仍属 v0.2。
 4. **六因子选包评分与成本触发收缩**：实现完整公式/阈值，或调整 §5.6 验收口径（当前为优先级代理）。
 5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）。
 6. **覆盖率/断言支持度指标闭环**：architecture §8.2 的图分析率、文档证据覆盖率、断言支持度当前未按完整口径输出或未真实校准。

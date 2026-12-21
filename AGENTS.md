@@ -40,18 +40,19 @@ MoonBit 实现的命令行工具：输入 Git 仓库或非 Git 本地目录 → 
 | `docs/` | 长期文档（索引见 `docs/README.md`） |
 | `.trae/skills/` | 项目技能 `moonwiki-dev`（唯一副本） |
 
-## 当前状态（代码/证据快照 2026-12-18；文档基线与发布 2026-12-21；v0.1.7 已发布，P1 收敛已发布，待真实模型验证/Release 附件授权）
+## 当前状态（代码/证据快照 2026-12-21；文档基线与发布 2026-12-21；v0.1.7 已发布，P1 收敛已发布，P2 离线模型响应缓存已落地，待真实模型验证/Release 附件授权）
 
 - 版本 `0.1.7`（`moon.mod` / `CLI_VERSION` 同步；P1 收敛已随 0.1.7 发布到 mooncakes，2026-12-21）。关键裁决已落地：ADR-008 C1+C2 系统图主图、ADR-010（唯一 PageJson + 渲染引用审计 + Markdown 退役）、ADR-011（提示词声明页内契约 + 扣留诊断后缀）、ADR-012（截断诊断/输出预算/空壳页/13 DocKind/L4 基准）、ADR-013（页面身份/厚包拆页/thin 阈值配置化/`structure@2`）、ADR-014（标题边界切块/符号引用图/C2/过滤规则）、ADR-015（其他模块索引/可见性/真实 `--scope changed`/非 Git 本地快照）、ADR-016（state 引用策略/remote/人工修改闭环/旧扁平布局告警）、ADR-017（源码引用占比 60% 门禁/审计边界/审计基准）、ADR-018（结构化摘要信任边界）、ADR-019（G-BULK/G-HANDOFF/C0/Q1/预算账目；G-MODEL BLOCKED）、ADR-020（预构建 BM25 搜索/CJK 分词）。
 - 当前协议 token `page-json@1+citation-render@1+structure@2`；旧 token（含 `page-json@1+citation-render@1`）走旧协议自动全量重生成/人工修改 `--force` 门。
 - 文档基线（2026-12-21，ADR-021）：[docs/product-spec.md](docs/product-spec.md) v1.1 与 [docs/system-architecture.md](docs/system-architecture.md) v2.1 已受控重基线；实现细节真源为 [docs/wiki-generation-design.md](docs/wiki-generation-design.md)，状态/已知限制/`unverified` 只维护在 [docs/project-status.md](docs/project-status.md)。
 - 当前门禁结果、测试数、发布与附件状态、已验证证据、已知限制、`unverified` 清单与下一步只维护在 [docs/project-status.md](docs/project-status.md)（§1 快照、§4 证据、§5 限制、§6 unverified、§7 路线图）；对外表述不得越过 §5/§6。
 - 真实模型复跑建议显式传 `--max-output-tokens`（未声明能力时自动派生预算会被保守占位 2048 夹取）；真实 provider 全量通过率、外部 3 仓库基准、G-MODEL 并发（BLOCKED）仍待授权/另立 ADR；详见 project-status §5–§7。
+- P2 离线进展：模型响应缓存 + `--no-cache` 已实现（真实 generate/update/update --scope changed 默认开启；用户 OS 缓存目录 `moonwiki/model-cache`；POSIX owner-only/Windows 用户 ACL；完整身份键、put-if-absent、损坏/不兼容 warning miss、命中不重复计费；embedding 缓存仍未实现）；设计见 `docs/wiki-generation-design.md` §5.7，证据与未验证项见 project-status §4/§6。
 - 未做/后续：G-MODEL 有界并发（已按 ADR-019 给阻塞证明，未启用）、真实 provider/3 仓库 L4 基准、厚包阈值配置化/符号簇拆分、跨 update 外层预算、v0.2 插件/embedding；详见 project-status §5–§7。
 - 工程坑位（新会话必读）：
   - `moon fmt --check` 必须**项目级、不带路径参数**；共享 git index 下提交用 `git add <具体文件> && git commit --only -- <具体文件>`，禁 `git add -A` 与历史改写。
   - 全仓 `moon test` / `moon run scripts/gate.mbtx` 前先设隔离 TEMP（推荐独立外部目录，如 `$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"`）；把 TEMP 放在仓库 `_build` 内可能受 TGitCache 干扰真实 git 测试；`_build` 有文件锁，多个 agent 不要并发构建/测试。
-  - 同步 provider/HTTP 桥**不得**在 `async` 上下文调用（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）；这也是 G-MODEL 并发被 BLOCKED 的原因。
+  - 同步 provider/HTTP/模型缓存桥**不得**在 `async` 上下文调用（单进程单 event loop，嵌套会 Windows fail-fast `0xc0000409`）；这也是 G-MODEL 并发被 BLOCKED 的原因。
   - `platform/git` 含 native C stub（目录扫描/读取、git stdin 批读取、发布锁）；真实本地/非 Git 目录与批量测试需 native 目标（项目 `preferred_target = native`），不要用 `--target wasm-gc` 检查该包。
   - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键即可恢复默认。
   - CI 安装用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装（否则替换 `~/.moon/bin` 会被拒绝）。

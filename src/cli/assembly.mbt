@@ -153,6 +153,28 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   remote
 }
 
+///|
+/// Attach the default user-level model response cache to a real Session
+/// unless `--no-cache` was passed. Cache preparation failures are non-fatal:
+/// the run continues without cache and the warning is printed once.
+fn[G, M, E] enable_model_cache_for_run(
+  session : @session.Session[G, M, E],
+  identity : @session.ModelCacheIdentity,
+  no_cache : Bool,
+  io : Stdio,
+) -> @session.Session[G, M, E] {
+  if no_cache {
+    return session
+  }
+  match @session.Session::with_model_cache(session, identity, None) {
+    Ok(cached) => cached
+    Err(e) => {
+      io.err("warning: model response cache disabled: " + e.message())
+      session
+    }
+  }
+}
+
 // ===========================================================================
 // Trusted project context resolution (task-7)
 //
@@ -444,6 +466,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
         return exit_code_of(c)
       }
     }
+    let cache_identity = model.cache_identity()
     let session = @session.Session::open(
       config,
       git_access,
@@ -453,6 +476,12 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     // Real assembly root: provider-retry backoff uses platform:local's blocking
     // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
+    let session = enable_model_cache_for_run(
+      session,
+      cache_identity,
+      f.no_cache,
+      io,
+    )
     let outcome = if f.json {
       run_generate_persist_at(
         f,
@@ -625,6 +654,7 @@ fn run_update_cli_resolved(
         return exit_code_of(c)
       }
     }
+    let cache_identity = model.cache_identity()
     let session = @session.Session::open(
       config,
       git_access,
@@ -632,6 +662,12 @@ fn run_update_cli_resolved(
       @session.make_offline_embedding(),
     )
     let session = @session.inject_real_sleeper(session)
+    let session = enable_model_cache_for_run(
+      session,
+      cache_identity,
+      f.no_cache,
+      io,
+    )
     // Task-5: real incremental update — read the state v1 baseline, regenerate
     // only the invalidated pages and publish the whole artifact group through
     // the durable transaction (state last).

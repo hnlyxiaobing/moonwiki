@@ -145,6 +145,7 @@ mw generate . --source-links remote --source-base https://github.com/owner/repo 
 ```
 
 > `--scope changed` 输出固定为 `wiki/` 且不接受 `--single-file`；缺少可信旧 state 时 exit 2（不静默退化全仓）。
+> 模型响应缓存默认开启：位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入仓库 `.moonwiki/cache/`），owner-only 权限、完整身份键与 put-if-absent；损坏/不兼容按 miss + warning 回退，缓存命中不重复计费；`--no-cache` 可关闭，dry-run 不挂载。
 > `--source-links remote` 在非 Git 本地目录/无 commit 快照上会在调用模型前 exit 2；生成的 remote 链接由 state 中的 `citation_policy` 驱动 `mw validate` 离线复跑。
 > 仓库 `.moonwiki.toml` 新增安全键：`quality.min_source_citation_ratio`（只能提高到 ≥0.60）、`planner.thin_max_files`/`planner.thin_max_bytes`、`filters.exclude_tests/fixtures/archives`（bool，默认 false，只能排除）。
 
@@ -269,7 +270,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0；`scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分。
-- 模型响应缓存/`--no-cache`、embedding 缓存、`mkdocs.yml` 与 `vectors.sqlite` 当前未实现；`manual_edit_preserved` 无独立报告字段（以 `needs_review`/`pending_regeneration`/warnings 表达）；`doctor` 仅离线检查，不检查模型连通性或磁盘容量。
+- 模型响应缓存与 `--no-cache` 已实现（用户 OS 缓存目录、owner-only、完整身份键、损坏/不兼容 miss + warning、命中不重复计费）；embedding 缓存、`mkdocs.yml` 与 `vectors.sqlite` 当前未实现；`manual_edit_preserved` 无独立报告字段（以 `needs_review`/`pending_regeneration`/warnings 表达）；`doctor` 仅离线检查，不检查模型连通性或磁盘容量。真实模型下的缓存命中率/成本收益与 Windows 当前用户 ACL 实机审计仍 `unverified`。
 - 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；根清单仓库不额外产出独立 Architecture 页；**厚包确定性拆页** `modules/<pkg>/<seg>` 与 thin 阈值配置化按 ADR-013 落地，拆页阈值固定常量、按一级子目录而非符号簇；被排除 product 包生成系统合成“其他模块索引”页并使 `package_visibility.listed` 达到 100%，未传 `--allow-partial` 且计划收缩时仍 exit 4）；文档信号页优先级低、收缩先丢子页再丢信号页；C2 系统图主图已落地（Architecture/Module/Layer/Flow/Api 锚定章节、真实 chunk 证据、模型图为补充、Architecture 缺带证据锚定图由 `contract_missing_system_diagram` 阻断）。空壳页由 `contract_placeholder_ratio`（>25%）与 `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计 + 源码引用占比门禁（默认 60%，包身份页聚合，文档信号页/纯文档作用域/有效引用<10 豁免，未达阈值 exit 6 不发布；`mw validate --strict` 同口径复跑）；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。单个非法 Mermaid 走单图降级；其余解析错误、臆造 evidence id 或降级后不满足契约仍扣留。`--source-links remote` 支持显式 `--source-base`（非 Git 无 commit/缺失 base exit 2，validate 离线复跑）。`--scope changed` 为真实增量范围（generate/update 共用 state 驱动增量引擎，缺可信 state exit 2、无变化 0 调用）。
 - 引用审计已知边界：`mw validate` 优先读取 state `citation_policy` 构造 resolver，旧 state 缺字段时按形状推断回退并输出 warning，混合/不可重建形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接；正文出现裸 evidence id 或 `#L<digit>` 形状触发 `citation_id_leaked`（保守明文扫描）；审计不单独强制页首/节末来源行存在（逐 block 可见来源+全局覆盖为准，ADR-017）；手工修改删改引用时 validate exit 6 并提示 `mw update --force` 恢复。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用。审计性能已加 release 微基准（200 blocks/1000 与 2000 evidence 池约 152.9ms/246.2ms），超长页与真实模型误报率未验证。

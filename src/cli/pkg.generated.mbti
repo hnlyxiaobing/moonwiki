@@ -346,6 +346,7 @@ pub struct GenerateFlags {
   no_progress : Bool
   allow_partial : Bool
   force : Bool
+  no_cache : Bool
   single_file : Bool
   embed : Bool
   index_dir : String
@@ -512,6 +513,7 @@ pub struct UpdateFlags {
   no_progress : Bool
   allow_partial : Bool
   force : Bool
+  no_cache : Bool
   subdir : String
   branch : String
   tag : String

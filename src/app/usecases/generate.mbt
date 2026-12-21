@@ -562,6 +562,7 @@ pub fn[
         options.run_id,
         page_identity,
         seq,
+        warnings,
         cancel,
       )
       match attempt {

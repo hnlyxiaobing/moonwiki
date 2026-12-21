@@ -36,7 +36,7 @@ v1.0 的方向正确：本地单二进制、确定性页面计划、结构化页
 | P0 | 模型只能返回 `evidence_id`，系统映射真实路径与行号 | 已实现（唯一 PageJson 协议 + 严格解析 + 渲染/审计，ADR-010） |
 | P0 | 增量以旧/新快照清单与页面生成指纹为准，Git diff 仅作加速 | 已实现（state fingerprint/manifest 比较） |
 | P0 | “完整发布 / 显式部分发布”两种自洽状态 | 已实现（发布事务、`complete`、`partial`、state terminal marker） |
-| P0 | 缓存移出不可信 checkout，使用 owner-only 权限和完整身份键 | **部分实现**：git bare 缓存已位于用户 OS 缓存目录；模型响应缓存/embedding 缓存未实现（无 `--no-cache`），实现时必须遵守 §7.3 |
+| P0 | 缓存移出不可信 checkout，使用 owner-only 权限和完整身份键 | **已实现（模型响应缓存）/部分实现（embedding）**：git bare 缓存与模型响应缓存均位于用户 OS 缓存目录并遵守 §7.3（模型缓存默认开启，`--no-cache` 可关闭，含完整身份键/owner-only/损坏回退）；embedding 缓存随 v0.2，仍未实现 |
 | P1 | 收敛为 3 个依赖区、4 类公共扩展边界 | 已实现（`scripts/audit_deps.mbtx` 机械校验） |
 | P1 | 显式 `Session` 持有运行时和适配器，无每次调用启动运行时/全局单例 | 已实现（`api/session`） |
 | P1 | 评测显式注入/捕获 `--json`，移除生产评测后门 | 已实现（`eval` 不被产品二进制依赖；无评测专用环境变量） |
@@ -400,7 +400,7 @@ flowchart LR
 5. 人工修改通过 `disk_hash != last_generated_hash` 判定：默认保留，记录 `needs_review` / `pending_regeneration` / 报告 warnings；`mw validate` 失败 exit 6 并附 `mw update --force` hint；`--force` 才覆盖。当前报告没有独立 `manual_edit_preserved` 字段（以 warnings/state 表达，见 project-status）。
 6. 保留页、占位页、失败页和 pending 页在后续每次 update 都重新对目标指纹求值，不因全局 commit 前进而永久跳过。
 7. 无变更 0 次生成模型调用的严格定义：快照相同、所有页面生成指纹相同、上次完整、无 pending/preserved-stale/placeholder，且现有产物与索引校验通过。
-8. 模型、prompt、语言、证据或 schema 变化不属于“相同指纹”；有完全匹配缓存时可 0 调用（缓存当前未实现），否则进入再生成集合；仅失败或预算停止时可保留旧页并标记 stale，不静默宣称最新。
+8. 模型、prompt、语言、证据或 schema 变化不属于“相同指纹”；有完全匹配缓存时可 0 调用（模型响应缓存已实现，默认开启，`--no-cache` 可关闭；见 §7.3），否则进入再生成集合；仅失败或预算停止时可保留旧页并标记 stale，不静默宣称最新。
 9. `--scope changed` 在 generate/update 路由到同一 state 驱动增量引擎；缺可信旧 state/无法可靠映射时 exit 2；无变化 0 调用；输出固定 `wiki`，不接受 `--single-file`/非默认 `--out`。
 10. 旧协议 state 不会静默沿用：无人工修改自动全量重生成并告警；有人工修改未 `--force` exit 2；`--force` 后重生成并写新 token。旧扁平布局只 warning + `legacy_layout_detected`，不自动删除/迁移。
 
@@ -474,7 +474,7 @@ flowchart LR
 | 缓存 | 当前状态 | 完整身份键/安全要求（实现时必须满足） |
 |---|---|---|
 | 仓库/bare 快照 | **已实现**：远程 git bare 缓存位于当前用户 OS 缓存目录（不在不可信 checkout 内） | 去凭据 canonical source + commit + 获取策略；owner-only；完整性校验；损坏重建；拒绝链接跨缓存根 |
-| 模型响应 | **未实现**（无 `--no-cache`；不得宣称已启用） | provider + endpoint 身份 + 模型/revision + 完整 canonical request + schema + 生成参数 + 脱敏策略版本；`put-if-absent`；冲突不覆盖并记录；不假定同键响应语义等价 |
+| 模型响应 | **已实现**：用户 OS 缓存目录；`generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭；dry-run 不挂载；实现细节见 wiki-generation-design §5.7 与 project-status | provider + endpoint 身份 + 模型/revision + 完整 canonical request + schema + 生成参数 + 脱敏策略版本；`put-if-absent`；冲突不覆盖并记录；不假定同键响应语义等价 |
 | embedding | **未实现**（随 embedding v0.2） | provider/endpoint + 模型/revision + 维度 + 规范化内容 hash + schema；与模型缓存同级保护 |
 
 - endpoint 身份包含规范化 scheme/host/port/base path，不含 userinfo、Token 或敏感 query。
@@ -651,7 +651,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | 编号 | 原问题 | 当前裁决/状态 |
 |---|---|---|
 | SPEC-1 | 仓库 `.moonwiki.toml` 被赋予 model/network/api_key_env/pricing 权限 | 已解决：仓库配置不可信白名单，用户级可信配置 + CLI/环境（ADR-006，product-spec v1.1 §6.5） |
-| SPEC-2 | `.moonwiki/cache/` 位于被分析仓库内，可能遭链接攻击 | 部分解决：git bare 缓存移至用户 OS 缓存目录；模型响应缓存未实现，未来实现须遵守 §7.3（当前不创建模型缓存） |
+| SPEC-2 | `.moonwiki/cache/` 位于被分析仓库内，可能遭链接攻击 | 已解决：git bare 缓存与模型响应缓存均移至用户 OS 缓存目录并遵守 §7.3（owner-only、完整身份键、拒绝链接跨缓存根、损坏 miss）；embedding 缓存随 v0.2 |
 | SPEC-3 | “无代码变化 0 次调用”与 model/prompt/lang 变化歧义 | 已解决：§6.2 严格定义（同快照 + 同生成指纹 + 上次完整 + 无 pending/validation 通过） |
 | SPEC-4 | `coverage ≥90%` 分母未区分全仓/范围内/索引/文档证据 | 已解决：product-spec v1.1 §9.1 定义 `analyzed/eligible`，另报 indexed/documented/package_visibility，不得混用 |
 | SPEC-5 | Azure OpenAI v0.1/v0.2 版本冲突 | 已澄清：适配器已实现（离线契约测试）；真实链路验证归入 v0.1 `unverified`，不再在 v0.2 重复列为未做 |
@@ -661,7 +661,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-9 | DeepWiki 附录规模/成本数字口径不一致 | 已解决：不用于容量/SLO；product-spec v1.1 附录 A 加注说明 |
 | SPEC-10 | 多文件“原子写入”被理解为跨平台目录事务 | 已解决：§7.2 明确无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性 |
 
-仍开放的产品/实现裁决见 product-spec v1.1 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、模型缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.1 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

@@ -1246,6 +1246,26 @@ test "validation: bad numeric / scope / max-cost values exit 2 without a run" {
 // ---------------------------------------------------------------------------
 
 ///|
+test "parse: --no-cache is accepted by generate and update and defaults off" {
+  let generate_default = ac_generate_flags(["mw", "generate", "."])
+  assert_false(generate_default.no_cache, msg="cache is on by default")
+  let generate_no_cache = ac_generate_flags([
+    "mw", "generate", ".", "--no-cache",
+  ])
+  assert_true(generate_no_cache.no_cache, msg="generate --no-cache parsed")
+  match @cli.parse_args(["mw", "update", ".", "--no-cache"]) {
+    Ok(@cli.Command::Update(flags)) =>
+      assert_true(flags.no_cache, msg="update --no-cache parsed")
+    Ok(_) => abort("expected Update command")
+    Err(e) => abort("parse update --no-cache: " + e)
+  }
+  match @cli.parse_args(["mw", "validate", "--no-cache"]) {
+    Err(_) => ()
+    Ok(_) => fail("validate must reject --no-cache")
+  }
+}
+
+///|
 test "generate --json emits NDJSON progress events plus one run_finished line" {
   let session = ac_session()
   let (fs, _files, _dirs) = @cli.fake_file_system()

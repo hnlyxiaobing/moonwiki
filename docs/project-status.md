@@ -1,18 +1,19 @@
-# MoonWiki 项目状态（截至 2026-12-21；代码/证据快照 2026-12-18，文档与版本发布同步 2026-12-21）
+# MoonWiki 项目状态（截至 2026-12-21；代码/证据快照 2026-12-21，文档与版本发布同步 2026-12-21）
 
 本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md) v1.1，架构约束见 [system-architecture.md](system-architecture.md) v2.1，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，裁决见 [decisions.md](decisions.md) ADR-001～ADR-021。
 
 ## 1. 快照
 
 - 版本：`moon.mod` / `CLI_VERSION` = **0.1.7**（P1 收敛 + 文档基线重基线已随 0.1.7 发布到 mooncakes，2026-12-21；`0.1.6` 于 2026-12-16 发布，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；0.1.7 registry checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；尚未打 tag/上传 GitHub Release 附件）。
-- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.7 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **1980 passed / 0 failed**。
+- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.7 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **1993 passed / 0 failed**。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`）：
   - 默认 auto（18 页上限）：exit 4（未传 `--allow-partial`，既有规格）；`eligible_files=684`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*` 等）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
 - P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
+- P2 离线首包（2026-12-21，工作区改动，未提交/未发布）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；版本仍为 0.1.7，真实模型复跑/L4 真实基准/GitHub Release 附件未在未授权情况下执行。
 - 文档基线（2026-12-21，ADR-021）：[product-spec.md](product-spec.md) v1.1 与 [system-architecture.md](system-architecture.md) v2.1 已受控重基线；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
 - 发布（2026-12-21）：`moon publish` 返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.7` checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装成功且 `mw version` 输出 `moonwiki 0.1.7`；尚未打 tag/上传 GitHub Release 附件。
-- 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
+- 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理；本轮 P2 离线缓存改动也位于工作区（未提交、未升版、未发布）。
 
 ## 2. 已实现能力
 
@@ -24,6 +25,7 @@
 - **范围与本地来源（ADR-015）**：`--scope changed` 在 generate/update 路由到同一 state 驱动增量引擎，缺可信旧 state/无法可靠映射时 exit 2（不静默退化），无变化 0 调用；**非 Git 本地目录**降级本地内容快照（`snapshot_id="local-"+manifest_fingerprint`、commit None、`SourceKind::LocalDirectory`、语言未知→`text`、frontmatter `commit: "local-directory-no-commit"`、state/report/index manifest 记录 `commit_reason`），覆盖 generate/update/validate/search/index rebuild。
 - **检索索引与搜索（ADR-020）**：`.moonwiki/index/bm25/{manifest.json,docs.jsonl,postings.jsonl}` 私有确定性倒排索引随发布事务原子写入（manifest 含版本/token policy/完整性摘要/complete）；`mw search` 优先加载预构建索引（不读源码），缺失/损坏/不兼容 warning 回退内存重建；`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`；CJK 默认单字+bigram 分词且可恢复索引 policy。
 - **性能与预算（ADR-019）**：**G-BULK** `cat-file --batch` 预取 + 64 MiB 有界 blob 缓存 + 逐文件回退（400 混合文件 `index rebuild` 79–81s → 0.9–1.1s，git 调用 403→5 次）；**G-HANDOFF** 共用 `build_canonical_snapshot`/语言归一/ChunkPolicy 与 `prepare` PreparedSnapshot 缓存（重复 `ls-tree` 消除、输出共用 blob 缓存）；**Q1** 作用域打分；**预算账目** `UsageAccounting`（committed/estimated/unknown、`unknown_attempts/unknown_reserved_*`，失败/取消无 usage 经 `release_unknown` 记录，不静默当 0，per-run ledger 无全局单例）；**G-MODEL 并发 BLOCKED**（见 §5）。
+- **模型响应缓存（architecture §7.3，P2 离线已落地）**：真实 `generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 完全关闭，dry-run 不挂载；位于用户 OS 缓存目录 `moonwiki/model-cache`（不写入仓库 `.moonwiki/cache/`）；POSIX 0700/0600 owner-only、Windows 继承当前用户 ACL（`%LOCALAPPDATA%`）；拒绝缓存根自身/根下组件/条目的 symlink/reparse 路径；完整身份键包含 provider、规范化 endpoint、Azure `api_version/deployment`、model、revision、schema、language、temperature、`max_output_tokens`、完整 messages、协议 token 与脱敏策略版本（排除 transport `request_id`）；记录保存完整 key 与 FNV-1a 64 checksum，严格 JSON 解析/版本/身份/校验和验证；写入为同目录临时文件 + 不覆盖 rename（`put-if-absent`），冲突不覆盖并记录；损坏/版本不兼容/校验失败/不可用/冲突均按固定 warning miss 回退；缓存命中在 `BudgetLedger.reserve` 前返回且 usage 归零，不调用 provider、不重复计费；不改变安全策略、计划、索引算法或覆盖口径；embedding 缓存仍未实现（v0.2）。
 - **配置与安全**：`.moonwiki.toml` 白名单新增 `filters.exclude_tests/fixtures/archives`、`quality.min_source_citation_ratio`、`planner.thin_max_files/thin_max_bytes`；禁止键/信任域不变；凭据不进 URL/argv/日志/缓存/state/report；敏感扫描后置且聚合。
 - **发布**：三平台 native 单二进制 + `SHA256SUMS` + 干净环境 verify；mooncakes 安装导出 `mw`（本轮未执行发布/打 tag）。
 
@@ -54,6 +56,11 @@
 - P1-2b：`--scope changed` 缺 state/损坏/空 pages/deps 显式 exit 2（0 调用 0 产物）；已有 state 无变化 0 调用；改一个文件仅重生成 1 页且 generate/update 同口径、strict validate 通过；`--out`/`--single-file` 限制 exit 2；m4 旧退化断言迁移。
 - P1-2c：真实非 Git 目录 `generate/update/validate --strict/search/index rebuild` 端到端通过；`snapshot_id` 确定性、commit None/`local-directory-no-commit`（frontmatter/state/report/index manifest）、二进制/NUL 读取截断、`.git` 标记仍走 git 错误、remote 拒绝；夹具迁移（expected 96 行/6252 字节/全文校验和 `539023231`/正文 `716832083`）。
 - P1-6：C0 真实 git/本地目录 `.txt` 索引 `partial=false`/language `text`/空文件显式 skip；Q1 `search_allowed` 与全量一致及基准；预算 unknown/committed/estimated/取消/重试与无 pending 泄漏；G-HANDOFF prepare 缓存/命令计数/chunk 集合一致；G-BULK 脚本化批协议/损坏回退/真实 304 文件字节一致与调用计数/缓存上限；400 混合文件 `index rebuild` 实测 1110ms/914ms/875ms（基线 79.2s/80.7s；3000+ 历史约 453s 未复测）。
+
+**P2 模型响应缓存离线验证（2026-12-21，隔离 TEMP `%LOCALAPPDATA%\Temp\mw-gate`）**
+
+- 实现：`src/api/session/model_cache.mbt`（完整身份键/严格记录解码/固定 warning hooks/`Session::with_model_cache` 接线）、`src/platform/local/model_cache.mbt`（用户 OS 缓存根、owner-only 权限、symlink/reparse 拒绝、临时文件+不覆盖 rename 的 `put-if-absent`、损坏/不可用非致命返回）、`src/platform/local/network_config.mbt`（`canonical_endpoint` 规范化 scheme/host/port/base path 且不含 userinfo/query）、`src/app/usecases/{dto,retry}.mbt`（预算前查缓存、命中跳过 provider/reserve/settle 且返回零 usage、成功响应写缓存、warning 回退）、`src/cli/{args,assembly,commands}.mbt`（`--no-cache` 解析/help/dry-run 不挂载/真实 generate/update/update --scope changed 默认启用与路由透传）。
+- 离线验证：新增/更新测试覆盖 platform/local 5 项（endpoint 规范化 + 存储 round-trip/put-if-absent/非法 key/symlink 拒绝/同步桥）、api/session 4 项（身份全因子差异与 `request_id` 排除、记录篡改/版本/key/checksum 拒绝、hooks miss/store/hit 零用量/冲突/损坏回退、Session 接线）、app/usecases 2 项（命中 0 次 provider 调用/0 token 重复计费、warning miss/冲突仍调用并告警）、cli 2 项（`--no-cache` 解析/validate 拒绝、generate↔update 路由透传）；`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.7 / fmt --check / check --deny-warn / test / dependency audit 24 packages / 0 violations / audit self-test / L4 threshold；coverage ratchet SKIP）；`moon test` **1993 passed / 0 failed**。未调用真实模型或外部网络；真实模型下的缓存命中率/成本收益/磁盘占用与 Windows 当前用户 ACL 实机审计仍 `unverified`。
 
 **既有离线证据（2026-12-15～17，仍有效）**
 
@@ -101,7 +108,7 @@
 **文档重基线对账的已知边界（2026-12-21）**
 
 - `report.json` 的 `generated_at` 为确定性占位 `1970-01-01T00:00:00Z`、`phases` 计数为 0（真实耗时只在终端状态行/事件）；`scope.json.scores` 仍为规划优先级代理，非 product-spec §5.6 六因子评分。
-- 模型响应缓存/`--no-cache` 与 embedding 缓存未实现；仅 git bare 缓存位于用户 OS 缓存目录；`.moonwiki/cache/` 无模型缓存文件。
+- 模型响应缓存与 `--no-cache` 已实现（见 §2/§4）；embedding 缓存仍未实现（v0.2）；git bare 与模型响应缓存均位于用户 OS 缓存目录，`.moonwiki/cache/` 仍无模型缓存文件。模型缓存不参与计划/索引/覆盖口径；单条上限 16 MiB，当前无全局容量上限/自动淘汰（删除缓存目录即可安全回收）；真实模型下的跨运行命中率、磁盘占用/清理与成本收益、Windows 当前用户 ACL 实机审计仍 `unverified`。缓存损坏/冲突只产生 warning 并回退（不因缓存失败中断运行）。
 - `mkdocs.yml` 与 `vectors.sqlite` 当前不产出（后者 v0.2/ADR-001）；`manual_edit_preserved` 无独立报告字段（以 warnings/`needs_review`/`pending_regeneration` 表达）。
 - `mw doctor` 仅离线检查（git/配置信任域/价格表/凭据环境变量存在性/工作区可写性/平台），不检查模型连通性、鉴权、模型列表或磁盘容量。
 
@@ -119,6 +126,7 @@
 - 真实工作区从旧 token（`page-json@1+citation-render@1` 等）升级到 `structure@2` 的完整端到端（离线测试覆盖，真实 provider 未跑）；非 Git 本地目录大仓库（>3000 文件）扫描/读取耗时与内存。
 - 3000+ 非索引语言文件 `index rebuild` 复测（仅 400 文件实测 0.9–1.1s；历史 453s 为旧基线）；预构建 BM25 大规模搜索与索引重建、Q1 整体生成收益、真实审计大页面内存。
 - G-MODEL 并发（当前 BLOCKED，无实现/数据）；跨 update 累计成本/外层预算；真实 provider 失败尝试的账单金额与 unknown 占比。
+- 模型响应缓存真实跨运行命中率、磁盘占用/清理策略与成本收益；Windows 当前用户 ACL 的实机审计；真实 provider 下的缓存命中与损坏恢复（离线 L0/L1 已覆盖，真实模型未测）。
 - 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.7 二进制归档；macOS arm64 本地复核。
 - 符号抽取语法子集之外的复杂语法（宏/多行声明/条件编译）与真实大型 JS/TS 仓库覆盖率；CJK 检索人工相关性质量。
 
@@ -127,5 +135,5 @@
 1. **真实模型与 L4 复跑（需授权）**：固定 commit/模型配置、显式 `--max-output-tokens` 与预算上限，复跑自仓与 3 仓库基准，记录 `truncated-output`/400/扣留诊断 `[category:code]` 与通过率；不得以离线结果宣称真实通过率。
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
-4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；模型响应缓存/`--no-cache`、六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
+4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
 5. **发布收尾（需授权）**：0.1.7 已发布到 mooncakes（2026-12-21）；剩余 tag/GitHub Release 三平台构建验证需授权；按 ADR-021 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。

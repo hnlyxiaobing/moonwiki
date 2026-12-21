@@ -56,6 +56,8 @@ pub struct GenerateFlags {
   no_progress : Bool
   allow_partial : Bool
   force : Bool
+  /// `--no-cache`: disable the user-level model response cache for this run.
+  no_cache : Bool
   single_file : Bool
   embed : Bool
   index_dir : String
@@ -163,6 +165,8 @@ pub struct UpdateFlags {
   no_progress : Bool
   allow_partial : Bool
   force : Bool
+  /// `--no-cache`: disable the user-level model response cache for this run.
+  no_cache : Bool
   subdir : String
   branch : String
   tag : String
@@ -408,6 +412,7 @@ fn parse_generate(
   let mut deployment = ""
   let mut allow_partial = false
   let mut force = false
+  let mut no_cache = false
   let mut single_file = false
   let mut embed = false
   let mut index_dir = ".moonwiki/index"
@@ -652,6 +657,8 @@ fn parse_generate(
       allow_partial = true
     } else if a == "--force" {
       force = true
+    } else if a == "--no-cache" {
+      no_cache = true
     } else if a == "--single-file" {
       single_file = true
     } else if a == "--embed" {
@@ -691,6 +698,7 @@ fn parse_generate(
     no_progress,
     allow_partial,
     force,
+    no_cache,
     single_file,
     embed,
     index_dir,
@@ -759,6 +767,7 @@ fn parse_update(
   let mut deployment = ""
   let mut allow_partial = false
   let mut force = false
+  let mut no_cache = false
   let mut subdir = ""
   let mut branch = ""
   let mut tag = ""
@@ -970,6 +979,8 @@ fn parse_update(
       allow_partial = true
     } else if a == "--force" {
       force = true
+    } else if a == "--no-cache" {
+      no_cache = true
     } else if a == "--no-proxy" {
       no_proxy = true
     } else if a == "--json" {
@@ -1005,6 +1016,7 @@ fn parse_update(
     no_progress,
     allow_partial,
     force,
+    no_cache,
     subdir,
     branch,
     tag,

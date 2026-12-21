@@ -108,7 +108,7 @@ git show --name-only --format="" HEAD     # 复核写域
 
 ## 7. Windows / 运行时工程坑位
 
-- 同步 provider/HTTP 桥**不得在 `async` 上下文调用**：单进程单 event loop，嵌套会触发 Windows fail-fast `0xc0000409`。相关测试只能在普通 `test`/`fn` 中运行；in-process loopback 不能与同步桥共存，adapter 测试用包内私有 transport seam 注入 fake。
+- 同步 provider/HTTP/模型缓存桥**不得在 `async` 上下文调用**：单进程单 event loop，嵌套会触发 Windows fail-fast `0xc0000409`。相关测试只能在普通 `test`/`fn` 中运行；in-process loopback 不能与同步桥共存，adapter 测试用包内私有 transport seam 注入 fake。
 - MoonBit 字符串：含中文/非 BMP 字符的字符串用切片拼接，**不要**用 `String::at(...).to_string()`（会输出十进制码点文本）；渲染、审计、报告与 bench 输出必须确定性（不含时间戳/run ID/顺序/估算费用）。
 - Windows 上测试进程 fail-fast 可能弹 WER 框卡住门禁；可选（可逆）设置 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试完删除该键恢复默认。
 - CI 安装使用官方 `cli.moonbitlang.com` 脚本；Windows runner 已预装 MoonBit 时必须跳过安装，否则替换 `~/.moon/bin` 会被拒绝。

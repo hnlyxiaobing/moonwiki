@@ -153,9 +153,39 @@ fn[
   run_id : String,
   page_id : String,
   seq : Array[Int32],
+  warnings : Array[String],
   cancel : C,
 ) -> Result[@spi.ModelResponse, UseCaseError] {
   let max_attempts = policy.max_attempts()
+  match check_cancel(cancel) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  // Cache lookup happens BEFORE any reserve/provider attempt: a hit is an
+  // optimization and must neither call the provider nor occupy the budget
+  // ledger (architecture §7.3: cache hits are not billed again). Cache
+  // corruption/incompatibility is a warning miss, never a failure.
+  match services.model_cache {
+    Some(hooks) =>
+      match hooks.load(request) {
+        Hit(response) =>
+          match @spi.Usage::make(0, 0, 0) {
+            Ok(zero_usage) =>
+              return Ok(
+                @spi.ModelResponse::make(
+                  response.text(),
+                  response.finish_reason(),
+                  zero_usage,
+                  false,
+                ),
+              )
+            Err(_) => ()
+          }
+        Miss => ()
+        WarningMiss(warning) => warnings.push(warning)
+      }
+    None => ()
+  }
   let mut attempt : Int32 = 1
   let mut done = false
   // Only reachable if the loop condition regresses; kept as an explicit
@@ -185,6 +215,17 @@ fn[
             cancel,
           ) {
           Ok(resp) => {
+            // Cache successful provider responses with put-if-absent semantics.
+            // A conflict/failure is only a warning; the response is still used.
+            match services.model_cache {
+              Some(hooks) =>
+                match hooks.save(request, resp) {
+                  Stored => ()
+                  Conflict(warning) => warnings.push(warning)
+                  Failed(warning) => warnings.push(warning)
+                }
+              None => ()
+            }
             result = Ok(resp)
             done = true
           }

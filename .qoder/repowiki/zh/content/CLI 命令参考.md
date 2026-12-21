@@ -4,6 +4,7 @@
 **本文引用的文件**   
 - [README.md](file://README.md)
 - [product-spec.md](file://docs/product-spec.md)
+- [operations-and-release.md](file://docs/operations-and-release.md)
 - [main.mbt](file://src/cli/main.mbt)
 - [commands.mbt](file://src/cli/commands.mbt)
 - [args.mbt](file://src/cli/args.mbt)
@@ -19,7 +20,7 @@
 
 ## 更新摘要
 
-本次更新把 `--output-format markdown` 的预检拒绝、验证失败警告的 `[category:code xN]` 后缀、PageJson-only 输出协议以及版本信息更新到 0.1.6 的行为纳入现有文档。`generate` 与 `update` 仍接受 `--output-format <json|markdown>`，但显式 Markdown 会在访问凭据或工作区快照之前返回退出码 2；默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1+citation-render@1` 状态指纹，并启用机器校验的引用检查。未知取值同样返回退出码 2。文档同步更新了该标志的语法、语义、预检时机、输出差异、指纹与状态影响，以及 CI 中的选择建议。
+本次更新把 `product-spec.md` v1.1 的文档职责约定纳入现有参考：产品说明书不再重复完整 CLI 参数表、配置默认值与运维细节，只保留契约级命令清单、关键参数、退出码、配置文件信任域与版本规划；详细参数、默认值、配置键、产物布局、反馈通道、发布流程与维护恢复统一维护在 `operations-and-release.md`。外部文档不得继续从 `product-spec.md` 逐字复制参数列表，而应以 `operations-and-release.md` §2～§4 为真源同步刷新，避免再次漂移。
 
 ## 目录
 
@@ -54,7 +55,7 @@ MoonWiki 的命令行入口名为 `mw`。它接收 Git 仓库地址或本地路�
 
 **本节来源**
 - [README.md:155-167](file://README.md#L155-L167)
-- [product-spec.md:401-415](file://docs/product-spec.md#L401-L415)
+- [product-spec.md:270-284](file://docs/product-spec.md#L270-L284)
 
 ## 项目结构
 
@@ -555,7 +556,7 @@ mw generate <source> [标志]
 - [commands.mbt:119-123](file://src/cli/commands.mbt#L119-L123)
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:533-592](file://src/cli/commands.mbt#L533-L592)
-- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-L693)
+- [commands.mbt:621-693](file://src/cli/commands.mbt#L621-693)
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
 - [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
@@ -566,8 +567,8 @@ mw generate <source> [标志]
 - [generate.mbt:495-529](file://src/app/usecases/generate.mbt#L495-L529)
 - [generate.mbt:1148-1155](file://src/app/usecases/generate.mbt#L1148-L1155)
 - [README.md:180-208](file://README.md#L180-L208)
-- [product-spec.md:417-449](file://docs/product-spec.md#L417-L449)
-- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+- [product-spec.md:286-314](file://docs/product-spec.md#L286-L314)
+- [operations-and-release.md:56-58](file://docs/operations-and-release.md#L56-L58)
 
 ### `mw update [path]`
 
@@ -815,7 +816,8 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [project_config.mbt:650-677](file://src/cli/project_config.mbt#L650-L677)
 - [README.md:180-219](file://README.md#L180-L219)
-- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+- [product-spec.md:286-314](file://docs/product-spec.md#L286-L314)
+- [operations-and-release.md:56-58](file://docs/operations-and-release.md#L56-L58)
 
 ## 故障排查指南
 
@@ -922,7 +924,8 @@ MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`comm
 
 **本节来源**
 - [README.md:155-221](file://README.md#L155-L221)
-- [product-spec.md:401-569](file://docs/product-spec.md#L401-L569)
+- [product-spec.md:270-314](file://docs/product-spec.md#L270-L314)
+- [operations-and-release.md:40-71](file://docs/operations-and-release.md#L40-L71)
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:1000-1040](file://src/cli/commands.mbt#L1000-L1040)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
@@ -1012,7 +1015,8 @@ echo $?
 **本节来源**
 - [README.md:96-153](file://README.md#L96-L153)
 - [README.md:155-221](file://README.md#L155-L221)
-- [product-spec.md:510-569](file://docs/product-spec.md#L510-L569)
+- [product-spec.md:316-357](file://docs/product-spec.md#L316-L357)
+- [operations-and-release.md:40-71](file://docs/operations-and-release.md#L40-L71)
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)

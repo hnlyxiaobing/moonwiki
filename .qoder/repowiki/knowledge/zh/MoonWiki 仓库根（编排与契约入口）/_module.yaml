@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: MoonWiki 仓库根（MoonBit Wiki 生成工具编排层）
+title: MoonWiki 仓库根（编排与契约入口）
 scope:
     - README.md
     - AGENTS.md

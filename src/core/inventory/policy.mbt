@@ -88,8 +88,11 @@ pub fn SkipCategories::media(self : SkipCategories) -> Bool {
 /// the environment, the clock or a random source, so the same policy always
 /// yields the same manifest for the same input.
 ///
-/// The limits are hard caps, not advisories: exceeding `max_total_bytes`,
-/// `max_files` or `max_file_bytes` yields an `InventoryError` from
+/// The limits are hard caps, not advisories: `max_total_bytes` and `max_files`
+/// are repository-wide caps checked over all reported files before filtering,
+/// while `max_file_bytes` is a per-file read cap enforced only on entries that
+/// remain eligible after classification (skipped or excluded files are never
+/// read, ADR-025). Exceeding any cap yields an `InventoryError` from
 /// `build_manifest`; this package never decides on its own to "allow a large
 /// repository" (that switch belongs to the CLI layer).
 #derive(Eq, Debug)
@@ -174,7 +177,7 @@ pub fn InventoryPolicy::max_files(self : InventoryPolicy) -> Int32 {
 }
 
 ///|
-/// The maximum size of any single file, in bytes.
+/// The maximum size of any single eligible (readable) file, in bytes.
 pub fn InventoryPolicy::max_file_bytes(self : InventoryPolicy) -> Int32 {
   self.max_file_bytes
 }

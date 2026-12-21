@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.4 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.4 与 `system-architecture.md` v2.4 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-024。
+本文是 [system-architecture.md](system-architecture.md) v2.5 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.5 与 `system-architecture.md` v2.5 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-025。
 
 ## 1. 生成流水线（现行）
 
@@ -61,7 +61,8 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 ### 2.3 角色分类与过滤
 
 - `core/graph/role.mbt` 定义 8 类角色（product/test/fixture/generated/archive/tooling/config/doc），路径启发式分类；`Role::is_page_topic` 只接受 product；`Role::is_evidence` 排除 fixture/generated/archive。
-- 路径跳过沿用 `is_skipped_evidence_path`：`examples/samples/benchmarks/.github/.dsh/.trae/docs/tasks` 与 fixture/generated/archive 角色跳过；`test/tests` 目录不作为证据跳过（L1-7）。P-22 默认 inventory includes/excludes 为空；P-27 仓库白名单配置 `filters.exclude_tests/fixtures/archives`（bool，默认 false）为 true 时追加确定性排除 glob（`tests/**`、`testdata/**`、`fixtures/**`、`docs/tasks/**` 等，只能排除不能放宽，ADR-014）。
+- 路径跳过沿用 `is_skipped_evidence_path`：`examples/samples/benchmarks/.github/.dsh/.trae/.qoder/docs/tasks` 与 fixture/generated/archive 角色跳过；`test/tests` 目录不作为证据跳过（L1-7）；`.github/.dsh/.trae/.qoder` 在 `role.mbt` 归为 tooling（ADR-025）。P-22 默认 inventory includes/excludes 为空；本仓库以根 `.moonwiki.toml` 的 `repository.exclude = [".qoder/**"]` 排除 IDE 生成的 repowiki 产物（ADR-025）；P-27 仓库白名单配置 `filters.exclude_tests/fixtures/archives`（bool，默认 false）为 true 时追加确定性排除 glob（`tests/**`、`testdata/**`、`fixtures/**`、`docs/tasks/**` 等，只能排除不能放宽，ADR-014）。
+- **清单上限与读取上限（ADR-025）**：`core/inventory` 的 `build_manifest` 在过滤/分类前对全部上报文件强制仓库级上限（`max_files`、`max_total_bytes`）；单文件读取上限 `max_file_bytes`（默认 2 MiB）只在分类后对 `eligible` 条目执行，被跳过或排除的超限文件记录原 `skip_reason` 且不导致整仓失败；首个超标 eligible 按排序路径确定性返回 `FileTooLarge`（exit 4）。
 
 ### 2.4 包可见性与范围说明
 

@@ -29,7 +29,9 @@ pub enum InventoryError {
   /// The summed raw file bytes exceed `max_total_bytes`. Carries actual and
   /// limit (as `Int64` so the sum cannot overflow).
   RepositoryTooLarge(Int64, Int32)
-  /// A single file exceeds `max_file_bytes`. Carries path, actual size, limit.
+  /// A single eligible file exceeds `max_file_bytes`. Carries path, actual
+  /// size and limit. Skipped or excluded files are never read and never raise
+  /// this error (ADR-025).
   FileTooLarge(String, Int32, Int32)
   /// A `core:model` invariant rejected the assembled value (for example an
   /// empty identity field or a negative size).

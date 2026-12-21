@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.4 与 [system-architecture.md](system-architecture.md) v2.4（ADR-021/022/023/024 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.5 与 [system-architecture.md](system-architecture.md) v2.5（ADR-021/022/023/024/025 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -710,3 +710,32 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：上述 L0/L1 回归与 `moon run scripts/gate.mbtx` PASS；按用户授权做有限真实复跑（≤4 次运行、≤60,000 tokens）并记录证据到 project-status §4。
   - 不做：不做 schema v2/paragraph 正式字段；不放宽其他未知字段/重复键/越界值；不改预算系数/阈值/compact 语义；不改默认 planning；不改 `api:spi@v2`；不做模板与产物的完整多语言本地化。
+
+## ADR-025：清单单文件上限语义与 IDE 生成产物证据过滤（product-spec v1.5 / system-architecture v2.5）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（2026-12-21 用户指示“设计一个从第一性原理解决问题的并且 self-run 通过的方案”）
+- **背景**：外部 repowiki 自动刷新提交 `cfe38ba` 更新了 `.qoder/repowiki/zh/meta/repowiki-metadata.json`（2,471,207 字节 > 2,097,152 字节默认单文件上限），导致离线自跑测试（`src/api/session/selfrun_test.mbt` 读取当前 HEAD 树）与真实 `mw generate .` 在清单构建阶段失败；该提交已由 `4f8efbb` revert（发布标签 v0.1.8 指向 `4f8efbb`，不改写历史），工作区保留了新的 repowiki 刷新内容。
+  1. **根因一：读取上限被当成仓库守卫**。`core:inventory` 的 `build_manifest` 在分类/跳过/排除之前对全部上报文件检查 `max_file_bytes` 并返回 `FileTooLarge`，但被跳过（二进制/媒体/构建产物/依赖/锁/压缩包）或被 include/exclude 过滤的文件永远不会被读取，其大小不应让整仓失败。既有测试 `caps apply before filtering` 锁定了旧语义。
+  2. **根因二：IDE/Agent 生成产物不是项目源**。`.qoder/repowiki` 是 Qoder 生成的 repo wiki（含数 MB 元数据索引与自引用内容），与 `.dsh/.trae/.github` 同类，未被列入 `core:graph` 的 tooling/证据跳过规则，也未在本仓库收窄清单；它既可能污染证据，也会让自跑结果随 IDE 缓存波动。
+- **第一性原理与裁定**：
+  - **上限按风险职责分层**：仓库级上限（文件数、总字节）防的是清单/元数据规模爆炸，发生在读取之前，必须覆盖全部上报文件；单文件上限防的是单次读取内存/内容爆炸，只对真正会被读取的 eligible 文件成立。从未读取的文件没有读取风险，不应触发整仓拒绝。
+  - **生成产物不是被分析对象**：工具元数据目录应与证据隔离；仓库自身可以用合法的信任域收窄配置（`repository.exclude`，只能收窄）声明排除，通用实现则把 `.qoder` 纳入既有 tooling/证据跳过集合，防止任意仓库把 IDE 生成内容当证据。
+  - **不绕过门禁**：不删除生成产物、不调大默认上限、不把 `--allow-large-repo` 放宽到单文件读取、不弱化既有断言；只按新规格改写旧契约断言并引用本 ADR。
+- **裁定 A：清单上限语义（`core:inventory`）**
+  - `build_manifest` 保留 `max_files`、`max_total_bytes` 对全部上报文件的预过滤检查（顺序与错误不变）。
+  - 删除对全部文件的 `max_file_bytes` 预检查；在去重排序后、按固定 skip 优先级分类得到 `eligible` 的循环中，仅当 `eligible && size > max_file_bytes` 时返回 `FileTooLarge(规范化路径, size, limit)`；首个超标 eligible 按排序路径确定，错误确定。
+  - 被跳过/排除的超限文件照常记为 `eligible=false` 与既有 `skip_reason`，不产生错误；`InventoryPolicy` 默认值、`FileTooLarge` 错误形态与 exit 4 映射不变。
+- **裁定 B：`.qoder` tooling 证据过滤与仓库收窄**
+  - `core:graph`：`classify_path_role`/`classify_package_role` 将 `.qoder` 目录判为 `Tooling`（与 `.dsh/.trae/.github` 一致）；`is_skipped_segment` 与 `is_skipped_evidence_path` 的 legacy 目录列表加入 `.qoder`，使其不参与包识别与页面证据。
+  - 本仓库新增根 `.moonwiki.toml`：`[repository] exclude = [".qoder/**"]`（白名单键、只能收窄信任域），让真实 `mw generate .` 的清单排除 IDE 生成产物。
+  - `src/api/session/selfrun_test.mbt` 三处策略统一为 `selfrun_policy()`（`excludes=[".qoder/**"]`，与仓库配置镜像），并把 `.qoder/` 加入“禁止进入模型上下文的证据路径”断言（加强断言）。
+- **实现落点**：
+  - `src/core/inventory/{manifest.mbt,policy.mbt,error.mbt,manifest_test.mbt}`；`src/core/graph/{role.mbt,package_path.mbt,role_test.mbt,package_path_test.mbt}`；`src/api/session/selfrun_test.mbt`；仓库根 `.moonwiki.toml`。
+  - 不改 `api:spi@v2`、`api:session@v2`、协议 token、默认上限数值、生成/渲染/报告字节规则。
+- **影响面与迁移**：
+  - 规格变更：`product-spec.md` v1.4→v1.5（§5.1 默认安全限制与证据过滤）、`system-architecture.md` v2.4→v2.5（§5.1 快照不变量、§12 SPEC-14）；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。
+  - 既有测试 `caps apply before filtering` 按本 ADR 改写为“仓库级 caps 对全部上报文件在过滤前生效 + 单文件读取上限仅约束 eligible”（测试注释引用 ADR-025），并新增超限 binary/media/excluded 跳过不失败、eligible 超限确定性报错、`.qoder` 工具目录与证据跳过回归；不删除或弱化其它断言。
+- **验收与不做**：
+  - 验收：上述 L0/L1 回归与 `moon run scripts/gate.mbtx` PASS；在新 HEAD（含 2.47MB `repowiki-metadata.json`）下重跑 self-run 测试通过，真实 CLI 自跑不因 `.qoder` 元数据失败。
+  - 不做：不删除/忽略 repowiki 产物；不调大 2 MiB 默认上限；不把 `--allow-large-repo` 放宽到单文件读取；不把 `.qoder` 等工具目录内容纳入证据；不改信任域与来源链接/引用契约。

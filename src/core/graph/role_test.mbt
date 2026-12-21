@@ -87,7 +87,7 @@ test "P-23 table: evidence skip and role classification for excluded directories
   //                            is_skipped_evidence_path is false; the role is
   //                            still `test` (not product, not a page topic);
   //   * docs/tasks/         -> role archive, skipped, not evidence;
-  //   * benchmarks/ .github/ .dsh/ .trae/ -> role tooling, skipped from
+  //   * benchmarks/ .github/ .dsh/ .trae/ .qoder/ -> role tooling, skipped from
   //                            evidence by is_skipped_evidence_path;
   //   * examples/ samples/  -> skipped from evidence by the legacy directory
   //                            list in is_skipped_evidence_path; note that
@@ -105,6 +105,7 @@ test "P-23 table: evidence skip and role classification for excluded directories
     (".github/workflows/ci.yml", true, "tooling", true, false),
     (".dsh/skills/x/SKILL.md", true, "tooling", true, false),
     (".trae/skills/x/SKILL.md", true, "tooling", true, false),
+    (".qoder/repowiki/zh/content/a.md", true, "tooling", true, false),
   ]
   for row in rows {
     let (path, skipped, role_label, evidence_ok, page_topic) = row

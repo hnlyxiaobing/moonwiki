@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.4（受控基线，替代 v1.3） |
+| 文档版本 | v1.5（受控基线，替代 v1.4） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-024（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-025（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.4；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.5；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -138,9 +138,10 @@
 
 **默认安全限制（可配置，仓库配置只能收窄）**：
 
-- 仓库总大小上限 1 GiB；文件数上限 50,000；单文件读取上限 2 MiB。
-- 跳过二进制、构建产物、依赖目录、锁文件、压缩包、媒体文件；`tests/test` 目录不作为证据跳过，是否排除测试/fixture/归档由白名单配置决定。
-- 超过上限：拒绝并要求 `--allow-large-repo`（仅 CLI 可放宽），给出明确提示。
+- 仓库总大小上限 1 GiB；文件数上限 50,000；两者在过滤/分类之前对全部上报文件生效。
+- 单文件读取上限 2 MiB：只约束分类后保留为 eligible 的文件读取；被跳过或排除的文件从不读取，不因其大小拒绝整仓（ADR-025）。
+- 跳过二进制、构建产物、依赖目录、锁文件、压缩包、媒体文件；`tests/test` 目录不作为证据跳过，是否排除测试/fixture/归档由白名单配置决定；`.github/.dsh/.trae/.qoder` 等 VCS/IDE/Agent 工具元数据目录按 tooling 跳过，不作为证据（ADR-025）。
+- 超过仓库总大小/文件数上限或 eligible 文件超过单文件读取上限：拒绝并给出明确提示；`--allow-large-repo`（仅 CLI 可放宽）只放宽仓库级限额，不放宽单文件读取上限。
 - 符号链接 / Windows reparse point 不跟随；路径做规范化、保留名与大小写冲突检查。
 
 ### 5.2 输出范围

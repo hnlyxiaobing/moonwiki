@@ -1,0 +1,12 @@
+# MoonWiki project config (repository-level safe preferences).
+#
+# IDE-generated repowiki artifacts under `.qoder/` are tooling metadata, not
+# project source or wiki evidence (ADR-025). Excluding them keeps the
+# inventory, evidence pool and offline self-run focused on the repository.
+#
+# Precedence: CLI flags > this file > built-in defaults. This file may only
+# narrow the built-in safety defaults; provider/network/pricing keys are not
+# allowed here (trust domain).
+
+[repository]
+exclude = [".qoder/**"]

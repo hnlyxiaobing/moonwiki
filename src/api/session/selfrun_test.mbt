@@ -9,16 +9,26 @@
 // reason, and no fixture or archive files in any rendered context.
 
 ///|
+// ADR-025: mirror the repository's trusted `.moonwiki.toml`
+// (`repository.exclude = [".qoder/**"]`) so the offline self-run tests exercise
+// the same inventory narrowing as a real `mw generate .` run. `.qoder/` holds
+// IDE-generated repowiki artifacts (including a multi-megabyte metadata index)
+// and must never become project evidence.
+fn selfrun_policy() -> @spi.InventoryPolicy {
+  must_spi(
+    @spi.InventoryPolicy::make([], [".qoder/**"], 20_000, 200_000_000),
+    "policy",
+  )
+}
+
+///|
 test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   let cwd = match @env.current_dir() {
     Some(s) => s
     None => abort("cwd unavailable")
   }
   let source = must(@session.make_local_source(cwd, ""), "root source")
-  let policy = must_spi(
-    @spi.InventoryPolicy::make([], [], 20_000, 200_000_000),
-    "policy",
-  )
+  let policy = selfrun_policy()
   // ADR-010: the only publishable protocol is PageJson; the legacy Markdown
   // fixture migrates to the dynamic PageJson self-run model (evidence-grounded
   // Overview/Module pages, contract-compliant).
@@ -136,7 +146,8 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
           let path = token[5:token.length()].to_owned()
           if path.has_prefix("scripts/testdata/") ||
             path.has_prefix("docs/tasks/") ||
-            path.has_prefix(".dsh/") {
+            path.has_prefix(".dsh/") ||
+            path.has_prefix(".qoder/") {
             if forbidden_path.length() == 0 {
               forbidden_path = path
             }
@@ -402,10 +413,7 @@ fn selfrun_graph() -> @graph.PackageGraph {
     None => abort("cwd unavailable")
   }
   let source = must(@session.make_local_source(cwd, ""), "root source")
-  let policy = must_spi(
-    @spi.InventoryPolicy::make([], [], 20_000, 200_000_000),
-    "policy",
-  )
+  let policy = selfrun_policy()
   let git = @git.GitCliAccess::system()
   let handle = must_spi(
     git.prepare(source, policy, @spi.FakeCancellationToken::make()),
@@ -485,10 +493,7 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     None => abort("cwd unavailable")
   }
   let source = must(@session.make_local_source(cwd, ""), "root source")
-  let policy = must_spi(
-    @spi.InventoryPolicy::make([], [], 20_000, 200_000_000),
-    "policy",
-  )
+  let policy = selfrun_policy()
   let opts = @usecases.GenerateOptions::default(
     "selfrun-json", source, policy, "fake-model", "fake-provider", "zh", "2026-12-15T00:00:00Z",
   )

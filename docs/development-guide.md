@@ -91,6 +91,7 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 - 编辑规划（ADR-023，opt-in `--planning llm`）：模型只选系统候选 `unit_id`（不可给路径/HTML/身份/优先级），严格 JSON 校验/规范化后由 `plan_with_editorial` 确定性展开，保留薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；最多 1 次规划调用（无自适应修复），候选≤60、响应≤64KiB/决策≤128；规划调用先 reserve/settle 并计入 usage/预算，失败/截断/无效/预算不足回退确定性并告警，仅取消中止；dry-run/无模型不调用；`.moonwiki/plan.json` 仅按结构键+模型+prompt 版本复用，损坏告警忽略；默认 deterministic 模式报告/状态/字节必须保持不变。测试覆盖 L0 候选/结构键/响应校验/环与非法合并/展开可见性/plan 文件解析，L1 接受/失败回退/截断/dry-run/复用/结构变化重规划/令牌与报告 summary/确定性，CLI `--planning`/`--replan`/plan.json 写入与无变化更新 0 调用；真实模型规划质量/服从性/成本 `unverified`。
 - 信任/完整性分级（ADR-022）：硬门禁（引用/证据审计、链接、Mermaid、frontmatter、结构/占位空壳）逐页扣留；字数/逐章/来源数/图表数与源码占比默认仅警告并发布，`--strict-quality`（generate/update）或 `validate --strict` 才阻断；迁移旧“契约全阻断/源码占比默认 exit 6”断言时须引用 ADR-022 并保留严格模式回归。
 - 契约对齐、语言与受限恢复（ADR-024）：块字段表由 `core:document` 单一真源同时驱动严格解析器与提示词字段指南，whitebox 测试锁住与 `PAGE_IR_SCHEMA`/解析器一致；`parse_json_recovering` 仅把精确非空合法 `paragraph.evidence_ids` 规范化为 `claim(fact)` 并记 `schema-normalized` warning，其他未知字段仍拒绝；`--lang` 进入 style constraint/必要章节标题（非 zh 用英文 canonical 别名，其他标签安全化）；`malformed-json` 诊断只允许固定类别 + 白名单 schema 字段名，定向修复指令引用该诊断；预算系数/阈值不改（P3A）。测试覆盖字段表与 schema/parser 一致、规范化边界/幂等、语言安全化、诊断内容无关与端到端修复；不得通过放宽严格解析或删除既有断言来使夹具通过。
+- 清单上限与证据过滤（ADR-025）：`core:inventory` 的 `max_files`/`max_total_bytes` 对全部上报文件在过滤前生效；`max_file_bytes`（默认 2 MiB）是读取上限，只约束分类后 `eligible` 文件，跳过/排除的超限文件不得导致整仓失败；`.github/.dsh/.trae/.qoder` 归为 tooling 并在证据路径跳过（`is_skipped_evidence_path`/`is_skipped_segment`）；本仓库根 `.moonwiki.toml` 用 `repository.exclude = [".qoder/**"]` 排除 IDE 生成的 repowiki 产物（只能收窄信任域）。测试覆盖：仓库级 caps 仍覆盖跳过大文件、eligible 超限确定性报错、`.qoder` 工具目录/证据跳过与自跑镜像策略；改写旧断言须引用 ADR-025。
 - L4 离线基准 `moon run src/eval --mode bench` 的输出必须逐字节确定，阈值（契约/引用/行号/rubric/支持度/占位）已接入 gate，不得伪造不可测指标。
 - 期望失败走 `Result`/`error`，不用 `abort`/`panic` 表示预期失败；公共 `.mbti` 与关键行为变更要更新契约测试。
 - 无法实测的结论一律标注 `unverified`，不宣称质量/成本/延迟数字。
@@ -107,7 +108,7 @@ git show --name-only --format="" HEAD     # 复核写域
 - 提交前工作树应干净；`gate.mbtx` 对脏工作树只给 WARN，不视为通过依据。
 - 交付前跑 `moon run scripts/gate.mbtx`（Windows 先设隔离 TEMP）。
 - 需要联网的发布动作（`moon publish`、GitHub Release、真实 provider 调用）必须逐项获得用户授权，凭据只经进程环境变量注入。
-- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.4 与 `docs/system-architecture.md` v2.4 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
+- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.5 与 `docs/system-architecture.md` v2.5 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
 
 ## 7. Windows / 运行时工程坑位
 

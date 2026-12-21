@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.4（受控基线，替代 v2.3） |
+| 文档版本 | v2.5（受控基线，替代 v2.4） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.4 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.5 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-024（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-025（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -217,7 +217,7 @@ Evidence { evidence_id, path, start_line, end_line, content_hash, excerpt_hash }
 
 - `path` 是 Git 风格仓库相对路径，内部比较区分大小写；写出前检查目标平台冲突、保留名与规范化形式。
 - 行号为 1-based 闭区间；证据内容必须来自同一 `Snapshot`。
-- 所有读取有字节上限；符号链接和 Windows reparse point 不跟随到快照外。
+- 所有读取有字节上限；符号链接和 Windows reparse point 不跟随到快照外。清单层仓库级上限（文件数/总字节）在过滤前覆盖全部上报文件；单文件读取上限（`max_file_bytes`）只约束分类后 eligible（会被读取）的文件，被跳过或排除的文件从不读取，不因其大小拒绝整仓（ADR-025）。
 - `manifest_hash` 由排序后的路径、类型、大小和内容哈希计算；commit 相同但过滤策略不同，snapshot 也不同。
 - 非 Git 本地目录**不伪造 commit**：构造确定性内容快照（跳过 `.git`/符号链接/reparse point，未知扩展名语言归一为 `text`），`snapshot_id = "local-" + manifest_fingerprint`、`commit=None`、`SourceKind::LocalDirectory`；frontmatter/state/report/index manifest 记录 `local-directory-no-commit`。该模式不支持 revision 选择器与 remote 链接。
 
@@ -669,8 +669,9 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-11 | 自动页数/输出预算/能力占位叠乘导致默认截断；截断首错扣留、聚合质量门禁与 auto 收缩阻断全部交付 | 已解决：ADR-022 契约驱动输出预算 + `model.max_output_tokens` 可信能力声明 + 逐页有界自适应恢复 + 信任/完整性分级（`--strict-quality` opt-in）+ auto/dry-run 不伪装失败；真实 provider 恢复率/质量仍 `unverified` |
 | SPEC-12 | auto 页数只按 eligible 文件数取 10/18/25，无法判断内容与仓库结构 | 已解决（可选，ADR-023）：显式 `--planning llm` 做一次有界编辑规划选择候选知识单元，系统校验/规范化/确定性展开并保持可见性/预算/收缩不变量；持久计划结构匹配复用；失败回退确定性；默认 deterministic 与报告字节/hash 不变；真实模型规划效果 `unverified` |
 | SPEC-13 | 真实模型验证暴露提示词与严格 schema 对 `paragraph.evidence_ids` 矛盾、`--lang` 未进入提示词、`malformed-json` 无字段级诊断 | 已解决：ADR-024 块字段契约单一真源 + 精确 `paragraph.evidence_ids`→`claim(fact)` 受限规范化与 warning + 语言化 style constraint/必需章节标题 + 内容无关诊断与定向修复；预算估算系数/阈值保持 ADR-022 待复跑数据另议 |
+| SPEC-14 | 清单单文件上限在过滤前对全部上报文件生效，IDE 生成的 repowiki 元数据（`.qoder/**`）使自跑/真实运行因单文件超限失败 | 已解决：ADR-025 将 `max_file_bytes` 明确为只约束 eligible 文件的读取上限（仓库级文件数/总字节仍覆盖全部上报文件）；`.qoder` 归入 tooling 证据跳过列表，本仓库 `.moonwiki.toml` 以 `repository.exclude = [".qoder/**"]` 收窄；product-spec v1.5 |
 
-仍开放的产品/实现裁决见 product-spec v1.4 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.5 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

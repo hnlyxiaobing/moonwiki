@@ -1,16 +1,16 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010/011/012/013–021）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
+description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010～025）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
 ---
 
 # MoonWiki 开发规则（项目技能）
 
 本技能是开发和评审的速查约束，不替代完整阅读。项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`；不要在其他路径维护副本。
 
-- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.4 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.4（受控基线，ADR-021/022/023/024）；冲突时以架构文档与 `docs/decisions.md` 为准。
+- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.5 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.5（受控基线，ADR-021/022/023/024/025）；冲突时以架构文档与 `docs/decisions.md` 为准。
 - **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（实现状态/证据以 `project-status.md` 为准；基线文档按 ADR-021 受控变更）。
 - **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
-- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010、011、012、013～021）。
+- **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010～025）。
 
 ## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
@@ -42,6 +42,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 - **提示词必须声明契约**（ADR-011）：`build_model_request` 必须在请求中声明当前 `DocKind` 的必需章节及顺序、附录规则、**实际生效**字数下限、逐章下限、来源数与图证据要求；只发 schema 不发契约会导致模型输出全部被扣留且不可诊断。扣留 warning 追加 `[<category>:<code> x<count>]`（首个 blocking 项，只含稳定分类/code/计数），generate/update 共用。
 - **输出预算与恢复**（ADR-022，取代 ADR-012 §A 派生公式）：`page_contract_output_tokens` 由 `DocKind::min_chars`×语言 token 比例 + 1200 结构开销得出，`page_preferred_output_tokens` 加 25% 余量夹到 `[1024,16384]`；证据大小不再驱动输出预算。`--max-output-tokens`（256..16384）是可信覆盖且不被自动抬高；未覆盖时 `ModelCapabilities.max_output_tokens=0` 表示未知（请求 `min(preferred,8192)`，不是 2048 硬上限），已知上限按 preferred/required 取 `min` 并可能进入 compact；可信用户配置 `model.max_output_tokens`（256..16384）声明真实能力。每页最多 3 个自适应回合：截断先升级（已声明上限更高且无显式覆盖）或 compact 重试一次，非法/引用/硬校验失败一次定向修正；所有回合独立 reserve/settle 并计入 usage 总量，失败才扣留且恢复错误保留原扣留原因；真实 provider 恢复率/质量仍 `unverified`率。
 - **契约对齐、语言与受限恢复（ADR-024）**：`core:document` canonical block field table 同时驱动严格解析器与提示词 `page_ir_block_field_guide()`（`paragraph`/`heading`/`toc` 不接受 `evidence_ids`；提示词字段表与 `PAGE_IR_SCHEMA` 有 whitebox 一致性测试）；`parse_json_recovering` 仅把精确“paragraph + 非空合法字符串数组 evidence_ids + 合法 text”规范化为 `claim(kind=fact)`，保留 text/ids 并写 `schema-normalized: paragraph evidence_ids -> claim (N)` warning，空/非法 ids 或其他额外字段仍拒绝，严格入口/`page-json@1` 不变；`--lang` 进入 `page_json_style_constraint`、`DocKind::required_sections_for_language`（非 zh 用英文 canonical 别名）与本地化示例，其他标签安全化；`DocumentError::diagnostic_code()` 只输出固定类别+白名单 schema 字段名，`malformed-json diagnostic <code>` warning 与定向修复指令使用该诊断；预算系数/阈值/compact 语义保持 ADR-022 不变（P3A）。
+- **清单上限与证据过滤（ADR-025）**：`core:inventory` 的 `max_files`/`max_total_bytes` 对全部上报文件在过滤前生效；`max_file_bytes`（默认 2 MiB）只约束分类后 `eligible` 文件，被跳过或排除的超限文件不得让整仓失败（旧断言已按 ADR-025 改写）；`.github/.dsh/.trae/.qoder` 归类 tooling 并由 `is_skipped_evidence_path`/`is_skipped_segment` 跳过；本仓库根 `.moonwiki.toml` 用 `repository.exclude = [".qoder/**"]` 排除 IDE 生成的 repowiki 产物（只能收窄，不得加入信任域禁止键）；离线 self-run 测试读当前 HEAD，镜像该 exclude 并禁止 `.qoder/` 进入证据。
 - **结构性变更影响产物字节**：模板/页面结构/协议变化会改变渲染字节；已有工作区需全量重生成（`mw update --force` 或重建 state）。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用：无人工修改自动重生成，有人工修改须显式 `--force`（否则 exit 2）；旧扁平 `wiki/` 布局只检测告警并记 `legacy_layout_detected`，不自动删除/迁移。
 
 ## 预算与状态
@@ -107,7 +108,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 ## 文档与技能同步
 
 - `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
-- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.4 / `system-architecture.md` v2.4 为现行受控基线；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
+- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.5 / `system-architecture.md` v2.5 为现行受控基线；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
 - `docs/tasks/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
 - 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
 - 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、`SKILL.md` 与代码注释中的引用。

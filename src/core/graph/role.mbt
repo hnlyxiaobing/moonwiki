@@ -101,7 +101,7 @@ pub fn classify_path_role(path : String) -> Role {
     if seg == "archive" || seg == "archives" {
       return Archive
     }
-    if seg == ".dsh" || seg == ".trae" || seg == ".github" {
+    if seg == ".dsh" || seg == ".trae" || seg == ".github" || seg == ".qoder" {
       return Tooling
     }
     if seg == "scripts" || seg == "tools" || seg == "benchmarks" {
@@ -178,7 +178,7 @@ pub fn classify_package_role(root : String) -> Role {
       seg == "legacy" {
       return Archive
     }
-    if seg == ".dsh" || seg == ".trae" || seg == ".github" {
+    if seg == ".dsh" || seg == ".trae" || seg == ".github" || seg == ".qoder" {
       return Tooling
     }
     if seg == "scripts" || seg == "tools" || seg == "benchmarks" {

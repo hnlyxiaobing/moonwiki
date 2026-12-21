@@ -106,6 +106,10 @@ test "is_skipped_evidence_path skips test, fixture and archive directories" {
     msg=".dsh directory",
   )
   assert_true(
+    @graph.is_skipped_evidence_path(".qoder/repowiki/zh/content/a.md"),
+    msg=".qoder directory",
+  )
+  assert_true(
     !@graph.is_skipped_evidence_path("src/core/model/path.mbt"),
     msg="src",
   )

@@ -6,15 +6,18 @@
 /// 1. reject negative sizes;
 /// 2. parse every path with `RepoPath` and reject write-out hazards
 ///    (`check_path_safety`: reserved names, trailing space/dot);
-/// 3. enforce the policy caps over **all** reported files: file count, summed
-///    bytes, then per-file bytes;
+/// 3. enforce the repository-wide policy caps over **all** reported files:
+///    file count, then summed bytes;
 /// 4. reject case-insensitive path collisions;
 /// 5. deduplicate exact paths (identical metadata collapses to one entry;
 ///    conflicting metadata is an error);
 /// 6. classify each remaining entry with a fixed skip-reason priority:
 ///    sensitive path, binary, build artifact, dependency directory, lock file,
 ///    archive, media, exclude glob, include whitelist;
-/// 7. sort by `RepoPath::compare` and assemble a `Snapshot` via
+/// 7. enforce the per-file read cap (`max_file_bytes`) only on entries that
+///    classification kept eligible: skipped or excluded files are never read,
+///    so their size cannot reject the whole repository (ADR-025);
+/// 8. sort by `RepoPath::compare` and assemble a `Snapshot` via
 ///    `@model.Snapshot::make`.
 ///
 /// Filtered entries are still recorded with `eligible = false` and a non-empty
@@ -52,11 +55,6 @@ pub fn build_manifest(
   if total_bytes > policy.max_total_bytes.to_int64() {
     return Err(RepositoryTooLarge(total_bytes, policy.max_total_bytes))
   }
-  for file in files {
-    if file.size > policy.max_file_bytes {
-      return Err(FileTooLarge(file.path, file.size, policy.max_file_bytes))
-    }
-  }
   let path_strings : Array[String] = []
   for item in parsed {
     path_strings.push(item.0.to_string())
@@ -82,6 +80,14 @@ pub fn build_manifest(
   let mut eligible_count = 0
   for item in unique {
     let (eligible, reason, sensitivity) = classify(policy, item.0, item.1)
+    // ADR-025: `max_file_bytes` is a read cap, not a repository guard. Skipped
+    // or excluded files are never read, so only eligible entries are bounded;
+    // the sorted unique order keeps the first offending path deterministic.
+    if eligible && item.1.size > policy.max_file_bytes {
+      return Err(
+        FileTooLarge(item.0.to_string(), item.1.size, policy.max_file_bytes),
+      )
+    }
     let entry = match
       @model.FileEntry::make(
         item.0,

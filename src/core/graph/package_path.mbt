@@ -123,7 +123,8 @@ fn is_skipped_segment(segment : String) -> Bool {
   segment == "docs/tasks" ||
   segment == ".github" ||
   segment == ".dsh" ||
-  segment == ".trae"
+  segment == ".trae" ||
+  segment == ".qoder"
 }
 
 ///|
@@ -179,6 +180,7 @@ pub fn is_skipped_evidence_path(path : String) -> Bool {
           seg == ".dsh" ||
           seg == ".trae" ||
           seg == ".github" ||
+          seg == ".qoder" ||
           (seg == "tasks" && i > 0 && _lower(segments[i - 1]) == "docs") {
           return true
         }

@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: docs
-title: MoonWiki 文档基线与决策索引（docs）
+title: MoonWiki 文档与决策真源（docs）
 scope:
     - docs/
 source_files: []

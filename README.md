@@ -314,6 +314,8 @@ moon bench
 
 基准测试位于 [`benchmarks/`](benchmarks)，通过 `moon bench` 运行。
 
+每次获授权的真实模型运行结束后，必须用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 追加一条结构化记录（字段 schema 见 [`benchmarks/real_model_runs.schema.json`](benchmarks/real_model_runs.schema.json)）；不得记录凭据，既有记录只追加不覆盖；该 ledger 作为后续预算校准与性能优化任务的数据源。
+
 ### 文档
 
 - [文档索引](docs/README.md)（全部长期文档与阅读顺序）

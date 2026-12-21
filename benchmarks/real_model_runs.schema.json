@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moonwiki.local/schemas/real_model_runs.schema.json",
+  "title": "MoonWiki real-model run ledger record",
+  "description": "One append-only JSONL record per authorized real-model MoonWiki run. Records are produced by scripts/record_model_run.mbtx from local run artifacts and operator-supplied metadata. The ledger is benchmarks/real_model_runs.jsonl. Never record credentials, API keys, tokens in URLs, or secret environment values. The schema is designed for later budget calibration and performance optimization: token/cost/budget fields support spend forecasting; performance fields separate pipeline stages and per-page wall time; reliability and validation fields expose retries, withholdings, and strict-contract gaps; configuration/source fields make comparisons controlled. v1 records run-level provider usage only: current report/event artifacts do not expose per-page or per-attempt token attribution, so consumers must not infer per-page tokens from average_* fields.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "recorded_at",
+    "recorded_at_unix_ms",
+    "label",
+    "run",
+    "configuration",
+    "source",
+    "workload",
+    "usage",
+    "budget_session",
+    "reliability",
+    "performance",
+    "pages",
+    "validation",
+    "quality",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Ledger record schema version. Additive changes must keep old records readable."
+    },
+    "recorded_at": {
+      "type": "string",
+      "description": "UTC timestamp when the ledger record was created (ISO-8601), derived from recorded_at_unix_ms."
+    },
+    "recorded_at_unix_ms": {
+      "type": "integer",
+      "description": "UNIX epoch milliseconds when this record was created; used for ordering ledger entries."
+    },
+    "label": {
+      "type": "string",
+      "description": "Operator-assigned unique label for this run, e.g. 4a_three_pkg_zh."
+    },
+    "run": {
+      "type": "object",
+      "description": "Run identity and high-level outcome from report.json and the terminal run_finished event.",
+      "required": [
+        "id",
+        "command",
+        "exit_status",
+        "tool_version",
+        "tool_commit",
+        "prompt_version",
+        "plan_hash",
+        "generation_policy_hash",
+        "state_complete",
+        "report_hash",
+        "generated_at",
+        "partial",
+        "cost_capped",
+        "planned_pages",
+        "written_pages",
+        "failed_pages",
+        "accepted_pages",
+        "pages_failed",
+        "pages_total_metric",
+        "chunks_built"
+      ],
+      "properties": {
+        "id": { "type": "string", "description": "MoonWiki run_id recorded in report.json." },
+        "command": { "type": "string", "description": "MoonWiki command, normally generate." },
+        "exit_status": { "type": ["integer", "null"], "description": "CLI exit code from run_finished; null when event log is absent." },
+        "tool_version": { "type": "string", "description": "MoonWiki version string recorded by the run." },
+        "tool_commit": { "type": ["string", "null"], "description": "Git commit of the MoonWiki tool tree used for the run (operator-supplied or detected from .git/HEAD)." },
+        "prompt_version": { "type": ["string", "null"], "description": "Generation protocol token from .moonwiki/state.json." },
+        "plan_hash": { "type": ["string", "null"], "description": "Plan hash from .moonwiki/state.json." },
+        "generation_policy_hash": { "type": ["string", "null"], "description": "Generation policy hash from .moonwiki/state.json." },
+        "state_complete": { "type": ["boolean", "null"], "description": "state.json complete flag." },
+        "report_hash": { "type": "string", "description": "Deterministic report_hash emitted by report.json." },
+        "generated_at": { "type": "string", "description": "Deterministic generated_at placeholder from report.json (currently 1970-01-01T00:00:00Z)." },
+        "partial": { "type": "boolean", "description": "report.json partial flag." },
+        "cost_capped": { "type": "boolean", "description": "Whether the run stopped at a cost/token cap." },
+        "planned_pages": { "type": "integer", "minimum": 0, "description": "Number of planned pages in report.pages.planned." },
+        "written_pages": { "type": "integer", "minimum": 0, "description": "Number of written pages in report.pages.written." },
+        "failed_pages": { "type": "integer", "minimum": 0, "description": "Number of failed pages in report.pages.failed." },
+        "accepted_pages": { "type": ["integer", "null"], "description": "pages_accepted from run_finished." },
+        "pages_failed": { "type": ["integer", "null"], "description": "pages_failed from run_finished." },
+        "pages_total_metric": { "type": ["integer", "null"], "description": "pages_total metric emitted during planning." },
+        "chunks_built": { "type": ["integer", "null"], "description": "chunks_built from run_finished." }
+      },
+      "additionalProperties": false
+    },
+    "configuration": {
+      "type": "object",
+      "description": "Effective model and run configuration needed to compare runs and calibrate budgets. base_url is optional and must be credential-free; never pass a URL containing userinfo or keys.",
+      "required": [
+        "provider",
+        "model",
+        "base_url",
+        "language",
+        "planning",
+        "max_tokens_cap",
+        "max_output_tokens_requested",
+        "provider_max_output_tokens",
+        "cache",
+        "strict_quality",
+        "source_links",
+        "output_format",
+        "citation_policy_mode",
+        "output_dir_depth",
+        "min_source_citation_ratio_bps",
+        "pricing_configured"
+      ],
+      "properties": {
+        "provider": { "type": "string", "description": "Provider name from report.json (openai-compatible, anthropic, gemini, ollama, azure)." },
+        "model": { "type": "string", "description": "Model identifier from report.json." },
+        "base_url": { "type": ["string", "null"], "description": "Credential-free canonical provider endpoint from operator metadata; null when not supplied." },
+        "language": { "type": "string", "description": "Output language used by the run (zh, en, ...)." },
+        "planning": { "type": "string", "enum": ["deterministic", "llm"], "description": "Editing-planning mode. llm is explicit opt-in; deterministic is the default." },
+        "max_tokens_cap": { "type": ["integer", "null"], "minimum": 0, "description": "Per-run --max-tokens cap supplied to the CLI; null when not supplied. The actual run budget may be a remaining-session cap." },
+        "max_output_tokens_requested": { "type": ["integer", "null"], "minimum": 0, "description": "Explicit --max-output-tokens override in effect; null means contract-derived output budget. Must be 256..16384 when present." },
+        "provider_max_output_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "Declared provider output capability in effect; null means unknown/not declared (provider capability 0)." },
+        "cache": { "type": "string", "enum": ["enabled", "disabled", "unknown"], "description": "Whether the user-level model response cache was enabled; --no-cache records disabled." },
+        "strict_quality": { "type": ["boolean", "null"], "description": "Whether --strict-quality was passed; null means operator did not record it." },
+        "source_links": { "type": "string", "description": "Source-link policy mode (relative, none, remote)." },
+        "output_format": { "type": "string", "description": "Output protocol; PageJson/json is the only current protocol." },
+        "citation_policy_mode": { "type": "string", "description": "citation_policy.mode persisted in state.json." },
+        "output_dir_depth": { "type": ["integer", "null"], "description": "citation_policy.output_dir_depth persisted in state.json." },
+        "min_source_citation_ratio_bps": { "type": ["integer", "null"], "description": "Source-citation ratio threshold in basis points (6000 = 60%)." },
+        "pricing_configured": { "type": "boolean", "description": "Whether report.json carried pricing provenance; false means committed_cost_cents/estimated_cost_micros are not monetary estimates." }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "description": "Target repository identity and snapshot identity, kept separate from operator-declared Git HEAD because CLI report metadata can differ (e.g. local path reports local-directory-no-commit).",
+      "required": ["name", "kind", "git_head", "report_commit", "commit_reason", "snapshot_id", "os", "arch"],
+      "properties": {
+        "name": { "type": ["string", "null"], "description": "Human label for the target repository/fixture." },
+        "kind": { "type": ["string", "null"], "description": "Target source kind, e.g. three_pkg_fixture or local_git_repository." },
+        "git_head": { "type": ["string", "null"], "description": "Actual Git HEAD/commit of the target source supplied by the operator when applicable." },
+        "report_commit": { "type": ["string", "null"], "description": "report.json commit field (may be null for local-path runs even when Git HEAD is known)." },
+        "commit_reason": { "type": ["string", "null"], "description": "report.json commit_reason (e.g. local-directory-no-commit)." },
+        "snapshot_id": { "type": "string", "description": "Deterministic snapshot_id from report.json." },
+        "os": { "type": ["string", "null"], "description": "Operating system label supplied by the operator (e.g. windows, linux, macos)." },
+        "arch": { "type": ["string", "null"], "description": "CPU architecture label supplied by the operator (e.g. x86_64, arm64)." }
+      },
+      "additionalProperties": false
+    },
+    "workload": {
+      "type": "object",
+      "description": "Inventory, plan, coverage and scope shape. Essential for normalizing tokens/time by repository and plan size.",
+      "required": [
+        "eligible_files",
+        "analyzed_files",
+        "skipped_files",
+        "uncovered_files",
+        "indexed_files",
+        "documented_files",
+        "uncovered_file_count",
+        "skipped_reasons",
+        "scope_contracted",
+        "deep_packages",
+        "thin_packages",
+        "listed_packages",
+        "package_visibility_bps",
+        "sensitive_findings",
+        "pages_by_doc_kind"
+      ],
+      "properties": {
+        "eligible_files": { "type": "integer", "minimum": 0, "description": "Eligible files in the snapshot." },
+        "analyzed_files": { "type": "integer", "minimum": 0, "description": "Analyzed files reported by coverage." },
+        "skipped_files": { "type": "integer", "minimum": 0, "description": "Skipped files reported by coverage." },
+        "uncovered_files": { "type": "integer", "minimum": 0, "description": "Uncovered files count reported by coverage." },
+        "indexed_files": { "type": "integer", "minimum": 0, "description": "Indexed files reported by coverage." },
+        "documented_files": { "type": "integer", "minimum": 0, "description": "Documented files reported by coverage." },
+        "uncovered_file_count": { "type": "integer", "minimum": 0, "description": "Length of coverage.uncovered_files array." },
+        "skipped_reasons": { "type": "array", "description": "Coverage skipped_reasons list (fixed reason/count entries)." },
+        "scope_contracted": { "type": "boolean", "description": "Whether auto/scope contraction occurred." },
+        "deep_packages": { "type": "integer", "minimum": 0, "description": "Number of deep package pages." },
+        "thin_packages": { "type": "integer", "minimum": 0, "description": "Number of thin packages merged." },
+        "listed_packages": { "type": "integer", "minimum": 0, "description": "Number of listed packages (other-modules index)." },
+        "package_visibility_bps": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Package visibility in basis points (10000 = 100%)." },
+        "sensitive_findings": { "type": "integer", "minimum": 0, "description": "Total sensitive scan findings (aggregate only)." },
+        "pages_by_doc_kind": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Document-kind distribution derived from per-page IR tree paths (overview, architecture, layer, module, flow, api, config, ops, testing, glossary, faq, coverage, index, unknown)." }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "description": "Provider-observed tokens and cost basis. Checks: total_tokens = input_tokens + output_tokens; committed_tokens in usage_accounting should match total_tokens. token_scope=run_total means per-page/per-attempt attribution is not present in current artifacts.",
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "estimated_cost_micros",
+        "committed_cost_cents",
+        "token_scope",
+        "budget_utilization_bps",
+        "output_share_bps",
+        "average_input_tokens_per_written_page",
+        "average_total_tokens_per_written_page",
+        "average_output_tokens_per_written_page",
+        "average_output_vs_requested_bps",
+        "usage_accounting"
+      ],
+      "properties": {
+        "input_tokens": { "type": "integer", "minimum": 0, "description": "Provider input tokens across all attempts." },
+        "output_tokens": { "type": "integer", "minimum": 0, "description": "Provider output tokens across all attempts." },
+        "total_tokens": { "type": "integer", "minimum": 0, "description": "input_tokens + output_tokens." },
+        "estimated_cost_micros": { "type": "integer", "minimum": 0, "description": "report.usage.estimated_cost_micros (0 when no pricing)." },
+        "committed_cost_cents": { "type": "integer", "minimum": 0, "description": "Settled cost cents from usage_accounting (0 when no pricing)." },
+        "token_scope": { "type": "string", "const": "run_total", "description": "Scope of token attribution available in schema v1." },
+        "budget_utilization_bps": { "type": ["integer", "null"], "minimum": 0, "description": "total_tokens / max_tokens_cap * 10000 (basis points; >10000 means the settled actual exceeded the cap); null when cap is absent or 0." },
+        "output_share_bps": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "output_tokens / total_tokens * 10000; null when total is 0." },
+        "average_input_tokens_per_written_page": { "type": ["number", "null"], "description": "input_tokens / written_pages, rounded to 2 decimals; null when written_pages is 0." },
+        "average_total_tokens_per_written_page": { "type": ["number", "null"], "description": "total_tokens / written_pages, rounded to 2 decimals; null when written_pages is 0." },
+        "average_output_tokens_per_written_page": { "type": ["number", "null"], "description": "output_tokens / written_pages, rounded to 2 decimals; null when written_pages is 0." },
+        "average_output_vs_requested_bps": { "type": ["integer", "null"], "minimum": 0, "description": "output_tokens / (written_pages * max_output_tokens_requested) * 10000; null when either input is absent/0." },
+        "usage_accounting": { "type": "object", "additionalProperties": true, "description": "Verbatim report.usage_accounting: committed_tokens, committed_cost_cents, estimated_cost_micros, unknown_attempts, unknown_reserved_tokens, unknown_reserved_cost_cents, complete, cost_status." }
+      },
+      "additionalProperties": false
+    },
+    "budget_session": {
+      "type": ["object", "null"],
+      "description": "Optional multi-run session budget snapshot supplied by the operator; null when not applicable.",
+      "required": ["cap_tokens", "spent_before_tokens", "spent_after_tokens", "remaining_after_tokens"],
+      "properties": {
+        "cap_tokens": { "type": "integer", "minimum": 0, "description": "Authorized total token cap for the session." },
+        "spent_before_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "Cumulative tokens spent before this run." },
+        "spent_after_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "Cumulative tokens spent after this run." },
+        "remaining_after_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "cap_tokens - spent_after_tokens (clamped at 0); null if unknown." }
+      },
+      "additionalProperties": false
+    },
+    "reliability": {
+      "type": "object",
+      "description": "Retry and recovery counts parsed from NDJSON model.retry events and report usage accounting. Classes are stable event tokens; adaptive classes include truncated-output, malformed-json, invalid-references, validation-failed; provider network retry classes start with retryable_.",
+      "required": [
+        "retry_events",
+        "retry_by_class",
+        "pages_with_retries",
+        "truncated_output_events",
+        "malformed_json_events",
+        "invalid_references_events",
+        "validation_failed_events",
+        "network_retryable_events",
+        "other_retry_events",
+        "unknown_attempts"
+      ],
+      "properties": {
+        "retry_events": { "type": "integer", "minimum": 0, "description": "Total model.retry events in run.stdout.ndjson." },
+        "retry_by_class": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Retry event counts keyed by class token." },
+        "pages_with_retries": { "type": "array", "items": { "type": "string" }, "description": "Page identities that emitted at least one retry event (order unspecified)." },
+        "truncated_output_events": { "type": "integer", "minimum": 0, "description": "Retry events with class truncated-output." },
+        "malformed_json_events": { "type": "integer", "minimum": 0, "description": "Retry events with class malformed-json." },
+        "invalid_references_events": { "type": "integer", "minimum": 0, "description": "Retry events with class invalid-references." },
+        "validation_failed_events": { "type": "integer", "minimum": 0, "description": "Retry events with class validation-failed." },
+        "network_retryable_events": { "type": "integer", "minimum": 0, "description": "Retry events whose class starts with retryable_." },
+        "other_retry_events": { "type": "integer", "minimum": 0, "description": "Remaining retry event classes not classified above." },
+        "unknown_attempts": { "type": "integer", "minimum": 0, "description": "usage_accounting.unknown_attempts (failed/cancelled attempts without observable usage)." }
+      },
+      "additionalProperties": false
+    },
+    "performance": {
+      "type": "object",
+      "description": "Wall-clock timings derived from run.stdout.ndjson event timestamps (ns) divided by 1e6 into integer milliseconds. phases_ms keys are generate.phase stage names (source, snapshot, graph, plan, context, generate). total_elapsed_ms spans generate.start to run_finished. index_export_ms spans index.export.start to index.export.done. unattributed_ms is total - sum(phases) - index export (publish/finalization residual, clamped at 0). pages_wall_ms_* come from page.start to page.done/page.failed events. Throughput values divide by the generate phase only.",
+      "required": [
+        "total_elapsed_ms",
+        "phases_ms",
+        "index_export_ms",
+        "unattributed_ms",
+        "pages_wall_ms_total",
+        "pages_wall_ms_avg",
+        "pages_wall_ms_max",
+        "generate_phase_tokens_per_second",
+        "generate_phase_output_tokens_per_second",
+        "generate_phase_pages_per_minute"
+      ],
+      "properties": {
+        "total_elapsed_ms": { "type": ["integer", "null"], "minimum": 0, "description": "First event to last event elapsed ms." },
+        "phases_ms": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Completed phase durations in ms keyed by stage." },
+        "index_export_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Index export span in ms." },
+        "unattributed_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Residual total - phases - index export; includes publish/finalization." },
+        "pages_wall_ms_total": { "type": "integer", "minimum": 0, "description": "Sum of per-page wall_ms." },
+        "pages_wall_ms_avg": { "type": "integer", "minimum": 0, "description": "Integer average per-page wall_ms." },
+        "pages_wall_ms_max": { "type": "integer", "minimum": 0, "description": "Maximum per-page wall_ms." },
+        "generate_phase_tokens_per_second": { "type": ["number", "null"], "description": "total_tokens / generate phase seconds, rounded to 2 decimals; null when phase missing/0." },
+        "generate_phase_output_tokens_per_second": { "type": ["number", "null"], "description": "output_tokens / generate phase seconds, rounded to 2 decimals." },
+        "generate_phase_pages_per_minute": { "type": ["number", "null"], "description": "written_pages / generate phase minutes, rounded to 2 decimals." }
+      },
+      "additionalProperties": false
+    },
+    "pages": {
+      "type": "array",
+      "description": "Per-page metrics in deterministic tree-path walk order. Pages without an IR sidecar (failed/withheld) are appended with null tree_path/doc_kind unknown and zero rendered sizes.",
+      "items": {
+        "type": "object",
+        "required": [
+          "page_id",
+          "tree_path",
+          "doc_kind",
+          "reported_status",
+          "rendered_chars",
+          "rendered_utf16_units",
+          "rendered_utf8_bytes",
+          "evidence",
+          "wall_ms",
+          "retry_classes",
+          "citations",
+          "warnings"
+        ],
+        "properties": {
+          "page_id": { "type": "string", "description": "Page identity from the PageIr sidecar (or outcome id)." },
+          "tree_path": { "type": ["string", "null"], "description": "Output Markdown path relative to wiki/." },
+          "doc_kind": { "type": "string", "description": "DocKind derived from the output tree root segment." },
+          "reported_status": { "type": "string", "description": "Status from report.pages.page_outcomes." },
+          "rendered_chars": { "type": "integer", "minimum": 0, "description": "Unicode scalar value count of the rendered Markdown." },
+          "rendered_utf16_units": { "type": "integer", "minimum": 0, "description": "String.length() UTF-16 code-unit count." },
+          "rendered_utf8_bytes": { "type": "integer", "minimum": 0, "description": "File size in UTF-8 bytes." },
+          "evidence": {
+            "type": ["object", "null"],
+            "required": ["unique_ids", "top_k", "budget_chars"],
+            "properties": {
+              "unique_ids": { "type": "integer", "minimum": 0, "description": "Distinct evidence_id count in the page evidence pool." },
+              "top_k": { "type": "integer", "minimum": 0, "description": "Reported evidence top_k." },
+              "budget_chars": { "type": "integer", "minimum": 0, "description": "Reported evidence character budget." }
+            },
+            "additionalProperties": false,
+            "description": "Evidence-pool stats from report.pages.evidence; null when unavailable."
+          },
+          "wall_ms": { "type": ["integer", "null"], "minimum": 0, "description": "page.start to page.done/page.failed duration in ms." },
+          "retry_classes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Retry events attributed to this page by page= token." },
+          "citations": {
+            "type": ["object", "null"],
+            "required": [
+              "distinct_sources",
+              "citations",
+              "valid_citations",
+              "dangling_evidence_ids",
+              "source_citations",
+              "source_citation_ratio_bps",
+              "diagrams",
+              "sourced_diagrams"
+            ],
+            "properties": {
+              "distinct_sources": { "type": "integer", "minimum": 0 },
+              "citations": { "type": "integer", "minimum": 0 },
+              "valid_citations": { "type": "integer", "minimum": 0 },
+              "dangling_evidence_ids": { "type": "integer", "minimum": 0 },
+              "source_citations": { "type": "integer", "minimum": 0 },
+              "source_citation_ratio_bps": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Derived per-page source_citations / citations * 10000; 0 when citations=0." },
+              "diagrams": { "type": "integer", "minimum": 0 },
+              "sourced_diagrams": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false,
+            "description": "Per-page citation metrics from report.citation_quality.pages plus derived source ratio."
+          },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "report.warnings lines prefixed with this page_id + ':'." }
+        },
+        "additionalProperties": false
+      }
+    },
+    "validation": {
+      "type": "object",
+      "description": "Report validation block plus offline CLI validate outcomes when saved under <run-dir>/validation/validate_plain.* and validate_strict.*. CLI exit fields are null when those logs are absent.",
+      "required": [
+        "report",
+        "warnings",
+        "warning_groups",
+        "errors",
+        "plain_validate_exit",
+        "strict_validate_exit",
+        "plain_errors",
+        "strict_errors"
+      ],
+      "properties": {
+        "report": { "type": "object", "additionalProperties": true, "description": "Verbatim report.validation (references/links/mermaid/frontmatter/contract counts, items, not_run)." },
+        "warnings": { "type": "array", "description": "Verbatim report.warnings strings." },
+        "warning_groups": { "type": "array", "description": "Verbatim report.warning_groups." },
+        "errors": { "type": "array", "description": "Verbatim report.errors." },
+        "plain_validate_exit": { "type": ["integer", "null"], "description": "Exit status from validation/validate_plain.stdout.ndjson run_finished; null if absent." },
+        "strict_validate_exit": { "type": ["integer", "null"], "description": "Exit status from validation/validate_strict.stdout.ndjson run_finished; null if absent." },
+        "plain_errors": { "type": "array", "items": { "type": "string" }, "description": "Lines starting with 'error:' from validation/validate_plain.stderr.log." },
+        "strict_errors": { "type": "array", "items": { "type": "string" }, "description": "Lines starting with 'error:' from validation/validate_strict.stderr.log (e.g. strict contract_too_short diagnostics)." }
+      },
+      "additionalProperties": false
+    },
+    "quality": {
+      "type": "object",
+      "description": "Verbatim report quality/safety summaries for cost-quality tradeoff analysis. Kept as raw report subobjects to preserve all current metrics.",
+      "required": ["citation_quality", "package_visibility", "symbols", "sensitive_scan"],
+      "properties": {
+        "citation_quality": { "type": "object", "additionalProperties": true, "description": "report.citation_quality: per-page metrics, totals, source ratio, diagrams, gate." },
+        "package_visibility": { "type": "object", "additionalProperties": true, "description": "report.package_visibility." },
+        "symbols": { "type": "object", "additionalProperties": true, "description": "report.symbols." },
+        "sensitive_scan": { "type": "object", "additionalProperties": true, "description": "report.sensitive_scan aggregate counts (no secret values)." }
+      },
+      "additionalProperties": false
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Operator notes: authorization scope, sample size, pricing absence, known anomalies, limitations."
+    }
+  },
+  "additionalProperties": false
+}

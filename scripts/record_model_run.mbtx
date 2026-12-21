@@ -1,0 +1,1318 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+---
+
+// Record one real-model MoonWiki run into the append-only ledger
+// `benchmarks/real_model_runs.jsonl`.
+//
+// The recorder reads only local run artifacts (wiki/report.json,
+// .moonwiki/state.json, run.stdout.ndjson, wiki pages, .moonwiki/ir sidecars,
+// optional validation logs) and metadata supplied by the operator. It never
+// calls a model or network and must never receive or persist credentials.
+//
+// Usage:
+//   moon run scripts/record_model_run.mbtx -- <run-dir> --label <label>
+//     [--append <ledger.jsonl>] [--recorded-at-unix-ms <n>]
+//     [--source-name <name>] [--source-kind <kind>] [--source-git-head <sha>]
+//     [--tool-commit <sha>] [--os <os>] [--arch <arch>] [--base-url <url>]
+//     [--max-tokens-cap <n>] [--max-output-tokens <n>]
+//     [--provider-max-output-tokens <n|unknown>]
+//     [--cache <enabled|disabled|unknown>] [--planning <deterministic|llm>]
+//     [--strict-quality <true|false>] [--source-links <relative|none|remote>]
+//     [--session-cap-tokens <n>] [--session-spent-before-tokens <n>]
+//     [--session-spent-after-tokens <n>] [--note <text>]...
+//
+// The operator-facing schema is benchmarks/real_model_runs.schema.json.
+
+///|
+fn jget(v : Json, key : String) -> Json? {
+  match v {
+    Json::Object(m) => m.get(key)
+    _ => None
+  }
+}
+
+///|
+fn jget_or_null(v : Json, key : String) -> Json {
+  match jget(v, key) {
+    Some(x) => x
+    None => Json::null()
+  }
+}
+
+///|
+fn jstr(v : Json, key : String) -> String? {
+  match jget(v, key) {
+    Some(Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn jstr_or(v : Json, key : String, fallback : String) -> String {
+  match jstr(v, key) {
+    Some(s) => s
+    None => fallback
+  }
+}
+
+///|
+fn jint(v : Json, key : String) -> Int64? {
+  match jget(v, key) {
+    Some(Json::Number(d, ..)) => Some(d.to_int64())
+    _ => None
+  }
+}
+
+///|
+fn jint_or(v : Json, key : String, fallback : Int64) -> Int64 {
+  match jint(v, key) {
+    Some(n) => n
+    None => fallback
+  }
+}
+
+///|
+fn jbool(v : Json, key : String) -> Bool? {
+  match jget(v, key) {
+    Some(Json::True) => Some(true)
+    Some(Json::False) => Some(false)
+    _ => None
+  }
+}
+
+///|
+fn jbool_or(v : Json, key : String, fallback : Bool) -> Bool {
+  match jbool(v, key) {
+    Some(b) => b
+    None => fallback
+  }
+}
+
+///|
+fn jarr(v : Json, key : String) -> Array[Json] {
+  match jget(v, key) {
+    Some(Json::Array(a)) => a
+    _ => []
+  }
+}
+
+///|
+fn is_json_null(v : Json) -> Bool {
+  match v {
+    Json::Null => true
+    _ => false
+  }
+}
+
+///|
+fn js(s : String) -> Json {
+  Json::string(s)
+}
+
+///|
+fn jn(n : Int64) -> Json {
+  Json::number(n.to_double(), repr=n.to_string())
+}
+
+///|
+fn jb(b : Bool) -> Json {
+  Json::boolean(b)
+}
+
+///|
+fn jnull() -> Json {
+  Json::null()
+}
+
+///|
+fn jopt_str(s : String?) -> Json {
+  match s {
+    Some(v) => js(v)
+    None => jnull()
+  }
+}
+
+///|
+fn jopt_int(n : Int64?) -> Json {
+  match n {
+    Some(v) => jn(v)
+    None => jnull()
+  }
+}
+
+///|
+fn jopt_bool(b : Bool?) -> Json {
+  match b {
+    Some(v) => jb(v)
+    None => jnull()
+  }
+}
+
+///|
+fn jo(entries : Array[(String, Json)]) -> Json {
+  let m : Map[String, Json] = Map([])
+  for (k, v) in entries {
+    m[k] = v
+  }
+  Json::object(m)
+}
+
+///|
+fn inc_map(m : Map[String, Int64], key : String, delta : Int64) -> Unit {
+  let prev = match m.get(key) {
+    Some(v) => v
+    None => 0L
+  }
+  m[key] = prev + delta
+}
+
+///|
+fn parse_i64(s : String) -> Int64? {
+  let n : Int64 = @string.from_str(s) catch { _ => return None }
+  Some(n)
+}
+
+///|
+fn parse_i64_opt(s : String?) -> Int64? {
+  match s {
+    Some(v) => parse_i64(v)
+    None => None
+  }
+}
+
+///|
+fn parse_bool_opt(s : String?) -> Bool? {
+  match s {
+    Some("true") => Some(true)
+    Some("false") => Some(false)
+    _ => None
+  }
+}
+
+///|
+fn iso_utc(ms : Int64) -> String {
+  let secs = ms / 1000L
+  let days = secs / 86400L
+  let rem = secs % 86400L
+  let z = days + 719468L
+  let era = if z >= 0L { z / 146097L } else { (z - 146096L) / 146097L }
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let d = doy - (153L * mp + 2L) / 5L + 1L
+  let m = if mp < 10L { mp + 3L } else { mp - 9L }
+  let year = if m <= 2L { y + 1L } else { y }
+  let hh = rem / 3600L
+  let mm = (rem % 3600L) / 60L
+  let ss = rem % 60L
+  fn pad(n : Int64, w : Int32) -> String {
+    let s = n.to_string()
+    let mut out = ""
+    let mut i = s.length()
+    while i < w {
+      out = out + "0"
+      i += 1
+    }
+    out + s
+  }
+  pad(year, 4) +
+  "-" +
+  pad(m, 2) +
+  "-" +
+  pad(d, 2) +
+  "T" +
+  pad(hh, 2) +
+  ":" +
+  pad(mm, 2) +
+  ":" +
+  pad(ss, 2) +
+  "Z"
+}
+
+///|
+fn avg_x100(num : Int64, den : Int64) -> Json {
+  if den <= 0L {
+    jnull()
+  } else {
+    let scaled = (num * 100L + den / 2L) / den
+    Json::number(scaled.to_double() / 100.0)
+  }
+}
+
+///|
+fn rate_per_second_x100(num : Int64, ms : Int64) -> Json {
+  if ms <= 0L {
+    jnull()
+  } else {
+    let scaled = (num * 100L * 1000L + ms / 2L) / ms
+    Json::number(scaled.to_double() / 100.0)
+  }
+}
+
+///|
+fn per_minute_x100(num : Int64, ms : Int64) -> Json {
+  if ms <= 0L {
+    jnull()
+  } else {
+    let scaled = (num * 100L * 60000L + ms / 2L) / ms
+    Json::number(scaled.to_double() / 100.0)
+  }
+}
+
+///|
+fn payload_stage(p : Json) -> String? {
+  match p {
+    { "type": "stage", "stage": String(s), .. } => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn payload_text(p : Json) -> String? {
+  match p {
+    { "type": "text", "text": String(s), .. } => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn payload_metric(p : Json) -> (String, Int64)? {
+  match p {
+    { "type": "metric", "name": String(name), "value": Number(v, ..), .. } =>
+      Some((name, v.to_int64()))
+    _ => None
+  }
+}
+
+///|
+fn kv_in_text(text : String, key : String) -> String? {
+  let prefix = key + "="
+  for tok in text.split(" ") {
+    let t = tok.to_owned()
+    if t.has_prefix(prefix) {
+      return Some(t[prefix.length():].to_owned())
+    }
+  }
+  None
+}
+
+///|
+struct EventMetrics {
+  phase_ms : Map[String, Int64]
+  phase_order : Array[String]
+  page_ms : Map[String, Int64]
+  retry_events : Array[(String, String)]
+  retry_class_counts : Map[String, Int64]
+  metric_values : Map[String, Int64]
+  mut first_ts : Int64?
+  mut last_ts : Int64?
+  mut index_start_ts : Int64?
+  mut index_done_ts : Int64?
+  mut exit_status : Int64?
+  mut pages_accepted : Int64?
+  mut pages_failed : Int64?
+  mut chunks_built : Int64?
+  mut command : String?
+}
+
+///|
+fn new_event_metrics() -> EventMetrics {
+  EventMetrics::{
+    phase_ms: Map([]),
+    phase_order: [],
+    page_ms: Map([]),
+    retry_events: [],
+    retry_class_counts: Map([]),
+    metric_values: Map([]),
+    first_ts: None,
+    last_ts: None,
+    index_start_ts: None,
+    index_done_ts: None,
+    exit_status: None,
+    pages_accepted: None,
+    pages_failed: None,
+    chunks_built: None,
+    command: None,
+  }
+}
+
+///|
+async fn load_events(run_dir : String) -> EventMetrics {
+  let ev = new_event_metrics()
+  let path = run_dir + "/run.stdout.ndjson"
+  if !@fs.exists(path) {
+    return ev
+  }
+  let text : String = @fs.read_text(path)
+  let phase_starts : Map[String, Int64] = Map([])
+  let phases_seen : Map[String, Bool] = Map([])
+  let page_starts : Map[String, Int64] = Map([])
+  for line in text.split("\n") {
+    let l = line.to_owned()
+    if l.trim().is_empty() {
+      continue
+    }
+    let obj = @json.parse(l) catch { _ => continue }
+    let kind = match jstr(obj, "kind") {
+      Some(s) => s
+      None => continue
+    }
+    let ts = jint(obj, "ts")
+    match ts {
+      Some(t) => {
+        match ev.first_ts {
+          None => ev.first_ts = Some(t)
+          Some(_) => ()
+        }
+        ev.last_ts = Some(t)
+      }
+      None => ()
+    }
+    let payload = jget_or_null(obj, "payload")
+    if kind == "generate.phase.start" || kind == "generate.phase.done" {
+      match (payload_stage(payload), ts) {
+        (Some(stage), Some(t)) =>
+          if kind == "generate.phase.start" {
+            phase_starts[stage] = t
+            match phases_seen.get(stage) {
+              Some(_) => ()
+              None => {
+                phases_seen[stage] = true
+                ev.phase_order.push(stage)
+              }
+            }
+          } else {
+            match phase_starts.get(stage) {
+              Some(st) => ev.phase_ms[stage] = (t - st) / 1_000_000L
+              None => ()
+            }
+          }
+        _ => ()
+      }
+    } else if kind == "page.start" ||
+      kind == "page.done" ||
+      kind == "page.failed" {
+      match (payload_text(payload), ts) {
+        (Some(pid), Some(t)) =>
+          if kind == "page.start" {
+            page_starts[pid] = t
+          } else {
+            match page_starts.get(pid) {
+              Some(st) => ev.page_ms[pid] = (t - st) / 1_000_000L
+              None => ()
+            }
+          }
+        _ => ()
+      }
+    } else if kind == "model.retry" {
+      match payload_text(payload) {
+        Some(txt) => {
+          let page = match kv_in_text(txt, "page") {
+            Some(v) => v
+            None => "unknown"
+          }
+          let cls = match kv_in_text(txt, "class") {
+            Some(v) => v
+            None => "unknown"
+          }
+          ev.retry_events.push((page, cls))
+          inc_map(ev.retry_class_counts, cls, 1L)
+        }
+        None => ()
+      }
+    } else if kind == "generate.metric" {
+      match payload_metric(payload) {
+        Some((name, value)) => ev.metric_values[name] = value
+        None => ()
+      }
+    } else if kind == "index.export.start" {
+      match ts {
+        Some(t) => ev.index_start_ts = Some(t)
+        None => ()
+      }
+    } else if kind == "index.export.done" {
+      match ts {
+        Some(t) => ev.index_done_ts = Some(t)
+        None => ()
+      }
+    } else if kind == "run_finished" {
+      ev.exit_status = jint(obj, "exit_status")
+      ev.pages_accepted = jint(obj, "pages_accepted")
+      ev.pages_failed = jint(obj, "pages_failed")
+      ev.chunks_built = jint(obj, "chunks_built")
+      ev.command = jstr(obj, "command")
+    }
+  }
+  ev
+}
+
+///|
+fn EventMetrics::total_elapsed_ms(self : EventMetrics) -> Int64? {
+  match (self.first_ts, self.last_ts) {
+    (Some(first), Some(last)) => Some((last - first) / 1_000_000L)
+    _ => None
+  }
+}
+
+///|
+fn EventMetrics::index_export_ms(self : EventMetrics) -> Int64? {
+  match (self.index_start_ts, self.index_done_ts) {
+    (Some(start), Some(done)) => Some((done - start) / 1_000_000L)
+    _ => None
+  }
+}
+
+///|
+fn EventMetrics::phase_sum_ms(self : EventMetrics) -> Int64 {
+  let mut total = 0L
+  for _key, value in self.phase_ms {
+    total += value
+  }
+  total
+}
+
+///|
+async fn walk_files(dir : String, rel : String) -> Array[String] {
+  let out : Array[String] = []
+  for n in @fs.readdir(dir, sort=true) {
+    let p = dir + "/" + n
+    let r = if rel.is_empty() { n } else { rel + "/" + n }
+    match @fs.kind(p, follow_symlink=false) {
+      Directory => {
+        let sub = walk_files(p, r)
+        for s in sub {
+          out.push(s)
+        }
+      }
+      Regular => out.push(r)
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+fn doc_kind_of_tree_path(tree_base : String) -> String {
+  let n = tree_base.length()
+  let mut first = tree_base
+  let mut i = 0
+  while i < n {
+    if tree_base.at(i) == '/' {
+      first = tree_base[0:i].to_owned()
+      break
+    }
+    i += 1
+  }
+  match first {
+    "overview" => "overview"
+    "architecture" => "architecture"
+    "layers" | "layer" => "layer"
+    "modules" | "module" => "module"
+    "flows" | "flow" => "flow"
+    "api" => "api"
+    "config" => "config"
+    "ops" => "ops"
+    "testing" => "testing"
+    "glossary" => "glossary"
+    "faq" => "faq"
+    "coverage" => "coverage"
+    "index" => "index"
+    _ => "unknown"
+  }
+}
+
+///|
+fn collect_strings(v : Json, seen : Map[String, Bool]) -> Unit {
+  match v {
+    Json::String(s) => seen[s] = true
+    Json::Array(a) =>
+      for item in a {
+        collect_strings(item, seen)
+      }
+    _ => ()
+  }
+}
+
+///|
+async fn read_exit_status(path : String) -> Int64? {
+  if !@fs.exists(path) {
+    return None
+  }
+  let text : String = @fs.read_text(path)
+  let mut result : Int64? = None
+  for line in text.split("\n") {
+    let l = line.to_owned()
+    if l.trim().is_empty() {
+      continue
+    }
+    let obj = @json.parse(l) catch { _ => continue }
+    match jstr(obj, "kind") {
+      Some("run_finished") => result = jint(obj, "exit_status")
+      _ => ()
+    }
+  }
+  result
+}
+
+///|
+async fn read_error_lines(path : String) -> Array[Json] {
+  let out : Array[Json] = []
+  if !@fs.exists(path) {
+    return out
+  }
+  let text : String = @fs.read_text(path)
+  for line in text.split("\n") {
+    let l = line.trim().to_owned()
+    if l.has_prefix("error:") {
+      out.push(js(l))
+    }
+  }
+  out
+}
+
+///|
+async fn validation_logs_json(run_dir : String) -> Json {
+  let base = run_dir + "/validation"
+  let plain_exit = read_exit_status(base + "/validate_plain.stdout.ndjson")
+  let strict_exit = read_exit_status(base + "/validate_strict.stdout.ndjson")
+  let plain_errors = read_error_lines(base + "/validate_plain.stderr.log")
+  let strict_errors = read_error_lines(base + "/validate_strict.stderr.log")
+  jo([
+    ("plain_validate_exit", jopt_int(plain_exit)),
+    ("strict_validate_exit", jopt_int(strict_exit)),
+    ("plain_errors", Json::array(plain_errors)),
+    ("strict_errors", Json::array(strict_errors)),
+  ])
+}
+
+///|
+async fn detect_git_commit() -> String? {
+  let head_path = ".git/HEAD"
+  if !@fs.exists(head_path) {
+    return None
+  }
+  let head : String = @fs.read_text(head_path)
+  let trimmed = head.trim().to_owned()
+  if !trimmed.has_prefix("ref: ") {
+    return Some(trimmed)
+  }
+  let ref_name = trimmed[5:].to_owned()
+  let ref_path = ".git/" + ref_name
+  if @fs.exists(ref_path) {
+    let sha : String = @fs.read_text(ref_path)
+    return Some(sha.trim().to_owned())
+  }
+  let packed = ".git/packed-refs"
+  if @fs.exists(packed) {
+    let text : String = @fs.read_text(packed)
+    for line in text.split("\n") {
+      let l = line.trim().to_owned()
+      if l.has_suffix(" " + ref_name) {
+        match l.split_once(" ") {
+          Some((sha, _)) => return Some(sha.to_owned())
+          None => ()
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+fn option_or(opts : Map[String, String], key : String, fallback : String) -> String {
+  match opts.get(key) {
+    Some(v) => v
+    None => fallback
+  }
+}
+
+///|
+fn option_opt(opts : Map[String, String], key : String) -> String? {
+  opts.get(key)
+}
+
+///|
+async fn main {
+  let args = @env.args()[1:]
+  let opts : Map[String, String] = Map([])
+  let notes : Array[String] = []
+  let positional : Array[String] = []
+  let mut i = 0
+  while i < args.length() {
+    let a = args[i]
+    if a == "--note" {
+      if i + 1 >= args.length() {
+        fail("--note requires a value")
+      }
+      notes.push(args[i + 1])
+      i += 2
+    } else if a.has_prefix("--") {
+      if i + 1 >= args.length() {
+        fail("missing value for " + a)
+      }
+      opts[a] = args[i + 1]
+      i += 2
+    } else {
+      positional.push(a)
+      i += 1
+    }
+  }
+  let run_dir = match positional {
+    [dir, ..] => dir
+    _ =>
+      fail(
+        "usage: moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [--append <ledger.jsonl>] ...",
+      )
+  }
+  let report_path = run_dir + "/wiki/report.json"
+  if !@fs.exists(report_path) {
+    fail("missing wiki/report.json under " + run_dir)
+  }
+  let report_text : String = @fs.read_text(report_path)
+  let report = @json.parse(report_text)
+  let report_pages = jget_or_null(report, "pages")
+  let report_usage = jget_or_null(report, "usage")
+  let report_coverage = jget_or_null(report, "coverage")
+  let report_validation = jget_or_null(report, "validation")
+  let report_quality = jget_or_null(report, "citation_quality")
+  let report_package_visibility = jget_or_null(report, "package_visibility")
+  let report_symbols = jget_or_null(report, "symbols")
+  let report_sensitive = jget_or_null(report, "sensitive_scan")
+  let report_warning_groups = jget_or_null(report, "warning_groups")
+  let report_warnings_json = jget_or_null(report, "warnings")
+  let report_errors_json = jget_or_null(report, "errors")
+  let report_usage_accounting = jget_or_null(report, "usage_accounting")
+  let state_path = run_dir + "/.moonwiki/state.json"
+  let state : Json = if @fs.exists(state_path) {
+    let state_text : String = @fs.read_text(state_path)
+    @json.parse(state_text)
+  } else {
+    Json::null()
+  }
+  let state_policy = jget_or_null(state, "citation_policy")
+  let state_prompt_version = jstr(state, "prompt_version")
+  let state_plan_hash = jstr(state, "plan_hash")
+  let state_policy_hash = jstr(state, "generation_policy_hash")
+  let state_complete = jbool(state, "complete")
+  let citation_mode = jstr_or(state_policy, "mode", "unknown")
+  let citation_min_ratio = jint(state_policy, "min_source_citation_ratio_bps")
+  let output_dir_depth = jint(state_policy, "output_dir_depth")
+  let ev = load_events(run_dir)
+  let validation_cli = validation_logs_json(run_dir)
+  let now_ms = match parse_i64_opt(option_opt(opts, "--recorded-at-unix-ms")) {
+    Some(v) => v
+    None => @async.now()
+  }
+  let tool_commit = match option_opt(opts, "--tool-commit") {
+    Some(v) => Some(v)
+    None => detect_git_commit()
+  }
+  // ---------------------------------------------------------------------
+  // Report maps: page outcomes, evidence stats, citation metrics.
+  // ---------------------------------------------------------------------
+  let outcome_map : Map[String, String] = Map([])
+  let page_outcomes = jarr(report_pages, "page_outcomes")
+  for item in page_outcomes {
+    match jstr(item, "page_id") {
+      Some(pid) => outcome_map[pid] = jstr_or(item, "status", "unknown")
+      None => ()
+    }
+  }
+  let evidence_map : Map[String, Json] = Map([])
+  for item in jarr(report_pages, "evidence") {
+    match jstr(item, "page_id") {
+      Some(pid) => {
+        let seen : Map[String, Bool] = Map([])
+        match jget(item, "evidence_ids") {
+          Some(v) => collect_strings(v, seen)
+          None => ()
+        }
+        evidence_map[pid] = jo([
+          ("unique_ids", jn(seen.length().to_int64())),
+          ("top_k", jn(jint_or(item, "top_k", 0L))),
+          ("budget_chars", jn(jint_or(item, "budget_chars", 0L))),
+        ])
+      }
+      None => ()
+    }
+  }
+  let citation_map : Map[String, Json] = Map([])
+  for item in jarr(report_quality, "pages") {
+    match jstr(item, "page_id") {
+      Some(pid) => {
+        let citations = jint_or(item, "citations", 0L)
+        let source_citations = jint_or(item, "source_citations", 0L)
+        let ratio_bps = if citations > 0L {
+          source_citations * 10_000L / citations
+        } else {
+          0L
+        }
+        citation_map[pid] = jo([
+          ("distinct_sources", jn(jint_or(item, "distinct_sources", 0L))),
+          ("citations", jn(citations)),
+          ("valid_citations", jn(jint_or(item, "valid_citations", 0L))),
+          (
+            "dangling_evidence_ids",
+            jn(jint_or(item, "dangling_evidence_ids", 0L)),
+          ),
+          ("source_citations", jn(source_citations)),
+          ("source_citation_ratio_bps", jn(ratio_bps)),
+          ("diagrams", jn(jint_or(item, "diagrams", 0L))),
+          ("sourced_diagrams", jn(jint_or(item, "sourced_diagrams", 0L))),
+        ])
+      }
+      None => ()
+    }
+  }
+  let warning_strings : Array[String] = []
+  for w in jarr(report, "warnings") {
+    match w {
+      Json::String(s) => warning_strings.push(s)
+      _ => ()
+    }
+  }
+  // ---------------------------------------------------------------------
+  // Per-page metrics from IR sidecars, rendered Markdown and event data.
+  // ---------------------------------------------------------------------
+  let page_records : Array[Json] = []
+  let page_ids_seen : Map[String, Bool] = Map([])
+  let doc_kind_counts : Map[String, Int64] = Map([])
+  let page_wall_values : Array[Int64] = []
+  let ir_root = run_dir + "/.moonwiki/ir"
+  if @fs.exists(ir_root) {
+    let ir_files = walk_files(ir_root, "")
+    for rel in ir_files {
+      if !rel.has_suffix(".json") {
+        continue
+      }
+      let base = rel[0:rel.length() - 5].to_owned()
+      let wiki_rel = base + ".md"
+      let wiki_path = run_dir + "/wiki/" + wiki_rel
+      let ir_path = ir_root + "/" + rel
+      let ir_json = @json.parse(@fs.read_text(ir_path)) catch { _ => Json::null() }
+      let pid = match jstr(ir_json, "page_id") {
+        Some(s) => s
+        None => base
+      }
+      page_ids_seen[pid] = true
+      let doc_kind = doc_kind_of_tree_path(base)
+      inc_map(doc_kind_counts, doc_kind, 1L)
+      let mut rendered_chars = 0L
+      let mut rendered_utf16 = 0L
+      let mut rendered_bytes = 0L
+      if @fs.exists(wiki_path) {
+        let md : String = @fs.read_text(wiki_path)
+        let mut count = 0L
+        for _c in md {
+          count += 1L
+        }
+        rendered_chars = count
+        rendered_utf16 = md.length().to_int64()
+        rendered_bytes = @fs.file_size(wiki_path)
+      }
+      let outcome = match outcome_map.get(pid) {
+        Some(s) => s
+        None => "unknown"
+      }
+      let evidence = match evidence_map.get(pid) {
+        Some(v) => v
+        None => Json::null()
+      }
+      let citations = match citation_map.get(pid) {
+        Some(v) => v
+        None => Json::null()
+      }
+      let wall_ms = ev.page_ms.get(pid)
+      match wall_ms {
+        Some(ms) => page_wall_values.push(ms)
+        None => ()
+      }
+      let page_retries : Map[String, Json] = Map([])
+      for pair in ev.retry_events {
+        let (retry_page, retry_class) = pair
+        if retry_page == pid {
+          let prev = match page_retries.get(retry_class) {
+            Some(Json::Number(d, ..)) => d.to_int64()
+            _ => 0L
+          }
+          page_retries[retry_class] = jn(prev + 1L)
+        }
+      }
+      let page_warnings : Array[Json] = []
+      let prefix = pid + ":"
+      for w in warning_strings {
+        if w.has_prefix(prefix) {
+          page_warnings.push(js(w))
+        }
+      }
+      page_records.push(
+        jo([
+          ("page_id", js(pid)),
+          ("tree_path", js(wiki_rel)),
+          ("doc_kind", js(doc_kind)),
+          ("reported_status", js(outcome)),
+          ("rendered_chars", jn(rendered_chars)),
+          ("rendered_utf16_units", jn(rendered_utf16)),
+          ("rendered_utf8_bytes", jn(rendered_bytes)),
+          ("evidence", evidence),
+          ("wall_ms", jopt_int(wall_ms)),
+          ("retry_classes", Json::object(page_retries)),
+          ("citations", citations),
+          ("warnings", Json::array(page_warnings)),
+        ]),
+      )
+    }
+  }
+  // Include failed/withheld pages that have no IR sidecar.
+  for item in page_outcomes {
+    match jstr(item, "page_id") {
+      Some(pid) =>
+        match page_ids_seen.get(pid) {
+          Some(_) => ()
+          None => {
+            let outcome = jstr_or(item, "status", "unknown")
+            let wall_ms = ev.page_ms.get(pid)
+            match wall_ms {
+              Some(ms) => page_wall_values.push(ms)
+              None => ()
+            }
+            page_records.push(
+              jo([
+                ("page_id", js(pid)),
+                ("tree_path", jnull()),
+                ("doc_kind", js("unknown")),
+                ("reported_status", js(outcome)),
+                ("rendered_chars", jn(0L)),
+                ("rendered_utf16_units", jn(0L)),
+                ("rendered_utf8_bytes", jn(0L)),
+                ("evidence", jnull()),
+                ("wall_ms", jopt_int(wall_ms)),
+                ("retry_classes", Json::object(Map([]))),
+                ("citations", jnull()),
+                ("warnings", Json::array([])),
+              ]),
+            )
+          }
+        }
+      None => ()
+    }
+  }
+  let doc_kind_json : Map[String, Json] = Map([])
+  for k, v in doc_kind_counts {
+    doc_kind_json[k] = jn(v)
+  }
+  let pages_by_doc_kind_json = Json::object(doc_kind_json)
+  // ---------------------------------------------------------------------
+  // Usage / budget / reliability aggregates.
+  // ---------------------------------------------------------------------
+  let input_tokens = jint_or(report_usage, "input_tokens", 0L)
+  let output_tokens = jint_or(report_usage, "output_tokens", 0L)
+  let total_tokens = input_tokens + output_tokens
+  let estimated_cost_micros = jint_or(report_usage, "estimated_cost_micros", 0L)
+  let committed_cost_cents = jint_or(
+    report_usage_accounting,
+    "committed_cost_cents",
+    0L,
+  )
+  let max_tokens_cap = parse_i64_opt(option_opt(opts, "--max-tokens-cap"))
+  let budget_utilization_bps = match max_tokens_cap {
+    Some(cap) =>
+      if cap > 0L {
+        jn(total_tokens * 10_000L / cap)
+      } else {
+        jnull()
+      }
+    None => jnull()
+  }
+  let output_share_bps = if total_tokens > 0L {
+    jn(output_tokens * 10_000L / total_tokens)
+  } else {
+    jnull()
+  }
+  let written_pages = jarr(report_pages, "written").length().to_int64()
+  let planned_pages = jarr(report_pages, "planned").length().to_int64()
+  let failed_pages_report = jarr(report_pages, "failed").length().to_int64()
+  let retry_by_class_json : Map[String, Json] = Map([])
+  for k, v in ev.retry_class_counts {
+    retry_by_class_json[k] = jn(v)
+  }
+  let retry_pages_seen : Map[String, Bool] = Map([])
+  for pair in ev.retry_events {
+    let (retry_page, _retry_class) = pair
+    retry_pages_seen[retry_page] = true
+  }
+  let retry_pages_json : Array[Json] = []
+  for k, _v in retry_pages_seen {
+    retry_pages_json.push(js(k))
+  }
+  let mut retry_total = 0L
+  let mut truncated_events = 0L
+  let mut malformed_events = 0L
+  let mut invalid_ref_events = 0L
+  let mut validation_failed_events = 0L
+  let mut network_retry_events = 0L
+  let mut other_retry_events = 0L
+  for k, v in ev.retry_class_counts {
+    retry_total += v
+    if k == "truncated-output" {
+      truncated_events += v
+    } else if k == "malformed-json" {
+      malformed_events += v
+    } else if k == "invalid-references" {
+      invalid_ref_events += v
+    } else if k == "validation-failed" {
+      validation_failed_events += v
+    } else if k.has_prefix("retryable_") {
+      network_retry_events += v
+    } else {
+      other_retry_events += v
+    }
+  }
+  // ---------------------------------------------------------------------
+  // Performance aggregates.
+  // ---------------------------------------------------------------------
+  let total_elapsed_ms = ev.total_elapsed_ms()
+  let index_export_ms = ev.index_export_ms()
+  let phase_sum_ms = ev.phase_sum_ms()
+  let unattributed_ms = match total_elapsed_ms {
+    Some(total) => {
+      let index_ms = match index_export_ms {
+        Some(v) => v
+        None => 0L
+      }
+      let rest = total - phase_sum_ms - index_ms
+      if rest < 0L {
+        Some(0L)
+      } else {
+        Some(rest)
+      }
+    }
+    None => None
+  }
+  let generate_ms = ev.phase_ms.get("generate")
+  let mut page_wall_total = 0L
+  for v in page_wall_values {
+    page_wall_total += v
+  }
+  let page_wall_count = page_wall_values.length().to_int64()
+  let page_wall_avg = if page_wall_count > 0L {
+    page_wall_total / page_wall_count
+  } else {
+    0L
+  }
+  let mut page_wall_max = 0L
+  for v in page_wall_values {
+    if v > page_wall_max {
+      page_wall_max = v
+    }
+  }
+  let phases_json : Map[String, Json] = Map([])
+  for stage in ev.phase_order {
+    let ms = match ev.phase_ms.get(stage) {
+      Some(v) => v
+      None => 0L
+    }
+    phases_json[stage] = jn(ms)
+  }
+  let generate_tokens_per_second = match generate_ms {
+    Some(ms) => rate_per_second_x100(total_tokens, ms)
+    None => jnull()
+  }
+  let generate_output_tokens_per_second = match generate_ms {
+    Some(ms) => rate_per_second_x100(output_tokens, ms)
+    None => jnull()
+  }
+  let generate_pages_per_minute = match generate_ms {
+    Some(ms) => per_minute_x100(written_pages, ms)
+    None => jnull()
+  }
+  // ---------------------------------------------------------------------
+  // Configuration / source / session metadata.
+  // ---------------------------------------------------------------------
+  let planning = match option_opt(opts, "--planning") {
+    Some(v) => v
+    None =>
+      match jget(report, "editorial_planning") {
+        Some(_) => "llm"
+        None => "deterministic"
+      }
+  }
+  let source_links = option_or(opts, "--source-links", citation_mode)
+  let cache = option_or(opts, "--cache", "unknown")
+  let strict_quality = parse_bool_opt(option_opt(opts, "--strict-quality"))
+  let provider_max_output_tokens = match option_opt(
+    opts,
+    "--provider-max-output-tokens",
+  ) {
+    Some(v) => if v == "unknown" || v == "0" { None } else { parse_i64(v) }
+    None => None
+  }
+  let max_output_tokens_requested = parse_i64_opt(
+    option_opt(opts, "--max-output-tokens"),
+  )
+  let average_output_vs_requested_bps = match max_output_tokens_requested {
+    Some(requested) =>
+      if requested > 0L && written_pages > 0L {
+        jn(output_tokens * 10_000L / (written_pages * requested))
+      } else {
+        jnull()
+      }
+    None => jnull()
+  }
+  let pricing_configured = match jget(report, "pricing") {
+    Some(v) => !is_json_null(v)
+    None => false
+  }
+  let session_cap = parse_i64_opt(option_opt(opts, "--session-cap-tokens"))
+  let session_before = parse_i64_opt(
+    option_opt(opts, "--session-spent-before-tokens"),
+  )
+  let session_after = parse_i64_opt(
+    option_opt(opts, "--session-spent-after-tokens"),
+  )
+  let budget_session = match session_cap {
+    Some(cap) => {
+      let remaining = match session_after {
+        Some(after) => {
+          let rest = cap - after
+          if rest < 0L {
+            jn(0L)
+          } else {
+            jn(rest)
+          }
+        }
+        None => jnull()
+      }
+      jo([
+        ("cap_tokens", jn(cap)),
+        ("spent_before_tokens", jopt_int(session_before)),
+        ("spent_after_tokens", jopt_int(session_after)),
+        ("remaining_after_tokens", remaining),
+      ])
+    }
+    None => jnull()
+  }
+  let report_commit = jget_or_null(report, "commit")
+  let report_commit_reason = jstr(report, "commit_reason")
+  let exit_status = ev.exit_status
+  let pages_accepted = match ev.pages_accepted {
+    Some(v) => Some(v)
+    None => Some(written_pages)
+  }
+  let pages_failed = match ev.pages_failed {
+    Some(v) => Some(v)
+    None => Some(failed_pages_report)
+  }
+  let pages_total_metric = ev.metric_values.get("pages_total")
+  let chunks_built = ev.chunks_built
+  let run_command = match ev.command {
+    Some(v) => v
+    None => "generate"
+  }
+  let validation_report_json = jo([
+    ("report", report_validation),
+    ("warnings", report_warnings_json),
+    ("warning_groups", report_warning_groups),
+    ("errors", report_errors_json),
+    ("plain_validate_exit", jget_or_null(validation_cli, "plain_validate_exit")),
+    (
+      "strict_validate_exit",
+      jget_or_null(validation_cli, "strict_validate_exit"),
+    ),
+    ("plain_errors", jget_or_null(validation_cli, "plain_errors")),
+    ("strict_errors", jget_or_null(validation_cli, "strict_errors")),
+  ])
+  let record = jo([
+    ("schema_version", jn(1L)),
+    ("recorded_at", js(iso_utc(now_ms))),
+    ("recorded_at_unix_ms", jn(now_ms)),
+    ("label", js(option_or(opts, "--label", "unnamed"))),
+    (
+      "run",
+      jo([
+        ("id", js(jstr_or(report, "run_id", "moonwiki-cli"))),
+        ("command", js(run_command)),
+        ("exit_status", jopt_int(exit_status)),
+        ("tool_version", js(jstr_or(report, "tool_version", "unknown"))),
+        ("tool_commit", jopt_str(tool_commit)),
+        ("prompt_version", jopt_str(state_prompt_version)),
+        ("plan_hash", jopt_str(state_plan_hash)),
+        ("generation_policy_hash", jopt_str(state_policy_hash)),
+        ("state_complete", jopt_bool(state_complete)),
+        ("report_hash", js(jstr_or(report, "report_hash", "unknown"))),
+        ("generated_at", js(jstr_or(report, "generated_at", "unknown"))),
+        ("partial", jb(jbool_or(report, "partial", false))),
+        ("cost_capped", jb(jbool_or(report, "cost_capped", false))),
+        ("planned_pages", jn(planned_pages)),
+        ("written_pages", jn(written_pages)),
+        ("failed_pages", jn(failed_pages_report)),
+        ("accepted_pages", jopt_int(pages_accepted)),
+        ("pages_failed", jopt_int(pages_failed)),
+        ("pages_total_metric", jopt_int(pages_total_metric)),
+        ("chunks_built", jopt_int(chunks_built)),
+      ]),
+    ),
+    (
+      "configuration",
+      jo([
+        ("provider", js(jstr_or(report, "provider", "unknown"))),
+        ("model", js(jstr_or(report, "model", "unknown"))),
+        ("base_url", jopt_str(option_opt(opts, "--base-url"))),
+        ("language", js(jstr_or(report, "language", "unknown"))),
+        ("planning", js(planning)),
+        ("max_tokens_cap", jopt_int(max_tokens_cap)),
+        ("max_output_tokens_requested", jopt_int(max_output_tokens_requested)),
+        ("provider_max_output_tokens", jopt_int(provider_max_output_tokens)),
+        ("cache", js(cache)),
+        ("strict_quality", jopt_bool(strict_quality)),
+        ("source_links", js(source_links)),
+        ("output_format", js("json")),
+        ("citation_policy_mode", js(citation_mode)),
+        ("output_dir_depth", jopt_int(output_dir_depth)),
+        ("min_source_citation_ratio_bps", jopt_int(citation_min_ratio)),
+        ("pricing_configured", jb(pricing_configured)),
+      ]),
+    ),
+    (
+      "source",
+      jo([
+        ("name", jopt_str(option_opt(opts, "--source-name"))),
+        ("kind", jopt_str(option_opt(opts, "--source-kind"))),
+        ("git_head", jopt_str(option_opt(opts, "--source-git-head"))),
+        ("report_commit", report_commit),
+        ("commit_reason", jopt_str(report_commit_reason)),
+        ("snapshot_id", js(jstr_or(report, "snapshot_id", "unknown"))),
+        ("os", jopt_str(option_opt(opts, "--os"))),
+        ("arch", jopt_str(option_opt(opts, "--arch"))),
+      ]),
+    ),
+    (
+      "workload",
+      jo([
+        ("eligible_files", jn(jint_or(report_coverage, "eligible", 0L))),
+        ("analyzed_files", jn(jint_or(report_coverage, "analyzed", 0L))),
+        ("skipped_files", jn(jint_or(report_coverage, "skipped", 0L))),
+        ("uncovered_files", jn(jint_or(report_coverage, "uncovered", 0L))),
+        ("indexed_files", jn(jint_or(report_coverage, "indexed", 0L))),
+        ("documented_files", jn(jint_or(report_coverage, "documented", 0L))),
+        (
+          "uncovered_file_count",
+          jn(jarr(report_coverage, "uncovered_files").length().to_int64()),
+        ),
+        (
+          "skipped_reasons",
+          jget_or_null(report_coverage, "skipped_reasons"),
+        ),
+        ("scope_contracted", jb(jbool_or(report, "scope_contracted", false))),
+        ("deep_packages", jn(jarr(report, "deep_packages").length().to_int64())),
+        ("thin_packages", jn(jarr(report, "thin_packages").length().to_int64())),
+        (
+          "listed_packages",
+          jn(jarr(report, "listed_packages").length().to_int64()),
+        ),
+        (
+          "package_visibility_bps",
+          jn(jint_or(report_package_visibility, "percent_bps", 0L)),
+        ),
+        (
+          "sensitive_findings",
+          jn(jint_or(report_sensitive, "findings", 0L)),
+        ),
+        ("pages_by_doc_kind", pages_by_doc_kind_json),
+      ]),
+    ),
+    (
+      "usage",
+      jo([
+        ("input_tokens", jn(input_tokens)),
+        ("output_tokens", jn(output_tokens)),
+        ("total_tokens", jn(total_tokens)),
+        ("estimated_cost_micros", jn(estimated_cost_micros)),
+        ("committed_cost_cents", jn(committed_cost_cents)),
+        ("token_scope", js("run_total")),
+        ("budget_utilization_bps", budget_utilization_bps),
+        ("output_share_bps", output_share_bps),
+        (
+          "average_input_tokens_per_written_page",
+          avg_x100(input_tokens, written_pages),
+        ),
+        (
+          "average_total_tokens_per_written_page",
+          avg_x100(total_tokens, written_pages),
+        ),
+        (
+          "average_output_tokens_per_written_page",
+          avg_x100(output_tokens, written_pages),
+        ),
+        ("average_output_vs_requested_bps", average_output_vs_requested_bps),
+        ("usage_accounting", report_usage_accounting),
+      ]),
+    ),
+    ("budget_session", budget_session),
+    (
+      "reliability",
+      jo([
+        ("retry_events", jn(retry_total)),
+        ("retry_by_class", Json::object(retry_by_class_json)),
+        ("pages_with_retries", Json::array(retry_pages_json)),
+        ("truncated_output_events", jn(truncated_events)),
+        ("malformed_json_events", jn(malformed_events)),
+        ("invalid_references_events", jn(invalid_ref_events)),
+        ("validation_failed_events", jn(validation_failed_events)),
+        ("network_retryable_events", jn(network_retry_events)),
+        ("other_retry_events", jn(other_retry_events)),
+        (
+          "unknown_attempts",
+          jn(jint_or(report_usage_accounting, "unknown_attempts", 0L)),
+        ),
+      ]),
+    ),
+    (
+      "performance",
+      jo([
+        ("total_elapsed_ms", jopt_int(total_elapsed_ms)),
+        ("phases_ms", Json::object(phases_json)),
+        ("index_export_ms", jopt_int(index_export_ms)),
+        ("unattributed_ms", jopt_int(unattributed_ms)),
+        ("pages_wall_ms_total", jn(page_wall_total)),
+        ("pages_wall_ms_avg", jn(page_wall_avg)),
+        ("pages_wall_ms_max", jn(page_wall_max)),
+        ("generate_phase_tokens_per_second", generate_tokens_per_second),
+        (
+          "generate_phase_output_tokens_per_second",
+          generate_output_tokens_per_second,
+        ),
+        ("generate_phase_pages_per_minute", generate_pages_per_minute),
+      ]),
+    ),
+    ("pages", Json::array(page_records)),
+    ("validation", validation_report_json),
+    (
+      "quality",
+      jo([
+        ("citation_quality", report_quality),
+        ("package_visibility", report_package_visibility),
+        ("symbols", report_symbols),
+        ("sensitive_scan", report_sensitive),
+      ]),
+    ),
+    ("notes", Json::array(notes.map(js))),
+  ])
+  let line = record.stringify() + "\n"
+  match option_opt(opts, "--append") {
+    Some(path) => {
+      @fs.write_text(path, line, append=true)
+      println("appended record to " + path)
+    }
+    None => println(record.stringify())
+  }
+}

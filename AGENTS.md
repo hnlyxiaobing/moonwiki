@@ -60,3 +60,4 @@ MoonBit 实现的命令行工具：输入 Git 仓库或非 Git 本地目录 → 
   - release 归档在 POSIX 上必须 `chmod +x` 暂存文件（`copy_file` 不保留可执行位），否则自检 `cannot run .../mw`。
   - 编辑 `docs/` 请先读 `docs/README.md` 的职责约定；规范级变更走 ADR（`docs/decisions.md`）+ 基线版本同步，状态/证据只维护 `docs/project-status.md`，不得把未实现写成现状。
   - 项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`。
+  - 真实模型运行记录：每次获授权真实模型运行后，必须用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 追加结构化记录（schema/字段口径见 `benchmarks/real_model_runs.schema.json`）；记录配置、预算与 token/费用口径、阶段/逐页耗时、重试/扣留、校验/引用/覆盖等，不记录凭据、只追加不覆盖；该 ledger 是后续预算与性能优化任务的数据源。

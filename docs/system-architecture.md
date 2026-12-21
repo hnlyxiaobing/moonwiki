@@ -609,7 +609,7 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：v0.1 发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | 离线交付物/0.1.8 mooncakes 已发布（2026-12-21，checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`）；**验收门禁未闭环**：真实 3 仓库基准/质量报告未执行，GitHub Release 附件/标签待授权（ADR-022/023/024 已随 0.1.8 发布但真实基准未验证） |
+| M4：v0.1 发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | 离线交付物/0.1.8 mooncakes 已发布（2026-12-21，checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`）；**验收门禁未闭环**：真实 3 仓库基准/质量报告未执行，v0.1.8 tag 与三平台 GitHub Release 已发布（2026-12-21，run 50751211330 全部成功；ADR-022/023/024 已随 0.1.8 发布但真实基准未验证） |
 | M5：后续演进 | VS Code 插件、可选 embedding、更多 provider、解析增强；再评估 MCP/多仓库 | 未开始（仅部分适配器脚手架） |
 
 ---
@@ -630,7 +630,7 @@ flowchart LR
 | BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；embedding/hybrid v0.2 |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
-| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.1.8 mooncakes 已发布，GitHub Release 二进制附件待发布，macOS arm64 本地复核待做 |
+| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.1.8 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify 通过），macOS arm64 本地人工复核待做 |
 | 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified` |
 | VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 未实现（v0.2） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |

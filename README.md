@@ -73,13 +73,13 @@ src/
 若 Releases 页面暂无附件，可直接使用下方 Mooncakes 安装；发布与附件状态见 [项目状态](docs/project-status.md)。
 
 ```bash
-# macOS / Linux 示例：最新已发布版本 0.1.8；GitHub Releases 的 0.1.8 归档尚未上传（推送 v0.1.8 tag 会自动发布）
+# macOS / Linux 示例：最新已发布版本 0.1.8；GitHub Releases 的 0.1.8 三平台归档与 SHA256SUMS 已上传
 sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf mw-0.1.8-linux-x86_64.tar.gz
 ./mw version
 ```
 
-> 当前版本 `0.1.8`（ADR-022/023/024 生成体验收敛、opt-in 编辑规划、契约对齐/语言一致性与受限恢复）已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`；上一版本 `0.1.7` 于 2026-12-21 发布并含 ADR-012～020 P1 收敛与文档基线重基线，`0.1.6` 于 2026-12-16 发布；校验和记录在 [项目状态](docs/project-status.md) §1）；GitHub Releases 侧二进制归档仍需推送 `v0.1.8` tag 由 release workflow 自动构建与发布（见 [运行与发布维护](docs/operations-and-release.md) §6）。
+> 当前版本 `0.1.8`（ADR-022/023/024 生成体验收敛、opt-in 编辑规划、契约对齐/语言一致性与受限恢复）已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`；上一版本 `0.1.7` 于 2026-12-21 发布并含 ADR-012～020 P1 收敛与文档基线重基线，`0.1.6` 于 2026-12-16 发布；校验和记录在 [项目状态](docs/project-status.md) §1）；GitHub Release v0.1.8 已由 release workflow 自动构建并上传三平台归档与 SHA256SUMS（2026-12-21，run 50751211330 全部成功；见 [运行与发布维护](docs/operations-and-release.md) §6）。
 
 > macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持  
 > Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见  
@@ -334,9 +334,9 @@ moon bench
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成 |
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；代理/CA 的真实网络分支仍未验证 |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
-| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.8 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，2026-12-21；0.1.8 含 ADR-022/023/024，2026-12-21）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
+| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.8 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，2026-12-21；0.1.8 含 ADR-022/023/024，2026-12-21）；v0.1.8 tag 与三平台 GitHub Release 已发布（2026-12-21）；详见项目状态 |
 | 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目）、ADR-022 生成体验收敛（契约驱动输出预算/能力声明/逐页有界恢复/信任与完整性分级）、ADR-023 opt-in 编辑规划（候选知识单元选择/确定性展开与持久复用/失败回退）、ADR-024 契约对齐/受限规范化/语言一致性（块字段单一真源/`paragraph.evidence_ids`→`claim` 受限规范化/`--lang` 提示词/内容无关诊断） | P0/P1、ADR-022/023/024 已实现并随 0.1.8 发布；L4 离线基准与阈值门禁已完成；真实模型已完成有限验证（ADR-024 复跑见 project-status §4），3 仓库基准、真实 provider 恢复率与 G-MODEL 并发待授权/另立 ADR，详见 [项目状态](docs/project-status.md) |
-| 下一步 | GitHub Release 标签/附件发布（推送 tag 自动上传；三平台构建 dry run 已通过）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
+| 下一步 | L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证
 

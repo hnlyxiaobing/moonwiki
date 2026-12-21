@@ -4,7 +4,7 @@
 
 ## 1. 快照
 
-- 版本：`moon.mod` / `CLI_VERSION` = **0.1.8**（ADR-022 生成体验收敛 + ADR-023 opt-in 编辑规划 + ADR-024 契约对齐/受限规范化/语言一致性），已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`）；上一版本 `0.1.7` 于 2026-12-21 发布（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`），`0.1.6` 于 2026-12-16 发布（checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）；尚未打 tag/上传 GitHub Release 附件。
+- 版本：`moon.mod` / `CLI_VERSION` = **0.1.8**（ADR-022 生成体验收敛 + ADR-023 opt-in 编辑规划 + ADR-024 契约对齐/受限规范化/语言一致性），已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`）；上一版本 `0.1.7` 于 2026-12-21 发布（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`），`0.1.6` 于 2026-12-16 发布（checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）；v0.1.8 annotated tag 已推送，GitHub Release v0.1.8 已发布（2026-12-21，release.yml run 50751211330 全部成功；三平台归档 + SHA256SUMS，SHA256SUMS 与各 asset digest 一致）；main CI run 50751184722 success。
 - 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **2029 passed / 0 failed**（ADR-024 新增/迁移测试后；ADR-022/023 时为 2020）。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`，ADR-022 后实测）：
   - 默认 auto（18 页上限）：exit 0（auto 上限收缩不再因未传 `--allow-partial` 返回 4，见 ADR-022）；`eligible_files=697`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*`）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
@@ -14,10 +14,10 @@
 - ADR-023 受限 LLM 编辑规划（2026-12-21，已随 0.1.8 发布，opt-in `--planning llm`）：默认 deterministic 的 10/18/25 auto 档位与非 LLM 报告字节/hash 不变；llm 模式一次有界规划调用只让模型对系统候选知识单元 `unit_id` 做 include/merge_into/omit 选择（围栏元数据、无源码/README 正文、候选≤60、输出≤2048、严格 JSON/大小/决策数有界），系统校验/规范化/确定性展开并保持薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；规划调用先 reserve/settle、计入 usage/预算，失败/截断/无效/预算不足回退确定性并告警（仅取消中止）；接受/复用计划写 `.moonwiki/plan.json` 按结构键+模型+prompt 版本复用（无变化更新 0 模型调用），`--replan` 或结构变化才重规划；`--dry-run` 不调用模型；`report.json` 仅 llm 输出 additive `editorial_planning`（不入 report_hash）；详见 §2/§4 与 ADR-023。
 - ADR-024 契约对齐/受限规范化/语言一致性（2026-12-21，已随 0.1.8 发布）：`core:document` canonical block field table 同时驱动严格解析器与提示词字段指南（whitebox 测试锁住与 `PAGE_IR_SCHEMA`/解析器一致）；`PAGE_JSON_SYSTEM_PROMPT` 矛盾规则修正且页面请求附带逐块字段表；`parse_json_recovering` 仅把精确非空合法 `paragraph.evidence_ids` 规范化为 `claim(fact)` 并记 `schema-normalized` warning（其他未知字段/非法形状仍拒绝，严格入口不变）；`--lang` 进入 `page_json_style_constraint` 与 `required_sections_for_language`/锚定章节/示例；`malformed-json` 输出内容无关字段级诊断（`DocumentError::diagnostic_code`）并驱动定向修复；预算系数/阈值保持 ADR-022 不变（P3A）；详见 §2/§4 与 ADR-024。
 - 真实模型有限验证（2026-12-21，用户授权，`deepseek-chat` / `openai-compatible`，未输出/未记录凭据）：已对编辑规划与单页生成做隔离夹具验证（详见 §4）；真实模型编辑规划 3/3 accepted、0 rejected，复用一个真实 plan 的 8192 输出预算跑出 2 pages accepted/0 failed + 非 strict validate exit 0 + 引用审计 56/56 有效；默认 5000 与 3072 预算观察到 malformed-json/截断扣留；严格 `--strict` 因 `contract_too_short`（5674 < 8000 chars）exit 6；ADR-024 修复后同夹具 fresh 复跑（§4）：en/zh 各 3 accepted/0 failed、0 malformed-json、英文正文生效、en strict validate exit 0，zh strict 仍因 compact 估算下 `contract_too_short` exit 6；完整 L4 真实 3 仓库基准、成本分布与大规模质量统计仍 `unverified`。
-- P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；已按用户授权做有限真实模型验证（见 §4）；L4 真实 3 仓库基准/GitHub Release 附件仍未执行。
+- P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；已按用户授权做有限真实模型验证（见 §4）；L4 真实 3 仓库基准仍未执行（GitHub Release v0.1.8 与三平台归档已发布，见 §4）。
 - 文档基线（2026-12-21，ADR-021/022/023/024）：[product-spec.md](product-spec.md) v1.4 与 [system-architecture.md](system-architecture.md) v2.4 已受控更新；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
-- 发布（2026-12-21）：最新已发布版本 0.1.8；`moon publish` 返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.8` checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.8` 安装成功；`moon run src/mw -- version` 输出 `moonwiki 0.1.8`；0.1.7（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`）为上一版本；0.1.8 已发布到 mooncakes，尚未打 tag/上传 GitHub Release 附件。
-- 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
+- 发布（2026-12-21）：最新已发布版本 0.1.8；`moon publish` 返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.8` checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.8` 安装成功；`moon run src/mw -- version` 输出 `moonwiki 0.1.8`；0.1.7（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`）为上一版本；0.1.8 已发布到 mooncakes；v0.1.8 annotated tag 已推送到 origin，GitHub Release v0.1.8 已发布（https://github.com/hnlyxiaobing/moonwiki/releases/tag/v0.1.8；资产：mw-0.1.8-windows-x86_64.zip、mw-0.1.8-macos-arm64.tar.gz、mw-0.1.8-linux-x86_64.tar.gz、SHA256SUMS；release.yml run 50751211330 全部成功）。
+- 工作树在发布与文档同步后保持干净；外部 repowiki 自动提交 `cfe38ba`（其 `repowiki-metadata.json` 2,471,207 字节超出 inventory 2MiB 单文件上限、导致自测门禁失败）已通过 `git revert` 提交 `4f8efbb` 撤销（不改写历史），发布标签 `v0.1.8` 指向 `4f8efbb`；CI main 与 Release workflow 均通过。
 
 ## 2. 已实现能力
 
@@ -95,6 +95,8 @@
 - Run B（`--planning deterministic --lang zh --max-output-tokens 8192`，fresh cwd）：exit 0、`pages_accepted=3/pages_failed=0`、`partial=false`；usage input 9988 / output 11662（合计 21,650）；一次 provider 超时后 `model.retry`（`class=retryable_timeout`）自动重试成功，**0 次 malformed-json、0 次 schema-normalized、0 次扣留**；引用审计 207/207 valid（10000 bps），源码引用占比 `ratio_bps=8405`，diagrams 10/10；alpha 页 `incomplete-content accepted (advisory): contract_too_short x1`（5839 < 8000，compact 估算仍生效，P3A 保持 ADR-022 口径）；`mw validate` 非 strict exit 0、`--strict` exit 6（`architecture/packages/alpha/alpha.md: page body has 5839 chars, minimum for architecture is 8000`）。
 - 结论（有限样本）：修正系统提示与严格 schema 的矛盾并下发字段表后，两轮共 6 页生成均未再出现 `paragraph.evidence_ids` 触发的 `malformed-json`（旧轮次多轮复现的根因被消除）；`--lang en` 正文语言生效且 strict validate 通过；未观察到 `schema-normalized` 说明模型在修正后的提示下遵循字段表，受限规范化路径由 L0/L1 与端到端离线测试覆盖；zh 的 `contract_too_short`/strict 差异仍是 ADR-022 compact 估算（P3A 本次不改）。单模型单夹具 2 轮 6 页不构成通过率/质量统计，完整 3 仓库 L4、成本与多 provider 分布仍 `unverified`。
 
+- 发布流水线（2026-12-21）：`v0.1.8` annotated tag 推送到 origin 后触发 `.github/workflows/release.yml` run 50751211330，build-linux-x86_64 / build-windows-x86_64 / build-macos-arm64 / checksums / publish-github-release 全部 success；GitHub Release `v0.1.8` 已发布三平台归档 + `SHA256SUMS`（`SHA256SUMS` 内容与 GitHub asset digest 一致：macOS `f344f754...`、Windows `b9997175...`、Linux `fa002025...`）；main push CI run 50751184722 success。
+
 **既有离线证据（2026-12-15～17，仍有效）**
 
 - ADR-010 引用验收夹具（现随 ADR-013/014/015/019 更新期望）：app CLI 直跑与 replay 逐字节一致、4 个 `citation_*` 审计负例、markdown 退役 exit 2、旧协议 state 门。
@@ -150,7 +152,7 @@
 
 - 本轮未删除或弱化既有断言；因规格变化（C2 系统图、厚包拆页、文档标题切块、C0 语言归一、源码占比门禁、commit 缺失值、其他模块索引/报告字段、`cjk_bigrams` 默认行为）迁移了若干夹具/精确期望，均按对应 ADR 注释说明；ADR-022 又按新规格迁移了“首错截断即扣留/每页仅一次调用/默认契约全阻断/默认源码占比 exit 6/auto 收缩 exit 4”相关夹具，并保留 `--strict-quality`、`validate --strict`、壳页阻断与持续截断有界回归。
 - `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页/输出预算派生公式描述保留为历史裁决；现行规范以 [product-spec.md](product-spec.md) v1.4、[system-architecture.md](system-architecture.md) v2.4（ADR-021/022/023/024 基线）与 [wiki-generation-design.md](wiki-generation-design.md) 为准。ADR-023/024 未删除或弱化既有断言，仅新增测试、受限规范化与 additive 字段/行为。
-- `src/eval` 离线 bench 夹具与阈值未下调；当前版本 0.1.8 已发布到 mooncakes（2026-12-21，checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`），上一版本 0.1.7；0.1.8 尚未打 tag/建 GitHub Release。
+- `src/eval` 离线 bench 夹具与阈值未下调；当前版本 0.1.8 已发布到 mooncakes（2026-12-21，checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`），上一版本 0.1.7；0.1.8 已打 annotated tag v0.1.8 并发布 GitHub Release（2026-12-21，release.yml run 50751211330）。
 
 ## 6. 未验证（unverified）
 
@@ -163,7 +165,7 @@
 - G-MODEL 并发（当前 BLOCKED，无实现/数据）；跨 update 累计成本/外层预算；真实 provider 失败尝试的账单金额与 unknown 占比。
 - ADR-023 编辑规划已做有限真实模型验证（§4）：3 次规划调用（24 候选 Monorepo + 3 包夹具×2）全部 accepted、0 rejected，模型遵守闭集 JSON/候选 id，`suggested_page_count` 为 19/1 且与 selected 一致，夹具 llm 选择 1 深页并列出 2 包（deterministic 为 3 深页），真实 `.moonwiki/plan.json` 复用与无变化 update 0 调用已验证；但真实模型的选择质量/精度、跨仓库稳定性、回退率分布、规划成本、是否值得未来默认启用以及更大队列/长 prompt 下的服从性仍 `unverified`。
 - 模型响应缓存真实跨运行命中率、磁盘占用/清理策略与成本收益；Windows 当前用户 ACL 的实机审计；真实 provider 下的缓存命中与损坏恢复（离线 L0/L1 已覆盖，真实模型未测）。
-- 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.8 二进制归档；macOS arm64 本地复核。
+- 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；macOS arm64 本地人工复核（CI clean-env verify 已通过）。
 - 符号抽取语法子集之外的复杂语法（宏/多行声明/条件编译）与真实大型 JS/TS 仓库覆盖率；CJK 检索人工相关性质量。
 
 ## 7. 下一步（按优先级）
@@ -172,4 +174,4 @@
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
 4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
-5. **发布收尾（需授权）**：0.1.8（ADR-022/023/024）已于 2026-12-21 发布到 mooncakes（checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`），最新已发布版本 0.1.8；剩余 tag/GitHub Release 三平台构建验证需授权；按 ADR-021/022/023/024 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。
+5. **发布收尾（需授权）**：0.1.8（ADR-022/023/024）已于 2026-12-21 发布到 mooncakes（checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`），最新已发布版本 0.1.8；v0.1.8 tag 与 GitHub Release 三平台归档已发布（run 50751211330）；后续真实基准/下一版本发布等需授权；按 ADR-021/022/023/024 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。

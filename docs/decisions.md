@@ -609,7 +609,7 @@ pub fn validate_rendered_citations(
 ## ADR-022：生成体验收敛——契约驱动输出预算、逐页有界恢复与信任/完整性分级（v0.1.8）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地（本轮实现；真实模型复跑仍 `unverified`）
+- **状态**：已采纳并落地（已随 v0.1.8 于 2026-12-21 发布到 mooncakes；真实模型完整基准仍 `unverified`）
 - **背景**：默认生成把三套互不校验的自动值叠在一起：`auto` 页数档位（10/18/25，按 eligible 文件数）、按 `DocKind` 基线 + `evidence_chars/8` 派生的单页输出预算、以及未声明模型能力时的保守占位 `max_output_tokens=2048`。派生值再与占位值取 min，等于用 2048 token 去完成需要数千至万 token 的严格 PageJson 页面（ADR-012 §A 的目标字数 + JSON/引用/图开销）：`FinishReason::Length` 默认发生，页面被扣留为 `truncated-output`，网络重试不覆盖截断，下一相同请求继续失败；全页失败 exit 7 不发布，聚合源码引用占比门禁（ADR-017）在花完费用后以 exit 6 阻止全部已接受页面发布；auto 页数收缩在未传 `--allow-partial` 时连 `--dry-run` 也 exit 4。用户必须记住隐藏参数 `--max-output-tokens` 才能避免默认失败。
 - **第一性原理与裁定**：
   - **预算必须从任务反推并有可行性边界**：请求供给（输出 token 上限）不得小于任务需求（页面契约的必需产出）；未知模型能力不是低能力，不能用占位值暗中夹取。
@@ -636,16 +636,16 @@ pub fn validate_rendered_citations(
   - `--dry-run` 是只读预览：规划收缩（无论 auto 或显式上限）返回 exit 0 并打印计划/收缩 warning；其它参数/配置错误仍按原退出码。
 - **影响面与迁移**：
   - `src/core/document/{output_budget,validation,page_contract}.mbt` 及测试；`src/api/session/assembly_trusted.mbt`、`accessors.mbt`、`pkg.generated.mbti`；`src/cli/{args,user_config,assembly,exit_codes,commands,persist}.mbt`；`src/app/usecases/{dto,retry,generate,update}.mbt` 及新增共享自适应辅助；不修改 `api:spi@v2` 与 PageJson/IR/模板/frontmatter 产物字节（正常页在未触发 compact/修正时提示词保持兼容）。
-  - 规格变更：`product-spec.md` 升 v1.2、`system-architecture.md` 升 v2.2；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`；版本升 `0.1.8`（未发布，发布需授权）。
+  - 规格变更：`product-spec.md` 升 v1.2、`system-architecture.md` 升 v2.2；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`；版本升 `0.1.8`（2026-12-21 已发布到 mooncakes）。
   - 迁移测试：原 `truncated-output` 首错即扣留、默认完整契约阻断、默认源码占比阻断、auto 收缩 exit 4、dry-run exit 4 的断言按本 ADR 显式改写，并新增严格模式/恢复/软质量/能力配置回归；不得删除断言或用夹具规避。
 - **验收与不做**：
   - 验收：L0 输出预算/软硬分级/能力配置解析测试；L1 首错截断恢复、持续截断有界扣留、非法输出修正、软完整性发布、strict-quality 阻断、auto 收缩/dry-run exit 0、聚合门禁默认警告与 strict 阻断；`moon run scripts/gate.mbtx` PASS。真实 provider 下的恢复率、compact 质量与成本分布仍 `unverified`，不得用离线结果宣称。
   - 不做：不改 `api:spi@v2`；不改 PageJson schema/模板/引用渲染审计；不做真实网络/真实模型验收；不在本轮重构页数档位算法（auto 10/18/25 保留为兼容上限，价值驱动/预算驱动的联合规划留待后续 ADR）；不新增逐页渐进发布事务或跨 update 累计预算；不读取仓库配置的模型能力/价格（信任域不变）。
 
-## ADR-023：受限的 LLM 编辑规划——候选知识单元选择 + 确定性计划冻结与展开（v0.1.8 源码，未发布）
+## ADR-023：受限的 LLM 编辑规划——候选知识单元选择 + 确定性计划冻结与展开（v0.1.8）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地（`--planning llm` 为显式 opt-in；2026-12-21 已获用户授权完成有限 `deepseek-chat` 真实模型验证——规划调用 accepted/复用/无变化 0 调用与单页非 strict validate 通过，默认/低预算观察到 malformed-json/截断；完整真实模型质量/成本与大规模统计仍 `unverified`，证据见 [project-status.md](project-status.md) §4）
+- **状态**：已采纳并落地（已随 v0.1.8 于 2026-12-21 发布到 mooncakes；`--planning llm` 为显式 opt-in；2026-12-21 已获用户授权完成有限 `deepseek-chat` 真实模型验证——规划调用 accepted/复用/无变化 0 调用与单页非 strict validate 通过，默认/低预算观察到 malformed-json/截断；完整真实模型质量/成本与大规模统计仍 `unverified`，证据见 [project-status.md](project-status.md) §4）
 - **背景**：`--max-pages auto` 以 eligible 文件数硬分 10/18/25 档位，无法感知内容：大型单包或大量薄/边缘包会被统一截断或保留不重要的包页。用户要求让大模型先判断仓库大小与内容决定页数。直接让模型输出“14 页”或页面路径会破坏确定性、增量正确性、可见性与信任边界：模型不得拥有页面身份/路径/模板/预算/排序权；模型调用本身有成本与失败面；`--dry-run`/无变化更新必须保持零模型调用；已有 `moon test` 以 deterministic 模式为核心基线。
 - **对抗性审查要点（方案修订）**：
   1. **默认与成本同意**：不设隐式启用 LLM 规划的 `auto` 默认（会改变所有离线/回放调用序列并隐藏计费）；`--planning deterministic|llm`，默认 `deterministic`，保持既有 10/18/25 auto 档位与非 LLM 报告字节/hash 完全不变。`--planning llm` 是显式成本同意；`--dry-run` 永不调用模型（有匹配持久计划时可只读复用用于预览，否则跳过并告警）。
@@ -663,7 +663,7 @@ pub fn validate_rendered_citations(
   - `api:session` additive `with_planning`/`with_previous_editorial_plan`/`parse_editorial_plan_json`/`editorial_plan_to_json` 与三份报告序列化辅助；`cli` 新增 `--planning deterministic|llm`、`--replan`（generate/update），读取/忽略损坏的 `.moonwiki/plan.json`，在 generate/update 的发布事务中把接受/复用的计划作为 `.moonwiki/plan.json` 写入（state.json 仍是 terminal marker）。
   - 不新增仓库配置键；`planning` 不由 `.moonwiki.toml` 提供（仅 CLI）；模型/凭据信任域不变；不修改 `api:spi@v2` 与 PageJson/模板/引用产物。
 - **语义说明**：`merge_into` 仅表示不为该候选分配独立深页、由目标页与其他模块索引覆盖；当前不把源包内容注入目标页模板（避免跨包证据作用域扩大）；被合并包仍通过索引页可见。
-- **影响面与迁移**：新增 core/app/session/cli 模块与 `.mbti`；`moon.mod`/CLI 版本仍为 `0.1.8` 源码（未发布）。规格变更：`product-spec.md` 升 v1.3、`system-architecture.md` 升 v2.3；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。原有 deterministic 测试/报告/状态断言不迁移、不弱化（默认路径字节/hash 不变）；新增 L0/L1/CLI 测试覆盖候选/校验/环处理/展开/可见性/接受/回退/截断/dry-run/复用/结构变化重规划/`--replan`/plan.json 读写/报告 summary/确定性。
+- **影响面与迁移**：新增 core/app/session/cli 模块与 `.mbti`；`moon.mod`/CLI 版本 `0.1.8` 已于 2026-12-21 发布到 mooncakes。规格变更：`product-spec.md` 升 v1.3、`system-architecture.md` 升 v2.3；同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。原有 deterministic 测试/报告/状态断言不迁移、不弱化（默认路径字节/hash 不变）；新增 L0/L1/CLI 测试覆盖候选/校验/环处理/展开/可见性/接受/回退/截断/dry-run/复用/结构变化重规划/`--replan`/plan.json 读写/报告 summary/确定性。
 - **验收与不做**：
   - 验收：上述 L0/L1/CLI 回归通过；`moon run scripts/gate.mbtx` PASS；默认 deterministic 模式的 `moon test` 既有 2005+ 断言不弱化；`.moonwiki/plan.json` 不替代 state.json 的增量权威。
   - 不做：不做“默认自动启用 LLM 规划”（opt-in）；不做模型自由生成路径/HTML/标题/优先级；不做多轮规划修复重试或并发规划；不做把 merge 源包内容合并进目标页；不实现跨 update 预算累计或真实 provider 质量评估（真实模型规划质量/成本/服从性/回退率仍 `unverified`）。
@@ -671,7 +671,7 @@ pub fn validate_rendered_citations(
 ## ADR-024：提示词—解析契约对齐、受限 schema 规范化与输出语言一致性（product-spec v1.4 / system-architecture v2.4）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地（2026-12-21 用户审批 P0+P1B+P2+P3A+P4；真实复跑证据见 [project-status.md](project-status.md) §4）
+- **状态**：已采纳并落地（2026-12-21 用户审批 P0+P1B+P2+P3A+P4；已随 v0.1.8 于 2026-12-21 发布到 mooncakes，registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；真实复跑证据见 [project-status.md](project-status.md) §4）
 - **背景**：2026-12-21 授权的 `deepseek-chat` 真实模型有限验证暴露了三个系统性缺陷（详见 project-status §4）：
   1. **提示词与严格解析器矛盾**：`PAGE_JSON_SYSTEM_PROMPT` 规则 3 写“every other content block may carry evidence_ids”，而 `PAGE_IR_SCHEMA` / 严格解析器对 `paragraph` 只允许 `type,text`（`heading`/`toc` 也不允许 `evidence_ids`）。模型按提示词在 `paragraph` 输出 `evidence_ids`，被严格解析拒绝为 `malformed-json`，一次定向修正仍输出同形状，整页扣留；根因是提示词、schema 与解析器三处字段表不是同一真源。
   2. **`--lang` 未进入提示词**：`PAGE_JSON_STYLE_CONSTRAINT` 硬编码“Simplified Chinese”，必需章节标题与行号示例恒为中文，`options.language` 只作为 `ModelRequest.language` 元数据；真实 `--lang en` 仍产出中文页面。

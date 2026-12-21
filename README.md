@@ -6,7 +6,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 
 项目使用 [MoonBit](https://www.moonbitlang.com/) 编写，定位为可离线运行的命令行工具。生成结果直接落在文件系统中，因此可以提交、评审、在 CI 中 diff，也可以被编辑器与 Agent 复用。
 
-> **项目状态（v0.1.8 源码含 ADR-022/023/024 未发布；最新已发布 v0.1.7；P1 收敛已落地，2026-12-21）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**、**ADR-012 P0 收敛**、**ADR-013–ADR-020 P1 收敛**、**ADR-022 生成体验收敛**已完成：唯一发布协议 PageJson（当前 token `page-json@1+citation-render@1+structure@2`）+ 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门；P1 新增厚包拆页/`thin` 配置化、C2 系统图主图（真实证据锚定、`contract_missing_system_diagram`）、文档标题边界切块与符号/引用图报告、结构化两阶段摘要、源码引用占比 60% 门禁与 `validate --strict` 同口径、state `citation_policy`/`--source-links remote --source-base`/人工修改闭环/旧扁平布局告警、排除包“其他模块索引”与 `package_visibility.listed`、真实 `--scope changed`、非 Git 本地目录降级快照、预构建 BM25 索引/搜索 JSON 详情/CJK 分词、G-BULK 批量读取（400 文件 `index rebuild` 79–81s → ~1s）、C0 语言归一、`usage_accounting` 未知尝试记账；G-MODEL 并发按 ADR-019 记 BLOCKED。门禁 `moon run scripts/gate.mbtx` 通过（含依赖审计自测与 L4 离线基准阈值），测试数与最新证据、已知限制与 `unverified` 清单见 [项目状态](docs/project-status.md)；现行设计见 [生成设计](docs/wiki-generation-design.md)，裁决见 [decisions.md](docs/decisions.md)。ADR-022 新增：契约驱动输出预算（未知能力不再按 2048 硬上限）、可信用户配置 `model.max_output_tokens`、逐页有界自适应恢复（升级/compact/定向修正）、信任硬门禁与完整性软质量分级（`--strict-quality` opt-in）、auto 收缩/`--dry-run` 不再伪装失败；ADR-023 新增（opt-in `--planning llm`）：一次有界编辑规划调用只让模型对系统候选知识单元做 include/merge/omit 选择，系统严格校验/规范化/确定性展开并保持可见性 100%/收缩/预算不变量，接受计划写入 `.moonwiki/plan.json` 按结构键复用，失败/截断/无效回退确定性，默认 deterministic 模式与报告字节/hash 不变；ADR-024 新增：块字段契约单一真源（字段表同时驱动严格解析器与提示词字段指南，`paragraph` 仅 `type,text`）；恢复入口仅将精确非空合法 `paragraph.evidence_ids` 规范化为 `claim(fact)` 并记 `schema-normalized` warning；`--lang` 进入 style constraint 与必需章节标题；`malformed-json` 输出内容无关字段级诊断并驱动定向修复；预算系数/阈值保持 ADR-022 不变。真实模型在本轮协议下的恢复率/质量/成本与编辑规划质量/服从性仍 `unverified`，复跑需授权并记录 `truncated-output`/400/恢复计数与规划 outcome。
+> **项目状态（v0.1.8 已发布，含 ADR-022/023/024；最新已发布 v0.1.8；P1 收敛已落地，2026-12-21）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**、**ADR-012 P0 收敛**、**ADR-013–ADR-020 P1 收敛**、**ADR-022 生成体验收敛**已完成：唯一发布协议 PageJson（当前 token `page-json@1+citation-render@1+structure@2`）+ 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门；P1 新增厚包拆页/`thin` 配置化、C2 系统图主图（真实证据锚定、`contract_missing_system_diagram`）、文档标题边界切块与符号/引用图报告、结构化两阶段摘要、源码引用占比 60% 门禁与 `validate --strict` 同口径、state `citation_policy`/`--source-links remote --source-base`/人工修改闭环/旧扁平布局告警、排除包“其他模块索引”与 `package_visibility.listed`、真实 `--scope changed`、非 Git 本地目录降级快照、预构建 BM25 索引/搜索 JSON 详情/CJK 分词、G-BULK 批量读取（400 文件 `index rebuild` 79–81s → ~1s）、C0 语言归一、`usage_accounting` 未知尝试记账；G-MODEL 并发按 ADR-019 记 BLOCKED。门禁 `moon run scripts/gate.mbtx` 通过（含依赖审计自测与 L4 离线基准阈值），测试数与最新证据、已知限制与 `unverified` 清单见 [项目状态](docs/project-status.md)；现行设计见 [生成设计](docs/wiki-generation-design.md)，裁决见 [decisions.md](docs/decisions.md)。ADR-022 新增：契约驱动输出预算（未知能力不再按 2048 硬上限）、可信用户配置 `model.max_output_tokens`、逐页有界自适应恢复（升级/compact/定向修正）、信任硬门禁与完整性软质量分级（`--strict-quality` opt-in）、auto 收缩/`--dry-run` 不再伪装失败；ADR-023 新增（opt-in `--planning llm`）：一次有界编辑规划调用只让模型对系统候选知识单元做 include/merge/omit 选择，系统严格校验/规范化/确定性展开并保持可见性 100%/收缩/预算不变量，接受计划写入 `.moonwiki/plan.json` 按结构键复用，失败/截断/无效回退确定性，默认 deterministic 模式与报告字节/hash 不变；ADR-024 新增：块字段契约单一真源（字段表同时驱动严格解析器与提示词字段指南，`paragraph` 仅 `type,text`）；恢复入口仅将精确非空合法 `paragraph.evidence_ids` 规范化为 `claim(fact)` 并记 `schema-normalized` warning；`--lang` 进入 style constraint 与必需章节标题；`malformed-json` 输出内容无关字段级诊断并驱动定向修复；预算系数/阈值保持 ADR-022 不变。真实模型在本轮协议下的恢复率/质量/成本与编辑规划质量/服从性仍 `unverified`，复跑需授权并记录 `truncated-output`/400/恢复计数与规划 outcome。
 
 ## 为什么需要另一个 Wiki 生成器？
 
@@ -73,13 +73,13 @@ src/
 若 Releases 页面暂无附件，可直接使用下方 Mooncakes 安装；发布与附件状态见 [项目状态](docs/project-status.md)。
 
 ```bash
-# macOS / Linux 示例：最新已发布版本 0.1.7（当前源码 0.1.8 未发布）；GitHub Releases 的 0.1.7 归档尚未上传（推送 v0.1.7 tag 会自动发布）
+# macOS / Linux 示例：最新已发布版本 0.1.8；GitHub Releases 的 0.1.8 归档尚未上传（推送 v0.1.8 tag 会自动发布）
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf mw-0.1.7-linux-x86_64.tar.gz
+tar -xzf mw-0.1.8-linux-x86_64.tar.gz
 ./mw version
 ```
 
-> 当前源码版本 `0.1.8`（ADR-022/023/024 生成体验收敛、opt-in 编辑规划与契约对齐/语言一致性）尚未发布；最新已发布版本 `0.1.7` 于 2026-12-21 发布到 mooncakes（包含 ADR-012～020 P1 收敛与文档基线重基线；上一版本 `0.1.6` 于 2026-12-16 发布，含提示词页内契约声明与扣留诊断修复；校验和记录在 [项目状态](docs/project-status.md) §1）；GitHub Releases 侧二进制归档仍需推送 `v0.1.7` tag 由 release workflow 自动构建与发布（见 [运行与发布维护](docs/operations-and-release.md) §6）。
+> 当前版本 `0.1.8`（ADR-022/023/024 生成体验收敛、opt-in 编辑规划、契约对齐/语言一致性与受限恢复）已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`；上一版本 `0.1.7` 于 2026-12-21 发布并含 ADR-012～020 P1 收敛与文档基线重基线，`0.1.6` 于 2026-12-16 发布；校验和记录在 [项目状态](docs/project-status.md) §1）；GitHub Releases 侧二进制归档仍需推送 `v0.1.8` tag 由 release workflow 自动构建与发布（见 [运行与发布维护](docs/operations-and-release.md) §6）。
 
 > macOS Intel（x86_64）暂不提供预编译产物：官方 MoonBit 工具链安装脚本目前不支持  
 > Darwin x86_64（`Unsupported platform`），待上游支持后恢复；详见  
@@ -93,7 +93,7 @@ mw version
 ```
 
 `src/mw` 是唯一产品可执行入口，安装产物名为 `mw`；实现位于库包 `src/cli`（本地开发可用  
-`moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。mooncakes 当前已发布版本为 `0.1.7`（2026-12-21；上一版本 `0.1.6`，2026-12-16；校验和记录在 [项目状态](docs/project-status.md) §1）。
+`moon install ./src/mw --bin <dir>`，不产生该包之外的副作用）。mooncakes 当前已发布版本为 `0.1.8`（2026-12-21；上一版本 `0.1.7`，2026-12-21；校验和记录在 [项目状态](docs/project-status.md) §1）。
 
 ### 作为库依赖
 
@@ -334,8 +334,8 @@ moon bench
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成 |
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；代理/CA 的真实网络分支仍未验证 |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
-| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.7 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，2026-12-21）；源码 0.1.8 含 ADR-022/023/024（未发布）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
-| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目）、ADR-022 生成体验收敛（契约驱动输出预算/能力声明/逐页有界恢复/信任与完整性分级）、ADR-023 opt-in 编辑规划（候选知识单元选择/确定性展开与持久复用/失败回退）、ADR-024 契约对齐/受限规范化/语言一致性（块字段单一真源/`paragraph.evidence_ids`→`claim` 受限规范化/`--lang` 提示词/内容无关诊断） | P0/P1、ADR-022/023/024 离线实现完成；L4 离线基准与阈值门禁已完成；真实模型/3 仓库基准、真实 provider 恢复率与 G-MODEL 并发待授权/另立 ADR，详见 [项目状态](docs/project-status.md) |
+| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.8 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，2026-12-21；0.1.8 含 ADR-022/023/024，2026-12-21）；GitHub Release 附件/标签与三平台 CI 待授权；详见项目状态 |
+| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目）、ADR-022 生成体验收敛（契约驱动输出预算/能力声明/逐页有界恢复/信任与完整性分级）、ADR-023 opt-in 编辑规划（候选知识单元选择/确定性展开与持久复用/失败回退）、ADR-024 契约对齐/受限规范化/语言一致性（块字段单一真源/`paragraph.evidence_ids`→`claim` 受限规范化/`--lang` 提示词/内容无关诊断） | P0/P1、ADR-022/023/024 已实现并随 0.1.8 发布；L4 离线基准与阈值门禁已完成；真实模型已完成有限验证（ADR-024 复跑见 project-status §4），3 仓库基准、真实 provider 恢复率与 G-MODEL 并发待授权/另立 ADR，详见 [项目状态](docs/project-status.md) |
 | 下一步 | GitHub Release 标签/附件发布（推送 tag 自动上传；三平台构建 dry run 已通过）、L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证

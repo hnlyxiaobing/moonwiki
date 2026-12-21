@@ -337,3 +337,129 @@ test "recovering parse does not relax any other strictness rule" {
     Err(e) => abort("strict parse failed on a legal page: " + e.message())
   }
 }
+
+///|
+/// ADR-024: strict parse still rejects paragraph with evidence_ids, while the
+/// recovering parse normalizes exactly that shape into a fact claim.
+test "recovering parse normalizes paragraph evidence_ids to a fact claim" {
+  let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"正文\",\"evidence_ids\":[\"ev-1\",\"ev-2\"]}," +
+    "{\"type\":\"paragraph\",\"text\":\"纯文本\"}]}"
+  let strict_error = expect_parse_error(json)
+  assert_true(
+    strict_error.message().contains("unknown field"),
+    msg=strict_error.message(),
+  )
+  let recovery = match @document.PageIr::parse_json_recovering(json) {
+    Ok(value) => value
+    Err(e) => abort("recovering parse must normalize: " + e.message())
+  }
+  assert_true(
+    recovery.normalized_paragraphs() == 1,
+    msg="one normalized paragraph: " +
+      recovery.normalized_paragraphs().to_string(),
+  )
+  assert_true(recovery.degraded_diagrams() == 0, msg="no degraded diagram")
+  let page = recovery.page()
+  assert_true(page.blocks().length() == 2, msg="block count preserved")
+  match page.blocks()[0] {
+    @document.Block::Claim(claim) => {
+      assert_true(
+        claim.kind() == @document.ClaimKind::Fact,
+        msg="normalized paragraph becomes a fact claim",
+      )
+      assert_true(claim.text() == "正文", msg="text preserved")
+      assert_true(
+        claim.evidence_ids().length() == 2 &&
+        claim.evidence_ids()[0] == "ev-1" &&
+        claim.evidence_ids()[1] == "ev-2",
+        msg="evidence ids preserved in order",
+      )
+    }
+    _ => abort("normalized paragraph must be a claim")
+  }
+  match page.blocks()[1] {
+    @document.Block::Paragraph(paragraph) =>
+      assert_true(paragraph.text() == "纯文本", msg="plain paragraph kept")
+    _ => abort("second block remains a paragraph")
+  }
+  let serialized = page.to_json()
+  let reparsed = match @document.PageIr::parse_json(serialized) {
+    Ok(value) => value
+    Err(e) => abort("normalized page must re-parse strictly: " + e.message())
+  }
+  assert_true(reparsed == page, msg="normalized page round-trips strictly")
+}
+
+///|
+/// ADR-024: only the exact valid non-empty evidence_ids shape is normalized;
+/// empty/malformed ids, other extra fields, other blocks and non-empty other
+/// unknowns stay rejected.
+test "recovering paragraph normalization is bounded" {
+  let rejected : Array[String] = [
+    "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[]}", "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[1]}",
+    "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[\"\"]}", "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[\"ev-1\"],\"raw\":true}",
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"H\",\"evidence_ids\":[\"ev-1\"]}",
+    "{\"type\":\"toc\",\"evidence_ids\":[\"ev-1\"]}",
+  ]
+  for block in rejected {
+    let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+      block +
+      "]}"
+    match @document.PageIr::parse_json_recovering(json) {
+      Ok(_) => abort("must stay rejected: " + block)
+      Err(_) => ()
+    }
+  }
+  // A legal paragraph passes through both entry points without normalization.
+  let plain = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"ok\"}]}"
+  let recovery = match @document.PageIr::parse_json_recovering(plain) {
+    Ok(value) => value
+    Err(e) => abort("legal paragraph must pass: " + e.message())
+  }
+  assert_true(
+    recovery.normalized_paragraphs() == 0 && recovery.degraded_diagrams() == 0,
+    msg="no recovery needed for a legal paragraph",
+  )
+  // Degraded Mermaid and normalized paragraph counters are independent.
+  let both = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"正文\",\"evidence_ids\":[\"ev-1\"]}," +
+    "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"ev-1\"]}]}"
+  let mixed = match @document.PageIr::parse_json_recovering(both) {
+    Ok(value) => value
+    Err(e) => abort("mixed recovery must succeed: " + e.message())
+  }
+  assert_true(mixed.normalized_paragraphs() == 1, msg="one normalized")
+  assert_true(mixed.degraded_diagrams() == 1, msg="one degraded diagram")
+}
+
+///|
+/// ADR-024: parse diagnostics are stable and never echo model-supplied text.
+test "DocumentError diagnostic_code is safe and field-scoped" {
+  let paragraph_ids = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[\"ev-1\"]}]}"
+  let e = expect_parse_error(paragraph_ids)
+  assert_true(
+    e.diagnostic_code() == "unknown-field:evidence_ids",
+    msg="diagnostic names the known schema field: " + e.diagnostic_code(),
+  )
+  let arbitrary = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
+    "{\"type\":\"paragraph\",\"text\":\"x\",\"model-arbitrary-key-123\":true}]}"
+  let unknown = expect_parse_error(arbitrary)
+  let code = unknown.diagnostic_code()
+  assert_true(
+    code == "unknown-field",
+    msg="unknown field stays generic: " + code,
+  )
+  assert_true(
+    !code.contains("model-arbitrary-key-123"),
+    msg="diagnostic never echoes arbitrary model keys",
+  )
+  let missing = "{\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[]}"
+  let missing_error = expect_parse_error(missing)
+  assert_true(
+    missing_error.diagnostic_code() == "missing-field:schema_version",
+    msg=missing_error.diagnostic_code(),
+  )
+}

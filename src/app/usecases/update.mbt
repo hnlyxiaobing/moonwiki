@@ -211,7 +211,14 @@ pub fn[
   // Per-page evidence scope: every planned page is ranked and sanitized
   // against its own package root before any request is built.
   let (page_contexts, sensitive_stats) = match
-    build_page_contexts(plan_result, chunks, bm25, graph, snapshot) {
+    build_page_contexts(
+      plan_result,
+      chunks,
+      bm25,
+      graph,
+      snapshot,
+      base.language,
+    ) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -2261,7 +2268,14 @@ pub fn[
       // Regenerate: the page's own BM25-ranked evidence scope under its root.
       let page_ctx = match
         build_page_context(
-          page_plan, chunks, bm25, graph, page_id, snapshot, plan_result,
+          page_plan,
+          chunks,
+          bm25,
+          graph,
+          page_id,
+          snapshot,
+          plan_result,
+          base.language,
         ) {
         Ok(value) => value
         Err(e) => return Err(e)

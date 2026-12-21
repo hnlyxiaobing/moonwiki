@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.3 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.3 与 `system-architecture.md` v2.3 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-023。
+本文是 [system-architecture.md](system-architecture.md) v2.4 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.4 与 `system-architecture.md` v2.4 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-024。
 
 ## 1. 生成流水线（现行）
 
@@ -92,19 +92,24 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 
 - **唯一发布协议**：`OutputFormat::PageJson`，协议 token = `page-json@1+citation-render@1+structure@2`（`structure_version = "structure@2"` 自 ADR-013/014 起，承载页面身份/C2/摘要结构变化），进入 state `prompt_version`、`generation_policy_hash` 与逐页 fingerprint。
 - **旧 token 失效与迁移**：上一版组合 token `page-json@1+citation-render@1` 与历史 `page-json@1`/`markdown-fallback@1` 均被识别为旧协议：无人工修改时 generate/update（含增量）自动全量重生成并告警；存在人工修改未传 `--force` 时在模型调用/写产物前 exit 2、人工页与旧 state 原样保留；`--force` 后重生成并写新 token。任何新产物不再写出旧 token。
-- **提示词**：用户消息包含 `PAGE_IR_SCHEMA`、`page_contract_prompt`（必需章节/顺序/附录规则/生效字数下限/逐章下限/占位限制/来源数与图证据要求/含 evidence_id 的 Mermaid/系统图锚定声明/三类引用形状禁令）、合成页不可信围栏上下文。
+- **提示词**：用户消息包含 `PAGE_IR_SCHEMA`、`page_ir_block_field_guide()`（ADR-024 封闭字段表：每个 block 的精确键集）、`page_contract_prompt`（必需章节/顺序/附录规则/生效字数下限/逐章下限/占位限制/来源数与图证据要求/含 evidence_id 的 Mermaid/系统图锚定声明/三类引用形状禁令）、合成页不可信围栏上下文。
+- **语言与提示词（ADR-024）**：`--lang` 进入 `ContextPack.style_constraint`（`page_json_style_constraint(language)`：`zh*`/空为历史中文常量，`en*` 为英文，其他标签安全化为 ASCII ≤16 字符后写入固定模板）与 `page_contract_prompt` 的必要章节/锚定章节/行号示例（`DocKind::required_sections_for_language`：中文 canonical 或 validator 已接受的英文 canonical）；`options.language` 不再仅作为请求元数据。模板附录/缺节注入仍为中文（残留限制）。
 - **Markdown 退役不变**：`--output-format markdown` 在 CLI 入口预检 exit 2（模型 0 调用、无产物），仅保留枚举/旧 state 识别。
 
 ### 4.2 严格解析（10 种块）
 
 `heading / claim / paragraph / mermaid / table / code / list / callout / toc / citation`；严格解析拒绝未知字段/缺字段/重复键/越界值；`mermaid` 仅五类图，拒绝 `click`/callback/`href`/`init`/HTML；`PageIr::cited_evidence_ids` 汇总全部 evidence-bearing block（含图/表/代码/列表/callout/citation）。
 
+- **块字段契约单一真源（ADR-024）**：`block_contract.mbt` 的 `page_ir_block_field_specs()`/`page_ir_block_allowed_fields()`/`page_ir_block_field_guide()` 是 10 种 block 封闭键集的唯一表；严格解析器用同一表拒绝未知字段，whitebox 测试断言它与 `PAGE_IR_SCHEMA` 的 `oneOf` properties/required 及严格解析器逐块接受/拒绝一致；提示词修正不再声称所有块都可带 `evidence_ids`（`paragraph` 仅 `type,text`，需引用用 `claim`/`citation`）。
+- **受限规范化（ADR-024）**：`parse_json_recovering` 在既有 Mermaid 单图降级之外，仅当 `paragraph` 字段恰为 `type,text,evidence_ids`、`text` 合法、`evidence_ids` 为非空合法字符串数组时确定性转换为 `claim(kind=fact)`（保留 text/ids，`PageIrRecovery.normalized_paragraphs()` 计数，`process_page_output` 写 `schema-normalized: paragraph evidence_ids -> claim (N)` warning）；空/非法 ids、其他额外字段、其他块带 `evidence_ids` 仍拒绝；严格入口与 `page-json@1` 不变，规范化后仍过严格重解析、白名单与渲染审计。
+- **内容无关解析诊断（ADR-024）**：`DocumentError::diagnostic_code()` 只返回固定类别及白名单 schema 字段后缀（如 `unknown-field:evidence_ids`），绝不回显模型文本/任意未知键；`output_withhold_check` 在保留既有顶层 `malformed-json` reason 与原 warning 行的同时，另写 `malformed-json diagnostic <code>` warning，并让定向修正指令对 `unknown-field:evidence_ids` 明确要求把 paragraph 改为 claim/citation 或删除字段。
+
 ### 4.3 渲染
 
 - **frontmatter（系统注入）**：固定 9 字段 `title/slug/order/generated_at/commit/model/language/confidence/sources`。`commit`：快照有 commit 时写 commit；`LocalDirectory`/无 commit 快照写 `local-directory-no-commit`（诚实标注，ADR-015；旧页面 `commit: "local"` 仍可兼容读取）。`sources` 由实际接受 evidence 去重排序路径生成。
 - **引用渲染契约（ADR-010 §C）**：`claim`/`callout` 行内引用；`mermaid/table/code/list` 输出 `**图表来源**`/`**表格来源**`/`**代码来源**`/`**列表来源**`；`citation` 输出 `**来源**`；页首 `> **本文引用的文件**` 与节末 `**本节来源**`；每个引用 `[path:Lstart-Lend](href)`；`relative` href 为 `<prefix><path>#Lstart-Lend`，`remote` 为 `<base>/<commit>/<path>#Lstart-Lend`，`none` 保留纯文本 `path:Lstart-Lend`；无 evidence 的块不要求来源；模型文本经 `escape_text` 转义；发布路径只走 `render_page_with_citations` 后审计；`render_body`/`render_page` 仅低层诊断渲染器。
 - **C2 系统图渲染**：系统图同样经 `render_page_with_citations` 渲染，`**图表来源**` 引用其真实 evidence_id，受渲染引用审计与契约校验。
-- **Mermaid 修复/降级**：Parse 失败且仅 Mermaid 源非法时 `PageIr::parse_json_recovering` 单图降级（callout warning + 保留原文 `text` 块，最多一次，warning `mermaid diagram degraded to text after validation failure (N)`），其余严格规则不变。
+- **Mermaid 修复/降级与受限规范化**：Parse 失败且仅 Mermaid 源非法时 `PageIr::parse_json_recovering` 单图降级（callout warning + 保留原文 `text` 块，最多一次，warning `mermaid diagram degraded to text after validation failure (N)`）；同一恢复入口还执行 ADR-024 的精确 `paragraph.evidence_ids`→`claim(fact)` 规范化（warning `schema-normalized: paragraph evidence_ids -> claim (N)`），其余严格规则不变。
 - **输出深度与链接**：`relative_source_prefix(out_dir_depth, page_dir_depth)`；`GenerateOptions.output_dir_depth` 由 CLI `--out` 深度注入（`wiki`→1，`wiki/v2`→2）；绝对/仓库外 `--out` 与默认 relative 冲突 exit 2（可用 `--source-links none`）。
 
 ### 4.4 引用策略、remote 与验证
@@ -119,7 +124,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 
 ### 5.1 生成侧门禁
 
-`process_page_output` 执行严格解析（含单图降级）→ 模板（C1 + C2 系统图）→ 渲染 → Mermaid 修复/降级 → 五类校验 `links/references/mermaid/frontmatter/contract` + 渲染引用审计 `validate_rendered_citations`。
+`process_page_output` 执行严格解析（失败时仅走 `parse_json_recovering` 的有界恢复：单图降级 + ADR-024 精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）→ 模板（C1 + C2 系统图）→ 渲染 → Mermaid 修复/降级 → 五类校验 `links/references/mermaid/frontmatter/contract` + 渲染引用审计 `validate_rendered_citations`。解析失败的 `malformed-json` 诊断使用 ADR-024 内容无关字段级代码并用于定向修复提示。
 
 - **信任硬门禁 vs 完整性软质量（ADR-022）**：硬门禁在任一阻断错误（解析、evidence 白名单/引用校验、`citation_*` 渲染审计、链接、Mermaid、frontmatter，以及契约结构/空壳码 `contract_missing_section`/`contract_section_order`/`contract_unexpected_section`/`contract_appendix_misplaced`/`contract_missing_toc`/`contract_toc_mismatch`/`contract_diagram_without_evidence`/`contract_missing_system_diagram`/`contract_placeholder_ratio`）时页面扣留为占位 + warning `[<category>:<code> x<count>]` + 保留 `validation_items`、不写 IR 侧车；其他页继续发布。完整性码 `contract_too_short`/`contract_section_too_short`/`contract_insufficient_sources`/`contract_missing_diagram`（及既有 `contract_placeholder_sections` warning）默认记为 Warning 并追加聚合 `incomplete-content accepted (advisory): ...` warning，页面仍可发布；`--strict-quality`（generate/update）恢复为全部契约阻断。
 - **逐页有界自适应恢复（ADR-022）**：每页最多 3 个自适应回合（每个回合内部沿用 provider 重试策略）：`FinishReason::Length` 在已声明 provider 上限高于当前请求且无显式覆盖时先升级一次，否则/升级后做一次 compact 重试；`malformed-json`/`invalid-references`/硬门禁校验失败做一次只含固定原因码/诊断后缀的针对性修正重试；仍失败才扣留；所有回合的响应 usage 计入运行总量与账本，每回合独立 reserve/settle。
@@ -155,6 +160,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **能力优先级**：显式 `--max-output-tokens`（256..16384）为可信覆盖且不会被自动抬高；未覆盖时按 `ModelCapabilities.max_output_tokens` 计划：`0` 表示未知（请求 `min(preferred, 8192)`，不是 2048 硬上限；低于 required 时进入 compact），已知上限 `>= preferred` 取 preferred、处于 `[required, preferred)` 取上限、`< required` 取上限并 compact。新增可信用户级配置 `model.max_output_tokens`（256..16384）经 `ProviderSettings::with_max_output_tokens` 声明真实上限；默认装配占位能力为未知（0）。
 - **截断与恢复**：`FinishReason::Length` 不再首错即扣留：已声明 provider 上限高于当前请求且无显式覆盖时先升级一次（不超过 provider 上限/16384），否则或升级后仍截断时做一次 compact 重试（同上限，提示保留必需章节与可信引用、压缩正文）；仍截断才扣留 `truncated-output`。`malformed-json`/`invalid-references`/硬门禁校验失败做一次只含固定原因码/诊断后缀的修正重试（不夹带模型正文）；仍失败按既有 `malformed-json`/`invalid-references`/`validation-failed` 扣留。恢复失败（如修正重试时 provider 错误）保留原始扣留原因。`oversized-output` 等无恢复路径不重试。
 - **账目与事件**：每回合独立 `reserve -> settle/release_unknown`，响应 usage 计入运行 `total_input/total_output`；自适应重试在 warnings 记录含原因/旧新 token 值的固定文本并发出 `model.retry`（`class=truncated-output|malformed-json|invalid-references|validation-failed`，`delay_ms=0`）。
+- **ADR-024 预算/阈值口径不变**：语言 token 系数（中文/默认 1 token/字符、英文 0.35）、未知 provider `min(preferred,8192)` 回退、compact 判定与 Architecture 8000/小作用域缩放均保持 ADR-022 原值；`compact` 时完整性为 advisory、`--strict-quality`/`validate --strict` 严格阻塞的行为保持不变，待真实复跑数据后再评估是否另立校准。
 
 ### 5.6 预算账目与成本准确性（ADR-019）
 

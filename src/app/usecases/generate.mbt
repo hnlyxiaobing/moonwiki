@@ -286,7 +286,12 @@ pub fn[
   }
   let bm25 = build_bm25_index(chunks)
   let contexts_r = build_page_contexts(
-    plan_result, chunks, bm25, graph, snapshot,
+    plan_result,
+    chunks,
+    bm25,
+    graph,
+    snapshot,
+    options.language,
   )
   let (page_contexts, sensitive_stats) = match contexts_r {
     Ok(v) => v
@@ -1825,11 +1830,14 @@ fn build_page_context(
   page_id : String,
   snapshot : @model.Snapshot,
   plan_result : @plan.PlanResult,
+  language : String,
 ) -> Result[PageContext, UseCaseError] {
   // ADR-015: the synthetic other-modules index page gets its deterministic
   // evidence pool (listed package manifests/READMEs) and no model call.
   if page_plan.is_other_modules_index() {
-    return build_other_modules_context(page_plan, chunks, snapshot, plan_result)
+    return build_other_modules_context(
+      page_plan, chunks, snapshot, plan_result, language,
+    )
   }
   let package_root = page_plan.package_root().to_string()
   let query_text = page_plan.package_root().to_string() +
@@ -2087,7 +2095,7 @@ fn build_page_context(
       page_id,
       @context.PAGE_JSON_SYSTEM_PROMPT,
       clean_items,
-      @context.PAGE_JSON_STYLE_CONSTRAINT,
+      @context.page_json_style_constraint(language),
     ),
     evidence_ids,
     evidence_paths,
@@ -2109,6 +2117,7 @@ fn build_page_contexts(
   bm25 : @retrieval.Bm25Index,
   graph : @graph.PackageGraph,
   snapshot : @model.Snapshot,
+  language : String,
 ) -> Result[
   (@hashmap.HashMap[String, PageContext], SensitiveScanStats),
   UseCaseError,
@@ -2127,7 +2136,7 @@ fn build_page_contexts(
     let page_id = page.page_identity()
     let context = match
       build_page_context(
-        page, chunks, bm25, graph, page_id, snapshot, plan_result,
+        page, chunks, bm25, graph, page_id, snapshot, plan_result, language,
       ) {
       Ok(value) => value
       Err(e) => return Err(e)
@@ -2506,13 +2515,44 @@ fn phase_context_for_page(
 /// rules are blocking too, so they are stated here instead of being left to
 /// guesswork; the length numbers are the **effective** thresholds after the
 /// small-scope rule, not the nominal kind thresholds.
+
+///|
+/// Line-number example in the page contract prompt, localized with the page
+/// output language (ADR-024).
+fn line_range_example_for_language(language : String) -> String {
+  let lower = language.trim().to_owned().to_lower()
+  if lower.length() == 0 || lower.has_prefix("zh") {
+    "第 12 至 18 行"
+  } else {
+    "lines 12 to 18"
+  }
+}
+
+///|
+/// First required section title for the kind in the output language (ADR-024).
+fn first_required_section_title(
+  kind : @document.DocKind,
+  language : String,
+) -> String {
+  let sections = kind.required_sections_for_language(language)
+  if sections.length() > 0 {
+    sections[0]
+  } else {
+    ""
+  }
+}
+
+///|
+/// Page structure contract prompt localized for the output language (ADR-024).
 fn page_contract_prompt(
   page_plan : @plan.PagePlan,
   available_sources : Int32,
+  language : String,
 ) -> String {
   let doc_kind = page_plan.doc_kind()
+  let required_sections = doc_kind.required_sections_for_language(language)
   let mut section_list = ""
-  for section in doc_kind.required_sections() {
+  for section in required_sections {
     if section_list.length() > 0 {
       section_list = section_list + "、"
     }
@@ -2535,7 +2575,9 @@ fn page_contract_prompt(
     " characters; each required section needs at least " +
     section_min.to_string() +
     " characters of its own. Placeholder paragraphs do not count and placeholder text may not exceed 25% of the required-section body.\n" +
-    "- Never write a bare evidence id, a \"#L12-L18\" anchor-shaped string, or a \"path:L1-L2\" citation-shaped string in the page text. Cite only through the structured evidence_ids field; the system renders the path/line links. Describe line numbers in natural language (for example \"第 12 至 18 行\") when needed.\n"
+    "- Never write a bare evidence id, a \"#L12-L18\" anchor-shaped string, or a \"path:L1-L2\" citation-shaped string in the page text. Cite only through the structured evidence_ids field; the system renders the path/line links. Describe line numbers in natural language (for example \"" +
+    line_range_example_for_language(language) +
+    "\") when needed.\n"
   if available_sources >= 5 {
     out = out +
       "- Cite at least five distinct source files: the evidence block contains at least five distinct paths.\n"
@@ -2552,14 +2594,28 @@ fn page_contract_prompt(
   // supplementary-diagram rules. Architecture still requires an
   // evidence-bearing diagram inside its anchored section.
   let anchor_section = match doc_kind {
-    @document.DocKind::Architecture => "架构概览"
-    @document.DocKind::Module | @document.DocKind::Layer => "定位与职责"
-    @document.DocKind::Flow => "流程概述"
-    @document.DocKind::Api => "接口概览"
+    @document.DocKind::Architecture
+    | @document.DocKind::Module
+    | @document.DocKind::Layer
+    | @document.DocKind::Flow
+    | @document.DocKind::Api =>
+      if required_sections.length() > 0 {
+        required_sections[0]
+      } else {
+        ""
+      }
     _ => ""
   }
   out = out +
-    "- The system injects the main system diagram as the first block of the anchored section for this kind (Architecture -> 架构概览, Module/Layer -> 定位与职责, Flow -> 流程概述, Api -> 接口概览). Do not redraw the main system diagram; write the section prose and optional supplementary diagrams.\n"
+    "- The system injects the main system diagram as the first block of the anchored section for this kind (Architecture -> " +
+    first_required_section_title(@document.DocKind::Architecture, language) +
+    ", Module/Layer -> " +
+    first_required_section_title(@document.DocKind::Module, language) +
+    ", Flow -> " +
+    first_required_section_title(@document.DocKind::Flow, language) +
+    ", Api -> " +
+    first_required_section_title(@document.DocKind::Api, language) +
+    "). Do not redraw the main system diagram; write the section prose and optional supplementary diagrams.\n"
   if anchor_section.length() > 0 {
     out = out +
       "- The anchored section \"" +
@@ -2568,7 +2624,9 @@ fn page_contract_prompt(
   }
   if doc_kind == @document.DocKind::Architecture {
     out = out +
-      "- The anchored section \"架构概览\" must contain at least one Mermaid diagram with at least one evidence_id (the system-injected diagram or your supplementary diagram); every mermaid block must carry at least one evidence_id.\n"
+      "- The anchored section \"" +
+      anchor_section +
+      "\" must contain at least one Mermaid diagram with at least one evidence_id (the system-injected diagram or your supplementary diagram); every mermaid block must carry at least one evidence_id.\n"
   } else if doc_kind.min_diagrams() > 0 {
     out = out +
       "- Include at least " +
@@ -2629,7 +2687,8 @@ fn build_page_request(
   // carries the strict PageIr schema and protocol declaration.
   let protocol_text = "\nOutput protocol: strict PageIr JSON only. Return exactly one JSON object matching this schema (no Markdown fences or extra text):\n" +
     @document.PAGE_IR_SCHEMA +
-    "\n"
+    "\n" +
+    @document.page_ir_block_field_guide()
   let schema = Some(@document.PAGE_IR_SCHEMA)
   let scope_line = match page_plan.split_segment() {
     Some(segment) =>
@@ -2658,7 +2717,7 @@ fn build_page_request(
     page_kind_label(page_plan.page_kind()) +
     "\nInclude reason: " +
     page_plan.include_reason() +
-    page_contract_prompt(page_plan, available_sources) +
+    page_contract_prompt(page_plan, available_sources, options.language) +
     compact_note +
     correction_note +
     phase_context +
@@ -3332,17 +3391,23 @@ fn process_page_output(
     Err(reason) => return Err("source-links: " + reason)
   }
   let citation_allowed = citation_allowed_hrefs(evidence, resolver)
-  // L2-6 alignment: a single invalid Mermaid source must not withhold the
-  // whole page. The strict entry runs first; only when it fails solely on
-  // Mermaid sources does the additive recovering entry degrade each one
-  // once (inert callout + literal source). Every other strictness rule is
-  // unchanged, so a forged evidence id still fails reference validation.
-  let (parsed_ir, degraded_diagrams) = match
+  // L2-6 alignment + ADR-024: a single invalid Mermaid source must not withhold
+  // the whole page, and a paragraph carrying exactly a non-empty valid
+  // evidence_ids array is normalized to a fact claim. The strict entry runs
+  // first; only bounded recoveries in `parse_json_recovering` apply, and every
+  // other strictness rule is unchanged, so a forged evidence id still fails
+  // reference validation.
+  let (parsed_ir, degraded_diagrams, normalized_paragraphs) = match
     @document.PageIr::parse_json(body) {
-    Ok(value) => (value, 0)
+    Ok(value) => (value, 0, 0)
     Err(_) =>
       match @document.PageIr::parse_json_recovering(body) {
-        Ok(recovery) => (recovery.page(), recovery.degraded_diagrams())
+        Ok(recovery) =>
+          (
+            recovery.page(),
+            recovery.degraded_diagrams(),
+            recovery.normalized_paragraphs(),
+          )
         Err(_) => return Err("malformed-json")
       }
   }
@@ -3409,6 +3474,13 @@ fn process_page_output(
     output_warnings.push(
       "mermaid diagram degraded to text after validation failure (" +
       degraded_diagrams.to_string() +
+      ")",
+    )
+  }
+  if normalized_paragraphs > 0 {
+    output_warnings.push(
+      "schema-normalized: paragraph evidence_ids -> claim (" +
+      normalized_paragraphs.to_string() +
       ")",
     )
   }
@@ -3607,49 +3679,74 @@ fn process_page_output(
 const MAX_GENERATED_PAGE_CHARS : Int32 = 1_048_576
 
 ///|
+
+///|
+/// Result of classifying a model response body before publication.
+priv struct PageWithholdCheck {
+  reason : String?
+  /// Stable, content-free parse diagnostic code (ADR-024); `Some` only for
+  /// `malformed-json`.
+  diagnostic : String?
+}
+
+///|
 /// Classify a model response body before it may become a published artifact
-/// (architecture §9.3; ADR-010 §A/§E; ADR-012 §A).
+/// (architecture §9.3; ADR-010 §A/§E; ADR-012 §A; ADR-024).
 ///
 /// `truncated` is true when the provider reported `FinishReason::Length`. A
 /// truncated body is withheld as `truncated-output` even if the prefix happens
 /// to parse, so a half page is never published; a non-truncated body must be a
-/// strict PageIr (with the bounded Mermaid degradation) whose references pass
-/// the evidence whitelist, otherwise it is withheld as the existing
-/// `malformed-json` / `invalid-references`. The returned reason is a fixed
-/// label -- **never** body content -- so the warning/report can record what
-/// happened without echoing the payload.
-fn output_withhold_reason(
+/// strict PageIr (with the bounded recoveries of `parse_json_recovering`) whose
+/// references pass the evidence whitelist, otherwise it is withheld as the
+/// existing `malformed-json` / `invalid-references`. The returned reason is a
+/// fixed label -- **never** body content -- and `diagnostic` only carries a
+/// fixed parse category plus schema field names, never model prose.
+fn output_withhold_check(
   body : String,
   snapshot : @model.Snapshot,
   evidence : Array[@model.Evidence],
   available_sources : Int32,
   truncated : Bool,
-) -> String? {
+) -> PageWithholdCheck {
   if truncated {
-    return Some("truncated-output")
+    return PageWithholdCheck::{
+      reason: Some("truncated-output"),
+      diagnostic: None,
+    }
   }
   if body.length() > MAX_GENERATED_PAGE_CHARS {
-    return Some("oversized-output")
+    return PageWithholdCheck::{
+      reason: Some("oversized-output"),
+      diagnostic: None,
+    }
   }
-  // A body is malformed only when it is not a strict PageIr even after the
-  // bounded Mermaid degradation; invalid references still withhold.
-  let parsed : @document.PageIr? = match @document.PageIr::parse_json(body) {
-    Ok(ir) => Some(ir)
+  // A body is malformed only when it is not a PageIr even after the bounded
+  // recoveries; invalid references still withhold.
+  let parsed : Result[@document.PageIr, @document.DocumentError] = match
+    @document.PageIr::parse_json(body) {
+    Ok(ir) => Ok(ir)
     Err(_) =>
       match @document.PageIr::parse_json_recovering(body) {
-        Ok(recovery) => Some(recovery.page())
-        Err(_) => None
+        Ok(recovery) => Ok(recovery.page())
+        Err(e) => Err(e)
       }
   }
   match parsed {
-    None => Some("malformed-json")
-    Some(ir) =>
+    Err(e) =>
+      PageWithholdCheck::{
+        reason: Some("malformed-json"),
+        diagnostic: Some(e.diagnostic_code()),
+      }
+    Ok(ir) =>
       if !@document.validate_references_with_available_sources(
           ir, snapshot, evidence, available_sources,
         ).is_ok() {
-        Some("invalid-references")
+        PageWithholdCheck::{
+          reason: Some("invalid-references"),
+          diagnostic: None,
+        }
       } else {
-        None
+        PageWithholdCheck::{ reason: None, diagnostic: None, }
       }
   }
 }

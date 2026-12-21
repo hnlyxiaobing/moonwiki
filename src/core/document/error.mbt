@@ -130,3 +130,72 @@ pub fn DocumentError::message(self : DocumentError) -> String {
     MermaidForbidden(detail) => "mermaid construct is not allowed: " + detail
   }
 }
+
+///|
+/// Last path segment after the final `.` (empty when there is none).
+fn trailing_field_name(path : String) -> String {
+  let mut last = -1
+  let mut i = 0
+  while i < path.length() {
+    if path.at(i).to_int() == 46 {
+      last = i
+    }
+    i = i + 1
+  }
+  if last >= 0 && last + 1 < path.length() {
+    path[last + 1:path.length()].to_owned()
+  } else {
+    ""
+  }
+}
+
+///|
+/// Attach a schema field suffix only when the trailing path segment is one of
+/// our own schema field names, so model-supplied text is never echoed.
+fn safe_field_suffix(prefix : String, path : String) -> String {
+  let name = trailing_field_name(path)
+  if name.length() > 0 && page_ir_field_name_is_schema_field(name) {
+    prefix + ":" + name
+  } else {
+    prefix
+  }
+}
+
+///|
+/// Stable, content-free diagnostic code for a parse failure (ADR-024).
+///
+/// The code names only fixed categories and schema field names from the
+/// canonical block contract; model-supplied text, paths and arbitrary unknown
+/// keys are never echoed.
+pub fn DocumentError::diagnostic_code(self : DocumentError) -> String {
+  match self {
+    JsonSyntax(_) => "json-syntax"
+    JsonDuplicateKey(_) => "duplicate-key"
+    JsonType(_) => "json-type"
+    MissingField(path) => safe_field_suffix("missing-field", path)
+    UnknownField(path) => safe_field_suffix("unknown-field", path)
+    UnsupportedSchemaVersion(_) => "unsupported-schema-version"
+    EmptyPageId | InvalidPageId(_) => "invalid-page-id"
+    InvalidConfidence(_) => "invalid-confidence"
+    UnknownBlockType(_) => "unknown-block-type"
+    HeadingLevelOutOfRange(_) => "heading-level"
+    InvalidClaimKind(_) => "invalid-claim-kind"
+    InvalidCalloutKind(_) => "invalid-callout-kind"
+    InvalidTableShape(_) => "invalid-table-shape"
+    EmptyText(path) => safe_field_suffix("empty-text", path)
+    InvalidText(path) => safe_field_suffix("invalid-text", path)
+    InvalidEvidenceId(_) => "invalid-evidence-id"
+    MermaidEmpty | MermaidUnsupportedKind(_) | MermaidForbidden(_) =>
+      "invalid-mermaid"
+    EmptyTitle
+    | InvalidSlug(_)
+    | EmptyGeneratedAt
+    | EmptyCommit
+    | EmptyModel
+    | EmptyLanguage
+    | InvalidLinkMode(_)
+    | InvalidOutputFormat(_)
+    | RemoteLinkRequiresCommit
+    | UnsafeLink(_) => "invalid-document"
+  }
+}

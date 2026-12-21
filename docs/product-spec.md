@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.3（受控基线，替代 v1.2） |
+| 文档版本 | v1.4（受控基线，替代 v1.3） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-023（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-024（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.3；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.4；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -289,7 +289,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 |---|---|---|
 | `<source>` | 必需 | Git URL 或本地路径（Git 仓库 / 非 Git 本地目录） |
 | `--out <dir>` | `wiki` | 输出目录；支持嵌套相对路径；绝对/仓库外路径仅配合 `--source-links none`（否则默认 relative 在调用模型前 exit 2） |
-| `--lang <zh\|en>` | `zh` | 输出语言 |
+| `--lang <zh\|en>` | `zh` | 输出语言；显式进入提示词 style constraint 与必需章节标题（中文 canonical / 非 zh 用已接受英文 canonical），不只作为请求元数据 |
 | `--output-format <json>` | `json` | 唯一发布协议；`markdown` 已退役，传入 exit 2（模型 0 调用、无产物） |
 | `--single-file` | 关 | 额外生成 `wiki.md` |
 | `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本；非 Git 本地目录不支持修订选择 |
@@ -469,6 +469,7 @@ output_usd_per_million = 0.0
 5. **失败可恢复与明确扣留**：单页失败不拖垮任务；违反契约/引用审计/截断的页面扣留为占位并记录诊断；不发布坏引用或坏图。
 6. **事务化发布**：staging + journal + temp/fsync/rename + 恢复备份，最后写 state terminal marker；有限保证无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性。
 7. **增量正确性**：manifest / generation_fingerprint / 内容哈希是最终依据，`git diff` 仅作加速；无变化 0 次模型调用的严格定义见 §11.2。
+8. **提示词与解析契约同源（ADR-024）**：10 种 block 的 closed key set 由唯一字段表同时驱动严格解析器与提示词字段指南；`paragraph` 只接受 `type,text`，恢复入口仅把精确“paragraph + 非空合法 evidence_ids 字符串数组”规范化为 `claim(fact)` 并记 `schema-normalized` warning；`--lang` 进入 style constraint 与章节标题；`malformed-json` 输出固定类别 + schema 字段名的内容无关诊断并用于定向修正。
 
 ---
 
@@ -492,6 +493,7 @@ output_usd_per_million = 0.0
 - 渲染后引用审计检查 4 类 blocking code：`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked`；`mw validate` 与 `--strict` 复跑同一契约。
 - 源码引用占比质量阈值：默认 60%，仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/纯文档作用域/有效引用 <10 豁免；阈值可由 CLI `--min-source-citation-ratio` 设置，仓库配置只能提高到 ≥0.60；未达阈值默认在 generate/update 记录 `quality warning: citation_source_ratio_low ...` 并发布已接受页面，`--strict-quality` 才 exit 6 不发布，`validate --strict` 同口径 exit 6；不得伪造引用达标。
 - 信任与完整性分级（ADR-022）：引用/证据审计、链接、Mermaid、frontmatter、页面结构/占位空壳为硬门禁（逐页扣留）；字数/逐章字数/来源数/图表数不足为完整性软质量（默认警告并发布，`--strict-quality` 阻断）。`FinishReason::Length` 与非法/阻断输出最多做有界自适应恢复（升级或 compact、单次修正），仍失败才扣留。
+- 契约对齐与受限恢复（ADR-024）：块字段契约单一真源（提示词、`PAGE_IR_SCHEMA`、严格解析器一致）；严格入口仍拒绝任何未知字段，恢复入口仅将“`paragraph` 且额外字段恰为非空合法字符串数组 `evidence_ids`、`text` 合法”确定性规范化为 `claim(kind=fact)`（保留 text/ids，记 `schema-normalized` warning，仍走白名单校验），空/非法 ids 或其他额外字段仍拒绝；解析诊断只含固定类别 + schema 字段名，不回显模型文本。ADR-022 的预算估算系数、unknown 回退、compact/advisory 与长度阈值均不变（复跑后再评估是否另立校准）。
 
 ### 8.3 Mermaid 规范
 

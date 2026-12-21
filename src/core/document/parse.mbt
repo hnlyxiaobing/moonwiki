@@ -345,17 +345,39 @@ fn parse_callout_kind(
 }
 
 ///|
+/// Mutable counters for the bounded recovering parse (ADR-024).
+priv struct ParseRecoveryState {
+  mut degraded_diagrams : Int32
+  mut normalized_paragraphs : Int32
+}
+
+///|
+/// Whether the object carries a field with this exact name.
+fn has_field_name(fields : Array[(String, JsonValue)], name : String) -> Bool {
+  for pair in fields {
+    if pair.0 == name {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Parse one block object.
 ///
-/// When `recovery` is `Some(counter)` the caller is using the recovering entry
-/// point: a Mermaid source that fails the restricted parser is degraded to an
-/// inert warning callout (never dropped silently) and `counter[0]` is
-/// incremented so the caller can report the degradation. The strict entry
-/// point passes `None` and therefore keeps rejecting the block.
+/// The allowed field set comes from `page_ir_block_allowed_fields` (ADR-024)
+/// so prompt, schema and parser share one canonical contract. When `recovery`
+/// is `Some(state)` the caller is using the recovering entry point:
+/// - a Mermaid source that fails the restricted parser is degraded to an
+///   inert warning callout (never dropped silently);
+/// - a `paragraph` carrying exactly the extra field `evidence_ids` with a
+///   non-empty valid string array is normalized deterministically to a `claim`
+///   (`kind: fact`) preserving the original text and evidence ids (ADR-024).
+/// The strict entry point passes `None` and keeps rejecting both shapes.
 fn parse_block(
   value : JsonValue,
   path : String,
-  recovery : Array[Int32]?,
+  recovery : ParseRecoveryState?,
 ) -> Result[Block, DocumentError] {
   let fields = match object_fields(value, path) {
     Ok(f) => f
@@ -369,11 +391,56 @@ fn parse_block(
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  // ADR-024 bounded canonicalization: only the exact paragraph shape
+  // `{type, text, evidence_ids}` with non-empty valid string ids is accepted
+  // in recovering mode; everything else goes through the strict closed-field
+  // validation below unchanged.
+  match recovery {
+    Some(state) =>
+      if block_type == "paragraph" && has_field_name(fields, "evidence_ids") {
+        match
+          reject_unknown_fields(fields, ["type", "text", "evidence_ids"], path) {
+          Ok(_) => ()
+          Err(e) => return Err(e)
+        }
+        let text_value = match required_field(fields, "text", path) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let text = match as_json_string(text_value, path + ".text") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        match validate_plain_text(text, path + ".text") {
+          Ok(_) => ()
+          Err(e) => return Err(e)
+        }
+        let ids_value = match required_field(fields, "evidence_ids", path) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let evidence_ids = match
+          parse_evidence_ids(ids_value, path + ".evidence_ids") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        if evidence_ids.length() == 0 {
+          return Err(UnknownField(path + ".evidence_ids"))
+        }
+        state.normalized_paragraphs += 1
+        return Ok(Claim(ClaimBlock::{ kind: Fact, text, evidence_ids, }))
+      }
+    None => ()
+  }
+  let allowed_fields = match page_ir_block_allowed_fields(block_type) {
+    Some(fields) => fields
+    None => return Err(UnknownBlockType(block_type + " (at " + path + ")"))
+  }
+  match reject_unknown_fields(fields, allowed_fields, path) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
   if block_type == "heading" {
-    match reject_unknown_fields(fields, ["type", "level", "text"], path) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let level_value = match required_field(fields, "level", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -399,15 +466,6 @@ fn parse_block(
     }
     Ok(Heading(HeadingBlock::{ level, text, }))
   } else if block_type == "claim" {
-    match
-      reject_unknown_fields(
-        fields,
-        ["type", "kind", "text", "evidence_ids"],
-        path,
-      ) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let kind_value = match required_field(fields, "kind", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -443,10 +501,6 @@ fn parse_block(
     }
     Ok(Claim(ClaimBlock::{ kind, text, evidence_ids, }))
   } else if block_type == "paragraph" {
-    match reject_unknown_fields(fields, ["type", "text"], path) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let text_value = match required_field(fields, "text", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -461,11 +515,6 @@ fn parse_block(
     }
     Ok(Paragraph(ParagraphBlock::{ text, }))
   } else if block_type == "mermaid" {
-    match
-      reject_unknown_fields(fields, ["type", "source", "evidence_ids"], path) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let source_value = match required_field(fields, "source", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -493,7 +542,7 @@ fn parse_block(
       Err(e) =>
         match recovery {
           None => Err(e)
-          Some(counter) => {
+          Some(state) => {
             // `parse_mermaid` already trims lines and drops blank lines, so a
             // second normalization pass cannot change the verdict. Degrade
             // exactly once, keeping the model's original evidence ids so
@@ -507,7 +556,7 @@ fn parse_block(
               Ok(v) => v
               Err(e) => return Err(e)
             }
-            counter[0] = counter[0] + 1
+            state.degraded_diagrams = state.degraded_diagrams + 1
             Ok(
               Callout(CalloutBlock::{
                 kind: CalloutKind::Warning,
@@ -521,15 +570,6 @@ fn parse_block(
         }
     }
   } else if block_type == "table" {
-    match
-      reject_unknown_fields(
-        fields,
-        ["type", "headers", "rows", "evidence_ids"],
-        path,
-      ) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let headers_value = match required_field(fields, "headers", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -562,15 +602,6 @@ fn parse_block(
     }
     Ok(Table(TableBlock::{ headers, rows, evidence_ids, }))
   } else if block_type == "code" {
-    match
-      reject_unknown_fields(
-        fields,
-        ["type", "language", "text", "evidence_ids"],
-        path,
-      ) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let language_value = match required_field(fields, "language", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -606,15 +637,6 @@ fn parse_block(
     }
     Ok(Code(CodeBlock::{ language, text, evidence_ids, }))
   } else if block_type == "list" {
-    match
-      reject_unknown_fields(
-        fields,
-        ["type", "ordered", "items", "evidence_ids"],
-        path,
-      ) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let ordered_value = match required_field(fields, "ordered", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -646,15 +668,6 @@ fn parse_block(
     }
     Ok(List(ListBlock::{ ordered, items, evidence_ids, }))
   } else if block_type == "callout" {
-    match
-      reject_unknown_fields(
-        fields,
-        ["type", "kind", "text", "evidence_ids"],
-        path,
-      ) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let kind_value = match required_field(fields, "kind", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -690,16 +703,8 @@ fn parse_block(
     }
     Ok(Callout(CalloutBlock::{ kind, text, evidence_ids, }))
   } else if block_type == "toc" {
-    match reject_unknown_fields(fields, ["type"], path) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     Ok(Toc)
   } else if block_type == "citation" {
-    match reject_unknown_fields(fields, ["type", "evidence_ids"], path) {
-      Ok(_) => ()
-      Err(e) => return Err(e)
-    }
     let ids_value = match required_field(fields, "evidence_ids", path) {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -779,7 +784,7 @@ fn mermaid_failure_label(error : DocumentError) -> String {
 fn parse_blocks(
   value : JsonValue,
   path : String,
-  recovery : Array[Int32]?,
+  recovery : ParseRecoveryState?,
 ) -> Result[Array[Block], DocumentError] {
   match value {
     JArray(items) => {
@@ -788,7 +793,7 @@ fn parse_blocks(
       for item in items {
         let block_path = path + "[" + index.to_string() + "]"
         let before = match recovery {
-          Some(counter) => counter[0]
+          Some(state) => state.degraded_diagrams
           None => 0
         }
         let block = match parse_block(item, block_path, recovery) {
@@ -797,8 +802,8 @@ fn parse_blocks(
         }
         out.push(block)
         match recovery {
-          Some(counter) =>
-            if counter[0] > before {
+          Some(state) =>
+            if state.degraded_diagrams > before {
               match degraded_mermaid_literal(item) {
                 Some(literal) => out.push(Code(literal))
                 None => ()
@@ -816,11 +821,11 @@ fn parse_blocks(
 
 ///|
 /// Shared strict reader for both entry points. `recovery = None` is the frozen
-/// strict behaviour; `Some(counter)` only relaxes invalid Mermaid sources (see
-/// `parse_block`) and records how many were degraded.
+/// strict behaviour; `Some(state)` applies only the bounded recoveries in
+/// `parse_block` and records their counts.
 fn parse_json_impl(
   text : String,
-  recovery : Array[Int32]?,
+  recovery : ParseRecoveryState?,
 ) -> Result[PageIr, DocumentError] {
   let root = match parse_json_strict(text) {
     Ok(v) => v
@@ -916,12 +921,14 @@ pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
 ///
 /// `page` is always a strictly valid `PageIr` (it serializes and re-parses
 /// through the strict entry point). A degraded diagram keeps the model's
-/// original evidence ids and its original source as a literal `text` block, so
-/// recovery never fabricates structure or sources.
+/// original evidence ids and its original source as a literal `text` block; a
+/// normalized paragraph keeps its text and evidence ids as a `claim` (`fact`),
+/// so recovery never fabricates structure or sources.
 #derive(Eq, Debug)
 pub struct PageIrRecovery {
   page : PageIr
   degraded_diagrams : Int32
+  normalized_paragraphs : Int32
 }
 
 ///|
@@ -938,22 +945,40 @@ pub fn PageIrRecovery::degraded_diagrams(self : PageIrRecovery) -> Int32 {
 }
 
 ///|
-/// Additive recovering entry point for model output that is a strict PageIr
-/// except for Mermaid sources rejected by the restricted parser.
+/// Number of `paragraph` blocks normalized to `claim` (`fact`) because they
+/// carried a non-empty `evidence_ids` array (ADR-024; 0 when none).
+pub fn PageIrRecovery::normalized_paragraphs(self : PageIrRecovery) -> Int32 {
+  self.normalized_paragraphs
+}
+
+///|
+/// Additive recovering entry point for model output with bounded, auditable
+/// canonicalizations (ADR-009 §2, ADR-024):
+/// - an invalid Mermaid source is degraded to an inert warning callout plus a
+///   literal `text` block carrying its original source and evidence ids;
+/// - a `paragraph` carrying exactly the extra field `evidence_ids` with a
+///   non-empty valid string array is normalized to a `claim` (`kind: fact`)
+///   preserving text and ids.
 ///
-/// Every other strictness rule is unchanged: schema fields, block shapes,
-/// heading levels, text/evidence-id validation and the root envelope all still
-/// yield a `DocumentError`. Each invalid Mermaid block is degraded exactly once
-/// (no repair loop): the block becomes a warning callout and its original
-/// source is preserved as a literal `text` block. A diagram without evidence
-/// ids is not "fixed" here; the page contract still rejects it.
+/// Every other strictness rule is unchanged: schema fields, other block
+/// shapes, heading levels, text/evidence-id validation and the root envelope
+/// all still yield a `DocumentError`. A paragraph with an empty or malformed
+/// `evidence_ids`, or any other extra field, stays rejected; an evidence id
+/// that is not in the page evidence pool still fails reference validation.
 pub fn PageIr::parse_json_recovering(
   text : String,
 ) -> Result[PageIrRecovery, DocumentError] {
-  let counter : Array[Int32] = [0]
-  let page = match parse_json_impl(text, Some(counter)) {
+  let state = ParseRecoveryState::{
+    degraded_diagrams: 0,
+    normalized_paragraphs: 0,
+  }
+  let page = match parse_json_impl(text, Some(state)) {
     Ok(value) => value
     Err(e) => return Err(e)
   }
-  Ok(PageIrRecovery::{ page, degraded_diagrams: counter[0], })
+  Ok(PageIrRecovery::{
+    page,
+    degraded_diagrams: state.degraded_diagrams,
+    normalized_paragraphs: state.normalized_paragraphs,
+  })
 }

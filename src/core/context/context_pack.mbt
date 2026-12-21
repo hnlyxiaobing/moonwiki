@@ -38,8 +38,8 @@ pub const PAGE_JSON_SYSTEM_PROMPT : String = "You are a deterministic evidence-g
   "Rules:\n" +
   "1. Output exactly one strict PageIr JSON object and nothing else: no Markdown, no code fences, no frontmatter, no prose before or after the JSON.\n" +
   "2. The object must match the provided PageJson schema: schema_version, page_id, confidence and blocks.\n" +
-  "3. Allowed block types: heading, claim, paragraph, mermaid, table, code, list, callout, toc, citation. A claim with kind \"fact\" must carry at least one evidence_id; a citation block must carry at least one evidence_id; every other content block may carry evidence_ids (list them for anything grounded in evidence).\n" +
-  "4. Text fields are single printable lines except code.text, which may contain newlines and tabs. A mermaid source must use one of flowchart, sequenceDiagram, classDiagram, stateDiagram or erDiagram and must not contain click, callback, href, directives or raw HTML. Use a toc block for a table of contents; the renderer expands it from the actual headings.\n" +
+  "3. Allowed block types: heading, claim, paragraph, mermaid, table, code, list, callout, toc, citation. Use exactly the keys listed in the block field guide for each block type; any extra key is rejected. In particular a paragraph accepts only type and text and must not carry evidence_ids; to attach evidence to prose use a claim block (type, kind \"fact\" or \"inference\", text, evidence_ids), and use a citation block for a standalone citation. A claim with kind \"fact\" must carry at least one evidence_id; a citation block must carry at least one evidence_id.\n" +
+  "4. Text fields are single printable lines except code.text and mermaid.source, which may contain newlines and tabs. A mermaid source must use one of flowchart, sequenceDiagram, classDiagram, stateDiagram or erDiagram and must not contain click, callback, href, directives or raw HTML. Use a toc block for a table of contents; the renderer expands it from the actual headings.\n" +
   "5. Cite evidence only via the `evidence_id` values shown in the evidence block headers (id=...). Never invent paths, line numbers, code fragments, ids or links.\n" +
   "6. Raw HTML, image syntax and Markdown links are forbidden inside text strings.\n" +
   "7. When the evidence block contains at least five distinct source paths, cite facts from at least five distinct source files; only cite ids actually present.\n" +
@@ -49,6 +49,53 @@ pub const PAGE_JSON_SYSTEM_PROMPT : String = "You are a deterministic evidence-g
 ///|
 /// Style constraint paired with the PageIr JSON protocol.
 pub const PAGE_JSON_STYLE_CONSTRAINT : String = "Write the JSON string values in Simplified Chinese. No raw HTML tags, no image syntax, no self-authored links. Use single printable lines for all text fields except code.text; Mermaid lines live in the mermaid block source string."
+
+///|
+/// Style constraint for the PageJson protocol in the requested output language
+/// (ADR-024). Chinese (or an empty tag) keeps the historical constant
+/// byte-for-byte; English switches the language sentence; any other short tag
+/// gets a sanitized deterministic language sentence.
+pub fn page_json_style_constraint(language : String) -> String {
+  let lower = language.trim().to_owned().to_lower()
+  if lower.length() == 0 || lower.has_prefix("zh") {
+    return PAGE_JSON_STYLE_CONSTRAINT
+  }
+  let suffix = " No raw HTML tags, no image syntax, no self-authored links. Use single printable lines for all text fields except code.text; Mermaid lines live in the mermaid block source string."
+  if lower.has_prefix("en") {
+    return "Write the JSON string values in English." + suffix
+  }
+  let tag = safe_language_prompt_tag(lower)
+  if tag.length() == 0 {
+    return "Write the JSON string values in the language requested by the project language setting." +
+      suffix
+  }
+  "Write the JSON string values in the language identified by the BCP 47 tag \"" +
+  tag +
+  "\"." +
+  suffix
+}
+
+///|
+/// Keep only ASCII letters, digits, `-` and `_` up to 16 characters so an
+/// operator-supplied language tag cannot alter the prompt structure.
+fn safe_language_prompt_tag(tag : String) -> String {
+  let out = StringBuilder()
+  let mut count = 0
+  for c in tag {
+    if count >= 16 {
+      break
+    }
+    let code = c.to_int()
+    let lower = code >= 97 && code <= 122
+    let upper = code >= 65 && code <= 90
+    let digit = code >= 48 && code <= 57
+    if lower || upper || digit || c == '-' || c == '_' {
+      out.write_char(c)
+      count = count + 1
+    }
+  }
+  out.to_string()
+}
 
 ///|
 /// A complete, single-page context handed to the model.

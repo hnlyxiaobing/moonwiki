@@ -228,6 +228,7 @@ fn build_other_modules_context(
   chunks : Array[@retrieval.Chunk],
   snapshot : @model.Snapshot,
   plan_result : @plan.PlanResult,
+  language : String,
 ) -> Result[PageContext, UseCaseError] {
   let page_id = page_plan.page_identity()
   let paths = other_modules_evidence_paths(snapshot, plan_result)
@@ -297,7 +298,7 @@ fn build_other_modules_context(
       page_id,
       @context.PAGE_JSON_SYSTEM_PROMPT,
       clean_items,
-      @context.PAGE_JSON_STYLE_CONSTRAINT,
+      @context.page_json_style_constraint(language),
     ),
     evidence_ids,
     evidence_paths,

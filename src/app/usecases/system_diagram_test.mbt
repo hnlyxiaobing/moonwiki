@@ -149,9 +149,27 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     arch_prompt.contains("The system injects the main system diagram"),
     msg="prompt declares the system-injected main diagram",
   )
+  // ADR-024: the prompt now localizes section names for the page language;
+  // this fixture uses `lang="en"`, so the anchored-section list is English
+  // (validation still accepts both languages' canonical titles).
+  let arch_title = @document.DocKind::Architecture.required_sections_for_language(
+      "en",
+    )[0]
+  let module_title = @document.DocKind::Module.required_sections_for_language(
+      "en",
+    )[0]
+  let flow_title = @document.DocKind::Flow.required_sections_for_language("en")[0]
+  let api_title = @document.DocKind::Api.required_sections_for_language("en")[0]
   assert_true(
     arch_prompt.contains(
-      "Architecture -> 架构概览, Module/Layer -> 定位与职责, Flow -> 流程概述, Api -> 接口概览",
+      "Architecture -> " +
+      arch_title +
+      ", Module/Layer -> " +
+      module_title +
+      ", Flow -> " +
+      flow_title +
+      ", Api -> " +
+      api_title,
     ),
     msg="prompt names every anchored section",
   )
@@ -167,7 +185,9 @@ test "generate injects evidence-backed architecture and module system diagrams" 
   )
   assert_true(
     arch_prompt.contains(
-      "The anchored section \"架构概览\" must contain at least one Mermaid diagram with at least one evidence_id",
+      "The anchored section \"" +
+      arch_title +
+      "\" must contain at least one Mermaid diagram with at least one evidence_id",
     ),
     msg="prompt declares the Architecture anchor diagram rule",
   )

@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.3（受控基线，替代 v2.2） |
+| 文档版本 | v2.4（受控基线，替代 v2.3） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.3 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.4 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-023（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-024（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -265,6 +265,9 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 ```
 
 - 支持 10 种 block：`heading / claim / paragraph / mermaid / table / code / list / callout / toc / citation`。
+- 块字段契约单一真源（ADR-024）：`core/document` 的 canonical block field table 同时驱动严格解析器与提示词字段指南；`heading`/`paragraph`/`toc` 不接受 `evidence_ids`。恢复入口 `parse_json_recovering` 仅对“`paragraph` 且字段恰为 `type,text,evidence_ids`、ids 为非空合法字符串数组、text 合法”确定性规范化为 `claim(kind=fact)` 并记 warning；其他未知字段、空/非法 ids 或其他块携带 `evidence_ids` 仍拒绝，严格入口与 `page-json@1` schema 不变。
+- 解析诊断内容无关（ADR-024）：`malformed-json` 的告警/修正指令只输出固定类别与白名单 schema 字段名（如 `unknown-field:evidence_ids`），绝不回显模型文本、路径或任意未知键。
+- 输出语言（ADR-024）：`--lang` 必须进入提示词 style constraint、必需章节标题与本地化示例（zh 用中文 canonical；非 zh 用已接受英文 canonical 别名，其他标签安全化后写入固定模板），不能只作为 `ModelRequest.language` 元数据；校验别名与模板行为不变。
 - `fact` 至少一个已知 `evidence_id`；`inference` 显式标注，可有证据但不能伪装成事实。
 - 每页至少引用 5 个不同源文件；可用证据池天然不足 5 个时按可用数豁免并记录 `SourceExemption`，不为数量伪造引用；小作用域字数下限按可用源数缩放。
 - `title/slug/order/generated_at/commit/model/language/confidence` 由系统注入，模型不可覆盖；`sources` 由实际接受 evidence 去重排序。
@@ -373,7 +376,7 @@ flowchart LR
 ```
 
 - 模块、流程和 API 页优先生成；架构/概览只等待其真实依赖；完成顺序不影响最终导航顺序。
-- 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试；非法/引用失败/硬校验失败做一次只含固定诊断的定向修正；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
+- 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试；非法/引用失败/硬校验失败做一次只含固定诊断的定向修正（`malformed-json` 携带 ADR-024 内容无关字段级诊断，如 `unknown-field:evidence_ids` 时定向说明 paragraph/claim 形状）；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
 - 规划阶段（ADR-023）：`--planning llm` 最多 1 次规划调用（候选≤60、按上下文窗口裁剪、输出≤2048、响应≤64KiB/决策≤128），严格 JSON 校验后只保留候选 id 的闭集动作，合并环/非法目标确定性归并；任何失败回退确定性计划并告警（仅取消中止），不阻断生成；模型原文不进入报告。
 - 信任硬门禁（引用/证据审计、链接、Mermaid、frontmatter、页面结构与占位空壳）失败才扣留为占位（只写占位 Markdown、不写 IR 侧车）；完整性软质量（字数/逐章/来源数/图表数）默认记录警告并发布可信页面，`--strict-quality` 才阻断；坏引用不得夹带发布。
 - 失败页可使用明确占位；SUMMARY 不链接不存在的页面，部分集合内跨页链接必须可解析。
@@ -494,7 +497,7 @@ flowchart LR
 | 背压 | 文件、chunk、HTTP、事件使用有界队列；不无上限常驻内存 | 契约保留；大仓库驻留内存未实测 |
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留 | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
-| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正；恢复错误保留原始扣留原因 | 已实现（ADR-022，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
+| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
@@ -581,7 +584,7 @@ flowchart LR
 | symlink/reparse 指向用户目录 | 不跟随并记录 skip | 输出和缓存根不可逃逸 |
 | 路径 `../`、绝对路径、Windows 保留名、大小写/Unicode 冲突 | 计划与写出双重拒绝 | 不写冲突文件，返回可操作错误 |
 | README/代码包含 prompt 注入 | 数据围栏、无工具权限、严格 schema | 注入文本不获得网络/FS/配置能力；ADR-023 规划候选元数据置于 `<<<MOONWIKI_UNTRUSTED_PLAN_DATA>>>` 围栏，模型只能回显系统 `unit_id`，未知 id/非法动作被拒绝，原文不入报告 |
-| 模型返回伪造 evidence、裸 HTML、Mermaid click | schema/AST/证据白名单拒绝 | 一次有界修复，否则扣留或文字降级；坏内容不发布 |
+| 模型返回伪造 evidence、裸 HTML、Mermaid click、多余块字段 | schema/AST/证据白名单/闭集字段表拒绝（唯一例外：ADR-024 精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning，仍过白名单） | 一次有界修复，否则扣留或文字降级；坏内容不发布 |
 | 恶意/错误 base_url、重定向到元数据服务 | 仅可信用户配置；重定向/协议策略 | 仓库不能触发；跨源不转发凭据 |
 | 429、5xx、超时、空 usage、截断 JSON | 分类重试、有界自适应恢复（升级/compact/修正）、usage estimated 标记 | 每次尝试计费/预留；超预算优雅停止；恢复失败保留原扣留原因 |
 | embedding 持续失败或向量文件损坏 | 降级 BM25 并记录非零警告 | `index_mode=bm25`，不声称 hybrid（v0.2 适用） |
@@ -665,8 +668,9 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-10 | 多文件“原子写入”被理解为跨平台目录事务 | 已解决：§7.2 明确无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性 |
 | SPEC-11 | 自动页数/输出预算/能力占位叠乘导致默认截断；截断首错扣留、聚合质量门禁与 auto 收缩阻断全部交付 | 已解决：ADR-022 契约驱动输出预算 + `model.max_output_tokens` 可信能力声明 + 逐页有界自适应恢复 + 信任/完整性分级（`--strict-quality` opt-in）+ auto/dry-run 不伪装失败；真实 provider 恢复率/质量仍 `unverified` |
 | SPEC-12 | auto 页数只按 eligible 文件数取 10/18/25，无法判断内容与仓库结构 | 已解决（可选，ADR-023）：显式 `--planning llm` 做一次有界编辑规划选择候选知识单元，系统校验/规范化/确定性展开并保持可见性/预算/收缩不变量；持久计划结构匹配复用；失败回退确定性；默认 deterministic 与报告字节/hash 不变；真实模型规划效果 `unverified` |
+| SPEC-13 | 真实模型验证暴露提示词与严格 schema 对 `paragraph.evidence_ids` 矛盾、`--lang` 未进入提示词、`malformed-json` 无字段级诊断 | 已解决：ADR-024 块字段契约单一真源 + 精确 `paragraph.evidence_ids`→`claim(fact)` 受限规范化与 warning + 语言化 style constraint/必需章节标题 + 内容无关诊断与定向修复；预算估算系数/阈值保持 ADR-022 待复跑数据另议 |
 
-仍开放的产品/实现裁决见 product-spec v1.3 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
+仍开放的产品/实现裁决见 product-spec v1.4 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、报告计时语义、覆盖率/断言支持度指标闭环、发布收尾等）。
 
 ---
 

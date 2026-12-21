@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.3 与 [system-architecture.md](system-architecture.md) v2.3（ADR-021/022/023 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.4 与 [system-architecture.md](system-architecture.md) v2.4（ADR-021/022/023/024 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -667,3 +667,46 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：上述 L0/L1/CLI 回归通过；`moon run scripts/gate.mbtx` PASS；默认 deterministic 模式的 `moon test` 既有 2005+ 断言不弱化；`.moonwiki/plan.json` 不替代 state.json 的增量权威。
   - 不做：不做“默认自动启用 LLM 规划”（opt-in）；不做模型自由生成路径/HTML/标题/优先级；不做多轮规划修复重试或并发规划；不做把 merge 源包内容合并进目标页；不实现跨 update 预算累计或真实 provider 质量评估（真实模型规划质量/成本/服从性/回退率仍 `unverified`）。
+
+## ADR-024：提示词—解析契约对齐、受限 schema 规范化与输出语言一致性（product-spec v1.4 / system-architecture v2.4）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（2026-12-21 用户审批 P0+P1B+P2+P3A+P4；真实复跑证据见 [project-status.md](project-status.md) §4）
+- **背景**：2026-12-21 授权的 `deepseek-chat` 真实模型有限验证暴露了三个系统性缺陷（详见 project-status §4）：
+  1. **提示词与严格解析器矛盾**：`PAGE_JSON_SYSTEM_PROMPT` 规则 3 写“every other content block may carry evidence_ids”，而 `PAGE_IR_SCHEMA` / 严格解析器对 `paragraph` 只允许 `type,text`（`heading`/`toc` 也不允许 `evidence_ids`）。模型按提示词在 `paragraph` 输出 `evidence_ids`，被严格解析拒绝为 `malformed-json`，一次定向修正仍输出同形状，整页扣留；根因是提示词、schema 与解析器三处字段表不是同一真源。
+  2. **`--lang` 未进入提示词**：`PAGE_JSON_STYLE_CONSTRAINT` 硬编码“Simplified Chinese”，必需章节标题与行号示例恒为中文，`options.language` 只作为 `ModelRequest.language` 元数据；真实 `--lang en` 仍产出中文页面。
+  3. **可观测性不足**：`malformed-json` 只有一个固定标签，解析错误无稳定字段级诊断，定向修正指令过于泛化，真实根因只能从 provider 缓存原文复盘。
+  4. **预算/长度口径（记录但不改）**：中文 token 估算 1 token/字符使 Architecture required=9200 > 8192，`compact=true` 时完整性为 advisory；`mw validate --strict` 仍按 8000 字阻塞。该差异是 ADR-022 的已知设计取舍，本次不改估算系数或阈值。
+- **第一性原理与裁定**：
+  - **线协议只有一个真源**：Prompt、JSON Schema、严格解析器必须共享同一份块字段契约；模型“多写字段”不能归咎为随机不服从，如果提示词在教它这么做。字段表若漂移应由测试直接阻断。
+  - **语言是产品级生成参数**：`--lang` 必须显式进入提示词与章节标题选择，不能只作为请求元数据或 frontmatter 字段；非 zh/en 的标签必须安全化后进入固定提示模板。
+  - **恢复必须有界、类型化、可审计**：只接受精确、已知、语义无害的规范化形状，转换结果必须是严格合法 IR，仍经证据白名单校验，并留下可见 warning；其他偏差继续拒绝。
+  - **诊断内容必须与模型输出隔离**：报告/告警只允许固定类别与 schema 字段名，绝不回显模型文本、路径或任意未知键。
+  - **阈值/预算调整靠证据而非单次样本**：先修确定的契约矛盾与语言缺陷，保持 ADR-022 预算/阈值不变；复跑后若需校准另立变更。
+- **裁定 A：块字段契约单一真源（P0）**
+  - `core:document` 新增 `PageIrBlockFieldSpec` / `page_ir_block_field_specs()` / `page_ir_block_allowed_fields()` / `page_ir_block_field_guide()`，作为 10 种 block 的 closed key set 唯一表；严格解析器的未知字段校验改为使用该表；whitebox 测试断言字段表与 `PAGE_IR_SCHEMA` 的 `oneOf` properties/required、以及严格解析器逐块接受/拒绝行为完全一致。
+  - 修正 `PAGE_JSON_SYSTEM_PROMPT` 规则 3：删除“every other content block may carry evidence_ids”，明确 `paragraph`/`heading`/`toc` 不接受 `evidence_ids`，需要给正文挂证据时使用 `claim`（`kind` + `text` + `evidence_ids`）或 `citation`；规则 4 同步说明 `mermaid.source` 也允许多行。
+  - 页面请求的协议段在 `PAGE_IR_SCHEMA` 之后附带 `page_ir_block_field_guide()` 的逐块字段表（与解析器共用同一表）。
+  - 严格入口 `PageIr::parse_json` 与 `page-json@1` schema 不变。
+- **裁定 B：`paragraph` + `evidence_ids` 的受限规范化（P1B）**
+  - 仅在恢复入口 `PageIr::parse_json_recovering` 中：当 block 为 `paragraph`、字段恰为 `type,text,evidence_ids`、`text` 通过严格校验、`evidence_ids` 为非空合法字符串数组时，确定性规范化为 `claim`（`kind: fact`），原样保留 text 与 ids，并计数 `normalized_paragraphs`；`PageIrRecovery` 新增 additive 访问器 `normalized_paragraphs()`。
+  - 该规范化在 `process_page_output` 产生固定 warning `schema-normalized: paragraph evidence_ids -> claim (N)` 并进入报告 warnings；规范化后的页面仍走严格重解析幂等校验、模板、五类校验、渲染引用审计与证据白名单校验，伪造/池外 id 仍失败为 `invalid-references`。
+  - 边界：空数组、非字符串/空字符串 id、其他额外字段、`heading`/`toc` 等其他块携带 `evidence_ids` 一律仍拒绝；不接受 schema v2，不改 `page-json@1` 协议 token，不修改渲染器/模板语义。
+- **裁定 C：输出语言进入提示词（P2）**
+  - `core:context` 新增 `page_json_style_constraint(language)`：`zh*` 或空标签逐字节沿用 `PAGE_JSON_STYLE_CONSTRAINT`；`en*` 使用英文约束句；其他合法短标签只保留 ASCII 字母/数字/`-`/`_`（≤16 字符）后以固定模板说明 BCP 47 标签。`generate`/`update`/合成 other-modules 上下文的 `ContextPack` 均使用该函数。
+  - `core:document` 新增 `DocKind::required_sections_for_language(language)`：`zh*`/空标签返回中文 canonical，其余语言返回 `heading_matches_required` 已接受的英文 canonical 章节标题（复用同一别名表，提取 `required_section_aliases`）。`page_contract_prompt` 的必需章节列表、锚定章节名称、系统图锚定说明与行号示例按语言本地化；校验别名与模板行为保持不变。
+  - 已知残留限制（不在本次范围）：`apply_page_template` 的 `补充说明` 附录标题与缺节注入骨架仍为中文；`--lang` 对模板/产物完整本地化属后续独立事项。已有 workspace 的 `generation_policy_hash` 不包含提示词文本，需 `--force`/重新生成才吃到新提示词。
+- **裁定 D：内容无关的解析诊断与定向修复（P0/P4）**
+  - `DocumentError::diagnostic_code()` 返回固定类别字符串；`unknown-field`/`missing-field`/`empty-text`/`invalid-text` 仅当路径尾段是白名单 schema 字段名时才追加 `:<field>`（例如 `unknown-field:evidence_ids`），模型任意字段名或其他文本一律不回显。
+  - `output_withhold_check` 返回固定收回 reason + `diagnostic`；`malformed-json` 的修正指令针对 `unknown-field:evidence_ids` 明确指出 paragraph 只接受 `type,text`、应改用 `claim`/`citation`，其他类别附安全诊断码并要求遵循字段表；保留原有顶层扣留 reason 标签与既有 warning 行文本，另加一行 `malformed-json diagnostic <code>`（不进入报告 JSON schema，仅 warnings）。
+- **裁定 E：预算估算与长度阈值保持 ADR-022 口径（P3A）**
+  - 本次不修改语言 token 系数、未知 provider 8192 回退、compact 判定、Architecture 8000 字或小作用域缩放公式；`compact` 模式下完整性问题仍是 advisory，`--strict-quality`/`validate --strict` 仍是显式严格门。真实复跑采集字符数/token/通过率后，若需校准另立 ADR/变更。
+- **实现落点**：
+  - `src/core/document/{block_contract.mbt,parse.mbt,error.mbt,page_contract.mbt}` 及 `block_contract_wbtest.mbt`、`parse_hardening_test.mbt`；`src/core/context/{context_pack.mbt,context_test.mbt}`；`src/app/usecases/{generate.mbt,page_generation.mbt,other_modules.mbt,update.mbt}` 及 `generate_test.mbt`、`system_diagram_test.mbt`、新增 `schema_alignment_test.mbt`。
+  - 不改 `api:spi@v2`、不改 `PageIr` 规范化后的协议 token（仍 `page-json@1+citation-render@1+structure@2`）、不改 default planning、不改模板/渲染产物字节规则。
+- **影响面与迁移**：
+  - 规格变更：`product-spec.md` v1.3→v1.4、`system-architecture.md` v2.3→v2.4；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。
+  - 既有测试断言只作与 ADR-024 明确相关的迁移（英文 prompt 测试改为英文 canonical 章节标题/锚定名称，引用 ADR-024 注释），不删除或弱化断言；新增严格/恢复边界、schema/字段表一致性、语言安全化、诊断安全性与端到端定向修复回归；原有确定性/协议字节断言保持。
+- **验收与不做**：
+  - 验收：上述 L0/L1 回归与 `moon run scripts/gate.mbtx` PASS；按用户授权做有限真实复跑（≤4 次运行、≤60,000 tokens）并记录证据到 project-status §4。
+  - 不做：不做 schema v2/paragraph 正式字段；不放宽其他未知字段/重复键/越界值；不改预算系数/阈值/compact 语义；不改默认 planning；不改 `api:spi@v2`；不做模板与产物的完整多语言本地化。

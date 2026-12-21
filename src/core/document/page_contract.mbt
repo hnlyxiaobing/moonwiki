@@ -138,6 +138,32 @@ pub fn DocKind::required_sections(self : DocKind) -> Array[String] {
 }
 
 ///|
+/// Required section titles for the page output language (ADR-024).
+///
+/// Chinese and empty/default tags keep the canonical Chinese titles; every
+/// other tag gets the canonical English titles that `heading_matches_required`
+/// already accepts. The validation aliases stay unchanged for both languages.
+pub fn DocKind::required_sections_for_language(
+  self : DocKind,
+  language : String,
+) -> Array[String] {
+  let lower = language.trim().to_owned().to_lower()
+  if lower.length() == 0 || lower.has_prefix("zh") {
+    return self.required_sections()
+  }
+  let out : Array[String] = []
+  for section in self.required_sections() {
+    let aliases = required_section_aliases(section)
+    if aliases.length() > 0 {
+      out.push(aliases[0])
+    } else {
+      out.push(section)
+    }
+  }
+  out
+}
+
+///|
 /// Minimum body character count for the kind (quality report §8.6; first
 /// version targets: Architecture 8000, Module 4000).
 pub fn DocKind::min_chars(self : DocKind) -> Int32 {
@@ -379,14 +405,11 @@ fn contract_required_section_bodies(
 }
 
 ///|
-/// True when a heading text satisfies a required section, accepting the
-/// canonical Chinese name or a small set of common English equivalents.
-fn heading_matches_required(text : String, required : String) -> Bool {
-  let h = text.trim().to_owned()
-  if h == required {
-    return true
-  }
-  let aliases : Array[String] = if required == "项目概览" {
+/// Accepted English aliases for one canonical required section, with the
+/// canonical English title first (used by language-localized prompts and
+/// heading matching alike; ADR-024).
+fn required_section_aliases(required : String) -> Array[String] {
+  if required == "项目概览" {
     ["Overview", "Project Overview"]
   } else if required == "核心组件" {
     ["Core Components", "Key Components", "Components"]
@@ -455,7 +478,17 @@ fn heading_matches_required(text : String, required : String) -> Bool {
   } else {
     []
   }
-  for candidate in aliases {
+}
+
+///|
+/// True when a heading text satisfies a required section, accepting the
+/// canonical Chinese name or a small set of common English equivalents.
+fn heading_matches_required(text : String, required : String) -> Bool {
+  let h = text.trim().to_owned()
+  if h == required {
+    return true
+  }
+  for candidate in required_section_aliases(required) {
     if h == candidate {
       return true
     }

@@ -68,9 +68,23 @@ fn[P : @spi.ProgressSink] emit_adaptive_retry_event(
 }
 
 ///|
-fn repair_instruction_for(reason : String) -> String {
+/// Targeted correction instruction for one adaptive repair retry (ADR-022).
+/// `diagnostic` is the content-free parse diagnostic code from ADR-024; it
+/// never contains model text.
+fn repair_instruction_for(reason : String, diagnostic : String?) -> String {
   if reason == "malformed-json" {
-    "The previous reply was not valid strict PageIr JSON. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
+    match diagnostic {
+      Some(code) =>
+        if code == "unknown-field:evidence_ids" {
+          "The previous reply was not valid strict PageIr JSON: an evidence_ids field appeared on a block type that does not accept it. A paragraph, heading or toc block must not carry evidence_ids (a paragraph accepts only type and text); use a claim block with type, kind, text and evidence_ids to attach evidence to prose, or a citation block for a standalone citation. Return exactly one JSON object matching the schema and the block field guide with no Markdown fences or extra text."
+        } else {
+          "The previous reply was not valid strict PageIr JSON (parse diagnostic: " +
+          code +
+          "). Follow the block field guide exactly: use only the listed keys for each block type. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
+        }
+      None =>
+        "The previous reply was not valid strict PageIr JSON. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
+    }
   } else if reason == "invalid-references" {
     "The previous reply referenced evidence that is not in this page's evidence pool. Use only evidence_id values listed in the evidence block and keep each fact evidence-backed."
   } else {
@@ -277,20 +291,22 @@ fn[
             total_output,
           )
         }
-        match
-          output_withhold_reason(
-            resp.text(),
-            snapshot,
-            page_evidence,
-            available_sources,
-            false,
-          ) {
+        let withhold = output_withhold_check(
+          resp.text(),
+          snapshot,
+          page_evidence,
+          available_sources,
+          false,
+        )
+        match withhold.reason {
           Some(reason) =>
             if (reason == "malformed-json" || reason == "invalid-references") &&
               !repair_retried &&
               round < max_rounds {
               repair_retried = true
-              correction = Some(repair_instruction_for(reason))
+              correction = Some(
+                repair_instruction_for(reason, withhold.diagnostic),
+              )
               fallback_reason = Some(reason)
               warnings.push(
                 label +
@@ -298,6 +314,11 @@ fn[
                 reason +
                 "); retrying once with a correction instruction",
               )
+              match withhold.diagnostic {
+                Some(code) =>
+                  warnings.push(label + ": malformed-json diagnostic " + code)
+                None => ()
+              }
               emit_adaptive_retry_event(
                 services.progress,
                 options.run_id,

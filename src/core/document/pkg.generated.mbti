@@ -37,6 +37,14 @@ pub fn is_placeholder_paragraph(String) -> Bool
 
 pub fn page_contract_output_tokens(DocKind, String) -> Int32
 
+pub fn page_ir_block_allowed_fields(String) -> Array[String]?
+
+pub fn page_ir_block_field_guide() -> String
+
+pub fn page_ir_block_field_specs() -> Array[PageIrBlockFieldSpec]
+
+pub fn page_ir_field_name_is_schema_field(String) -> Bool
+
 pub fn page_output_base_tokens(DocKind) -> Int32
 
 pub fn page_output_language_tokens_per_100_chars(String) -> Int32
@@ -193,6 +201,7 @@ pub fn DocKind::min_chars_for_available_sources(Self, Int32) -> Int32
 pub fn DocKind::min_diagrams(Self) -> Int32
 pub fn DocKind::min_sources(Self) -> Int32
 pub fn DocKind::required_sections(Self) -> Array[String]
+pub fn DocKind::required_sections_for_language(Self, String) -> Array[String]
 pub fn DocKind::section_min_chars(Self, Int32) -> Int32
 pub fn DocKind::to_string(Self) -> String
 
@@ -229,6 +238,7 @@ pub enum DocumentError {
   MermaidUnsupportedKind(String)
   MermaidForbidden(String)
 }
+pub fn DocumentError::diagnostic_code(Self) -> String
 pub fn DocumentError::message(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -331,11 +341,21 @@ pub fn PageIr::schema_version(Self) -> Int32
 pub fn PageIr::to_json(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub struct PageIrBlockFieldSpec {
+  block_type : String
+  fields : Array[String]
+}
+pub fn PageIrBlockFieldSpec::block_type(Self) -> String
+pub fn PageIrBlockFieldSpec::fields(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
 pub struct PageIrRecovery {
   page : PageIr
   degraded_diagrams : Int32
+  normalized_paragraphs : Int32
 }
 pub fn PageIrRecovery::degraded_diagrams(Self) -> Int32
+pub fn PageIrRecovery::normalized_paragraphs(Self) -> Int32
 pub fn PageIrRecovery::page(Self) -> PageIr
 
 #derive(Eq, @debug.Debug)

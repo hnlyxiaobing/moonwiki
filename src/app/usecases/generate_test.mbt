@@ -1440,12 +1440,35 @@ test "generate prompt declares the page contract the gate enforces" {
     user.contains("Page structure contract"),
     msg="prompt declares the page structure contract",
   )
-  for section in @document.DocKind::Architecture.required_sections() {
+  // ADR-024: the prompt now honors the page output language, so this English
+  // fixture receives the canonical English section titles accepted by the
+  // validator aliases (previously it received Chinese titles regardless of
+  // `--lang`).
+  for
+    section in @document.DocKind::Architecture.required_sections_for_language(
+      "en",
+    ) {
     assert_true(
       user.contains(section),
       msg="prompt names the required architecture section: " + section,
     )
   }
+  assert_true(
+    user.contains("Block field contract"),
+    msg="prompt includes the canonical block field guide",
+  )
+  assert_true(
+    user.contains("- paragraph: type, text"),
+    msg="paragraph field restriction is explicit",
+  )
+  assert_true(
+    user.contains("Write the JSON string values in English."),
+    msg="prompt style constraint follows the en output language",
+  )
+  assert_true(
+    !user.contains("every other content block may carry evidence_ids"),
+    msg="contradictory evidence_ids instruction is gone",
+  )
   assert_true(
     user.contains(
       @document.DocKind::Architecture

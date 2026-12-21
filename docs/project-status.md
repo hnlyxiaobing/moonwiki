@@ -4,8 +4,8 @@
 
 ## 1. 快照
 
-- 版本：`moon.mod` / `CLI_VERSION` = **0.1.8**（ADR-022 生成体验收敛 + ADR-023 opt-in 编辑规划 + ADR-024 契约对齐/受限规范化/语言一致性），已于 2026-12-21 发布到 mooncakes（registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` 安装成功，`moon run src/mw -- version` 输出 `moonwiki 0.1.8`）；上一版本 `0.1.7` 于 2026-12-21 发布（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`），`0.1.6` 于 2026-12-16 发布（checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）；v0.1.8 annotated tag 已推送，GitHub Release v0.1.8 已发布（2026-12-21，release.yml run 50751211330 全部成功；三平台归档 + SHA256SUMS，SHA256SUMS 与各 asset digest 一致）；main CI run 50751184722 success。
-- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **2050 passed / 0 failed**（ADR-031 后；ADR-027/028/030 时 2049，ADR-026 时 2033，ADR-025 时 2031，ADR-024 时 2029，ADR-022/023 时 2020）。
+- 版本：`moon.mod` / `CLI_VERSION` = **0.1.9**（ADR-025/026/027/028/030/031；发布进行中，最终 checksum/tag/Release 记录在 §1 发布条目补充）；上一发布版本 `0.1.8`（2026-12-21 发布到 mooncakes，registry checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`；`moon install ...@0.1.8` / `moon run src/mw -- version` = `moonwiki 0.1.8`；v0.1.8 annotated tag 与 GitHub Release 已发布，release.yml run 50751211330 三平台归档 + SHA256SUMS 成功）；更早 `0.1.7`（checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`）、`0.1.6`（checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`）。
+- 门禁（隔离 TEMP）：`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.9 → `fmt --check` → `check --deny-warn` → `test` → 依赖审计 24 packages / 0 violations → 审计自测 → L4 离线基准阈值；覆盖率棘轮未传 `--coverage-max` 为 SKIP）。`moon test` **2050 passed / 0 failed**（ADR-031 后；ADR-027/028/030 时 2049，ADR-026 时 2033，ADR-025 时 2031，ADR-024 时 2029，ADR-022/023 时 2020）。
 - 离线 dry-run（本仓库，`--dry-run --no-progress --json`，ADR-022 后实测）：
   - 默认 auto（18 页上限）：exit 0（auto 上限收缩不再因未传 `--allow-partial` 返回 4，见 ADR-022）；`eligible_files=697`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*`）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`eligible_files=697`、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
@@ -20,6 +20,7 @@
 - ADR-029 G-MODEL 并发设计裁决（2026-12-21，仅设计/未启用运行时并发，无基线版本变更）：采纳“多进程隔离 worker + 父进程确定性归并”——单页任务在独立 worker 进程中运行既有同步 provider/HTTP/模型缓存桥（规避单进程 async 嵌套在 Windows 的 fail-fast），父进程保持计划、DAG、预算（每次尝试前 reserve、返回后 settle，崩溃/超时/取消走 `release_unknown`）、事件序列、发布事务与 state 权威；默认 `--concurrency 1` 与现状等价且不改变任何字节/哈希/事件顺序，未来 opt-in 上限 4，`--planning llm` 仍父进程串行；归并按确定性 Plan 顺序而非完成顺序，worker 崩溃/超时记 `worker-crashed`/`worker-timeout` 不无限重试；启用前须通过离线 Replay 串行 vs 并发一致性契约测试与单独授权的真实对照。本轮不新增 `--concurrency`、不新增 worker 代码、不改 `api:spi@v2`/`api:session@v2`；并发收益仍 `unverified`。详见 §5/§6/§7 与 ADR-029。
 - ADR-030 缺陷修复（2026-12-21，无基线版本变更）：系统强制将 IR `page_id` 归一为计划身份（模型返回任意 page_id 不再破坏 state/compact 查找）；修正 `report.coverage` JSON 末尾多余 `]` 并新增 `@json.parse` 回归测试。发现于阶段 2 诊断真实运行，详见 §4 与 ADR-030。
 - ADR-031 本地 Git commit 传播与本地修订选择口径（2026-12-21，product-spec v1.7→v1.8 / system-architecture v2.7→v2.8）：新增 additive `build_canonical_snapshot_with_commit`、`Services::with_snapshot_commit_resolver`、`Session::with_git_cli_snapshot_metadata`（经 `GitCliAccess::snapshot_of` 取解析 commit），generate/update/update_incremental/rebuild_index/search/doctor/export_index 统一消费；本地 Git 仓库路径写 HEAD commit、`commit_reason=None`（frontmatter/state/report/`citation_policy.resolved_commit`/index manifest），remote branch/tag/默认分支记录解析后的实际 commit，非 Git 本地目录仍 `commit=None` + `local-directory-no-commit`；`--branch/--tag/--commit` 明确仅对 remote URL 生效（本地路径始终当前 HEAD，因冻结 `api:spi@v2` 的 `Source::make_local` 不带 revision 字段）；不改 `api:spi@v2`。详见 §4/§5/§7 与 ADR-031。
+- 阶段 2 受控真实运行（2026-12-21，用户授权，Ark `doubao-seed-2.1-pro` / `openai-compatible`，未记录凭据；Q1=1 总上限 1,500,000 tokens）：新增 7 条 ledger schema v2 记录（3 包夹具 zh ×2、en；1 页 `diag_small` 缓存写+命中；3 包 `--planning llm`；合成 `synth_S` zh），详情与逐次归因见 §4；3 包 zh/en 的 accepted 页 `validate --strict` 均 exit 0；synth_S 4 accepted 页 `validate --strict` exit 6（1 页 Architecture 正文 4,679 < compact 有效下限 5,792，按契约）；会话预算 `spent=310,994 / 1,500,000`，剩余 `1,189,006`（含 jq 运行被背景墙钟上限终止的保守 unknown 50,000）；外部 jq 真实运行无 report/ledger，gin/redis、自仓与 synth M/L 真实生成仍 `unverified`（dry-run 规模核查见 §4）。
 - 真实模型有限验证（2026-12-21，用户授权，`deepseek-chat` / `openai-compatible`，未输出/未记录凭据）：已对编辑规划与单页生成做隔离夹具验证（详见 §4）；真实模型编辑规划 3/3 accepted、0 rejected，复用一个真实 plan 的 8192 输出预算跑出 2 pages accepted/0 failed + 非 strict validate exit 0 + 引用审计 56/56 有效；默认 5000 与 3072 预算观察到 malformed-json/截断扣留；严格 `--strict` 因 `contract_too_short`（5674 < 8000 chars）exit 6；ADR-024 修复后同夹具 fresh 复跑（§4）：en/zh 各 3 accepted/0 failed、0 malformed-json、英文正文生效、en strict validate exit 0，zh strict 仍因 compact 估算下 `contract_too_short` exit 6；完整 L4 真实 3 仓库基准、成本分布与大规模质量统计仍 `unverified`。
 - P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；已按用户授权做有限真实模型验证（见 §4）；L4 真实 3 仓库基准仍未执行（GitHub Release v0.1.8 与三平台归档已发布，见 §4）。
 - 文档基线（2026-12-21，ADR-021/022/023/024/025/027/028/031；ADR-029/030 不改基线版本）：[product-spec.md](product-spec.md) v1.8 与 [system-architecture.md](system-architecture.md) v2.8 已受控更新；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
@@ -172,6 +173,7 @@
 - G-HANDOFF 已统一 inventory/chunk 策略、复用 prepare 快照与 blob 缓存，但 generate 与 export_index 仍分别构建内存 chunk/JSON；未把索引产物直接喂给 generate；3000+ 文件场景未按任务书原规模复测（400 文件实测 0.9–1.1s，历史 3000+ 约 453s 为基线旧数据）。
 - G-BULK 仅本地 Git 路径；批上限 256 oid/4 MiB raw/64 MiB 缓存/2 MiB 单文件阈值/30s 超时；超限/损坏回退逐文件且会禁用该快照后续批量；`moon check --target wasm-gc -p src/platform/git` 仍因既有 `platform/local` native-only API 失败（项目门禁为 native）。
 - G-MODEL **BLOCKED**：单进程单 event loop 下同步 provider/HTTP 桥不得在 async 上下文调用（Windows fail-fast `0xc0000409`）；未实现 `--concurrency`/多页并发。设计裁决见 ADR-029（多进程隔离 worker + 父进程预算/事件/报告确定性归并；默认串行、opt-in 上限 4、未新增 `--concurrency` 或 worker 代码）；实现与真实对照仍待后续变更，当前无并发收益数据。
+- 真实 provider（Ark `doubao-seed-2.1-pro`）阶段 2 观测：长页请求约 300s（300,235/300,281/300,297 ms）被上游在响应头完成前断开（`fatal_protocol`，CLI `--timeout-ms 420000` 未及生效）；成功页耗时 222–287s；返回的 `output_tokens` 可高于请求的 `--max-output-tokens`（观测 13,923 > 8192，含推理/输出口径不明）。该行为按 provider fatal 不重试记录，属上游/模型特性边界而非契约弱化；需更大样本确认可复现性与对更长模型超时的处理。
 - 预算：per-run ledger 无全局单例；失败/取消无 usage 记录在 `usage_accounting.unknown_*` 与 `cost_status`，但不可知实际账单；跨 update 未做累计账本/外层预算（只保留 per-run）；估算成本依赖价格表，未配价格表时 `cost_status` 标 `committed` 仅表示按 token 结算，不代表真实货币账单；真实 provider 计费与 unknown 占用仍 `unverified`。
 - 清单与证据边界（ADR-025）：`max_file_bytes` 仅约束 eligible 文件，超大 binary/media/build/dependency/lock/archive 及被 `repository.exclude` 排除的文件不读取也不会导致整仓失败；仓库级 `max_files`/`max_total_bytes` 仍覆盖全部上报文件；`.qoder` 仅归 tooling/证据跳过，本仓库通过根 `.moonwiki.toml` 显式排除，其他仓库若把 IDE 产物放在别处需自行收窄；`--allow-large-repo` 不放宽单文件读取上限。
 - 审计基准为 release 微基准（200 blocks/1000 与 2000 evidence 池，152.86ms / 246.15ms），未覆盖超长单页或并发审计；真实大页面内存未测。Q1 基准 5000 chunks/20 allowed ≈38.5×，未覆盖超大仓库多页整体生成。
@@ -208,6 +210,56 @@
 - 行为：本地 Git 仓库路径写解析 HEAD commit + `SourceKind::Git`、`commit_reason=None`（frontmatter/state/report/`citation_policy.resolved_commit`/index manifest）；非 Git 本地目录保持 `commit=None` + `local-directory-no-commit`；remote branch/tag/默认分支记录解析后实际 commit；本地路径忽略 `--branch/--tag/--commit`（仅 remote URL 生效，已写入 product-spec v1.8 §5.1/§6.2）。
 - 测试：新增 `src/app/usecases/snapshot_commit_test.mbt`（解析 commit → Git + commit + `commit_reason=None`；无解析 → LocalDirectory + `local-directory-no-commit`）；`selfrun_test.mbt` 两处真实本地 Git `Session::open` 安装解析器，第一处断言真实 HEAD commit 非空且不为 `local-directory-no-commit`、`commit_reason=None`（替代旧缺陷行为断言）；`moon fmt` 后 `moon test` **2050 passed / 0 failed**；`moon fmt --check` / `moon check --deny-warn`（0 警告）/ `moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 / fmt / check / test 2050 passed / 依赖审计 / 自测 / L4 阈值；coverage SKIP）。
 
+**阶段 2 受控真实运行——3 包夹具 zh（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`ac005ee` 构建，ADR-031 修复前）**
+
+- 运行：fresh 隔离 cwd，`--lang zh --planning deterministic --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1492039`；`generate` exit 0 但 `partial=true`：3 页中 `packages/beta` 与 `packages/gamma` accepted、`packages/alpha` failed（provider `fatal_protocol`：约 300s 后 HTTP 连接在响应头完成前关闭；类别为 fatal 不重试）。
+- 用量（`report.json`/ledger v2 一致）：committed `input 23,435 / output 24,668 / total 48,103`；1 次 unknown attempt `unknown_reserved_tokens 7483`（`cost_status=unknown`、无价格表）；逐次归因：beta attempt1 `11717/13923/25640 finish=stop elapsed=287047ms`，gamma attempt1 `11718/10745/22463 finish=stop elapsed=222000ms`，alpha attempt1 `0/0/0 finish=error error=fatal_protocol elapsed=300235ms`；页面正文渲染长 24,058/25,967 UTF-16 单元（远超契约下限），引用 350/350 有效、源码引用占比 9142 bps、图 4/4 有证据。
+- 验证：`mw validate`（plain）exit 0、`mw validate --strict` **exit 0**（ADR-027 zh strict/compact 统一口径在 accepted 页上通过；失败页按失败隔离/占位处理）；输出日志保存于 run 目录 `validation/validate_{plain,strict}.{stdout.ndjson,stderr.log}`；`report_hash=fnv1a32:452de1fc`。
+- 已知历史边界：该运行使用 ADR-031 之前模板（`ac005ee`），故 `report/state` 仍写 `commit:null`、`commit_reason=local-directory-no-commit`、`citation_policy.resolved_commit=null`（fixture Git HEAD `9b8068…`）；ADR-031 后新运行已解析 HEAD commit。已用 `record_model_run.mbtx` 追加 ledger schema v2 记录（label `phase2_three_pkg_zh_adr030`，`attempts[]`/`pages[].token_usage` 解析正确）；会话预算累计 `spent=63,547 / 1,500,000`（含之前诊断/保守 unknown 7,961 + 本次 48,103+7,483），剩余 `1,436,453`。
+
+**阶段 2 受控真实运行——3 包夹具 en（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`037c167` 构建，含 ADR-031）**
+
+- 运行：fresh 隔离 cwd，`--lang en --planning deterministic --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1436453`；`generate` exit 0 但 `partial=true`：`packages/gamma` accepted，`packages/beta` 与 `packages/alpha` failed（均为 provider `fatal_protocol`，各约 300.3s 后 HTTP 连接在响应头完成前关闭，fatal 不重试）。
+- 用量：committed `input 11,701 / output 11,789 / total 23,490`；2 次 unknown attempt `unknown_reserved_tokens 12,398`；逐次归因：beta attempt1 `0/0/0 error=fatal_protocol elapsed=300281ms`，gamma attempt1 `11701/11789/23490 finish=stop elapsed=275047ms`，alpha attempt1 `0/0/0 error=fatal_protocol elapsed=300297ms`；published 页引用审计通过（report `citation_quality`），`report_hash=fnv1a32:6a0265ba`。
+- **ADR-031 实跑验证**：`report.commit="9b80680b73f37aa85cce4a02a27f76562836b457"`、`commit_reason=null`（fixture Git HEAD），state `source_commit`/`citation_policy.resolved_commit` 与 frontmatter 同步解析 commit（修复前 zh 运行仍为 null/local-directory-no-commit）；plain 与 strict validate 均 exit 0。
+- 记录：已用 `record_model_run.mbtx` 追加 ledger schema v2（label `phase2_three_pkg_en_adr031`，ledger 现有 4 条）；会话预算累计 `spent=99,435 / 1,500,000`（本次 23,490+12,398=35,888），剩余 `1,400,565`。
+
+**阶段 2 受控真实运行——3 包夹具 zh 第 2 次 fresh（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`037c167` 构建，含 ADR-031）**
+
+- 运行：fresh 隔离 cwd，`--lang zh --planning deterministic --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1400565`；`generate` exit 0、`partial=true`：`packages/beta`/`packages/gamma` accepted、`packages/alpha` failed（`fatal_protocol` 约 300s 断连，与首次 zh 运行相同页）；plain 与 strict validate 均 exit 0。
+- 用量：committed `input 23,435 / output 24,840 / total 48,275`；1 次 unknown attempt `unknown_reserved_tokens 7483`；`report_commit="9b80680b73f37aa85cce4a02a27f76562836b457"`、`commit_reason=null`、`report_hash=fnv1a32:8a716776`；已追加 ledger schema v2（label `phase2_three_pkg_zh_s2_adr031`，ledger 5 条）；会话预算累计 `spent=155,193 / 1,500,000`（本次 55,758），剩余 `1,344,807`。
+
+**阶段 2 受控真实运行——缓存探针（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`037c167` 构建）**
+
+- 夹具：1 页 `diag_small` fixture（commit `4b15eb806e7ccb519631e11966b791aa23675749`，6 文件），`--lang zh --planning deterministic --max-output-tokens 8192 --timeout-ms 420000`，**不传 `--no-cache`（cache enabled）**；两次 fresh 隔离 cwd（write `phase2_cache_probe_write_zh` → hit `phase2_cache_probe_hit_zh`）。
+- write：generate exit 0，1 page accepted，`usage input 2924 / output 5894 / total 8818`，0 unknown；plain/strict validate exit 0；`report_commit=4b15eb8…`、`commit_reason=null`（ADR-031）。
+- hit：generate exit 0，`model.attempt` 事件为 `page=overview attempt=0 input_tokens=0 output_tokens=0 total_tokens=0 finish=stop cache=hit`，`committed_tokens=0`、0 unknown、0 provider 调用；plain/strict validate exit 0；`report_hash=fnv1a32:aa374386`（与 write run 的 `1b1632f5` 不同，因 report usage /hash 包含本次 token 观测，缓存命中不重复计费）；两次均用 `record_model_run.mbtx` 追加 ledger schema v2（label `phase2_cache_probe_write_zh` / `phase2_cache_probe_hit_zh`，ledger 7 条；hit 记录 `cached_calls=1`/`provider_calls=0`）。
+- 预算：write 8,818 + hit 0；会话累计 `spent=164,011 / 1,500,000`，剩余 `1,335,989`。
+
+**阶段 2 受控真实运行——`--planning llm` 3 包夹具 zh（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`037c167` 构建）**
+
+- 运行：fresh 隔离 cwd，`--lang zh --planning llm --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1335989`；`generate` exit 0、`partial=true`：规划调用 accepted（`page=editorial-plan attempt=1 input 716 / output 501 / total 1217 finish=stop elapsed≈12703ms`；`plan.decision outcome=accepted candidates=3 prompted=3 selected=3 merged=0 omitted=0 rejected=0`；`editorial_planning.outcome=accepted`、`suggested_page_count=3`）；页面 `packages/gamma` accepted，`packages/beta`/`packages/alpha` failed（`fatal_protocol` 约 300s 断连，各类 1 次 unknown attempt）；plain/strict validate 均 exit 0。
+- 用量：committed `input 12,434 / output 12,867 / total 25,301`（含 planning 1217 + gamma 11718/12366/24084）；`unknown_reserved_tokens 12,398`；`report_commit=9b80680b73f37aa85cce4a02a27f76562836b457`、`commit_reason=null`、`report_hash=fnv1a32:d7a2720c`；已追加 ledger v2（label `phase2_three_pkg_zh_planning_llm`，ledger 8 条）；会话预算累计 `spent=201,710 / 1,500,000`（本次 37,699），剩余 `1,298,290`。
+- 边界：模型在 3 候选闭集规划上 accepted 且选择与 deterministic 页数一致（3/3），但不构成规划质量统计；页面生成失败率为上游 300s 断连导致。
+
+**L4 合成夹具与公开仓库 dry-run 规模核查（2026-12-21，`037c167` 模板，无模型调用）**
+
+- 合成仓库：`synth_S` (zh) eligible 22 / plan 4；`synth_M` (en) eligible 61 / plan 7；`synth_L` (zh) eligible 130 / plan 10；均 `scope_contracted=false`。
+- 公开仓库（Q3=2 用户确认的 3 个 URL + 固定 commit，已 `git init` + `fetch --depth 1` 获取并校验 HEAD）：`jqlang/jq` @ `9ec630989563aa53c5f9f3af31f82c07cba7b926` eligible 400 / plan 8；`gin-gonic/gin` @ `fb80bbdcf8d22f4e2fdc49adaae49ea2b58509f7` eligible 127 / plan 2；`redis/redis` @ `41eb2cb372fb7b90b72004f4fe455a0195823f59` eligible 1958 / plan 10；均 `scope_contracted=false`。
+- 自仓（`D:/MoonBit/moonwiki`，隔离 cwd 复制 `.moonwiki.toml` 使 `.qoder/**` exclude 生效）：zh/en eligible 542、plan_total 26、plan_included 18、`scope_contracted=true`（8 个 `src/platform/*` 列入 other-modules 索引）。
+- 边界：上述为 dry-run 计划规模；真实生成仅选择部分样本执行（见 §4 与 §6，受上游约 300s `fatal_protocol` 断连与本轮墙钟/预算限制）；未完成项不计作已验证。
+
+**阶段 2 受控真实运行——合成仓库 S zh（2026-12-21，Ark `doubao-seed-2.1-pro` via user config，未记录凭据；`037c167` 构建）**
+
+- 运行：`synth_S`（22 文件，dry-run plan 4 页），fresh 隔离 cwd，`--lang zh --planning deterministic --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1298290`；`generate` exit 0：**4 accepted / 0 failed**，0 unknown attempts；committed `input 23,598 / output 35,686 / total 59,284`，`report_commit=36e20e840d22d7ac8c18a68286fe29d44ea48ebc`、`commit_reason=null`、`report_hash=fnv1a32:2789d70d`。
+- 验证：`mw validate`（plain）exit 0；`mw validate --strict` **exit 6**：`architecture/cmd/ping/ping.md` 正文 4,679 chars，低于 ADR-027 compact 有效下限 5,792（generate 非 strict 按 `contract_too_short` advisory 发布；证明 strict 已采用 compact 有效下限而非旧 8,000，未弱化契约）。已追加 ledger v2（label `phase2_synth_S_zh`，ledger 9 条）；会话预算累计 `spent=260,994 / 1,500,000`，剩余 `1,239,006`。
+
+**公开仓库 jq 真实运行尝试（2026-12-21，Ark `doubao-seed-2.1-pro`；未完成，记录边界）**
+
+- 已按 Q3=2 确认的 URL+commit 克隆 `jqlang/jq` @ `9ec630989563aa53c5f9f3af31f82c07cba7b926`（400 eligible，dry-run plan 8 页）；fresh cwd 启动 `--lang zh --planning deterministic --max-output-tokens 8192 --no-cache --timeout-ms 420000 --max-tokens 1239006`。
+- 该后台任务被 mbtx 背景墙钟上限终止于 generate 阶段：仅保存 dry-run 日志，无 report/artifacts/ledger；已清理遗留事务锁。取消时可能有至多约 2 个页面请求在途（未取得 usage），按保守 `unknown` 计 50,000 tokens 计入会话预算（`spent=310,994 / 1,500,000`，剩余 `1,189,006`）；不写入 ledger、不宣称任何生成结果。
+- 该外部公开仓库真实 L4 生成、gin/redis 真实生成与本轮未执行的自仓/合成 M/L 真实矩阵项均保持 `unverified`（dry-run 规模见上）；后续需在更长墙钟或更小批次（按包/子集）下重跑并写 ledger。
+
 **文档、测试与发布**
 
 - 本轮未删除或弱化既有断言；因规格变化（C2 系统图、厚包拆页、文档标题切块、C0 语言归一、源码占比门禁、commit 缺失值、其他模块索引/报告字段、`cjk_bigrams` 默认行为）迁移了若干夹具/精确期望，均按对应 ADR 注释说明；ADR-022 又按新规格迁移了“首错截断即扣留/每页仅一次调用/默认契约全阻断/默认源码占比 exit 6/auto 收缩 exit 4”相关夹具，并保留 `--strict-quality`、`validate --strict`、壳页阻断与持续截断有界回归。
@@ -216,8 +268,8 @@
 
 ## 6. 未验证（unverified）
 
-- 真实模型在 PageJson + `structure@2`（C2 系统图、厚包子页、其他模块索引、结构化摘要、源码占比门禁、渲染审计）下的完整契约通过率、行号准确率、质量分、占位率、成本与延迟仍 `unverified`（2026-12-21 有限验证见 §4：ADR-024 复跑 en/zh 各 3 accepted/0 failed、0 malformed-json，en strict validate exit 0、zh strict 因 compact 估算字数不足 exit 6；P3 复跑（`deepseek-chat` 单模型、3 包夹具 zh/en 各 1 轮，合计 52,593 tokens）复现 zh alpha `contract_too_short`（6,016/8,000）并定位为 compact 提示/预算与 `validate --strict` 全量契约口径冲突，en strict exit 0 且 0 malformed/0 扣留，zh 另有 1 次 `malformed-json` 定向修正成功；仍缺多样本统计、多模型、真实多仓库与 4B 自仓真实运行（剩余 7,407 tokens 未发起）；ADR-027 已统一 compact/validate --strict 有效契约，真实复跑待验证。）
-- ADR-022 自适应恢复在真实模型上的恢复成功率、compact 档位页面质量/字数分布、额外重试 token 成本、upstream 400 在未知/误声明 capability 下的实际行为，以及 `--strict-quality` 与默认 advisory 的团队接受度仍 `unverified`（有限真实验证观察到 3072 截断→compact→malformed 修正→扣留与 8192 成功的一次样本）。
+- 真实模型在 PageJson + `structure@2`（C2 系统图、厚包子页、其他模块索引、结构化摘要、源码占比门禁、渲染审计）下的完整契约通过率、行号准确率、质量分、占位率、成本与延迟仍 `unverified`（2026-12-21 有限验证见 §4：ADR-024 复跑 en/zh 各 3 accepted/0 failed、0 malformed-json，en strict validate exit 0、zh strict 因 compact 估算字数不足 exit 6；P3 复跑（`deepseek-chat` 单模型、3 包夹具 zh/en 各 1 轮，合计 52,593 tokens）复现 zh alpha `contract_too_short`（6,016/8,000）并定位为 compact 提示/预算与 `validate --strict` 全量契约口径冲突，en strict exit 0 且 0 malformed/0 扣留，zh 另有 1 次 `malformed-json` 定向修正成功；仍缺多样本统计、多模型、真实多仓库与 4B 自仓真实运行（剩余 7,407 tokens 未发起）；ADR-027 已统一 compact/validate --strict 有效契约；阶段 2 3 包夹具 zh 真实复跑中 accepted 的 2 页 `validate --strict` exit 0（§4），但该 run 1 页非契约失败 `fatal_protocol`，且更大规模的多样本/多仓库严格通过率仍待验证。）
+- ADR-022 自适应恢复在真实模型上的恢复成功率、compact 档位页面质量/字数分布、额外重试 token 成本、upstream 400 在未知/误声明 capability 下的实际行为，以及 `--strict-quality` 与默认 advisory 的团队接受度仍 `unverified`（有限真实验证观察到 3072 截断→compact→malformed 修正→扣留与 8192 成功的一次样本）。阶段 2 Ark doubao 长页约 300s `fatal_protocol` 断连的频率/成因与 `output_tokens > --max-output-tokens` 的口径也待更大样本确认。
 - L4 真实 3 仓库基准、repowiki 同口径对比与人工抽样；真实模型输出上的 `citation_*` 误报/漏报率与源码引用占比分布。
 - 真实 remote provider + `--source-links remote --source-base` 端到端与 `mw validate` 离线复跑（L0/L1 已覆盖，真实链路未跑）；仓库 `origin` remote 自动推导未实现。
 - 真实工作区从旧 token（`page-json@1+citation-render@1` 等）升级到 `structure@2` 的完整端到端（离线测试覆盖，真实 provider 未跑）；非 Git 本地目录大仓库（>3000 文件）扫描/读取耗时与内存。

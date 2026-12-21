@@ -481,3 +481,141 @@ test "ADR-022 completeness advisory still publishes a short trust-verified page"
     msg="advisory summary warning recorded",
   )
 }
+
+///|
+/// First reply leaks seven bare #Lx-Ly anchors; the correction retry returns a
+/// clean PageJson page. Exercises the targeted citation repair and aggregated
+/// blocking diagnostic (ADR-026).
+struct RepairingCitationLeakModel {
+  caps : @spi.ModelCapabilities
+  calls : Array[Int32]
+  recorded : Array[@spi.ModelRequest]
+}
+
+///|
+fn RepairingCitationLeakModel::make(
+  caps : @spi.ModelCapabilities,
+) -> RepairingCitationLeakModel {
+  RepairingCitationLeakModel::{ caps, calls: [0], recorded: [], }
+}
+
+///|
+impl @spi.ModelProvider for RepairingCitationLeakModel with fn capabilities(
+  self : RepairingCitationLeakModel,
+) -> @spi.ModelCapabilities {
+  self.caps
+}
+
+///|
+impl @spi.ModelProvider for RepairingCitationLeakModel with fn[
+  T : @spi.CancellationToken,
+] complete(
+  self : RepairingCitationLeakModel,
+  request : @spi.ModelRequest,
+  cancel : T,
+) -> Result[@spi.ModelResponse, @spi.SpiError] {
+  if cancel.is_cancelled() {
+    return Err(@spi.SpiError::Cancelled)
+  }
+  self.recorded.push(request)
+  let user = if request.messages().length() >= 2 {
+    request.messages()[1].content()
+  } else {
+    ""
+  }
+  let usage = match @spi.Usage::make(100, 50, 150) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  let first = self.calls[0] == 0
+  self.calls[0] = self.calls[0] + 1
+  let body = if first {
+    legacy_json_page_with_blocks(user, [
+      legacy_block_paragraph(
+        "正文包含裸锚点 #L1 #L2 #L3 #L4 #L5 #L6 #L7 必须被审计拦截。",
+      ),
+    ])
+  } else {
+    protocol_json_page(user)
+  }
+  Ok(@spi.ModelResponse::make(body, @spi.FinishReason::Stop, usage, false))
+}
+
+///|
+test "ADR-026 citation leak repair gets targeted instruction and aggregated count" {
+  let model = RepairingCitationLeakModel::make(caps_with_output_tokens(8_192))
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate recovers from citation leak",
+  )
+  assert_true(
+    report.accepted_count() == report.pages.length(),
+    msg="all pages accepted after targeted citation repair",
+  )
+  assert_true(model.recorded.length() >= 2, msg="a correction retry was issued")
+  let second_user = model.recorded[1].messages()[1].content()
+  assert_true(
+    second_user.contains("Remove every bare evidence id") &&
+    second_user.contains("citation blocks") &&
+    second_user.contains("[references:citation_id_leaked x7]"),
+    msg="repair prompt is targeted and carries the aggregated count: " +
+      second_user,
+  )
+  assert_true(
+    gen_contains(
+      report.warnings,
+      "[references:citation_id_leaked x7]; retrying once with a correction instruction",
+    ),
+    msg="retry warning aggregates all duplicate findings: " +
+      report.warnings.join(" | "),
+  )
+}
+
+///|
+test "ADR-026 failed leaf page does not cancel root overview" {
+  let model = TruncatingFirstModel::failing_first(model_caps(), 2)
+  let services = @usecases.Services::make(
+    protocol_multi_git(),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate runs to a partial report",
+  )
+  let mut failed = 0
+  let mut overview_generated = false
+  for page in report.pages {
+    if !page.success {
+      failed = failed + 1
+    }
+    if page.page_id == "overview" && page.success {
+      overview_generated = true
+    }
+  }
+  assert_true(failed == 1, msg="one leaf page is withheld")
+  assert_true(
+    overview_generated,
+    msg="root overview still runs after a leaf page fails: " +
+      report.pages.map(p => p.page_id).join(", "),
+  )
+  assert_true(
+    report.pages.length() == report.plan.included_count(),
+    msg="every included page is attempted and reported",
+  )
+}

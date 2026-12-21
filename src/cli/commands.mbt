@@ -1205,7 +1205,12 @@ pub fn[
         print_generate_summary(report, io, elapsed_ms, f.out, f.dry_run)
       }
       print_warnings(report.warnings, f.verbose, io)
-      emit_sensitive_verbose_line(@session.generate_sensitive_scan(report), io)
+      if f.verbose {
+        emit_sensitive_verbose_line(
+          @session.generate_sensitive_scan(report),
+          io,
+        )
+      }
       outcome
     }
     Err(e) => {

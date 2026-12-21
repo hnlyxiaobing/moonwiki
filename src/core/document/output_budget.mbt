@@ -35,8 +35,9 @@ pub const PAGE_OUTPUT_UNKNOWN_PROVIDER_FALLBACK : Int32 = 8_192
 ///|
 /// Fixed output-token overhead for the PageJson envelope, headings, citation
 /// lines and diagram metadata (deterministic approximation, not a tokenizer
-/// claim; ADR-022).
-pub const PAGE_OUTPUT_STRUCTURE_OVERHEAD : Int32 = 1_200
+/// claim; ADR-022, calibrated by ADR-026 after real Flow/Api pages truncated at
+/// 2750 tokens while Module pages with 6500 did not).
+pub const PAGE_OUTPUT_STRUCTURE_OVERHEAD : Int32 = 2_400
 
 ///|
 /// Preferred-output margin over the contract minimum, in percent (25%).

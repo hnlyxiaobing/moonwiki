@@ -25,6 +25,50 @@ test "classify_warning separates actionable, verbose and internal lines" {
     @cli.VerboseOnly => ()
     _ => abort("config provenance is verbose-only")
   }
+  // ADR-026: recovery details and info-level scan/coverage notes stay in the
+  // report and --verbose output, not the default warning stream.
+  match
+    @cli.classify_warning(
+      "src/cli: truncated-output at max_output_tokens=4250; retrying once with compact completeness",
+    ) {
+    @cli.VerboseOnly => ()
+    _ => abort("truncation retry detail is verbose-only")
+  }
+  match
+    @cli.classify_warning(
+      "src/app/runner: model output withheld (malformed-json); retrying once with a correction instruction",
+    ) {
+    @cli.VerboseOnly => ()
+    _ => abort("intermediate correction retry is verbose-only")
+  }
+  match
+    @cli.classify_warning(
+      "malformed-json diagnostic missing-field:evidence_ids",
+    ) {
+    @cli.VerboseOnly => ()
+    _ => abort("parse diagnostic detail is verbose-only")
+  }
+  match
+    @cli.classify_warning(
+      "sensitive content in src/cli/moon.pkg: 1 finding(s) (high_entropy_string:1, severity=info)",
+    ) {
+    @cli.VerboseOnly => ()
+    _ => abort("info-level sensitive summary is verbose-only")
+  }
+  match
+    @cli.classify_warning(
+      "documented coverage 132/535 is below configured threshold (quality.coverage_warn_below)",
+    ) {
+    @cli.VerboseOnly => ()
+    _ => abort("coverage threshold note is verbose-only")
+  }
+  match
+    @cli.classify_warning(
+      "sensitive content in src/core/context/safety_test.mbt: 3 finding(s) (access_token:1,high_entropy_string:1,private_key_block:1, severity=warn)",
+    ) {
+    @cli.Actionable => ()
+    _ => abort("warn-level sensitive summary stays actionable")
+  }
   // InternalOnly: per-finding sensitive lines (current and old shapes).
   match
     @cli.classify_warning(

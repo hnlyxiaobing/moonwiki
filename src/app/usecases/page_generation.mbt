@@ -97,6 +97,21 @@ fn validation_repair_instruction(
   items : Array[@reporting.ValidationItem],
 ) -> String {
   let suffix = blocking_validation_diagnostic(items)
+  let mut has_citation_leak = false
+  for item in items {
+    match item.severity() {
+      @reporting.ValidationSeverity::Error =>
+        if item.code() == "citation_id_leaked" {
+          has_citation_leak = true
+        }
+      _ => ()
+    }
+  }
+  if has_citation_leak {
+    return "The previous reply failed blocking page validation" +
+      suffix +
+      ". Remove every bare evidence id, bare #Lx-Ly anchor and path:Lx-Ly citation-shaped text from prose; keep citations only through claim.evidence_ids or citation blocks, and describe line numbers in natural language. Use only the listed evidence_id values and return one complete strict PageIr JSON page with no Markdown fences or extra text."
+  }
   "The previous reply failed blocking page validation" +
   suffix +
   ". Fix only those blocking findings and return a complete strict PageIr JSON page using only the listed evidence_id values."
@@ -273,7 +288,12 @@ fn[
               label +
               ": truncated-output at max_output_tokens=" +
               output_tokens.to_string() +
-              "; retrying once with compact completeness",
+              "; retrying once with compact completeness" +
+              (if provider_max <= 0 && options.max_output_tokens <= 0 {
+                "; provider output limit is unknown; declare model.max_output_tokens in user config or pass --max-output-tokens"
+              } else {
+                ""
+              }),
             )
             emit_adaptive_retry_event(
               services.progress,

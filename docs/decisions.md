@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.5 与 [system-architecture.md](system-architecture.md) v2.5（ADR-021/022/023/024/025 受控基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.5 与 [system-architecture.md](system-architecture.md) v2.5（ADR-021/022/023/024/025 受控基线；ADR-026 为 ADR-022/012/015 实现校准）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -739,3 +739,37 @@ pub fn validate_rendered_citations(
 - **验收与不做**：
   - 验收：上述 L0/L1 回归与 `moon run scripts/gate.mbtx` PASS；在新 HEAD（含 2.47MB `repowiki-metadata.json`）下重跑 self-run 测试通过，真实 CLI 自跑不因 `.qoder` 元数据失败。
   - 不做：不删除/忽略 repowiki 产物；不调大 2 MiB 默认上限；不把 `--allow-large-repo` 放宽到单文件读取；不把 `.qoder` 等工具目录内容纳入证据；不改信任域与来源链接/引用契约。
+
+## ADR-026：生成质量收敛——结构化输出预算校准、引用定向修复、失败隔离与扫描/告警降噪（ADR-022/012/015 实现校准）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（基于真实自跑观测的离线第一性原理审查；不修改 `product-spec.md` / `system-architecture.md` 的规范条款，作为 ADR-022/012/015 的实现校准）
+- **背景（真实运行证据）**：
+  - 自跑 `eligible_files=535` 命中 deterministic auto 中档（`501..5000`）上限 18；识别到 25 个 package 根（根 `.` + 16 个产品包 + 8 个 `src/platform/*`），26 个 PlanResult 行（含 8 个 excluded 与 1 个 synthetic index），18 个 included。
+  - 5 条 `truncated-output` 全部发生在 Flow/Api 档页面，请求上限均为 **2750 tokens**（`min_chars=1000 + 1200` 结构开销 × 1.25）；Module 页面 6500 预算未截断。根因是 PageJson/引用/图结构开销 1200 被低估，而不是 Flow/Api 内容本身过短。
+  - `src/eval` 最终失败于 `citation_id_leaked`：`report.json.validation` 聚合 7 条，但终端告警只显示 `x1`（`blocking_validation_diagnostic` 只取第一条 ValidationItem，未合并同 code 计数）；通用修正提示对引用泄漏没有针对性。
+  - 根 `overview` 因 `src/eval` 失败被 `cancel_node` 级联取消，最终 18 planned 只尝试 17 页；`overview` 变成不可解释的 pending。
+  - 敏感扫描的 22 个 finding 中 20 个是 `high_entropy_string`：`moonbitlang/core/encoding/utf8`（小写+数字+斜杠的 import 路径）与 `packages/thick/epsilon/e1..e3` 误命中，且会把合法证据脱敏；其余 warn 来自 `safety_test.mbt` 中的测试夹具字面量。
+  - 26 条 report warning 平铺打印；其中 5 条截断重试、3 条中间扣留/诊断、15 条 sensitive info、1 条结构性 coverage 0.9 阈值告警属于恢复/信息性细节；末尾 `sensitive scan` 汇总未按 `--verbose` 门控。
+- **对抗性审查与第一性原理裁决**：
+  1. **不提高 auto 页数档位/硬上限，不仓促细化文件数分桶**：`10/18/25` 已分别是产品规格 `6–10 / 10–18 / 15–25` 的上沿，硬上限 30 仅高 20%；当前仓库约 18 万行源码+测试、25 个包根，18 页处在合理上沿。缺少真实 L4 时间/成本/质量数据前提高上限或加入基于单一文件数的更多硬阈值，会把猜测固化并放大 token/失败面。**裁定**：保留 10/18/25 与硬上限 30；需要全量时使用显式 `--max-pages 30` 或 `--planning llm`；复合规模评分与页数档位调整留待有基准数据的独立 ADR。
+  2. **不自动探测未知 provider 输出能力**：未知端点可能对更大的 `max_tokens` 返回 400，把可恢复的截断变成整页失败。**裁定**：以经验证的预算校准解决 Flow/Api 截断；仍截断时只输出可操作提示（声明 `model.max_output_tokens` 或 `--max-output-tokens`），显式覆盖仍不被自动抬高；未知能力探测留待后续独立设计。
+  3. **不削弱引用/敏感信任门禁**：`citation_id_leaked`、渲染审计与证据白名单保持阻断；不得用渲染转义或删除检查“变绿”。**裁定**：只改修复提示与诊断聚合（同 code 汇总计数），保留最终硬门禁。
+  4. **失败不是取消**：叶子页面失败只应终结自身节点并解除对其后代的阻塞；根 `overview` 应能基于已接受的摘要/证据继续生成（或自身失败），不能用 `cancel_node` 把取消语义传播给依赖者；只有用户取消/运行级取消令牌才 `cancel_all`。**裁定**：generate/update 的页面失败、扣留、预算耗尽与合成页失败路径改用 `mark_settled` 终结节点，不传播取消；不改变 DAG 的取消传播 API 语义。
+  5. **安全扫描精度与告警噪声分开治理**：扫描/脱敏必须保留，但误报会污染模型证据（把 import 路径替换为占位符），必须修检测器；安全测试夹具改为运行时拼接，避免测试源本身成为证据中的秘密样本；恢复重试/诊断细节与 info 级提示保留在 report，默认终端只显示 actionable 内容，`--verbose` 展开。**裁定**：`high_entropy_string` 排除无大写字母的小写斜杠路径；测试夹具运行时拼接；CLI warning 分类扩展；敏感汇总行仅在 `--verbose` 输出。
+  6. **不在本 ADR 扩大到报告 schema/覆盖率分母重构**：`pages.planned` 语义、page_outcomes 中 listed 与 blocked 的拆分、coverage scope-aware 分母与默认阈值校准涉及报告兼容与基准校准，不是本次质量修复的前置条件；保留为后续变更项，避免把报告重设计混入恢复链路修复。**裁定**：本 ADR 不改 report JSON schema 与 auto 页数策略，仅修正失败页不再 pending 的实际行为与默认终端 warning 可见性。
+- **裁定 A：结构化输出预算校准**
+  - `core:document.PAGE_OUTPUT_STRUCTURE_OVERHEAD` 由 `1200` 校准为 `2400`；因此中文 Module `required=6400`、`preferred=8000`（仍不超过未知 provider fallback 8192），Flow/Api `required=3400`、`preferred=4250`（≥4096），Architecture `required=10400`、`preferred=13000`（保持 compact）；显式 `--max-output-tokens` 语义、账本与恢复回合数不变。
+  - 截断 compact 告警在 provider capability 未知且无显式覆盖时附加 `declare model.max_output_tokens in user config or pass --max-output-tokens` 提示；不改变扣留/重试边界。
+- **裁定 B：引用泄漏定向修复与诊断聚合**
+  - `validation_repair_instruction` 在 blocking item 含 `citation_id_leaked` 时给出专用禁令：删除正文中的裸 evidence id、`#Lx-Ly`、`path:Lx-Ly` 形状文本，引用只能通过 `claim.evidence_ids` / citation block，行号使用自然语言；不携带模型正文。
+  - `blocking_validation_diagnostic` 对首个阻塞 code 汇总所有同 category/code 的 ValidationItem count（如 `[references:citation_id_leaked x7]`），与 `report.validation` 的聚合口径一致；仍只输出稳定 category/code/count。
+- **裁定 C：页面失败隔离**
+  - `generate` 与 `update`（含 incremental update）所有页面级失败分支用 `mark_settled(node_id)` 替代 `cancel_node(node_id)`；DAG 的 `cancel_node` 传播语义保持不变，用户取消仍调用 `cancel_all`。根 Overview 在前置节点全部 settled 后仍可进入 ready 并生成，`report.pages` 与终端 accepted/failed 计数覆盖全部 included 页面。
+- **裁定 D：敏感扫描降误报与 warning 可见性**
+  - `core:context/safety.mbt` 的 `high_entropy_string` 排除“包含 `/` 且不含大写字母”的小写路径/模块标识符（保留 mixed-case/无斜杠高熵串、token、PEM、dotenv 检测）；`safety_test.mbt` 的假凭据/私钥字面量改为运行时拼接，避免测试源自身触发 warn。
+  - CLI `visible_warnings`/`classify_warning`：info 级 `sensitive content in ... severity=info`、`truncated-output ...; retrying`、`model output withheld ...; retrying once with a correction instruction`、`malformed-json diagnostic ...`、`documented coverage ... below configured threshold` 归为 `VerboseOnly`；warn 级 sensitive、最终 withheld/失败、预算耗尽等保持 actionable；`report.warnings` 原样保留全部条目。`emit_sensitive_verbose_line` 调用点按 `--verbose` 门控。
+- **实现落点**：`src/core/document/output_budget.mbt` 与 `output_budget_test.mbt`；`src/app/usecases/page_generation.mbt`、`generate.mbt`、`update.mbt`、`truncation_test.mbt`；`src/core/context/safety.mbt`、`safety_test.mbt`；`src/cli/warnings.mbt`、`warnings_test.mbt`、`commands.mbt`、`persist.mbt`；`src/app/runner` 语义不变（仅调用方改用既有 `mark_settled`）。
+- **验收与不做**：
+  - 验收：L0/L1 回归覆盖预算新值/Flow-Api 下限、7 条 citation leak 聚合修复、失败页不取消 overview、import/test 路径不误报且真秘密仍脱敏、warning 分级与 verbose 门控；全仓 `moon run scripts/gate.mbtx` PASS。真实 provider 的新预算恢复率/质量/成本仍 `unverified`，不做真实网络请求。
+  - 不做：不改 auto 10/18/25 与硬上限 30；不做 file-count 细分/复合评分（留待 ADR）；不做未知 provider 自动探测；不改 report JSON schema/coverage 分母；不弱化 `citation_id_leaked` 信任门禁；不改变 `api:spi@v2` 与 `api:session@v2`。

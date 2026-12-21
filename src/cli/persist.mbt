@@ -71,7 +71,9 @@ fn emit_generate_output(
     print_generate_summary(report, io, elapsed_ms, f.out, f.dry_run)
   }
   print_warnings(report.warnings, f.verbose, io)
-  emit_sensitive_verbose_line(@session.generate_sensitive_scan(report), io)
+  if f.verbose {
+    emit_sensitive_verbose_line(@session.generate_sensitive_scan(report), io)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1492,10 +1494,12 @@ pub fn[
           print_incremental_update_summary(report, io, elapsed_now())
         }
         print_warnings(report.warnings, f.verbose, io)
-        emit_sensitive_verbose_line(
-          @session.incremental_sensitive_scan(report),
-          io,
-        )
+        if f.verbose {
+          emit_sensitive_verbose_line(
+            @session.incremental_sensitive_scan(report),
+            io,
+          )
+        }
         return outcome
       }
       // 1. Next workspace state (schema v1) from the run's provenance plus
@@ -1690,10 +1694,12 @@ pub fn[
         print_incremental_update_summary(report, io, elapsed_now())
       }
       print_warnings(report.warnings, f.verbose, io)
-      emit_sensitive_verbose_line(
-        @session.incremental_sensitive_scan(report),
-        io,
-      )
+      if f.verbose {
+        emit_sensitive_verbose_line(
+          @session.incremental_sensitive_scan(report),
+          io,
+        )
+      }
       outcome
     }
   }

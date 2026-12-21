@@ -806,6 +806,7 @@ fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
   let mut has_upper = false
   let mut has_digit = false
   let mut has_symbol = false
+  let mut has_slash = false
   let mut hex_only = true
   let seen : Array[Bool] = []
   let mut init = 0
@@ -833,6 +834,9 @@ fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
     if !(sec_is_lower(code) || sec_is_upper(code) || sec_is_digit(code)) {
       has_symbol = true
     }
+    if code == 47 {
+      has_slash = true
+    }
     let lower = ascii_lower(code)
     if !((lower >= 97 && lower <= 102) || sec_is_digit(code) || code == 45) {
       hex_only = false
@@ -841,6 +845,12 @@ fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
   }
   // Hex strings (commit SHAs, UUIDs, digests) are identifiers, not secrets.
   if hex_only {
+    return None
+  }
+  // Lowercase slash-separated runs are module/file paths (for example
+  // `moonbitlang/core/encoding/utf8`), not high-entropy secrets; redacting
+  // them would corrupt legitimate import evidence.
+  if has_slash && !has_upper {
     return None
   }
   let mut classes = 0

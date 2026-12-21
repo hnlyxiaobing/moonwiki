@@ -318,7 +318,7 @@ pub fn[
             ),
           )
           seq[0] = seq[0] + 1
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           continue
         }
       }
@@ -358,7 +358,7 @@ pub fn[
             page_plan, page_ctx, plan_result, snapshot, evidence, base,
           ) {
           Err(reason) => {
-            let _ = scheduler.dag().cancel_node(node_id)
+            let _ = scheduler.dag().mark_settled(node_id)
             warnings.push(
               page_label(page_plan) +
               ": synthetic index output withheld (" +
@@ -380,7 +380,7 @@ pub fn[
               warnings.push(page_label(page_plan) + ": " + note)
             }
             if !processed.validation_ok {
-              let _ = scheduler.dag().cancel_node(node_id)
+              let _ = scheduler.dag().mark_settled(node_id)
               warnings.push(
                 page_label(page_plan) +
                 ": synthetic index output withheld (validation-failed)" +
@@ -490,7 +490,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           regenerated.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
@@ -501,7 +501,7 @@ pub fn[
           continue
         }
         PageModelFailed(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push(root_str + ": " + msg)
           regenerated.push(failed_page(page_plan, msg))
           emit_progress(
@@ -512,7 +512,7 @@ pub fn[
           continue
         }
         PageWithheld(reason, processed_opt) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           match processed_opt {
             Some(processed) => {
               warnings.push(
@@ -2214,7 +2214,7 @@ pub fn[
         Some(p) => p
         None => {
           warnings.push("unknown node: " + node_id.id())
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           continue
         }
       }
@@ -2224,7 +2224,7 @@ pub fn[
         Some(i) => i
         None => {
           warnings.push("unknown page: " + page_id)
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           continue
         }
       }
@@ -2300,7 +2300,7 @@ pub fn[
             page_plan, page_ctx, plan_result, snapshot, evidence, base,
           ) {
           Err(reason) => {
-            let _ = scheduler.dag().cancel_node(node_id)
+            let _ = scheduler.dag().mark_settled(node_id)
             warnings.push(
               page_label(page_plan) +
               ": synthetic index output withheld (" +
@@ -2324,7 +2324,7 @@ pub fn[
               warnings.push(page_label(page_plan) + ": " + note)
             }
             if !processed.validation_ok {
-              let _ = scheduler.dag().cancel_node(node_id)
+              let _ = scheduler.dag().mark_settled(node_id)
               warnings.push(
                 page_label(page_plan) +
                 ": synthetic index output withheld (validation-failed)" +
@@ -2445,7 +2445,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
@@ -2457,7 +2457,7 @@ pub fn[
           continue
         }
         PageModelFailed(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push(page_id + ": " + msg)
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
@@ -2469,7 +2469,7 @@ pub fn[
           continue
         }
         PageWithheld(reason, processed_opt) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           match processed_opt {
             Some(processed) => {
               warnings.push(

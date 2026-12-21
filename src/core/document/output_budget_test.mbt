@@ -141,29 +141,41 @@ test "output budget: provider capability caps derived budgets only" {
 // ADR-022: contract-driven output budget and unknown-capability handling.
 
 ///|
-test "ADR-022 contract output budget derives from page contract and language" {
+test "ADR-022/ADR-026 contract output budget derives from page contract and language" {
   assert_eq(
     @document.page_contract_output_tokens(@document.DocKind::Architecture, "zh"),
-    9_200,
+    10_400,
   )
   assert_eq(
     @document.page_contract_output_tokens(@document.DocKind::Architecture, "en"),
-    4_000,
+    5_200,
   )
   assert_eq(
     @document.page_contract_output_tokens(@document.DocKind::Module, "zh"),
-    5_200,
+    6_400,
   )
   assert_eq(
     @document.page_preferred_output_tokens(
       @document.DocKind::Architecture,
       "zh",
     ),
-    11_500,
+    13_000,
   )
   assert_eq(
     @document.page_preferred_output_tokens(@document.DocKind::Module, "zh"),
-    6_500,
+    8_000,
+  )
+  // ADR-026: Flow/Api pages must not be left on the old 2750-token budget;
+  // strict PageJson structure needs at least the 4096-token preferred floor.
+  assert_true(
+    @document.page_preferred_output_tokens(@document.DocKind::Flow, "zh") >=
+    4_096,
+    msg="Flow preferred budget covers strict PageJson structure",
+  )
+  assert_true(
+    @document.page_preferred_output_tokens(@document.DocKind::Api, "zh") >=
+    4_096,
+    msg="Api preferred budget covers strict PageJson structure",
   )
 }
 
@@ -176,20 +188,23 @@ test "ADR-022 output plan: unknown capability is not a 2048 hard cap" {
     0,
   )
   assert_true(arch.capability_unknown())
-  assert_eq(arch.required_tokens(), 9_200)
-  assert_eq(arch.preferred_tokens(), 11_500)
+  assert_eq(arch.required_tokens(), 10_400)
+  assert_eq(arch.preferred_tokens(), 13_000)
   assert_eq(arch.request_tokens(), 8_192)
-  assert_true(arch.compact(), msg="required 9200 exceeds unknown fallback 8192")
+  assert_true(
+    arch.compact(),
+    msg="required 10400 exceeds unknown fallback 8192",
+  )
   let module_plan = @document.plan_page_output_tokens(
     @document.DocKind::Module,
     "zh",
     0,
     0,
   )
-  assert_eq(module_plan.request_tokens(), 6_500)
+  assert_eq(module_plan.request_tokens(), 8_000)
   assert_true(
     !module_plan.compact(),
-    msg="module preferred 6500 fits the fallback",
+    msg="module preferred 8000 fits the fallback",
   )
 }
 
@@ -207,17 +222,17 @@ test "ADR-022 output plan: declared capability and explicit override precedence"
     @document.DocKind::Architecture,
     "zh",
     0,
-    10_000,
+    10_500,
   )
-  assert_eq(cap_mid.request_tokens(), 10_000)
-  assert_true(!cap_mid.compact(), msg="10000 covers 9200 minimum")
+  assert_eq(cap_mid.request_tokens(), 10_500)
+  assert_true(!cap_mid.compact(), msg="10500 covers 10400 minimum")
   let cap_high = @document.plan_page_output_tokens(
     @document.DocKind::Architecture,
     "zh",
     0,
     16_384,
   )
-  assert_eq(cap_high.request_tokens(), 11_500)
+  assert_eq(cap_high.request_tokens(), 13_000)
   let override_ok = @document.plan_page_output_tokens(
     @document.DocKind::Module,
     "zh",

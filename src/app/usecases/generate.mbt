@@ -413,7 +413,7 @@ pub fn[
             ),
           )
           seq[0] = seq[0] + 1
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           continue
         }
       }
@@ -445,7 +445,7 @@ pub fn[
             page_plan, page_ctx, plan_result, snapshot, evidence, options,
           ) {
           Err(reason) => {
-            let _ = scheduler.dag().cancel_node(node_id)
+            let _ = scheduler.dag().mark_settled(node_id)
             warnings.push(
               page_label(page_plan) +
               ": synthetic index output withheld (" +
@@ -465,7 +465,7 @@ pub fn[
               warnings.push(page_label(page_plan) + ": " + note)
             }
             if !processed.validation_ok {
-              let _ = scheduler.dag().cancel_node(node_id)
+              let _ = scheduler.dag().mark_settled(node_id)
               warnings.push(
                 page_label(page_plan) +
                 ": synthetic index output withheld (validation-failed)" +
@@ -577,7 +577,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           pages.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
@@ -588,7 +588,7 @@ pub fn[
           continue
         }
         PageModelFailed(msg) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           warnings.push(root_str + ": " + msg)
           pages.push(failed_page(page_plan, msg))
           emit_progress(
@@ -599,7 +599,7 @@ pub fn[
           continue
         }
         PageWithheld(reason, processed_opt) => {
-          let _ = scheduler.dag().cancel_node(node_id)
+          let _ = scheduler.dag().mark_settled(node_id)
           match processed_opt {
             Some(processed) => {
               warnings.push(
@@ -3763,14 +3763,28 @@ fn blocking_validation_diagnostic(
 ) -> String {
   for item in items {
     match item.severity() {
-      @reporting.ValidationSeverity::Error =>
+      @reporting.ValidationSeverity::Error => {
+        // Aggregate repeated findings of the same blocking family/code so the
+        // terminal diagnostic matches report.validation (e.g. x7, not x1).
+        let mut total = 0
+        for other in items {
+          match other.severity() {
+            @reporting.ValidationSeverity::Error =>
+              if other.category() == item.category() &&
+                other.code() == item.code() {
+                total = total + other.count()
+              }
+            @reporting.ValidationSeverity::Warning => ()
+          }
+        }
         return " [" +
           item.category().to_string() +
           ":" +
           item.code() +
           " x" +
-          item.count().to_string() +
+          total.to_string() +
           "]"
+      }
       @reporting.ValidationSeverity::Warning => ()
     }
   }

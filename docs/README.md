@@ -12,7 +12,7 @@
 | [project-status.md](project-status.md) | **状态与证据唯一清单**：当前快照、已实现能力、已验证证据、已知限制与偏差、`unverified` 清单、下一步 | 需要知道“现在做到哪、还剩什么” |
 | [operations-and-release.md](operations-and-release.md) | 运行与维护：安装、配置信任域与白名单、CLI 参数/退出码、产物布局、反馈通道、发布流程、恢复与排障 | 部署、配置、发布、排障、CI 集成 |
 | [development-guide.md](development-guide.md) | 开发指南：依赖红线、协作方式、门禁命令、测试规范、提交纪律、Windows 工程坑位 | 开始任何代码改动前 |
-| [decisions.md](decisions.md) | 决策记录（ADR-001～ADR-025）：背景、裁定、影响与取代关系 | 理解某个设计为何如此、查询规范条款是否被取代 |
+| [decisions.md](decisions.md) | 决策记录（ADR-001～ADR-026）：背景、裁定、影响与取代关系 | 理解某个设计为何如此、查询规范条款是否被取代 |
 | [moonwiki-application.md](moonwiki-application.md) | 项目申报书（历史申报材料，不随实现基线修改） | 对外介绍或申报参考 |
 
 **冲突处理顺序**：状态/证据问题以 `project-status.md` 为准；现行实现细节以 `wiki-generation-design.md` 为准；产品目标/验收以 `product-spec.md` 为准；架构不变量与契约以 `system-architecture.md` 为准；已裁决决策及其取代关系以 `decisions.md` 为准。若规范与实现冲突，先查 ADR；仍冲突则按本文维护约定显式评审，不得静默按实现改规范或反之。

@@ -60,7 +60,22 @@ fn warning_is_sensitive_finding(w : String) -> Bool {
 /// Diagnostics that only make sense with `--verbose` (pricing/config
 /// provenance lines routed through the warnings channel).
 fn warning_is_verbose_only(w : String) -> Bool {
-  w.has_prefix("pricing: ") || w.has_prefix("config: ")
+  w.has_prefix("pricing: ") ||
+  w.has_prefix("config: ") ||
+  (w.has_prefix("sensitive content in ") && w.contains("severity=info)")) ||
+  (
+    w.contains("truncated-output at max_output_tokens=") &&
+    w.contains("; retrying")
+  ) ||
+  (
+    w.contains("model output withheld (") &&
+    w.contains("; retrying once with a correction instruction")
+  ) ||
+  w.has_prefix("malformed-json diagnostic ") ||
+  (
+    w.contains("documented coverage ") &&
+    w.contains("below configured threshold")
+  )
 }
 
 ///|

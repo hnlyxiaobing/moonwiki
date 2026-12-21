@@ -3,16 +3,17 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.0（范围冻结） |
-| 文档日期 | 2026-12-09 |
-| 产品形态 | MoonBit 原生 CLI + VS Code 插件 |
-| 核心输入 | Git 仓库 URL 或本地目录 |
-| 核心输出 | 可提交、可更新、可验证的 Markdown Wiki + 检索索引 |
+| 文档版本 | v1.1（受控基线，替代 v1.0） |
+| 更新日期 | 2026-12-21 |
+| 变更依据 | ADR-001～ADR-021（见 [decisions.md](decisions.md)） |
+| 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
+| 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
+| 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> 名称状态：MoonWiki 已确认可用；CLI 命令名使用 `mw`。Mooncakes 包名在发布前做最后一次重名复核。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.1；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
-> 实现状态提示（2026-12-12）：本文是范围冻结的产品规格（目标），不是实现状态。当前实现与偏差以 [m4-delivery.md](m4-delivery.md) 和 [system-architecture.md](system-architecture.md) §14 为准；VS Code 插件在 v0.2，MCP 在 v0.3，embedding/hybrid 在 v0.2。默认 `generate` 当前直接发布 Markdown，`evidence_id` 强校验与 PageIr/frontmatter 渲染尚未在默认路径闭环。
+> **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
 ---
 
@@ -20,7 +21,7 @@
 
 **MoonWiki 是一个用 MoonBit 实现的命令行工具：输入一个代码仓库，输出一套结构清晰、引用可核查、可持续更新的 Markdown Wiki，并同时产出可供 IDE / Agent 使用的检索索引。**
 
-它不试图成为“另一个 DeepWiki 聊天站”，而是成为**仓库文档的生成与维护工具**：结果落在文件系统里，可以提交、评审、 diff、CI 和 IDE 集成。
+它不试图成为“另一个 DeepWiki 聊天站”，而是成为**仓库文档的生成与维护工具**：结果落在文件系统里，可以提交、评审、diff、CI 和 IDE 集成。
 
 ---
 
@@ -28,24 +29,19 @@
 
 ### 1.1 用户问题
 
-- 阅读陌生仓库的成本高：入口、模块边界、调用链、配置方式往往散落在代码和零散文档中。
-- 现有 AI 文档工具多以“在线问答”为中心，输出不可维护、不可评审、不可离线使用。
-- 自动生成的文档经常缺少可核查引用，读者无法判断内容是事实还是模型猜测。
-- 大仓库生成慢、成本不可控，且质量随语言和仓库规模明显下降。
+- 阅读陌生仓库的成本高：入口、模块边界、调用链、配置方式散落在代码与零散文档中。
+- 现有 AI 文档工具多以在线问答为中心，输出不可维护、不可评审、不可离线使用。
+- 自动生成文档经常缺少可核查引用，读者无法判断内容是事实还是模型猜测。
+- 大仓库生成慢、成本不可控，质量随语言与规模明显下降。
 - 团队内网仓库、私有仓库无法使用托管式产品。
 
 ### 1.2 机会
 
-公开基准显示，仓库级文档生成仍有明显提升空间：
-
-- deepwiki-open 在 CodeWikiBench 上平均约 **50.05/100**，最好的仓库约 **65.12**。
-- 官方 DeepWiki 平均约 **64.06**，CodeWiki 约 **68.79**。
-
-因此，一个**以引用可核查为核心、质量目标 70+、成本可控、可本地运行**的 CLI 产品有明确差异化空间。
+公开基准显示仓库级文档生成仍有提升空间：deepwiki-open 在 CodeWikiBench 上平均约 50.05/100，官方 DeepWiki 约 64.06，CodeWiki 约 68.79（数据口径与边界见 [system-architecture.md](system-architecture.md) §2）。以引用可核查为核心、质量目标 70+、成本可控、可本地运行的 CLI 产品有差异化空间。
 
 ### 1.3 产品问题陈述
 
-> 开发者需要一个可离线/可私有部署的命令行工具，把任意 Git 仓库转换为一套**可提交、可增量更新、引用可验证**的 Markdown Wiki；生成过程要可控成本、可解释覆盖范围，并产出可被其他工具复用的检索索引。
+> 开发者需要一个可离线、可私有部署的命令行工具，把任意 Git 仓库转换为一套可提交、可增量更新、引用可验证的 Markdown Wiki；生成过程要可控成本、可解释覆盖范围，并产出可被其他工具复用的检索索引。
 
 ---
 
@@ -55,33 +51,33 @@
 
 | 优先级 | 用户 | 核心任务 |
 |---|---|---|
-| P0 | 个人开发者 | 快速读懂陌生开源仓库，生成一份能放进自己笔记/仓库的 Wiki |
+| P0 | 个人开发者 | 快速读懂陌生开源仓库，生成可放进笔记或仓库的 Wiki |
 | P0 | 团队开发者 | 给内部仓库补一套可评审、可持续更新的架构与模块文档 |
 | P1 | 开源维护者 | 为项目自动生成基础 Wiki，减少重复写作 |
 | P1 | Agent / 工具链开发者 | 复用 MoonWiki 的检索索引做代码检索、IDE 辅助或 MCP 工具 |
 
 ### 2.2 用户价值
 
-- **读得快**：先给结构，再给细节；架构图与模块图帮助建立心智模型。
-- **信得过**：关键结论带文件与行号引用；不确定内容明确标注“推断”。
-- **管得住**：单次运行成本上限、生成前预估、生成后报告。
-- **留得下**：输出是 Markdown 文件，可提交、可 review、可 diff。
-- **跟得上**：`update` 只重算变化部分，无变化不调用模型。
-- **接得入**：导出 BM25 + 可选向量索引，供 IDE 插件和 Agent 使用。
+- **读得快**：先结构、后细节；系统图与模块图帮助建立心智模型。
+- **信得过**：事实结论带文件与行号引用；推断内容显式标注；模型不得自由编造定位。
+- **管得住**：单次运行成本/token 上限、生成前预估、生成后报告。
+- **留得下**：Markdown 文件可提交、可 review、可 diff。
+- **跟得上**：`update` 只重算受影响部分，无变化 0 次模型调用。
+- **接得入**：导出 BM25 索引（预构建倒排 + 公共 JSONL），供 IDE 插件与 Agent 使用。
 
 ### 2.3 与 deepwiki-open 的差异
 
 | 维度 | deepwiki-open | MoonWiki |
 |---|---|---|
-| 产品形态 | Web 应用 + 后端服务 | CLI + VS Code 插件 |
+| 产品形态 | Web 应用 + 后端服务 | CLI + VS Code 插件（v0.2） |
 | 核心交付 | 在线 Wiki + 聊天 | 可提交的 Markdown 文件 |
 | 问答 | 内置 RAG 聊天 | 不做问答，导出检索索引 |
-| 向量库 | FAISS + 本地 pickle | 默认 BM25；可选 embedding，无独立向量库 |
-| 页面数 | 固定 4–6 / 8–12 页 | 按模块图动态规划，auto 档 6–25 页，硬上限 30 |
-| 引用 | 页面级引用 | 文件 + 行号，必须可解析 |
+| 向量库 | FAISS + 本地 pickle | 默认 BM25；embedding/hybrid 推迟 v0.2（ADR-001） |
+| 页面数 | 固定 4–6 / 8–12 页 | 确定性规划，auto 档位 10/18/25 页，硬上限 30 |
+| 引用 | 页面级引用 | 文件 + 行号，`evidence_id` 白名单 + 渲染后审计 |
 | 更新 | 手动重新生成 | `update` 增量 + 人工修改保护 |
-| 成本 | 无硬上限 | 预估 + 单仓库硬上限 |
-| 部署 | Docker / 前后端 | 单二进制，Windows/macOS/Linux |
+| 成本 | 无硬上限 | 预估 + 单次运行硬上限 |
+| 部署 | Docker / 前后端 | 单二进制（Windows/Linux x86_64、macOS arm64） |
 
 ---
 
@@ -89,24 +85,23 @@
 
 ### 3.1 产品目标（v0.1）
 
-1. 一条命令把公开或私有 Git 仓库生成多页 Markdown Wiki。
-2. 同时支持单文件输出，便于粘贴到 PR、Issue 或知识库。
-3. 所有事实性结论带可验证的文件/行号引用。
-4. 自动生成 Mermaid 架构图，并做语法校验。
-5. 输出覆盖率报告与生成报告（时间、token、成本、模型）。
-6. 支持 `update`：基于 git diff + 内容哈希做增量，保护人工修改。
-7. 导出可移植检索索引：默认 BM25，可选 embedding。
+1. 一条命令把公开或私有 Git 仓库生成多页 Markdown Wiki；支持本地 Git 仓库与非 Git 本地目录确定性快照。
+2. 支持单文件输出（`--single-file` 生成 `wiki.md`）。
+3. 所有事实性结论带可验证的文件/行号引用；模型只返回 `evidence_id`，系统渲染与审计引用。
+4. 系统模板与系统图确定页内骨架；Mermaid 经安全子集校验，不输出坏图。
+5. 输出覆盖率报告、范围说明与生成报告（时间信息、token、成本、模型等；报告确定性边界见 §8.5）。
+6. 支持 `update`：以 manifest / 生成指纹 / 内容哈希为正确性依据，保护人工修改；无变化 0 次模型调用。
+7. 导出可移植检索索引：v0.1 默认并仅提供 BM25（含预构建倒排索引与 CJK 分词）；embedding/hybrid 推迟 v0.2。
 8. 支持中文/英文，默认中文。
-9. 单二进制跨平台运行，允许调用系统 `git`。
-10. 为 VS Code 插件提供稳定 CLI 契约。
+9. 单二进制跨平台运行，允许调用系统 `git`；平台矩阵见 §6.6。
+10. 为 VS Code 插件与库调用者提供稳定 CLI / 库契约。
 
 ### 3.2 明确非目标（v0.1）
 
 - 不做聊天问答、不做 RAG Chat。
-- 不做 Web UI、不做在线 Wiki 托管。
-- 不做 PR 评论机器人、不做自动提交 PR。
+- 不做 Web UI、在线 Wiki 托管、PR 评论机器人、自动提交 PR。
 - 不修改被分析的源代码。
-- 不内置完整向量数据库服务（Milvus/Qdrant 等）。
+- 不内置向量数据库服务（Milvus/Qdrant 等）或常驻服务。
 - 不做多仓库联合 Wiki（v0.3 以后再评估）。
 - 不做账号体系、团队权限、云端同步。
 - 不承诺生成内容 100% 正确；承诺“可验证、可追溯、可人工复核”。
@@ -115,47 +110,15 @@
 
 ## 4. 用户故事
 
-### US-1 生成公开仓库 Wiki
-
-作为一名开发者，我输入 `https://github.com/org/repo`，希望在 10 分钟内得到一套多页 Markdown Wiki，包含概览、架构、模块、关键流程、配置说明和术语表。
-
-**验收**：输出目录包含 `SUMMARY.md`、至少 8 个页面、至少 1 张 Mermaid 图、`report.json` 与 `coverage.md`。
-
-### US-2 生成私有仓库 Wiki
-
-作为团队成员，我希望通过环境变量提供 Token，生成公司私有仓库的 Wiki，且 Token 不出现在日志、输出和缓存中。
-
-**验收**：支持 `GITHUB_TOKEN` / `GITLAB_TOKEN` / `GITEE_TOKEN`；日志脱敏；生成结果不含凭据。
-
-### US-3 单文件输出
-
-作为开源维护者，我希望用 `--single-file` 把整份 Wiki 合并成一个 `wiki.md`，方便贴到 Issue 或知识库。
-
-**验收**：单文件包含目录、所有页面、Mermaid 代码块与引用链接。
-
-### US-4 增量更新
-
-作为仓库维护者，我在代码提交后运行 `mw update`，只希望重新生成受影响的页面，并保留我手工改过的页面。
-
-**验收**：无代码变化时 0 次模型调用；小于 5% 变更时更新时间 ≤2 分钟；人工修改页面默认不被覆盖，并在报告中标记“需复核”。
-
-### US-5 生成前预估成本
-
-作为成本敏感用户，我希望在真正调用模型前看到页面计划、预计 token 与预计费用，并可设置硬上限。
-
-**验收**：`--dry-run` 输出页面计划与成本估算；`--max-cost` 触发时优雅停止并保留已完成页面。
-
-### US-6 导出检索索引
-
-作为 IDE 插件开发者，我希望 MoonWiki 生成稳定格式的检索索引，使插件可以按关键词或语义检索代码片段。
-
-**验收**：索引包含 chunk 内容、文件路径、起止行、标题路径、内容哈希；支持 `mw search` 自检。
-
-### US-7 VS Code 内生成与更新
-
-作为 VS Code 用户，我希望在命令面板执行“MoonWiki: Generate Wiki”和“MoonWiki: Update Wiki”，并在输出面板看到进度与报告。
-
-**验收**：插件调用本地 `mw` 二进制；支持选择仓库、语言、输出目录；失败时展示可读错误。
+| 编号 | 用户故事 | 验收要点 | 状态 |
+|---|---|---|---|
+| US-1 | 生成公开仓库 Wiki | 输出 `SUMMARY.md`、多页页面、至少 1 张有效 Mermaid 图（有适用内容时）、`report.json`、`coverage.md/json`；引用审计通过 | 离线实现；真实模型/仓库质量 `unverified` |
+| US-2 | 生成私有仓库 Wiki | 支持 token 环境变量注入；日志脱敏；凭据不出现在 URL/argv/日志/缓存/报告 | 离线实现；真实私有远程链路 `unverified` |
+| US-3 | 单文件输出 | `--single-file` 生成 `wiki.md`，包含目录、全部已接受页面、Mermaid 与引用链接 | 已实现（离线验证） |
+| US-4 | 增量更新 | 无代码变化 0 次模型调用；只重算受影响页面；人工修改默认保留并标记需复核 | 离线实现；真实模型下更新耗时 ≤2 分钟 `unverified` |
+| US-5 | 生成前预估成本 | `--dry-run` 输出页面计划与估算；`--max-tokens`/`--max-cost` 触发时优雅停止并保留已完成页面（exit 5） | 已实现；`--max-cost` 需用户价格表 |
+| US-6 | 导出检索索引 | 索引包含 chunk 内容、路径、起止行、标题路径、内容哈希；`mw search` 可自检，优先使用预构建 BM25 | 已实现（离线验证） |
+| US-7 | VS Code 内生成与更新 | 插件只 spawn 本地 `mw`，支持选择仓库/语言/输出目录，展示进度与可读错误 | **v0.2，未实现** |
 
 ---
 
@@ -163,238 +126,142 @@
 
 ### 5.1 输入范围
 
-| 输入类型 | v0.1 | 说明 |
+| 输入类型 | v0.1 状态 | 说明 |
 |---|---|---|
-| GitHub 公开仓库 | 支持 | HTTPS URL |
-| GitHub 私有仓库 | 支持 | Token，`repo` scope |
-| GitLab 公开/私有 | 支持 | `read_repository` scope |
-| Gitee 公开/私有 | 支持 | 只读仓库权限 |
-| 本地目录 | 支持 | 需是 Git 仓库；非 Git 目录当前 exit 7（降级模式待 v0.2 裁决） |
+| GitHub / GitLab / Gitee 公开与私有仓库 | 支持 | HTTPS URL；私有仓库通过环境变量提供 Token |
+| 本地 Git 仓库 | 支持 | 相对/绝对本地路径 |
+| 非 Git 本地目录 | 支持 | 降级为确定性内容快照：无 commit，`snapshot_id="local-"+manifest_fingerprint`，frontmatter `commit: "local-directory-no-commit"`；不支持 revision 选择器 |
 | 分支 / Tag / Commit | 支持 | `--branch` / `--tag` / `--commit` |
-| 子目录 | 支持 | `--subdir`，用于 monorepo 单包 |
-| 多包 monorepo | 支持（范围收缩模式） | 自动选包、预算控制、显式排除；见 5.6 |
+| 子目录 | 支持 | `--subdir` |
+| 多包 monorepo | 支持（范围收缩） | 自动选包、显式纳入/排除、预算与可见性；见 §5.6 |
 | 非 Git 压缩包 / 任意 URL | 不支持 | 后续评估 |
 
-**安全限制默认值**（可配置）：
+**默认安全限制（可配置，仓库配置只能收窄）**：
 
-- 仓库大小上限：1 GiB。
-- 文件数上限：50,000。
-- 单文件读取上限：2 MiB。
-- 跳过二进制、构建产物、依赖目录、锁文件、压缩包、媒体文件。
-- 超过上限时：拒绝或要求 `--allow-large-repo`，并给出明确提示。
+- 仓库总大小上限 1 GiB；文件数上限 50,000；单文件读取上限 2 MiB。
+- 跳过二进制、构建产物、依赖目录、锁文件、压缩包、媒体文件；`tests/test` 目录不作为证据跳过，是否排除测试/fixture/归档由白名单配置决定。
+- 超过上限：拒绝并要求 `--allow-large-repo`（仅 CLI 可放宽），给出明确提示。
+- 符号链接 / Windows reparse point 不跟随；路径做规范化、保留名与大小写冲突检查。
 
 ### 5.2 输出范围
 
-默认输出到仓库根目录的 `wiki/`：
+默认输出到当前工作目录的 `wiki/`（`--out` 可指定相对路径；嵌套相对路径按实际目录深度计算引用前缀）：
 
 ```text
 wiki/
-├── SUMMARY.md                 # 导航
-├── mkdocs.yml                 # 可直接用 mkdocs 预览（可选生成）
-├── 00-overview.md             # 项目概览 / 技术栈
-├── 01-architecture.md         # 架构总览 + Mermaid
-├── modules/
-│   ├── <module-a>.md
-│   └── <module-b>.md
-├── flows/
-│   ├── request-flow.md
-│   └── data-flow.md
-├── 90-api-config.md           # API / 配置 / 部署
-├── 95-glossary-faq.md         # 术语表 / FAQ
-├── assets/
-│   └── diagrams/              # 可选：导出的图源文件
-├── coverage.md                # 人类可读覆盖率报告
-├── coverage.json              # 机器可读覆盖率
-└── report.json                # 生成报告（时间、token、成本、模型）
-```
-
-同时生成状态与索引目录：
-
-```text
+  SUMMARY.md                    # 嵌套导航
+  overview/overview.md          # 根概览页
+  architecture/<pkg>/<slug>.md  # 架构页（根清单仓库不额外生成独立架构页）
+  layers|flows|api|modules/<pkg>/<slug>.md
+  modules/<pkg>/<seg>/...       # 厚包拆分子页
+  index/other-modules/...       # 被排除包的系统合成“其他模块索引”页
+  <signal-kind>/...             # 有信号时生成的 Config/Ops/Testing/Glossary/Faq/Coverage/Index 页
+  coverage.md / coverage.json   # 覆盖率与范围说明
+  report.json                   # 生成报告
+  wiki.md                       # 仅 --single-file
 .moonwiki/
-├── state.json                 # 页面哈希、证据哈希、人工修改检测
-├── cache/                     # 克隆缓存、模型响应缓存（默认不入库）
-└── index/
-    ├── manifest.json          # 索引版本、commit、语言、统计
-    ├── chunks.jsonl           # 每个 chunk 一行
-    ├── bm25/                  # 倒排索引
-    └── vectors.sqlite         # 可选：--embed 时生成
+  state.json                    # schema v1：provenance、指纹、citation_policy、commit_reason 等
+  scope.json                    # 范围、评分、deep/thin/listed/excluded 与原因
+  ir/<...>.json                 # 模板化后的 PageIr 侧车（validate 使用）
+  index/chunks.jsonl            # 公共索引契约（schema v1）
+  index/manifest.json
+  index/bm25/{manifest.json,docs.jsonl,postings.jsonl}  # 预构建 BM25（私有确定性格式）
+  txn/                          # 发布事务 journal/staging/backup/lock（运行期）
 ```
 
-**提交建议（默认）**：
+**当前不生成的产物**：`mkdocs.yml` 与 `vectors.sqlite`（v0.2 可选向量索引，ADR-001）。`.moonwiki/cache/` 仅为历史逻辑命名；当前 git bare 缓存放置在用户 OS 缓存目录，模型响应缓存尚未实现，见 §11.3。
 
-- `wiki/` 与 `.moonwiki/state.json` **默认建议提交**；产品文档、Quick Start 和 `mw init` 的提示都按“提交”引导。
-- CLI **不自动执行** `git add` / `git commit`，提交动作始终由用户或 CI 控制。
-- `.moonwiki/cache/` 不提交。
-- `.moonwiki/index/` 可选提交，便于 CI/其他机器复用；体积过大时可只提交 `manifest.json`。
+**提交建议**：
+
+- `wiki/` 与 `.moonwiki/state.json` 默认建议提交；`.moonwiki/ir/` 建议一并提交，便于其他机器/CI 复跑 `mw validate`（含 `--strict`）。
+- `.moonwiki/index/` 可选提交，便于 CI 复用；`.moonwiki/cache/` 与临时文件不提交。
+- CLI 不自动执行 `git add` / `git commit`。
 
 ### 5.3 Wiki 内容结构
 
-| 页面 | 是否必需 | 内容 |
-|---|---|---|
-| 概览 | 必需 | 项目用途、技术栈、目录结构、快速开始、阅读路线 |
-| 架构 | 必需 | 组件边界、依赖方向、运行时拓扑、Mermaid 架构图 |
-| 模块页 | 按模块图动态生成 | 职责、公开接口、关键类型、依赖、常见改动点 |
-| 关键流程 | 按仓库内容动态生成 | 请求链路、数据流、启动流程、任务调度等 |
-| API / 配置 / 部署 | 有则生成 | 对外接口、环境变量、构建与部署方式 |
-| 术语表 / FAQ | 必需 | 领域术语、容易误解的概念、常见问题 |
-| 覆盖率报告 | 必需 | 已分析/跳过文件、未覆盖模块、原因 |
+规划器产出 13 种 `DocKind`：`Overview / Architecture / Layer / Module / Flow / Api / Config / Ops / Testing / Glossary / Faq / Coverage / Index`。
 
-**页面数量策略**：
-
-- 由模块图和仓库规模决定，不固定为 4–12 页。
-- 默认 `--max-pages auto`：小仓库 6–10 页、中型 10–18 页、大型 15–25 页；硬上限 30 页。
-- `--max-pages <n>` 可覆盖自动值。
-- 页面少于 6 页时给出“内容可能不足”警告。
-- 大仓库优先保证架构与模块覆盖，不追求逐文件页面。
+- 页面集合与顺序由确定性规划器决定；模型只写已确定页面的正文。
+- 页面模板固定 H1、TOC、必需章节集合与顺序；模型多出的 H2 收进页末“补充说明”附录；占位/空壳页会被契约阻断。
+- 系统图（C2）由系统按真实证据构造并注入锚定章节：Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览；模型图仅作补充且必须带 `evidence_id`。
+- 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index）在存在对应信号时生成，不承诺每个仓库都生成固定页数的“术语表/FAQ”。
+- **页面数策略**：`--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30；`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。
+- 已知限制：根清单仓库不额外产出独立 Architecture 页；厚包拆页阈值为确定性常量（12/3/4096/2/4，取前 4 组），按一级子目录而非符号簇拆分；thin 阈值可配置（`planner.thin_max_files` 0..8 默认 1、`planner.thin_max_bytes` 4096..65536 默认 4096）；详见 [project-status.md](project-status.md) §5。
 
 ### 5.4 检索索引范围
 
-采用方案 B：**默认 BM25，可选 embedding，混合检索**。
+采用方案 B：**默认 BM25，可选 embedding，混合检索**；v0.1 只交付 BM25（ADR-001）。
 
 - 默认不调用 embedding，零额外成本、完全离线、确定性。
-- `--embed` 开启向量索引；embedding 通过 OpenAI 兼容接口或本地 Ollama。
-- 检索排序：BM25 + 向量余弦，使用 RRF（Reciprocal Rank Fusion）融合。
-- 索引格式版本化，带 `schema_version`，供 IDE/Agent 稳定消费。
+- `.moonwiki/index/chunks.jsonl` + `manifest.json` 为公共契约（schema v1，字段见 §8.4）；`index/bm25/` 为私有确定性预构建倒排索引，随发布事务原子写入。
+- `mw search` 优先加载预构建索引，不读取源码；缺失/损坏/不兼容时输出 warning 并回退内存重建；`--json` 保留摘要并 additive 输出 `hit_details`。
+- CJK 默认单字 + 相邻 bigram 分词（可与索引策略一同恢复）；不引入外部词典/网络依赖。
+- `--embed` 在 v0.1 确定性拒绝（exit 2），不产生虚假 hybrid 声明；embedding/hybrid、RRF、`vectors.sqlite` 归入 v0.2（ADR-001），并需满足 ADR-001 的前置清单后再评估。
 - 不提供常驻服务；索引是本地文件。
 
 ### 5.5 VS Code 插件范围（v0.2）
 
-- 命令：
-  - `MoonWiki: Generate Wiki`
-  - `MoonWiki: Update Wiki`
-  - `MoonWiki: Open Wiki`
-  - `MoonWiki: Show Coverage Report`
-  - `MoonWiki: Set Model / API Key`
-- 能力：
-  - 选择当前工作区或输入仓库 URL。
-  - 选择语言、输出目录、是否启用 embedding。
-  - 流式展示 CLI 进度与错误。
-  - 生成完成后打开 `wiki/SUMMARY.md`。
-- 不做：
-  - 插件内聊天。
-  - 插件内编辑 Wiki（用 VS Code 原生编辑）。
-  - 云端同步。
+- 命令：`MoonWiki: Generate Wiki`、`Update Wiki`、`Open Wiki`、`Show Coverage Report`、`Set Model / API Key`。
+- 能力：选择工作区或输入仓库 URL；选择语言、输出目录；流式展示 CLI 进度与错误；完成后打开 `wiki/SUMMARY.md`。
+- 不做：插件内聊天、插件内编辑 Wiki（用 VS Code 原生编辑）、云端同步。
+- 约束：插件只 spawn CLI，不读取内部 state，不复制业务逻辑。
 
 ### 5.6 Monorepo 与范围收缩
 
 #### 设计原则（第一性原理）
 
 1. **读者价值不均匀**：入口、共享库、公共 API、核心运行时比边缘脚本更值得深入。
-2. **成本超线性**：页面数和上下文增长会带来 token、时间和失败率的超线性增长，必须有硬预算。
-3. **静默遗漏比显式排除更糟**：宁可生成“薄页面 + 明确说明”，也不能让用户误以为已覆盖全仓库。
-4. **选择必须确定、可解释、可覆盖**：同一 commit、同一配置得到相同选包结果；每个排除项有原因；用户可强制覆盖。
+2. **成本超线性**：页面数与上下文增长带来 token、时间与失败率超线性增长，必须有硬预算。
+3. **静默遗漏比显式排除更糟**：宁可“薄页面 + 明确说明”，也不能让用户误以为已覆盖全仓库。
+4. **选择必须确定、可解释、可覆盖**：同 commit、同配置得到相同结果；每个排除项有原因；用户可强制覆盖。
 
-#### 触发条件（任一满足）
+#### 触发与收缩
 
-- 检测到 ≥8 个可识别包。
-- 可分析文件数 ≥20,000。
-- 预估成本或 token 用量 ≥ 用户上限的 80%。
-- 页面计划超过 `--max-pages`。
+- 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。
+- 非 TTY 环境需要收缩但未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；`--scope all` 需要同时传 `--allow-large-repo`。
+- 成本触发的提前收缩属于规划目标；当前实现以页数、包识别与显式过滤为主，真实成本触发待验证。
 
 #### 包识别
 
 - 清单文件：`package.json`、`Cargo.toml`、`go.mod`、`pyproject.toml`、`pom.xml`、`build.gradle(.kts)`、`*.csproj`、`moon.mod`、`moon.mod.json`、`moon.pkg`、`composer.json`、`Gemfile`、`mix.exs`。
 - 工作区标记：`pnpm-workspace.yaml`、`lerna.json`、`nx.json`、`turbo.json`、`go.work`、Cargo `[workspace]`。
 - 识别深度 ≤4；跳过 `node_modules`、`vendor`、`dist`、构建产物。
-- 无法识别包时，降级为“顶层目录”作为范围单位，并在报告中标注低置信度。
+- 无法识别包时降级为“顶层目录”作为范围单位，并在报告中标注低置信度。
 
-#### 选包评分
+#### 选包评分（目标口径）
 
 ```text
-score = 0.30 * fan_in        # 被多少内部包依赖（共享库优先）
-      + 0.20 * entrypoint    # 是否有 main/index/server/app/CLI 入口
-      + 0.15 * public_api    # 公开导出/公共模块比例
-      + 0.15 * doc_gap       # 现有文档越少，生成价值越高
-      + 0.10 * size          # 规模（log 归一化）
-      + 0.10 * churn         # 近 90 天变更频率
+score = 0.30 * fan_in + 0.20 * entrypoint + 0.15 * public_api
+      + 0.15 * doc_gap + 0.10 * size + 0.10 * churn
 ```
 
-同分时按包路径字典序排序，保证确定性。评分明细写入 `scope.json`。
+- 同分按包路径字典序，保证确定性；明细写入 `scope.json`。
+- **当前实现状态**：`scope.json.scores` 使用规划优先级代理分值，尚未实现完整六因子公式（见 [project-status.md](project-status.md) §5）；后续实现或正式调整验收口径前，本公式作为目标口径保留。
 
-#### 预算分配
+#### 预算分配与可见性
 
-| 规则 | 值 |
+| 规则 | 值/行为 |
 |---|---|
-| 固定页面 | 概览、架构、API/配置、术语表，共 4 页 |
-| 每个深度包 | 1 页；>5 万行的包可 2 页或按子目录拆分 |
-| 深度包上限 | 中型仓库 8 个；大型仓库 12 个 |
-| 微型包合并 | <5,000 行或 <50 文件的包，按顶层目录合并为 1 页 |
-| 排除包可见性 | 统一生成 1 个“其他模块索引”薄页面，列出路径、清单描述、README 摘要和纳入命令 |
-| 硬上限 | 30 页；达到上限时减少深度包，不减少排除包的可见性 |
+| 固定页面 | 概览、架构、入口等由规划器保留；不保证每个仓库生成固定数量的文档信号页 |
+| 深度包 | 每包 1 页；满足厚包阈值时按一级子目录拆分子页（确定性常量，见 §5.3） |
+| 微型包合并 | 满足 thin 阈值（`thin_max_files` / `thin_max_bytes`）的包并入父页，仍计入可见性 |
+| 排除包可见性 | 生成 1 个系统合成“其他模块索引”页，列出路径、清单描述、README 摘要与纳入命令 |
+| 硬上限 | 30 页；达到上限时减少深度页/子页，不静默删除“其他模块索引”可见性；若免疫页与索引仍超限则省略并告警 |
+| 可见性指标 | `package_visibility = (deep + thin + listed) / recognized`，目标 100%；收缩时 `report.json` 输出 `scope_contracted/deep_packages/thin_packages/listed_packages`，`coverage.md/json` 输出范围说明与纳入命令 |
 
-**默认阈值**：
+#### 交互与输出
 
-| 条件 | 行为 |
-|---|---|
-| ≤5 个包 | 不收缩，全部深度生成 |
-| 6–8 个包 | 预算允许则全部深度；否则按评分取舍 |
-| >8 个包 | 深度生成 Top 8（中型）/ Top 12（大型），其余薄页面 |
-| 单包 <5,000 行或 <50 文件 | 合并到目录页 |
-| 单包 >50,000 行 | 拆分为 2 页，或按一级子目录拆分 |
-| 预估成本 >80% 上限 | 提前收缩，并显示“预算保护”提示 |
-| 页面计划 >上限 | 优先牺牲深度包，保留架构、入口与排除包索引 |
-
-#### 交互方式
-
-- `--scope auto`（默认）：自动选包。
-- `--scope all`：强制全量；必须同时传 `--allow-large-repo`，否则拒绝。
-- `--scope changed`：只处理变更包（`update` 默认）。
-- `--scope packages:<glob>`：只处理匹配的包。
-- `--package <glob>`：强制纳入某个包，可重复。
-- `--exclude-package <glob>`：强制排除某个包，可重复。
-- `--allow-partial`：允许在非交互环境生成部分范围。
-
-**TTY 交互**（检测到需要收缩时）：
-
-```text
-检测到 24 个包，当前预算可深入 8 个。
-[1] 自动选择（推荐）
-[2] 手动选择
-[3] 全部生成（预计超出预算）
-[4] 取消
-选择 [1]:
-```
-
-**非 TTY / CI**：如果需要收缩但未传 `--allow-partial`，直接退出码 4，并提示：
-
-```text
-检测到 24 个包，默认范围只能深入 8 个。
-请使用 --dry-run 查看范围计划，或传 --allow-partial 接受部分覆盖。
-```
-
-#### 输出与可解释性
-
-- `.moonwiki/scope.json`：选中的包、排除的包、评分、原因、预算、页面分配。
-- `report.json`：`scope_contracted: true/false`、`package_visibility: 100%`、`deep_packages`、`thin_packages`。
-- `coverage.md` 顶部固定输出“范围说明”，并给出纳入被排除包的精确命令。
-
-#### 更新时的范围
-
-- 默认复用上次 `scope.json`。
-- 变更包若已在范围内：正常更新。
-- 变更包若在范围外：生成/更新薄页面，并在报告中标记“建议纳入深度范围”。
-- 架构页在模块摘要变化时重建；不因单个边缘包变更而全量重写。
+- 范围策略：`--scope auto`（默认）、`--scope all`（需 `--allow-large-repo`）、`--scope changed`（state 驱动增量，`generate`/`update` 共用；缺可信 state 或无法可靠映射时 exit 2，不静默退化）、`--scope packages:<glob>`；`--package <glob>` / `--exclude-package <glob>` 可重复（排除优先）；`--allow-partial` 允许非交互部分范围生成。
+- `.moonwiki/scope.json`：选中/排除包、评分、原因、预算与页面分配；`report.json` 与 `coverage.md/json` 记录范围与可见性；`update` 复用 state/manifest 与当前规划结果，被排除包通过“其他模块索引”保持可见。
 
 ### 5.7 库 API
 
-MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者。
+MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确签名以 `src/api/session/pkg.generated.mbti` 为准。
 
-- 安装：`moon add <owner>/<module>`。
-- 核心能力：
-  - `generate(source, options) -> GenerationReport`
-  - `update(path, options) -> GenerationReport`
-  - `validate(path) -> ValidationReport`
-  - `search(index_path, query, options) -> SearchResult`
-- 可替换接口：
-  - 模型 provider（OpenAI-compatible / Anthropic / Gemini / Ollama）
-  - embedding provider
-  - Git 访问层（系统 git / 自定义实现）
-  - 进度事件与取消令牌
-- 约束：
-  - 无全局单例、无隐式网络请求。
-  - 所有输出路径显式传入。
-  - 库 API 遵循语义化版本；CLI 参数变化不等于库 API 破坏性变更。
+- 安装：`moon add hnlyxiaobing/moonwiki`。
+- 核心能力：`Session::open` / `generate` / `update` / `update_incremental` / `validate` / `search` / `export_index` / `rebuild_index` / `close`。
+- 可替换边界（4 类公共 SPI）：`GitAccess`、`ModelProvider`、`EmbeddingProvider`（接口已声明，v0.1 未启用）、`ProgressSink / CancellationToken`。
+- 约束：无全局单例、无隐式网络请求；所有输出路径显式传入；库 API 遵循语义化版本（`api:spi@v2` 冻结，`api:session@v2` 只允许 additive）；新增可选字段保持 minor 兼容。
 
 ---
 
@@ -404,94 +271,89 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者。
 
 | 命令 | 作用 |
 |---|---|
-| `mw init` | 初始化配置、价格表模板与 `.gitignore` 建议 |
-| `mw generate <source>` | 生成 Wiki |
-| `mw update [path]` | 增量更新已有 Wiki |
-| `mw validate [path]` | 校验引用、链接、Mermaid、frontmatter |
-| `mw search <query>` | 查询本地检索索引，自检/给其他工具调用 |
-| `mw index rebuild [path]` | 仅重建索引，不调用生成模型 |
-| `mw config get/set/list` | 管理配置 |
-| `mw doctor` | 检查 git、模型、Token、磁盘、平台 |
+| `mw init` | 写 `.moonwiki.toml`（安全模板）、`.moonwiki/pricing.toml` 与 `.moonwiki/.gitignore`（已存在则跳过） |
+| `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与估算，不调用模型 |
+| `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新；输出固定为当前目录 `wiki/` |
+| `mw validate [source]` | 校验链接、Mermaid、frontmatter、引用、渲染引用审计、页面契约与源码引用占比门禁（`--strict` 额外严格条件） |
+| `mw search <query> [source]` | 本地 BM25 检索；优先预构建索引；`--json` 输出摘要与 `hit_details` |
+| `mw index rebuild [source]` | 仅重建索引（chunks + manifest + bm25），不调用模型、不推进页面状态 |
+| `mw config list/get/set` | 管理仓库安全配置；`--user` 读写用户级可信配置；`config pricing init/set/list` 管理价格表 |
+| `mw doctor` | 离线环境检查：git 仓库、配置信任域、价格表、凭据环境变量存在性、工作区可写性与平台（不检查磁盘容量/模型连通性） |
 | `mw version` | 版本信息 |
+
+> 完整参数、默认值、配置键与运维说明统一维护在 [operations-and-release.md](operations-and-release.md) §3；本节只列产品契约级参数。CLI 是唯一将领域错误映射为退出码的位置。
 
 ### 6.2 `generate` 关键参数
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `<source>` | 必需 | Git URL 或本地路径 |
-| `--out <dir>` | `./wiki` | 输出目录 |
+| `<source>` | 必需 | Git URL 或本地路径（Git 仓库 / 非 Git 本地目录） |
+| `--out <dir>` | `wiki` | 输出目录；支持嵌套相对路径；绝对/仓库外路径仅配合 `--source-links none`（否则默认 relative 在调用模型前 exit 2） |
 | `--lang <zh\|en>` | `zh` | 输出语言 |
+| `--output-format <json>` | `json` | 唯一发布协议；`markdown` 已退役，传入 exit 2（模型 0 调用、无产物） |
 | `--single-file` | 关 | 额外生成 `wiki.md` |
-| `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本 |
+| `--branch` / `--tag` / `--commit` | 默认分支 | 指定版本；非 Git 本地目录不支持修订选择 |
 | `--subdir <path>` | 无 | 只分析子目录 |
-| `--include <glob>` | 无 | 覆盖默认包含规则 |
-| `--exclude <glob>` | 内置规则 | 追加排除规则 |
-| `--max-pages <n\|auto>` | `auto` | 页面数上限；auto 按仓库规模取 10/18/25，硬上限 30 |
-| `--max-cost <usd>` | 未设置 | 单仓库成本硬上限；需先配置 `pricing.toml` |
-| `--max-tokens <n>` | 未设置 | 总 token 硬上限；未配置价格表时的替代保护 |
-| `--scope <auto\|all\|changed\|packages:glob>` | `auto` | Monorepo 范围策略 |
-| `--package <glob>` | 无 | 强制纳入某个包，可重复 |
-| `--exclude-package <glob>` | 无 | 强制排除某个包，可重复 |
+| `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
+| `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；auto 按规模取 10/18/25 |
+| `--max-cost <usd>` / `--max-tokens <n>` | 未设置 | 单次运行硬上限；`--max-cost` 需有效价格表（缺表 exit 2） |
+| `--max-output-tokens <n>` | 自动派生 | 覆盖单页输出预算（256..16384） |
+| `--scope <auto\|all\|changed\|packages:glob>` | `auto` | 范围策略；`all` 需 `--allow-large-repo`；`changed` 需可信旧 state |
+| `--package` / `--exclude-package <glob>` | 无 | 强制纳入/排除包，可重复（排除优先） |
 | `--allow-partial` | 关 | 非交互环境允许部分范围生成 |
-| `--allow-large-repo` | 关 | 允许超过默认仓库限制或 `--scope all` |
-| `--model <name>` | 用户配置 | 覆盖配置中的模型 |
-| `--provider <name>` | `openai-compatible` | 模型提供商 |
-| `--base-url <url>` | 配置值 | 模型 API 地址；离线网关填内网地址 |
-| `--proxy <url>` | 环境变量 | HTTP/HTTPS 代理；支持 `http://user:pass@host:port` |
-| `--no-proxy` | 关 | 本次运行禁用代理 |
-| `--ca-bundle <path>` | 环境变量 | 追加自定义 CA（PEM） |
-| `--token-env <ENV>` | 按平台推断 | 从环境变量读取 Token |
-| `--embed` | 关 | 生成向量索引 |
+| `--allow-large-repo` | 关 | 允许超过默认仓库限制或 `--scope all`（仅 CLI） |
+| `--model` / `--provider` / `--base-url` | 用户配置 | 模型覆盖；provider 支持 openai-compatible / anthropic / gemini / ollama / azure |
+| `--token-env <ENV>` / `--source-token-env <ENV>` | 按平台推断 / 显式 | 模型 / 源凭据环境变量名；只有显式 `--token-env` 才可回退为 git 凭据 |
+| `--proxy` / `--no-proxy` / `--ca-bundle` | 环境或配置 | 代理与自定义 CA（当前用户级配置不保存网络键；由 CLI/环境提供） |
+| `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式；`remote` 需显式 `--source-base <http(s) URL>` 与已解析 commit |
+| `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比门禁；0 禁用；仓库配置只能提高到 ≥0.60 |
+| `--thin-max-files` / `--thin-max-bytes` | 1 / 4096 | thin 包阈值（0..8 / 4096..65536） |
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
-| `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式 |
-| `--dry-run` | 关 | 只输出页面计划与成本估算 |
-| `--force` | 关 | 覆盖人工修改页面 |
-| `--json` | 关 | 机器可读输出 |
-| `--verbose` | 关 | 详细日志 |
+| `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
+| `--dry-run` / `--force` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / NDJSON 机器输出 / 关闭状态行 / 详细日志 |
+| `--timeout-ms` / `--api-version` / `--deployment` | 默认 | 请求超时与 Azure 部署参数 |
 
 ### 6.3 使用示例
 
 ```bash
-# 首次使用：生成配置与价格表模板
+# 初始化安全配置模板与价格表模板
 mw init
+
+# 配置用户级可信模型（只保存凭据变量名）
+mw config set --user model.provider openai-compatible
+mw config set --user model.model deepseek-chat
+mw config set --user model.base_url https://api.deepseek.com
+mw config set --user model.token_env DEEPSEEK_API_KEY
+export DEEPSEEK_API_KEY=***
 
 # 公开仓库，默认中文，多页输出
 mw generate https://github.com/owner/repo
 
-# 私有仓库，Token 从环境变量读取
-GITHUB_TOKEN=*** mw generate https://github.com/org/private-repo
+# 本地目录 / 非 Git 本地目录（确定性快照，无 commit）
+mw generate ./local-repo
+
+# 先看页面计划与估算，不调用模型
+mw generate https://github.com/owner/repo --dry-run
 
 # Monorepo：自动选包，非交互环境允许部分覆盖
 mw generate https://gitlab.com/org/mono --scope auto --allow-partial
 
 # 只生成指定包，输出英文，限制 12 页
-mw generate https://gitlab.com/org/mono --scope packages:"packages/api/**" \
-  --lang en --max-pages 12
+mw generate https://gitlab.com/org/mono --scope packages:"packages/api/**" --lang en --max-pages 12
 
-# 先看页面计划与成本，不调用生成模型
-mw generate https://github.com/owner/repo --dry-run
+# 单文件输出
+mw generate . --single-file
 
-# 生成单文件，并额外生成向量索引
-mw generate . --single-file --embed
+# 代码变更后增量更新 / 真实增量范围
+mw update .
+mw generate . --scope changed
 
-# 代码变更后增量更新
-mw update
-
-# 校验引用、链接与 Mermaid
+# 校验与严格校验
 mw validate
+mw validate --strict --min-source-citation-ratio 0.6
 
-# 企业代理 + 自定义 CA
-HTTPS_PROXY=http://proxy.corp:8080 \
-mw generate https://github.com/org/repo --ca-bundle ./corp-root-ca.pem
-
-# 内网离线模型网关（OpenAI 兼容）
-mw generate https://gitlab.corp/team/repo \
-  --provider openai-compatible \
-  --base-url http://llm-gateway.corp/v1 \
-  --model internal-doc-model
-
-# 自检检索索引
-mw search "请求如何进入 handler"
+# 预构建索引搜索
+mw search "请求如何进入 handler" --json
 ```
 
 ### 6.4 退出码
@@ -499,44 +361,42 @@ mw search "请求如何进入 handler"
 | 退出码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 参数或配置错误 |
-| 3 | 仓库访问失败（网络、权限、Token） |
-| 4 | 超出仓库限制，或 Monorepo 需要 `--allow-partial` |
-| 5 | 超出成本上限，已保留部分输出 |
-| 6 | 校验失败（引用/链接/Mermaid） |
-| 7 | 模型调用失败且无法重试 |
-| 8 | 内部错误 |
+| 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 relative 冲突、`--embed`、`--output-format markdown`、旧协议 state 有人工修改且未 `--force`、`--source-links remote` 缺 base/commit、非法阈值、`--max-cost` 缺价格表、doctor blocking 等） |
+| 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
+| 4 | 超出仓库限制，或 Monorepo 规划收缩且未传 `--allow-partial` |
+| 5 | 超出成本/token 上限，已保留部分输出 |
+| 6 | 校验失败（引用/渲染引用审计/链接/Mermaid/frontmatter/页面契约/源码引用占比门禁，或 `validate --strict` 失败） |
+| 7 | 模型调用失败且无法重试（含全部页面失败/全部被扣留）；非 Git 本地目录不再走 exit 7 |
+| 8 | 内部错误（含发布事务锁被占用、取消、状态损坏等） |
 
-### 6.5 配置文件
+### 6.5 配置文件与信任域
 
-仓库根目录 `.moonwiki.toml`（可选；CLI 参数优先）：
+信任优先级不是简单的“CLI > 环境 > 仓库 > 默认”，而是**先判断来源是否有权修改该字段**（ADR-006 / architecture §9.1）：
+
+| 来源 | 允许设置 | 说明 |
+|---|---|---|
+| CLI flags | 全部参数，优先级最高 | 仓库配置不能放宽安全默认值 |
+| 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值 |
+| 仓库内 `.moonwiki.toml`（不可信输入） | 安全白名单键（见下） | `provider`/`model`/`base_url`/`api_key_env`/proxy/CA/pricing 等禁止键被忽略并告警；`mw config set` 写入被拒绝（exit 2） |
+| 用户维护价格表 `.moonwiki/pricing.toml`（独立可信文件，可显式 `--pricing-path`） | `[models."<model>"]` 的 `input_usd_per_million` / `output_usd_per_million` | 由 `mw config pricing init/set/list` 管理；仓库 `.moonwiki.toml` 中的 pricing 键永不接受 |
+| 环境变量 | `model.token_env` 指定的模型凭据；`--token-env` / `--source-token-env` 指定的源凭据 | 只在内存使用，不进入 URL、argv、日志、缓存键或报告 |
+
+仓库配置白名单（`mw config set` 可写；仓库只能收窄安全范围或提高质量门槛）：
+
+- `project.language`、`project.output`、`project.max_pages`
+- `repository.include`、`repository.exclude`、`repository.max_files`、`repository.max_size_mib`（只能收窄上限）
+- `monorepo.scope`、`monorepo.allow_partial`、`monorepo.max_deep_packages`（仓库侧 `scope=all` 被忽略并告警）
+- `quality.require_citations`、`quality.require_mermaid_check`（不能由仓库关闭）、`quality.coverage_warn_below`、`quality.min_source_citation_ratio`（只能提高到 ≥0.60）
+- `filters.exclude_tests`、`filters.exclude_fixtures`、`filters.exclude_archives`（默认 false，只能追加排除）
+- `planner.thin_max_files`（0..8，默认 1）、`planner.thin_max_bytes`（4096..65536，默认 4096）
+
+仓库安全配置示例（不包含模型/网络/凭据/价格键）：
 
 ```toml
 [project]
 language = "zh"
 output = "wiki"
 max_pages = "auto"
-# max_cost_usd = 3.0        # 可选；需同时配置 pricing.toml
-# max_total_tokens = 2000000
-
-[model]
-provider = "openai-compatible"
-# model = "由用户在 init 时填写"
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"
-# auth = "bearer"        # bearer | none；内网无鉴权网关设为 none
-
-[network]
-# 优先级：CLI 参数 > 环境变量 > 本配置 > 系统默认
-# proxy = "http://proxy.corp:8080"
-# no_proxy = "localhost,127.0.0.1,.corp"
-# ca_bundle = "./corp-root-ca.pem"
-# 代理认证建议使用 URL 或 MOONWIKI_PROXY_PASSWORD，不写入仓库
-
-[index]
-mode = "bm25"          # bm25 | hybrid
-embed = false
-embedding_model = "text-embedding-3-small"
 
 [repository]
 include = []
@@ -545,7 +405,7 @@ max_size_mib = 1024
 max_files = 50000
 
 [monorepo]
-scope = "auto"         # auto | all | changed | packages:<glob>
+scope = "auto"
 max_deep_packages = 8
 allow_partial = false
 
@@ -553,63 +413,59 @@ allow_partial = false
 require_citations = true
 require_mermaid_check = true
 coverage_warn_below = 0.9
+min_source_citation_ratio = 0.6
+
+[planner]
+thin_max_files = 1
+thin_max_bytes = 4096
 ```
 
-价格表由使用者维护，单独放在 `.moonwiki/pricing.toml`：
+价格表模板（独立文件，用户按账单维护；MoonWiki 不内置、不保证任何模型价格）：
 
 ```toml
-# 示例模板；数值需用户按自己的 provider 账单填写
 [models."<model-name>"]
 input_usd_per_million = 0.0
 output_usd_per_million = 0.0
 ```
 
-- 未配置价格表时：`report.json` 仍输出 token，但不输出美元金额。
-- 未配置价格表却传了 `--max-cost`：退出码 2，并提示先运行 `mw config pricing init`，或改用 `--max-tokens`。
-- MoonWiki 不内置、不保证任何模型价格；价格变化由使用者自行维护。
+- 未配置价格表时，`report.json` 仍记录 token，但不输出美元金额；传 `--max-cost` 且缺对应模型价格行时 exit 2。
+- 仓库配置的完整键/值域与优先级实现以 [operations-and-release.md](operations-and-release.md) §2 与源码为准；CLI 显式值优先。
 
 ### 6.6 分发与安装
 
-- 预编译单二进制：Windows x86_64、macOS（Apple Silicon / Intel）、Linux x86_64。
-- 通过 SHA256SUMS 校验。
-- Mooncakes 全局安装：
-
-```bash
-moon install <owner>/<module>/<pkg>
-```
-
-- **安装方式区分**：
-  - CLI 全局安装：`moon install <owner>/<module>/<pkg>`。
-  - 作为库依赖嵌入：`moon add <owner>/<module>`。
-- 可选：Homebrew / Scoop / Winget（v0.2 评估）。
+- 预编译单二进制平台：**Windows x86_64、Linux x86_64、macOS arm64**；macOS Intel（x86_64）因官方 MoonBit 工具链暂不支持 `Darwin x86_64` 不提供产物（ADR-007），待上游支持后恢复。
+- 发布归档附 `SHA256SUMS`，由 `scripts/release.mbtx` 构建/校验/干净环境验证；不做代码签名/notarization，不声明 bit-for-bit 可复现构建。
+- Mooncakes 全局安装：`moon install hnlyxiaobing/moonwiki/src/mw`（唯一产品可执行入口 `src/mw`，产物名 `mw`）。
+- 作为库依赖：`moon add hnlyxiaobing/moonwiki`。
+- 包管理器分发（Homebrew / Scoop / Winget）为 v0.2 评估项；不自动上传发布，`moon publish` / tag / GitHub Release 需人工授权（发布状态见 project-status）。
 
 ---
 
 ## 7. 生成流水线
 
 ```text
-解析输入
-  → 认证与克隆（系统 git）
-  → 文件盘点与过滤（.gitignore、二进制、体积、敏感文件）
-  → 语言识别与模块图构建
-  → 页面计划（确定性）
-  → 检索索引（BM25；可选 embedding）
-  → 逐页上下文打包（模块图 + 混合检索）
-  → LLM 生成（结构化输出）
-  → 校验（引用 / 链接 / Mermaid / frontmatter）
-  → 组装导航与单文件
-  → 生成报告与覆盖率
-  → 原子写入 + 状态/缓存
+解析输入（远程 URL / 本地 Git / 非 Git 本地目录，可带 subdir）
+  → 快照与清单（过滤、路径安全、敏感路径识别、哈希）
+  → 包图（清单识别、依赖边、入口、角色分类）
+  → 确定性页面计划（范围、页数 auto、DocKind、树布局、厚包拆页、thin、排除包索引）
+  → 页面上下文（按页作用域选择证据 + 结构排序 + 多样性 + 系统图锚点入池）
+  → 模型生成（唯一 PageJson 协议；系统合成页不调用模型）
+  → 模板/渲染（固定页内结构 + 系统图注入 + 系统 frontmatter 与引用链接）
+  → 校验门禁（links / references / mermaid / frontmatter / contract）
+  → 渲染引用审计（validate_rendered_citations）
+  → 源码引用占比门禁（聚合判定）
+  → 发布事务（页面、IR 侧车、导航/索引、report/coverage/scope、索引与 BM25；state 最后提交）
 ```
 
 ### 7.1 关键设计
 
-1. **模块图优先**：先构建目录/模块/依赖关系，再决定页面，不把整仓库直接塞给模型。
-2. **分层摘要**：模块页先生成，架构页基于模块页摘要合成，避免上下文爆炸。
-3. **页面计划确定性**：同一 commit、同一配置生成相同页面结构；内容允许模型波动。
-4. **成本前置**：`--dry-run` 估算 token 与费用；运行中实时累计。
-5. **失败可恢复**：单页失败不拖垮整个任务；重试后仍失败则写占位页并在报告中标记。
-6. **原子写入**：先写临时目录，校验通过后替换，避免半成品污染。
+1. **确定性控制面**：页面集合、顺序、树路径、模板章节、系统图数据来源与预算由代码决定；模型只写已确定章节的正文。
+2. **证据与引用白名单**：模型只能引用系统提供的 `evidence_id`；系统映射真实路径/行号并渲染可核对引用，写前与产物级双重审计。
+3. **证据作用域与分层摘要**：按页作用域选择证据限流 BM25 打分；跨页合成摘要只使用系统可验证的结构化信息（ADR-018），不传播模型自由正文。
+4. **成本前置与预算账目**：`--dry-run` 估算；每次模型尝试先 `reserve(worst_case)` 后 `settle(actual)`；失败/取消无 usage 记 `unknown`，不静默当 0；per-run ledger 无全局单例。
+5. **失败可恢复与明确扣留**：单页失败不拖垮任务；违反契约/引用审计/截断的页面扣留为占位并记录诊断；不发布坏引用或坏图。
+6. **事务化发布**：staging + journal + temp/fsync/rename + 恢复备份，最后写 state terminal marker；有限保证无半文件、可恢复、最终自洽，不宣称跨平台多文件原子可见性。
+7. **增量正确性**：manifest / generation_fingerprint / 内容哈希是最终依据，`git diff` 仅作加速；无变化 0 次模型调用的严格定义见 §11.2。
 
 ---
 
@@ -617,53 +473,33 @@ moon install <owner>/<module>/<pkg>
 
 ### 8.1 页面 frontmatter
 
-```yaml
----
-title: "认证模块"
-slug: "modules/auth"
-order: 20
-generated_at: "2026-12-09T10:00:00Z"
-commit: "<sha>"
-model: "gpt-5-mini"
-language: "zh"
-confidence: "high"        # high | medium | low
-sources:
-  - "src/auth/login.ts"
-  - "src/auth/session.ts"
----
-```
+系统为每个发布页面注入固定 9 字段：`title`、`slug`、`order`、`generated_at`、`commit`、`model`、`language`、`confidence`、`sources`。
+
+- 模型不能覆盖 frontmatter；`sources` 由实际接受的 evidence 去重排序生成。
+- `commit`：有 commit 写 commit；非 Git 本地目录/无 commit 快照写 `local-directory-no-commit`（不伪造 commit）。
+- `generated_at`：为保证产物确定性，当前固定为 `1970-01-01T00:00:00Z` 占位（不是实际生成时间；真实耗时只在终端状态行/运行事件中呈现）。
 
 ### 8.2 引用规范
 
-- 事实性段落必须带引用，格式：
-
-```markdown
-登录流程由 `AuthService.login` 发起，并在失败时触发限流。[src/auth/login.ts#L42-L78](../src/auth/login.ts#L42-L78)
-```
-
-- 行号必须真实存在于指定 commit。
-- `--source-links remote` 时，链接到对应托管平台的 commit/blob URL。
-- 无法确认的内容必须使用引用块标注：
-
-```markdown
-> 推断：该模块可能通过环境变量读取超时配置，但未找到显式读取代码。
-```
-
-- 每个页面至少引用 5 个不同源文件（页面天然不足 5 个文件时除外，并在报告中说明）。
+- 事实性结论必须来源于已接受的 `evidence_id`；模型不得直接制造路径、行号、HTML、`javascript:` 链接或远程图片。
+- 页面正文由系统渲染为可核对引用：`[path:Lstart-Lend](href)`；每个带证据的 block 都有可见来源行（`claim`/`callout` 行内引用；mermaid/table/code/list/citation 输出对应来源行），页首/节末来源为聚合副本。
+- `href` 模式：`relative`（默认，按实际 `--out` 深度计算相对前缀）、`remote`（需已解析 commit 与显式可信 `--source-base`；不自动读取仓库 origin）、`none`（保留 `path:Lx-Ly` 文本）。
+- 每页至少引用 5 个不同源文件；页面可用证据池天然不足 5 个时按可用数豁免并记录，不为数量伪造引用。
+- 无法确认的内容必须显式标注（如 `claim.kind=inference`，渲染为推断说明）。
+- 渲染后引用审计检查 4 类 blocking code：`citation_missing`、`citation_line_missing`、`citation_mismatch`、`citation_id_leaked`；`mw validate` 与 `--strict` 复跑同一契约。
+- 源码引用占比门禁：默认 60%，仅聚合包身份页（Overview/Architecture/Layer/Module/Flow/Api），文档信号页/纯文档作用域/有效引用 <10 豁免；阈值可由 CLI `--min-source-citation-ratio` 设置，仓库配置只能提高到 ≥0.60；未达阈值 generate/update exit 6 不发布，`validate --strict` 同口径；不得伪造引用达标。
 
 ### 8.3 Mermaid 规范
 
-- 图必须放在 ```mermaid 代码块中。
-- v0.1 支持：`flowchart`、`sequenceDiagram`、`classDiagram`、`stateDiagram`、`erDiagram`。
-- 图类型由仓库内容决定，不强制每页都有图。
-- 生成后做语法校验；失败时：
-  1. 尝试一次自动修复；
-  2. 仍失败则替换为“图生成失败”说明 + 文字描述；
-  3. 在 `report.json` 中记录警告，不输出坏图。
+- 图必须放在 `mermaid` block/```mermaid 代码块中；v0.1 支持五类图：`flowchart`、`sequenceDiagram`、`classDiagram`、`stateDiagram`、`erDiagram`。
+- 使用安全 AST 与确定性序列化；禁止 `click`、`init` 指令、回调、`href`、任意 HTML。
+- 系统图（C2）由系统依赖/文件图构造并绑定真实 chunk 证据，注入固定锚定章节；Architecture 缺少带证据系统图会被 `contract_missing_system_diagram` 阻断；模型图保留为补充图且必须带 `evidence_id`。
+- 校验失败：仅 Mermaid 源非法时做一次单图降级（文字 callout + warning），其余契约不满足则扣留页面；不输出坏图。
+- 发出的图必须通过内部安全子集校验（目标 100%）；官方 `mermaid.parse` 对拍作为 CI 验证方案，真实模型输出上的误报/漏报仍 `unverified`。
 
 ### 8.4 检索索引契约（schema v1）
 
-`chunks.jsonl` 每行：
+`chunks.jsonl` 每行至少包含：
 
 ```json
 {
@@ -680,34 +516,27 @@ sources:
 }
 ```
 
-`manifest.json` 至少包含：
+`manifest.json` 至少包含：`schema_version`、`repo_url`（去凭据）、`commit`（或无 commit 原因）、`generated_at`、`file_count`、`chunk_count`、`languages`、`index_mode`（v0.1 为 `bm25`）、`complete`、`bm25_index`（版本/完整性/文件）、`skipped_files/skipped_reasons`、`commit_reason`。
 
-- `schema_version`
-- `repo_url`
-- `commit`
-- `generated_at`
-- `file_count`
-- `chunk_count`
-- `languages`
-- `index_mode`（`bm25` / `hybrid`）
-- `embedding_model`（可选）
-
-**兼容性承诺**：schema v1 内新增字段不破坏旧消费者；破坏性变更升级 major 版本。
-
-实现状态：v0.1 当前只产出 `chunks.jsonl` + `manifest.json`；`bm25/` 是预留的私有物理格式，尚未落地；`mw search` 在内存重建 BM25，不读取导出文件。
+- 兼容性承诺：schema v1 内新增字段不破坏旧消费者；破坏性变更升级 major。
+- 预构建 BM25（私有物理格式，可演进）：`index/bm25/manifest.json` 记录格式/版本/token policy/完整性摘要/`complete`，`docs.jsonl` 与 `postings.jsonl` 确定性排序、无时间戳/随机；随发布事务原子写入。
+- `mw search` 优先预构建索引，缺失/损坏/不兼容时 warning 并回退内存重建；`--json` 保留摘要（`hits` 数值、`index_chunk_count`、`partial`）并 additive 输出 `hit_details`（id/path/行号/score/heading_path/snippet/text/content_hash）、`index_source`、`warnings`。
+- `index rebuild` 只重建 chunks/manifest/bm25，不调用模型、不推进页面状态；`--embed` 在 v0.1 被拒绝。
 
 ### 8.5 报告契约
 
 `report.json` 至少包含：
 
-- 工具版本、模型、provider、语言、commit；
-- 页面计划与实际页面；
-- 各阶段耗时；
-- 输入/输出 token、估算成本；
-- 引用校验、链接校验、Mermaid 校验结果；
-- 覆盖率（eligible / analyzed / skipped / skipped_reasons）；
-- 警告与错误列表；
-- 是否触发成本上限、是否部分完成。
+- `schema_version`、工具版本、模型、provider、语言、commit/snapshot/commit_reason；
+- 页面计划与实际页面结果（`page_outcomes`、evidence 摘要、失败/扣留原因）；
+- 各阶段计时字段（当前确定性产物中 `phases` 计数为 0，真实耗时通过终端状态行/事件呈现）；
+- token 用量与估算费用、`usage_accounting`（committed/estimated/unknown 及 unknown 尝试统计）；
+- 校验结果（links/references/mermaid/frontmatter/contract 与审计计数）、警告与错误/警告分组；
+- 覆盖率（eligible/analyzed/skipped/skipped_reasons/uncovered/indexed/documented）；
+- 范围与可见性（`scope_contracted`、`deep_packages/thin_packages/listed_packages`、`package_visibility`）；
+- 源码引用占比门禁（`citation_quality.gate`）、符号/引用图统计（`symbols`）、敏感扫描聚合（`sensitive_scan`）、`legacy_layout_detected`、`partial`/`cost_capped`。
+
+确定性约束：JSON/JSONL 使用 UTF-8、LF、稳定键序与稳定集合顺序；报告哈希不包含时间戳、run ID、事件顺序或估算费用；报告不包含凭据；逐条敏感命中明细不进入报告/终端/事件，仅保留聚合计数。**当前未在报告中携带真实生成时间/阶段耗时**（见 §8.1 与 project-status 已知偏差）。
 
 ---
 
@@ -724,63 +553,43 @@ sources:
 | 文档质量分（CodeWikiBench 口径） | ≥ 70 / 100 |
 | 单仓库成本 | ≤ $3（按用户维护的价格表计算） |
 | 增量更新时间（变更 ≤5%） | ≤ 2 分钟 |
-| 无变更重跑 | 0 次生成模型调用 |
-| 引用有效率 | 100% |
-| Mermaid 校验通过率 | 100% |
-| 代码文件覆盖率 | ≥ 90%（排除项需有记录） |
+| 无变更重跑 | 0 次生成模型调用（严格定义见 §11.2） |
+| 引用定位有效率 | 100%（路径、行号、快照、证据 ID 有效；实现已做产物级审计） |
+| 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告，不被定位率替代（**当前仅评测工具存在，真实模型结果 `unverified`**） |
+| Mermaid 校验通过率 | 发出的图内部校验 100% |
+| 代码文件覆盖率 | ≥ 90%（`analyzed / eligible`，排除项需有记录；另报 indexed/documented/package_visibility，不得混用口径） |
 
-辅助规模档位（工程约束，不作为“超越”主承诺）：
+辅助规模档位（工程约束）：
 
 | 规模 | 全量时间 | 页面数 | 质量分 | 成本 |
 |---|---|---|---|---|
 | 1 万行 | ≤2 分钟 | 6–10 | ≥70 | ≤$0.50 |
 | 10 万行 | ≤10 分钟 | 10–18 | ≥70 | ≤$3 |
 | 50 万行 | ≤30 分钟 | 15–25 | ≥68 | ≤$8 |
-| 100 万行以上 | 允许缩小范围 | 15–25 | ≥65 | ≤$10 |
+| 100 万行以上 | 允许显式范围收缩 | 15–25 | ≥65 | ≤$10 |
 
-100 万行以上仓库允许“范围收缩模式”：优先覆盖入口、核心模块和配置，必须在 `coverage.md` 中明确未覆盖区域。
+> **验证状态（必须如实表述）**：上述质量、时间、成本、覆盖率与真实模型通过率目标在当前协议（PageJson + structure@2）下**尚未验证**；离线契约/门禁/基准与真实模型复跑是不同证据层级，不得用离线结果宣称真实质量达标。详见 [project-status.md](project-status.md) §4/§6。
 
 ### 9.2 基准方法
 
-固定基准仓库集，覆盖三类语言与三种规模：
+固定基准仓库集（S：约 1 万行 TS/Python；M：约 10 万行 TS + Python 各一个；L：约 50 万行 Go/Java）。每个仓库记录：冷启动全量时间、页面数、引用定位有效率、断言支持度、覆盖率、token 与成本、rubric 得分、`update` 在 1%/5%/20% 变更下的时间与成本、无变更重跑调用次数、失败/扣留率。
 
-- S：约 1 万行，TypeScript 或 Python。
-- M：约 10 万行，TypeScript + Python 各一个。
-- L：约 50 万行，Go 或 Java。
-
-每个仓库记录：
-
-- 冷启动全量时间；
-- 页面数；
-- 引用有效率；
-- 覆盖率；
-- token 与成本；
-- CodeWikiBench 风格 rubric 得分；
-- `update` 在 1%、5%、20% 变更下的时间与成本；
-- 无变更重跑调用次数。
-
-对比基线：
-
-- deepwiki-open：CodeWikiBench 平均 50.05（最佳 65.12）。
-- 官方 DeepWiki：64.06（2026-09 复跑 65.06）。
-- CodeWiki：68.79（复跑 69.79）。
-
-说明：基准分数来自公开论文与复跑数据，仅用于目标设定；MoonWiki 的最终得分需用同一套 rubric 与 judge 实测。
+对比基线（仅用于目标设定，不代表 MoonWiki 实测）：deepwiki-open 平均 50.05（最佳 65.12）；官方 DeepWiki 64.06（2026-09 复跑 65.06）；CodeWiki 68.79（复跑 69.79）。MoonWiki 最终得分必须使用同一 rubric/judge/commit/配置实测，并报告中位数与方差；无法实测时标注 `unverified`。
 
 ### 9.3 验收场景
 
 | 编号 | 场景 | 通过条件 |
 |---|---|---|
-| AC-1 | 公开 GitHub 仓库生成 | 生成多页 Wiki、导航、报告；引用与 Mermaid 校验通过 |
+| AC-1 | 公开 GitHub 仓库生成 | 多页 Wiki、导航、报告；引用与 Mermaid 校验通过 |
 | AC-2 | 私有仓库生成 | Token 不泄露；生成成功；日志脱敏 |
-| AC-3 | 单文件模式 | `wiki.md` 包含目录、全部页面、引用、Mermaid |
-| AC-4 | 增量更新 | 无变更 0 次模型调用；人工修改页面不被覆盖并标记 |
+| AC-3 | 单文件模式 | `wiki.md` 包含目录、全部已接受页面、引用、Mermaid |
+| AC-4 | 增量更新 | 无变更 0 次模型调用；人工修改页面不被覆盖并标记需复核 |
 | AC-5 | 成本上限 | 超限时优雅停止，保留已完成页面，退出码 5 |
-| AC-6 | 检索索引 | `chunks.jsonl` 字段完整；`mw search` 可命中 |
-| AC-7 | 质量校验 | 伪造引用/坏 Mermaid 被 `validate` 拦截 |
-| AC-8 | 跨平台 | Windows/macOS/Linux 均可运行，路径与换行正确处理 |
-| AC-9 | VS Code 插件 | 命令面板可生成/更新/打开 Wiki，错误可见 |
-| AC-10 | 企业网络 | 代理 + 自定义 CA 下可 clone 与生成；内网 OpenAI 兼容网关可完成生成；凭据不泄露 |
+| AC-6 | 检索索引 | `chunks.jsonl` 字段完整；`mw search` 可命中（含预构建索引路径） |
+| AC-7 | 质量校验 | 伪造引用/坏 Mermaid/违反页面契约被 `validate` 或生成门禁拦截 |
+| AC-8 | 跨平台 | Windows/Linux x86_64、macOS arm64 可构建运行（macOS Intel 不提供，见 §6.6） |
+| AC-9 | VS Code 插件 | 命令面板可生成/更新/打开 Wiki，错误可见（**v0.2**） |
+| AC-10 | 企业网络 | 代理 + 自定义 CA 下可 clone 与生成；内网 OpenAI 兼容网关可完成生成；凭据不泄露（真实网络分支 `unverified`） |
 
 ---
 
@@ -788,44 +597,35 @@ sources:
 
 ### 10.1 模型接入
 
-| Provider | v0.1 | 说明 |
+| Provider | 状态 | 说明 |
 |---|---|---|
-| OpenAI-compatible | 支持（默认） | 自定义 `base_url`，覆盖 OpenAI、DeepSeek、Qwen、OpenRouter、LiteLLM 等 |
-| Anthropic | 支持 | 原生 Messages API |
-| Google Gemini | 支持 | 原生 API |
-| Ollama | 支持 | 本地/离线 |
-| Azure OpenAI | 支持 | 企业部署 |
-| AWS Bedrock | v0.2 | 依赖复杂度较高 |
+| OpenAI-compatible | 默认支持 | 自定义 `base_url`，兼容 OpenAI、DeepSeek、Qwen、OpenRouter、LiteLLM 等 |
+| Anthropic | 支持（适配器） | 原生 Messages API |
+| Google Gemini | 支持（适配器） | 原生 API |
+| Ollama | 支持（适配器） | 本地/离线 |
+| Azure OpenAI | 支持（适配器，含 `--api-version`/`--deployment`） | 真实链路验证状态见 project-status §6；不再列入 v0.2 待做 |
+| AWS Bedrock | v0.2 | 未实现 |
 
-**模型预设（由使用者维护）**：
-
-- `mw init` 会询问 provider 与 model，并写入 `.moonwiki.toml`；**不预置隐式默认模型**。
-- 提供 `fast`、`balanced`、`quality`、`local` 四个模板，仅作为建议映射；模板中的模型名由用户确认后写入配置。
-- `--model` 始终可以覆盖配置。
-- 模型可用性、上下文窗口、定价由使用者负责；MoonWiki 不保证某个型号长期存在。
-
-这样设计的原因：模型市场变化快，内置默认模型和价格表会在发布后迅速过期，反而制造“看起来能算成本、实际上算错”的风险。
+- `mw init` 询问 provider 与 model 并写入安全模板；**不预置隐式默认模型**。
+- 提供 `fast`、`balanced`、`quality`、`local` 四个模板作为建议映射，模型名由用户确认写入用户级配置。
+- `--model` 始终可覆盖配置；模型可用性、上下文窗口、价格由使用者负责。
 
 ### 10.2 成本控制
 
-- `--dry-run` 预估输入 token、输出 token；配置价格表后同时给出费用。
-- 运行中实时累计 token；配置价格后累计费用。
-- 硬上限二选一或同时使用：
-  - `--max-tokens`：不依赖价格表，始终可用。
-  - `--max-cost`：依赖 `.moonwiki/pricing.toml`；未配置价格表时拒绝执行。
-- 达到上限的 80% 告警，100% 停止。
-- 停止时保留已完成页面，写 `report.json`，退出码 5。
-- embedding 单独计量；缓存命中不重复计费。
-- 价格表由使用者维护：`mw config pricing init` 生成模板，`mw config pricing set` 修改。
-- MoonWiki 不内置价格数据，也不对价格准确性负责；报告中会注明价格表来源与更新时间。
+- `--dry-run` 预估输入/输出 token；配置价格表后给出估算费用。
+- 硬上限二选一或同时使用：`--max-tokens`（不依赖价格表）与 `--max-cost`（依赖 `.moonwiki/pricing.toml`；缺表/缺模型价格行 exit 2）。
+- 达到上限 80% 告警，100% 停止，保留已完成页面并写报告；退出码 5。
+- `--max-cost` 是按用户价格表与本地 usage 计算的**估算硬限制**，不是 provider 真实账单保证（SPEC-8）。
+- 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
+- 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 
 ### 10.3 隐私
 
-- 默认只把必要代码片段发送给模型，不发送整仓库。
-- 发送前做敏感信息扫描：`.env`、私钥、Token、高熵字符串；命中则跳过或脱敏。扫描结果以**确定性聚合计数**记录在 `report.json` 的 `sensitive_scan` 字段（策略标识 `redact_except_private_key_skip`、总命中数、按类别计数）；逐条命中明细（证据 id/路径/偏移）不进入终端、警告列表或事件通道（2026-12 降噪裁决，详见 `docs/optimization/generate-status-feedback-delivery.md`）。
-- 支持 Ollama 完全离线。
-- 不上传遥测；`--telemetry` 不存在，未来如需必须显式 opt-in。
-- 日志默认脱敏，Token 只显示末四位；`--verbose` 下敏感扫描至多输出一行聚合统计（仅计数）。
+- 默认只把页面选中的必要证据发送给模型，不发送整仓库。
+- 发送前做敏感信息扫描（`.env`、私钥、Token、高熵字符串等）：命中则脱敏/跳过；结果只以确定性聚合计数记录在 `report.json` 的 `sensitive_scan`（策略标识、总数、按类别/按文件聚合），逐条命中明细不进入终端、警告、事件或报告。
+- 支持 Ollama 完全离线；不上传遥测（不存在 `--telemetry`）。
+- 日志默认脱敏，Token 只显示末四位；`--verbose` 下敏感扫描至多输出一行聚合统计。
+- 凭据只经环境变量/显式配置变量名进入内存，不写入 URL、argv、日志、缓存、state 或 report。
 
 ---
 
@@ -833,32 +633,33 @@ sources:
 
 ### 11.1 状态文件
 
-`.moonwiki/state.json` 记录：
+`.moonwiki/state.json`（schema v1）记录：
 
-- 上次生成的 commit；
-- 每个页面的内容哈希；
-- 每个页面依赖的文件与证据哈希；
-- 页面计划哈希；
-- 模型与 prompt 版本；
-- 索引 schema 版本。
+- `prompt_version`（当前协议 token `page-json@1+citation-render@1+structure@2`）、`generation_policy_hash`、`plan_hash`；
+- 目标/当前 commit（非 Git 本地快照为 null + `commit_reason`）、`snapshot_id`、`last_complete_commit`、`complete`；
+- 每个页面的状态/provenance：页面身份、`status`、`source_commit`、`last_generated_hash`、`observed_hash`、`generation_fingerprint`、`pending_regeneration`、`deps`、`summary_hash`（additive）；
+- `citation_policy`（mode / output_dir_depth / remote_base 去凭据 / resolved_commit / min_source_citation_ratio_bps）；
+- `index_schema` 等确定性 provenance。
+
+可提交的 state 只含确定性状态，不含绝对路径、Token、代理信息、PID、主机名、锁或 journal；`complete=false` 时不得把 commit 解释为所有页面均来自该 commit；损坏或未来 major 的 state 先报错并给出重建路径，不静默改写。
 
 ### 11.2 更新策略
 
-1. `git diff <last_commit>..HEAD` 找出变更文件。
-2. 映射到受影响页面与模块。
-3. 只重建受影响页面；架构页在模块摘要变化时重建。
-4. 若页面当前哈希 ≠ 上次生成哈希，判定为人工修改：
-   - 默认保留，不覆盖；
-   - 在报告中标记需复核（当前实现：控制台 `needs_review`、`report.json` warnings、state `pending_regeneration`；独立 `manual_edit_preserved` 字段尚未落地）；
-   - `--force` 才覆盖。
-5. 无变更：跳过所有生成调用，仅校验并更新报告。
+1. 读取并校验 state；获取当前快照与 manifest；构造目标 PagePlan 与逐页 `generation_fingerprint`。
+2. **正确性依据是旧/新 manifest 与内容哈希，`git diff` 仅在历史兼容时加速**；不会因 diff 漏报而跳过页面。无法可信比较（非祖先、旧 state 缺失/损坏、仓库替换）时退化为全量分析，不猜测增量。
+3. 映射到受影响页面与模块；重命名、删除同时作用于模块归属、页面依赖、链接与索引；删除的计划页面列为 orphan，不自动删除用户文件；孤立页不留在新 SUMMARY 中。
+4. 人工修改通过 `disk_hash != last_generated_hash` 判定：默认保留并标记 `needs_review` / `pending_regeneration`（控制台、报告 warnings、state），`mw validate` 失败时 exit 6 并提示 `mw update --force`；`--force` 才覆盖。保留页/占位页/失败页/pending 页在后续 update 继续对目标指纹求值，不永久跳过。
+5. **无变更 0 次生成模型调用**的严格定义：快照相同、所有页面生成指纹相同、上次完整、无 pending/preserved-stale/placeholder，且现有产物与索引校验通过。模型、prompt、语言、证据或 schema 变化不属于“相同指纹”；仅失败/预算停止时可保留旧页并标记 stale，不能静默宣称最新。
+6. 旧协议 state（`page-json@1+citation-render@1`、`page-json@1`、`markdown-fallback@1` 等）不会静默沿用：无人工修改自动全量重生成并告警；有人工修改未 `--force` 时在模型调用/写产物前 exit 2、保留旧内容与旧 state；`--force` 后重生成并写新 token。
+7. `--scope changed` 在 `generate`/`update` 上路由到同一 state 驱动增量引擎；无变化 0 次模型调用；缺可信旧 state/无法可靠映射时 exit 2，不静默退化；输出固定为 `wiki`，不接受 `--single-file`/非默认 `--out`。
+8. 旧扁平 `wiki/` 布局只告警并记录 `legacy_layout_detected`，不自动删除/迁移用户文件。
+9. 模型的概要/流程等页面在受影响时仍按依赖语义重生成；系统合成页（其他模块索引）无模型调用。
 
 ### 11.3 缓存
 
-- 克隆缓存：按 `repo + commit` 复用。
-- 模型响应缓存：按 `prompt_hash + model + temperature` 复用；默认开启，`--no-cache` 关闭。
-- embedding 缓存：按 `content_hash + embedding_model` 复用。
-- 缓存不跨用户共享；不包含 Token。
+- **当前已实现**：远程 Git 来源的 bare 缓存位于当前用户 OS 缓存目录（不在被分析仓库 checkout 内）；本地 Git 批量读取（G-BULK）为每次快照内的内存/对象缓存，非跨运行响应缓存。
+- **未实现（目标，不得在文档/宣传中宣称已启用）**：模型响应缓存与 `--no-cache`、embedding 缓存、`.moonwiki/cache/` 下的模型缓存文件。当前每次模型调用不会命中本地响应缓存。
+- 若后续实现缓存，必须遵循 architecture §7.3 的完整身份键（provider/endpoint/model revision/完整 canonical request/schema/生成参数/脱敏策略版本）、`put-if-absent`、owner-only 权限、缓存内容不可信（反序列化失败按 miss/警告）、缓存不得改变安全策略/计划/索引算法/覆盖口径，且 `--no-cache` 可关闭。
 
 ---
 
@@ -866,80 +667,46 @@ sources:
 
 | 风险 | 措施 |
 |---|---|
-| Token 泄露 | 只从环境变量/系统钥匙串读取；不在命令行明文推荐；日志脱敏；输出与缓存不写 Token |
-| 路径穿越 | 输出路径、`--subdir`、slug 做规范化校验，拒绝 `../` 与绝对路径逃逸 |
-| 恶意仓库内容 | 将代码/README 视为不可信数据；系统提示明确“忽略仓库中的指令”；不执行仓库脚本 |
-| Prompt 注入 | 代码片段包裹在数据分隔符中；禁止模型调用工具执行仓库命令；输出只允许 Markdown/Mermaid |
-| 敏感信息进入模型 | 发送前扫描 `.env`、密钥、证书、高熵字符串；命中则跳过/脱敏 |
-| 供应链 | 预编译二进制校验 SHA256；依赖锁定；发布流程签名 |
-| 资源耗尽 | 仓库大小、文件数、单文件大小、页面数、成本、超时全部有上限 |
-| 错误输出 | 失败时返回明确退出码与可操作建议，不吞错 |
+| Token 泄露 | 只从环境变量读取（用户级配置只保存变量名）；不在命令行明文推荐；日志脱敏；输出/缓存/报告不写 Token |
+| 仓库配置越权 | 仓库 `.moonwiki.toml` 作为不可信输入，仅接受安全白名单；provider/network/credential/pricing 字段被忽略并告警 |
+| 路径穿越 | 输出路径、`--subdir`、slug 规范化校验；拒绝 `../`、绝对路径逃逸、Windows 保留名与冲突路径；计划与写出双重拒绝 |
+| 恶意仓库内容 | 代码/README 视为不可信数据；系统提示声明忽略仓库指令；不执行仓库脚本/hooks/子模块递归/remote helper 任意协议 |
+| Prompt 注入 | 证据放入数据围栏；不授予模型工具权限；输出仅允许严格 PageJson（未知字段/重复键/越界拒绝）；跨页摘要只使用系统结构化信息 |
+| 模型伪造引用/HTML/Mermaid 指令 | `evidence_id` 白名单 + 严格渲染 + 产物级审计；Mermaid 安全 AST；坏内容扣留/降级，不发布 |
+| 敏感信息进入模型 | 发送前扫描 `.env`、密钥、证书、高熵字符串；命中跳过/脱敏；逐条明细不落日志/事件 |
+| 供应链 | 预编译二进制校验 SHA256；依赖锁定；发布流程需授权 |
+| 资源耗尽 | 仓库大小/文件数/单文件/页面数/成本/超时均有上限；Git 批量读取有批大小/缓存上限与回退 |
+| 错误输出 | 明确退出码与可操作建议，不吞错；诊断与警告走 stderr，机器事件走 stdout NDJSON |
 
 ### 12.1 企业网络与离线部署（v0.1）
 
 采用方案 A：v0.1 支持**代理、自定义 CA、任意 OpenAI 兼容网关**；mTLS、PAC、模型发现放 v0.2。
 
-#### 代理
-
-- 识别 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（大小写均支持）。
-- CLI：`--proxy <url>`、`--no-proxy`。
-- 配置：`[network] proxy` / `no_proxy`。
-- 代理认证：优先使用环境变量密码 `MOONWIKI_PROXY_PASSWORD`，避免密码进入 shell 历史；URL 中的凭据只用于内存。
-- `git clone/fetch` 继承同一代理；需要时显式传 `-c http.proxy=...`。
-- v0.1 不支持 PAC 自动发现；遇到 PAC 环境要求用户提供显式代理地址。
-
-#### 自定义 CA
-
-- CLI：`--ca-bundle <path>`；环境变量：`MOONWIKI_CA_BUNDLE`；配置：`[network] ca_bundle`。
-- 将额外根证书追加到 TLS 信任链，不替换系统信任库。
-- 系统 `git` 同步设置 `GIT_SSL_CAINFO`，确保 clone 与 API 行为一致。
-- **不提供默认 `--insecure`**；如未来提供，必须显式确认并在报告中记录。
-- 优先读取 PEM；多个证书可放在同一文件。
-
-#### 离线模型网关
-
-- 任意 OpenAI 兼容 `base_url` 均可作为离线网关：Ollama、vLLM、LiteLLM、企业内部网关。
-- 配置 `api_key_env` 读取内网密钥；支持无鉴权网关（显式配置 `auth = "none"`）。
-- `mw doctor` 检查：网关可达性、鉴权、模型是否存在、最小请求是否成功。
-- 不发送遥测；除用户配置的仓库与模型地址外，不发起其他网络请求。
-- 生成之外的 `validate`、`search`、BM25 索引可完全离线运行。
-
-#### 配置优先级与错误提示
-
-```text
-CLI 参数 > 环境变量 > .moonwiki.toml > 系统默认
-```
-
-- 代理连接失败：提示检查 `HTTPS_PROXY`、代理认证与 `NO_PROXY`。
-- TLS 失败：提示可能缺少企业根证书，并给出 `--ca-bundle` 示例。
-- 网关失败：提示检查 `base_url`、模型名、API Key 与网络策略。
-- `doctor --json` 输出解析后的网络配置，但代理密码与 API Key 必须脱敏。
-
-#### v0.1 明确不支持
-
-- PAC 脚本自动发现。
-- mTLS 客户端证书。
-- 代理自动 NTLM/Kerberos 集成。
-- 模型列表自动发现与自动选择。
+- **代理**：识别 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`（大小写均支持）；CLI `--proxy`、`--no-proxy`；代理认证优先 `MOONWIKI_PROXY_PASSWORD`，URL 中凭据只用于内存；git clone/fetch 继承同一代理；v0.1 不支持 PAC 自动发现与 NTLM/Kerberos。
+- **自定义 CA**：CLI `--ca-bundle <path>` / `MOONWIKI_CA_BUNDLE`；将额外根证书追加到 TLS 信任链，不替换系统信任库；系统 git 同步 `GIT_SSL_CAINFO`；不提供默认 `--insecure`。
+- **离线模型网关**：任意 OpenAI 兼容 `base_url`（Ollama、vLLM、LiteLLM、企业网关）；无鉴权网关需显式配置；不发送遥测；除用户配置的仓库与模型地址外不发起网络请求。
+- **`mw doctor` 边界**：离线检查 git 仓库、配置与信任域、价格表、凭据环境变量是否存在（不读取值）、工作区可写性与平台；**不检查**网关可达性/鉴权/模型列表/磁盘容量（product-spec v1.0 的连通性检查未实现，真实网络诊断在 v0.2 评估）。
+- **配置优先级**：CLI 参数 > 用户级可信配置（模型）/ 仓库安全配置（项目与质量收窄）> 内置默认；代理/CA 通过 CLI 或环境变量提供；凭据值不进入仓库配置。
+- **v0.1 明确不支持**：PAC 自动发现、mTLS 客户端证书、代理 NTLM/Kerberos、模型列表自动发现。
 
 ---
 
 ## 13. 非功能需求
 
-| 类别 | 要求 |
+| 类别 | 要求与当前边界 |
 |---|---|
-| 平台 | Windows 10+、macOS 12+、主流 Linux（glibc） |
+| 平台 | Windows 10+ x86_64、macOS 12+ arm64、主流 Linux（glibc）x86_64；macOS Intel 待上游工具链支持（ADR-007） |
 | 架构 | MoonBit 原生单二进制；不依赖 Node/Python 运行时 |
-| Git | 允许调用系统 `git`；`doctor` 检查版本 |
-| 性能 | 10 万行仓库 p50 ≤10 分钟；页面生成默认并发 4，可配置 |
-| 内存 | 10 万行仓库峰值 ≤2 GiB；大仓库允许流式读取 |
+| Git | 允许调用系统 `git`；`doctor` 检查版本；远程优先 bare 快照 + plumbing 读取 |
+| 性能 | 目标：10 万行仓库 p50 ≤10 分钟；当前真实模型性能未验证；模型并发 4 为目标，当前串行（G-MODEL BLOCKED，ADR-019）；磁盘/Git 有独立批量优化（G-BULK/G-HANDOFF/Q1） |
+| 内存 | 目标：10 万行仓库峰值 ≤2 GiB；大仓库允许流式读取/有界缓存；真实大仓库未测 |
 | 离线 | BM25 索引、`validate`、`search` 可完全离线；生成可用 Ollama 或内网 OpenAI 兼容网关 |
 | 企业网络 | v0.1 支持 HTTP/HTTPS 代理、自定义 CA、内网模型网关；不支持 PAC、mTLS |
-| 确定性 | 页面计划、索引、覆盖率报告确定性；正文允许模型波动 |
-| 可观测 | `--json` 输出结构化事件；`report.json` 含耗时与 token |
+| 确定性 | 页面计划、索引、覆盖率/报告确定性；正文允许模型波动；确定性哈希不含时间戳/run ID/事件顺序/估算费用 |
+| 可观测 | `--json` 输出结构化 NDJSON 事件；人类状态行走 stderr；`report.json` 含 token 与校验/覆盖信息（真实耗时仅终端/事件） |
 | 可访问性 | 生成的 Markdown 使用语义化标题层级、表格有表头、图片有 alt |
-| 国际化 | 中文/英文输出；CLI 帮助信息英文，错误信息可本地化 |
-| 兼容性 | 索引 schema v1 向后兼容；CLI 参数遵循语义化版本 |
+| 国际化 | 中文/英文输出；CLI 帮助英文，错误信息可本地化 |
+| 兼容性 | 索引 schema v1 向后兼容；CLI 参数遵循语义化版本；`api:spi@v2` 冻结 |
 
 ---
 
@@ -947,38 +714,33 @@ CLI 参数 > 环境变量 > .moonwiki.toml > 系统默认
 
 ### v0.1（MVP）
 
-- `init` / `generate` / `update` / `validate` / `search` / `doctor`
-- GitHub / GitLab / Gitee / 本地目录；公有与私有
-- 多页 + 单文件
-- 中/英
-- BM25 索引
-- Monorepo 范围收缩模式
-- 库 API（CLI 与库共用同一套核心）
-- 企业代理、自定义 CA、OpenAI 兼容内网网关
-- 引用、Mermaid、覆盖率、成本/token 报告
-- Windows/macOS/Linux 单二进制
+- `init` / `generate` / `update` / `validate` / `search` / `index rebuild` / `config` / `doctor` / `version`：已实现（离线契约与测试通过）。
+- GitHub / GitLab / Gitee / 本地 Git / 非 Git 本地目录；公开与私有仓库（远程真实分支部分 `unverified`）。
+- 多页 + 单文件；中/英；BM25 预构建索引 + CJK 分词；Monorepo 范围收缩与排除包索引页。
+- PageJson 唯一发布协议、页面契约/模板/系统图、引用渲染审计、源码引用占比门禁、发布事务与增量更新。
+- 库 API（CLI 与库共用同一套核心）；企业代理、自定义 CA、OpenAI 兼容内网网关（真实网络未验证）。
+- Windows/Linux x86_64、macOS arm64 单二进制（发布附件/版本状态见 project-status）。
+- **尚未闭环的 v0.1 验收**：真实模型质量/成本/延迟与 L4 3 仓库基准、G-MODEL 并发、真实故障/企业网络矩阵、发布收尾；详见 [project-status.md](project-status.md) §6/§7。
 
 ### v0.2
 
-- VS Code 插件
-- `--embed` 混合检索
-- Azure OpenAI / Bedrock
-- PAC 自动发现、mTLS、代理 NTLM/Kerberos
-- Homebrew / Scoop / Winget
-- 更强的语言解析与模块图
+- VS Code 插件（US-7 / AC-9）。
+- `--embed` 混合检索：embedding provider、向量索引、RRF（需满足 ADR-001 前置清单）。
+- AWS Bedrock；更强语言解析与模块图。
+- PAC 自动发现、mTLS、代理 NTLM/Kerberos；Homebrew / Scoop / Winget；插件市场评估。
 
 ### v0.3
 
-- MCP Server（暴露 search/read/coverage 工具）
-- 多仓库工作区
-- CI 模板（GitHub Actions / GitLab CI）
+- MCP Server（暴露 search/read/coverage 工具）。
+- 多仓库工作区。
+- CI 模板（GitHub Actions / GitLab CI）。
 
 ### v1.0
 
-- 质量与性能达到稳定基线
-- 插件市场正式发布
-- 索引与 CLI 契约冻结
-- 企业网络能力稳定化与兼容性矩阵
+- 质量与性能达到稳定基线（真实基准实测）。
+- 插件市场正式发布。
+- 索引与 CLI 契约冻结。
+- 企业网络能力稳定化与兼容性矩阵。
 
 ---
 
@@ -986,119 +748,65 @@ CLI 参数 > 环境变量 > .moonwiki.toml > 系统默认
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
-| 大仓库质量下降 | 用户不信任 | 模块图 + 分层摘要 + 覆盖率报告 + 范围收缩模式 |
-| 引用幻觉 | 文档不可信 | 生成后逐条解析路径与行号；无效引用直接失败 |
-| 成本超支 | 用户不敢用 | 预估 + 硬上限 + 缓存 + 增量 |
-| 语言解析不足 | 模块图错误 | 分级支持；无法解析时降级为文件级并明确标注 |
-| 模型输出不稳定 | 页面质量波动 | 结构化输出、重试、校验、低温度预设 |
-| Prompt 注入 | 错误内容/安全风险 | 数据隔离、不执行仓库指令、敏感信息扫描 |
-| 单二进制体积 | 分发困难 | 按平台裁剪；不内置向量库与大型解析器 |
-| VS Code 插件维护成本 | 迭代变慢 | 插件只做 CLI 薄封装，不重复实现逻辑 |
+| 真实模型在严格契约下通过率/质量不达标 | 核心价值假设失败 | 真实复跑与 L4 基准优先验证；保留扣留/修复/预算机制；按数据决定是否调整规范条款（走 ADR） |
+| 大仓库质量下降 | 用户不信任 | 模块图 + 分层摘要 + 覆盖率报告 + 范围收缩 + 最终以真实基准验证 |
+| 引用幻觉 / 语义无依据 | 文档不可信 | `evidence_id` 白名单 + 渲染审计 + 断言支持度评测（待真实校准） |
+| 成本超支 | 用户不敢用 | 预估 + 硬上限 + 缓存（待实现）+ 增量 |
+| 语言解析不足 | 模块图错误 | 分级支持；无法解析时降级文件级并明确标注；符号图当前仅报告消费 |
+| 模型输出不稳定/截断 | 页面质量波动 | 结构化输出、有界修复、校验、预算、截断诊断与扣留 |
+| Prompt 注入 | 错误内容/安全风险 | 数据隔离、严格 schema、不执行仓库指令、敏感扫描、结构化摘要 |
+| 并发运行时阻塞 | 性能目标无法达成 | G-MODEL 记 BLOCKED；需多进程隔离 worker 另立 ADR，不以崩溃风险换速度 |
+| 规格文档与实现漂移 | 误读与返工 | ADR-021 受控重基线：单一真源、同变更更新条款、状态只维护 project-status |
+| 企业网络差异 | 企业用户无法连接 | `doctor` 离线诊断 + 显式代理/CA 配置 + v0.2 补真实网络验证 |
 | 与 Mooncakes 现有包重名 | 发布受阻 | 发布前完成名称与包名检索 |
-| 企业网络差异 | 企业用户无法连接 | `doctor` 诊断、显式代理/CA 配置、v0.1 限定支持范围 |
 
 ---
 
-## 16. 待决问题
+## 16. 待决问题与后续优化清单
 
-无。
+以下为当前真实开放项（不是“无”）；状态与优先级以 [project-status.md](project-status.md) §6/§7 为准：
 
-已决策：
-
-- 名称与 CLI 名可用，采用 MoonWiki / `mw`。
-- 模型与价格表由使用者维护；不内置隐式默认模型与价格。
-- `wiki/` 默认建议提交；CLI 不自动执行 git commit。
-- VS Code Marketplace publisher 暂时搁置，插件功能设计不受影响。
-- 提供库 API，`moon add` 作为依赖嵌入。
-- Monorepo 范围收缩规则见 5.6。
-- 企业网络采用方案 A：v0.1 支持代理、自定义 CA、任意 OpenAI 兼容网关；PAC、mTLS、模型发现放 v0.2，详见 12.1。
-
----
-
-## 附录 A：竞品与基准数据
-
-### A.1 deepwiki-open 的关键事实
-
-- 开源、MIT、自托管，Web 前端 + FastAPI 后端。
-- 使用 FAISS + AdalFlow `LocalDB`（pickle）做本地向量检索；不是独立向量数据库服务。
-- 默认 embedding：`text-embedding-3-small`，256 维；chunk 350 词、overlap 100、top_k 20。
-- 页面数：简洁 4–6 页，全面 8–12 页；页面默认串行生成。
-- 支持 GitHub / GitLab / Bitbucket、私有仓库 Token、Mermaid、RAG 聊天、Deep Research。
-- 成本无硬上限；生成时间随仓库规模显著增长。
-
-### A.2 CodeWikiBench 结果（论文口径）
-
-| 仓库 | 语言 | 代码行数 | deepwiki-open | 官方 DeepWiki | CodeWiki |
-|---|---|---:|---:|---:|---:|
-| OpenHands | Python | 229,909 | 61.35 | - | - |
-| svelte | JavaScript | 124,576 | 57.89 | - | - |
-| puppeteer | TypeScript | 136,302 | 54.67 | - | - |
-| ml-agents | C# | 86,106 | 65.12 | - | - |
-| logstash | Java | 117,485 | 44.18 | - | - |
-| Wazuh | C | 1,446,730 | 35.89 | - | - |
-| Electron | C++ | 184,234 | 31.22 | - | - |
-| **平均** | | | **50.05** | **64.06** | **68.79** |
-
-### A.3 时间与成本参考
-
-- deepwiki-open 小仓库（<50 文件）：30 秒–2 分钟（项目文档站，可信度中低）。
-- 个人实测：152 个文档、1854 个 chunk、9 个页面，约 1.5 小时。
-- 官方 DeepWiki：索引 3 万仓库、40 亿行代码、约 30 万美元，平均约 $12/仓库。
-- 官方 DeepWiki 生成档位：Medium 5–10 ACU/Wiki，High 20–40 ACU/Wiki。
-- CodeWiki（对照）：12.4 万行仓库全量 $21.48，小改动增量 $0.34。
-
-> 这些数据用于目标设定，不代表 MoonWiki 的实测结果。MoonWiki 必须在自己的基准集上重新测量。
+1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
+2. **G-MODEL 并发裁决**：目标默认并发 4 与当前串行运行时冲突；需多进程隔离 worker + 预算/事件归并的 ADR，或正式调整性能目标。
+3. **模型响应缓存**：实现（含 `--no-cache`、完整身份键）或正式 de-scope；当前未实现。
+4. **六因子选包评分与成本触发收缩**：实现完整公式/阈值，或调整 §5.6 验收口径（当前为优先级代理）。
+5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）。
+6. **覆盖率/断言支持度指标闭环**：architecture §8.2 的图分析率、文档证据覆盖率、断言支持度当前未按完整口径输出或未真实校准。
+7. **其他产品边界**：`mkdocs.yml` 是否实现；根清单仓库独立 Architecture 页；`manual_edit_preserved` 独立报告字段；`origin` remote 自动推导；旧扁平布局显式迁移入口；符号图接入规划/证据选择；跨 update 外层预算。
+8. **发布与平台**：P1 变更升版/发布、GitHub Release 三平台附件、macOS arm64 本地复核；macOS Intel 待上游工具链。
 
 ---
 
-## 附录 B：关键决策记录
+## 附录 A：竞品与基准数据（仅用于目标设定）
 
-| 决策 | 结论 | 理由 |
-|---|---|---|
-| 产品形态 | CLI 优先，VS Code 插件薄封装 | 输出可提交、可 CI、可离线；避免 Web 服务复杂度 |
-| 问答 | 不做 | 聚焦文档生成；索引供外部工具复用 |
-| 索引方案 | 方案 B：BM25 默认 + 可选 embedding | 兼顾零成本/离线与语义检索；不引入独立向量库 |
-| 向量数据库 | 不内置 | 单二进制与跨平台约束；静态 Wiki 不需要常驻向量服务 |
-| 页面数 | 动态规划，`auto`：6–25 页，硬上限 30 | 避免固定 4–12 页导致大仓库覆盖不足 |
-| 更新 | git diff + 内容哈希 + 人工修改保护 | 降低成本，保护用户编辑 |
-| 质量目标 | 10 万行 ≥70 分 | 高于 deepwiki-open（50）与官方 DeepWiki（64），略高于 CodeWiki（69） |
-| 成本 | 不内置价格；`--max-cost` 需用户价格表，另提供 `--max-tokens` | 模型价格变化快，避免错误估算 |
-| 私有仓库 | 支持 | 团队场景必需；Token 只从环境变量/钥匙串读取 |
-| 名称 | MoonWiki / `mw` | 已确认可用；发布前复核 Mooncakes 包名 |
-| 提交策略 | `wiki/` 默认建议提交，CLI 不自动 commit | 保持用户对版本控制的控制权 |
-| Monorepo | 范围收缩 + 显式排除 + 100% 包可见性 | 控制成本，同时避免静默遗漏 |
-| 库 API | 提供，`moon add` 嵌入 | CLI 复用同一套库能力 |
-| 企业网络 | v0.1 支持代理 + 自定义 CA + OpenAI 兼容内网网关 | 企业落地最低门槛；PAC/mTLS 放 v0.2 |
-| 分发 | 预编译二进制 + `moon install`（CLI）；`moon add`（库） | 区分全局安装与依赖嵌入 |
+- deepwiki-open 平均 50.05/100（最佳 65.12，CodeWikiBench v6 口径）。
+- 官方 DeepWiki 平均 64.06；CodeWiki 68.79；CodeWiki 2.0 作者复跑 82.23 属作者报告，非独立第三方评测。
+- CodeWiki 2.0 svelte 示例：约 12.5 万行全量 $21.48 / 2 小时 46 分，单 commit 增量 $0.34 / 约 3 分钟；该样本不能外推为行业均值。
+- 官方 DeepWiki 的“3 万仓库、30 万美元、平均 $12”等数据口径不一致（30 万 ÷ 3 万 ≠ 12），**不得**用于容量、成本或 SLO 推导（SPEC-9）。
+- 上述数据仅用于目标设定，不代表 MoonWiki 实测结果；MoonWiki 必须在自己的基准集上重新测量。
 
----
+## 附录 B：关键产品决策索引
+
+完整决策见 [decisions.md](decisions.md)。产品级要点：CLI 优先与插件薄封装；不做问答/Web/向量服务；BM25 默认、embedding v0.2；动态页面规划（auto 10/18/25，上限 30）；仓库配置不可信；引用走 `evidence_id` 白名单 + 产物级审计；增量正确性以 manifest/fingerprint 为准；成本上限为估算硬限制；`wiki/` 与 state 建议提交但 CLI 不自动 commit；Monorepo 范围收缩 + 排除包可见性；企业网络方案 A（代理/CA/内网网关）。
 
 ## 附录 C：术语
 
 | 术语 | 含义 |
 |---|---|
-| 页面计划 | 生成前确定的页面列表、标题、职责与依赖文件 |
-| 证据 | 支撑某段结论的文件与行号 |
+| 页面计划 | 生成前确定的页面列表、标题、职责、树路径与依赖文件 |
+| 证据 / `evidence_id` | 支撑结论的文件与行号；由系统生成并映射到白名单 ID |
 | chunk | 检索索引中的最小文本片段 |
 | BM25 | 基于词频的经典关键词检索算法 |
-| RRF | Reciprocal Rank Fusion，多路检索结果融合 |
-| 覆盖率 | 已分析文件/模块占可分析总数的比例 |
-| 范围收缩 | 大仓库优先覆盖核心区域，并明确未覆盖部分 |
-| rubric | 用于文档质量评分的分层评分标准 |
-| ACU | Agent Compute Unit，Devin 的计费单位 |
-
----
+| RRF | Reciprocal Rank Fusion，多路检索融合（v0.2） |
+| 覆盖率 | 已分析/已索引/已文档化文件占可分析总数的比例（按明确口径分别报告） |
+| 范围收缩 | 大仓库优先覆盖核心区域，并明确未覆盖部分与纳入命令 |
+| 引用定位有效率 | 路径、行号、快照、证据 ID 有效（与“断言支持度”分开报告） |
+| 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字结论 |
 
 ## 附录 D：参考来源
 
-- deepwiki-open 仓库：https://github.com/AsyncFuncAI/deepwiki-open
-- deepwiki-open 向量检索源码：https://github.com/AsyncFuncAI/deepwiki-open/blob/main/api/rag/rag.py
-- deepwiki-open 数据管道：https://github.com/AsyncFuncAI/deepwiki-open/blob/main/api/rag/pipeline.py
-- deepwiki-open 页面 prompt：https://github.com/AsyncFuncAI/deepwiki-open/blob/main/api/services/wiki/prompts.py
-- deepwiki-open 页面并发配置：https://github.com/AsyncFuncAI/deepwiki-open/blob/main/api/services/wiki/tasks.py
+- deepwiki-open：https://github.com/AsyncFuncAI/deepwiki-open
 - CodeWiki 论文：https://arxiv.org/html/2510.24428v5
-- CodeWikiBench 复跑数据：https://pypi.org/project/nc-codewiki/
-- Cognition DeepWiki 发布说明：https://cognition.com/blog/deepwiki
-- Devin DeepWiki 文档：https://docs.devin.ai/work-with-devin/deepwiki
-- deepwiki-open 个人实测：https://juejin.cn/post/7534367912388296743
-- deepwiki-open 慢速 issue：https://github.com/AsyncFuncAI/deepwiki-open/issues/613
+- CodeWiki 官方基准说明：https://github.com/FSoft-AI4Code/CodeWiki
+- Mermaid 安全配置与 parse API：https://mermaid.js.org/config/usage
+- Git 安全说明：https://git-scm.com/docs/git

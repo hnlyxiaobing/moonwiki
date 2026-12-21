@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束仍以 [product-spec.md](product-spec.md) 与 [system-architecture.md](system-architecture.md) 为准；实现细节见 [wiki-generation-design.md](wiki-generation-design.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.1 与 [system-architecture.md](system-architecture.md) v2.1（ADR-021 受控重基线）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -579,3 +579,29 @@ pub fn validate_rendered_citations(
 ### 验收与不做
 
 - 验收：上述格式确定性/原子发布/完整性校验/回退/JSON additive/CJK 测试与实测数据；`moon test` 与 gate PASS。
+
+## ADR-021：规范文档受控重基线（product-spec v1.1 / system-architecture v2.1）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（文档治理；不改产品目标与安全红线）
+- **背景**：
+  - `product-spec.md` v1.0 与 `system-architecture.md` v2.0 自 2026-12-09 冻结；此后 ADR-001～ADR-020 连续改变了规范级契约（PageJson 唯一协议、树形/DocKind 布局、仓库配置白名单、manifest/fingerprint 增量、本地目录快照、`--scope changed` 真实增量、BM25 预构建/CJK、结构化摘要、发布事务与质量门禁等）。
+  - 冻结文档仍保留 2026-12-12 实现快照、已删除历史文档链接（`m4-delivery.md` 等）与已被 ADR 取代的规范描述，且与 architecture §9.1 存在规范级矛盾（如 §6.5 仓库配置的 model/network 键、§11.2 git diff 更新依据、§13 默认并发 4）。`docs/README.md` 的“以 project-status 为准”提示不足以消除规范条款歧义。
+  - 单一真源分裂：同一事实散落在两份基线、ADR、`wiki-generation-design.md`、`project-status.md`、README/operations，已出现漂移（README `--scope changed` 旧描述、operations 配置白名单漏 P1 键）。
+  - 架构 §13 检查清单要求更新契约版本/追踪矩阵/实测证据，与“冻结文档不允许修改”矛盾。
+- **第一性原理与裁定**：
+  - 规范文档的角色是把已做出的判断压缩为可复用约束，必须同时**可信**（与现行契约一致）与**可变更**（受控吸收新证据）。冻结应定义为**受控变更**（ADR + 版本递增 + 同变更更新条款），不是永久不可改。
+  - **版本基线**：`product-spec.md` 升为 v1.1、`system-architecture.md` 升为 v2.1，作为现行规范基线；历史版本保留在 Git 历史；`moonwiki-application.md` 保持申报历史文档不随实现修改。
+  - **职责单一真源**：product-spec = 产品目标/范围/用户可见契约/验收口径；architecture = 不变量/接口契约/安全/评审清单；wiki-generation-design = 现行生成实现与代码地图；project-status = 当前状态/已验证证据/已知限制/`unverified`/下一步；operations-and-release = 运行/配置/参数/发布；decisions = 裁决与取代关系。
+  - **删减合并**：两份基线移除时间戳实现状态快照与死链；实现状态/证据统一指向 project-status 与 wiki-generation-design；product-spec 不再重复易漂移的完整 CLI 参数/配置默认值（统一指向 operations §3/§2），仅保留契约级参数与信任域；architecture 移除 §14 历史快照（引用改为指向 project-status）并保留原章节编号以兼容代码注释引用。
+  - **事实纪律**：以当前代码真实情况为准回写已由 ADR 裁决的契约（PageJson 唯一协议、树布局/DocKind、本地目录快照、仓库配置白名单、manifest/fingerprint 更新、BM25 预构建/CJK、remote 需显式 base+commit、报告确定性占位等）；未实现/未验证项明确写为目标/未实现/`unverified`（模型响应缓存与 `--no-cache` 未实现、G-MODEL 并发 BLOCKED、六因子评分为代理、`mkdocs.yml` 不产出、`manual_edit_preserved` 字段缺失、报告 phases=0/generated_at 占位、doctor 仅离线检查等），不得写成现状或静默删除目标。
+  - **目标不降级**：质量 ≥70、10 万行 p50 ≤10 分钟/成本 ≤$3、覆盖率 ≥90%、引用定位 100% 等目标保留；真实模型/L4 基准未验证状态只在 project-status 标记，不因重基线而改为已达成。
+  - **同变更规则**：任何改变规范级条款的 ADR，必须在同一变更中更新对应规范条款（或登记 errata）并递增受影响基线版本；状态/证据变化只更新 project-status。
+- **影响与迁移**：
+  - 更新 `docs/README.md`、`AGENTS.md`、`docs/development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`README.md`、`docs/operations-and-release.md`、`docs/wiki-generation-design.md`、`docs/project-status.md` 中的版本、治理与漂移表述。
+  - 代码注释中的 product-spec/architecture 章节编号保持有效（本次保留全部被引用章节编号；仅移除未被代码引用的 architecture §14 历史快照）。
+  - 历史 ADR（如 ADR-010/012/013 等）中“冻结文档不随代码改/不修改冻结文档”为当时治理记录，保持原文；自本 ADR 起以受控基线规则为准。
+  - 不改变任何代码逻辑、SPI 契约、门禁或发布版本；`api:spi@v2` 冻结不变。
+- **验收与不做**：
+  - 验收：两份基线无死链、无时间戳实现快照、无与现行实现矛盾的规范条款；doc 内状态/证据只指向 project-status；受影响文档治理表述一致；`moon run scripts/gate.mbtx` 不受文档变更影响（本次仅文档治理，不要求重跑代码门禁；后续正常门禁仍生效）。
+  - 不做：不降低产品目标/安全红线；不把未实现项写成已实现；不改 `moonwiki-application.md` 历史申报内容；不修改冻结 SPI；不在本次文档变更中顺带实现模型缓存/并发/评分等产品缺口。

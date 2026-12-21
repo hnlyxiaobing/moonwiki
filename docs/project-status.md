@@ -1,6 +1,6 @@
-# MoonWiki 项目状态（截至 2026-12-18）
+# MoonWiki 项目状态（代码/证据快照截至 2026-12-18；文档治理同步 2026-12-21）
 
-本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md)，架构约束见 [system-architecture.md](system-architecture.md)，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，P1 收敛裁决见 [decisions.md](decisions.md) ADR-013～ADR-020。
+本文是“现在做到哪、验证过什么、还差什么”的唯一清单，取代此前的 M2/M3/M4 交付记录与质量优化报告状态表。规范目标见 [product-spec.md](product-spec.md) v1.1，架构约束见 [system-architecture.md](system-architecture.md) v2.1，现行实现设计见 [wiki-generation-design.md](wiki-generation-design.md)，裁决见 [decisions.md](decisions.md) ADR-001～ADR-021。
 
 ## 1. 快照
 
@@ -10,6 +10,7 @@
   - 默认 auto（18 页上限）：exit 4（未传 `--allow-partial`，既有规格）；`eligible_files=684`、`plan_total=26`、`plan_included=18`、`scope_contracted=true`、`listed_packages` 8 个（`src/platform/*` 等）、warning `scope contracted: 8 package(s) are listed in the other modules index; include one with mw generate . --package '...'`；`package_visibility` 因“其他模块索引”达到 100%。
   - `--max-pages 30`：exit 0、`plan_total=25`、`plan_included=25`、`scope_contracted=false`、`warnings=[]`。
 - P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
+- 文档基线（2026-12-21，ADR-021）：[product-spec.md](product-spec.md) v1.1 与 [system-architecture.md](system-architecture.md) v2.1 已受控重基线；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
 
 ## 2. 已实现能力
@@ -96,11 +97,18 @@
 - 分词为 CJK 单字+bigram + ASCII 标识符切分/小写折叠，无词干化/停用词默认表/外部词典；`mw search` 的 JSON 排序为 score 降序、id 升序（稳定）；预构建索引尚未与内存重建做大规模性能前后实测（`unverified`）。
 - `moon search` 索引缺失/损坏回退 warning 出现在 stderr/JSON `warnings`，`index_source` 如实标 `memory`；`partial` 语义沿用真实跳过计数。
 
+**文档重基线对账的已知边界（2026-12-21）**
+
+- `report.json` 的 `generated_at` 为确定性占位 `1970-01-01T00:00:00Z`、`phases` 计数为 0（真实耗时只在终端状态行/事件）；`scope.json.scores` 仍为规划优先级代理，非 product-spec §5.6 六因子评分。
+- 模型响应缓存/`--no-cache` 与 embedding 缓存未实现；仅 git bare 缓存位于用户 OS 缓存目录；`.moonwiki/cache/` 无模型缓存文件。
+- `mkdocs.yml` 与 `vectors.sqlite` 当前不产出（后者 v0.2/ADR-001）；`manual_edit_preserved` 无独立报告字段（以 warnings/`needs_review`/`pending_regeneration` 表达）。
+- `mw doctor` 仅离线检查（git/配置信任域/价格表/凭据环境变量存在性/工作区可写性/平台），不检查模型连通性、鉴权、模型列表或磁盘容量。
+
 **文档、测试与发布**
 
 - 本轮未删除或弱化既有断言；因规格变化（C2 系统图、厚包拆页、文档标题切块、C0 语言归一、源码占比门禁、commit 缺失值、其他模块索引/报告字段、`cjk_bigrams` 默认行为）迁移了若干夹具/精确期望，均按对应 ADR 注释说明。
-- `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页描述保留为历史裁决；现行规范以 ADR-013～020 与 [wiki-generation-design.md](wiki-generation-design.md) 为准。
-- `src/eval` 离线 bench 夹具与阈值未下调；发布版本仍 0.1.6，未 `moon publish`/打 tag/建 Release。
+- `docs/decisions.md` 中 ADR-010/012 的历史 token/一包一页描述保留为历史裁决；现行规范以 [product-spec.md](product-spec.md) v1.1、[system-architecture.md](system-architecture.md) v2.1（ADR-021 重基线）与 [wiki-generation-design.md](wiki-generation-design.md) 为准。
+- `src/eval` 离线 bench 夹具与阈值未下调；发布版本仍 0.1.6，P1 收敛改动未升版/未 `moon publish`/打 tag/建 Release。
 
 ## 6. 未验证（unverified）
 
@@ -118,5 +126,5 @@
 1. **真实模型与 L4 复跑（需授权）**：固定 commit/模型配置、显式 `--max-output-tokens` 与预算上限，复跑自仓与 3 仓库基准，记录 `truncated-output`/400/扣留诊断 `[category:code]` 与通过率；不得以离线结果宣称真实通过率。
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
-4. **契约与产品增强（如需）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）。
-5. **发布收尾（需授权）**：版本评估（P1 变更应升版本）、`moon publish`/tag/Release 三平台构建验证；不改变冻结文档；继续维护 `project-status` §5/§6 与技能边界一致。
+4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；模型响应缓存/`--no-cache`、六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。
+5. **发布收尾（需授权）**：版本评估（P1 变更应升版本）、`moon publish`/tag/Release 三平台构建验证；按 ADR-021 受控维护基线文档（规范条款变更须 ADR + 版本同步，状态/证据只维护本文与 `wiki-generation-design.md`）；继续维护 `project-status` §5/§6 与技能边界一致。

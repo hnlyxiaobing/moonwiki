@@ -1,32 +1,34 @@
 # MoonWiki 文档索引
 
-本目录只保留**当前有效、长期有用**的文档。历史交付记录、逐任务检查表、阶段计划和调研过程已移出 `docs/`；需要追溯时请查阅 Git 历史（例如 `git log -- docs/` 或提交 `1e89ff1` 及之前的内容）。
+本目录只保留**当前有效、长期有用**的文档。历史交付记录、逐任务检查表、阶段计划和调研过程已移出 `docs/`；需要追溯时请查阅 Git 历史（例如 `git log -- docs/`）与 [decisions.md](decisions.md)。
 
-## 阅读顺序
+## 阅读顺序与单一真源
 
-| 文档 | 职责 | 什么时候读 |
+| 文档 | 职责（单一真源） | 什么时候读 |
 |---|---|---|
-| [product-spec.md](product-spec.md) | 产品规格 v1.0（冻结）：定位、用户故事、CLI 规格、输出契约、质量目标、非目标 | 想确认“产品应该是什么样” |
-| [system-architecture.md](system-architecture.md) | 系统架构 v2.0（冻结）：依赖区、核心数据与接口、流程、持久化与事务、可靠性、安全、评审清单 | 设计/修改核心链路前的技术真源 |
-| [wiki-generation-design.md](wiki-generation-design.md) | **现行生成设计**：DocKind、页面模板、文档树、PageIr block、引用与链接、渲染引用契约与产物级审计（ADR-010）、证据上下文、校验门禁、strict validate、`--out` 深度、报告指标 | 修改生成、校验、产物格式前必读 |
-| [development-guide.md](development-guide.md) | 开发指南：依赖红线摘要、任务与评审协作方式、门禁命令与脚本自测、测试与提交纪律、Windows 工程坑位 | 开始任何代码改动前 |
-| [operations-and-release.md](operations-and-release.md) | 运行与维护：安装、配置信任域与凭据、产物与状态布局、反馈通道、退出码、发布流程、恢复与排障 | 部署、发布、排障、容器/CI 集成 |
-| [project-status.md](project-status.md) | 当前状态：已实现能力、已验证证据、初审驳回三点对账与对外说明要点、已知偏差/边界、`unverified` 清单、下一步路线图 | 需要知道“现在做到哪、还剩什么” |
-| [decisions.md](decisions.md) | 已裁决决策记录（ADR 摘要）：embedding 推迟、SPI 冻结、默认 PageJson、契约门禁、`--out` 深度、发布矩阵、ADR-010 引用可核对硬约束（渲染契约/审计/旧协议失效）、ADR-011 提示词页内契约与扣留诊断、ADR-012 P0 收敛（截断诊断/输出预算、空壳页拦截、DocKind 补齐、L4 离线基准）等 | 需要理解某个设计为何如此 |
-| [moonwiki-application.md](moonwiki-application.md) | 项目申报书：项目背景、生态位、应用场景与参考项目取舍 | 对外介绍或申报材料 |
+| [product-spec.md](product-spec.md) | **产品规格 v1.1（受控基线）**：产品目标、范围、用户故事、用户可见 CLI/输出契约、质量目标与验收口径 | 确认“产品应该是什么样、验收标准是什么” |
+| [system-architecture.md](system-architecture.md) | **系统架构 v2.1（受控基线）**：第一性原理、依赖区、接口与数据契约、流程、持久化与事务、可靠性、安全、评审清单、规格冲突裁决状态 | 设计/修改核心链路与契约前 |
+| [wiki-generation-design.md](wiki-generation-design.md) | **现行生成实现**：当前代码真实采用的 DocKind/页面模板、PageJson 协议与渲染审计、页面契约、证据/切块、质量门禁、输出预算、索引与性能实现、代码地图 | 修改生成、校验、产物格式前 |
+| [project-status.md](project-status.md) | **状态与证据唯一清单**：当前快照、已实现能力、已验证证据、已知限制与偏差、`unverified` 清单、下一步 | 需要知道“现在做到哪、还剩什么” |
+| [operations-and-release.md](operations-and-release.md) | 运行与维护：安装、配置信任域与白名单、CLI 参数/退出码、产物布局、反馈通道、发布流程、恢复与排障 | 部署、配置、发布、排障、CI 集成 |
+| [development-guide.md](development-guide.md) | 开发指南：依赖红线、协作方式、门禁命令、测试规范、提交纪律、Windows 工程坑位 | 开始任何代码改动前 |
+| [decisions.md](decisions.md) | 决策记录（ADR-001～ADR-021）：背景、裁定、影响与取代关系 | 理解某个设计为何如此、查询规范条款是否被取代 |
+| [moonwiki-application.md](moonwiki-application.md) | 项目申报书（历史申报材料，不随实现基线修改） | 对外介绍或申报参考 |
 
-## 冻结文档说明
+**冲突处理顺序**：状态/证据问题以 `project-status.md` 为准；现行实现细节以 `wiki-generation-design.md` 为准；产品目标/验收以 `product-spec.md` 为准；架构不变量与契约以 `system-architecture.md` 为准；已裁决决策及其取代关系以 `decisions.md` 为准。若规范与实现冲突，先查 ADR；仍冲突则按本文维护约定显式评审，不得静默按实现改规范或反之。
 
-`product-spec.md`、`system-architecture.md`、`moonwiki-application.md` 是冻结基线，本次整理与 ADR-010 引用契约迭代均未改动。其中：
+## 基线文档的受控变更（ADR-021）
 
-- 两份规范文档里标注“实现状态（2026-12-12）”或“§14 实现进度”的段落是历史快照；**当前实现状态**以 [project-status.md](project-status.md) 与 [wiki-generation-design.md](wiki-generation-design.md) 为准。
-- `product-spec.md` 与 `system-architecture.md` 中指向已删除历史记录的内嵌链接保持原文（冻结文档不允许修改）；对应历史内容在 Git 历史中可查（提交 `1e89ff1` 及之前）。
+- `product-spec.md`（当前 v1.1）与 `system-architecture.md`（当前 v2.1）是**受控基线**：冻结的含义是“变更受控”，不是“永不可改”。
+- 任何改变规范级条款的变更必须先形成 ADR 并写入 [decisions.md](decisions.md)，在同一变更中递增对应基线版本、更新受影响条款，并同步 `wiki-generation-design.md` / `project-status.md`（行为或状态变化）与 `AGENTS.md` / `development-guide.md` / `SKILL.md`（门禁或工作流变化）。
+- 基线文档不保留带时间戳的实现状态快照；状态、证据、已知限制与 `unverified` 只在 `project-status.md` 维护；精确 CLI 参数/配置默认值统一维护在 `operations-and-release.md`。
+- 未实现或未验证的能力必须显式标注，不得在规范中写成现状或静默删除目标；目标（质量/时间/成本/覆盖率）与安全红线不因重基线而降级。
+- `moonwiki-application.md` 保留为历史申报文档，不随实现修改。
 
 ## 文档维护约定
 
-- **规范**（产品目标/验收口径）写进 `product-spec.md`；**架构约束与契约**写进 `system-architecture.md`。两者均为冻结基线，变更需显式评审或新增裁决记录。
-- **新的实现设计**写进 `wiki-generation-design.md`，不要散落在临时报告里。
-- **过程记录**（交付记录、逐任务 checklist、临时方案、postmortem 草稿）不放进 `docs/`：提交信息、PR 描述或任务板已足够。
-- **状态与边界**只维护一份：`project-status.md`。验证结论要区分“已验证”与 `unverified`，不要省略边界。
-- **决策**记录在 `decisions.md`，包含背景、裁定与影响；实现细节放设计文档。
+- **产品目标/范围/验收口径**写进 `product-spec.md`；**架构约束、接口契约与安全红线**写进 `system-architecture.md`；**实现设计与代码地图**写进 `wiki-generation-design.md`。
+- **过程记录**（交付记录、逐任务 checklist、临时方案、postmortem 草稿）不进 `docs/`：提交信息、PR 描述或任务板即可。
+- **状态与边界**只维护一份：`project-status.md`。验证结论区分“已验证”与 `unverified`，不省略边界。
+- **决策**记录在 `decisions.md`，包含背景、裁定、影响与替代关系；实现细节放设计文档。
 - 新增/改名文档时同步更新本索引与 `README.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md` 中的链接；项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`。

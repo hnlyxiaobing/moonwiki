@@ -8,7 +8,7 @@
 - 预编译二进制：从 GitHub Releases 下载对应归档（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压，把 `mw` / `mw.exe` 放入 `PATH`。归档只包含一个可执行文件。已发布附件以 Releases 页面为准；`0.1.6` 归档尚未上传（推送 `v0.1.6` tag 后由 release workflow 自动构建并上传；最近一次三平台 release dry run 为 run 49795075522）。
 - Mooncakes 安装：`moon install hnlyxiaobing/moonwiki/src/mw`（`src/mw` 是薄入口包，安装产物名为 `mw`）；本地开发可用 `moon install ./src/mw --bin <dir>`。mooncakes 当前已发布版本为 `0.1.6`（2026-12-16，registry 200 OK，checksum `1bc215d0a20fe50d0ab8bd9e33c51c0b3392851d6e346dd4177d4b90c45bff92`；上一版本 `0.1.5`，含 ADR-010 引用契约）。
 - 作为库依赖：`moon add hnlyxiaobing/moonwiki`。
-- 离线特性：构建、生成与验证默认不访问网络，只有远程 source、模型 provider 和显式发布动作会联网；`--embed` 在 v0.1 确定性拒绝（exit 2），不产生虚假的 hybrid 声明。
+- 离线特性：构建、生成与验证默认不访问网络，只有远程 source、模型 provider 和显式发布动作会联网；`--embed` 在 v0.1 确定性拒绝（exit 2），不产生虚假的 hybrid 声明。当前未实现模型响应缓存（无 `--no-cache`），模型调用不会命中本地响应缓存；git bare 缓存位于用户 OS 缓存目录。
 
 快速开始（用户级配置 + 裸命令生成 + 常用命令）见仓库根 [README.md](../README.md)。
 
@@ -26,9 +26,11 @@
 - `project.language`、`project.output`、`project.max_pages`
 - `repository.include`、`repository.exclude`、`repository.max_files`、`repository.max_size_mib`
 - `monorepo.scope`、`monorepo.allow_partial`、`monorepo.max_deep_packages`
-- `quality.require_citations`、`quality.require_mermaid_check`、`quality.coverage_warn_below`
+- `quality.require_citations`、`quality.require_mermaid_check`、`quality.coverage_warn_below`、`quality.min_source_citation_ratio`（只能提高到 ≥0.60）
+- `filters.exclude_tests`、`filters.exclude_fixtures`、`filters.exclude_archives`（默认 false，只能追加排除）
+- `planner.thin_max_files`（0..8，默认 1）、`planner.thin_max_bytes`（4096..65536，默认 4096；只能收窄页面深度生成）
 
-安全限制：`repository.max_files` / `max_size_mib` 只能收窄默认上限；`monorepo.scope=all` 与 `quality.*=false` 来自仓库配置时会被忽略并告警（分别需 CLI `--scope all --allow-large-repo`、不能由仓库关闭质量校验）。
+安全限制：`repository.max_files` / `max_size_mib` 只能收窄默认上限；`monorepo.scope=all` 与 `quality.*=false` 来自仓库配置时会被忽略并告警（分别需 CLI `--scope all --allow-large-repo`、不能由仓库关闭质量校验）；`quality.min_source_citation_ratio` 低于默认 0.60 的取值被忽略并告警。
 
 - **凭据语义**：`--source-token-env <ENV>` 只用于远程 git；`--token-env <ENV>` 只用于模型 provider。只有命令行**显式**给出的 `--token-env` 才会在省略 `--source-token-env` 时回退为 git 凭据（兼容旧用法）；用户级配置或平台推断出的变量名不会回退，避免把模型 key 发给代码托管平台。
 - **代理与自定义 CA**：通过 `generate` / `update` 的显式参数 `--proxy <url>`、`--no-proxy`、`--ca-bundle <path>` 传入（当前用户级配置不保存网络键）；凭据值不要写进代理 URL 或仓库配置。
@@ -149,7 +151,7 @@ wiki/
 
 - 代码变更后运行 `mw update <source>` 或 `mw generate <source> --scope changed`：系统按 manifest/fingerprint/state 判断受影响页面；无变化时 0 次模型调用、`preserved` 页面保持原样；厚包拆分下改一个子目录只重生成对应子页，共享文件变化重生成父页与子页。`update` 对人工修改页默认保留并写入 `pending_regeneration`/`needs_review` 与报告 warnings；`mw validate` 会以 exit 6 诊断并附带 `hint: run mw update --force to regenerate preserved manual pages`；确需覆盖用 `update --force` 或 `generate --force`。若 state 来自旧协议 token（含 `page-json@1+citation-render@1` / `page-json@1` / `markdown-fallback@1`），无人工修改时自动全量重生成；有人工修改页时必须 `--force` 才会升级（见 §4）。
 - 状态/产物异常：`mw validate --strict` 逐页检查（含渲染引用审计与契约）；`mw doctor` 检查环境；`mw index rebuild` 重建索引不调用模型。
-- 发布事务：先写 staging/journal，校验后提交产物，最后写 state terminal marker；中断后的下一次运行会按 journal 前滚/恢复（见 [system-architecture.md](system-architecture.md) §7.1）。
+- 发布事务：先写 staging/journal，校验后提交产物，最后写 state terminal marker；中断后的下一次运行会按 journal 前滚/恢复（见 [system-architecture.md](system-architecture.md) §7.2）。
 
 **典型故障**
 

@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.0 的**实现增补与现行说明**：系统架构仍定义总体约束、SPI 和流程；本文记录截至 2026-12-18 代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现。架构 §14 中 2026-12-12 的实现状态为历史快照，与本文件冲突处，**实现现状**以本文和 [project-status.md](project-status.md) 为准；规范级约束仍以 `system-architecture.md` 为准，P1 收敛裁决见 [decisions.md](decisions.md) ADR-013～ADR-020。
+本文是 [system-architecture.md](system-architecture.md) v2.1 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-18 的实现状态，行为变化时同步更新）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.1 与 `system-architecture.md` v2.1 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-021。
 
 ## 1. 生成流水线（现行）
 

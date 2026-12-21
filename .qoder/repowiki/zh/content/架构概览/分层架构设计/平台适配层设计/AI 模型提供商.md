@@ -13,7 +13,14 @@
 - [src/platform/model_azure/azure_provider.mbt](file://src/platform/model_azure/azure_provider.mbt)
 - [src/platform/model_azure/azure_config.mbt](file://src/platform/model_azure/azure_config.mbt)
 - [src/app/usecases/dto.mbt](file://src/app/usecases/dto.mbt)
+- [src/api/session/assembly_trusted.mbt](file://src/api/session/assembly_trusted.mbt)
+- [src/cli/assembly.mbt](file://src/cli/assembly.mbt)
+- [src/api/session/pkg.generated.mbti](file://src/api/session/pkg.generated.mbti)
 </cite>
+
+## 更新摘要
+
+本次更新反映 ADR-022：`ProviderSettings::with_max_output_tokens` 作为可叠加能力声明，从 CLI 装配和会话装配层向下传播；`pkg.generated.mbti` 已生成 `ProviderSettings::with_max_output_tokens`、`ModelDispatcher::capabilities` 以及 `Session::with_max_output_tokens` 等访问器。文档相应补充了可信配置边界、CLI 参数校验、保守默认值语义和输出 token 上限在请求与预算中的传播路径。
 
 ## 目录
 
@@ -39,20 +46,25 @@
 - **统一错误编码**：所有提供者失败都通过 `SpiError` 表达，HTTP 层失败使用固定格式进行分类，避免泄露密钥或完整 URL。
 - **安全优先**：API 密钥仅存在于内存请求头中，不进入日志、URL、查询串或错误详情。
 - **能力声明透明**：`ModelCapabilities` 由可信配置声明，适配器不硬编码模型名、价格或隐式能力。
+- **输出 token 上限为可信能力**：`max_output_tokens` 是 `ProviderSettings` 的可叠加能力声明，不是每次运行时的任意覆盖；未显式声明时使用保守默认值，负值被归一为零。
 
 ## 项目结构
 
-模型相关代码主要分布在两个层次：
+模型相关代码主要分布在三个层次：
 
 | 层次 | 职责 | 典型位置 |
 |---|---|---|
 | SPI 定义层 | 定义消息、用量、完成原因、请求响应、能力声明和 `ModelProvider` 接口 | `src/api/spi/model.mbt` |
+| 可信装配层 | 解析 CLI 和用户级可信配置，构造 `NetworkSettings`、`ProviderSettings` 和 `ModelDispatcher` | `src/api/session/assembly_trusted.mbt` |
+| CLI 装配层 | 将命令行标志转换为可信设置，并打开真实 Session | `src/cli/assembly.mbt` |
 | 平台适配器层 | 将 SPI 请求映射到具体厂商 API，处理认证、URL、请求体、响应解析和错误分类 | `src/platform/model_*` |
 | 应用装配层 | 注入 `Services`，把 Git、模型、嵌入、进度和睡眠函数组合为一次用例运行所需的服务集合 | `src/app/usecases/dto.mbt` |
 
 ```mermaid
 graph TB
-SPI["SPI 接口<br/>Message / ModelRequest / ModelResponse / ModelProvider"] --> OpenAI["OpenAI 兼容适配器"]
+CLI["CLI 装配<br/>model_settings_of_flags"] --> Trusted["可信装配<br/>ProviderSettings / ModelDispatcher"]
+Trusted --> SPI["SPI 接口<br/>Message / ModelRequest / ModelResponse / ModelProvider"]
+SPI --> OpenAI["OpenAI 兼容适配器"]
 SPI --> Anthropic["Anthropic Messages 适配器"]
 SPI --> Gemini["Gemini generateContent 适配器"]
 SPI --> Ollama["Ollama /api/chat 适配器"]
@@ -66,6 +78,9 @@ Services["应用服务注入<br/>model / embedding / git / progress / sleeper"] 
 ```
 
 **图表来源**
+- [src/cli/assembly.mbt:28-148](file://src/cli/assembly.mbt#L28-L148)
+- [src/api/session/assembly_trusted.mbt:157-238](file://src/api/session/assembly_trusted.mbt#L157-L238)
+- [src/api/session/assembly_trusted.mbt:304-474](file://src/api/session/assembly_trusted.mbt#L304-L474)
 - [src/api/spi/model.mbt:1-358](file://src/api/spi/model.mbt#L1-L358)
 - [src/platform/model_openai/provider.mbt:1-228](file://src/platform/model_openai/provider.mbt#L1-L228)
 - [src/platform/model_anthropic/provider.mbt:1-324](file://src/platform/model_anthropic/provider.mbt#L1-L324)
@@ -76,6 +91,8 @@ Services["应用服务注入<br/>model / embedding / git / progress / sleeper"] 
 
 **章节来源**
 - [src/api/spi/model.mbt:1-358](file://src/api/spi/model.mbt#L1-L358)
+- [src/api/session/assembly_trusted.mbt:1-886](file://src/api/session/assembly_trusted.mbt#L1-L886)
+- [src/cli/assembly.mbt:1-776](file://src/cli/assembly.mbt#L1-L776)
 - [src/app/usecases/dto.mbt:20-41](file://src/app/usecases/dto.mbt#L20-L41)
 
 ## 核心组件
@@ -117,6 +134,63 @@ SPI 层定义了跨提供商的统一抽象，包括：
 **章节来源**
 - [src/api/spi/model.mbt:335-358](file://src/api/spi/model.mbt#L335-L358)
 
+### 可信装配与 ProviderSettings
+
+可信装配层是产品与凭据、网络和外部模型之间的唯一装配边界。它维护五个受支持的提供商族，并通过包内枚举分派到具体适配器。`ProviderSettings` 保存提供商种类、模型、网络设置、凭据环境变量名、声明能力和 Azure 专用参数。
+
+`ProviderSettings::with_max_output_tokens` 是 ADR-022 引入的可叠加能力声明：
+
+- 如果已有 `capabilities`，则在其基础上替换 `max_output_tokens`。
+- 如果没有 `capabilities`，则先使用保守默认值。
+- 负值被归一化为零，表示“未知”，而不是硬编码的模型限制。
+- 其他字段，如 `max_input_tokens`、`context_window`、`supports_tools` 和 `supports_structured_output`，保持不变。
+
+保守默认值明确承诺较小的上下文窗口、不支持工具和结构化输出，并将 `max_output_tokens` 设为零。这意味着未显式声明输出 token 上限时，系统不会假定某个固定模型容量。
+
+**章节来源**
+- [src/api/session/assembly_trusted.mbt:157-238](file://src/api/session/assembly_trusted.mbt#L157-L238)
+- [src/api/session/assembly_trusted.mbt:273-288](file://src/api/session/assembly_trusted.mbt#L273-L288)
+
+### CLI 装配与 max_output_tokens 传播
+
+CLI 装配层将 `--provider`、`--model`、`--base-url`、`--token-env`、`--proxy`、`--ca-bundle`、`--timeout-ms`、`--api-version`、`--deployment` 和用户级可信配置中的 `model.max_output_tokens` 转换为 `ProviderSettings`。
+
+`model_settings_of_flags` 的关键行为包括：
+
+- 要求真实运行时必须提供 `--model`。
+- 除 Ollama 外，要求提供 `--base-url`。
+- 对 Azure 要求 `--api-version`。
+- 对 `model.max_output_tokens` 进行 `[256, 16384]` 范围校验。
+- 校验通过后调用 `ProviderSettings::with_max_output_tokens`。
+- 最终通过 `ModelDispatcher::make` 构建具体适配器。
+
+```mermaid
+flowchart TD
+Flags["CLI 标志<br/>provider / model / base_url / token_env / timeout / api_version / deployment / cfg_model_max_output_tokens"] --> Parse["解析 ProviderKind"]
+Parse --> BaseUrl["解析 base_url"]
+BaseUrl --> Network["构建 NetworkSettings"]
+Network --> Settings["构建 ProviderSettings"]
+Settings --> TokenEnv{"需要 --token-env?"}
+TokenEnv --> |是| ReadEnv["读取凭据环境变量"]
+TokenEnv --> |否| AzureCheck{"是否为 Azure?"}
+ReadEnv --> AzureCheck
+AzureCheck --> |是| WithAzure["with_azure(api_version, deployment)"]
+AzureCheck --> |否| MaxTokens{"是否提供 model.max_output_tokens?"}
+WithAzure --> MaxTokens
+MaxTokens --> |是| Validate["校验 [256, 16384]"]
+Validate --> Apply["with_max_output_tokens"]
+MaxTokens --> |否| Make["ModelDispatcher::make"]
+Apply --> Make
+Make --> Adapter["具体平台适配器"]
+```
+
+**图表来源**
+- [src/cli/assembly.mbt:28-148](file://src/cli/assembly.mbt#L28-L148)
+- [src/api/session/assembly_trusted.mbt:304-474](file://src/api/session/assembly_trusted.mbt#L304-L474)
+
+**章节来源**
+- [src/cli/assembly.mbt:28-148](file://src/cli/assembly.mbt#L28-L148)
+
 ### 应用服务注入
 
 应用层通过 `Services` 注入 Git、模型、嵌入、进度和睡眠函数。模型字段是泛型，因此用例层对具体提供商保持无关；运行时由装配根注入平台适配器，测试可以注入假实现。
@@ -126,16 +200,19 @@ SPI 层定义了跨提供商的统一抽象，包括：
 
 ## 架构总览
 
-下图展示一次模型调用的端到端流程：应用层构造 `ModelRequest`，SPI 层提供统一抽象，平台适配器完成协议映射，底层 HTTP 客户端执行单次请求，错误被分类后回传。
+下图展示一次模型调用的端到端流程：CLI 和可信装配层构造 `ProviderSettings`，会话装配层创建 `ModelDispatcher`，SPI 层提供统一抽象，平台适配器完成协议映射，底层 HTTP 客户端执行单次请求，错误被分类后回传。
 
 ```mermaid
 sequenceDiagram
-participant App as "应用用例"
+participant CLI as "CLI 装配"
+participant Trusted as "可信装配"
 participant SPI as "ModelProvider SPI"
 participant Adapter as "平台适配器"
 participant HTTP as "本地 HTTP 客户端"
 participant Provider as "外部模型服务"
-App->>SPI : "调用 complete(request, cancel)"
+CLI->>Trusted : "解析 flags 并构建 ProviderSettings"
+Trusted->>Trusted : "with_max_output_tokens 叠加能力"
+Trusted->>SPI : "ModelDispatcher : : make(settings)"
 SPI->>Adapter : "转发 ModelRequest 和取消令牌"
 Adapter->>Adapter : "校验模型、token、消息"
 Adapter->>HTTP : "发送一次 POST 请求"
@@ -144,10 +221,12 @@ Provider-->>HTTP : "HTTP 响应"
 HTTP-->>Adapter : "HttpResponse 或 HttpError"
 Adapter->>Adapter : "状态分类、响应解析、错误编码"
 Adapter-->>SPI : "ModelResponse 或 SpiError"
-SPI-->>App : "结果或失败"
+SPI-->>CLI : "结果或失败"
 ```
 
 **图表来源**
+- [src/cli/assembly.mbt:118-148](file://src/cli/assembly.mbt#L118-L148)
+- [src/api/session/assembly_trusted.mbt:304-474](file://src/api/session/assembly_trusted.mbt#L304-L474)
 - [src/api/spi/model.mbt:335-358](file://src/api/spi/model.mbt#L335-L358)
 - [src/platform/model_openai/provider.mbt:113-162](file://src/platform/model_openai/provider.mbt#L113-L162)
 - [src/platform/model_anthropic/provider.mbt:224-308](file://src/platform/model_anthropic/provider.mbt#L224-L308)
@@ -315,6 +394,43 @@ Classify --> Error["返回 SpiError"]
 - [src/platform/model_openai/provider.mbt:186-197](file://src/platform/model_openai/provider.mbt#L186-L197)
 - [src/platform/model_anthropic/provider.mbt:310-324](file://src/platform/model_anthropic/provider.mbt#L310-L324)
 
+### 输出 token 上限的能力声明与传播
+
+ADR-022 将 `max_output_tokens` 提升为可信配置中的可叠加能力声明。其传播路径如下：
+
+1. **用户级可信配置或 CLI**：`model.max_output_tokens` 出现在 CLI 装配的参数中。
+2. **CLI 校验**：`model_settings_of_flags` 要求值为 `[256, 16384]` 的整数。
+3. **ProviderSettings 叠加**：`with_max_output_tokens` 保留既有能力，只替换 `max_output_tokens`；未提供能力时使用保守默认值。
+4. **ModelDispatcher 装配**：`ModelDispatcher::make` 将能力传给各平台适配器构造函数。
+5. **适配器使用**：适配器在请求或能力查询中使用 `max_output_tokens`，例如 Anthropic 在缺少请求值时使用声明能力。
+6. **公开访问器**：`pkg.generated.mbti` 生成 `ProviderSettings::with_max_output_tokens`、`ModelDispatcher::capabilities` 和 `Session::with_max_output_tokens`，使上层能够读取和传递该能力。
+
+```mermaid
+flowchart LR
+User["用户级可信配置<br/>model.max_output_tokens"] --> CLI["CLI 装配<br/>[256, 16384] 校验"]
+CLI --> Settings["ProviderSettings::with_max_output_tokens"]
+Settings --> Dispatcher["ModelDispatcher::make"]
+Dispatcher --> Adapter["平台适配器构造"]
+Adapter --> Capabilities["ModelDispatcher::capabilities"]
+Capabilities --> Request["请求或预算决策"]
+```
+
+**图表来源**
+- [src/cli/assembly.mbt:94-112](file://src/cli/assembly.mbt#L94-L112)
+- [src/api/session/assembly_trusted.mbt:205-228](file://src/api/session/assembly_trusted.mbt#L205-L228)
+- [src/api/session/assembly_trusted.mbt:333-336](file://src/api/session/assembly_trusted.mbt#L333-L336)
+- [src/api/session/pkg.generated.mbti:182-182](file://src/api/session/pkg.generated.mbti#L182-L182)
+- [src/api/session/pkg.generated.mbti:252-252](file://src/api/session/pkg.generated.mbti#L252-L252)
+- [src/api/session/pkg.generated.mbti:308-308](file://src/api/session/pkg.generated.mbti#L308-L308)
+
+**章节来源**
+- [src/cli/assembly.mbt:94-112](file://src/cli/assembly.mbt#L94-L112)
+- [src/api/session/assembly_trusted.mbt:205-228](file://src/api/session/assembly_trusted.mbt#L205-L228)
+- [src/api/session/assembly_trusted.mbt:333-336](file://src/api/session/assembly_trusted.mbt#L333-L336)
+- [src/api/session/pkg.generated.mbti:182-182](file://src/api/session/pkg.generated.mbti#L182-L182)
+- [src/api/session/pkg.generated.mbti:252-252](file://src/api/session/pkg.generated.mbti#L252-L252)
+- [src/api/session/pkg.generated.mbti:308-308](file://src/api/session/pkg.generated.mbti#L308-L308)
+
 ## 依赖关系分析
 
 ```mermaid
@@ -355,11 +471,29 @@ class AzureProvider {
 +capabilities() ModelCapabilities
 +complete(request, cancel) Result[ModelResponse, SpiError]
 }
+class ProviderSettings {
++make(kind, model, network)
++with_token_env(name)
++with_capabilities(capabilities)
++with_max_output_tokens(tokens)
++with_azure(api_version, deployment)
+}
+class ModelDispatcher {
++make(settings)
++capabilities()
++cache_identity()
++describe()
++provider_name()
++model()
++has_api_key()
+}
 ModelProvider <|.. OpenAiProvider
 ModelProvider <|.. AnthropicProvider
 ModelProvider <|.. GeminiProvider
 ModelProvider <|.. OllamaProvider
 ModelProvider <|.. AzureProvider
+ProviderSettings --> ModelDispatcher
+ModelDispatcher --> ModelProvider
 ```
 
 **图表来源**
@@ -369,8 +503,11 @@ ModelProvider <|.. AzureProvider
 - [src/platform/model_gemini/gemini.mbt:68-86](file://src/platform/model_gemini/gemini.mbt#L68-L86)
 - [src/platform/model_ollama/ollama_provider.mbt:42-53](file://src/platform/model_ollama/ollama_provider.mbt#L42-L53)
 - [src/platform/model_azure/azure_provider.mbt:30-43](file://src/platform/model_azure/azure_provider.mbt#L30-L43)
+- [src/api/session/assembly_trusted.mbt:157-238](file://src/api/session/assembly_trusted.mbt#L157-L238)
+- [src/api/session/assembly_trusted.mbt:260-271](file://src/api/session/assembly_trusted.mbt#L260-L271)
+- [src/api/session/assembly_trusted.mbt:304-474](file://src/api/session/assembly_trusted.mbt#L304-L474)
 
-适配器之间的耦合较低，共同依赖 SPI 和数据类型，并通过统一的 HTTP 错误分类与上层交互。
+适配器之间的耦合较低，共同依赖 SPI 和数据类型，并通过统一的 HTTP 错误分类与上层交互。`ProviderSettings` 和 `ModelDispatcher` 位于可信装配层，负责把 CLI 和用户级可信配置安全地转换为平台适配器实例。
 
 **章节来源**
 - [src/api/spi/model.mbt:1-358](file://src/api/spi/model.mbt#L1-L358)
@@ -379,6 +516,7 @@ ModelProvider <|.. AzureProvider
 - [src/platform/model_gemini/gemini.mbt:1-453](file://src/platform/model_gemini/gemini.mbt#L1-L453)
 - [src/platform/model_ollama/ollama_provider.mbt:1-210](file://src/platform/model_ollama/ollama_provider.mbt#L1-L210)
 - [src/platform/model_azure/azure_provider.mbt:1-251](file://src/platform/model_azure/azure_provider.mbt#L1-L251)
+- [src/api/session/assembly_trusted.mbt:1-886](file://src/api/session/assembly_trusted.mbt#L1-L886)
 
 ## 性能与可靠性考虑
 
@@ -388,8 +526,7 @@ ModelProvider <|.. AzureProvider
 - **能力保守声明**：OpenAI 默认能力保守，避免误报工具或结构化输出；其他适配器也只在协议确实支持时才声明能力。
 - **资源上限保护**：模型名、API 密钥、部署名等输入都有长度和字符集校验，防止路径注入或过大负载。
 - **重试归属明确**：重试、退避、预算和事件上报由 `app/runner` 负责，适配器不越权。
-
-[本节为通用指导，不直接分析具体文件]
+- **输出 token 上限为声明而非强制**：`max_output_tokens` 是可信配置中的能力声明；适配器可能将其放入请求，但不应把它当作绕过上游限制的硬性配额。
 
 ## 故障排查指南
 
@@ -403,6 +540,8 @@ ModelProvider <|.. AzureProvider
 | 返回 `Provider` 且协议错误 | JSON 解析失败或缺少必填字段 | 检查请求体和响应结构是否符合适配器映射。 |
 | 认证失败 | API 密钥缺失、为空或含控制字符 | 检查配置和请求头注入逻辑。 |
 | 模型名被拒绝 | 不是安全的 URL 片段 | 检查 Gemini 规范化、Azure 部署名或 OpenAI 默认模型。 |
+| CLI 报错 `model.max_output_tokens must be an integer in [256, 16384]` | 用户级可信配置或 CLI 提供的输出 token 超出范围 | 检查 `cfg_model_max_output_tokens`、用户级可信配置和 CLI 装配分支。 |
+| 输出 token 上限未生效 | 未调用 `with_max_output_tokens`，或值被归一化为零 | 确认可信装配路径、`ProviderSettings::with_max_output_tokens` 和 `ModelDispatcher::capabilities`。 |
 
 **章节来源**
 - [src/platform/model_openai/provider.mbt:53-103](file://src/platform/model_openai/provider.mbt#L53-L103)
@@ -410,12 +549,16 @@ ModelProvider <|.. AzureProvider
 - [src/platform/model_gemini/gemini.mbt:88-152](file://src/platform/model_gemini/gemini.mbt#L88-L152)
 - [src/platform/model_ollama/ollama_provider.mbt:55-113](file://src/platform/model_ollama/ollama_provider.mbt#L55-L113)
 - [src/platform/model_azure/azure_provider.mbt:65-80](file://src/platform/model_azure/azure_provider.mbt#L65-L80)
+- [src/cli/assembly.mbt:94-112](file://src/cli/assembly.mbt#L94-L112)
+- [src/api/session/assembly_trusted.mbt:205-228](file://src/api/session/assembly_trusted.mbt#L205-L228)
 
 ## 结论
 
-MoonBit 的模型提供商体系以 `ModelProvider` SPI 为核心，将统一请求响应抽象、取消语义、错误分类和能力声明集中在接口层，而将协议细节收敛在各平台适配器中。OpenAI、Anthropic、Gemini、Ollama 和 Azure OpenAI 适配器共享相同的调用契约，但在认证方式、模型或部署名解析、消息映射和响应解析上各有适配策略。重试、负载均衡和故障转移应放在上层编排，而不是适配器内部。这样既保证了安全性、可测试性和可观测性，也为新增提供商提供了清晰的扩展点。
+MoonBit 的模型提供商体系以 `ModelProvider` SPI 为核心，将统一请求响应抽象、取消语义、错误分类和能力声明集中在接口层，而将协议细节收敛在各平台适配器中。可信装配层通过 `ProviderSettings` 和 `ModelDispatcher` 管理凭据、网络和模型能力；CLI 装配层负责将命令行和用户级可信配置安全地转换为这些设置。
 
-[本节为总结，不直接分析具体文件]
+ADR-022 将 `max_output_tokens` 提升为可叠加的能力声明：CLI 进行范围校验，`ProviderSettings::with_max_output_tokens` 保留既有能力并替换输出 token 上限，`ModelDispatcher::make` 将其传给平台适配器，`pkg.generated.mbti` 生成对应的公开访问器。保守默认值确保未显式声明时不会假设固定模型容量。
+
+OpenAI、Anthropic、Gemini、Ollama 和 Azure OpenAI 适配器共享相同的调用契约，但在认证方式、模型或部署名解析、消息映射和响应解析上各有适配策略。重试、负载均衡和故障转移应放在上层编排，而不是适配器内部。这样既保证了安全性、可测试性和可观测性，也为新增提供商提供了清晰的扩展点。
 
 ## 附录：注册与使用示例路径
 
@@ -424,6 +567,9 @@ MoonBit 的模型提供商体系以 `ModelProvider` SPI 为核心，将统一请
 | 目标 | 参考文件 |
 |---|---|
 | 理解 SPI 接口 | [src/api/spi/model.mbt](file://src/api/spi/model.mbt) |
+| 理解可信装配与 ProviderSettings | [src/api/session/assembly_trusted.mbt](file://src/api/session/assembly_trusted.mbt) |
+| 理解 CLI 装配与 max_output_tokens 传播 | [src/cli/assembly.mbt](file://src/cli/assembly.mbt) |
+| 理解生成的公开访问器 | [src/api/session/pkg.generated.mbti](file://src/api/session/pkg.generated.mbti) |
 | 注册 OpenAI 兼容提供商 | [src/platform/model_openai/provider.mbt](file://src/platform/model_openai/provider.mbt)、[src/platform/model_openai/config.mbt](file://src/platform/model_openai/config.mbt) |
 | 注册 Anthropic 提供商 | [src/platform/model_anthropic/provider.mbt](file://src/platform/model_anthropic/provider.mbt)、[src/platform/model_anthropic/config.mbt](file://src/platform/model_anthropic/config.mbt) |
 | 注册 Gemini 提供商 | [src/platform/model_gemini/gemini.mbt](file://src/platform/model_gemini/gemini.mbt) |
@@ -440,8 +586,9 @@ MoonBit 的模型提供商体系以 `ModelProvider` SPI 为核心，将统一请
 3. **使用统一错误**：取消返回 `Cancelled`，其他失败返回 `SpiError::Provider`。
 4. **安全处理密钥**：密钥只放入内存请求头，不进入日志、URL、查询串或错误详情。
 5. **声明真实能力**：不要硬编码模型名、价格或隐式能力。
-6. **提供私有传输接缝**：生产使用 `@local.send_http`，测试注入假传输。
-7. **在装配层注册**：将新提供商实例注入 `Services.model`，使用例层保持无关。
+6. **支持可信装配**：在 `assembly_trusted.mbt` 的 `ProviderImpl` 枚举和 `ModelDispatcher::make` 中添加新分支。
+7. **通过 ProviderSettings 传递能力**：让 `with_max_output_tokens` 和 `with_capabilities` 影响构造出的适配器。
+8. **在装配层注册**：将新提供商实例注入 `Services.model`，使用例层保持无关。
 
 **章节来源**
 - [src/api/spi/model.mbt:335-358](file://src/api/spi/model.mbt#L335-L358)
@@ -450,4 +597,6 @@ MoonBit 的模型提供商体系以 `ModelProvider` SPI 为核心，将统一请
 - [src/platform/model_gemini/gemini.mbt:68-86](file://src/platform/model_gemini/gemini.mbt#L68-L86)
 - [src/platform/model_ollama/ollama_provider.mbt:42-53](file://src/platform/model_ollama/ollama_provider.mbt#L42-L53)
 - [src/platform/model_azure/azure_provider.mbt:30-43](file://src/platform/model_azure/azure_provider.mbt#L30-L43)
+- [src/api/session/assembly_trusted.mbt:248-254](file://src/api/session/assembly_trusted.mbt#L248-L254)
+- [src/api/session/assembly_trusted.mbt:304-474](file://src/api/session/assembly_trusted.mbt#L304-L474)
 - [src/app/usecases/dto.mbt:20-41](file://src/app/usecases/dto.mbt#L20-L41)

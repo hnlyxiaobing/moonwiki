@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: scripts
-title: 仓库级 MoonBit 辅助脚本与基准夹具
+title: 仓库级辅助脚本与离线验收夹具
 scope:
     - scripts/
 source_files: []

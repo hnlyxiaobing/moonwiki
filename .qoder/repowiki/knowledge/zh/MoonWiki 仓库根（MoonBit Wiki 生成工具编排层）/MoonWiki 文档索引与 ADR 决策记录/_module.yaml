@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: docs
-title: MoonWiki 文档与决策基线（docs）
+title: MoonWiki 文档索引与 ADR 决策记录
 scope:
     - docs/
 source_files: []

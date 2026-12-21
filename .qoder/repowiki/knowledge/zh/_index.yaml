@@ -3,11 +3,11 @@ schema_version: 1
 locale: zh-CN
 branch: main
 nodes_managed: true
-exported_at: "2026-12-17T12:15:01Z"
+exported_at: "2026-12-21T02:54:01Z"
 modules:
     "":
-        dir_name: MoonWiki 仓库根（moonwiki 包编排）
-        title: MoonWiki 仓库根（moonwiki 包编排）
+        dir_name: MoonWiki 仓库根（MoonBit Wiki 生成工具编排层）
+        title: MoonWiki 仓库根（MoonBit Wiki 生成工具编排层）
         scope:
             - README.md
             - AGENTS.md
@@ -23,8 +23,8 @@ modules:
         depends_on: []
         related_to: []
     benchmarks:
-        dir_name: Wiki 生成与模型热路径基准测试
-        title: Wiki 生成与模型热路径基准测试
+        dir_name: MoonBit 微基准套件（模型_检索_审计）
+        title: MoonBit 微基准套件（模型/检索/审计）
         scope:
             - benchmarks/
         source_files: []
@@ -33,8 +33,8 @@ modules:
         related_to:
             - path: scripts
     docs:
-        dir_name: MoonWiki 文档与决策基线（docs）
-        title: MoonWiki 文档与决策基线（docs）
+        dir_name: MoonWiki 文档索引与 ADR 决策记录
+        title: MoonWiki 文档索引与 ADR 决策记录
         scope:
             - docs/
         source_files: []
@@ -43,8 +43,8 @@ modules:
         related_to:
             - path: scripts
     scripts:
-        dir_name: 仓库级 MoonBit 辅助脚本与基准夹具
-        title: 仓库级 MoonBit 辅助脚本与基准夹具
+        dir_name: 仓库级辅助脚本与离线验收夹具
+        title: 仓库级辅助脚本与离线验收夹具
         scope:
             - scripts/
         source_files: []

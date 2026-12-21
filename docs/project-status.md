@@ -12,7 +12,8 @@
 - P1 收敛（2026-12-18）已落地 ADR-013～ADR-020：共 16 个提交（1 个 ADR 文档 + 13 个实现里程碑 + 1 个文档同步 + 1 个评审修正）；P1-6 中 G-MODEL 按 ADR-019 记 **BLOCKED**（见 §5）。
 - ADR-022 生成体验收敛（2026-12-21，v0.1.8 源码，未发布）：契约驱动输出预算（取代证据量放大公式）+ `model.max_output_tokens` 可信能力声明 + 未知能力不再按 2048 硬上限 + generate/update/增量共用每页最多 3 回合的升级/compact/修正恢复 + 信任硬门禁与完整性软质量分级（`--strict-quality` opt-in）+ 聚合源码占比默认警告 + auto 收缩/`--dry-run` 不伪装失败；详见 §2/§4 与 ADR-022。
 - ADR-023 受限 LLM 编辑规划（2026-12-21，v0.1.8 源码，未发布，opt-in `--planning llm`）：默认 deterministic 的 10/18/25 auto 档位与非 LLM 报告字节/hash 不变；llm 模式一次有界规划调用只让模型对系统候选知识单元 `unit_id` 做 include/merge_into/omit 选择（围栏元数据、无源码/README 正文、候选≤60、输出≤2048、严格 JSON/大小/决策数有界），系统校验/规范化/确定性展开并保持薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；规划调用先 reserve/settle、计入 usage/预算，失败/截断/无效/预算不足回退确定性并告警（仅取消中止）；接受/复用计划写 `.moonwiki/plan.json` 按结构键+模型+prompt 版本复用（无变化更新 0 模型调用），`--replan` 或结构变化才重规划；`--dry-run` 不调用模型；`report.json` 仅 llm 输出 additive `editorial_planning`（不入 report_hash）；详见 §2/§4 与 ADR-023。
-- P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；真实模型复跑/L4 真实基准/GitHub Release 附件未在未授权情况下执行。
+- 真实模型有限验证（2026-12-21，用户授权，`deepseek-chat` / `openai-compatible`，未输出/未记录凭据）：已对编辑规划与单页生成做隔离夹具验证（详见 §4）；真实模型编辑规划 3/3 accepted、0 rejected，复用一个真实 plan 的 8192 输出预算跑出 2 pages accepted/0 failed + 非 strict validate exit 0 + 引用审计 56/56 有效；默认 5000 与 3072 预算观察到 malformed-json/截断扣留；严格 `--strict` 因 `contract_too_short`（5674 < 8000 chars）exit 6；完整 L4 真实 3 仓库基准、成本分布与大规模质量统计仍 `unverified`。
+- P2 离线首包（2026-12-21）：模型响应缓存 + `--no-cache` 已实现并通过离线门禁（见 §2/§4）；已按用户授权做有限真实模型验证（见 §4）；L4 真实 3 仓库基准/GitHub Release 附件仍未执行。
 - 文档基线（2026-12-21，ADR-021/022/023）：[product-spec.md](product-spec.md) v1.3 与 [system-architecture.md](system-architecture.md) v2.3 已受控更新；规范条款变更须 ADR + 版本递增并同变更更新条款，实现状态/证据/限制/`unverified` 只维护在本文。
 - 发布（2026-12-21）：最新已发布版本 0.1.7；`moon publish` 当时返回 `Server status: 200 OK`；registry index `hnlyxiaobing/moonwiki@0.1.7` checksum `7d7b2d39f5a8a6c8016b48b81a2c02448881110cfea9988ce54eed65897bb17d`；`moon install hnlyxiaobing/moonwiki/src/mw@0.1.7` 安装成功且 `mw version` 输出 `moonwiki 0.1.7`；0.1.8 待授权发布，尚未打 tag/上传 GitHub Release 附件。
 - 既有无关脏文件 `.qoder/repowiki/knowledge/zh/_index.yaml` 未纳入任何提交、未处理。
@@ -76,6 +77,16 @@
 - 实现：`src/core/plan/editorial.mbt`（候选/结构键/提示/响应校验与规范化/环处理/plan 文件解析与序列化）、`src/core/plan/plan.mbt`（`plan_with_editorial` 在既有门禁/信号/拆页/收缩前应用选择，`plan()` 兼容不变）、`src/core/plan/pages.mbt`（`effective_page_cap_for` deterministic/llm）；`src/core/reporting/report.mbt`（`EditorialPlanningSummary` additive、None 省略、不入 hash）；`src/app/usecases/planning.mbt`（共享规划/预算/降级/复用）与 `{dto,generate,update}.mbt`；`src/api/session/{planning,reexport}.mbt`；`src/cli/{args,commands,persist,artifacts}.mbt`（`--planning`/`--replan`/`.moonwiki/plan.json` 读写/help）。
 - 离线验证：新增 core/plan 7 项（候选稳定/结构键不受大小影响/thin 与根排除/页数与模式/提示边界/响应校验与合并环/展开可见性与系统页/plan 文件伪造拒绝）、app/usecases 5 项（接受+报告 summary+规划 token/失败与截断回退/dry-run 0 调用/复用 0 规划调用与结构变化重规划/同输入确定性 report hash 与 deterministic 无 summary）、cli 2 项（`--planning`/`--replan` 解析与非法值 exit 2、generate 写 plan.json+report summary、无变化 update 0 调用复用、`--replan` 1 次规划调用）；未调用真实模型/网络；未改动 deterministic 默认路径既有报告/状态断言；`moon test` **2020 passed / 0 failed**；`moon run scripts/gate.mbtx` **PASS**（version sync 0.1.8 / fmt --check / check --deny-warn / test / dependency audit 24 packages / 0 violations / audit self-test / L4 threshold；coverage ratchet SKIP）。真实模型编辑规划质量/服从性/成本仍 `unverified`。
 
+**真实模型验证（ADR-022/023，2026-12-21，用户授权；`deepseek-chat` / `openai-compatible`；隔离夹具位于 session scratch，未提交）**
+
+- 配置与边界：使用本机已保存的用户级配置（`model.provider=openai-compatible`、`model.model=deepseek-chat`、`model.base_url=https://api.deepseek.com`、`model.token_env=DEEPSEEK_API_KEY`，仅传递环境变量名，不记录/不输出凭据）；离线夹具为 3 包 Git 仓库（25 文件：packages/alpha、beta、gamma，各 6 个 MoonBit 源文件 + README + package.json）。未配置价格表，故报告 `estimated_cost_micros`/`cost_cents` 为 0；下列 token 数为 provider usage 观测值，不是账单金额。
+- 规划调用（Monorepo，24 候选）：`--planning llm` 一次调用 accepted；`candidate_count=24/prompt_unit_count=24/selected_count=19/merged_count=4/omitted_count=1/rejected_count=0/suggested_page_count=19`，模型把 4 个 platform/model_* 适配器 merge_into `pkg:src/platform/model_openai`、omit `pkg:src/mw`；planner input 1427 / output 596 tokens（合计 2023）。该次页面阶段因用户设定的 `--max-tokens 60000` 低于 Monorepo 页估算而提前停止（exit 5，未发生页面模型调用）。
+- 规划调用（3 包夹具）：连续两次真实规划均 accepted、0 rejected，一次 `suggested_page_count=1`、selected 1（packages/alpha）/merged 0/omitted 2，proposal_hash 均为 `fnv1a32:467c9b85`；planner input 580 / output 88 tokens；同夹具 deterministic dry-run 计划为 3 页（3 个包深页），llm 展开为 1 深页 + 其他模块索引（beta/gamma listed），验证了模型按内容决定页数且默认 deterministic 不变。
+- 页面生成（`--max-output-tokens 3072`，真实规划+页面同跑）：planner accepted 后页面 alpha 在 3072 触发 `truncated-output` → compact 重试 → `malformed-json` 修正重试 → 仍 `truncated-output` 扣留；exit 0 partial（1 accepted 合成索引 + 1 failed），总 usage input 9896 / output 9087（18,983 tokens），`usage_accounting.unknown_attempts=0`，证明 3 回合有界恢复/扣留与账目在真实调用上生效。
+- 页面生成（复用真实 `.moonwiki/plan.json` + `--max-output-tokens 8192`）：report `editorial_planning.outcome=reused`、planner tokens 0；2 accepted / 0 failed、exit 0、`partial=false`；alpha 页 accept 并带 `incomplete-content accepted (advisory): contract_too_short x1`（ADR-022 软质量默认发布）；usage input 3037 / output 3791（6,828 tokens）；citation audit 56/56 valid（`valid_citation_rate_bps=10000`，0 dangling），源码引用占比 gate passed（`ratio_bps=8076` ≥ 6000），diagrams 4/4 sourced；`mw validate` 非 strict exit 0（2 pages，`is_ok=true`），`mw validate --strict` exit 6（architecture min 8000 vs 5674 chars，strict 恢复阻断符合 ADR-022）；随后无变化 `mw update --planning llm` exit 0、`no_change:true`、regenerated 0、preserved 2、0 tokens（复用 plan 且零模型调用）。
+- 默认预算与失败诊断：不传 `--max-output-tokens`（未知能力请求契约派生 preferred≈5000）与 8192 fresh 运行均观察到页面 alpha 连续两次 `malformed-json` 后扣留（usage 约 15.4k–16.5k tokens）；检查启用响应缓存的两条真实响应：`finish_reason=stop` 且外层 JSON 完整，但 paragraph block 带 `evidence_ids`（PageIr 严格 schema 只允许 `type/text`），被 `PageIr::parse_json`/recovering 拒绝 → `malformed-json`；修正重试重复同类输出。另有 `--planning llm --max-output-tokens 8192` fresh 运行同样触发该 malformed-json，说明真实模型对严格 PageIr `additionalProperties:false` 的服从性不稳定（未放宽解析器，硬门禁不变）。
+- 结论边界：本次仅单模型、单夹具与有限次调用（3 次规划 + 1 次规划复用+成功页 + 若干失败/恢复尝试），不构成通过率统计；未调用外部网络工具/未跑 3 仓库 L4；真实模型质量、严格契约通过率、恢复率分布、成本与规划选择稳定性仍 `unverified`。
+
 **既有离线证据（2026-12-15～17，仍有效）**
 
 - ADR-010 引用验收夹具（现随 ADR-013/014/015/019 更新期望）：app CLI 直跑与 replay 逐字节一致、4 个 `citation_*` 审计负例、markdown 退役 exit 2、旧协议 state 门。
@@ -101,7 +112,7 @@
 - 审计不单独强制页首 `**本文引用的文件**`/节末 `**本节来源**` 存在（ADR-017 第一性原理：逐 block 可见来源+全局覆盖为准）；`citation_id_leaked` 仍保守明文扫描（ADR-012 §B，提示词禁止），不做渲染转义；手工删改引用由 validate exit 6 诊断，`update --force` 可恢复。
 - `mw validate` 的 remote 审计依赖 state `citation_policy` 中的 base/commit；CLI `--source-links remote` 不自动读取仓库 `origin` remote，需显式 `--source-base`（且必须是可信绝对 http/https、无 userinfo/query）；API 层可显式提供。
 - 旧 state 无 `citation_policy` 时保留形状推断回退并 warning；混合形状仍 fail closed。旧扁平布局只告警记录，不提供自动清理/迁移命令；不删除用户文件。
-- 真实模型对当前 PageJson + structure@2 + 系统图契约/源码占比门禁/两段摘要的通过率、行号准确率、成本、延迟与误报漏报均 `unverified`；ADR-022 的契约驱动预算/自适应恢复（升级、compact、定向修正）/soft 可发布率/恢复率/额外 token 成本未在真实 provider 上验证（需授权复跑；建议在用户配置声明 `model.max_output_tokens` 或显式 `--max-output-tokens`，并记录 `truncated-output`/400/恢复/扣留计数）。
+- 真实模型对当前 PageJson + `structure@2` + 系统图契约/源码占比门禁/两段摘要的完整通过率、行号准确率、质量分、成本、延迟与误报漏报仍 `unverified`；2026-12-21 有限真实验证（§4）显示单页在 8192 输出预算下可通过非 strict validate/引用审计但带 `contract_too_short` 软警告、strict 会因字数不足 exit 6，且真实 DeepSeek 多次输出 paragraph 携带 `evidence_ids` 被严格 PageIr 拒绝（malformed-json）；ADR-022 的恢复成功率、compact 质量分布、额外 token 成本与 upstream 400 行为仍需更多真实样本（建议声明 `model.max_output_tokens` 或显式 `--max-output-tokens`，并记录 `truncated-output`/400/恢复/扣留计数）。
 - 页数 auto 档位（10/18/25，按 eligible 文件数）保留为 deterministic 默认兼容档位；ADR-023 提供显式 opt-in `--planning llm` 的受限编辑规划（模型仅在系统候选内选择，默认不启用），尚未在真实模型上验证规划质量/服从性/成本；`merge_into` 只抑制独立深页并由其他模块索引覆盖，不把源包内容/证据注入目标页；候选超过 60/上下文窗口时未展示候选默认 omitted；逐页渐进发布/跨 update 外层预算/低质量页针对性 `--improve` 循环尚未实现。
 
 **本地快照、范围、性能与预算**
@@ -135,21 +146,21 @@
 
 ## 6. 未验证（unverified）
 
-- 真实模型在 PageJson + `structure@2`（C2 系统图、厚包子页、其他模块索引、结构化摘要、源码占比门禁、渲染审计）下的契约通过率、审计通过率、行号准确率、质量分、占位率、成本与延迟；真实 provider 复跑需授权与预算上限（在用户配置声明 `model.max_output_tokens` 或显式 `--max-output-tokens`，记录 `truncated-output`/400/恢复/compact/扣留计数）。
-- ADR-022 自适应恢复在真实模型上的恢复成功率、compact 档位页面质量/字数分布、额外重试 token 成本、upstream 400 在未知/误声明 capability 下的实际行为，以及 `--strict-quality` 与默认 advisory 的团队接受度均未实测。
+- 真实模型在 PageJson + `structure@2`（C2 系统图、厚包子页、其他模块索引、结构化摘要、源码占比门禁、渲染审计）下的完整契约通过率、行号准确率、质量分、占位率、成本与延迟仍 `unverified`（2026-12-21 有限验证见 §4：单页非 strict validate/引用审计通过、strict 因字数不足失败；仍缺多样本统计与多仓库）。
+- ADR-022 自适应恢复在真实模型上的恢复成功率、compact 档位页面质量/字数分布、额外重试 token 成本、upstream 400 在未知/误声明 capability 下的实际行为，以及 `--strict-quality` 与默认 advisory 的团队接受度仍 `unverified`（有限真实验证观察到 3072 截断→compact→malformed 修正→扣留与 8192 成功的一次样本）。
 - L4 真实 3 仓库基准、repowiki 同口径对比与人工抽样；真实模型输出上的 `citation_*` 误报/漏报率与源码引用占比分布。
 - 真实 remote provider + `--source-links remote --source-base` 端到端与 `mw validate` 离线复跑（L0/L1 已覆盖，真实链路未跑）；仓库 `origin` remote 自动推导未实现。
 - 真实工作区从旧 token（`page-json@1+citation-render@1` 等）升级到 `structure@2` 的完整端到端（离线测试覆盖，真实 provider 未跑）；非 Git 本地目录大仓库（>3000 文件）扫描/读取耗时与内存。
 - 3000+ 非索引语言文件 `index rebuild` 复测（仅 400 文件实测 0.9–1.1s；历史 453s 为旧基线）；预构建 BM25 大规模搜索与索引重建、Q1 整体生成收益、真实审计大页面内存。
 - G-MODEL 并发（当前 BLOCKED，无实现/数据）；跨 update 累计成本/外层预算；真实 provider 失败尝试的账单金额与 unknown 占比。
-- ADR-023 编辑规划在真实模型上的选择质量/服从性（是否遵守闭集 JSON 与候选 id）、回退率与 fallback 原因分布、规划 token 成本、`suggested_page_count` 有用性、实际页数/覆盖率改善、结构变化重规划频率与真实 `.moonwiki/plan.json` 复用收益均未实测（仅离线假模型/夹具验证）。
+- ADR-023 编辑规划已做有限真实模型验证（§4）：3 次规划调用（24 候选 Monorepo + 3 包夹具×2）全部 accepted、0 rejected，模型遵守闭集 JSON/候选 id，`suggested_page_count` 为 19/1 且与 selected 一致，夹具 llm 选择 1 深页并列出 2 包（deterministic 为 3 深页），真实 `.moonwiki/plan.json` 复用与无变化 update 0 调用已验证；但真实模型的选择质量/精度、跨仓库稳定性、回退率分布、规划成本、是否值得未来默认启用以及更大队列/长 prompt 下的服从性仍 `unverified`。
 - 模型响应缓存真实跨运行命中率、磁盘占用/清理策略与成本收益；Windows 当前用户 ACL 的实机审计；真实 provider 下的缓存命中与损坏恢复（离线 L0/L1 已覆盖，真实模型未测）。
 - 真实 committed 阶段 kill/断电/磁盘满；企业代理 + 自定义 CA 与三平台真实网络路径；GitHub Release tag 路径与 v0.1.7 二进制归档；macOS arm64 本地复核。
 - 符号抽取语法子集之外的复杂语法（宏/多行声明/条件编译）与真实大型 JS/TS 仓库覆盖率；CJK 检索人工相关性质量。
 
 ## 7. 下一步（按优先级）
 
-1. **真实模型与 L4 复跑（需授权）**：固定 commit/模型配置与预算上限（声明 `model.max_output_tokens` 或显式 `--max-output-tokens`），复跑自仓与 3 仓库基准，记录 `truncated-output`/400/自适应恢复/compact/扣留诊断 `[category:code]` 与通过率、成本分布；同时对比默认 deterministic 与 `--planning llm` 的 `editorial_planning.outcome`/selected/omitted/planning tokens/页数与质量，评估编辑规划是否值得未来默认；不得以离线结果宣称真实通过率。
+1. **真实模型与 L4 复跑（后续仍需授权/预算上限）**：固定 commit/模型配置与预算上限（建议用户配置声明 `model.max_output_tokens` 或显式 `--max-output-tokens`，记录 `truncated-output`/400/自适应恢复/compact/扣留诊断 `[category:code]`），继续复跑自仓与 3 仓库基准；重点调查 2026-12-21 有限真实验证暴露的 strict PageIr 服从性问题（paragraph 携带 `evidence_ids` → malformed-json）与页长分布，评估提示词/修正指令改进后再统计通过率、成本分布；同时对比默认 deterministic 与 `--planning llm` 的 `editorial_planning.outcome`/selected/omitted/planning tokens/页数与质量，评估编辑规划是否值得未来默认；不得以有限样本宣称真实通过率。
 2. **G-MODEL 并发方案**：另立 ADR 设计多进程隔离 worker（或平台安全线程原语）+ 预算账本/事件/报告确定性归并，验证 Windows 不触发 fail-fast 后再启用；当前保持串行。
 3. **真实链路补测**：`--source-links remote --source-base` 生成/validate、旧 token 工作区升级、非 Git 大目录、3000+ 文件索引重建与预构建搜索性能；补测数据写入本文 §4。
 4. **契约与产品增强（如需 / 需裁决）**：厚包拆分阈值配置化/按符号簇拆分、根清单 Architecture 替代路径、`origin` remote 安全推导、跨 update 外层预算统计、旧扁平布局显式迁移入口（带确认/备份）、符号图接入规划/图/证据选择（当前仅报告消费）；六因子评分与成本触发收缩、报告计时语义、`mkdocs.yml`、`manual_edit_preserved` 等规格-实现差异需实现或 ADR 裁决。

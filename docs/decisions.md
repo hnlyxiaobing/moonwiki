@@ -645,7 +645,7 @@ pub fn validate_rendered_citations(
 ## ADR-023：受限的 LLM 编辑规划——候选知识单元选择 + 确定性计划冻结与展开（v0.1.8 源码，未发布）
 
 - **日期**：2026-12-21
-- **状态**：已采纳并落地离线（`--planning llm` 为显式 opt-in；真实模型效果/成本仍 `unverified`）
+- **状态**：已采纳并落地（`--planning llm` 为显式 opt-in；2026-12-21 已获用户授权完成有限 `deepseek-chat` 真实模型验证——规划调用 accepted/复用/无变化 0 调用与单页非 strict validate 通过，默认/低预算观察到 malformed-json/截断；完整真实模型质量/成本与大规模统计仍 `unverified`，证据见 [project-status.md](project-status.md) §4）
 - **背景**：`--max-pages auto` 以 eligible 文件数硬分 10/18/25 档位，无法感知内容：大型单包或大量薄/边缘包会被统一截断或保留不重要的包页。用户要求让大模型先判断仓库大小与内容决定页数。直接让模型输出“14 页”或页面路径会破坏确定性、增量正确性、可见性与信任边界：模型不得拥有页面身份/路径/模板/预算/排序权；模型调用本身有成本与失败面；`--dry-run`/无变化更新必须保持零模型调用；已有 `moon test` 以 deterministic 模式为核心基线。
 - **对抗性审查要点（方案修订）**：
   1. **默认与成本同意**：不设隐式启用 LLM 规划的 `auto` 默认（会改变所有离线/回放调用序列并隐藏计费）；`--planning deterministic|llm`，默认 `deterministic`，保持既有 10/18/25 auto 档位与非 LLM 报告字节/hash 完全不变。`--planning llm` 是显式成本同意；`--dry-run` 永不调用模型（有匹配持久计划时可只读复用用于预览，否则跳过并告警）。

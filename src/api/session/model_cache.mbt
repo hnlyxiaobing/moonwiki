@@ -483,6 +483,10 @@ fn[G, M, E, P] services_with_session_cache(
     Some(hooks) => @usecases.Services::with_model_cache(services, hooks)
     None => services
   }
+  let services = match session.deterministic_cache[0] {
+    Some(hooks) => @usecases.Services::with_deterministic_cache(services, hooks)
+    None => services
+  }
   @usecases.Services::with_snapshot_commit_resolver(
     services,
     session.snapshot_commit_resolver[0],

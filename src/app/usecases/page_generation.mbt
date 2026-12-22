@@ -34,6 +34,13 @@ priv struct PageRunResult {
   outcome : PageRunOutcome
   input_tokens : Int64
   output_tokens : Int64
+  /// Number of deterministic-compiler blocks contained in the accepted page
+  /// (0 for pure model pages). Used only for the additive report generation
+  /// ratio (ADR-033 Phase 4).
+  deterministic_blocks : Int32
+  /// Number of model-authored (hybrid slot) blocks contained in the accepted
+  /// page (0 for deterministic/fallback pages).
+  model_blocks : Int32
 }
 
 ///|
@@ -42,7 +49,32 @@ fn PageRunResult::make(
   input_tokens : Int64,
   output_tokens : Int64,
 ) -> PageRunResult {
-  PageRunResult::{ outcome, input_tokens, output_tokens, }
+  PageRunResult::{
+    outcome,
+    input_tokens,
+    output_tokens,
+    deterministic_blocks: 0,
+    model_blocks: 0,
+  }
+}
+
+///|
+/// Build a result that records the deterministic/model block counts of the
+/// accepted page (hybrid/deterministic paths).
+fn PageRunResult::make_with_blocks(
+  outcome : PageRunOutcome,
+  input_tokens : Int64,
+  output_tokens : Int64,
+  deterministic_blocks : Int32,
+  model_blocks : Int32,
+) -> PageRunResult {
+  PageRunResult::{
+    outcome,
+    input_tokens,
+    output_tokens,
+    deterministic_blocks,
+    model_blocks,
+  }
 }
 
 ///|

@@ -94,6 +94,8 @@ pub fn rubric_user_prompt(Rubric, String, String) -> String
 
 pub fn run_deterministic_shadow(String) -> Result[String, EvalError]
 
+pub fn run_generator_ab() -> Result[String, EvalError]
+
 pub fn run_offline_benchmark() -> Result[(String, Bool), EvalError]
 
 pub fn run_perf_profile(String) -> Result[String, EvalError]
@@ -123,6 +125,18 @@ pub fn support_user_prompt(SupportPage) -> String
 // Errors
 
 // Types and methods
+type AbArm
+
+type AbDetCache
+
+type AbHybridModel
+
+type AbLlmModel
+
+type AbMetrics
+
+type AbModelCache
+
 type Args
 
 pub(all) struct Assertion {

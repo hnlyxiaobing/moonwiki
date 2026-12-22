@@ -180,6 +180,27 @@ pub(all) struct ConfigViolation {
   reason : String
 }
 
+pub struct DeterministicCacheHooks {
+  // private fields
+}
+pub fn DeterministicCacheHooks::load(Self, String) -> DeterministicCacheLookup
+pub fn DeterministicCacheHooks::make((String) -> DeterministicCacheLookup, (String, String) -> DeterministicCacheStore) -> Self
+pub fn DeterministicCacheHooks::save(Self, String, String) -> DeterministicCacheStore
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DeterministicCacheLookup {
+  Hit(String)
+  Miss
+  WarningMiss(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DeterministicCacheStore {
+  Stored
+  Conflict(String)
+  Failed(String)
+}
+
 pub(all) struct DeterministicShadowPage {
   page_id : String
   package_root : String
@@ -510,11 +531,13 @@ pub struct Services[G, M, E, P] {
   progress : P
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
+  deterministic_cache : DeterministicCacheHooks?
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
   profile_hook : ((String) -> Unit)?
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
+pub fn[G, M, E, P] Services::with_deterministic_cache(Self[G, M, E, P], DeterministicCacheHooks) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_model_cache(Self[G, M, E, P], ModelCacheHooks) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_profile_hook(Self[G, M, E, P], (String) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]

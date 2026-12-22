@@ -80,6 +80,10 @@ pub struct Session[G, M, E] {
   // `Session::with_model_cache` only for runs that did not pass `--no-cache`.
   // Defaults to None so existing sessions/tests make no cache/filesystem access.
   model_cache : Array[@usecases.ModelCacheHooks?]
+  // Optional deterministic fact/compile cache seam (ADR-033 Phase 4),
+  // installed by `Session::with_deterministic_cache` only for runs that did
+  // not pass `--no-cache`. Defaults to None.
+  deterministic_cache : Array[@usecases.DeterministicCacheHooks?]
   // Optional resolved-snapshot-commit lookup (ADR-031). The frozen
   // `api:spi@v2` GitAccess trait only exposes an opaque SnapshotHandle; the
   // default assembly installs a lookup over the concrete git adapter so local
@@ -107,6 +111,7 @@ pub fn[G, M, E] Session::open(
     run_token: [None],
     sleeper: [fn(_delay_ms : Int64) { () }],
     model_cache: [None],
+    deterministic_cache: [None],
     snapshot_commit_resolver: [fn(_handle : @spi.SnapshotHandle) { None }],
   }
 }

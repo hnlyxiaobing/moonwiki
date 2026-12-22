@@ -9,6 +9,8 @@ import {
 }
 
 // Values
+pub const DETERMINISTIC_CACHE_KEY_VERSION : String = "moonwiki-deterministic-cache@1"
+
 pub const FACT_EXCERPT_MAX_CHARS : Int32 = 1_800
 
 pub const FACT_SIGNATURE_MAX_CHARS : Int32 = 160
@@ -23,7 +25,11 @@ pub fn build_page_facts(PageFactsInput) -> PageFacts
 
 pub fn compile_deterministic_page(DeterministicInput) -> Result[DeterministicPage, String]
 
+pub fn deterministic_cache_key(PageFacts, String) -> String
+
 pub fn deterministic_compiler_supports(@document.DocKind) -> Bool
+
+pub fn deterministic_page_from_ir(PageFacts, @document.PageIr) -> DeterministicPage
 
 pub fn merge_hybrid_page(PageFacts, String, Array[String], Array[Array[@document.Block]]) -> Result[@document.PageIr, String]
 

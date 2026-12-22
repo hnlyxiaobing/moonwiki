@@ -89,6 +89,18 @@ pub fn default_model_cache_root() -> Result[String, ModelCacheError] {
 }
 
 ///|
+/// Resolve the default per-user deterministic compiler cache root:
+/// `<user cache dir>/moonwiki/deterministic-cache` (ADR-033 Phase 4). Stored
+/// outside the analyzed repository with the same owner-only mechanics as the
+/// model response cache.
+pub fn default_deterministic_cache_root() -> Result[String, ModelCacheError] {
+  match UserDirs::resolve(None) {
+    Ok(dirs) => Ok(dirs.cache_dir() + "/moonwiki/deterministic-cache")
+    Err(e) => Err(Io(e.message()))
+  }
+}
+
+///|
 /// Validate and normalize a trusted cache root path (forward slashes, no
 /// trailing separator except a root). The root is user configuration or a test
 /// directory, never repository-controlled content.

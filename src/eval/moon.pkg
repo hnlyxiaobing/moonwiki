@@ -12,6 +12,7 @@ import {
   "hnlyxiaobing/moonwiki/src/api/spi",
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/platform/git",
+  "hnlyxiaobing/moonwiki/src/core/document",
   "moonbitlang/core/json",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8" @encoding/utf8,

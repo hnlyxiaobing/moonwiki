@@ -100,7 +100,7 @@ wiki/
   txn/                          # 发布事务 journal/staging/backup/lock（运行期）
 ```
 
-- **提交建议**：`wiki/` 与 `.moonwiki/state.json` 建议提交；使用 `--planning llm` 时建议一并提交 `.moonwiki/plan.json`（结构未变时避免重复规划调用；损坏文件会告警并重规划，不影响 state 权威）；`mw validate` 的引用审计与页面契约依赖 `.moonwiki/ir/` 侧车，若要在其他机器/CI 上复跑完整校验（含 `--strict`），建议一并提交 `.moonwiki/ir/`；`.moonwiki/cache/` 与 `.moonwiki/index/` 均不是模型响应缓存（模型响应缓存位于用户 OS 缓存目录，可随时删除）；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）；`pricing.toml` 与临时文件不提交。
+- **提交建议**：`wiki/` 与 `.moonwiki/state.json` 建议提交；使用 `--planning llm` 时建议一并提交 `.moonwiki/plan.json`（结构未变时避免重复规划调用；损坏文件会告警并重规划，不影响 state 权威）；`mw validate` 的引用审计与页面契约依赖 `.moonwiki/ir/` 侧车，若要在其他机器/CI 上复跑完整校验（含 `--strict`），建议一并提交 `.moonwiki/ir/`；`.moonwiki/cache/` 与 `.moonwiki/index/` 均不是模型响应缓存或确定性编译缓存（模型响应缓存位于用户 OS 缓存目录 `moonwiki/model-cache`；hybrid/deterministic 使用的确定性事实/编译缓存位于同目录 `moonwiki/deterministic-cache`，条目为 owner-only 的严格 JSON 记录、上限 16 MiB，损坏/不兼容仅告警并重新编译；两者均可随时删除，`--no-cache` 同时禁用）；`.moonwiki/index/` 可选提交（便于 CI/其他机器复用）；`pricing.toml` 与临时文件不提交。
 - **`--out` 规则**：相对路径支持嵌套（如 `--out wiki/v2`），相对引用前缀按实际目录深度计算；绝对路径/盘符/仓库外路径仅允许配合 `--source-links none`（`remote` 需绝对 HTTP(S) `--source-base`），默认 `relative` 会在调用模型前以 exit 2 拒绝；使用绝对 `--out` 时 `.moonwiki/` 等状态产物落在该绝对父目录下。`UNC`、`C:relative`、`..` 与保留设备名被拒绝。
 - **旧协议 state**：`state.json` 的 `prompt_version` 若不同于当前 `page-json@1+citation-render@1+structure@2`（包括上一版 `page-json@1+citation-render@1`、`page-json@1`、`markdown-fallback@1`），下一次 `generate` / `update` 不会静默沿用：无人工修改时自动全量重生成并告警；存在人工修改页时须显式 `--force`，否则 exit 2（模型 0 调用、人工内容与旧 state 保留）。新 state 只写当前 token。
 - **旧扁平布局**：旧版顶层 `wiki/*.md` 产物不会被自动删除或迁移；检测到后输出可见 warning（不静默混存），report/coverage 记录 `legacy_layout_detected`，建议备份后人工清理或使用新的 `--out` 目录。

@@ -254,3 +254,14 @@ pub fn deterministic_compiler_supports(doc_kind : @document.DocKind) -> Bool {
     _ => false
   }
 }
+
+///|
+/// Rebuild a deterministic page container from a fact card and a strictly
+/// parsed PageIr (used when a validated cached base payload is reused). The
+/// caller must pass an IR parsed by `@document.PageIr::parse_json`.
+pub fn deterministic_page_from_ir(
+  facts : PageFacts,
+  ir : @document.PageIr,
+) -> DeterministicPage {
+  DeterministicPage::{ ir, facts, warnings: [], }
+}

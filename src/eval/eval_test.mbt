@@ -191,3 +191,43 @@ test "builtin PageJson fixture publishes every planned page with audited citatio
     )
   }
 }
+
+///|
+test "generator-ab offline mode reports A/B/C arms, cache reuse and slot ablation" {
+  let json = must_ok(@eval.run_generator_ab(), "generator-ab")
+  let _ = @json.parse(json) catch {
+    _ => abort("generator-ab output must be valid JSON")
+  }
+  assert_true(
+    json.contains("\"mode\":\"generator-ab\""),
+    msg="mode tag present",
+  )
+  assert_true(
+    json.contains("\"offline\":true") &&
+    json.contains("\"usage_basis\":\"synthetic_chars_div_4_v1\""),
+    msg="offline fake usage basis labelled",
+  )
+  assert_true(
+    json.contains("\"a_llm\":{\"pages_accepted\":2") &&
+    json.contains("\"b_hybrid\":{\"pages_accepted\":2") &&
+    json.contains("\"c_deterministic\":{\"pages_accepted\":2"),
+    msg="all three arms accept both fixture pages",
+  )
+  assert_true(
+    json.contains("\"second_run_provider_calls\":0") &&
+    json.contains("\"second_run_model_cache_hits\":2") &&
+    json.contains("\"second_run_det_cache_hits\":2") &&
+    json.contains("\"second_run_pages_identical\":true"),
+    msg="cached hybrid second run reuses model and deterministic caches",
+  )
+  assert_true(
+    json.contains("\"slot_id\":\"module.responsibilities\"") &&
+    json.contains("\"slot_id\":\"architecture.key_flows\""),
+    msg="slot ablation covers requested slots",
+  )
+  assert_true(
+    json.contains("\"slot_fallback_recorded\":true") &&
+    json.contains("\"unverified_metrics\""),
+    msg="ablation records fallback and unverified semantic metrics",
+  )
+}

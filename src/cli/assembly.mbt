@@ -198,6 +198,28 @@ fn[G, M, E] enable_model_cache_for_run(
   }
 }
 
+///|
+/// Attach the default user-level deterministic fact/compile cache to a real
+/// Session unless `--no-cache` was passed (ADR-033 Phase 4). Preparation
+/// failures are non-fatal: the run continues without the cache and the warning
+/// is printed once.
+fn[G, M, E] enable_deterministic_cache_for_run(
+  session : @session.Session[G, M, E],
+  no_cache : Bool,
+  io : Stdio,
+) -> @session.Session[G, M, E] {
+  if no_cache {
+    return session
+  }
+  match @session.Session::with_deterministic_cache(session, None) {
+    Ok(cached) => cached
+    Err(e) => {
+      io.err("warning: deterministic cache disabled: " + e.message())
+      session
+    }
+  }
+}
+
 // ===========================================================================
 // Trusted project context resolution (task-7)
 //
@@ -490,6 +512,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       @session.make_offline_model(),
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
+    let session = enable_deterministic_cache_for_run(session, f.no_cache, io)
     let outcome = if f.json {
       run_generate_persist_at(
         f,
@@ -545,6 +568,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       f.no_cache,
       io,
     )
+    let session = enable_deterministic_cache_for_run(session, f.no_cache, io)
     let outcome = if f.json {
       run_generate_persist_at(
         f,
@@ -718,6 +742,7 @@ fn run_update_cli_resolved(
       @session.make_offline_model(),
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
+    let session = enable_deterministic_cache_for_run(session, f.no_cache, io)
     let outcome = if f.json {
       run_update_persist_at(
         f,
@@ -771,6 +796,7 @@ fn run_update_cli_resolved(
       f.no_cache,
       io,
     )
+    let session = enable_deterministic_cache_for_run(session, f.no_cache, io)
     // Task-5: real incremental update — read the state v1 baseline, regenerate
     // only the invalidated pages and publish the whole artifact group through
     // the durable transaction (state last).

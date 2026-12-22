@@ -273,6 +273,8 @@ pub fn[
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let slot_fallback_ids : Array[String] = []
   let hybrid_state = HybridDegradeState::make()
+  let mut deterministic_blocks_total : Int64 = 0L
+  let mut model_blocks_total : Int64 = 0L
   let mut carried : Int32 = 0
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
@@ -586,6 +588,17 @@ pub fn[
           continue
         }
       }
+      if !(base.generator is @document.GeneratorMode::Llm) {
+        let det_blocks = run.deterministic_blocks
+        let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
+          processed_page_block_count(processed)
+        } else {
+          run.model_blocks
+        }
+        deterministic_blocks_total = deterministic_blocks_total +
+          det_blocks.to_int64()
+        model_blocks_total = model_blocks_total + model_blocks.to_int64()
+      }
       for note in processed.output_warnings {
         warnings.push(page_label(page_plan) + ": " + note)
       }
@@ -787,6 +800,10 @@ pub fn[
       slot_fallback_pages,
       failed_regenerated,
       0,
+      deterministic_fact_ratio_bps(
+        deterministic_blocks_total,
+        deterministic_blocks_total + model_blocks_total,
+      ),
     ) {
     Ok(value) => value
     Err(e) => return Err(e)
@@ -2327,6 +2344,8 @@ pub fn[
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let slot_fallback_ids : Array[String] = []
   let hybrid_state = HybridDegradeState::make()
+  let mut deterministic_blocks_total : Int64 = 0L
+  let mut model_blocks_total : Int64 = 0L
   let preserved : Array[String] = []
   let manual_preserved : Array[String] = []
   let failed : Array[String] = []
@@ -2705,6 +2724,17 @@ pub fn[
           continue
         }
       }
+      if !(base.generator is @document.GeneratorMode::Llm) {
+        let det_blocks = run.deterministic_blocks
+        let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
+          processed_page_block_count(processed)
+        } else {
+          run.model_blocks
+        }
+        deterministic_blocks_total = deterministic_blocks_total +
+          det_blocks.to_int64()
+        model_blocks_total = model_blocks_total + model_blocks.to_int64()
+      }
       for note in processed.output_warnings {
         warnings.push(page_label(page_plan) + ": " + note)
       }
@@ -2940,6 +2970,10 @@ pub fn[
       slot_fallback_pages,
       failed_regenerated_inc,
       manual_preserved.length(),
+      deterministic_fact_ratio_bps(
+        deterministic_blocks_total,
+        deterministic_blocks_total + model_blocks_total,
+      ),
     ) {
     Ok(value) => value
     Err(e) => return Err(e)

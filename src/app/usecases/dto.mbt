@@ -91,6 +91,68 @@ pub fn ModelCacheHooks::save(
 }
 
 ///|
+/// Result of a deterministic compiler cache lookup (ADR-033 Phase 4).
+///
+/// The cache is an optimization only: corrupt/incompatible entries become a
+/// fixed warning miss and the deterministic base is recompiled normally. A
+/// `Hit` carries the cached strict PageIr JSON payload, which the app layer
+/// re-parses with `@document.PageIr::parse_json` before use.
+#derive(Eq, Debug)
+pub(all) enum DeterministicCacheLookup {
+  Hit(String)
+  Miss
+  WarningMiss(String)
+}
+
+///|
+/// Result of a put-if-absent deterministic cache store attempt.
+#derive(Eq, Debug)
+pub(all) enum DeterministicCacheStore {
+  Stored
+  Conflict(String)
+  Failed(String)
+}
+
+///|
+/// Injected deterministic fact/compile cache seam (ADR-033 Phase 4).
+///
+/// Like the model-response cache seam, `app/**` performs no filesystem I/O and
+/// owns no cache path: the api/session assembly root builds these closures
+/// from `platform:local`'s owner-only storage and the deterministic cache key.
+pub struct DeterministicCacheHooks {
+  priv load : (String) -> DeterministicCacheLookup
+  priv save : (String, String) -> DeterministicCacheStore
+}
+
+///|
+/// Build deterministic-cache hooks from injected lookup and store functions.
+pub fn DeterministicCacheHooks::make(
+  load : (String) -> DeterministicCacheLookup,
+  save : (String, String) -> DeterministicCacheStore,
+) -> DeterministicCacheHooks {
+  DeterministicCacheHooks::{ load, save, }
+}
+
+///|
+/// Look up one deterministic cache key.
+pub fn DeterministicCacheHooks::load(
+  self : DeterministicCacheHooks,
+  key : String,
+) -> DeterministicCacheLookup {
+  (self.load)(key)
+}
+
+///|
+/// Store one deterministic cache payload (put-if-absent).
+pub fn DeterministicCacheHooks::save(
+  self : DeterministicCacheHooks,
+  key : String,
+  payload : String,
+) -> DeterministicCacheStore {
+  (self.save)(key, payload)
+}
+
+///|
 /// The four injected public SPI implementations for one use-case run, plus the
 /// injected backoff sleeper used by the provider retry loop and an optional
 /// model-response cache seam.
@@ -123,6 +185,10 @@ pub struct Services[G, M, E, P] {
   progress : P
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
+  /// Optional deterministic fact/compile cache seam (ADR-033 Phase 4);
+  /// `None` means no deterministic cache access at all (default and
+  /// `--no-cache` runs).
+  deterministic_cache : DeterministicCacheHooks?
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
   /// Optional offline profiling hook (ADR-033 Phase 0; never set by product
   /// entry points). App code reports stage marks to the injected callback and
@@ -149,6 +215,7 @@ pub fn[G, M, E, P] Services::make(
     progress,
     sleeper: fn(_delay_ms : Int64) { () },
     model_cache: None,
+    deterministic_cache: None,
     snapshot_commit_resolver: fn(_handle : @spi.SnapshotHandle) { None },
     profile_hook: None,
   }
@@ -172,6 +239,7 @@ pub fn[G, M, E, P] Services::with_sleeper(
     progress: self.progress,
     sleeper,
     model_cache: self.model_cache,
+    deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
   }
@@ -194,6 +262,29 @@ pub fn[G, M, E, P] Services::with_model_cache(
     progress: self.progress,
     sleeper: self.sleeper,
     model_cache: Some(hooks),
+    deterministic_cache: self.deterministic_cache,
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: self.profile_hook,
+  }
+}
+
+///|
+/// Attach the injected deterministic fact/compile cache hooks (ADR-033
+/// Phase 4). Additive: without this call `Services` makes no deterministic
+/// cache access; the api/session facade attaches hooks only when the CLI did
+/// not pass `--no-cache`.
+pub fn[G, M, E, P] Services::with_deterministic_cache(
+  self : Services[G, M, E, P],
+  hooks : DeterministicCacheHooks,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: self.model_cache,
+    deterministic_cache: Some(hooks),
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
   }
@@ -219,6 +310,7 @@ pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(
     progress: self.progress,
     sleeper: self.sleeper,
     model_cache: self.model_cache,
+    deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: resolver,
     profile_hook: self.profile_hook,
   }
@@ -238,6 +330,7 @@ pub fn[G, M, E, P] Services::with_profile_hook(
     progress: self.progress,
     sleeper: self.sleeper,
     model_cache: self.model_cache,
+    deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: Some(hook),
   }

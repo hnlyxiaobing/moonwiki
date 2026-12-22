@@ -62,6 +62,9 @@ fn print_usage() -> Unit {
   eprintln(
     "  deterministic-shadow  offline deterministic block compiler shadow summary (--fixture <repo-path>)",
   )
+  eprintln(
+    "  generator-ab  offline fake A/B/C + cache-reuse + slot-ablation summary",
+  )
   eprintln("")
   eprintln("OPTIONS:")
   eprintln("  --fixture NAME      fixture name (default depends on mode)")
@@ -212,7 +215,8 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     mode != "localization" &&
     mode != "bench" &&
     mode != "perf" &&
-    mode != "deterministic-shadow" {
+    mode != "deterministic-shadow" &&
+    mode != "generator-ab" {
     return Err("unknown mode: " + mode)
   }
   if mode == "replay" {
@@ -427,6 +431,11 @@ fn main {
       args.fixture
     }
     match run_deterministic_shadow(target) {
+      Ok(report) => println(report)
+      Err(e) => fail(e)
+    }
+  } else if args.mode == "generator-ab" {
+    match run_generator_ab() {
       Ok(report) => println(report)
       Err(e) => fail(e)
     }

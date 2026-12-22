@@ -360,6 +360,8 @@ pub fn[
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
   let slot_fallback_ids : Array[String] = []
   let hybrid_state = HybridDegradeState::make()
+  let mut deterministic_blocks_total : Int64 = 0L
+  let mut model_blocks_total : Int64 = 0L
   let warnings : Array[String] = []
   for w in plan_warnings {
     warnings.push(w)
@@ -595,6 +597,8 @@ pub fn[
               page_evidence,
               page_ctx.available_sources,
               diagram_source,
+              warnings,
+              services.deterministic_cache,
             )
           } else {
             PageRunResult::make(
@@ -642,6 +646,8 @@ pub fn[
                 page_evidence,
                 page_ctx.available_sources,
                 diagram_source,
+                warnings,
+                services.deterministic_cache,
               )
             }
           } else {
@@ -766,6 +772,17 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
+      }
+      if !(options.generator is @document.GeneratorMode::Llm) {
+        let det_blocks = run.deterministic_blocks
+        let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
+          processed_page_block_count(processed)
+        } else {
+          run.model_blocks
+        }
+        deterministic_blocks_total = deterministic_blocks_total +
+          det_blocks.to_int64()
+        model_blocks_total = model_blocks_total + model_blocks.to_int64()
       }
       for note in processed.output_warnings {
         warnings.push(page_label(page_plan) + ": " + note)
@@ -1003,7 +1020,10 @@ pub fn[
       @reporting.GenerationSummary::make(
         options.generator.to_string(),
         Some(@facts.SLOT_SCHEMA_VERSION),
-        None,
+        deterministic_fact_ratio_bps(
+          deterministic_blocks_total,
+          deterministic_blocks_total + model_blocks_total,
+        ),
         generated_count,
         fallback_count,
         failed_pages,

@@ -184,6 +184,49 @@ pub fn parse_provider_retry_after_ms(message : String) -> Int64 {
 // ---------------------------------------------------------------------------
 
 ///|
+/// Detect a *local deadline* timeout in a frozen provider failure encoding.
+///
+/// The platform HTTP client encodes a client-side deadline failure as
+/// `retryable_timeout|0|0|request timed out after <ms> ms` (response deadline)
+/// or `retryable_timeout|0|0|connection timed out after <ms> ms` (connect/TLS
+/// deadline). Those local deadlines are not transient provider faults: retrying
+/// the same request with the same timeout cannot succeed, so the app layer
+/// treats them as terminal for the page and lets the run-level circuit breaker
+/// stop a systemic outage.
+///
+/// Provider-side HTTP 408 / gateway timeouts keep their non-zero status (or a
+/// different detail) and remain retryable through the existing policy.
+pub fn provider_failure_local_timeout_kind(message : String) -> String? {
+  let parts : Array[StringView] = message.split("|").collect()
+  if parts.length() < 4 {
+    return None
+  }
+  match RetryClass::from_token(parts[0].to_owned()) {
+    RetryableTimeout => ()
+    _ => return None
+  }
+  match parse_non_negative_i64(parts[1]) {
+    Some(0L) => ()
+    _ => return None
+  }
+  let detail = parts[3].to_owned()
+  if detail.has_prefix("request timed out after ") {
+    Some("response-timeout")
+  } else if detail.has_prefix("connection timed out after ") {
+    Some("connect-timeout")
+  } else {
+    None
+  }
+}
+
+///|
+/// Whether this frozen provider failure encoding is a local deadline timeout
+/// that must not be retried with the same timeout.
+pub fn provider_failure_is_local_timeout(message : String) -> Bool {
+  provider_failure_local_timeout_kind(message) is Some(_)
+}
+
+///|
 /// Retry budget and backoff shape for one provider attempt sequence.
 ///
 /// Defaults follow architecture §8.1: at most 3 attempts (1 initial + 2

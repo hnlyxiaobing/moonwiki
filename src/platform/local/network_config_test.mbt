@@ -18,7 +18,8 @@ test "valid https base URL is accepted with deterministic defaults" {
   debug_inspect(config.proxy(), content="None")
   debug_inspect(config.ca_bundle(), content="None")
   debug_inspect(config.api_key_env(), content="None")
-  inspect(config.timeout_ms(), content="30000")
+  inspect(config.timeout_ms(), content="300000")
+  inspect(config.connect_timeout_ms(), content="15000")
   assert_false(config.has_proxy_password())
 }
 
@@ -138,6 +139,30 @@ test "timeout must be positive and bounded" {
     Err(error) => fail("unexpected error: " + error.message())
   }
   inspect(updated.timeout_ms(), content="5000")
+}
+
+///|
+test "connect timeout is validated independently and defaults to 15 seconds" {
+  let config = config_or_fail("https://api.example.com")
+  inspect(config.connect_timeout_ms(), content="15000")
+  match config.with_connect_timeout_ms(0) {
+    Ok(_) => fail("zero connect timeout must be rejected")
+    Err(error) =>
+      assert_true(error is @local.InvalidConnectTimeout(0), msg=error.message())
+  }
+  match config.with_connect_timeout_ms(600001) {
+    Ok(_) => fail("connect timeout above the cap must be rejected")
+    Err(error) =>
+      assert_true(
+        error is @local.InvalidConnectTimeout(600001),
+        msg=error.message(),
+      )
+  }
+  let updated = match config.with_connect_timeout_ms(7500) {
+    Ok(config) => config
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+  inspect(updated.connect_timeout_ms(), content="7500")
 }
 
 ///|

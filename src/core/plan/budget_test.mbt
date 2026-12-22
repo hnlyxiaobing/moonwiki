@@ -172,3 +172,34 @@ test "estimate_cost_cents: zero price yields zero" {
   let cost = @plan.estimate_cost_cents(500, 0.0)
   assert_true(cost == 0, msg="expected 0, got " + cost.to_string())
 }
+
+///|
+test "estimate_attempt_reserve_tokens: prompt chars/4 + output + safety" {
+  // 10 000 prompt chars -> 2500 input tokens + 64 safety + 8192 output = 10756
+  let reserve = @plan.estimate_attempt_reserve_tokens(10_000L, 8_192L)
+  assert_eq(reserve, 10_756L)
+  // Empty prompt still carries the small safety margin; negative output clamps.
+  assert_eq(@plan.estimate_attempt_reserve_tokens(0L, 0L), 64L)
+  assert_eq(@plan.estimate_attempt_reserve_tokens(0L, -10L), 64L)
+}
+
+///|
+test "estimate_attempt_reserve_tokens: large package proxy does not equal prompt reserve" {
+  // A package-byte proxy of ~250 000 tokens for a small prompt with 8192 output
+  // must stay in the request-level ~20k range instead of the planner estimate.
+  match one_file_snapshot("src/main.mbt", 1_001_764) {
+    Ok(snap) => {
+      let root = parse_root("src")
+      let planner = @plan.estimate_tokens(snap, root, @plan.CorePackage, 4.0)
+      assert_eq(planner, 250_441L)
+      // 50 000 prompt chars -> 12 500 + 64 + 8192 = 20 756
+      let attempt = @plan.estimate_attempt_reserve_tokens(50_000L, 8_192L)
+      assert_eq(attempt, 20_756L)
+      assert_true(
+        attempt < 50_000L && attempt < planner,
+        msg="attempt reserve must reflect the prompt, not package bytes",
+      )
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}

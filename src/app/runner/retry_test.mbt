@@ -245,3 +245,46 @@ test "RetryPolicy jitter is deterministic and bounded" {
     msg="cap not exceeded for another id",
   )
 }
+
+///|
+test "ADR-037 local deadline timeout encodings are detected without retrying" {
+  assert_true(
+    @runner.provider_failure_is_local_timeout(
+      "retryable_timeout|0|0|request timed out after 300000 ms",
+    ),
+    msg="response deadline timeout is local",
+  )
+  assert_true(
+    @runner.provider_failure_is_local_timeout(
+      "retryable_timeout|0|0|connection timed out after 15000 ms",
+    ),
+    msg="connect deadline timeout is local",
+  )
+  assert_eq(
+    @runner.provider_failure_local_timeout_kind(
+      "retryable_timeout|0|0|request timed out after 300000 ms",
+    ),
+    Some("response-timeout"),
+  )
+  assert_eq(
+    @runner.provider_failure_local_timeout_kind(
+      "retryable_timeout|0|0|connection timed out after 15000 ms",
+    ),
+    Some("connect-timeout"),
+  )
+  assert_false(
+    @runner.provider_failure_is_local_timeout(
+      "retryable_timeout|408|0|timed out",
+    ),
+    msg="provider 408 timeout stays retryable",
+  )
+  assert_false(
+    @runner.provider_failure_is_local_timeout(
+      "retryable_timeout|0|0|upstream idle timeout",
+    ),
+    msg="unknown detail stays provider-side",
+  )
+  assert_false(
+    @runner.provider_failure_is_local_timeout("not-a-provider-failure"),
+  )
+}

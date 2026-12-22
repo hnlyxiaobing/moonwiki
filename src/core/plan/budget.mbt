@@ -58,6 +58,34 @@ pub fn estimate_tokens(
 }
 
 ///|
+/// Small safety margin added to a per-attempt input estimate.
+pub const ATTEMPT_RESERVE_SAFETY_TOKENS : Int64 = 64L
+
+///|
+/// Estimate input tokens for one actual model prompt from its character
+/// count (`chars / 4 + 64`), matching the existing bounded editorial planner
+/// estimate. Pure and deterministic.
+pub fn estimate_prompt_tokens(prompt_chars : Int64) -> Int64 {
+  let chars = if prompt_chars < 0L { 0L } else { prompt_chars }
+  chars / 4L + ATTEMPT_RESERVE_SAFETY_TOKENS
+}
+
+///|
+/// Estimate the worst-case token reservation for one model attempt from the
+/// actual constructed prompt size and the request's output-token ceiling.
+///
+/// This is intentionally separate from the planner's package-byte proxy score
+/// (`estimate_tokens`): the attempt reservation must reflect the real prompt
+/// plus requested output budget, not the whole package directory.
+pub fn estimate_attempt_reserve_tokens(
+  prompt_chars : Int64,
+  output_tokens : Int64,
+) -> Int64 {
+  let output = if output_tokens < 0L { 0L } else { output_tokens }
+  estimate_prompt_tokens(prompt_chars) + output
+}
+
+///|
 /// Convert a token count into cost cents at the supplied per-1k-token
 /// price (dollars). Returns `ceil(tokens / 1000 * price_per_1k * 100)`,
 /// so fractional cents are always rounded up and the result is an

@@ -430,6 +430,11 @@ pub(all) struct GenerateOptions {
   /// Thin-package max eligible bytes (ADR-013): `0` uses the built-in default
   /// `4096`; valid range `4096..=65536`.
   thin_max_bytes : Int64
+  /// Effective response/header/generation timeout in ms (ADR-037) used only
+  /// for diagnostics/circuit-breaker warnings; the transport receives the
+  /// same value through the trusted assembly. `0` resolves to the default
+  /// 300 000 ms.
+  response_timeout_ms : Int32
 }
 
 ///|
@@ -478,6 +483,7 @@ pub fn GenerateOptions::default(
     min_source_citation_ratio_bps: 6_000,
     thin_max_files: 0,
     thin_max_bytes: 0L,
+    response_timeout_ms: 300_000,
   }
 }
 

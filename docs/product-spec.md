@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.11（受控基线，替代 v1.10） |
+| 文档版本 | v1.12（受控基线，替代 v1.11） |
 | 更新日期 | 2026-12-22 |
-| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`，不改变本基线条款与版本） |
+| 变更依据 | ADR-001～ADR-037（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；默认生成器仍 `llm`、无并发开关） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.11；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.12；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -317,7 +317,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
 | `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
 | `--dry-run` / `--force` / `--no-cache` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / 传入后同时关闭用户级模型响应缓存与确定性编译缓存（缓存默认开启，命中不重复计费）/ NDJSON 机器输出 / 关闭状态行 / 详细日志 |
-| `--timeout-ms` / `--api-version` / `--deployment` | 默认 | 请求超时与 Azure 部署参数 |
+| `--timeout-ms` / `--api-version` / `--deployment` | 默认 300000 / 默认 | 响应/头/生成超时（ms，1..600000）；优先级 CLI > 用户配置 `model.response_timeout_ms` > 默认 300000；连接/TLS 超时默认 15000 且不超过响应超时；非法值/越界 exit 2；启动行输出 effective timeout 与模型画像 |
 
 ### 6.3 使用示例
 
@@ -382,7 +382,7 @@ mw search "请求如何进入 handler" --json
 | 来源 | 允许设置 | 说明 |
 |---|---|---|
 | CLI flags | 全部参数，优先级最高 | 仓库配置不能放宽安全默认值 |
-| 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值；`model.max_output_tokens` 声明 provider 真实输出上限（256..16384） |
+| 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` / `model.response_timeout_ms` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值；`model.max_output_tokens` 声明 provider 真实输出上限（256..16384）；`model.response_timeout_ms` 声明响应/生成超时（1..600000 ms，默认 300000；显式 `--timeout-ms` 优先） |
 | 仓库内 `.moonwiki.toml`（不可信输入） | 安全白名单键（见下） | `provider`/`model`/`base_url`/`api_key_env`/proxy/CA/pricing 等禁止键被忽略并告警；`mw config set` 写入被拒绝（exit 2） |
 | 用户维护价格表 `.moonwiki/pricing.toml`（独立可信文件，可显式 `--pricing-path`） | `[models."<model>"]` 的 `input_usd_per_million` / `output_usd_per_million` | 由 `mw config pricing init/set/list` 管理；仓库 `.moonwiki.toml` 中的 pricing 键永不接受 |
 | 环境变量 | `model.token_env` 指定的模型凭据；`--token-env` / `--source-token-env` 指定的源凭据 | 只在内存使用，不进入 URL、argv、日志、缓存键或报告 |
@@ -629,6 +629,8 @@ output_usd_per_million = 0.0
 - `--max-cost` 是按用户价格表与本地 usage 计算的**估算硬限制**，不是 provider 真实账单保证（SPEC-8）。
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
 - 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。compact 预算下的有效完整性下限与 `validate --strict` 同口径（ADR-027），不改变未知能力回退与恢复回合数。
+- 请求级预算预留（ADR-037）：每次模型 attempt 的 `reserve(worst_case)` 按实际构造 prompt 字符数估算（`chars/4 + 64` 安全余量）加请求输出 token 上限计算，不直接使用 planner 的整包字节代理估算；planner 估算仅用于规划/收缩/排序。失败/取消无 usage 仍按该请求级预留记 `unknown_*`。
+- 超时与重试（ADR-037）：连接/TLS 超时默认 15000 ms、响应/头/生成超时默认 300000 ms（可由可信用户配置或 `--timeout-ms` 覆盖）；本地 deadline 超时不得以相同 timeout 原样重试，provider 408/429/5xx 保持退避重试；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警（含实际超时、模型名、建议修复），剩余页面不再调用模型；不启用模型并发。
 - 编辑规划成本（ADR-023）：`--planning llm` 每次运行最多 1 次规划模型调用，同样先 reserve/settle、计入 `--max-tokens/--max-cost` 与 `usage_accounting.unknown_*`；预算不足/提供方失败回退确定性计划并告警；`--dry-run` 与 deterministic 模式不产生规划调用。
 - 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 

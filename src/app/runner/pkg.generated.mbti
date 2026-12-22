@@ -34,6 +34,10 @@ pub fn plan_recovery(RecoveryEvidence) -> RecoveryAction
 
 pub fn plan_state_gate(StateHealth) -> StateGate
 
+pub fn provider_failure_is_local_timeout(String) -> Bool
+
+pub fn provider_failure_local_timeout_kind(String) -> String?
+
 pub fn snapshot_has_source(@model.Snapshot) -> Bool
 
 pub let state_file_relative : String

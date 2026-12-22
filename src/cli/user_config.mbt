@@ -26,6 +26,7 @@ pub const USER_CONFIG_RELATIVE : String = ".moonwiki/config.toml"
 /// environment variable NAME, never a credential value.
 let user_config_keys : Array[String] = [
   "model.provider", "model.model", "model.base_url", "model.token_env", "model.max_output_tokens",
+  "model.response_timeout_ms",
 ]
 
 ///|
@@ -80,6 +81,7 @@ pub struct UserConfig {
   base_url : String?
   token_env : String?
   max_output_tokens : String?
+  response_timeout_ms : String?
   warnings : Array[String]
 }
 
@@ -93,6 +95,7 @@ pub fn empty_user_config() -> UserConfig {
     base_url: None,
     token_env: None,
     max_output_tokens: None,
+    response_timeout_ms: None,
     warnings: [],
   }
 }
@@ -146,6 +149,7 @@ pub fn[FS : FileSystem] load_user_config(fs : FS) -> UserConfig {
     base_url: user_get(text, "base_url"),
     token_env: user_get(text, "token_env"),
     max_output_tokens: user_get(text, "max_output_tokens"),
+    response_timeout_ms: user_get(text, "response_timeout_ms"),
     warnings: [],
   }
 }
@@ -228,7 +232,22 @@ pub fn apply_user_config_to_generate_flags(
       }
     None => out.cfg_model_max_output_tokens
   }
-  { ..out, token_env, token_env_explicit, cfg_model_max_output_tokens, }
+  let cfg_model_response_timeout_ms = match cfg.response_timeout_ms {
+    Some(v) =>
+      if v.length() > 0 {
+        Some(v)
+      } else {
+        out.cfg_model_response_timeout_ms
+      }
+    None => out.cfg_model_response_timeout_ms
+  }
+  {
+    ..out,
+    token_env,
+    token_env_explicit,
+    cfg_model_max_output_tokens,
+    cfg_model_response_timeout_ms,
+  }
 }
 
 ///|
@@ -270,7 +289,22 @@ pub fn apply_user_config_to_update_flags(
       }
     None => out.cfg_model_max_output_tokens
   }
-  { ..out, token_env, token_env_explicit, cfg_model_max_output_tokens, }
+  let cfg_model_response_timeout_ms = match cfg.response_timeout_ms {
+    Some(v) =>
+      if v.length() > 0 {
+        Some(v)
+      } else {
+        out.cfg_model_response_timeout_ms
+      }
+    None => out.cfg_model_response_timeout_ms
+  }
+  {
+    ..out,
+    token_env,
+    token_env_explicit,
+    cfg_model_max_output_tokens,
+    cfg_model_response_timeout_ms,
+  }
 }
 
 ///|
@@ -342,6 +376,7 @@ pub fn[FS : FileSystem] run_config_user(
       ("model.base_url", cfg.base_url),
       ("model.token_env", cfg.token_env),
       ("model.max_output_tokens", cfg.max_output_tokens),
+      ("model.response_timeout_ms", cfg.response_timeout_ms),
     ]
     if f.json {
       let pairs : Array[(String, String)] = [
@@ -466,6 +501,25 @@ pub fn[FS : FileSystem] run_config_user(
       Err(_) => {
         let c = ArgError(
           "model.max_output_tokens must be an integer in [256, 16384]",
+        )
+        report_outcome(c, io)
+        return c
+      }
+    }
+  }
+  if k == "model.response_timeout_ms" {
+    match parse_int32(v) {
+      Ok(ms) =>
+        if ms < 1 || ms > 600_000 {
+          let c = ArgError(
+            "model.response_timeout_ms must be an integer in [1, 600000]",
+          )
+          report_outcome(c, io)
+          return c
+        }
+      Err(_) => {
+        let c = ArgError(
+          "model.response_timeout_ms must be an integer in [1, 600000]",
         )
         report_outcome(c, io)
         return c

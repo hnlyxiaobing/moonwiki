@@ -372,6 +372,10 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  // Run-level infrastructure circuit breaker (ADR-037): track consecutive
+  // same-category infrastructure failures and stop remaining model pages when
+  // the threshold is reached before any successful model page.
+  let breaker = ModelCircuitBreaker::make()
   // Two-phase synthesis summaries keyed by canonical page id; only accepted
   // pages contribute and the scheduler guarantees module pages run first.
   let module_summaries : Array[(String, String)] = []
@@ -558,6 +562,19 @@ pub fn[
           }
         }
       }
+      if breaker.is_open() {
+        let _ = scheduler.dag().mark_settled(node_id)
+        pages.push(
+          failed_page(page_plan, "skipped: model circuit breaker open"),
+        )
+        breaker.on_skipped_page()
+        emit_progress(
+          services.progress,
+          run_event("page.failed", options.run_id, seq[0], page_identity),
+        )
+        seq[0] = seq[0] + 1
+        continue
+      }
       let reserve_id_base = options.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
@@ -716,6 +733,7 @@ pub fn[
         }
         PageBudgetExhausted(msg) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           pages.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
@@ -725,10 +743,11 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        PageModelFailed(msg) => {
+        PageModelFailed(msg, category) => {
           let _ = scheduler.dag().mark_settled(node_id)
           warnings.push(root_str + ": " + msg)
           pages.push(failed_page(page_plan, msg))
+          breaker.on_model_failure(category)
           emit_progress(
             services.progress,
             run_event("page.failed", options.run_id, seq[0], page_identity),
@@ -738,6 +757,9 @@ pub fn[
         }
         PageWithheld(reason, processed_opt) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          // A completed model call that failed validation is not an
+          // infrastructure outage; reset the consecutive-failure streak.
+          breaker.on_non_infrastructure()
           match processed_opt {
             Some(processed) => {
               warnings.push(
@@ -773,6 +795,7 @@ pub fn[
           continue
         }
       }
+      breaker.on_accepted_page()
       if !(options.generator is @document.GeneratorMode::Llm) {
         let det_blocks = run.deterministic_blocks
         let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
@@ -853,6 +876,25 @@ pub fn[
     }
   }
 
+  let response_timeout_ms = if options.response_timeout_ms > 0 {
+    options.response_timeout_ms
+  } else {
+    300_000
+  }
+  let connect_timeout_ms = if response_timeout_ms < 15_000 {
+    response_timeout_ms
+  } else {
+    15_000
+  }
+  match
+    breaker.aggregate_warning(
+      options.model_name,
+      response_timeout_ms,
+      connect_timeout_ms,
+    ) {
+    Some(warning) => warnings.push(warning)
+    None => ()
+  }
   let failed_count = count_failures(pages)
   let partial = cancelled_run || failed_count > 0 || cost_capped
   emit_progress(

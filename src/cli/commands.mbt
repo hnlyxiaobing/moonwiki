@@ -150,6 +150,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
     cfg_model_max_output_tokens: None,
+    cfg_model_response_timeout_ms: None,
     price_per_1k: None,
   }
 }
@@ -221,6 +222,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
     cfg_model_max_output_tokens: None,
+    cfg_model_response_timeout_ms: None,
     price_per_1k: None,
   }
 }
@@ -661,6 +663,10 @@ fn build_generate_options_for_source(
     Ok(value) => value
     Err(message) => return Err(ArgError(message))
   }
+  let response_timeout_ms = match effective_generate_timeout_ms(f) {
+    Ok(value) => value
+    Err(message) => return Err(ArgError(message))
+  }
   let base = @session.GenerateOptions::default(
     run_id,
     source,
@@ -675,6 +681,7 @@ fn build_generate_options_for_source(
     dry_run: f.dry_run,
     strict_quality: f.strict_quality,
     min_source_citation_ratio_bps,
+    response_timeout_ms,
     tool_version: "moonwiki " + CLI_VERSION,
     max_deep_packages: match f.cfg_max_deep_packages {
       Some(v) => if v > 0 { v } else { 8 }
@@ -1139,6 +1146,12 @@ pub fn[
   }
   // Startup feedback (plan G1): the first human status line goes out before
   // any blocking I/O (this includes the snapshot stage of a dry run).
+  let startup_model = resolve_model(f.model)
+  let effective_timeout_ms = match effective_generate_timeout_ms(f) {
+    Ok(ms) => ms
+    Err(_) => @session.default_response_timeout_ms()
+  }
+  emit_model_timeout_preflight_warning(startup_model, effective_timeout_ms, io)
   if !f.json && !f.no_progress {
     match f.source {
       Some(root) => {
@@ -1157,7 +1170,9 @@ pub fn[
           ", out=" +
           f.out +
           ", model=" +
-          resolve_model(f.model) +
+          startup_model +
+          ", " +
+          model_timeout_status_fields(startup_model, effective_timeout_ms) +
           ", run_id=moonwiki-cli)" +
           elapsed_part,
         )
@@ -1280,6 +1295,14 @@ pub fn[
     Some(c) => Some((c.now_ms)())
     None => None
   }
+  let update_startup_model = resolve_model(f.model)
+  let update_timeout_ms = match effective_update_timeout_ms(f) {
+    Ok(ms) => ms
+    Err(_) => @session.default_response_timeout_ms()
+  }
+  emit_model_timeout_preflight_warning(
+    update_startup_model, update_timeout_ms, io,
+  )
   warn_page_cap_and_scope(generate_flags_of_update(f), io)
   let base = match
     build_generate_options(
@@ -1512,6 +1535,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     cfg_thin_max_files: f.cfg_thin_max_files,
     cfg_thin_max_bytes: f.cfg_thin_max_bytes,
     cfg_model_max_output_tokens: f.cfg_model_max_output_tokens,
+    cfg_model_response_timeout_ms: f.cfg_model_response_timeout_ms,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1583,6 +1607,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     cfg_thin_max_files: f.cfg_thin_max_files,
     cfg_thin_max_bytes: f.cfg_thin_max_bytes,
     cfg_model_max_output_tokens: f.cfg_model_max_output_tokens,
+    cfg_model_response_timeout_ms: f.cfg_model_response_timeout_ms,
     price_per_1k: f.price_per_1k,
   }
 }
@@ -1679,7 +1704,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --json              machine-parseable NDJSON output (stdout)")
   io.err("  --verbose           verbose diagnostics (stderr)")
   io.err("  --no-progress       suppress human progress status lines")
-  io.err("  --timeout-ms <ms>   HTTP request timeout (default: platform 30s)")
+  io.err(
+    "  --timeout-ms <ms>   HTTP response timeout in ms (default: 300000; connect/TLS timeout 15000)",
+  )
   io.err(
     "  --max-output-tokens <n>  per-page model output budget override (default: contract-derived; max 16384; configure model.max_output_tokens in user config for provider capability)",
   )

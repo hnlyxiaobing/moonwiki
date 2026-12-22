@@ -258,3 +258,88 @@ test "ADR-022 --strict-quality is parsed for generate and update" {
     _ => abort("expected generate flags")
   }
 }
+
+///|
+test "ADR-037 model.response_timeout_ms is a trusted additive key" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let ok = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.response_timeout_ms", "120000",
+    ]),
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(ok) == 0, msg="timeout key is settable")
+  let cfg = @cli.load_user_config_fake(fs)
+  assert_true(
+    cfg.response_timeout_ms == Some("120000"),
+    msg="user config carries the response timeout",
+  )
+  let filled = @cli.apply_user_config_to_generate_flags(
+    uc_must_generate(["mw", "generate", "."]),
+    cfg,
+  )
+  assert_true(
+    filled.cfg_model_response_timeout_ms == Some("120000"),
+    msg="generate flags receive the trusted timeout",
+  )
+  let updated = @cli.apply_user_config_to_update_flags(
+    match @cli.parse_args(["mw", "update", "."]) {
+      Ok(@cli.Command::Update(f)) => f
+      _ => abort("expected Update")
+    },
+    cfg,
+  )
+  assert_true(
+    updated.cfg_model_response_timeout_ms == Some("120000"),
+    msg="update flags receive the trusted timeout",
+  )
+  assert_true(
+    @cli.parse_args([
+      "mw", "config", "set", "--user", "model.response_timeout_ms", "0",
+    ])
+    is Ok(_),
+    msg="parse itself stays lexical",
+  )
+  let (io_bad, _ob, err_bad) = @cli.capturing_stdio()
+  let bad = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.response_timeout_ms", "0",
+    ]),
+    fs,
+    io_bad,
+  )
+  assert_true(
+    @cli.exit_code_of(bad) == 2,
+    msg="out-of-range response timeout is rejected with exit 2",
+  )
+  assert_true(
+    uc_any_contains(err_bad, "model.response_timeout_ms"),
+    msg="error names the trusted key",
+  )
+  let (io_big, _obig, _ebig) = @cli.capturing_stdio()
+  let too_big = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.response_timeout_ms", "600001",
+    ]),
+    fs,
+    io_big,
+  )
+  assert_true(
+    @cli.exit_code_of(too_big) == 2,
+    msg="timeout above the platform cap is rejected",
+  )
+  let (io_text, _ot, _et) = @cli.capturing_stdio()
+  let not_int = @cli.run_config_fake(
+    uc_must_config([
+      "mw", "config", "set", "--user", "model.response_timeout_ms", "soon",
+    ]),
+    fs,
+    io_text,
+  )
+  assert_true(
+    @cli.exit_code_of(not_int) == 2,
+    msg="non-integer response timeout is rejected",
+  )
+}

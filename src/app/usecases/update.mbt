@@ -279,6 +279,7 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  let breaker = ModelCircuitBreaker::make()
   // Shared run-event sequence counter (continues from the context-phase
   // metrics emitted above).
   let retry_policy = @runner.RetryPolicy::default()
@@ -471,6 +472,19 @@ pub fn[
           }
         }
       }
+      if breaker.is_open() {
+        let _ = scheduler.dag().mark_settled(node_id)
+        regenerated.push(
+          failed_page(page_plan, "skipped: model circuit breaker open"),
+        )
+        breaker.on_skipped_page()
+        emit_progress(
+          services.progress,
+          run_event("page.failed", base.run_id, seq[0], page_identity),
+        )
+        seq[0] = seq[0] + 1
+        continue
+      }
       let reserve_id_base = base.run_id + ":" + node_id.id()
       let phase_context = phase_context_for_page(
         page_plan, module_summaries, architecture_summaries, graph,
@@ -537,6 +551,7 @@ pub fn[
         }
         PageBudgetExhausted(msg) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
           regenerated.push(failed_page(page_plan, "budget exhausted"))
           emit_progress(
@@ -546,10 +561,11 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        PageModelFailed(msg) => {
+        PageModelFailed(msg, category) => {
           let _ = scheduler.dag().mark_settled(node_id)
           warnings.push(root_str + ": " + msg)
           regenerated.push(failed_page(page_plan, msg))
+          breaker.on_model_failure(category)
           emit_progress(
             services.progress,
             run_event("page.failed", base.run_id, seq[0], page_identity),
@@ -559,6 +575,7 @@ pub fn[
         }
         PageWithheld(reason, processed_opt) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_non_infrastructure()
           match processed_opt {
             Some(processed) => {
               warnings.push(
@@ -588,6 +605,7 @@ pub fn[
           continue
         }
       }
+      breaker.on_accepted_page()
       if !(base.generator is @document.GeneratorMode::Llm) {
         let det_blocks = run.deterministic_blocks
         let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
@@ -668,6 +686,18 @@ pub fn[
     }
   }
 
+  let (response_timeout_ms, connect_timeout_ms) = circuit_breaker_display_timeouts(
+    base,
+  )
+  match
+    breaker.aggregate_warning(
+      base.model_name,
+      response_timeout_ms,
+      connect_timeout_ms,
+    ) {
+    Some(warning) => warnings.push(warning)
+    None => ()
+  }
   let failed_count = count_failures(regenerated)
   let partial = cancelled_run || failed_count > 0 || cost_capped
 
@@ -2354,6 +2384,7 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  let breaker = ModelCircuitBreaker::make()
   // Aggregate sensitive-scan findings across every regenerated page's scoped
   // scan (each page's evidence scope is sanitized before its model request).
   let mut sensitive_stats = SensitiveScanStats::{
@@ -2608,6 +2639,21 @@ pub fn[
       let diagram_source = structure_diagram_for_page(
         graph, context_cache, page_plan, plan_result,
       )
+      if breaker.is_open() {
+        let _ = scheduler.dag().mark_settled(node_id)
+        regenerated.push(
+          failed_page(page_plan, "skipped: model circuit breaker open"),
+        )
+        failed.push(page_id)
+        outcomes.push(incomplete_outcome(page_id, "failed", prov))
+        breaker.on_skipped_page()
+        emit_progress(
+          services.progress,
+          run_event("page.failed", base.run_id, seq[0], page_id),
+        )
+        seq[0] = seq[0] + 1
+        continue
+      }
       let reserve_id_base = base.run_id + ":" + node_id.id()
       // `page.start` before the blocking model call (§7.2).
       emit_progress(
@@ -2667,6 +2713,7 @@ pub fn[
         }
         PageBudgetExhausted(msg) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
@@ -2677,8 +2724,9 @@ pub fn[
           seq[0] = seq[0] + 1
           continue
         }
-        PageModelFailed(msg) => {
+        PageModelFailed(msg, category) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_model_failure(category)
           warnings.push(page_id + ": " + msg)
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
@@ -2691,6 +2739,7 @@ pub fn[
         }
         PageWithheld(reason, processed_opt) => {
           let _ = scheduler.dag().mark_settled(node_id)
+          breaker.on_non_infrastructure()
           match processed_opt {
             Some(processed) => {
               warnings.push(
@@ -2724,6 +2773,7 @@ pub fn[
           continue
         }
       }
+      breaker.on_accepted_page()
       if !(base.generator is @document.GeneratorMode::Llm) {
         let det_blocks = run.deterministic_blocks
         let model_blocks = if det_blocks == 0 && run.model_blocks == 0 {
@@ -2813,6 +2863,18 @@ pub fn[
       )
       seq[0] = seq[0] + 1
     }
+  }
+  let (response_timeout_ms, connect_timeout_ms) = circuit_breaker_display_timeouts(
+    base,
+  )
+  match
+    breaker.aggregate_warning(
+      base.model_name,
+      response_timeout_ms,
+      connect_timeout_ms,
+    ) {
+    Some(warning) => warnings.push(warning)
+    None => ()
   }
   // Pages never attempted (blocked / cancelled) stay pending; the next run
   // retries them (architecture section 6.2 rule 6).

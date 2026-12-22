@@ -603,14 +603,19 @@ fn[
         diagram_source, all_ids, "request-build-failed", 0L, 0L,
       )
   }
+  let reserve_tokens = model_request_reserve_tokens(request)
+  let reserve_cost = model_request_reserve_cost(
+    reserve_tokens,
+    options.price_per_1k,
+  )
   let attempt = model_attempt_with_retry(
     services,
     retry_policy,
     ledger,
     request,
     reserve_id_base + ":slots",
-    page_plan.token_estimate(),
-    page_plan.cost_estimate_cents(),
+    reserve_tokens,
+    reserve_cost,
     options.price_per_1k,
     options.run_id,
     page_plan.page_identity(),
@@ -632,6 +637,15 @@ fn[
     Ok(resp) => {
       total_input = total_input + resp.usage().input_tokens().to_int64()
       total_output = total_output + resp.usage().output_tokens().to_int64()
+      if resp.usage().output_tokens() > output_tokens {
+        warnings.push(
+          page_plan.page_identity() +
+          ": provider output_tokens " +
+          resp.usage().output_tokens().to_string() +
+          " exceeded requested max_output_tokens " +
+          output_tokens.to_string(),
+        )
+      }
       let truncated = resp.finish_reason() is @spi.FinishReason::Length
       let response_text = resp.text()
       if truncated || response_text.length() > HYBRID_MAX_RESPONSE_CHARS {
@@ -658,14 +672,19 @@ fn[
               diagram_source, all_ids, reason, total_input, total_output,
             )
         }
+        let retry_reserve_tokens = model_request_reserve_tokens(retry_request)
+        let retry_reserve_cost = model_request_reserve_cost(
+          retry_reserve_tokens,
+          options.price_per_1k,
+        )
         let retry = model_attempt_with_retry(
           services,
           retry_policy,
           ledger,
           retry_request,
           reserve_id_base + ":slots-reduced",
-          page_plan.token_estimate(),
-          page_plan.cost_estimate_cents(),
+          retry_reserve_tokens,
+          retry_reserve_cost,
           options.price_per_1k,
           options.run_id,
           page_plan.page_identity(),
@@ -688,6 +707,15 @@ fn[
             total_input = total_input + resp2.usage().input_tokens().to_int64()
             total_output = total_output +
               resp2.usage().output_tokens().to_int64()
+            if resp2.usage().output_tokens() > reduced_output {
+              warnings.push(
+                page_plan.page_identity() +
+                ": provider output_tokens " +
+                resp2.usage().output_tokens().to_string() +
+                " exceeded requested max_output_tokens " +
+                reduced_output.to_string(),
+              )
+            }
             if resp2.finish_reason() is @spi.FinishReason::Length ||
               resp2.text().length() > HYBRID_MAX_RESPONSE_CHARS {
               return hybrid_fallback_base(

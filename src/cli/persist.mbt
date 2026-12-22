@@ -468,6 +468,12 @@ pub fn[
   // Startup feedback (plan G1): the first human status line goes out before
   // any blocking I/O (workspace recovery, state read, remote clone, model
   // call). The source display is credential-free.
+  let startup_model = resolve_model(opts.model_name)
+  let effective_timeout_ms = match effective_generate_timeout_ms(f) {
+    Ok(ms) => ms
+    Err(_) => @session.default_response_timeout_ms()
+  }
+  emit_model_timeout_preflight_warning(startup_model, effective_timeout_ms, io)
   if progress_enabled(f) {
     io.status(
       "mw generate: starting (source=" +
@@ -475,7 +481,9 @@ pub fn[
       ", out=" +
       f.out +
       ", model=" +
-      resolve_model(opts.model_name) +
+      startup_model +
+      ", " +
+      model_timeout_status_fields(startup_model, effective_timeout_ms) +
       ", run_id=" +
       opts.run_id +
       ")",
@@ -1342,6 +1350,16 @@ pub fn[
   )
   // Startup feedback (plan G1): before any blocking I/O (recovery, state
   // read, remote clone, model call).
+  let update_startup_model = resolve_model(base.model_name)
+  let update_timeout_ms = match effective_update_timeout_ms(f) {
+    Ok(ms) => ms
+    Err(_) => @session.default_response_timeout_ms()
+  }
+  if !f.dry_run || scope_changed {
+    emit_model_timeout_preflight_warning(
+      update_startup_model, update_timeout_ms, io,
+    )
+  }
   if progress_enabled(gen_flags) {
     match f.source {
       Some(root) =>
@@ -1349,7 +1367,9 @@ pub fn[
           "mw update: starting (source=" +
           display_source(root) +
           ", out=wiki, model=" +
-          resolve_model(base.model_name) +
+          update_startup_model +
+          ", " +
+          model_timeout_status_fields(update_startup_model, update_timeout_ms) +
           ", run_id=" +
           base.run_id +
           ")",

@@ -289,6 +289,47 @@ test "loopback without a response times out as a retryable timeout" {
 }
 
 ///|
+test "connect timeout does not bound a response that arrives within the response timeout" {
+  let kind : Ref[String] = Ref("none")
+  run_fixture(async fn() {
+    with_loopback_server(
+      async fn(_request, _conn) {
+        @async.sleep(250)
+        // The server never gets to answer in this split-deadline probe.
+      },
+      async fn(port) {
+        let base = match loopback_config(port) {
+          Some(config) => config
+          None => return
+        }
+        let config = match base.with_timeout_ms(1000) {
+          Ok(config) => config
+          Err(_) => return
+        }
+        let config = match config.with_connect_timeout_ms(50) {
+          Ok(config) => config
+          Err(_) => return
+        }
+        let request = match loopback_request(loopback_url(port) + "/v1/chat") {
+          Some(request) => request
+          None => return
+        }
+        match send_http_async(config, request, None) {
+          Ok(_) => kind.val = "unexpected success"
+          Err(Timeout(ms)) => kind.val = "response-timeout:" + ms.to_string()
+          Err(ConnectTimeout(ms)) =>
+            kind.val = "connect-timeout:" + ms.to_string()
+          Err(error) => kind.val = "unexpected: " + error.message()
+        }
+      },
+    )
+  })
+  // The quick connect succeeds; the long server delay hits the response
+  // timeout, not the shorter connect deadline.
+  inspect(kind.val, content="response-timeout:1000")
+}
+
+///|
 test "loopback request is cancelled when the token flips mid-flight" {
   let kind : Ref[String] = Ref("none")
   run_fixture(async fn() {

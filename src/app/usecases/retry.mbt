@@ -108,6 +108,68 @@ fn failed_event_text(
 }
 
 ///|
+/// Coarse infrastructure failure category used by the run-level circuit
+/// breaker. Local deadline timeouts, upstream protocol closes and transport
+/// failures are systemic infrastructure signals; auth/request/budget/validation
+/// failures are not.
+fn model_failure_category(err : UseCaseError) -> String {
+  match err {
+    Spi(spi_err) =>
+      match spi_err {
+        @spi.SpiError::Provider(encoded) =>
+          match @runner.provider_failure_local_timeout_kind(encoded) {
+            Some(_) => "local-timeout"
+            None =>
+              match @runner.parse_provider_failure(encoded) {
+                @runner.RetryClass::FatalProtocol => "provider-protocol"
+                @runner.RetryClass::FatalTransport => "transport"
+                _ => "other"
+              }
+          }
+        _ => "other"
+      }
+    _ => "other"
+  }
+}
+
+///|
+/// Actionable aggregate warning emitted once when the run-level circuit
+/// breaker stops further model pages after repeated infrastructure failures.
+fn circuit_breaker_warning(
+  model : String,
+  response_timeout_ms : Int32,
+  connect_timeout_ms : Int32,
+  category : String,
+  failures : Int32,
+  skipped_pages : Int32,
+) -> String {
+  let suggestion = match category {
+    "local-timeout" =>
+      "Increase --timeout-ms or model.response_timeout_ms only if the model is genuinely slow; otherwise verify base_url reachability, proxy/CA settings and model availability before retrying."
+    "provider-protocol" =>
+      "The provider closed long responses; reduce --max-output-tokens, use a faster/more reliable model, or retry later."
+    "transport" =>
+      "Check base_url, proxy/CA and network reachability before retrying."
+    _ =>
+      "Check the provider endpoint, model id and network/proxy configuration before retrying."
+  }
+  "model circuit breaker open: " +
+  failures.to_string() +
+  " consecutive " +
+  category +
+  " failures with no successful model page; skipped " +
+  skipped_pages.to_string() +
+  " remaining page(s) without model calls (model=" +
+  model +
+  ", response_timeout_ms=" +
+  response_timeout_ms.to_string() +
+  ", connect_timeout_ms=" +
+  connect_timeout_ms.to_string() +
+  "). " +
+  suggestion
+}
+
+///|
 /// Classify a finish reason into a fixed content-free token (ADR-028).
 fn finish_reason_label(finish : @spi.FinishReason) -> String {
   match finish {
@@ -381,7 +443,18 @@ fn[
                 )
                 seq[0] = seq[0] + 1
                 let class = retry_class_of(err)
-                if !policy.should_retry(class) || attempt >= max_attempts {
+                // Local response/connect deadline timeouts are terminal for the
+                // page: retrying the identical request with the identical
+                // timeout cannot succeed. Provider-side 408/429/5xx keep the
+                // existing retry path (ADR-037).
+                let local_timeout = match err {
+                  Spi(@spi.SpiError::Provider(encoded)) =>
+                    @runner.provider_failure_is_local_timeout(encoded)
+                  _ => false
+                }
+                if !policy.should_retry(class) ||
+                  local_timeout ||
+                  attempt >= max_attempts {
                   let label = failure_class_label(err)
                   emit_progress(
                     services.progress,

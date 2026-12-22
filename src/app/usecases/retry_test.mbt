@@ -481,10 +481,11 @@ test "budget exhaustion is not retried and fails gracefully" {
       delays.push(ms)
     },
   )
-  // Cap allows page 1's reserve(s); after its 150-token settle the next page's
-  // reserve no longer fits, so the runner fails that page WITHOUT asking the
-  // model and without any backoff retry.
-  let opts = with_budget(base_options(), @runner.BudgetCaps::make(30L, 0L))
+  // Cap allows page 1's request-level reserve(s) (ADR-037: ~3161 tokens for
+  // the fixture prompt + 500 output + safety); after its 150-token settle the
+  // next page's reserve (150 + 3161 > 3300) no longer fits, so the runner
+  // fails that page WITHOUT asking the model and without any backoff retry.
+  let opts = with_budget(base_options(), @runner.BudgetCaps::make(3300L, 0L))
   let report = must(
     @usecases.generate(services, opts, @spi.FakeCancellationToken::make()),
     "budget exhausted",

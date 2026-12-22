@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.11（受控基线，替代 v2.10） |
+| 文档版本 | v2.12（受控基线，替代 v2.11） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-22 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.11 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.12 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`，不改变本基线条款与版本） |
+| 变更依据 | ADR-001～ADR-037（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留，默认生成器仍 `llm`、无并发开关） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -511,8 +511,9 @@ flowchart LR
 |---|---|---|
 | 调度 | PageSpec DAG；目标默认模型并发 4；磁盘枚举与 Git 操作独立上限 | **串行执行**；并发 4 被 G-MODEL 阻塞（ADR-019），无 `--concurrency` |
 | 背压 | 文件、chunk、HTTP、事件使用有界队列；不无上限常驻内存 | 契约保留；大仓库驻留内存未实测 |
-| 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留 | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
-| 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
+| 超时 | 连接/TLS 默认 15000 ms；响应/头/生成默认 300000 ms；`--timeout-ms` > 用户配置 `model.response_timeout_ms` > 默认；启动行输出 effective timeout/模型画像，短于推荐时预检告警 | 已实现（ADR-037，platform/local 两阶段 deadline + 纯模型画像；真实网络/模型表现 unverified） |
+| 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留；模型 attempt 预留按实际 prompt chars/4+64+请求输出上限，不直接取 planner 整包字节估算（ADR-037） | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0 |
+| 重试 | 仅 429、可重试 5xx、provider 408 等按分类重试；本地 response/connect deadline 超时不原样重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置/协议错误不重试 | 已实现（`app/runner/retry`）；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并跳过剩余模型页面（ADR-037，聚合告警含超时/模型/建议） |
 | 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024/ADR-027，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
 | 生成器模式 | `--generator llm|hybrid|deterministic`：hybrid 每页一次多槽位调用、逐槽位解析/回退、失败隔离、最多 1 次削减槽位重试、≥4 页且回退率 ≥5000 bps 自动降级确定性并写 warning；deterministic 零模型零预算零网络；`--generator llm` kill switch；三模式共享 PageIr/模板/渲染/审计/契约/发布 | 已离线实现（ADR-033 Phase 0–5，默认仍 `llm`）；ADR-035 预注册真实评测已执行（关键门槛失败/未验证），默认切换未批准（详见 project-status §4/§6） |
@@ -578,7 +579,7 @@ flowchart LR
 |---|---|---|---|
 | 输出语言、页数偏好、范围偏好 | 白名单字段允许，仍做值域限制 | 不允许（不属于 model.* 键） | 允许 |
 | include/exclude、filters | 只能进一步收窄安全范围 | 不允许 | 允许 |
-| provider、model、base_url、api_key_env、max_output_tokens | **默认不接受**（忽略并告警） | 允许（仅 `model.*` 五键；`max_output_tokens` 为 256..16384 可信能力声明） | 允许 |
+| provider、model、base_url、api_key_env、max_output_tokens、response_timeout_ms | **默认不接受**（忽略并告警） | 允许（仅 `model.*` 六键；`max_output_tokens` 256..16384 可信能力声明，`response_timeout_ms` 1..600000 可信超时） | 允许 |
 | proxy、no_proxy、CA、auth | **默认不接受** | 当前不保存网络键 | 仅显式 CLI/环境变量 |
 | 输出/缓存根、仓库上限放宽、关闭质量校验 | **不接受** | 不允许 | 仅显式参数，不可逃逸/关闭硬安全规则 |
 | pricing | **不接受** | 用户维护独立价格表文件 | 显式可信价格表路径 |

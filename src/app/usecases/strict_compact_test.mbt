@@ -141,6 +141,7 @@ fn compact_options(
     min_source_citation_ratio_bps: o.min_source_citation_ratio_bps,
     thin_max_files: o.thin_max_files,
     thin_max_bytes: o.thin_max_bytes,
+    response_timeout_ms: o.response_timeout_ms,
   }
 }
 

@@ -124,6 +124,7 @@ test "retry class tokens are frozen and only retryable classes retry" {
 test "error variants map onto retry classes" {
   let cases : Array[(@local.HttpError, @local.RetryClass)] = [
     (@local.Timeout(1500), @local.RetryableTimeout),
+    (@local.ConnectTimeout(15000), @local.RetryableTimeout),
     (@local.Transport("x"), @local.FatalTransport),
     (@local.Tls("x"), @local.FatalTransport),
     (@local.Protocol("x"), @local.FatalProtocol),
@@ -206,6 +207,10 @@ test "provider_message encodes each error variant with a redacted detail" {
   inspect(
     @local.Timeout(1500).provider_message(),
     content="retryable_timeout|0|0|request timed out after 1500 ms",
+  )
+  inspect(
+    @local.ConnectTimeout(15000).provider_message(),
+    content="retryable_timeout|0|0|connection timed out after 15000 ms",
   )
   inspect(
     @local.Transport("connection refused").provider_message(),

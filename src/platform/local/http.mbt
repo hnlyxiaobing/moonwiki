@@ -282,6 +282,8 @@ pub fn HttpResponse::describe(self : HttpResponse) -> String {
 pub(all) enum HttpError {
   /// The exchange exceeded `NetworkConfig::timeout_ms` (value in ms).
   Timeout(Int32)
+  /// The connect/TLS phase exceeded the shorter connect timeout (value in ms).
+  ConnectTimeout(Int32)
   /// A TCP/OS transport failure (connection refused, reset, DNS, ...).
   Transport(String)
   /// A TLS trust/handshake/stream failure.
@@ -301,6 +303,7 @@ pub(all) enum HttpError {
 pub fn HttpError::message(self : HttpError) -> String {
   match self {
     Timeout(ms) => "request timed out after " + ms.to_string() + " ms"
+    ConnectTimeout(ms) => "connection timed out after " + ms.to_string() + " ms"
     Transport(detail) => "transport error: " + detail
     Tls(detail) => "TLS error: " + detail
     Protocol(detail) => "HTTP protocol error: " + detail
@@ -402,6 +405,7 @@ pub fn classify_status(status : Int32) -> RetryClass {
 pub fn HttpError::retry_class(self : HttpError) -> RetryClass {
   match self {
     Timeout(_) => RetryableTimeout
+    ConnectTimeout(_) => RetryableTimeout
     Transport(_) => FatalTransport
     Tls(_) => FatalTransport
     Protocol(_) => FatalProtocol
@@ -567,6 +571,7 @@ priv struct RequestPlan {
   proxy : @http.Proxy?
   trust : @tls.TrustedRoot
   timeout_ms : Int32
+  connect_timeout_ms : Int32
 }
 
 ///|
@@ -632,6 +637,7 @@ fn prepare_plan(
     proxy,
     trust,
     timeout_ms: config.timeout_ms(),
+    connect_timeout_ms: config.connect_timeout_ms(),
   })
 }
 
@@ -674,13 +680,40 @@ async fn execute_plan(
 }
 
 ///|
-/// Perform exactly one exchange under the configured wall-clock timeout. A
-/// timeout cancels the in-flight request and surfaces as
-/// [`HttpError::Timeout`].
+/// Perform exactly one exchange under two layered deadlines: a shorter
+/// connect/TLS phase (`connect_timeout_ms`, capped by the response timeout)
+/// followed by the response/header/body deadline (`timeout_ms`). Each timeout
+/// cancels the in-flight work and surfaces as [`HttpError::ConnectTimeout`] or
+/// [`HttpError::Timeout`] so the caller can tell an unreachable endpoint from a
+/// slow generation.
 async fn attempt_with_timeout(
   plan : RequestPlan,
 ) -> Result[HttpResponse, HttpError] {
-  @async.with_timeout(plan.timeout_ms, async fn() { perform_request(plan) }) catch {
+  let connect_ms = if plan.connect_timeout_ms > 0 &&
+    plan.connect_timeout_ms < plan.timeout_ms {
+    plan.connect_timeout_ms
+  } else {
+    plan.timeout_ms
+  }
+  let connected = @async.with_timeout(connect_ms, async fn() {
+    connect_client(plan)
+  }) catch {
+    @async.TimeoutError => return Err(ConnectTimeout(connect_ms))
+    err =>
+      return Err(
+        Transport(
+          "request failed unexpectedly: " + sanitize_detail(err.to_string()),
+        ),
+      )
+  }
+  let client = match connected {
+    Ok(client) => client
+    Err(error) => return Err(error)
+  }
+  defer client.close()
+  @async.with_timeout(plan.timeout_ms, async fn() {
+    perform_exchange(plan, client)
+  }) catch {
     @async.TimeoutError => Err(Timeout(plan.timeout_ms))
     err =>
       Err(
@@ -692,9 +725,11 @@ async fn attempt_with_timeout(
 }
 
 ///|
-/// The actual HTTP exchange: connect, send headers/body, read the response.
-/// Every stage maps its failure onto a redacted [`HttpError`].
-async fn perform_request(plan : RequestPlan) -> Result[HttpResponse, HttpError] {
+/// Connect (TCP + TLS handshake) under the connect deadline. Every failure is
+/// mapped onto a redacted [`HttpError`].
+async fn connect_client(
+  plan : RequestPlan,
+) -> Result[@http.ClientConnection, HttpError] {
   let client = @http.ClientConnection(
     plan.origin,
     headers=plan.headers,
@@ -704,7 +739,16 @@ async fn perform_request(plan : RequestPlan) -> Result[HttpResponse, HttpError] 
     @os_error.OsError(kind, ..) => return Err(Transport(transport_reason(kind)))
     err => return Err(connect_reason(plan.is_https, err))
   }
-  defer client.close()
+  Ok(client)
+}
+
+///|
+/// Send headers/body and read the complete response under the response
+/// deadline. Every stage maps its failure onto a redacted [`HttpError`].
+async fn perform_exchange(
+  plan : RequestPlan,
+  client : @http.ClientConnection,
+) -> Result[HttpResponse, HttpError] {
   client.request(plan.http_method, plan.path) catch {
     _ => return Err(Protocol("could not write the HTTP request headers"))
   }

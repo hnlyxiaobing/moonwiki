@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-22）**：最新发布 **v0.1.9**（mooncakes + GitHub Releases 三平台归档）。main 含未发布 ADR-032～035：默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 并发 BLOCKED。限制与 `unverified` 清单以 [docs/project-status.md](docs/project-status.md) 为准。
+> **状态（2026-12-22）**：最新发布 **v0.1.9**（mooncakes + GitHub Releases 三平台归档）。main 含未发布 ADR-032～037（ADR-037：分层超时默认响应 300s/连接 15s、可信 `model.response_timeout_ms`、本地超时不原样重试与运行级熔断）；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 并发 BLOCKED。限制与 `unverified` 清单以 [docs/project-status.md](docs/project-status.md) 为准。
 
 ## 安装
 
@@ -42,7 +42,7 @@ mw generate . --dry-run                       # 只预览计划与估算，不�
 
 ## 配置与安全
 
-- 用户级可信配置 `~/.moonwiki/config.toml` 仅五键 `model.{provider,model,base_url,token_env,max_output_tokens}`（只存变量名）；CLI > 用户级 > 默认，无隐式默认模型。
+- 用户级可信配置 `~/.moonwiki/config.toml` 为六个 `model.*` 键 `model.{provider,model,base_url,token_env,max_output_tokens,response_timeout_ms}`（只存变量名；`response_timeout_ms` 1..600000，默认 300000；`--timeout-ms` 优先）；CLI > 用户级 > 默认，无隐式默认模型。
 - 仓库 `.moonwiki.toml` 不可信：仅 `project/repository/monorepo/quality/filters/planner` 安全白名单，只能收窄或提高门槛；provider/网络/凭据/价格键被忽略并告警。
 - 凭据：`--source-token-env` 只给远程 git，`--token-env` 只给模型；仅命令行显式 `--token-env` 可在省略 source 变量时回退 git 凭据；凭据不进 URL/argv/日志/缓存/报告。
 - 预算：`--max-tokens` / `--max-cost`（需 `.moonwiki/pricing.toml`）硬上限，80% 告警、100% 停止保留部分（exit 5）；无 usage 的失败/取消记 unknown；per-run ledger。

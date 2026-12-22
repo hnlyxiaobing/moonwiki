@@ -88,7 +88,7 @@ fn print_usage() -> Unit {
     "  --token-env NAME    env var NAME holding the credential (never the value)",
   )
   eprintln(
-    "  --timeout-ms N      live request timeout in ms (default: platform 30 s)",
+    "  --timeout-ms N      live request timeout in ms (default: 300000; connect/TLS 15000)",
   )
   eprintln(
     "  --json              emit machine-parseable output (always on for reports)",

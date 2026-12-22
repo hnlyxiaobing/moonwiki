@@ -56,6 +56,12 @@ pub fn dry_generate_flags(String) -> GenerateFlags
 
 pub fn dry_update_flags(String) -> UpdateFlags
 
+pub fn effective_generate_timeout_ms(GenerateFlags) -> Result[Int32, String]
+
+pub fn effective_update_timeout_ms(UpdateFlags) -> Result[Int32, String]
+
+pub fn emit_model_timeout_preflight_warning(String, Int32, Stdio) -> Unit
+
 pub fn emit_sensitive_verbose_line((Int32, Array[(String, Int32)])?, Stdio) -> Unit
 
 pub fn emit_warnings(Array[String], Bool, Stdio) -> Unit
@@ -105,6 +111,8 @@ pub fn load_user_config_fake(FakeFileSystem) -> UserConfig
 pub fn make_human_control((String) -> Unit, RunClock) -> @session.RunControl[HumanProgressSink, @spi.FakeCancellationToken]
 
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
+
+pub fn model_timeout_status_fields(String, Int32) -> String
 
 pub fn ndjson_of_event(@spi.RunEvent) -> String
 
@@ -391,6 +399,7 @@ pub struct GenerateFlags {
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
   cfg_model_max_output_tokens : String?
+  cfg_model_response_timeout_ms : String?
   price_per_1k : Double?
 }
 
@@ -556,6 +565,7 @@ pub struct UpdateFlags {
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
   cfg_model_max_output_tokens : String?
+  cfg_model_response_timeout_ms : String?
   price_per_1k : Double?
 }
 
@@ -567,6 +577,7 @@ pub struct UserConfig {
   base_url : String?
   token_env : String?
   max_output_tokens : String?
+  response_timeout_ms : String?
   warnings : Array[String]
 }
 

@@ -1,4 +1,4 @@
-# MoonWiki 决策索引（ADR-001～036）
+# MoonWiki 决策索引（ADR-001～037）
 
 一行一条；细节查 Git 历史（`git log -- docs/decisions.md`）。新决策只追加一行。
 
@@ -38,3 +38,4 @@
 - 034 ADR-033 落地后的状态同步与文档收敛。
 - 035 默认切换预注册评测：36 样本关键门槛失败/未验证，不切换默认 `llm`。
 - 036 工作文档与流程精简（2026-12-22）：除保留原文的 `product-spec.md`/`system-architecture.md`（受控基线，变更仍按 021）与 `moonwiki-application.md`（历史申报不改）外，其余项目文档压缩到约 1/10（合计 <80KB）并保持单一入口/真源；其余文档不维护版本号/多文档同步仪式，过程记录交给 Git；流程改为最小范围+风险评审+唯一门禁，其余重大不可逆决策一行追加本文件；红线/安全/契约冻结不变。
+- 037 生成可靠性（2026-12-22）：响应/生成超时默认 300000 ms、连接/TLS 超时 15000 ms；用户级可信配置新增 additive 键 `model.response_timeout_ms`（1..=600000，优先级 CLI `--timeout-ms` > 用户配置 > 默认）；纯模型画像覆盖 `doubao-seed-2.1-pro`（slow，~300s 上游断连/输出可能超发）、`deepseek-v4.1-flash-1214`（unverified 安全默认）与未知模型并在启动行输出 effective timeout/profile、过短时预检告警；本地 deadline 超时不再原样重试（provider 408/429/5xx 保持退避重试），连续 3 次同类本地超时/协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警；模型 attempt 预算预留改为实际 prompt 字符数/4+请求输出上限+64 安全余量（planner 整包字节估算仅保留为规划代理，不直接作为 attempt reserve）；不启用并发 `--concurrency`、不切换默认生成器（仍 `llm`）。真实模型表现仍未验证，需另行授权与预算复测。

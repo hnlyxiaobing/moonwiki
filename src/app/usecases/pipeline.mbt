@@ -775,6 +775,39 @@ fn symbol_summary_of(
 // ---------------------------------------------------------------------------
 
 ///|
+/// Character count of all message contents in one constructed model request.
+fn model_request_prompt_chars(request : @spi.ModelRequest) -> Int64 {
+  let mut chars : Int64 = 0L
+  for message in request.messages() {
+    chars = chars + message.content().length().to_int64()
+  }
+  chars
+}
+
+///|
+/// Request-level attempt token reserve: actual prompt estimate (chars/4 +
+/// safety) + requested output-token ceiling. Separated from the planner's
+/// package-byte proxy estimate so a large package no longer inflates every
+/// attempt reservation (ADR-037).
+fn model_request_reserve_tokens(request : @spi.ModelRequest) -> Int64 {
+  let output_tokens = match request.max_output_tokens() {
+    Some(value) => value.to_int64()
+    None => 0L
+  }
+  @plan.estimate_attempt_reserve_tokens(
+    model_request_prompt_chars(request),
+    output_tokens,
+  )
+}
+
+///|
+/// Request-level attempt cost reserve derived from the same bounded token
+/// estimate and the configured price per 1k tokens.
+fn model_request_reserve_cost(tokens : Int64, price_per_1k : Double) -> Int64 {
+  @plan.estimate_cost_cents(tokens, price_per_1k)
+}
+
+///|
 /// A single model attempt: reserve worst-case tokens/cost on the ledger,
 /// invoke the provider, then settle with actuals. On provider error or
 /// cancellation the reserve is cancelled so the ledger never leaks.

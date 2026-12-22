@@ -9,6 +9,8 @@ import {
 }
 
 // Values
+pub const ATTEMPT_RESERVE_SAFETY_TOKENS : Int64 = 64
+
 pub const AUTO_PAGES_LARGE : Int32 = 25
 
 pub const AUTO_PAGES_MEDIUM : Int32 = 18
@@ -91,7 +93,11 @@ pub fn effective_page_cap_for(@model.Snapshot, Int32, PlanningMode) -> Int32
 
 pub fn entry_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
 
+pub fn estimate_attempt_reserve_tokens(Int64, Int64) -> Int64
+
 pub fn estimate_cost_cents(Int64, Double) -> Int64
+
+pub fn estimate_prompt_tokens(Int64) -> Int64
 
 pub fn estimate_tokens(@model.Snapshot, @graph.PackagePath, PageKind, Double) -> Int64
 

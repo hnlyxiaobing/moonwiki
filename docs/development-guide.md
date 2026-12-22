@@ -24,6 +24,7 @@
 ## 工程坑位
 
 - 同步 provider/HTTP/模型缓存桥不得在 `async` 上下文调用（Windows fail-fast `0xc0000409`）；相关测试只用普通 `test`/`fn`，adapter 用私有 transport seam 注入 fake。
+- ADR-037 超时/熔断回归：本地 deadline 超时编码为 `retryable_timeout|0|0|request timed out after <ms> ms` 或 `connection timed out after <ms> ms`，app 层不会原样重试；连续 3 次同类基础设施失败且无成功模型页时熔断。相关测试在 `src/platform/local/network_config_test.mbt`、`http_wbtest.mbt`、`src/app/usecases/resilience_test.mbt`、`src/cli/timeout_test.mbt`；启动行应含 `timeout_ms`/`connect_timeout_ms`/`profile=`。
 - MoonBit 含中文/非 BMP 字符串用切片拼接，不用 `String::at(...).to_string()`。
 - Windows 测试 fail-fast 可能弹 WER：可临时设 `HKCU\Software\Microsoft\Windows\Windows Error Reporting\DontShowUI=1`，调试后删除。
 - CI 用官方 `cli.moonbitlang.com` 安装脚本；Windows runner 已装 MoonBit 时跳过安装。POSIX release 归档需 `chmod +x`。`.qoder/**` 是外部工具产物（根 `.moonwiki.toml` 已 exclude），不读不改不提交。

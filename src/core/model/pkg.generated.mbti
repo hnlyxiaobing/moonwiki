@@ -8,6 +8,12 @@ import {
 // Values
 pub const LOCAL_DIRECTORY_NO_COMMIT : String = "local-directory-no-commit"
 
+pub fn model_profile_for(String) -> ModelProfile
+
+pub fn model_profile_label(String) -> String
+
+pub fn model_timeout_preflight_warning(String, Int32) -> String?
+
 pub fn sample_entries() -> Result[Array[FileEntry], ModelError]
 
 pub fn sample_evidence() -> Result[Evidence, ModelError]
@@ -91,6 +97,31 @@ pub enum ModelError {
   EvidenceContentHashMismatch(String)
 }
 pub fn ModelError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ModelLatencyClass {
+  Slow
+  Standard
+  Unverified
+}
+pub fn ModelLatencyClass::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ModelProfile {
+  profile_id : String
+  latency : ModelLatencyClass
+  recommended_response_timeout_ms : Int32
+  upstream_disconnect_observed_ms : Int32?
+  may_exceed_requested_output_tokens : Bool
+  note : String
+}
+pub fn ModelProfile::is_slow(Self) -> Bool
+pub fn ModelProfile::latency(Self) -> ModelLatencyClass
+pub fn ModelProfile::may_exceed_requested_output_tokens(Self) -> Bool
+pub fn ModelProfile::note(Self) -> String
+pub fn ModelProfile::profile_id(Self) -> String
+pub fn ModelProfile::recommended_response_timeout_ms(Self) -> Int32
+pub fn ModelProfile::upstream_disconnect_observed_ms(Self) -> Int32?
 
 #derive(Eq, @debug.Debug)
 pub struct RepoPath {

@@ -16,9 +16,13 @@ pub fn content_digest(String) -> String
 
 pub fn content_digest_bytes(Bytes) -> String
 
+pub fn default_connect_timeout_ms() -> Int32
+
 pub fn default_deterministic_cache_root() -> Result[String, ModelCacheError]
 
 pub fn default_model_cache_root() -> Result[String, ModelCacheError]
+
+pub fn default_response_timeout_ms() -> Int32
 
 pub fn encode_provider_failure(RetryClass, Int32, Int32, String) -> String
 
@@ -113,6 +117,7 @@ pub enum HttpConfigError {
   InvalidProxy(String)
   InvalidCaBundle(String)
   InvalidTimeout(Int32)
+  InvalidConnectTimeout(Int32)
   InvalidApiKeyEnv(String)
 }
 pub fn HttpConfigError::message(Self) -> String
@@ -120,6 +125,7 @@ pub fn HttpConfigError::message(Self) -> String
 #derive(Eq, @debug.Debug)
 pub(all) enum HttpError {
   Timeout(Int32)
+  ConnectTimeout(Int32)
   Transport(String)
   Tls(String)
   Protocol(String)
@@ -222,6 +228,7 @@ pub fn NetworkConfig::api_key_env(Self) -> String?
 pub fn NetworkConfig::base_url(Self) -> String
 pub fn NetworkConfig::ca_bundle(Self) -> String?
 pub fn NetworkConfig::canonical_endpoint(Self) -> String
+pub fn NetworkConfig::connect_timeout_ms(Self) -> Int32
 pub fn NetworkConfig::describe(Self) -> String
 pub fn NetworkConfig::has_proxy_password(Self) -> Bool
 pub fn NetworkConfig::has_proxy_username(Self) -> Bool
@@ -232,6 +239,7 @@ pub fn NetworkConfig::proxy_username(Self) -> String?
 pub fn NetworkConfig::timeout_ms(Self) -> Int32
 pub fn NetworkConfig::with_api_key_env(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_ca_bundle(Self, String) -> Result[Self, HttpConfigError]
+pub fn NetworkConfig::with_connect_timeout_ms(Self, Int32) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy_password(Self, String) -> Self
 pub fn NetworkConfig::with_proxy_username(Self, String) -> Self

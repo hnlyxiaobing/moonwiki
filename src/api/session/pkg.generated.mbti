@@ -43,6 +43,10 @@ pub fn coverage_artifacts_markdown(CoverageArtifacts) -> String
 
 pub fn coverage_artifacts_scope_json(CoverageArtifacts) -> String
 
+pub fn default_connect_timeout_ms() -> Int32
+
+pub fn default_response_timeout_ms() -> Int32
+
 pub let deterministic_cache_conflict_warning : String
 
 pub let deterministic_cache_corrupt_warning : String
@@ -56,6 +60,8 @@ pub let deterministic_cache_unavailable_warning : String
 pub fn diagnose_environment(@usecases.DiagnosticInput) -> @usecases.DiagnosticReport
 
 pub fn editorial_plan_to_json(@plan.EditorialPlan) -> String
+
+pub fn effective_connect_timeout_ms(Int32) -> Int32
 
 pub fn eligible_paths_of_index(@usecases.IndexReport) -> Array[String]
 
@@ -116,6 +122,12 @@ pub let model_cache_key_version : String
 pub let model_cache_redaction_policy_version : String
 
 pub let model_cache_schema_version : Int32
+
+pub fn model_profile_for(String) -> @model.ModelProfile
+
+pub fn model_profile_label(String) -> String
+
+pub fn model_timeout_preflight_warning(String, Int32) -> String?
 
 pub fn narrow_inventory_limits(Int32, Int64, Int32, Int64) -> (Int32, Int64, Array[String])
 
@@ -522,6 +534,8 @@ pub using @usecases {type IndexReport}
 pub using @runner {type JournalMilestone}
 
 pub using @usecases {type ModelPrice}
+
+pub using @model {type ModelProfile}
 
 pub using @document {type OutputFormat}
 

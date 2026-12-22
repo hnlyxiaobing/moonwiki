@@ -5,7 +5,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 ## 硬红线
 
 - **依赖方向**：`src/core/**` 纯函数（不得访问文件系统/网络/环境变量/时钟，同输入同输出）；`src/app/**` 只用 core 与 `api/spi` 注入；`src/platform/**` 只实现 SPI；`src/cli/**` 与 `src/mw` 只调用 `api`；`api/session` 是唯一默认组装根；`eval` 不被产品依赖。`scripts/audit_deps.mbtx` 机械校验。
-- **信任域**：仓库 `.moonwiki.toml` 是不可信输入，禁止 provider/model/base_url/api_key_env/proxy/CA/pricing。可信配置只来自用户级 `~/.moonwiki/config.toml` 的五个 `model.*` 键（provider/model/base_url/token_env/max_output_tokens）或显式 CLI。凭据只以环境变量名进入内存，不得进入 URL、argv、日志、缓存或报告。模型只能引用系统给出的 `evidence_id` 白名单；frontmatter 与来源链接由系统注入。
+- **信任域**：仓库 `.moonwiki.toml` 是不可信输入，禁止 provider/model/base_url/api_key_env/proxy/CA/pricing。可信配置只来自用户级 `~/.moonwiki/config.toml` 的六个 `model.*` 键（provider/model/base_url/token_env/max_output_tokens/response_timeout_ms）或显式 CLI。凭据只以环境变量名进入内存，不得进入 URL、argv、日志、缓存或报告。模型只能引用系统给出的 `evidence_id` 白名单；frontmatter 与来源链接由系统注入。
 - **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve`，结束 `settle`；每次重试独立 reserve/settle；失败/取消无 usage 用 `release_unknown` 记 unknown，不静默当 0；per-run ledger 无全局单例。
 - **冻结契约**：`api:spi@v2` 冻结；`api:session@v2` 只允许 additive。确定性哈希与报告不得包含时间戳、run ID、事件顺序或估算费用。发布事务先写 staging/journal，校验后写产物，`state.json` 作为 terminal marker 最后提交。
 - **事实纪律**：不得把未实现/未验证写成现状；真实模型、L4 全套、G-MODEL 并发等仍 `unverified`/BLOCKED，边界只以 `docs/project-status.md` 为准。
@@ -17,7 +17,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
 2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
 3. 快速迭代用 `moon check --deny-warn` 与按包 `moon test -p <pkg>`；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
-4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.11）与 `docs/system-architecture.md`（v2.11）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
+4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.12）与 `docs/system-architecture.md`（v2.12）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
 6. 行为变化按需更新：用户可见 → `README.md`/`operations-and-release.md`；实现契约 → `wiki-generation-design.md`；状态/限制 → `project-status.md`（一次只改相关处；规范级条款变化另按受控基线规则）。
 
@@ -36,17 +36,17 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-22）
 
-版本 `0.1.9`；main 含未发布的 ADR-032～035。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与串行模型调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 并发仍 BLOCKED。
+版本 `0.1.9`；main 含未发布的 ADR-032～037。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与串行模型调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 并发仍 BLOCKED（无 `--concurrency`）；ADR-037 已落地分层超时（默认响应 300s/连接 15s）、可信 `model.response_timeout_ms`、模型画像启动提示、本地 deadline 超时不原样重试、运行级熔断与请求级 attempt 预算预留。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.11：产品目标、范围、用户可见契约与验收口径（原文保留） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.11：架构不变量、接口/数据契约、安全与事务（原文保留） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.12：产品目标、范围、用户可见契约与验收口径（原文保留） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.12：架构不变量、接口/数据契约、安全与事务（原文保留） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～036，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～037，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

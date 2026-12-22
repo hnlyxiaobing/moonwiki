@@ -495,7 +495,15 @@ test "hybrid budget exhaustion falls back to publishable deterministic base" {
     Err(e) => abort("dry run failed: " + e.message())
   }
   let planned_tokens = dry_report.plan.total_tokens()
-  let cap = if planned_tokens > 0L { planned_tokens } else { 1000L }
+  // ADR-037: attempt reserve is prompt-level (~thousands of tokens), so the
+  // cap must cover the first request's reserve; the fake model then settles a
+  // much larger usage so later page reserves still hit BudgetExhausted.
+  let request_level_headroom = 50_000L
+  let cap = if planned_tokens > request_level_headroom {
+    planned_tokens
+  } else {
+    request_level_headroom
+  }
   let hybrid_options = hm_options(
     @usecases.GenerateOptions::{
       ..base,

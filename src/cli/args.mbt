@@ -142,6 +142,9 @@ pub struct GenerateFlags {
   /// Resolved `model.max_output_tokens` from the user-level trusted config
   /// (declared provider output capability; ADR-022).
   cfg_model_max_output_tokens : String?
+  /// Resolved `model.response_timeout_ms` from the user-level trusted config
+  /// (ADR-037; `--timeout-ms` still takes precedence).
+  cfg_model_response_timeout_ms : String?
   /// Resolved per-1k USD price from the user-maintained price table (None when
   /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
@@ -239,6 +242,9 @@ pub struct UpdateFlags {
   cfg_thin_max_bytes : Int64?
   /// Resolved `model.max_output_tokens` from the user-level trusted config.
   cfg_model_max_output_tokens : String?
+  /// Resolved `model.response_timeout_ms` from the user-level trusted config
+  /// (ADR-037; `--timeout-ms` still takes precedence).
+  cfg_model_response_timeout_ms : String?
   /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
@@ -785,6 +791,7 @@ fn parse_generate(
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
     cfg_model_max_output_tokens: None,
+    cfg_model_response_timeout_ms: None,
     price_per_1k: None,
   }
   Ok(Generate(flags))
@@ -1121,6 +1128,7 @@ fn parse_update(
     cfg_thin_max_files: None,
     cfg_thin_max_bytes: None,
     cfg_model_max_output_tokens: None,
+    cfg_model_response_timeout_ms: None,
     price_per_1k: None,
   }
   Ok(Update(flags))

@@ -26,7 +26,9 @@ priv enum PageRunOutcome {
   PageWithheld(String, ProcessedPage?)
   PageCancelled
   PageBudgetExhausted(String)
-  PageModelFailed(String)
+  /// Model failure message + coarse infrastructure failure category (used by
+  /// the run-level circuit breaker; "other" for non-infrastructure failures).
+  PageModelFailed(String, String)
 }
 
 ///|
@@ -197,6 +199,7 @@ fn[
   let mut fallback_processed : ProcessedPage? = None
   let mut total_input : Int64 = 0L
   let mut total_output : Int64 = 0L
+  let mut overshoot_warned = false
   let label = page_label(page_plan)
   while round < max_rounds {
     round = round + 1
@@ -207,7 +210,7 @@ fn[
       Ok(r) => r
       Err(e) =>
         return PageRunResult::make(
-          PageModelFailed(e.message()),
+          PageModelFailed(e.message(), "other"),
           total_input,
           total_output,
         )
@@ -217,14 +220,19 @@ fn[
     } else {
       reserve_id_base + ":round-" + round.to_string()
     }
+    let reserve_tokens = model_request_reserve_tokens(request)
+    let reserve_cost = model_request_reserve_cost(
+      reserve_tokens,
+      options.price_per_1k,
+    )
     let attempt = model_attempt_with_retry(
       services,
       retry_policy,
       ledger,
       request,
       round_base,
-      page_plan.token_estimate(),
-      page_plan.cost_estimate_cents(),
+      reserve_tokens,
+      reserve_cost,
       options.price_per_1k,
       options.run_id,
       page_plan.page_identity(),
@@ -259,7 +267,7 @@ fn[
           }
           None =>
             return PageRunResult::make(
-              PageModelFailed(e.message()),
+              PageModelFailed(e.message(), model_failure_category(e)),
               total_input,
               total_output,
             )
@@ -267,6 +275,16 @@ fn[
       Ok(resp) => {
         total_input = total_input + resp.usage().input_tokens().to_int64()
         total_output = total_output + resp.usage().output_tokens().to_int64()
+        if !overshoot_warned && resp.usage().output_tokens() > output_tokens {
+          overshoot_warned = true
+          warnings.push(
+            label +
+            ": provider output_tokens " +
+            resp.usage().output_tokens().to_string() +
+            " exceeded requested max_output_tokens " +
+            output_tokens.to_string(),
+          )
+        }
         let truncated = resp.finish_reason() is @spi.FinishReason::Length
         if truncated {
           let can_escalate = !escalated &&

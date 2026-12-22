@@ -74,6 +74,71 @@ fn rb_generate(options : @usecases.GenerateOptions) -> @usecases.GenerateReport 
 }
 
 ///|
+/// High-usage fake model matching the ADR-037 request-level reserve (about
+/// 3161 tokens) while settling 3000 actual tokens: a 3300 cap allows the first
+/// page and crosses the 80% warning threshold after settlement.
+fn rb_high_usage_model() -> CompatModel {
+  let usage = must_spi(@spi.Usage::make(2000, 1000, 3000), "high usage")
+  let responses : Array[@spi.ModelResponse] = []
+  let mut i = 0
+  while i < 8 {
+    responses.push(
+      @spi.ModelResponse::make(
+        "# Page " + i.to_string() + "\n\nbody",
+        @spi.FinishReason::Stop,
+        usage,
+        false,
+      ),
+    )
+    i = i + 1
+  }
+  CompatModel::make(model_caps(), responses)
+}
+
+///|
+fn rb_generate_high_usage(
+  options : @usecases.GenerateOptions,
+) -> @usecases.GenerateReport {
+  let git = must_spi(@spi.FakeGitAccess::default(), "git")
+  let model = rb_high_usage_model()
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  must(
+    @usecases.generate(
+      @usecases.Services::make(git, model, embedding, progress),
+      options,
+      @spi.FakeCancellationToken::make(),
+    ),
+    "high-usage generate ok",
+  )
+}
+
+///|
+fn rb_incremental_update_high_usage(
+  base : @usecases.GenerateOptions,
+) -> @usecases.IncrementalUpdateReport {
+  let git = must_spi(@spi.FakeGitAccess::default(), "git")
+  let model = rb_high_usage_model()
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  let options = @usecases.IncrementalUpdateOptions::make(
+    base,
+    [],
+    None,
+    false,
+    false,
+  )
+  must(
+    @usecases.update_incremental(
+      @usecases.Services::make(git, model, embedding, progress),
+      options,
+      @spi.FakeCancellationToken::make(),
+    ),
+    "high-usage incremental update ok",
+  )
+}
+
+///|
 fn rb_incremental_update(
   base : @usecases.GenerateOptions,
 ) -> @usecases.IncrementalUpdateReport {
@@ -154,20 +219,20 @@ test "price-table provenance is configuration, not report identity" {
 
 ///|
 test "generate warns deterministically at 80% of the token cap" {
-  let options = with_budget(base_options(), @runner.BudgetCaps::make(30L, 0L))
-  let first = rb_generate(options)
-  let second = rb_generate(options)
+  let options = with_budget(base_options(), @runner.BudgetCaps::make(3300L, 0L))
+  let first = rb_generate_high_usage(options)
+  let second = rb_generate_high_usage(options)
   // Same fixture invariant as the existing budget tests: settled tokens are
   // exact, so the warning text is derived from observable usage, not an
   // estimate.
   assert_true(
-    first.committed_tokens >= 24L,
-    msg="fixture usage reached 80% of the 30-token cap: " +
+    first.committed_tokens >= 2640L,
+    msg="fixture usage reached 80% of the 3300-token cap: " +
       first.committed_tokens.to_string(),
   )
   let expected = "budget warning: token usage " +
     first.committed_tokens.to_string() +
-    " of 30 reached 80% of --max-tokens"
+    " of 3300 reached 80% of --max-tokens"
   assert_true(
     rb_has_warning(first.warnings, expected),
     msg="token-cap warning missing: " + expected,
@@ -198,18 +263,18 @@ test "generate warns deterministically at 80% of the cost cap" {
   // the planner's worst-case estimates (token estimates in cents) keep the page
   // in the plan.
   let options = rb_with_price(
-    with_budget(base_options(), @runner.BudgetCaps::make(0L, 150L)),
+    with_budget(base_options(), @runner.BudgetCaps::make(0L, 3300L)),
     10.0,
   )
-  let report = rb_generate(options)
+  let report = rb_generate_high_usage(options)
   assert_true(
-    report.committed_cost_cents >= 120L,
-    msg="fixture cost reached 80% of the 150-cent cap: " +
+    report.committed_cost_cents >= 2640L,
+    msg="fixture cost reached 80% of the 3300-cent cap: " +
       report.committed_cost_cents.to_string(),
   )
   let expected = "budget warning: cost " +
     report.committed_cost_cents.to_string() +
-    " cents of 150 cents reached 80% of --max-cost"
+    " cents of 3300 cents reached 80% of --max-cost"
   assert_true(
     rb_has_warning(report.warnings, expected),
     msg="cost-cap warning missing: " + expected,
@@ -242,11 +307,11 @@ test "generate does not warn below the 80% threshold" {
 ///|
 test "incremental update report carries provenance and the 80% warning" {
   let base = rb_with_provenance(
-    with_budget(base_options(), @runner.BudgetCaps::make(30L, 0L)),
+    with_budget(base_options(), @runner.BudgetCaps::make(3300L, 0L)),
     ".moonwiki/pricing.toml",
     "1780000000000",
   )
-  let report = rb_incremental_update(base)
+  let report = rb_incremental_update_high_usage(base)
   let rendered = rb_render_update(report)
   match rendered.pricing() {
     None => abort("incremental update dropped the price-table provenance")
@@ -256,13 +321,13 @@ test "incremental update report carries provenance and the 80% warning" {
     }
   }
   assert_true(
-    report.committed_tokens >= 24L,
-    msg="fixture usage reached 80% of the 30-token cap: " +
+    report.committed_tokens >= 2640L,
+    msg="fixture usage reached 80% of the 3300-token cap: " +
       report.committed_tokens.to_string(),
   )
   let expected = "budget warning: token usage " +
     report.committed_tokens.to_string() +
-    " of 30 reached 80% of --max-tokens"
+    " of 3300 reached 80% of --max-tokens"
   assert_true(
     rb_has_warning(report.warnings, expected),
     msg="incremental update token-cap warning missing: " + expected,

@@ -29,6 +29,8 @@ pub enum HttpConfigError {
   InvalidCaBundle(String)
   /// The timeout is outside `1..=600000` milliseconds.
   InvalidTimeout(Int32)
+  /// The connect/TLS timeout is outside `1..=600000` milliseconds.
+  InvalidConnectTimeout(Int32)
   /// The API-key environment variable name is not a valid identifier.
   InvalidApiKeyEnv(String)
 }
@@ -44,22 +46,45 @@ pub fn HttpConfigError::message(self : HttpConfigError) -> String {
     InvalidCaBundle(reason) => "invalid CA bundle path: " + reason
     InvalidTimeout(ms) =>
       "timeout must be within 1..=600000 ms, got " + ms.to_string()
+    InvalidConnectTimeout(ms) =>
+      "connect timeout must be within 1..=600000 ms, got " + ms.to_string()
     InvalidApiKeyEnv(name) =>
       "invalid API-key environment variable name: " + name
   }
 }
 
 ///|
+
+///|
+/// The default response/header/generation timeout for model calls: 300 000 ms
+/// (5 minutes). Slow models such as `doubao-seed-2.1-pro` have produced
+/// multi-minute completions, so the former 30 s default systematically killed
+/// valid generations. It stays inside the validated `1..=600000` range.
+pub fn default_response_timeout_ms() -> Int32 {
+  300000
+}
+
+///|
+/// The default connect/TLS timeout: 15 000 ms so an unreachable endpoint fails
+/// quickly before the longer response/generation timeout starts.
+pub fn default_connect_timeout_ms() -> Int32 {
+  15000
+}
+
+///|
 /// Validated HTTP client configuration.
 ///
-/// The default timeout is 30 000 ms. `proxy_password` is a memory-only secret:
-/// it is never rendered by [`NetworkConfig::describe`] and never included in
-/// error messages. This type intentionally does not derive `Debug`.
+/// `timeout_ms` is the response/header/generation deadline (default 300 000 ms);
+/// `connect_timeout_ms` is the shorter TCP/TLS connect deadline (default
+/// 15 000 ms). `proxy_password` is a memory-only secret: it is never rendered
+/// by [`NetworkConfig::describe`] and never included in error messages. This
+/// type intentionally does not derive `Debug`.
 pub struct NetworkConfig {
   priv base_url : String
   priv proxy : String?
   priv ca_bundle : String?
   priv timeout_ms : Int32
+  priv connect_timeout_ms : Int32
   priv api_key_env : String?
   priv proxy_username : String?
   priv proxy_password : String?
@@ -67,7 +92,8 @@ pub struct NetworkConfig {
 
 ///|
 /// Create a configuration for `base_url` with deterministic defaults
-/// (no proxy, no CA bundle, no API-key env, 30 000 ms timeout).
+/// (no proxy, no CA bundle, no API-key env, 300 000 ms response timeout,
+/// 15 000 ms connect/TLS timeout).
 ///
 /// `base_url` must be an absolute `http://` or `https://` URL with a non-empty
 /// host and no embedded credentials and no fragment.
@@ -82,7 +108,8 @@ pub fn NetworkConfig::new(
     base_url,
     proxy: None,
     ca_bundle: None,
-    timeout_ms: 30000,
+    timeout_ms: default_response_timeout_ms(),
+    connect_timeout_ms: default_connect_timeout_ms(),
     api_key_env: None,
     proxy_username: None,
     proxy_password: None,
@@ -118,7 +145,7 @@ pub fn NetworkConfig::with_ca_bundle(
 }
 
 ///|
-/// Set the request timeout in milliseconds (`1..=600000`).
+/// Set the response/header/generation timeout in milliseconds (`1..=600000`).
 pub fn NetworkConfig::with_timeout_ms(
   self : NetworkConfig,
   timeout_ms : Int32,
@@ -127,6 +154,20 @@ pub fn NetworkConfig::with_timeout_ms(
     return Err(InvalidTimeout(timeout_ms))
   }
   Ok({ ..self, timeout_ms, })
+}
+
+///|
+/// Set the connect/TLS timeout in milliseconds (`1..=600000`). The effective
+/// connect deadline is capped by the response timeout so a shorter explicit
+/// `--timeout-ms` still bounds the whole exchange.
+pub fn NetworkConfig::with_connect_timeout_ms(
+  self : NetworkConfig,
+  connect_timeout_ms : Int32,
+) -> Result[NetworkConfig, HttpConfigError] {
+  if connect_timeout_ms <= 0 || connect_timeout_ms > 600000 {
+    return Err(InvalidConnectTimeout(connect_timeout_ms))
+  }
+  Ok({ ..self, connect_timeout_ms, })
 }
 
 ///|
@@ -188,9 +229,15 @@ pub fn NetworkConfig::ca_bundle(self : NetworkConfig) -> String? {
 }
 
 ///|
-/// The configured request timeout in milliseconds.
+/// The configured response/header/generation timeout in milliseconds.
 pub fn NetworkConfig::timeout_ms(self : NetworkConfig) -> Int32 {
   self.timeout_ms
+}
+
+///|
+/// The configured connect/TLS timeout in milliseconds.
+pub fn NetworkConfig::connect_timeout_ms(self : NetworkConfig) -> Int32 {
+  self.connect_timeout_ms
 }
 
 ///|
@@ -266,6 +313,8 @@ pub fn NetworkConfig::describe(self : NetworkConfig) -> String {
   auth_state +
   ", timeout_ms=" +
   self.timeout_ms.to_string() +
+  ", connect_timeout_ms=" +
+  self.connect_timeout_ms.to_string() +
   ", " +
   key_state +
   ")"

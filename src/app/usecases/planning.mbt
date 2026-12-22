@@ -388,8 +388,10 @@ fn[
                     estimated_input + output_tokens > caps.context_window {
                     fallback_reason = Some("context-window")
                   } else {
-                    let worst_tokens = estimated_input.to_int64() +
-                      output_tokens.to_int64()
+                    let worst_tokens = @plan.estimate_attempt_reserve_tokens(
+                      prompt_chars.to_int64(),
+                      output_tokens.to_int64(),
+                    )
                     let worst_cost = @plan.estimate_cost_cents(
                       worst_tokens,
                       options.price_per_1k,

@@ -37,6 +37,7 @@ fn model_settings_of_flags(
   api_version : String,
   deployment : String,
   cfg_model_max_output_tokens : String,
+  cfg_model_response_timeout_ms : String,
 ) -> Result[@session.ProviderSettings, CliOutcome] {
   let provider = resolve_provider(provider_flag)
   let kind = match @session.ProviderKind::parse(provider) {
@@ -68,19 +69,16 @@ fn model_settings_of_flags(
   if ca_bundle.length() > 0 {
     network = network.with_ca_bundle(ca_bundle)
   }
-  // `--timeout-ms` overrides the platform default (30s) for long generations;
-  // the value is range-validated by the platform transport config.
-  if timeout_ms_flag.length() > 0 {
-    match parse_int32(timeout_ms_flag) {
-      Ok(ms) =>
-        if ms <= 0 {
-          return Err(ArgError("--timeout-ms must be a positive integer"))
-        } else {
-          network = network.with_timeout_ms(ms)
-        }
-      Err(e) => return Err(ArgError("--timeout-ms " + e))
-    }
+  // Response timeout precedence (ADR-037): explicit `--timeout-ms` > trusted
+  // user config `model.response_timeout_ms` > built-in generation default
+  // (300 000 ms). Connect/TLS keeps its short 15 000 ms platform default (capped
+  // by the response timeout). Invalid values are configuration errors (exit 2).
+  let effective_timeout = match
+    resolve_response_timeout_ms(timeout_ms_flag, cfg_model_response_timeout_ms) {
+    Ok(ms) => ms
+    Err(message) => return Err(ArgError(message))
   }
+  network = network.with_timeout_ms(effective_timeout)
   let mut settings = @session.ProviderSettings::make(kind, model, network)
   if token_env.length() > 0 {
     settings = settings.with_token_env(token_env)
@@ -113,6 +111,114 @@ fn model_settings_of_flags(
 }
 
 ///|
+/// Resolve the effective response/header/generation timeout (ms) with
+/// precedence: explicit `--timeout-ms` > user config
+/// `model.response_timeout_ms` > built-in generation default (300 000 ms).
+fn resolve_response_timeout_ms(
+  timeout_ms_flag : String,
+  cfg_model_response_timeout_ms : String,
+) -> Result[Int32, String] {
+  if timeout_ms_flag.length() > 0 {
+    match parse_int32(timeout_ms_flag) {
+      Ok(ms) =>
+        if ms <= 0 {
+          return Err("--timeout-ms must be a positive integer")
+        } else if ms > 600_000 {
+          return Err(
+            "--timeout-ms timeout must be within 1..=600000 ms, got " +
+            ms.to_string(),
+          )
+        } else {
+          return Ok(ms)
+        }
+      Err(e) => return Err("--timeout-ms " + e)
+    }
+  }
+  if cfg_model_response_timeout_ms.length() > 0 {
+    match parse_int32(cfg_model_response_timeout_ms) {
+      Ok(ms) =>
+        if ms < 1 || ms > 600_000 {
+          return Err(
+            "model.response_timeout_ms must be an integer in [1, 600000]",
+          )
+        } else {
+          return Ok(ms)
+        }
+      Err(_) =>
+        return Err(
+          "model.response_timeout_ms must be an integer in [1, 600000]",
+        )
+    }
+  }
+  Ok(@session.default_response_timeout_ms())
+}
+
+///|
+/// Effective response timeout for already-resolved generate flags (shared by
+/// startup output and preflight warnings).
+pub fn effective_generate_timeout_ms(
+  f : GenerateFlags,
+) -> Result[Int32, String] {
+  resolve_response_timeout_ms(
+    match f.timeout_ms {
+      Some(v) => v
+      None => ""
+    },
+    match f.cfg_model_response_timeout_ms {
+      Some(v) => v
+      None => ""
+    },
+  )
+}
+
+///|
+/// Effective response timeout for already-resolved update flags.
+pub fn effective_update_timeout_ms(f : UpdateFlags) -> Result[Int32, String] {
+  resolve_response_timeout_ms(
+    match f.timeout_ms {
+      Some(v) => v
+      None => ""
+    },
+    match f.cfg_model_response_timeout_ms {
+      Some(v) => v
+      None => ""
+    },
+  )
+}
+
+///|
+/// Stable startup/status suffix showing the effective layered timeouts and the
+/// model latency profile (ADR-037).
+pub fn model_timeout_status_fields(
+  model : String,
+  effective_response_timeout_ms : Int32,
+) -> String {
+  "timeout_ms=" +
+  effective_response_timeout_ms.to_string() +
+  ", connect_timeout_ms=" +
+  @session.effective_connect_timeout_ms(effective_response_timeout_ms).to_string() +
+  ", profile=" +
+  @session.model_profile_label(model)
+}
+
+///|
+/// Emit the actionable startup/preflight warning when the effective timeout is
+/// shorter than the model profile recommendation (ADR-037).
+pub fn emit_model_timeout_preflight_warning(
+  model : String,
+  effective_response_timeout_ms : Int32,
+  io : Stdio,
+) -> Unit {
+  match
+    @session.model_timeout_preflight_warning(
+      model, effective_response_timeout_ms,
+    ) {
+    Some(warning) => io.err("warning: " + warning)
+    None => ()
+  }
+}
+
+///|
 /// Build the concrete model provider from the generate flags (model, provider,
 /// transport, credential env). Adapter construction performs no network I/O.
 pub fn model_of_generate_flags(
@@ -134,6 +240,10 @@ pub fn model_of_generate_flags(
       f.api_version,
       f.deployment,
       match f.cfg_model_max_output_tokens {
+        Some(v) => v
+        None => ""
+      },
+      match f.cfg_model_response_timeout_ms {
         Some(v) => v
         None => ""
       },

@@ -693,3 +693,27 @@ test "ADR-028 report serialization is valid JSON with coverage ratios" {
     msg="coverage ratios are serialized: " + json,
   )
 }
+
+///|
+test "manual_edit_preserved is an additive pages member and stays absent when empty" {
+  let pages = match
+    default_pages().with_manual_edit_preserved(["modules/auth"]) {
+    Ok(value) => value
+    Err(e) => abort("fixture manual_edit_preserved: " + e.message())
+  }
+  assert_eq(pages.manual_edit_preserved().length(), 1)
+  assert_eq(pages.manual_edit_preserved()[0], "modules/auth")
+  let report = report_of(input_with(pages~))
+  assert_true(
+    report.to_json().contains("\"manual_edit_preserved\":[\"modules/auth\"]"),
+    msg="manual_edit_preserved serialized inside pages: " + report.to_json(),
+  )
+  assert_true(
+    !base_report().to_json().contains("manual_edit_preserved"),
+    msg="empty manual_edit_preserved keeps existing report bytes",
+  )
+  match default_pages().with_manual_edit_preserved(["../bad"]) {
+    Ok(_) => abort("invalid manual_edit_preserved page id must be rejected")
+    Err(_) => ()
+  }
+}

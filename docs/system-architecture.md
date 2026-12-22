@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.8（受控基线，替代 v2.7） |
+| 文档版本 | v2.9（受控基线，替代 v2.8） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.8 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.9 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-031（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-032（见 [decisions.md](decisions.md)） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -274,7 +274,7 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 - 有效完整性契约（ADR-027）：完整预算按 DocKind 完整下限；compact（授予输出预算低于契约 token 需求）时提示词、生成门禁与 `validate --strict` 共用 `min(完整小作用域下限, max(预算可容纳正文字数, 完整下限 × 50%))`；逐章下限由同一有效下限派生。传入的持久化 compact 值被夹紧到 `[min(完整小作用域下限, 完整下限×50%), 完整小作用域下限]`，旧 state 缺字段时按完整契约。
 - `title/slug/order/generated_at/commit/model/language/confidence` 由系统注入，模型不可覆盖；`sources` 由实际接受 evidence 去重排序。
 - 普通文本按纯文本转义；原始 HTML、脚本、`javascript:`、data URI、远程图片和模型自创链接不进入产物。
-- 引用链接由 `LinkResolver` 根据 evidence 与 `--source-links` 生成：`relative`（默认，按 `--out` 深度计算）、`remote`（必须绑定已解析 commit 与显式可信 `--source-base`；不自动读取 origin）、`none`（保留 `path:Lx-Ly` 文本）。
+- 引用链接由 `LinkResolver` 根据 evidence 与 `--source-links` 生成：`relative`（默认，按 `--out` 深度计算）、`remote`（必须绑定已解析 commit 与显式可信 `--source-base`；不自动读取 origin，ADR-032 明确）、`none`（保留 `path:Lx-Ly` 文本）。
 - Mermaid 使用五类受支持图的安全 AST 与确定性序列化；禁止 `click`、`init` 指令、回调、`href` 和任意 HTML；非法单图可做一次降级为文字 callout，其余契约不满足则扣留。
 - 页内结构（ADR-008 C1/C2）：C1 固定 H1/TOC/必需章节集合与顺序/附录“补充说明”；C2 系统图作为锚定章节首内容块注入，依赖边/文件图绑定真实 chunk 证据，模型图保留为补充图（必须带 `evidence_id`）；Architecture 缺带证据系统图由 `contract_missing_system_diagram` 阻断。
 - 两阶段合成（ADR-018）：跨页摘要使用系统可验证的结构化单行（页面身份/DocKind/包根/计数/引用坐标），不含模型自由正文；固定不可伪造围栏 + 净化 + 合成页 system message 不可信声明。
@@ -342,7 +342,7 @@ ProgressSink / CancellationToken:
 | `wiki/*.md` | 树形路径页面（`overview/`、`architecture/`、`layers/`、`flows/`、`api/`、`modules/`、`index/other-modules/`、信号页等）；frontmatter 固定 9 字段（title/slug/order/generated_at/commit/model/language/confidence/sources）；`generated_at` 当前为确定性占位 `1970-01-01T00:00:00Z`，`commit` 无 commit 快照写 `local-directory-no-commit` |
 | `wiki/SUMMARY.md`、`wiki.md`、目录索引页 | 均由同一 PagePlan 和已接受 IR 生成；`wiki.md` 仅 `--single-file`；单文件保留目录、全部已接受页面、图与引用 |
 | `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令 |
-| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
+| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence/`pages.manual_edit_preserved`（ADR-032）、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
 | `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（当前为优先级代理）、budget_pages、contracted |
 | `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；只含可安全提交的确定性状态 |
 | `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
@@ -403,7 +403,7 @@ flowchart LR
 2. 上一 commit 不存在、不是当前历史可用祖先、仓库被替换、状态损坏或无法构造可信旧清单时，退化为全量分析，不猜测增量。
 3. 重命名和删除同时作用于模块归属、页面依赖、链接和索引；计划删除页列为 orphan，不自动删除用户文件，孤立页不得留在新 SUMMARY 中。
 4. 即使某文件未成为旧页面证据，只要它改变模块图、种子选择、计划或摘要，也按新指纹使相关页面失效。
-5. 人工修改通过 `disk_hash != last_generated_hash` 判定：默认保留，记录 `needs_review` / `pending_regeneration` / 报告 warnings；`mw validate` 失败 exit 6 并附 `mw update --force` hint；`--force` 才覆盖。当前报告没有独立 `manual_edit_preserved` 字段（以 warnings/state 表达，见 project-status）。
+5. 人工修改通过 `disk_hash != last_generated_hash` 判定：默认保留，记录 `needs_review` / `pending_regeneration` / 报告 warnings；`mw validate` 失败 exit 6 并附 `mw update --force` hint；`--force` 才覆盖。报告 `pages.manual_edit_preserved` 独立记录被保留的人工修改 page id（ADR-032，排序去重、非空时序列化；同时保留 warnings/state 的 `needs_review`/`pending_regeneration`）。
 6. 保留页、占位页、失败页和 pending 页在后续每次 update 都重新对目标指纹求值，不因全局 commit 前进而永久跳过。
 7. 无变更 0 次生成模型调用的严格定义：快照相同、所有页面生成指纹相同、上次完整、无 pending/preserved-stale/placeholder，且现有产物与索引校验通过。
 8. 模型、prompt、语言、证据或 schema 变化不属于“相同指纹”；有完全匹配缓存时可 0 调用（模型响应缓存已实现，默认开启，`--no-cache` 可关闭；见 §7.3），否则进入再生成集合；仅失败或预算停止时可保留旧页并标记 stale，不静默宣称最新。
@@ -678,7 +678,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.8 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
+仍开放的产品/实现裁决见 product-spec v1.9 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
 
 ---
 

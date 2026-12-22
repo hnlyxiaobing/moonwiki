@@ -109,7 +109,7 @@ git show --name-only --format="" HEAD     # 复核写域
 - 提交前工作树应干净；`gate.mbtx` 对脏工作树只给 WARN，不视为通过依据。
 - 交付前跑 `moon run scripts/gate.mbtx`（Windows 先设隔离 TEMP）。
 - 需要联网的发布动作（`moon publish`、GitHub Release、真实 provider 调用）必须逐项获得用户授权，凭据只经进程环境变量注入。
-- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.8 与 `docs/system-architecture.md` v2.8 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
+- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.9 与 `docs/system-architecture.md` v2.9 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
 
 ## 7. Windows / 运行时工程坑位
 

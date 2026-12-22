@@ -805,6 +805,10 @@ pub struct PageReport {
   /// Per-page evidence scope, sorted by page id. Empty unless attached with
   /// [PageReport::with_page_evidence].
   evidence : Array[PageEvidence]
+  /// Page ids whose manual edit was preserved (ADR-032 additive member
+  /// `pages.manual_edit_preserved`). Empty unless attached with
+  /// [PageReport::with_manual_edit_preserved].
+  manual_edit_preserved : Array[String]
 }
 
 ///|
@@ -831,7 +835,14 @@ pub fn PageReport::make(
       return Err(PageStatusConflict(page))
     }
   }
-  Ok(PageReport::{ planned, written, failed, page_outcomes: [], evidence: [], })
+  Ok(PageReport::{
+    planned,
+    written,
+    failed,
+    page_outcomes: [],
+    evidence: [],
+    manual_edit_preserved: [],
+  })
 }
 
 ///|
@@ -862,6 +873,31 @@ pub fn PageReport::page_outcomes(self : PageReport) -> ArrayView[PageOutcome] {
 /// The per-page evidence ids, sorted by page id.
 pub fn PageReport::evidence(self : PageReport) -> ArrayView[PageEvidence] {
   self.evidence.clamped_view()
+}
+
+///|
+/// Page ids whose manual edit was preserved, sorted by page id.
+pub fn PageReport::manual_edit_preserved(
+  self : PageReport,
+) -> ArrayView[String] {
+  self.manual_edit_preserved.clamped_view()
+}
+
+///|
+/// Attach the preserved-manual-edit page ids (additive schema-v1 member
+/// `pages.manual_edit_preserved`). Page ids are validated like
+/// `planned`/`written`/`failed` and normalized to sorted unique order so the
+/// deterministic report stays stable.
+pub fn PageReport::with_manual_edit_preserved(
+  self : PageReport,
+  ids : Array[String],
+) -> Result[PageReport, ReportingError] {
+  let normalized = match
+    normalize_page_ids(ids, "pages.manual_edit_preserved") {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  Ok({ ..self, manual_edit_preserved: normalized, })
 }
 
 ///|
@@ -2008,6 +2044,11 @@ fn pages_json(pages : PageReport) -> String {
       "}"
   }
   out = out + "]"
+  if pages.manual_edit_preserved.length() > 0 {
+    out = out +
+      ",\"manual_edit_preserved\":" +
+      json_string_array(pages.manual_edit_preserved)
+  }
   if pages.evidence.length() > 0 {
     out = out + ",\"evidence\":["
     let mut ev_first = true

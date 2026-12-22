@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.8 与 [system-architecture.md](system-architecture.md) v2.8（ADR-021/022/023/024/025/027/028/031 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本；ADR-031 为本地 Git commit 传播与修订选择口径）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.9 与 [system-architecture.md](system-architecture.md) v2.9（ADR-021/022/023/024/025/027/028/031/032 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本；ADR-031 为本地 Git commit 传播与修订选择口径、ADR-032 为阶段 3 P1 收敛与边界裁决）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -876,3 +876,26 @@ pub fn validate_rendered_citations(
 - **实现落点**：`src/app/usecases/{dto,pipeline,generate,update,index,search,doctor}.mbt`、新增 `src/app/usecases/snapshot_commit_test.mbt`；`src/api/session/{session,assembly,assembly_trusted,model_cache,facade,index_export}.mbt`；`src/cli/assembly.mbt`；`src/api/session/selfrun_test.mbt`（安装解析器后断言真实 HEAD commit/无 commit_reason）。
 - **影响面与迁移**：规格澄清 `product-spec.md` v1.7→v1.8（§5.1 输入类型表、§6.1/§6.2 `--branch/--tag/--commit` 口径、§6.4 commit 字段）与 `system-architecture.md` v2.7→v2.8（§5.1 快照不变量、§12 SPEC-17）；同步 `docs/README.md`、`wiki-generation-design.md`、`project-status.md`、`AGENTS.md`、`.trae/skills/moonwiki-dev/SKILL.md`、`docs/development-guide.md`、`README.md`。
 - **验收与不做**：新增 L0 canonical snapshot 提交解析测试与真实本地 Git 自跑断言；非 Git 本地目录既有 e2e 断言保持通过；`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS。不改 `api:spi@v2`/`api:session@v2` 既有签名与默认行为；不伪造 commit、不新增凭据/URL 处理、不为本地路径新增修订选择器。
+
+## ADR-032：阶段 3 P1 收敛——`manual_edit_preserved` 报告字段、真实运行校准与未实现边界裁决（product-spec v1.9 / system-architecture v2.9）
+
+- **日期**：2026-12-21
+- **状态**：已采纳并落地（报告字段实现 + 边界裁决与基线口径同步；0.1.9 已发布不含本 ADR 代码，待随下一版本发布）
+- **背景**：阶段 3 剩余 P1 缺口包含若干规格-实现差异，需要逐个实现或以 ADR 明确口径，避免 `product-spec`/`system-architecture` 与实现长期漂移；同时阶段 2 真实运行（ledger v2）提供了输出预算、compact、缓存与失败模式的实测证据。
+- **裁定**：
+  1. **`manual_edit_preserved` 独立报告字段（实现）**：`report.json` 的 `pages` 对象新增 additive `manual_edit_preserved`（排序去重 page id 数组，仅在非空时序列化以保持既有确定性报告字节/hash 不变）；`core:reporting` 提供 `PageReport::with_manual_edit_preserved`/`manual_edit_preserved`；`update_incremental` 把人工修改保留页写入该字段（状态仍记录 `pending_regeneration`/`needs_review`，不改变保留/`--force` 语义）。该字段进入 `report_hash`（内容事实），不含凭据。
+  2. **六因子评分与成本触发收缩（口径调整）**：阶段 2/4 ledger 样本仍不足以校准 `fan_in/entrypoint/public_api/doc_gap/size/churn` 的六因子权重与成本触发阈值；v0.1 以现有确定性规划优先级代理分值为规范口径并作为 `scope.json.scores` 输出，完整六因子公式与成本触发收缩列为 v0.2 目标（不再作为 v0.1 验收必达）；后续若实现须另立 ADR 并同步验收口径。
+  3. **输出预算/compact 校准评估**：阶段 2 真实运行（Ark `doubao-seed-2.1-pro`，ledger v2）显示：zh Module 8192 常规通过；zh Architecture compact 有效下限 5,792 在 strict 校验生效（`synth_S` 4,679 chars 按契约 exit 6）；provider 存在约 300s 上游断连（`fatal_protocol`，CLI timeout 420s 未生效）且返回 `output_tokens` 可高于请求上限（13,923 > 8192）。这些属 provider 特性/样本边界，不调整 ADR-022/027 的预算系数与有效下限；继续按 8192/紧凑地板口径采样并记录 ledger v2。
+  4. **缓存行为评估**：真实缓存探针（同身份 fresh write → fresh hit）验证首次真实调用、二次 `attempt=0 cache=hit`、0 provider 调用、0 committed tokens；缓存默认启用、`--no-cache` 关闭、命中不计费与损坏回退规则不变。跨仓库命中率/磁盘清理仍 `unverified`（见 project-status §6）。
+  5. **其他产品边界（明确 v0.1 口径，不做隐性变更）**：
+     - `mkdocs.yml`：v0.1 继续不产出（与 product-spec §6.4 一致）；v0.2 如需生成另立 ADR。
+     - 根清单仓库：保持“不额外生成独立 Architecture 页”，由 Overview 承担架构/总览入口（product-spec §5.3 既有条款）；不新增重复页面。
+     - `origin` remote 自动推导：**不实现**。仓库内 `.git/config` 的 remote URL 属于不可信输入，且可能携带 userinfo/内部地址；`--source-links remote` 继续要求显式可信 `--source-base`（绝对 http/https、无 userinfo/query/fragment），不自动读取/回显 origin。
+     - 旧扁平布局：保持 warning + `legacy_layout_detected` + 人工备份迁移指引，不提供自动删除/移动命令（不触碰用户文件）。
+     - 符号图：v0.1 继续只用于 `report.symbols` 统计报告，不驱动规划/图/证据选择；接入留待 v0.2 独立 ADR。
+     - 跨 update 外层预算：v0.1 保持 per-run 预算账本（每次 update 独立上限），不在 state 中累计跨运行成本；跨 update 累计/外层预算留待 v0.2。
+     - `page_outcomes` 枚举：保持现有 `generated/preserved/manual/pending/failed` 作为 v0.1 稳定契约，不在本轮做破坏性细分（ADR-028 已裁定需独立 ADR + 迁移）；新增的 `manual_edit_preserved` 提供独立可消费字段。
+     - 报告计时语义：维持 ADR-028（报告不含墙钟；真实耗时在事件流+ledger v2）。
+  6. **厚包拆分**：v0.1 继续使用确定性常量阈值（12/3/4096/2/4，取前 4 组，按一级子目录）；阈值配置化与符号簇拆分留待 v0.2（另立 ADR），不引入未校准配置面。
+- **实现落点**：`src/core/reporting/report.mbt`（`PageReport.manual_edit_preserved` + JSON/校验）、`src/core/reporting/report_test.mbt`、`src/app/usecases/update.mbt`（build_incremental_report 挂接）、`src/app/usecases/update_test.mbt`；文档 `product-spec.md` v1.8→v1.9、`system-architecture.md` v2.8→v2.9、`wiki-generation-design.md`、`project-status.md`、`README.md`、`AGENTS.md`、`docs/README.md`、`docs/development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。
+- **验收与不做**：`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS；`manual_edit_preserved` 在核心序列化测试与 update 用例中锁定（默认报告字节不含该键，人工保留时含排序 page id）；不改 `api:spi@v2`/`api:session@v2` 既有签名，不自动读取 origin，不新增破坏性迁移或报告枚举变更，不虚报未实现能力。

@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.8（受控基线，替代 v1.7） |
+| 文档版本 | v1.9（受控基线，替代 v1.8） |
 | 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-031（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-032（见 [decisions.md](decisions.md)） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.8；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.9；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -220,7 +220,7 @@ wiki/
 
 - 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。在 `--planning llm` 下模型选择只决定哪些候选包争取深页，不改变上述确定性顺序/免疫集合；未被选择/被合并的 product 包由其他模块索引保持可见性 100%。
 - 显式范围/页数约束导致收缩且未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；auto 页数上限导致的系统收缩发布已规划子集并告警、exit 0；`--dry-run` 只读预览（含显式上限收缩）exit 0；`--scope all` 需要同时传 `--allow-large-repo`。
-- 成本触发的提前收缩属于规划目标；当前实现以页数、包识别与显式过滤为主，真实成本触发待验证。
+- 成本触发的提前收缩属于规划目标；v0.1 当前实现以页数、包识别与显式过滤为主，真实成本触发待验证（ADR-032：留待 v0.2）。
 
 #### 包识别
 
@@ -237,7 +237,7 @@ score = 0.30 * fan_in + 0.20 * entrypoint + 0.15 * public_api
 ```
 
 - 同分按包路径字典序，保证确定性；明细写入 `scope.json`。
-- **当前实现状态**：`scope.json.scores` 使用规划优先级代理分值，尚未实现完整六因子公式（见 [project-status.md](project-status.md) §5）；后续实现或正式调整验收口径前，本公式作为目标口径保留。
+- **当前实现状态（ADR-032）**：v0.1 规范口径为确定性规划优先级代理分值（写入 `scope.json.scores`）；完整六因子公式与成本触发收缩作为 v0.2 目标参考，不构成 v0.1 验收必达。
 
 #### 预算分配与可见性
 
@@ -536,7 +536,7 @@ output_usd_per_million = 0.0
 `report.json` 至少包含：
 
 - `schema_version`、工具版本、模型、provider、语言、commit/snapshot/commit_reason；
-- 页面计划与实际页面结果（`page_outcomes`、evidence 摘要、失败/扣留原因）；
+- 页面计划与实际页面结果（`page_outcomes`、evidence 摘要、失败/扣留原因）；additive `pages.manual_edit_preserved` 记录人工修改被保留的 page id（排序去重，非空时出现；ADR-032）；
 - 各阶段计时语义（ADR-028）：`report.json` 是确定性内容产物，不含墙钟时间/阶段耗时；真实耗时与逐次调用延迟由带 CLI 注入 `ts` 的事件流及 ledger v2（performance/attempts）提供，`generated_at` 保持确定性占位；
 - token 用量与估算费用、`usage_accounting`（committed/estimated/unknown 及 unknown 尝试统计）；
 - 校验结果（links/references/mermaid/frontmatter/contract 与审计计数）、警告与错误/警告分组；
@@ -781,10 +781,10 @@ output_usd_per_million = 0.0
 1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
 2. **G-MODEL 并发裁决**：目标默认并发 4 与当前串行运行时冲突；需多进程隔离 worker + 预算/事件归并的 ADR，或正式调整性能目标。
 3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存仍属 v0.2。
-4. **六因子选包评分与成本触发收缩**：实现完整公式/阈值，或调整 §5.6 验收口径（当前为优先级代理）。
+4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与成本触发收缩列为 v0.2 目标。
 5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）。
 6. **覆盖率/断言支持度指标闭环**：architecture §8.2 的图分析率、文档证据覆盖率、断言支持度当前未按完整口径输出或未真实校准。
-7. **其他产品边界**：`mkdocs.yml` 是否实现；根清单仓库独立 Architecture 页；`manual_edit_preserved` 独立报告字段；`origin` remote 自动推导；旧扁平布局显式迁移入口；符号图接入规划/证据选择；跨 update 外层预算。
+7. **其他产品边界**：已由 ADR-032 收敛——`manual_edit_preserved` 已实现为 `pages.manual_edit_preserved`；`mkdocs.yml`、根清单仓库独立 Architecture 页、`origin` remote 自动推导、旧扁平布局自动迁移入口、符号图接入规划/证据选择、跨 update 外层预算均明确 v0.1 不做/不自动（v0.2 另立 ADR）。
 8. **发布与平台**：P1 变更升版/发布、GitHub Release 三平台附件、macOS arm64 本地复核；macOS Intel 待上游工具链。
 
 ---

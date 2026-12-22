@@ -2870,6 +2870,11 @@ fn build_incremental_report(
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
+  let page_report = match
+    page_report.with_manual_edit_preserved(manual_preserved) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
   let evidence_entries = match page_evidence_for(regenerated) {
     Ok(values) => values
     Err(e) => return Err(e)

@@ -1589,6 +1589,16 @@ test "manual-edit matrix: preserve wins over a same-page code change and --force
     msg="a preserved manual edit never calls the model",
   )
   assert_page_set(report.manual_preserved, ["packages/a"], "manual preserved")
+  match report.report {
+    None => abort("manual-edit update must render a report")
+    Some(rendered) =>
+      assert_true(
+        rendered
+        .to_json()
+        .contains("\"manual_edit_preserved\":[\"packages/a\"]"),
+        msg="report.json records manual_edit_preserved: " + rendered.to_json(),
+      )
+  }
   assert_true(
     has_warning(report, "review required"),
     msg="the report requires review: " + report.warnings.length().to_string(),

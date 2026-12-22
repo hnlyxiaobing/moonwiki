@@ -19,7 +19,7 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 - **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；`update`（以及 `generate --scope changed`）只重生成受影响页（厚包拆分下改一个子目录只重生成对应子页），无变化 0 次模型调用；保留人工修改并标记待复核（`needs_review` / `pending_regeneration` / 报告 warnings），`mw validate` 失败时给 `mw update --force` 提示，`--force` 可覆盖；旧协议 state（`page-json@1` / `page-json@1+citation-render@1` / `markdown-fallback@1`）无人工修改时自动全量重生成并告警，存在人工修改时须显式 `--force`（否则 exit 2，模型 0 调用、人工内容保留）。
 - **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
-现行规范基线为 [docs/product-spec.md](docs/product-spec.md) v1.8 与 [docs/system-architecture.md](docs/system-architecture.md) v2.8（ADR-021/022/023/024/025/027/028/031 受控基线）；当前状态、已知限制与 `unverified` 清单只维护在 [docs/project-status.md](docs/project-status.md)。
+现行规范基线为 [docs/product-spec.md](docs/product-spec.md) v1.9 与 [docs/system-architecture.md](docs/system-architecture.md) v2.9（ADR-021/022/023/024/025/027/028/031/032 受控基线）；当前状态、已知限制与 `unverified` 清单只维护在 [docs/project-status.md](docs/project-status.md)。
 
 ## 架构一览
 

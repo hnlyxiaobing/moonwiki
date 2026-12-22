@@ -1,17 +1,17 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010～034）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
+description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。浓缩依赖方向（core/app/platform 与入口 cli/mw/api/eval）红线、信任域与安全、PageJson 与渲染引用审计契约、预算与状态、生效 ADR（ADR-003/005/008/010～035）、交付门禁与工程坑位。任何新增、修改或评审 src/**、scripts/**、docs/**、CI 工作流的任务都先加载本技能。
 ---
 
 # MoonWiki 开发规则（项目技能）
 
 本技能是开发和评审的速查约束，不替代完整阅读。项目技能唯一副本位于 `.trae/skills/moonwiki-dev/SKILL.md`；不要在其他路径维护副本。
 
-- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.11 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.11（受控基线，ADR-021～035；ADR-033 Phase 0–5 已离线实现，ADR-034 同步落地状态与文档收敛，ADR-035 预注册默认切换评测协议并裁决证据不足时保持默认 `llm`（未改基线条款/版本），默认/协议不变）；冲突时以架构文档与 `docs/decisions.md` 为准。
+- **技术真源**：[docs/system-architecture.md](../../../docs/system-architecture.md) v2.11 与 [docs/product-spec.md](../../../docs/product-spec.md) v1.11（受控基线，ADR-021～035；ADR-033 Phase 0–5 已离线实现，ADR-034 同步落地状态与文档收敛，ADR-035 已执行预注册真实评测（36 样本，关键门槛失败/未验证）并裁决不切换，保持默认 `llm`（未改基线条款/版本），默认/协议不变）；冲突时以架构文档与 `docs/decisions.md` 为准。
 - **现行实现设计**：[docs/wiki-generation-design.md](../../../docs/wiki-generation-design.md)（实现状态/证据以 `project-status.md` 为准；基线文档按 ADR-021 受控变更）。
 - **当前状态、边界与未验证清单**：[docs/project-status.md](../../../docs/project-status.md)；对外表述不得越过其 §5 已知限制与 §6 `unverified` 清单。
 - **已裁决决策**：[docs/decisions.md](../../../docs/decisions.md)（重点 ADR-003、005、008、010～035）。
-- **混合生成/性能优化（ADR-033 Phase 0–5，离线实现，默认仍 `llm`）**：质量优先；additive `--generator llm|hybrid|deterministic`（默认 `llm`，`--generator llm` 为 kill switch）；三模式共用 PageIr/模板/渲染/引用审计/契约/发布事务，不得新增第二套块 schema、伪造符号或弱化校验；确定性/hybrid 底座与会话能力见设计 §5.10–§5.13；真实模型质量/成本/墙钟与默认切换 `unverified`/未批准（ADR-035 已预注册评测协议并实现兼容矩阵 `src/cli/generator_compat_test.mbt`，但未获用户具体预算/模型确认，预注册真实评测未执行且裁决保持默认 `llm`；兼容矩阵覆盖默认/显式 llm 字节一致、旧 state additive 缺省、三模式互切、旧协议 token `--force` 门、人工修改保护、dry-run/validate/--strict/--scope changed/--no-cache；原 `docs/temp/` 工作草案已并入长期文档并删除）。**实际 CLI 省略 `--model/--provider` 会自动加载用户级可信配置并可能调用模型，离线验证只用 deterministic 或 Fake/Recording 接缝；ledger 第 16 条为已披露的非授权事故记录（非评测样本）。**
+- **混合生成/性能优化（ADR-033 Phase 0–5，离线实现，默认仍 `llm`）**：质量优先；additive `--generator llm|hybrid|deterministic`（默认 `llm`，`--generator llm` 为 kill switch）；三模式共用 PageIr/模板/渲染/引用审计/契约/发布事务，不得新增第二套块 schema、伪造符号或弱化校验；确定性/hybrid 底座与会话能力见设计 §5.10–§5.13；ADR-035 预注册真实评测已执行（36 样本 = 24 模型 + 12 deterministic；ledger 51 条含 `adr035_*` 35 条与第 16 条非授权事故记录，另有 1 条无 report 失败披露；关键门槛失败/未验证：strict 新增阻断、partial 33.3%、slot_fallback 82.1%、有效页 28<32，人工盲评/语义断言/逐槽位 ROI/费用/墙钟 unverified；token 表面优势不改变裁决），裁决保持默认 `llm`；离线兼容矩阵 `src/cli/generator_compat_test.mbt` 覆盖默认/显式 llm 字节一致、旧 state additive 缺省、三模式互切、旧协议 token `--force` 门、人工修改保护、dry-run/validate/--strict/--scope changed/--no-cache 并通过；原 `docs/temp/` 工作草案已并入长期文档并删除。**实际 CLI 省略 `--model/--provider` 会自动加载用户级可信配置并可能调用模型，离线验证只用 deterministic 或 Fake/Recording 接缝；ledger 第 16 条为已披露的非授权事故记录（非评测样本）。**
 
 ## 依赖方向（编译期机械校验，`scripts/audit_deps.mbtx` 把关）
 
@@ -113,7 +113,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 ## 文档与技能同步
 
 - `docs/` 只放长期有效文档：交付记录、逐任务 checklist、临时方案、postmortem 草稿**不进** `docs/`（写提交信息、PR 描述或任务板）。
-- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.11 / `system-architecture.md` v2.11 为现行受控基线；ADR-035 未改变条款/版本，仅预注册评测协议与不切换裁决；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
+- 规范变更先评审并记入 `docs/decisions.md`，并按 ADR-021 在同一变更中递增基线版本、同步条款（`product-spec.md` v1.11 / `system-architecture.md` v2.11 为现行受控基线；ADR-035 未改变条款/版本，已执行预注册真实评测并裁决不切换（关键门槛失败/未验证）；`moonwiki-application.md` 保持历史申报不随实现修改）；状态/证据只维护 `docs/project-status.md`。
 - `docs/tasks/**`、`docs/temp/**` 与历史交付报告已移出仓库，不要再引用；追溯请用 Git 历史。
 - 项目技能（`.trae/skills/moonwiki-dev/SKILL.md`）与根 `AGENTS.md`、`docs/development-guide.md` 保持一致；冲突时以架构文档与 `docs/decisions.md` 为准。
 - 新增/删除/改名文档后修复 `README.md`、`AGENTS.md`、`SKILL.md` 与代码注释中的引用。

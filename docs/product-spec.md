@@ -5,7 +5,7 @@
 | 产品名称 | MoonWiki |
 | 文档版本 | v1.11（受控基线，替代 v1.10） |
 | 更新日期 | 2026-12-22 |
-| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并裁决证据不足时保持默认 `llm`，不改变本基线条款与版本） |
+| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`，不改变本基线条款与版本） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
@@ -187,7 +187,7 @@ wiki/
 - 系统图（C2）由系统按真实证据构造并注入锚定章节：Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览；模型图仅作补充且必须带 `evidence_id`。
 - 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index）在存在对应信号时生成，不承诺每个仓库都生成固定页数的“术语表/FAQ”。
 - **页面数策略**：默认 `--planning deterministic` 下 `--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30。显式 `--planning llm`（ADR-023，opt-in）时，auto 不再使用文件数档位：系统用硬上限 30 约束模型对候选知识单元的选择（显式 `--max-pages <n>` 仍硬约束且夹到 30）；被接受计划持久化到 `.moonwiki/plan.json` 供结构未变的后续运行复用（不含内容大小/价格/预算，仅结构哈希+模型/prompt 版本+决策）；模型失败/截断/无效/预算不足时回退确定性计划并告警（仅取消中止）；`--dry-run` 与无模型调用场景永不调用规划模型（有匹配持久计划时可只读复用预览）。`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。auto 上限触发的规划收缩属于系统选择：发布已规划子集并记录收缩警告/部分报告，不再因未传 `--allow-partial` 退出 4；显式上限收缩仍需 `--allow-partial`；`--dry-run` 预览始终退出 0（参数/配置错误除外）。
-- **混合生成模式（ADR-033，Phase 0–5 已离线实现；默认仍为 `llm`）**：提供 additive `--generator deterministic|hybrid|llm`（默认 `llm` 不变，`--generator llm` 为 kill switch）。`deterministic` 由确定性事实/块编译器生成页面（零模型调用/零网络）；`hybrid` 以确定性层提供结构、事实、引用与逐槽位回退，LLM 只填充受限叙事槽位（每页一次多槽位调用，失败/截断槽位回退确定性底座并记录 `slot_fallback`，回退率达预注册阈值自动降级为确定性并写 warning）；三种模式共用同一 PageIr、模板、渲染、引用审计、契约与发布事务，不新增第二套块 schema，不旁路任何校验；无解析器语言只产通用事实、不伪造符号。非 `llm` 报告 additive 输出 `generation` 与 `pages[].slot_fallback`（不入 report_hash），state additive 写出 `generator`/`slot_schema_version`（llm 字节/哈希不变）。质量优先于性能与成本；任何默认模式切换、协议 token/state schema/发布字节变化或质量/性能/成本宣称均须另有 ADR、受控基线同步与实测证据；真实模型下混合模式的质量/成本/墙钟收益与默认切换仍 `unverified`/未批准。
+- **混合生成模式（ADR-033，Phase 0–5 已离线实现；默认仍为 `llm`）**：提供 additive `--generator deterministic|hybrid|llm`（默认 `llm` 不变，`--generator llm` 为 kill switch）。`deterministic` 由确定性事实/块编译器生成页面（零模型调用/零网络）；`hybrid` 以确定性层提供结构、事实、引用与逐槽位回退，LLM 只填充受限叙事槽位（每页一次多槽位调用，失败/截断槽位回退确定性底座并记录 `slot_fallback`，回退率达预注册阈值自动降级为确定性并写 warning）；三种模式共用同一 PageIr、模板、渲染、引用审计、契约与发布事务，不新增第二套块 schema，不旁路任何校验；无解析器语言只产通用事实、不伪造符号。非 `llm` 报告 additive 输出 `generation` 与 `pages[].slot_fallback`（不入 report_hash），state additive 写出 `generator`/`slot_schema_version`（llm 字节/哈希不变）。质量优先于性能与成本；任何默认模式切换、协议 token/state schema/发布字节变化或质量/性能/成本宣称均须另有 ADR、受控基线同步与实测证据；真实模型下混合模式的质量/成本/墙钟收益与默认切换须以预注册实测与独立 ADR 证明，当前未批准切换（默认仍 `llm`；证据与未验证项见 `project-status.md`）。
 - 已知限制：根清单仓库不额外产出独立 Architecture 页；厚包拆页阈值为确定性常量（12/3/4096/2/4，取前 4 组），按一级子目录而非符号簇拆分；thin 阈值可配置（`planner.thin_max_files` 0..8 默认 1、`planner.thin_max_bytes` 4096..65536 默认 4096）；详见 [project-status.md](project-status.md) §5。
 
 ### 5.4 检索索引范围

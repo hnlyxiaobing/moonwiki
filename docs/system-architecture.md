@@ -7,7 +7,7 @@
 | 日期 | 2026-12-22 |
 | 上游依据 | [product-spec.md](product-spec.md) v1.11 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并裁决证据不足时保持默认 `llm`，不改变本基线条款与版本） |
+| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`，不改变本基线条款与版本） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -200,14 +200,14 @@ src/
 
 ### 4.4 混合生成与性能优化（ADR-033 Phase 0–5 已离线实现，默认仍 `llm`）
 
-- **总体排序与当前状态**：质量优先 > 生成性能 > 成本平衡。Phase 0–5 已离线实现（证据见 [project-status.md](project-status.md) §4 与 [wiki-generation-design.md](wiki-generation-design.md) §5.10–§5.13）；默认仍 `llm`，协议 token `page-json@1+citation-render@1+structure@2`、state schema v1、发布字节与串行模型调用不变，不启用并发（ADR-029 仍 BLOCKED）；真实模型收益与默认切换 `unverified`/未批准（默认切换需独立 ADR）。
+- **总体排序与当前状态**：质量优先 > 生成性能 > 成本平衡。Phase 0–5 已离线实现（证据见 [project-status.md](project-status.md) §4 与 [wiki-generation-design.md](wiki-generation-design.md) §5.10–§5.13）；默认仍 `llm`，协议 token `page-json@1+citation-render@1+structure@2`、state schema v1、发布字节与串行模型调用不变，不启用并发（ADR-029 仍 BLOCKED）；ADR-035 预注册真实评测已执行但关键门槛失败/未验证，真实模型收益与默认切换未批准（默认切换需独立 ADR；详见 project-status.md §4/§6）。
 - **生成器模式与混合分层**：additive `--generator llm|hybrid|deterministic`（默认 `llm`，`--generator llm` 为 kill switch）。`hybrid` 由确定性层从已净化证据构建 `PageFacts` 与确定性块（结构、文件/符号/依赖/配置/测试/覆盖/引用与系统图），LLM 只在受限叙事槽位输出既有块类型；系统合并为单个 PageIr 后统一走现有模板、渲染、引用审计、五类校验、契约与发布事务。禁止新增第二套块 schema，禁止旁路校验；无解析器语言只输出通用事实、不伪造符号。
 - **调用与失败隔离**：每页一次多槽位 LLM 调用（不是每槽位一次），逐槽位严格解析；非法/缺证据/截断槽位回退确定性块；响应截断最多 1 次削减槽位重试（独立 reserve/settle）；模型失败/超时/预算耗尽时发布通过硬门禁的确定性底座并记录 `slot_fallback`/warning（不整页重跑）；回退率达预注册阈值（≥4 页且 ≥5000 bps）自动降级为确定性并写 warning（不静默）；取消传播；unknown 记账不变；不允许把已消耗 token 记为 0。
 - **回退与契约**：确定性核心块 → 确定性扩展摘录 → LLM 槽位；占位段落不得用于凑字数；`--strict-quality`、硬门禁/软质量分级、源码引用占比与引用审计口径保持不变；支持槽位/确定性页通过既有 `process_page_output` 全门禁（非 strict 下完整性不足为 advisory，strict 阻断）。
 - **两阶段摘要（ADR-018）**：Architecture/Overview 槽位保留已接受 module 页的围栏结构化摘要输入与 DAG 依赖；移除摘要需独立实验与质量评测。
 - **输入压缩、缓存与度量**：hybrid 提示 fenced 证据有界（12 项/16,000 字符，白名单仅展示 id）；页面级模型缓存沿用（完整 messages identity）；确定性编译缓存独立内容键+严格记录+损坏 warning miss 重编译，`--no-cache` 同时关闭两套缓存；槽位级缓存/增量槽位复用因 `--scope changed` 依赖映射限制未启用；report additive `generation`（含确定性块占比 `deterministic_fact_ratio_bps`）与 `pages[].slot_fallback`（仅非 llm，不入 report_hash）；state additive `generator`/`slot_schema_version`（仅非 llm）。
 - **P0/P1 性能落地**：P0 已落地共享物化（additive session 入口复用 chunks/BM25、内存上界与回退、索引字节一致）、context 索引化/profile 驱动优化、字节等价发布写入跳过（保留人工修改检测/hash/`--force`）；所有优化有字节/错误码/顺序等价性与规模回归测试，禁止无 profile 的全面改写。
-- **评测与阶段**：Phase 0–5 已离线完成（固定夹具、`src/eval --mode perf` / `deterministic-shadow` / `generator-ab`、离线回归守卫）；评测分层/指标/预注册默认切换条件/风险见设计 §5.13；真实模型运行需授权+预算上限+ledger 追加；所有质量/性能/成本目标未实测前均 `unverified`。
+- **评测与阶段**：Phase 0–5 已离线完成（固定夹具、`src/eval --mode perf` / `deterministic-shadow` / `generator-ab`、离线回归守卫）；评测分层/指标/预注册默认切换条件/风险见设计 §5.13；真实模型运行需授权+预算上限+ledger 追加；ADR-035 已执行预注册真实评测（36 样本）但关键门槛失败/未验证，默认仍 `llm`（证据见 project-status §4/§6）；所有质量/性能/成本目标未实测或未验证前均 `unverified`。
 
 ---
 
@@ -515,7 +515,7 @@ flowchart LR
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
 | 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024/ADR-027，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
-| 生成器模式 | `--generator llm|hybrid|deterministic`：hybrid 每页一次多槽位调用、逐槽位解析/回退、失败隔离、最多 1 次削减槽位重试、≥4 页且回退率 ≥5000 bps 自动降级确定性并写 warning；deterministic 零模型零预算零网络；`--generator llm` kill switch；三模式共享 PageIr/模板/渲染/审计/契约/发布 | 已离线实现（ADR-033 Phase 0–5，默认仍 `llm`）；真实模型质量/成本/墙钟与默认切换 `unverified`/未批准 |
+| 生成器模式 | `--generator llm|hybrid|deterministic`：hybrid 每页一次多槽位调用、逐槽位解析/回退、失败隔离、最多 1 次削减槽位重试、≥4 页且回退率 ≥5000 bps 自动降级确定性并写 warning；deterministic 零模型零预算零网络；`--generator llm` kill switch；三模式共享 PageIr/模板/渲染/审计/契约/发布 | 已离线实现（ADR-033 Phase 0–5，默认仍 `llm`）；ADR-035 预注册真实评测已执行（关键门槛失败/未验证），默认切换未批准（详见 project-status §4/§6） |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
 | 降级 | embedding 失败可降级 BM25；语言解析失败降级目录图并标低置信度；图失败降级文字；引用失败不能降级为无引用事实页 | 引用/图降级已实现；embedding 未启用 |

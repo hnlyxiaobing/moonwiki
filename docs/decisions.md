@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.11 与 [system-architecture.md](system-architecture.md) v2.11（ADR-021 起受控基线；ADR-022/023/024/025/026/027/028/031/032 已纳入；ADR-033 为混合生成与性能优化路线设计/实施裁决，Phase 0–5 已离线落地；ADR-034 同步 ADR-033 落地状态并收敛文档，基线 v1.10→v1.11 / v2.10→v2.11）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.11 与 [system-architecture.md](system-architecture.md) v2.11（ADR-021 起受控基线；ADR-022/023/024/025/026/027/028/031/032 已纳入；ADR-033 为混合生成与性能优化路线设计/实施裁决，Phase 0–5 已离线落地；ADR-034 同步 ADR-033 落地状态并收敛文档，基线 v1.10→v1.11 / v2.10→v2.11；ADR-035 预注册默认切换评测协议并裁决证据不足时保持默认 `llm`，未改基线版本/条款）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -933,3 +933,65 @@ pub fn validate_rendered_citations(
   3. **文档一致性审核**：修正入口/技能/开发/运维文档中的过时描述（ADR-033“未实现”、`docs/temp` 引用、README 的 `update` 参数与 `manual_edit_preserved` 描述、SKILL 的截断/完整性门禁语义、基线版本与 ADR 范围引用），保持单一真源、简洁与准确。
   4. **默认切换门槛不变**：本 ADR 不批准默认切换；仍需用户明确批准 + 独立 ADR + 基线同步 + 旧 state/页面兼容实测 + 真实模型预注册阈值/最小样本量评测并写入 ledger。
 - **验证与不做**：`moon run scripts/gate.mbtx` PASS；`docs/temp` 临时目录已删除且不再作为现行文档路径被引用，无过时“ADR-033 未实现”描述；不修改源码、默认模式、协议/state schema 或发布字节。
+
+
+## ADR-035：默认生成器切换的预注册评测协议与本轮裁决（默认保持 `llm`；真实模型证据不足）
+
+- **日期**：2026-12-22
+- **状态**：预注册协议已记录；未获得具体模型/预算/范围/提交确认，故**未执行预注册真实模型评测**（有效真实样本 N=0，未达预注册最小样本量）；另记录一次非授权 CLI 冒烟事故的真实 unknown 记账（12 次失败尝试/committed 0/unknown_reserved_tokens 1,701，非评测样本，详见裁决节；ledger 历史 15 条 + 1 条事故记录 = 16 条）。本轮裁决为**不切换默认生成器**（默认仍 `--generator llm`），不改变协议 token `page-json@1+citation-render@1+structure@2`、state schema v1、发布字节、默认报告字节/hash 与串行模型调用，不启用并发；不递增 `product-spec.md` v1.11 / `system-architecture.md` v2.11 的受控基线版本（本 ADR 未改变规范条款，只预注册评测协议并记录证据不足的裁决）。
+- **背景**：ADR-033 Phase 0–5 已离线实现混合生成（`--generator hybrid`）、确定性模式（`--generator deterministic`）与 `--generator llm` kill switch，ADR-034 已同步落地状态与文档；但默认切换所需证据仍缺：真实模型下 hybrid 相对 `llm` 的质量非劣性、可读性/语义断言支持、失败页与 partial 变化、token/费用/墙钟收益、每启用槽位 ROI，以及旧 state/页面跨模式兼容性实测。
+- **第一性原理与决策问题**：事实与结构必须由确定性系统负责，LLM 只承担受限叙事；质量/正确性/安全/可维护性优先于生成性能与成本。决策问题：在不弱化硬契约、引用审计、页面契约、安全检查、人工修改保护或发布事务的前提下，`hybrid` 是否相对当前 `llm` 基线在**真实模型**质量、失败韧性与成本/性能上达到本 ADR 预注册的全部门槛；任一硬正确性/安全/兼容性/质量门槛失败、缺失，或样本/预算不足，结论必须是“不切换/证据不足”，不得事后放宽阈值或把未实测写成已验证。默认切换必须保留 `--generator llm` 作为可回滚 kill switch；不启用并发、不新增 `--concurrency`（ADR-029 仍 BLOCKED）。
+- **预注册评测协议（必须先于任何真实模型调用固定；执行前不得事后修改阈值/样本/fixture）**：
+  1. **对比臂**：
+     - **A 基线臂**：`--generator llm`（当前默认整页 PageJson，保持现状）。
+     - **B 候选臂**：`--generator hybrid`（确定性底座 + 受限叙事槽位）。
+     - **C 参照臂**：`--generator deterministic`（零模型、零预算、零网络）。纳入理由：ADR-033 切换条件要求 hybrid 的质量“优于/接近 deterministic”，C 在同一 fixtures/语言上零模型运行、不消耗 token，可与 B 对照确认叙事槽位确有增量价值而不是退回 deterministic 底座；C 不是默认切换候选（无 LLM 叙事能力，不能替代 `llm` 默认）。
+     - 所有臂使用同一仓库快照/fixtures、同一计划/证据池（同一 `--planning deterministic`、同一 scope/参数）、同一 `--lang` 分层与同一 `--max-output-tokens`；A/B 按 `(fixture, language, repeat)` 配对，C 使用相同 fixtures/语言零模型配对。
+  2. **固定配置（所有臂一致；凭据值绝不读取/打印/记录）**：
+     - provider `openai-compatible`；model `doubao-seed-2.1-pro`；endpoint `https://ark.cn-beijing.volces.com/api/coding/v3`（来自用户级可信配置的非凭据字段；若用户确认不同的模型/endpoint，必须在任何运行前显式更新本 ADR 并重新获得确认）。
+     - 生成参数：`--planning deterministic`（默认，避免规划模型调用改变计划/预算）、温度 0（代码固定 `Some(0.0)`）、`--max-output-tokens 8192`（显式可信覆盖；用户级 `model.max_output_tokens` 未声明、provider capability 未知，不自动抬高）、`--timeout-ms 420000`。
+     - 缓存策略：全部评测运行使用 `--no-cache`（同时关闭模型响应缓存与确定性编译缓存），避免跨运行缓存命中扭曲 token/墙钟对比并保证 A/B 同条件；缓存收益不作为本协议默认切换证据。
+     - 仓库配置与范围：固定每个 fixture 的源快照与 scope/参数，`repository.exclude` 固定（自仓 fixture 复制仓库根 `.moonwiki.toml` 的 `repository.exclude = [".qoder/**"]`；所有 fixture 不在仓库工作区内运行）；生成不传 `--strict-quality`（默认非 strict 行为），随后离线对同一产物分别执行 `mw validate`（plain）与 `mw validate --strict` 并记录退出码；硬门禁/引用审计/页面契约/源码占比/安全扫描口径完全沿用现行实现，不弱化。
+     - 固定 fixtures 与源 commit（全部离线可复现、无网络）：
+       - F1 `three_pkg`：由 `scripts/perf_fixtures.mbtx` 生成的确定性三包 fixture（11 eligible / 4 计划页），固定 Git commit `24f9c020945f732e69af49d11efa237eb02c2fc1`（固定 author/committer/日期与消息的本地提交；快照内容即该 commit）。
+       - F2 `citation_acceptance`：`scripts/testdata/citation_acceptance/repo` 复制到受控临时目录并初始化独立 Git 仓库（8 eligible / 1 计划页），固定 Git commit `a9a581d4fbe5f57afb2b6dc474a865af68e683be`。
+       - F3 自仓：源 commit 固定为 `c5e4364555f9202f2cb8d24538c0e037b049f561`（本轮起点 HEAD），固定 `--scope packages:src/app/**`（3 计划页），复制源树到临时目录且保留 `.moonwiki.toml` 的 `.qoder/**` 排除；不直接在当前脏工作区评测。
+       - 固定语言：`--lang zh` 与 `--lang en` 两个独立分层，均纳入；所有指标按语言分别报告，不合并掩盖单语言退化。
+       - 固定重复：每个 `(fixture, language)` 运行 2 次（`--no-cache` 独立运行），配对比较；每个臂共 12 次模型运行（A/B）或 12 次零模型运行（C）；每臂 32 个配对页评估（16 个不同页身份 ×2 语言 ×2 重复；页数按固定 commit 的计划为准，计划页数少于固定值时不得临时换仓/增页）。
+       - 工具提交：评测执行时使用的 MoonWiki 工具 commit 在全部运行中固定（必须包含本 ADR 与兼容性测试；记录于每条 ledger `run.tool_commit`），评测过程中禁止修改产品代码；若必须改代码则本轮样本作废并重新确认。
+  3. **样本单位与最小样本量（执行前固定）**：
+     - 最小样本：A/B 各 **32 个配对页评估**（16 个不同页身份 ×2 语言 ×2 重复），覆盖 ≥3 个 fixtures、≥2 种语言、并覆盖实际计划中出现的 DocKind；C 对同一 16 页×2 语言零模型运行。
+     - 最小人工盲评样本：**16 个不同配对页**（每个 fixture×语言组合的全部不同页），每页 ≥2 名独立评分者对 A/B（必要时含 C）盲评，共 ≥32 份评分/臂；若实际去重页数因固定计划不足 16，按实际固定计划页数执行但必须在结果中标记样本不足并视为未达最小样本量。
+     - 最小语义断言支持样本：从 16 个盲评页中抽取全部 `claim(kind=fact)`/带证据事实断言，A/B 各至少 **20 条配对断言**；不足 20 条时该门槛记为未达最小样本量。
+     - 理由：在预算约束下以 32 个配对页评估作为筛查样本；若 hybrid 特有硬缺陷为 0，单侧 95% Clopper–Pearson 上界约 8.9%，只能作为最小筛查而非“证明不存在退化”，因此硬正确性同时采用**零容忍一票否决**（出现任一 hybrid 特有硬缺陷即不切换）；重复 2 次用于失败率/partial/token/墙钟稳定性，人工盲评覆盖全部不同页以减少重复评分偏差。样本低于上述最小值、任一指标缺失/未测、或预算/墙钟提前停止，均按“不切换/证据不足”处理，不事后补样本或放宽阈值。
+  4. **指标与硬阈值（全部满足才可切换；并列/未测按不切换）**：
+     - **硬正确性（一票否决，零容忍）**：hybrid 已接受页必须 100% 通过严格 PageIr 解析、模板/渲染、渲染引用审计（`citation_missing`/`citation_line_missing`/`citation_mismatch`/`citation_id_leaked` 均 0）、链接/Mermaid/frontmatter/证据白名单/占位空壳（`contract_placeholder_ratio` 与 placeholder 必填章节）硬门禁；不得出现 hybrid 特有硬失败页（包括 `failed`/扣留/敏感扫描违规）；对每个固定 fixture×语言×重复，`mw validate`（plain）hybrid 必须 exit 0 且逐页有效引用与证据审计通过与 A 持平；任何 pending/人工修改未解决页不得计为通过样本。
+     - **严格校验非劣**：逐页配对比较 `mw validate --strict` 退出与逐页 strict 契约结果；不得存在“A 通过 strict 而 B 失败”的页；B 的 strict 通过页集合必须包含 A 的 strict 通过页集合（B 通过更多为改进）；strict 诊断 code 分布（尤其 `contract_too_short`/`contract_section_too_short`/`citation_source_ratio_low`）不得出现 B 特有新增阻断；`--strict-quality` 生成模式不作为评测生成参数，但 `validate --strict` 为预注册硬门槛。
+     - **失败页与 partial 改善**：`failed_page_rate`（失败/扣留页 / 尝试页）B 必须 ≤5% 且比 A 至少低 10 个百分点；`partial_run_rate`（`report.partial=true` 运行 / 该臂运行）B 必须 ≤25% 且比 A 至少低 10 个百分点；两者均需配对单侧精确 McNemar 检验 p≤0.05（零失败基线或并列不满足“显著下降”，按保守规则不切换）。
+     - **槽位回退与自动降级**：聚合 `slot_fallback_pages / hybrid 支持页尝试数 ≤25%`，且单 fixture×语言不超过 50%；任一次评估运行出现 `hybrid auto-degraded to deterministic` warning（自动降级率 >0）即不切换；`slot_fallback` 页不得伪装为 generated。
+     - **人工盲评 rubric/可读性**：固定 rubric 沿用 `rubric-v1`（accuracy 40 / completeness 30 / clarity 20 / evidence 10，1–5 级线性映射 0–100；2 名独立评分者盲评、臂标签随机化；评分差异 >20 分由第三名仲裁或取双人平均并记录一致性）。门槛：B 平均总分 ≥ A 平均总分 − 5 分，且配对差值 95% CI 下界 ≥ −5 分；B 平均总分严格高于 C 平均总分（至少 +2 分，证明受限叙事的增量价值）；同理 B ≥ C − 5（非劣于 deterministic 底座）。未执行人工盲评或评分者不足 → 可读性门槛 `unverified` → 不切换。
+     - **语义断言支持度**：对盲评页的事实断言由人工按证据判 supported/partial/unsupported（1/0.5/0），支持率 = 得分和/判定数；门槛：B 支持率 ≥80%（沿用 L4 阈值）且支持率 ≥ A − 5 个百分点（配对差值 95% CI 下界 ≥ −5pp）；未判定的断言不插补为 0，单独报告 unscored；未执行 → `unverified` → 不切换。
+     - **token/费用**：以每对 `(fixture, language, repeat)` 的 run 级 `total_tokens`（committed + `usage_accounting.unknown_reserved_tokens` 保守计入）比较；B 配对中位数比值 ≤1.00，且不得有任一对 B > A 的 110%；缺失/unknown 按保守值计并单独报告；任何未记账 unknown 或伪造 0 视为失败。费用：仅当可信价格表已配置且 `pricing_configured=true` 时计算 committed cost，B ≤ A（同样 median ≤1.00 且单对 ≤110%）；当前用户配置未提供价格表时费用门槛记为 `unverified`（按预注册规则阻止切换），除非用户在执行前提供可信价格表并重新确认。
+     - **墙钟**：以 ledger `performance.total_elapsed_ms`（及 `pages_wall_ms_*` 辅助）配对比较，B 的中位数比值 ≤1.00 且不得有任一对 B > A 的 125%；计时缺失/事件不全 → `unverified` → 不切换。墙钟不包含运维轮询间隔，但包含同机串行 CLI 运行全过程。
+     - **每启用槽位 ROI**：对评测中实际被请求的每个启用槽位 `slot_id`（注册表 `src/core/facts/slots.mbt` 中 module/architecture/overview/flow/config/ops/index 槽位）要求：该槽位在 ≥50% 被请求页产生至少 1 个通过严格解析的块；固定子集的 leave-one-slot-out 真实消融（移除该槽位响应）使盲评平均总分下降 ≥2 分或某维度下降 ≥5 分且不引入硬门禁回归；该槽位边际 token 成本 ≤ 混合页中位总 token 的 25%。任一启用槽位未测/未达阈值 → 不切换。**当前 CLI/ledger 尚无逐槽位启用/禁用或逐槽位归属度量**（`slot=multi` 仅记录整页多槽位尝试，report 只记录页级 `slot_fallback`），因此该门槛在执行前必须另有 additive 测量/消融能力并获用户确认；否则按未测（unverified）阻止切换，不得用离线假消融冒充真实 ROI。
+  5. **预算与停止规则（待用户确认具体数值后写入执行记录；未确认前禁止任何真实请求）**：
+     - 拟申请上限：总 tokens **800,000**（所有臂 committed + unknown 保守计入）；模型运行最多 **24 次**（A/B 各 12 次，配对顺序执行）；deterministic C 零模型运行最多 12 次；总墙钟上限 **360 分钟**（从首个运行开始累计，含故障等待，不含用户确认等待）；单次运行 `--max-tokens min(50000, 剩余总预算)`、`--timeout-ms 420000`；每次调用前 `reserve`、结束 `settle`（失败/取消无 usage 走 `release_unknown`，不得静默当 0）。
+     - 停止条件：达到任一预算/运行次数/墙钟上限；剩余预算 < 50,000 tokens；连续 3 次 provider 基础设施失败（如上游 `fatal_protocol`/网络不可达）导致无法形成有效样本；发现任一 hybrid 特有硬正确性/安全/兼容性失败、人工修改保护失败、凭据泄漏或默认字节/哈希漂移（立即停止并判定不切换）。预算或墙钟耗尽导致样本未达最小量时结论只能是“不切换/证据不足”；不得为凑样本超支，不得重试 provider 失败把失败样本洗掉。
+     - 记账：每次获授权真实运行结束后必须用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --note "<固定配置/范围/预算/配对臂>" --append benchmarks/real_model_runs.jsonl` 追加记录（绝不覆盖历史行）；失败/取消/unknown 如实写入 `usage_accounting`/ledger 字段与评测汇总；如运行未产生 `report.json` 无法由 recorder 生成结构化记录，则在 ADR/`project-status.md` 记录运行号、命令、退出状态、时间/预算事实与保守 unknown，并保留日志（临时目录结束后清理）。不记录凭据或提示原文。
+  6. **统计/配对与纪律**：
+     - 配对单位：页级硬正确性/质量按 `(fixture, language, page_id, repeat)`；运行级失败/partial/token/墙钟按 `(fixture, language, repeat)`；人工 rubric/支持度按 `(fixture, language, page_id)`。报告分母、缺失、unknown 与取消样本，不删失败样本。
+     - 方法：二值率给 exact Clopper–Pearson 95% CI 与配对精确 McNemar（单侧）p 值；连续指标给配对中位数/比值与配对 bootstrap（固定种子、10,000 次）95% CI；人工评分记录评分者一致性（均值/最大差），仲裁记录完整。所有预注册阈值/样本/fixtures 在本 ADR 写下后不得事后修改；若协议确需修改，必须停止评测、更新本 ADR 并重新获得用户确认。
+  7. **旧 state/页面兼容性验收标准（默认切换前置硬门槛）**：
+     - 必须通过完整离线兼容矩阵：v0.1.9 的 `llm` state（无 `generator`/`slot_schema_version`）与当前 token 旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）× 人工修改/未修改；`generate`/`update`/`update --scope changed`/`validate`/`validate --strict`/`--dry-run`/`--force`/`--no-cache`；`llm`/`hybrid`/`deterministic` 三模式互切（含从 hybrid 切回 `--generator llm` kill switch）与人工修改保护。
+     - 验收条件：旧 state 可严格解码（additive 字段缺省为 `None`）；旧协议 state 无人工修改自动全量重生成并告警、有人工修改未 `--force` 在模型调用前 exit 2 且旧 state/页面字节不动、`--force` 升级到当前 token；`--scope changed` 对 retired state 显式 exit 2；模式切换按既有 fingerprint/人工修改/`--force` 规则失效与重生成，不静默覆盖人工修改、保留并标记 `manual_edit_preserved`/`pending_regeneration`；`validate`/`--strict` 不写页面；`--dry-run` 零写入零模型调用；`--no-cache` 不破坏三模式；默认未切换时 `llm` 的 `report.json`/`state.json`/页面字节与显式 `--generator llm` 逐字节一致、无 `generator`/`slot_schema_version`/`generation`/`slot_fallback` 字段，state schema 仍为 v1、协议 token 不变；任何一项失败即停止默认切换并记录阻塞。
+- **评测执行前确认（已向用户提交、待明确确认；未确认前不得发起任何真实模型网络请求）**：
+  - 允许的模型/endpoint：拟用用户级可信配置的 `openai-compatible` / `doubao-seed-2.1-pro` / `https://ark.cn-beijing.volces.com/api/coding/v3`（或用户另行指定的模型/endpoint；凭据只经环境变量，不输出/不记录）；
+  - 具体预算上限：总 tokens **800,000**、模型运行 ≤**24** 次（A/B 各 12）、deterministic 运行 ≤**12** 次、总墙钟 ≤**360 分钟**、单次 `--max-tokens ≤ 50,000`；可选：是否提供可信价格表以启用费用门槛（未提供则费用门槛 `unverified`）；
+  - 允许的仓库/fixture 范围：固定 F1 `three_pkg`（commit `24f9c020945f732e69af49d11efa237eb02c2fc1`）、F2 `citation_acceptance`（commit `a9a581d4fbe5f57afb2b6dc474a865af68e683be`）、F3 自仓 `c5e4364555f9202f2cb8d24538c0e037b049f561` 的 `packages:src/app/**` scope（不直接修改当前工作区）；
+  - 是否允许本会话内提交：预注册/兼容性/文档修改按仓库纪律仅提交具体文件（不 push/tag/publish，不动 `.qoder/**`）；真实模型运行产物只写临时目录并在记录 ledger 后清理。
+- **本轮裁决与证据**：
+  - **旧 state/页面兼容性实测（离线，通过）**：新增 `src/cli/generator_compat_test.mbt`（5 个 L0/L1 CLI 测试，FakeGit + FakeFileSystem + Recording/slot 脚本模型，不联网）覆盖：v0.1.9 `llm` state（无 `generator`/`slot_schema_version`）与显式 `--generator llm` 的 `report.json`/`state.json`/页面逐字节一致且 additive 字段缺省解码为 `None`；`generate`/`update`/`update --scope changed`/`validate`/`validate --strict`/`--dry-run`/`--force`/`--no-cache`；`llm`→`hybrid`→`deterministic`→`llm` 三模式切换（state/report additive、同模式零模型 no-change、`scope changed`、`--generator llm` kill switch）；模式切换人工修改保护（`manual_edit_preserved`/`pending_regeneration` 与 `--force` 覆盖）；三旧协议 token（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）在 `update`/`generate` 下的自动重生成告警、人工修改 exit 2 零模型调用且旧 state/页面字节不动、`--scope changed` exit 2、`--force` 升级 token；`generate --generator llm` 对 hybrid 状态的人工修改保护与 `--force`。全部通过；state schema 仍 v1、协议 token 不变、默认 llm 报告/state/页面字节与显式 llm 等价。真实文件系统 CLI 实测（外部隔离 TEMP/临时夹具，离线 deterministic）：固定 `three_pkg` fixture（commit `24f9c020945f732e69af49d11efa237eb02c2fc1`）`generate --generator deterministic` exit 0；`validate` plain exit 0；`validate --strict` exit 6（`citation_source_ratio_low` 3916<6000 与 deterministic 短模块契约 advisories 被严格门禁如实阻断，未弱化）；`update --generator deterministic`/`--scope changed` no-change exit 0 且 state/页面字节不变；`generate --dry-run` exit 0 且字节不变；旧协议 token + 人工修改 `update` exit 2（state/页面字节不变）、`update --scope changed` exit 2、`update --force` exit 0 升级 token 并覆盖人工页；`generate` 同门禁 + `--force` 通过；`validate`/`--strict` 不写文件（strict exit 6 同上）。兼容矩阵全部通过，无阻塞项。
+  - **真实模型预注册评测执行状态（未执行）**：启动消息未提供用户对模型/endpoint/预算上限/仓库范围/本会话提交的明确确认，按预注册纪律未发起预注册评测；有效样本 N=0（< 最小 32 配对页评估 / 16 盲评页 / 20 配对断言），人工盲评 rubric/可读性、语义断言支持、每启用槽位 ROI、真实 token/费用/墙钟对比、失败/partial 改善均无实测（`unverified`）；费用门槛因未提供可信价格表亦为 `unverified`。`benchmarks/real_model_runs.jsonl` 无预注册评测记录。
+  - **非授权事故记账（如实披露）**：在离线兼容性 CLI 冒烟检查中，命令 `mw generate . --generator hybrid --no-progress --json` 遗漏显式 `--model/--provider`，CLI 因而读取本机用户级可信配置（`doubao-seed-2.1-pro` / `openai-compatible`），产生 4 页 ×3 = 12 次失败模型尝试（`model-failed`，无 usage）；report 记录 `usage_accounting={committed_tokens:0, unknown_attempts:12, unknown_reserved_tokens:1701, complete:false, cost_status:"unknown"}`、`generation.pages.slot_fallback=4`、0 个可用 LLM 输出。该次不属于预注册评测、无授权预算、未记录凭据/提示原文；已按“真实运行如实记账”追加为 ledger 第 16 条（label `incident_unauthorized_hybrid_cli_probe_20261222`，schema v3，历史 15 条逐字节保留），并明确排除出评测样本与切换决策；其真实计费金额未知（`unverified`）。此后未再发起任何真实模型请求。
+  - **最终裁决：不切换默认生成器（保持 `--generator llm`）**。理由：预注册真实模型最小样本未取得（N=0，且缺用户确认的模型/预算/范围），全部真实模型质量/可读性/支持度/ROI/token/费用/墙钟/失败改善门槛未测或 `unverified`；离线兼容矩阵虽全部通过，但不能替代真实模型非劣性证据；按预注册规则“样本/预算不足或未测 → 不切换/证据不足”，不得事后放宽阈值或用事故/离线合成数据宣称达标。默认 `--generator llm`、协议 token、state schema v1、发布字节、默认报告字节/hash、串行模型调用与 `--generator llm` kill switch 全部保持不变；`--generator hybrid|deterministic` 仍为 additive opt-in；不启用并发；不递增受控基线版本。
+  - **预算/账目**：本轮无获授权评测运行，授权预算消耗 0 / 拟申请 800,000 tokens 未使用（仍待用户确认）；事故记录 unknown_reserved_tokens=1,701、committed_tokens=0 已写入 ledger 第 16 条；`benchmarks/real_model_runs.jsonl` 由 15 条增至 16 条（+1 事故记录、0 预注册评测记录）。后续若用户明确确认预算并授权（含逐槽位 ROI 测量能力与可选可信价格表），可在本 ADR 预注册协议下执行真实评测并增补结果；本 ADR 的预注册阈值/样本/fixtures 不得事后修改追认。

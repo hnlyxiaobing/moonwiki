@@ -5,7 +5,7 @@
 | 产品名称 | MoonWiki |
 | 文档版本 | v1.11（受控基线，替代 v1.10） |
 | 更新日期 | 2026-12-22 |
-| 变更依据 | ADR-001～ADR-034（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变） |
+| 变更依据 | ADR-001～ADR-035（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并裁决证据不足时保持默认 `llm`，不改变本基线条款与版本） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |

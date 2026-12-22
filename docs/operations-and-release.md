@@ -1,6 +1,6 @@
 # MoonWiki 运行、部署与发布维护
 
-面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码/发布版本为 `moon.mod` 的 `0.1.9`（ADR-025/026/027/028/030/031，2026-12-21 已发布到 mooncakes，registry checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`；v0.1.9 annotated tag 已推送，GitHub Release v0.1.9 已发布（2026-12-21；三平台归档 + SHA256SUMS，release.yml run 50858414020）），`mw version` 输出 `moonwiki 0.1.9`。当前 main 源码还包含 0.1.9 之后未发布的 ADR-032、ADR-033 Phase 0–5 离线实现（默认仍 `llm`）与 ADR-034 文档基线同步。
+面向使用者与维护者：如何安装、配置、运行、检查产物、发布新版本以及从故障中恢复。产品目标与完整 CLI 规格见 [product-spec.md](product-spec.md) §6；内部实现见 [wiki-generation-design.md](wiki-generation-design.md)。当前源码/发布版本为 `moon.mod` 的 `0.1.9`（ADR-025/026/027/028/030/031，2026-12-21 已发布到 mooncakes，registry checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`；v0.1.9 annotated tag 已推送，GitHub Release v0.1.9 已发布（2026-12-21；三平台归档 + SHA256SUMS，release.yml run 50858414020）），`mw version` 输出 `moonwiki 0.1.9`。当前 main 源码还包含 0.1.9 之后未发布的 ADR-032、ADR-033 Phase 0–5 离线实现（默认仍 `llm`）、ADR-034 文档基线同步与 ADR-035 默认切换预注册/不切换裁决（离线兼容矩阵通过，预注册真实评测未执行，默认仍 `llm`）。
 
 ## 1. 安装与运行环境
 

@@ -380,6 +380,9 @@ pub fn[
   // pages contribute and the scheduler guarantees module pages run first.
   let module_summaries : Array[(String, String)] = []
   let architecture_summaries : Array[(String, String)] = []
+  let concurrency_limit = effective_page_concurrency(options)
+  let concurrency_enabled = page_concurrency_enabled(services, options)
+  let prefetched_attempts : Map[String, PrefetchedAttempt] = Map([])
   while !scheduler.dag().is_complete() && !cancelled_run {
     if cancel.is_cancelled() {
       scheduler.dag().cancel_all()
@@ -421,7 +424,63 @@ pub fn[
       // failed/cancelled predecessors (partial run).
       break
     }
-    for node_id in ready {
+    let mut ready_idx = 0
+    while ready_idx < ready.length() {
+      let node_id = ready[ready_idx]
+      if concurrency_enabled && !prefetched_attempts.contains(node_id.id()) {
+        let candidates : Array[LlmPrefetchCandidate] = []
+        match plan_by_node.get(node_id.id()) {
+          Some(start_plan) => {
+            let start_rank = synthesis_rank(start_plan)
+            let mut scan = ready_idx
+            let mut keep_scanning = true
+            while scan < ready.length() &&
+                  candidates.length() < concurrency_limit &&
+                  keep_scanning {
+              let scan_node = ready[scan]
+              match plan_by_node.get(scan_node.id()) {
+                Some(scan_plan) =>
+                  if synthesis_rank(scan_plan) != start_rank ||
+                    scan_plan.is_other_modules_index() ||
+                    breaker.is_open() ||
+                    cancel.is_cancelled() ||
+                    prefetched_attempts.contains(scan_node.id()) {
+                    keep_scanning = false
+                  } else {
+                    let identity = scan_plan.page_identity()
+                    match page_contexts.get(identity) {
+                      Some(scan_ctx) => {
+                        let phase = phase_context_for_page(
+                          scan_plan, module_summaries, architecture_summaries, graph,
+                        )
+                        candidates.push(LlmPrefetchCandidate::{
+                          key: scan_node.id(),
+                          reserve_base: options.run_id + ":" + scan_node.id(),
+                          page_plan: scan_plan,
+                          pack: scan_ctx.pack,
+                          phase_context: phase,
+                        })
+                      }
+                      None => keep_scanning = false
+                    }
+                  }
+                None => keep_scanning = false
+              }
+              scan = scan + 1
+            }
+          }
+          None => ()
+        }
+        if candidates.length() > 0 {
+          let batch = prefetch_llm_batch(
+            services, options, ledger, candidates, concurrency_limit, cancel,
+          )
+          for entry in batch.to_array() {
+            prefetched_attempts.set(entry.0, entry.1)
+          }
+        }
+      }
+      ready_idx = ready_idx + 1
       if cancel.is_cancelled() {
         scheduler.dag().cancel_all()
         cancelled_run = true
@@ -562,7 +621,7 @@ pub fn[
           }
         }
       }
-      if breaker.is_open() {
+      if breaker.is_open() && !prefetched_attempts.contains(node_id.id()) {
         let _ = scheduler.dag().mark_settled(node_id)
         pages.push(
           failed_page(page_plan, "skipped: model circuit breaker open"),
@@ -685,6 +744,7 @@ pub fn[
               seq,
               warnings,
               cancel,
+              None,
             )
           }
         @document.GeneratorMode::Llm =>
@@ -705,6 +765,7 @@ pub fn[
             seq,
             warnings,
             cancel,
+            prefetched_attempts.get(node_id.id()),
           )
       }
       if hybrid_enabled {

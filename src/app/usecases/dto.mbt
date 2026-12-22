@@ -153,6 +153,43 @@ pub fn DeterministicCacheHooks::save(
 }
 
 ///|
+/// Optional out-of-process model-call runner (ADR-029).
+///
+/// The app layer owns every scheduling, budget and determinism decision; the
+/// runner only executes a batch of independent `ModelRequest` values through
+/// isolated native worker processes and returns one result per input position.
+/// Injected by the assembly root for opt-in `--concurrency > 1`; absent in the
+/// default serial path and in most L0 tests.
+pub struct PageWorkerRunner {
+  priv run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
+    Result[@spi.ModelResponse, @spi.SpiError],
+  ]
+}
+
+///|
+/// Build a page-worker runner from its batch closure.
+pub fn PageWorkerRunner::make(
+  run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
+    Result[@spi.ModelResponse, @spi.SpiError],
+  ],
+) -> PageWorkerRunner {
+  PageWorkerRunner::{ run_batch, }
+}
+
+///|
+/// Execute one batch of model requests. The returned array must have the same
+/// length and order as `requests`; missing entries are treated as worker
+/// failures by the caller.
+pub fn PageWorkerRunner::run_batch(
+  self : PageWorkerRunner,
+  requests : Array[@spi.ModelRequest],
+  concurrency : Int32,
+  is_cancelled : () -> Bool,
+) -> Array[Result[@spi.ModelResponse, @spi.SpiError]] {
+  (self.run_batch)(requests, concurrency, is_cancelled)
+}
+
+///|
 /// The four injected public SPI implementations for one use-case run, plus the
 /// injected backoff sleeper used by the provider retry loop and an optional
 /// model-response cache seam.
@@ -194,6 +231,9 @@ pub struct Services[G, M, E, P] {
   /// entry points). App code reports stage marks to the injected callback and
   /// never reads a clock itself.
   profile_hook : ((String) -> Unit)?
+  /// Optional native multi-process worker runner (ADR-029); `None` keeps the
+  /// serial default path byte-identical.
+  page_worker : PageWorkerRunner?
 }
 
 ///|
@@ -218,6 +258,7 @@ pub fn[G, M, E, P] Services::make(
     deterministic_cache: None,
     snapshot_commit_resolver: fn(_handle : @spi.SnapshotHandle) { None },
     profile_hook: None,
+    page_worker: None,
   }
 }
 
@@ -242,6 +283,7 @@ pub fn[G, M, E, P] Services::with_sleeper(
     deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
+    page_worker: self.page_worker,
   }
 }
 
@@ -265,6 +307,7 @@ pub fn[G, M, E, P] Services::with_model_cache(
     deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
+    page_worker: self.page_worker,
   }
 }
 
@@ -287,6 +330,7 @@ pub fn[G, M, E, P] Services::with_deterministic_cache(
     deterministic_cache: Some(hooks),
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
+    page_worker: self.page_worker,
   }
 }
 
@@ -313,6 +357,7 @@ pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(
     deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: resolver,
     profile_hook: self.profile_hook,
+    page_worker: self.page_worker,
   }
 }
 
@@ -333,6 +378,30 @@ pub fn[G, M, E, P] Services::with_profile_hook(
     deterministic_cache: self.deterministic_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: Some(hook),
+    page_worker: self.page_worker,
+  }
+}
+
+///|
+/// Attach the opt-in native multi-process worker runner (ADR-029).
+/// Additive; absent means the serial parent process remains the only model
+/// caller. The app layer uses it only when `concurrency > 1` and generator is
+/// `llm`.
+pub fn[G, M, E, P] Services::with_page_worker(
+  self : Services[G, M, E, P],
+  runner : PageWorkerRunner,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: self.model_cache,
+    deterministic_cache: self.deterministic_cache,
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: self.profile_hook,
+    page_worker: Some(runner),
   }
 }
 
@@ -435,6 +504,11 @@ pub(all) struct GenerateOptions {
   /// same value through the trusted assembly. `0` resolves to the default
   /// 300 000 ms.
   response_timeout_ms : Int32
+  /// Opt-in model-page concurrency (ADR-029): 1 is the default serial path;
+  /// explicit values above 4 clamp to 4 at the CLI boundary. Only the default
+  /// `llm` generator uses native workers; synthetic/deterministic/planning
+  /// tasks stay serial in the parent.
+  concurrency : Int32
 }
 
 ///|
@@ -484,6 +558,7 @@ pub fn GenerateOptions::default(
     thin_max_files: 0,
     thin_max_bytes: 0L,
     response_timeout_ms: 300_000,
+    concurrency: 1,
   }
 }
 

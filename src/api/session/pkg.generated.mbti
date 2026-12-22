@@ -193,6 +193,8 @@ pub fn report_json(@usecases.GenerateReport) -> String?
 
 pub fn report_json_with_legacy_layout(@usecases.GenerateReport, Bool) -> String?
 
+pub fn run_worker_main() -> Int32
+
 pub fn scan_repo_config_keys(Array[String]) -> @usecases.ConfigScan
 
 pub fn scope_all_requires_allow_large(String, Bool) -> String?
@@ -296,6 +298,7 @@ pub fn ModelDispatcher::describe(Self) -> String
 pub fn ModelDispatcher::has_api_key(Self) -> Bool
 pub fn ModelDispatcher::make(ProviderSettings) -> Result[Self, SessionError]
 pub fn ModelDispatcher::model(Self) -> String
+pub fn ModelDispatcher::page_worker(Self) -> Result[@usecases.PageWorkerRunner, SessionError]
 pub fn ModelDispatcher::provider_name(Self) -> String
 pub impl @spi.ModelProvider for ModelDispatcher
 
@@ -305,11 +308,14 @@ pub(all) struct NetworkSettings {
   no_proxy : String?
   ca_bundle : String?
   timeout_ms : Int32
+  proxy_username : String?
+  proxy_password : String?
 }
 pub fn NetworkSettings::make(String) -> Self
 pub fn NetworkSettings::with_ca_bundle(Self, String) -> Self
 pub fn NetworkSettings::with_no_proxy(Self, String) -> Self
 pub fn NetworkSettings::with_proxy(Self, String) -> Self
+pub fn NetworkSettings::with_proxy_credentials(Self, String?, String?) -> Self
 pub fn NetworkSettings::with_timeout_ms(Self, Int32) -> Self
 
 pub(all) struct PlanTreeEntry {
@@ -389,6 +395,7 @@ pub struct Session[G, M, E] {
   model_cache : Array[@usecases.ModelCacheHooks?]
   deterministic_cache : Array[@usecases.DeterministicCacheHooks?]
   snapshot_commit_resolver : Array[(@spi.SnapshotHandle) -> String?]
+  page_worker : Array[@usecases.PageWorkerRunner?]
 }
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
@@ -406,6 +413,7 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::vali
 pub fn[G, M, E] Session::with_deterministic_cache(Self[G, M, E], String?) -> Result[Self[G, M, E], SessionError]
 pub fn[G, M, E] Session::with_git_cli_snapshot_metadata(Self[G, M, E], @git.GitCliAccess) -> Self[G, M, E]
 pub fn[G, M, E] Session::with_model_cache(Self[G, M, E], ModelCacheIdentity, String?) -> Result[Self[G, M, E], SessionError]
+pub fn[G, M, E] Session::with_page_worker(Self[G, M, E], @usecases.PageWorkerRunner) -> Self[G, M, E]
 pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 
 pub(all) struct SessionConfig {

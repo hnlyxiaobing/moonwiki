@@ -622,6 +622,7 @@ fn[
     seq,
     warnings,
     cancel,
+    None,
     slot_id="multi",
   )
   match attempt {
@@ -691,6 +692,7 @@ fn[
           seq,
           warnings,
           cancel,
+          None,
           slot_id="multi-reduced",
         )
         match retry {
@@ -897,6 +899,7 @@ fn[
   seq : Array[Int32],
   warnings : Array[String],
   cancel : C,
+  prefetched : PrefetchedAttempt?,
 ) -> PageRunResult {
   match options.generator {
     @document.GeneratorMode::Deterministic =>
@@ -963,6 +966,7 @@ fn[
           seq,
           warnings,
           cancel,
+          None,
         )
       }
     @document.GeneratorMode::Llm =>
@@ -983,6 +987,7 @@ fn[
         seq,
         warnings,
         cancel,
+        prefetched,
       )
   }
 }

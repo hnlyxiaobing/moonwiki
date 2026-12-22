@@ -46,6 +46,9 @@ pub struct GenerateFlags {
   ca_bundle : String
   /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
   timeout_ms : String?
+  /// Optional `--concurrency <n>` opt-in model-page concurrency (ADR-029;
+  /// absent = 1 serial, values above 4 clamp to 4).
+  concurrency : String?
   api_version : String
   deployment : String
   json : Bool
@@ -173,6 +176,9 @@ pub struct UpdateFlags {
   ca_bundle : String
   /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
   timeout_ms : String?
+  /// Optional `--concurrency <n>` opt-in model-page concurrency (ADR-029;
+  /// absent = 1 serial, values above 4 clamp to 4).
+  concurrency : String?
   api_version : String
   deployment : String
   json : Bool
@@ -438,6 +444,7 @@ fn parse_generate(
   let mut no_proxy = false
   let mut ca_bundle = ""
   let mut timeout_ms : String? = None
+  let mut concurrency : String? = None
   let mut api_version = ""
   let mut deployment = ""
   let mut allow_partial = false
@@ -548,6 +555,12 @@ fn parse_generate(
     } else if a == "--timeout-ms" {
       match take_value(argv, i, "--timeout-ms") {
         Ok(v) => timeout_ms = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--concurrency" {
+      match take_value(argv, i, "--concurrency") {
+        Ok(v) => concurrency = Some(v)
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -741,6 +754,7 @@ fn parse_generate(
     no_proxy,
     ca_bundle,
     timeout_ms,
+    concurrency,
     api_version,
     deployment,
     json,
@@ -819,6 +833,7 @@ fn parse_update(
   let mut no_proxy = false
   let mut ca_bundle = ""
   let mut timeout_ms : String? = None
+  let mut concurrency : String? = None
   let mut api_version = ""
   let mut deployment = ""
   let mut allow_partial = false
@@ -920,6 +935,12 @@ fn parse_update(
     } else if a == "--timeout-ms" {
       match take_value(argv, i, "--timeout-ms") {
         Ok(v) => timeout_ms = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--concurrency" {
+      match take_value(argv, i, "--concurrency") {
+        Ok(v) => concurrency = Some(v)
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -1085,6 +1106,7 @@ fn parse_update(
     no_proxy,
     ca_bundle,
     timeout_ms,
+    concurrency,
     api_version,
     deployment,
     json,

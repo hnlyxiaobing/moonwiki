@@ -1,4 +1,4 @@
-# MoonWiki 决策索引（ADR-001～037）
+# MoonWiki 决策索引（ADR-001～038）
 
 一行一条；细节查 Git 历史（`git log -- docs/decisions.md`）。新决策只追加一行。
 
@@ -30,7 +30,7 @@
 - 026 输出预算校准、citation_id_leaked 定向修复、失败隔离、告警降噪。
 - 027 compact 有效完整性契约与 `validate --strict` 统一口径。
 - 028 逐次调用归因事件、ledger v2、报告计时语义、覆盖率显式比例。
-- 029 G-MODEL 并发设计：多进程隔离 worker+确定性归并（未启用）。
+- 029 G-MODEL 并发设计：多进程隔离 worker+确定性归并（实现落地见 038，默认仍串行）。
 - 030 页面身份系统强制注入 IR；覆盖率 JSON 修复。
 - 031 本地 Git commit 传播与修订选择口径（本地忽略 revision 选择器）。
 - 032 P1 收敛：`pages.manual_edit_preserved`、校准与边界裁决。
@@ -39,3 +39,4 @@
 - 035 默认切换预注册评测：36 样本关键门槛失败/未验证，不切换默认 `llm`。
 - 036 工作文档与流程精简（2026-12-22）：除保留原文的 `product-spec.md`/`system-architecture.md`（受控基线，变更仍按 021）与 `moonwiki-application.md`（历史申报不改）外，其余项目文档压缩到约 1/10（合计 <80KB）并保持单一入口/真源；其余文档不维护版本号/多文档同步仪式，过程记录交给 Git；流程改为最小范围+风险评审+唯一门禁，其余重大不可逆决策一行追加本文件；红线/安全/契约冻结不变。
 - 037 生成可靠性（2026-12-22）：响应/生成超时默认 300000 ms、连接/TLS 超时 15000 ms；用户级可信配置新增 additive 键 `model.response_timeout_ms`（1..=600000，优先级 CLI `--timeout-ms` > 用户配置 > 默认）；纯模型画像覆盖 `doubao-seed-2.1-pro`（slow，~300s 上游断连/输出可能超发）、`deepseek-v4.1-flash-1214`（unverified 安全默认）与未知模型并在启动行输出 effective timeout/profile、过短时预检告警；本地 deadline 超时不再原样重试（provider 408/429/5xx 保持退避重试），连续 3 次同类本地超时/协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警；模型 attempt 预算预留改为实际 prompt 字符数/4+请求输出上限+64 安全余量（planner 整包字节估算仅保留为规划代理，不直接作为 attempt reserve）；不启用并发 `--concurrency`、不切换默认生成器（仍 `llm`）。真实模型表现仍未验证，需另行授权与预算复测。
+- 038 原生多进程并发落地（2026-12-22，ADR-029 实现）：`generate`/`update` 新增 opt-in `--concurrency <n>`（默认 1 串行且字节/事件顺序不变；2..4 启用、>4 夹到 4、非法/≤0 exit 2；仅 llm 生成器，合成/确定性/编辑规划仍父进程串行）；父进程保持计划/DAG/预算账本/事件 seq/发布事务与 state 权威，每批在途任务前 reserve、返回 usage 后 settle、崩溃/超时/取消/缺失响应 release_unknown；worker 为内部 `mw __worker` 独立原生进程，只运行同步 provider/HTTP 桥，凭据仅经继承环境变量/管道传递且不进 argv/JSON/文件/日志/缓存/报告；同 rank ready 页确定性归并，页面/报告/state/预算与串行等价并覆盖离线 Fake/Replay 失败/取消回归；默认仍 `llm` + 串行，真实模型并发对照/吞吐收益与 Windows 实机多 worker 回归未验证（不宣称收益），任何回归可回退 `--concurrency 1`。

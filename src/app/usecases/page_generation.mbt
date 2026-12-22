@@ -179,6 +179,7 @@ fn[
   seq : Array[Int32],
   warnings : Array[String],
   cancel : C,
+  prefetched : PrefetchedAttempt?,
 ) -> PageRunResult {
   let provider_max = services.model.capabilities().max_output_tokens
   let budget_plan = @document.plan_page_output_tokens(
@@ -239,6 +240,11 @@ fn[
       seq,
       warnings,
       cancel,
+      if round == 1 {
+        prefetched
+      } else {
+        None
+      },
     )
     match attempt {
       Err(Cancelled) =>

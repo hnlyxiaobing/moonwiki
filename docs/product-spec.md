@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.12（受控基线，替代 v1.11） |
+| 文档版本 | v1.13（受控基线，替代 v1.12） |
 | 更新日期 | 2026-12-22 |
-| 变更依据 | ADR-001～ADR-037（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；默认生成器仍 `llm`、无并发开关） |
+| 变更依据 | ADR-001～ADR-038（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；真实模型并发对照未验证） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.12；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.13；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -318,6 +318,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
 | `--dry-run` / `--force` / `--no-cache` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / 传入后同时关闭用户级模型响应缓存与确定性编译缓存（缓存默认开启，命中不重复计费）/ NDJSON 机器输出 / 关闭状态行 / 详细日志 |
 | `--timeout-ms` / `--api-version` / `--deployment` | 默认 300000 / 默认 | 响应/头/生成超时（ms，1..600000）；优先级 CLI > 用户配置 `model.response_timeout_ms` > 默认 300000；连接/TLS 超时默认 15000 且不超过响应超时；非法值/越界 exit 2；启动行输出 effective timeout 与模型画像 |
+| `--concurrency <n>` | 1（串行） | opt-in 模型页并发：仅 `--generator llm`；1 保持串行且字节/事件顺序不变，2..4 启用原生隔离 worker，>4 夹到 4，非法/≤0 exit 2；父进程保持计划/DAG/预算账本/事件/发布权威，单页失败隔离，取消/崩溃/超时/无 usage 记 unknown；可随时回退 `--concurrency 1`（ADR-029/038） |
 
 ### 6.3 使用示例
 
@@ -630,7 +631,8 @@ output_usd_per_million = 0.0
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
 - 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。compact 预算下的有效完整性下限与 `validate --strict` 同口径（ADR-027），不改变未知能力回退与恢复回合数。
 - 请求级预算预留（ADR-037）：每次模型 attempt 的 `reserve(worst_case)` 按实际构造 prompt 字符数估算（`chars/4 + 64` 安全余量）加请求输出 token 上限计算，不直接使用 planner 的整包字节代理估算；planner 估算仅用于规划/收缩/排序。失败/取消无 usage 仍按该请求级预留记 `unknown_*`。
-- 超时与重试（ADR-037）：连接/TLS 超时默认 15000 ms、响应/头/生成超时默认 300000 ms（可由可信用户配置或 `--timeout-ms` 覆盖）；本地 deadline 超时不得以相同 timeout 原样重试，provider 408/429/5xx 保持退避重试；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警（含实际超时、模型名、建议修复），剩余页面不再调用模型；不启用模型并发。
+- 超时与重试（ADR-037）：连接/TLS 超时默认 15000 ms、响应/头/生成超时默认 300000 ms（可由可信用户配置或 `--timeout-ms` 覆盖）；本地 deadline 超时不得以相同 timeout 原样重试，provider 408/429/5xx 保持退避重试；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警（含实际超时、模型名、建议修复），剩余页面不再调用模型。
+- 模型页并发（ADR-029/038）：默认并发 1（串行、字节与事件顺序不变）；opt-in `--concurrency N`（上限 4，仅 `llm` 生成器）使用原生多进程 worker，worker 只执行同步 provider/HTTP 桥、不进入合成/确定性/编辑规划，凭据仅经继承环境变量与管道传递且不进 argv/文件/日志/缓存/报告；父进程保持计划/DAG/预算账本/事件 seq/发布事务权威，在途预留之和受上限约束，每次尝试在父进程 reserve/settle，worker 崩溃/超时/取消/无 usage 记 `unknown_*`，页面/报告/state 按 Plan 顺序确定性归并；失败隔离且不无限重派，可随时回退 `--concurrency 1`；真实模型并发对照与吞吐收益仍 `unverified`。
 - 编辑规划成本（ADR-023）：`--planning llm` 每次运行最多 1 次规划模型调用，同样先 reserve/settle、计入 `--max-tokens/--max-cost` 与 `usage_accounting.unknown_*`；预算不足/提供方失败回退确定性计划并告警；`--dry-run` 与 deterministic 模式不产生规划调用。
 - 价格表由用户维护：`mw config pricing init` 生成模板、`set` 修改、`list` 查看；报告记录价格表来源与更新时间；MoonWiki 不内置价格数据。
 
@@ -716,7 +718,7 @@ output_usd_per_million = 0.0
 | 平台 | Windows 10+ x86_64、macOS 12+ arm64、主流 Linux（glibc）x86_64；macOS Intel 待上游工具链支持（ADR-007） |
 | 架构 | MoonBit 原生单二进制；不依赖 Node/Python 运行时 |
 | Git | 允许调用系统 `git`；`doctor` 检查版本；远程优先 bare 快照 + plumbing 读取 |
-| 性能 | 目标：10 万行仓库 p50 ≤10 分钟；当前真实模型性能未验证；模型并发 4 为目标，当前串行（G-MODEL BLOCKED，ADR-019）；磁盘/Git 有独立批量优化（G-BULK/G-HANDOFF/Q1） |
+| 性能 | 目标：10 万行仓库 p50 ≤10 分钟；当前真实模型性能未验证；模型并发 4 为目标，当前默认串行（`--concurrency 1`），opt-in `--concurrency 2..4` 原生多进程并发已实现（ADR-029/038），真实并发吞吐/收益未验证；磁盘/Git 有独立批量优化（G-BULK/G-HANDOFF/Q1） |
 | 内存 | 目标：10 万行仓库峰值 ≤2 GiB；大仓库允许流式读取/有界缓存；真实大仓库未测 |
 | 离线 | BM25 索引、`validate`、`search` 可完全离线；生成可用 Ollama 或内网 OpenAI 兼容网关 |
 | 企业网络 | v0.1 支持 HTTP/HTTPS 代理、自定义 CA、内网模型网关；不支持 PAC、mTLS |
@@ -738,7 +740,7 @@ output_usd_per_million = 0.0
 - PageJson 唯一发布协议、页面契约/模板/系统图、引用渲染审计、源码引用占比门禁、发布事务与增量更新。
 - 库 API（CLI 与库共用同一套核心）；企业代理、自定义 CA、OpenAI 兼容内网网关（真实网络未验证）。
 - Windows/Linux x86_64、macOS arm64 单二进制（发布附件/版本状态见 project-status）。
-- **尚未闭环的 v0.1 验收**：真实模型质量/成本/延迟与 L4 3 仓库基准、G-MODEL 并发、真实故障/企业网络矩阵、发布收尾；详见 [project-status.md](project-status.md) §6/§7。
+- **尚未闭环的 v0.1 验收**：真实模型质量/成本/延迟与 L4 3 仓库基准、G-MODEL 真实并发对照/收益、真实故障/企业网络矩阵、发布收尾；详见 [project-status.md](project-status.md) §6/§7。
 
 ### v0.2
 
@@ -773,7 +775,7 @@ output_usd_per_million = 0.0
 | 语言解析不足 | 模块图错误 | 分级支持；无法解析时降级文件级并明确标注；符号图当前仅报告消费 |
 | 模型输出不稳定/截断 | 页面质量波动 | 结构化输出、有界修复、校验、预算、截断诊断与扣留 |
 | Prompt 注入 | 错误内容/安全风险 | 数据隔离、严格 schema、不执行仓库指令、敏感扫描、结构化摘要 |
-| 并发运行时阻塞 | 性能目标无法达成 | G-MODEL 记 BLOCKED；需多进程隔离 worker 另立 ADR，不以崩溃风险换速度 |
+| 并发运行时阻塞 | 性能目标无法达成 | 多进程隔离 worker 已按 ADR-029/038 落地为 opt-in（默认串行 `--concurrency 1`），不以崩溃风险换速度；真实并发收益未验证，回归可回退 |
 | 规格文档与实现漂移 | 误读与返工 | ADR-021 受控重基线：单一真源、同变更更新条款、状态只维护 project-status |
 | 企业网络差异 | 企业用户无法连接 | `doctor` 离线诊断 + 显式代理/CA 配置 + v0.2 补真实网络验证 |
 | 与 Mooncakes 现有包重名 | 发布受阻 | 发布前完成名称与包名检索 |
@@ -785,7 +787,7 @@ output_usd_per_million = 0.0
 以下为当前真实开放项（不是“无”）；状态与优先级以 [project-status.md](project-status.md) §6/§7 为准：
 
 1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
-2. **G-MODEL 并发裁决**：目标默认并发 4 与当前串行运行时冲突；需多进程隔离 worker + 预算/事件归并的 ADR，或正式调整性能目标。
+2. **G-MODEL 并发对照**：ADR-029/038 已落地 opt-in 原生多进程并发（默认仍 1 串行、上限 4），离线等价/失败/取消测试已过；需授权真实模型对照与预算/ledger 观察后再评估是否调整默认（默认切换需独立 ADR）。
 3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存仍属 v0.2。
 4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与成本触发收缩列为 v0.2 目标。
 5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）。

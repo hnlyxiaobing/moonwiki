@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-22）**：最新发布 **v0.1.9**（mooncakes + GitHub Releases 三平台归档）。main 含未发布 ADR-032～037（ADR-037：分层超时默认响应 300s/连接 15s、可信 `model.response_timeout_ms`、本地超时不原样重试与运行级熔断）；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 并发 BLOCKED。限制与 `unverified` 清单以 [docs/project-status.md](docs/project-status.md) 为准。
+> **状态（2026-12-22）**：最新发布 **v0.1.9**（mooncakes + GitHub Releases 三平台归档）。main 含未发布 ADR-032～038（ADR-037：分层超时默认响应 300s/连接 15s、可信 `model.response_timeout_ms`、本地超时不原样重试与运行级熔断；ADR-038：opt-in `--concurrency` 原生多进程页并发，默认 1 串行、上限 4、仅 `--generator llm`）；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 真实模型并发对照与 Windows 实机 worker 回归 `unverified`。限制与 `unverified` 清单以 [docs/project-status.md](docs/project-status.md) 为准。
 
 ## 安装
 

@@ -58,6 +58,8 @@ pub fn resolve_under(String, String) -> Result[String, PathError]
 
 pub async fn run_command(String, Array[String], cwd? : String, output_limit_bytes? : Int32) -> Result[CommandOutput, ProcessError]
 
+pub fn run_process_batch(String, Array[String], Array[String], Map[String, String], Int32, Int32, () -> Bool) -> Array[Result[String, ProcessJobError]]
+
 pub fn send_http(NetworkConfig, HttpRequest, (() -> Bool)?) -> Result[HttpResponse, HttpError]
 
 pub fn sleep_blocking(Int32) -> Unit
@@ -266,6 +268,16 @@ pub enum ProcessError {
   InvalidLimit(Int32)
 }
 pub fn ProcessError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProcessJobError {
+  WorkerSpawnFailed(String)
+  WorkerCrashed(Int32)
+  WorkerTimeout(Int32)
+  WorkerCancelled
+  WorkerOutputTooLarge(Int32)
+}
+pub fn ProcessJobError::message(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RecoveryOutcome {

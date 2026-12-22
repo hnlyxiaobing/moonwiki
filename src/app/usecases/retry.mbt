@@ -266,60 +266,94 @@ fn[
   seq : Array[Int32],
   warnings : Array[String],
   cancel : C,
+  prefetched : PrefetchedAttempt?,
   slot_id? : String,
 ) -> Result[@spi.ModelResponse, UseCaseError] {
   let max_attempts = policy.max_attempts()
-  match check_cancel(cancel) {
-    Err(e) => return Err(e)
-    Ok(_) => ()
-  }
-  // Cache lookup happens BEFORE any reserve/provider attempt: a hit is an
-  // optimization and must neither call the provider nor occupy the budget
-  // ledger (architecture §7.3: cache hits are not billed again). Cache
-  // corruption/incompatibility is a warning miss, never a failure.
-  match services.model_cache {
-    Some(hooks) =>
-      match hooks.load(request) {
-        Hit(response) =>
-          match @spi.Usage::make(0, 0, 0) {
-            Ok(zero_usage) => {
-              // ADR-028: cache hits are visible as a zero-token attempt so the
-              // ledger can separate cached page calls from provider calls.
-              emit_progress(
-                services.progress,
-                run_event(
-                  "model.attempt",
-                  run_id,
-                  seq[0],
-                  attempt_event_text(
-                    page_id,
-                    0,
-                    0L,
-                    0L,
-                    0L,
-                    finish_reason_label(response.finish_reason()),
-                    "hit",
-                    None,
-                    slot_id?,
-                  ),
-                ),
-              )
-              seq[0] = seq[0] + 1
-              return Ok(
-                @spi.ModelResponse::make(
-                  response.text(),
-                  response.finish_reason(),
-                  zero_usage,
-                  false,
-                ),
-              )
-            }
-            Err(_) => ()
-          }
-        Miss => ()
-        WarningMiss(warning) => warnings.push(warning)
+  let mut prefetched_result : Result[@spi.ModelResponse, UseCaseError]? = None
+  let mut prefetched_cache_hit : @spi.ModelResponse? = None
+  match prefetched {
+    Some(CacheHit(response)) => prefetched_cache_hit = Some(response)
+    Some(FirstAttempt(result, cache_warning)) => {
+      match cache_warning {
+        Some(warning) => warnings.push(warning)
+        None => ()
       }
+      prefetched_result = Some(result)
+    }
     None => ()
+  }
+  if prefetched_result is None {
+    match check_cancel(cancel) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+  }
+  let handle_cache_hit = fn(response : @spi.ModelResponse) {
+    match @spi.Usage::make(0, 0, 0) {
+      Ok(zero_usage) => {
+        // ADR-028: cache hits are visible as a zero-token attempt so the
+        // ledger can separate cached page calls from provider calls.
+        emit_progress(
+          services.progress,
+          run_event(
+            "model.attempt",
+            run_id,
+            seq[0],
+            attempt_event_text(
+              page_id,
+              0,
+              0L,
+              0L,
+              0L,
+              finish_reason_label(response.finish_reason()),
+              "hit",
+              None,
+              slot_id?,
+            ),
+          ),
+        )
+        seq[0] = seq[0] + 1
+        Some(
+          @spi.ModelResponse::make(
+            response.text(),
+            response.finish_reason(),
+            zero_usage,
+            false,
+          ),
+        )
+      }
+      Err(_) => None
+    }
+  }
+  match prefetched_cache_hit {
+    Some(response) =>
+      match handle_cache_hit(response) {
+        Some(value) => return Ok(value)
+        None => ()
+      }
+    None =>
+      if prefetched_result is None {
+        // Cache lookup happens BEFORE any reserve/provider attempt: a hit is an
+        // optimization and must neither call the provider nor occupy the budget
+        // ledger (architecture §7.3: cache hits are not billed again). Cache
+        // corruption/incompatibility is a warning miss, never a failure.
+        match services.model_cache {
+          Some(hooks) =>
+            match hooks.load(request) {
+              Hit(response) =>
+                match handle_cache_hit(response) {
+                  Some(value) => return Ok(value)
+                  None => ()
+                }
+              Miss => ()
+              WarningMiss(warning) => warnings.push(warning)
+            }
+          None => ()
+        }
+      } else {
+        ()
+      }
   }
   let mut attempt : Int32 = 1
   let mut done = false
@@ -330,8 +364,13 @@ fn[
   )
   while !done && attempt <= max_attempts {
     // Cancellation between attempts (also covers the cancel raised by the
-    // sleeper during the previous backoff).
-    match check_cancel(cancel) {
+    // sleeper during the previous backoff). A prefetched first attempt already
+    // reached the worker, so its settled/released result is processed even if
+    // cancellation landed while the worker batch was running (its usage event
+    // must not be dropped).
+    let skip_cancel = prefetched_result is Some(_)
+    let cancel_check = if skip_cancel { Ok(()) } else { check_cancel(cancel) }
+    match cancel_check {
       Err(e) => {
         result = Err(e)
         done = true
@@ -348,17 +387,24 @@ fn[
           ),
         )
         seq[0] = seq[0] + 1
-        match
-          model_attempt(
-            services.model,
-            request,
-            ledger,
-            reserve_id,
-            worst_tokens,
-            worst_cost,
-            price_per_1k,
-            cancel,
-          ) {
+        let attempt_result = match prefetched_result {
+          Some(pre_result) => {
+            prefetched_result = None
+            pre_result
+          }
+          None =>
+            model_attempt(
+              services.model,
+              request,
+              ledger,
+              reserve_id,
+              worst_tokens,
+              worst_cost,
+              price_per_1k,
+              cancel,
+            )
+        }
+        match attempt_result {
           Ok(resp) => {
             emit_progress(
               services.progress,

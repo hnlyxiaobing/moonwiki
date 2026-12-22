@@ -315,6 +315,7 @@ pub(all) struct GenerateOptions {
   thin_max_files : Int32
   thin_max_bytes : Int64
   response_timeout_ms : Int32
+  concurrency : Int32
 }
 pub fn GenerateOptions::default(String, @spi.Source, @spi.InventoryPolicy, String, String, String, String) -> Self
 
@@ -482,6 +483,12 @@ pub(all) struct PageValidationResult {
   unverified : Bool
 }
 
+pub struct PageWorkerRunner {
+  // private fields
+}
+pub fn PageWorkerRunner::make((Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]) -> Self
+pub fn PageWorkerRunner::run_batch(Self, Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]
+
 #derive(Eq, @debug.Debug)
 pub(all) struct PricingTable {
   source : String
@@ -535,11 +542,13 @@ pub struct Services[G, M, E, P] {
   deterministic_cache : DeterministicCacheHooks?
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
   profile_hook : ((String) -> Unit)?
+  page_worker : PageWorkerRunner?
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
 pub fn[G, M, E, P] Services::with_deterministic_cache(Self[G, M, E, P], DeterministicCacheHooks) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_model_cache(Self[G, M, E, P], ModelCacheHooks) -> Self[G, M, E, P]
+pub fn[G, M, E, P] Services::with_page_worker(Self[G, M, E, P], PageWorkerRunner) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_profile_hook(Self[G, M, E, P], (String) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(Self[G, M, E, P], (@spi.SnapshotHandle) -> String?) -> Self[G, M, E, P]

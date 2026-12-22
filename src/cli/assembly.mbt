@@ -662,6 +662,25 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
         return exit_code_of(c)
       }
     }
+    let concurrency = match resolve_concurrency_flag(f.concurrency) {
+      Ok(value) => value
+      Err(message) => {
+        let outcome = ArgError(message)
+        report_outcome(outcome, io)
+        return exit_code_of(outcome)
+      }
+    }
+    let page_worker = if f.generator == "llm" && concurrency > 1 {
+      match model.page_worker() {
+        Ok(runner) => Some(runner)
+        Err(e) => {
+          io.err("error: " + e.message())
+          return exit_code_of_session_error(e)
+        }
+      }
+    } else {
+      None
+    }
     let cache_identity = model.cache_identity()
     let session = @session.Session::open(
       config,
@@ -669,6 +688,10 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       model,
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
+    let session = match page_worker {
+      Some(runner) => @session.Session::with_page_worker(session, runner)
+      None => session
+    }
     // Real assembly root: provider-retry backoff uses platform:local's blocking
     // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
@@ -885,12 +908,33 @@ fn run_update_cli_resolved(
     close_session(session)
     exit_code_of(outcome)
   } else {
-    let model = match model_of_generate_flags(generate_flags_of_update(f)) {
+    let generate_flags = generate_flags_of_update(f)
+    let model = match model_of_generate_flags(generate_flags) {
       Ok(m) => m
       Err(c) => {
         report_outcome(c, io)
         return exit_code_of(c)
       }
+    }
+    let concurrency = match
+      resolve_concurrency_flag(generate_flags.concurrency) {
+      Ok(value) => value
+      Err(message) => {
+        let outcome = ArgError(message)
+        report_outcome(outcome, io)
+        return exit_code_of(outcome)
+      }
+    }
+    let page_worker = if generate_flags.generator == "llm" && concurrency > 1 {
+      match model.page_worker() {
+        Ok(runner) => Some(runner)
+        Err(e) => {
+          io.err("error: " + e.message())
+          return exit_code_of_session_error(e)
+        }
+      }
+    } else {
+      None
     }
     let cache_identity = model.cache_identity()
     let session = @session.Session::open(
@@ -899,6 +943,10 @@ fn run_update_cli_resolved(
       model,
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
+    let session = match page_worker {
+      Some(runner) => @session.Session::with_page_worker(session, runner)
+      None => session
+    }
     let session = @session.inject_real_sleeper(session)
     let session = enable_model_cache_for_run(
       session,

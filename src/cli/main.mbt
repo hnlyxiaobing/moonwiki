@@ -19,6 +19,10 @@ pub fn run_main() -> Unit {
 
 ///|
 fn run_cli(argv : Array[String], io : Stdio) -> Int32 {
+  // ADR-029 internal native worker entry: never part of the public CLI surface.
+  if argv.length() > 1 && argv[1] == "__worker" {
+    return @session.run_worker_main()
+  }
   let cmd = match parse_args(argv) {
     Ok(c) => c
     Err(msg) => {

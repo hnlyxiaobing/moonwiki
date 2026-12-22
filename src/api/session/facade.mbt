@@ -15,6 +15,19 @@
 // rebuild_index only on G; generate/update on G + M).
 
 ///|
+/// Attach the session's optional native page worker runner (ADR-029) to a
+/// per-run Services bundle. Additive: no runner means the exact serial path.
+fn[G, M, E, P] services_with_page_worker(
+  self : Session[G, M, E],
+  services : @usecases.Services[G, M, E, P],
+) -> @usecases.Services[G, M, E, P] {
+  match self.page_worker[0] {
+    Some(runner) => @usecases.Services::with_page_worker(services, runner)
+    None => services
+  }
+}
+
+///|
 /// Run a full cold-start wiki generation. Reuses the Session's providers;
 /// `options.dry_run` returns the plan + coverage without a model call.
 pub fn[
@@ -42,6 +55,7 @@ pub fn[
     self.sleeper[0],
   )
   let services = services_with_session_cache(self, services)
+  let services = services_with_page_worker(self, services)
   let result = @usecases.generate(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None
@@ -80,6 +94,7 @@ pub fn[
     self.sleeper[0],
   )
   let services = services_with_session_cache(self, services)
+  let services = services_with_page_worker(self, services)
   let result = @usecases.update(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None
@@ -227,6 +242,7 @@ pub fn[
     self.sleeper[0],
   )
   let services = services_with_session_cache(self, services)
+  let services = services_with_page_worker(self, services)
   let result = @usecases.update_incremental(services, options, run_token)
   reg.dispose()
   self.run_token[0] = None

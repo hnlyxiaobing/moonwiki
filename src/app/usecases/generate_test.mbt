@@ -118,6 +118,7 @@ fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
     thin_max_files: o.thin_max_files,
     thin_max_bytes: o.thin_max_bytes,
     response_timeout_ms: o.response_timeout_ms,
+    concurrency: o.concurrency,
   }
 }
 
@@ -161,6 +162,7 @@ fn with_budget(
     thin_max_files: o.thin_max_files,
     thin_max_bytes: o.thin_max_bytes,
     response_timeout_ms: o.response_timeout_ms,
+    concurrency: o.concurrency,
   }
 }
 

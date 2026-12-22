@@ -100,6 +100,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     no_proxy: false,
     ca_bundle: "",
     timeout_ms: None,
+    concurrency: None,
     api_version: "",
     deployment: "",
     json: false,
@@ -179,6 +180,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     no_proxy: false,
     ca_bundle: "",
     timeout_ms: None,
+    concurrency: None,
     api_version: "",
     deployment: "",
     json: false,
@@ -667,6 +669,10 @@ fn build_generate_options_for_source(
     Ok(value) => value
     Err(message) => return Err(ArgError(message))
   }
+  let concurrency = match resolve_concurrency_flag(f.concurrency) {
+    Ok(value) => value
+    Err(message) => return Err(ArgError(message))
+  }
   let base = @session.GenerateOptions::default(
     run_id,
     source,
@@ -682,6 +688,7 @@ fn build_generate_options_for_source(
     strict_quality: f.strict_quality,
     min_source_citation_ratio_bps,
     response_timeout_ms,
+    concurrency,
     tool_version: "moonwiki " + CLI_VERSION,
     max_deep_packages: match f.cfg_max_deep_packages {
       Some(v) => if v > 0 { v } else { 8 }
@@ -1492,6 +1499,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     no_proxy: f.no_proxy,
     ca_bundle: f.ca_bundle,
     timeout_ms: f.timeout_ms,
+    concurrency: f.concurrency,
     api_version: f.api_version,
     deployment: f.deployment,
     json: f.json,
@@ -1557,6 +1565,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     no_proxy: f.no_proxy,
     ca_bundle: f.ca_bundle,
     timeout_ms: f.timeout_ms,
+    concurrency: f.concurrency,
     api_version: f.api_version,
     deployment: f.deployment,
     json: f.json,
@@ -1706,6 +1715,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  --no-progress       suppress human progress status lines")
   io.err(
     "  --timeout-ms <ms>   HTTP response timeout in ms (default: 300000; connect/TLS timeout 15000)",
+  )
+  io.err(
+    "  --concurrency <n>   opt-in model-page concurrency (default: 1 serial; llm generator only; values above 4 clamp to 4)",
   )
   io.err(
     "  --max-output-tokens <n>  per-page model output budget override (default: contract-derived; max 16384; configure model.max_output_tokens in user config for provider capability)",
@@ -3444,4 +3456,68 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_
 ) -> CliOutcome {
   let resolved = resolve_generate_trusted_flags(f, fs, io)
   run_generate_persist(resolved, session, fs, io, make_control())
+}
+
+///|
+/// Parse and clamp the opt-in `--concurrency` flag (ADR-029): absent = 1
+/// serial, values 2..4 opt in, values above 4 clamp to 4, non-integers and
+/// non-positive values are argument errors (exit 2).
+fn resolve_concurrency_flag(raw : String?) -> Result[Int32, String] {
+  match raw {
+    None => Ok(1)
+    Some(text) =>
+      match parse_int64(text) {
+        Ok(value) =>
+          if value <= 0L {
+            Err(
+              "--concurrency must be an integer >= 1 (values above 4 are clamped to 4)",
+            )
+          } else if value > 4L {
+            Ok(4)
+          } else {
+            Ok(value.to_int())
+          }
+        Err(_) =>
+          Err(
+            "--concurrency must be an integer >= 1 (values above 4 are clamped to 4)",
+          )
+      }
+  }
+}
+
+///|
+/// Test-only: resolve the effective `--concurrency` option for generate flags
+/// through the real option builder (default 1, clamp >4 to 4, invalid = Err).
+pub fn build_generate_options_concurrency_fake(
+  f : GenerateFlags,
+) -> Result[Int32, String] {
+  match build_generate_options(f, "run-test", "2026-01-01T00:00:00Z") {
+    Ok(options) => Ok(options.concurrency)
+    Err(_) =>
+      match resolve_concurrency_flag(f.concurrency) {
+        Ok(_) => Err("generate option build failed")
+        Err(message) => Err(message)
+      }
+  }
+}
+
+///|
+/// Test-only: resolve the effective `--concurrency` option for update flags
+/// through the real option builder.
+pub fn build_update_options_concurrency_fake(
+  f : UpdateFlags,
+) -> Result[Int32, String] {
+  match
+    build_generate_options(
+      generate_flags_of_update(f),
+      "run-test",
+      "2026-01-01T00:00:00Z",
+    ) {
+    Ok(options) => Ok(options.concurrency)
+    Err(_) =>
+      match resolve_concurrency_flag(f.concurrency) {
+        Ok(_) => Err("update option build failed")
+        Err(message) => Err(message)
+      }
+  }
 }

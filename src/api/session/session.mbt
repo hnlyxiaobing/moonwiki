@@ -91,6 +91,10 @@ pub struct Session[G, M, E] {
   // default keep their resolved commit). Defaults to `None` for fake/test
   // sessions so existing behavior is byte-for-byte unchanged.
   snapshot_commit_resolver : Array[(@spi.SnapshotHandle) -> String?]
+  // Optional native multi-process page worker runner (ADR-029), installed by
+  // the real assembly root. Defaults to None so fake/test sessions keep the
+  // serial path byte-identical.
+  page_worker : Array[@usecases.PageWorkerRunner?]
 }
 
 ///|
@@ -113,6 +117,7 @@ pub fn[G, M, E] Session::open(
     model_cache: [None],
     deterministic_cache: [None],
     snapshot_commit_resolver: [fn(_handle : @spi.SnapshotHandle) { None }],
+    page_worker: [None],
   }
 }
 
@@ -128,6 +133,18 @@ pub fn[G, M, E] Session::with_sleeper(
   sleeper : (Int64) -> Unit,
 ) -> Session[G, M, E] {
   self.sleeper[0] = sleeper
+  self
+}
+
+///|
+/// Install the opt-in native multi-process page worker runner (ADR-029).
+/// Additive and optional; without it `--concurrency 1` remains the default
+/// serial path and higher values fall back to serial with a warning.
+pub fn[G, M, E] Session::with_page_worker(
+  self : Session[G, M, E],
+  runner : @usecases.PageWorkerRunner,
+) -> Session[G, M, E] {
+  self.page_worker[0] = Some(runner)
   self
 }
 

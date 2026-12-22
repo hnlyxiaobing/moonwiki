@@ -32,7 +32,11 @@ pub fn apply_user_config_to_update_flags(UpdateFlags, UserConfig) -> UpdateFlags
 
 pub fn build_generate_inventory_policy_fake(GenerateFlags) -> Result[@spi.InventoryPolicy, CliOutcome]
 
+pub fn build_generate_options_concurrency_fake(GenerateFlags) -> Result[Int32, String]
+
 pub fn build_update_inventory_policy_fake(UpdateFlags) -> Result[@spi.InventoryPolicy, CliOutcome]
+
+pub fn build_update_options_concurrency_fake(UpdateFlags) -> Result[Int32, String]
 
 pub fn capturing_json_control() -> (@session.RunControl[JsonProgressSink, @spi.FakeCancellationToken], Array[String])
 
@@ -349,6 +353,7 @@ pub struct GenerateFlags {
   no_proxy : Bool
   ca_bundle : String
   timeout_ms : String?
+  concurrency : String?
   api_version : String
   deployment : String
   json : Bool
@@ -522,6 +527,7 @@ pub struct UpdateFlags {
   no_proxy : Bool
   ca_bundle : String
   timeout_ms : String?
+  concurrency : String?
   api_version : String
   deployment : String
   json : Bool

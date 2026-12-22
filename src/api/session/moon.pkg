@@ -47,4 +47,6 @@ import {
   //     public `@local.Journal` + `@local.content_digest_bytes` surface.
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/json",
 }

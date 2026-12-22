@@ -410,6 +410,7 @@ fn[
                       seq,
                       warnings,
                       cancel,
+                      None,
                     )
                     match attempt {
                       Err(Cancelled) => return Err(Cancelled)

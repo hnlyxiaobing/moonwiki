@@ -93,8 +93,12 @@ pub(all) struct NetworkSettings {
   no_proxy : String?
   /// Optional trust bundle (PEM path).
   ca_bundle : String?
-  /// Request timeout in ms; `0` means "platform default" (30 000 ms).
+  /// Request timeout in ms; `0` means "platform default" (300 000 ms).
   timeout_ms : Int32
+  /// Memory-only proxy credentials (used by the worker assembly when the
+  /// parent passes proxy userinfo through inherited environment variables).
+  proxy_username : String?
+  proxy_password : String?
 }
 
 ///|
@@ -107,6 +111,8 @@ pub fn NetworkSettings::make(base_url : String) -> NetworkSettings {
     no_proxy: None,
     ca_bundle: None,
     timeout_ms: 0,
+    proxy_username: None,
+    proxy_password: None,
   }
 }
 
@@ -145,6 +151,17 @@ pub fn NetworkSettings::with_timeout_ms(
   timeout_ms : Int32,
 ) -> NetworkSettings {
   { ..self, timeout_ms, }
+}
+
+///|
+/// Attach in-memory proxy credentials without embedding them in the proxy URL
+/// (used by the isolated worker assembly; never serialized to disk).
+pub fn NetworkSettings::with_proxy_credentials(
+  self : NetworkSettings,
+  username : String?,
+  password : String?,
+) -> NetworkSettings {
+  { ..self, proxy_username: username, proxy_password: password, }
 }
 
 ///|
@@ -268,6 +285,8 @@ pub struct ModelDispatcher {
   priv cache_endpoint : String
   priv api_version : String
   priv deployment : String
+  // Trusted, credential-free copy used to launch opt-in page workers (ADR-029).
+  priv worker_config : WorkerProviderConfig
 }
 
 ///|
@@ -337,6 +356,7 @@ pub fn ModelDispatcher::make(
   let model = settings.model
   let provider_name = settings.kind.to_string()
   let has_key = token is Some(_)
+  let worker_config = worker_config_of_settings(settings, capabilities)
   match settings.kind {
     OpenAiCompatible => {
       let config = match token {
@@ -365,6 +385,7 @@ pub fn ModelDispatcher::make(
             cache_endpoint,
             api_version: cache_api_version,
             deployment: cache_deployment,
+            worker_config,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -387,6 +408,7 @@ pub fn ModelDispatcher::make(
             cache_endpoint,
             api_version: cache_api_version,
             deployment: cache_deployment,
+            worker_config,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -414,6 +436,7 @@ pub fn ModelDispatcher::make(
             cache_endpoint,
             api_version: cache_api_version,
             deployment: cache_deployment,
+            worker_config,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -437,6 +460,7 @@ pub fn ModelDispatcher::make(
             cache_endpoint,
             api_version: cache_api_version,
             deployment: cache_deployment,
+            worker_config,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -466,6 +490,7 @@ pub fn ModelDispatcher::make(
             cache_endpoint,
             api_version: cache_api_version,
             deployment: cache_deployment,
+            worker_config,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -661,7 +686,17 @@ fn build_network_config(
           config = config.with_proxy_username(username)
           config = config.with_proxy_password(password)
         }
-        None => ()
+        None =>
+          match (settings.proxy_username, settings.proxy_password) {
+            (Some(username), password_opt) => {
+              config = config.with_proxy_username(username)
+              match password_opt {
+                Some(password) => config = config.with_proxy_password(password)
+                None => ()
+              }
+            }
+            (None, _) => ()
+          }
       }
     }
     None => ()

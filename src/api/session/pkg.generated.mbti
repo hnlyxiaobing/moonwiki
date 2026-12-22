@@ -63,7 +63,7 @@ pub fn generate_sensitive_scan(@usecases.GenerateReport) -> (Int32, Array[(Strin
 
 pub fn generate_snapshot_commit(@usecases.GenerateReport) -> String?
 
-pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?, citation_policy? : WorkspaceCitationPolicy) -> Result[WorkspaceState, WorkspaceStateError]
+pub fn generate_workspace_state(@usecases.GenerateReport, String, String, String, WorkspaceState?, citation_policy? : WorkspaceCitationPolicy, generator? : @document.GeneratorMode) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub fn incremental_plan_tree(@usecases.IncrementalUpdateReport) -> Array[PlanTreeEntry]
 
@@ -193,6 +193,8 @@ pub fn with_budget(@usecases.GenerateOptions, Int64, Int64) -> @usecases.Generat
 
 pub fn with_cost_budget(@usecases.GenerateOptions, Int64, Int64, Double) -> @usecases.GenerateOptions
 
+pub fn with_generator(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
+
 pub fn with_max_output_tokens(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
 
 pub fn with_max_pages(@usecases.GenerateOptions, Int32) -> @usecases.GenerateOptions
@@ -217,7 +219,7 @@ pub fn workspace_state_error_health(WorkspaceStateError) -> @runner.StateHealth
 
 pub fn workspace_state_error_to_session(WorkspaceStateError) -> SessionError
 
-pub fn workspace_state_from_update(@usecases.IncrementalUpdateReport, WorkspaceState?, String, String, String, citation_policy? : WorkspaceCitationPolicy) -> Result[WorkspaceState, WorkspaceStateError]
+pub fn workspace_state_from_update(@usecases.IncrementalUpdateReport, WorkspaceState?, String, String, String, citation_policy? : WorkspaceCitationPolicy, generator? : @document.GeneratorMode) -> Result[WorkspaceState, WorkspaceStateError]
 
 pub let workspace_state_index_schema : Int32
 
@@ -442,9 +444,11 @@ pub(all) struct WorkspaceState {
   prompt_version : String
   index_schema : Int32
   citation_policy : WorkspaceCitationPolicy?
+  generator : String?
+  slot_schema_version : Int32?
   pages : Array[WorkspaceStatePage]
 }
-pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage], citation_policy? : WorkspaceCitationPolicy, commit_reason? : String) -> Result[Self, WorkspaceStateError]
+pub fn WorkspaceState::make(Int32, String?, String, String?, Bool, String, String, String, Int32, Array[WorkspaceStatePage], citation_policy? : WorkspaceCitationPolicy, commit_reason? : String, generator? : String, slot_schema_version? : Int32) -> Result[Self, WorkspaceStateError]
 pub fn WorkspaceState::to_json(Self) -> String
 
 pub(all) struct WorkspaceStateDependency {
@@ -490,6 +494,8 @@ pub using @plan {type EditorialPlan}
 pub using @usecases {type GenerateOptions}
 
 pub using @usecases {type GenerateReport}
+
+pub using @document {type GeneratorMode}
 
 pub using @usecases {type IncrementalUpdateOptions}
 

@@ -27,6 +27,8 @@ pub fn coverage_markdown(CoverageSummary, ScopeManifest?) -> String
 
 pub fn coverage_markdown_with_scope_summary(CoverageSummary, ScopeManifest?, Bool, Int32, Int32, Array[String]) -> String
 
+pub fn generation_summary_json(GenerationSummary) -> String
+
 pub fn group_warnings(Array[String]) -> Array[WarningGroup]
 
 pub fn sensitive_kind_severity_label(String) -> String
@@ -243,6 +245,18 @@ pub fn EditorialPlanningSummary::structure_key(Self) -> String
 pub fn EditorialPlanningSummary::suggested_page_count(Self) -> Int32?
 
 #derive(Eq, @debug.Debug)
+pub(all) struct GenerationSummary {
+  generator : String
+  slot_schema_version : Int32?
+  deterministic_fact_ratio_bps : Int32?
+  generated : Int32
+  slot_fallback : Int32
+  failed : Int32
+  pending : Int32
+}
+pub fn GenerationSummary::make(String, Int32?, Int32?, Int32, Int32, Int32, Int32) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
 pub struct IndexManifest {
   schema_version : Int32
   repo_url : String
@@ -356,6 +370,7 @@ pub struct PageReport {
   page_outcomes : Array[PageOutcome]
   evidence : Array[PageEvidence]
   manual_edit_preserved : Array[String]
+  slot_fallback : Array[String]
 }
 pub fn PageReport::evidence(Self) -> ArrayView[PageEvidence]
 pub fn PageReport::failed(Self) -> ArrayView[String]
@@ -363,9 +378,11 @@ pub fn PageReport::make(Array[String], Array[String], Array[String]) -> Result[S
 pub fn PageReport::manual_edit_preserved(Self) -> ArrayView[String]
 pub fn PageReport::page_outcomes(Self) -> ArrayView[PageOutcome]
 pub fn PageReport::planned(Self) -> ArrayView[String]
+pub fn PageReport::slot_fallback(Self) -> ArrayView[String]
 pub fn PageReport::with_manual_edit_preserved(Self, Array[String]) -> Result[Self, ReportingError]
 pub fn PageReport::with_page_evidence(Self, Array[PageEvidence]) -> Result[Self, ReportingError]
 pub fn PageReport::with_page_outcomes(Self, Array[PageOutcome]) -> Result[Self, ReportingError]
+pub fn PageReport::with_slot_fallback(Self, Array[String]) -> Result[Self, ReportingError]
 pub fn PageReport::written(Self) -> ArrayView[String]
 
 #derive(Eq, @debug.Debug)
@@ -413,6 +430,7 @@ pub fn Report::deep_packages(Self) -> Array[String]
 pub fn Report::editorial_planning(Self) -> EditorialPlanningSummary?
 pub fn Report::errors(Self) -> ArrayView[String]
 pub fn Report::generated_at(Self) -> String
+pub fn Report::generation(Self) -> GenerationSummary?
 pub fn Report::language(Self) -> String
 pub fn Report::legacy_layout_detected(Self) -> Bool
 pub fn Report::listed_packages(Self) -> Array[String]
@@ -470,10 +488,12 @@ pub struct ReportInput {
   listed_packages : Array[String]
   usage_accounting : UsageAccounting?
   editorial_planning : EditorialPlanningSummary?
+  generation : GenerationSummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
 pub fn ReportInput::with_editorial_planning(Self, EditorialPlanningSummary) -> Self
+pub fn ReportInput::with_generation(Self, GenerationSummary) -> Self
 pub fn ReportInput::with_legacy_layout_detected(Self, Bool) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self

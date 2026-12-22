@@ -291,6 +291,8 @@ pub(all) struct GenerateOptions {
   /// ADR-023 persisted editorial plan offered for reuse when its structure key
   /// and model/prompt identity still match the current candidate set.
   previous_editorial_plan : @plan.EditorialPlan?
+  /// ADR-033 Phase 3 generator mode (`llm` default, `hybrid`, `deterministic`).
+  generator : @document.GeneratorMode
   bytes_per_token : Double
   price_per_1k : Double
   /// User-maintained price-table path that produced `price_per_1k`
@@ -365,6 +367,7 @@ pub fn GenerateOptions::default(
     strict_quality: false,
     planning: @plan.PlanningMode::Deterministic,
     previous_editorial_plan: None,
+    generator: @document.GeneratorMode::Llm,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,
@@ -466,6 +469,9 @@ pub(all) struct GenerateReport {
   /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization for
   /// the shared index export path (`None` when unavailable or over bound).
   index_materialization : IndexMaterialization?
+  /// Additive ADR-033 Phase 3: non-default generator summary (`None` for the
+  /// historical `llm` generator so existing report/state bytes stay unchanged).
+  generation_summary : @reporting.GenerationSummary?
 }
 
 ///|
@@ -572,6 +578,8 @@ pub(all) struct UpdateReport {
   editorial_plan : @plan.EditorialPlan?
   /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization.
   index_materialization : IndexMaterialization?
+  /// Additive ADR-033 Phase 3: non-default generator summary.
+  generation_summary : @reporting.GenerationSummary?
 }
 
 ///|

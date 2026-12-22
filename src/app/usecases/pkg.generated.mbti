@@ -17,6 +17,10 @@ import {
 }
 
 // Values
+pub const HYBRID_AUTO_DEGRADE_MIN_PAGES : Int32 = 4
+
+pub const HYBRID_AUTO_DEGRADE_RATIO_BPS : Int32 = 5000
+
 pub const INDEX_MATERIALIZATION_MAX_CHUNKS : Int32 = 100_000
 
 pub const INDEX_MATERIALIZATION_MAX_CHUNK_CHARS : Int64 = 16_777_216
@@ -75,6 +79,8 @@ pub fn generation_policy_hash(String, String, String) -> String
 
 pub fn generation_policy_hash_for(@document.OutputFormat, String, String, String) -> String
 
+pub fn generation_policy_hash_for_generator(@document.OutputFormat, String, String, String, @document.GeneratorMode) -> String
+
 pub fn index_materialization_source_key(@spi.Source, @spi.InventoryPolicy) -> String
 
 pub fn is_source_code_path(String) -> Bool
@@ -90,6 +96,8 @@ pub fn page_dependency_files(@model.Snapshot, String) -> Array[(@model.RepoPath,
 pub fn page_generation_fingerprint(String, String, String, String, String, String, Array[(String, String)]) -> String
 
 pub fn page_generation_fingerprint_for(@document.OutputFormat, String, String, String, String, String, String, Array[(String, String)]) -> String
+
+pub fn page_generation_fingerprint_for_generator(@document.OutputFormat, String, String, String, String, String, String, Array[(String, String)], @document.GeneratorMode) -> String
 
 pub let page_index_schema_version : Int32
 
@@ -124,6 +132,8 @@ pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationTok
 pub fn scan_repo_config_keys(Array[String]) -> ConfigScan
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] search(Services[G, M, E, P], SearchOptions, C) -> Result[SearchReport, UseCaseError]
+
+pub fn slot_schema_version() -> Int32
 
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] update(Services[G, M, E, P], UpdateOptions, C) -> Result[UpdateReport, UseCaseError]
 
@@ -265,6 +275,7 @@ pub(all) struct GenerateOptions {
   strict_quality : Bool
   planning : @plan.PlanningMode
   previous_editorial_plan : @plan.EditorialPlan?
+  generator : @document.GeneratorMode
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?
@@ -303,6 +314,7 @@ pub(all) struct GenerateReport {
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
   index_materialization : IndexMaterialization?
+  generation_summary : @reporting.GenerationSummary?
 }
 pub fn GenerateReport::accepted_count(Self) -> Int32
 pub fn GenerateReport::failed_count(Self) -> Int32
@@ -376,6 +388,7 @@ pub(all) struct IncrementalUpdateReport {
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
   index_materialization : IndexMaterialization?
+  generation_summary : @reporting.GenerationSummary?
 }
 pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
 
@@ -548,6 +561,7 @@ pub(all) struct UpdateReport {
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
   index_materialization : IndexMaterialization?
+  generation_summary : @reporting.GenerationSummary?
 }
 pub fn UpdateReport::regenerated_count(Self) -> Int32
 

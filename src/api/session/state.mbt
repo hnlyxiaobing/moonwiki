@@ -837,6 +837,10 @@ pub(all) struct WorkspaceState {
   /// Citation-link policy recorded by the run that wrote this state
   /// (ADR-016). `None` for legacy state files written before the field existed.
   citation_policy : WorkspaceCitationPolicy?
+  /// ADR-033 Phase 3 additive generator mode (absent for legacy llm state).
+  generator : String?
+  /// ADR-033 Phase 3 additive slot schema version (non-llm modes only).
+  slot_schema_version : Int32?
   /// Per-page provenance, sorted by page_id.
   pages : Array[WorkspaceStatePage]
 }
@@ -1180,6 +1184,8 @@ pub fn WorkspaceState::make(
   pages : Array[WorkspaceStatePage],
   citation_policy? : WorkspaceCitationPolicy,
   commit_reason? : String,
+  generator? : String,
+  slot_schema_version? : Int32,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   if schema_version != workspace_state_schema_version {
     return Err(FutureSchemaVersion(schema_version))
@@ -1277,6 +1283,20 @@ pub fn WorkspaceState::make(
       }
     None => ()
   }
+  match generator {
+    Some(value) =>
+      if value != "llm" && value != "hybrid" && value != "deterministic" {
+        return Err(InvalidField("generator is not a known mode"))
+      }
+    None => ()
+  }
+  match slot_schema_version {
+    Some(value) =>
+      if value <= 0 {
+        return Err(InvalidField("slot_schema_version must be positive"))
+      }
+    None => ()
+  }
   Ok(WorkspaceState::{
     schema_version,
     commit,
@@ -1289,6 +1309,8 @@ pub fn WorkspaceState::make(
     prompt_version,
     index_schema,
     citation_policy,
+    generator,
+    slot_schema_version,
     pages: sorted,
   })
 }
@@ -1341,6 +1363,14 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   // Additive ADR-015 member: explicit missing-commit reason (`null` when a
   // commit is present or the reason is unknown); old state without it decodes.
   out = out + ",\"commit_reason\":" + state_json_optional(self.commit_reason)
+  match self.generator {
+    Some(value) => out = out + ",\"generator\":" + state_json_string(value)
+    None => ()
+  }
+  match self.slot_schema_version {
+    Some(value) => out = out + ",\"slot_schema_version\":" + value.to_string()
+    None => ()
+  }
   out = out + ",\"pages\":{"
   let mut first_page = true
   for page in self.pages {
@@ -1971,6 +2001,16 @@ fn state_decode_root(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let generator = match
+    state_optional_string(fields, "generator", "workspace state") {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
+  let slot_schema_version = match
+    state_optional_int(fields, "slot_schema_version", "workspace state") {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let pages = match state_decode_pages(fields) {
     Ok(value) => value
     Err(e) => return Err(e)
@@ -1988,6 +2028,8 @@ fn state_decode_root(
     pages,
     citation_policy?,
     commit_reason?,
+    generator?,
+    slot_schema_version?,
   )
 }
 
@@ -2088,8 +2130,11 @@ fn state_policy_projection(
   model_name : String,
   provider : String,
   language : String,
+  generator : @document.GeneratorMode,
 ) -> String {
-  @usecases.generation_policy_hash_for(format, model_name, provider, language)
+  @usecases.generation_policy_hash_for_generator(
+    format, model_name, provider, language, generator,
+  )
 }
 
 ///|
@@ -2136,7 +2181,12 @@ pub fn generate_workspace_state(
   language : String,
   previous : WorkspaceState?,
   citation_policy? : WorkspaceCitationPolicy,
+  generator? : @document.GeneratorMode,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
+  let generator_mode = match generator {
+    Some(value) => value
+    None => @document.GeneratorMode::Llm
+  }
   let included = report.plan.included_count()
   let accepted = report.accepted_count()
   let state_committed = report.publish_phase is @runner.StateCommitted
@@ -2209,7 +2259,7 @@ pub fn generate_workspace_state(
     }
     let fingerprint = if page.success {
       Some(
-        @usecases.page_generation_fingerprint_for(
+        @usecases.page_generation_fingerprint_for_generator(
           report.output_format,
           model_name,
           provider,
@@ -2218,6 +2268,7 @@ pub fn generate_workspace_state(
           kind_token,
           include_reason,
           prim_deps,
+          generator_mode,
         ),
       )
     } else {
@@ -2252,6 +2303,18 @@ pub fn generate_workspace_state(
   // (non-empty snapshot id, clean page ids, statuses it assigned itself); an
   // invariant failure here is still returned as a Result so the entry layer can
   // refuse to publish instead of aborting a process that already spent budget.
+  let state_generator : String? = if generator_mode
+    is @document.GeneratorMode::Llm {
+    None
+  } else {
+    Some(generator_mode.to_string())
+  }
+  let state_slot_version : Int32? = if generator_mode
+    is @document.GeneratorMode::Llm {
+    None
+  } else {
+    Some(@usecases.slot_schema_version())
+  }
   WorkspaceState::make(
     workspace_state_schema_version,
     commit,
@@ -2264,12 +2327,15 @@ pub fn generate_workspace_state(
       model_name,
       provider,
       language,
+      generator_mode,
     ),
     @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
     citation_policy?,
     commit_reason?,
+    generator?=state_generator,
+    slot_schema_version?=state_slot_version,
   )
 }
 
@@ -2448,7 +2514,12 @@ pub fn workspace_state_from_update(
   provider : String,
   language : String,
   citation_policy? : WorkspaceCitationPolicy,
+  generator? : @document.GeneratorMode,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
+  let generator_mode = match generator {
+    Some(value) => value
+    None => @document.GeneratorMode::Llm
+  }
   if report.no_change {
     match previous {
       Some(previous_state) => return Ok(previous_state)
@@ -2556,6 +2627,18 @@ pub fn workspace_state_from_update(
       compact_min_chars,
     })
   }
+  let state_generator_inc : String? = if generator_mode
+    is @document.GeneratorMode::Llm {
+    None
+  } else {
+    Some(generator_mode.to_string())
+  }
+  let state_slot_version_inc : Int32? = if generator_mode
+    is @document.GeneratorMode::Llm {
+    None
+  } else {
+    Some(@usecases.slot_schema_version())
+  }
   WorkspaceState::make(
     workspace_state_schema_version,
     commit,
@@ -2563,16 +2646,19 @@ pub fn workspace_state_from_update(
     last_complete_commit,
     complete,
     @usecases.plan_structural_hash(report.plan),
-    @usecases.generation_policy_hash_for(
+    @usecases.generation_policy_hash_for_generator(
       report.output_format,
       model_name,
       provider,
       language,
+      generator_mode,
     ),
     @usecases.page_protocol_version_for(report.output_format),
     workspace_state_index_schema,
     pages,
     citation_policy?,
     commit_reason?,
+    generator?=state_generator_inc,
+    slot_schema_version?=state_slot_version_inc,
   )
 }

@@ -481,6 +481,46 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     }
     close_session(session)
     exit_code_of(outcome)
+  } else if f.generator == "deterministic" {
+    // ADR-033 Phase 3: deterministic mode is zero-model and relaxes the
+    // model/provider prechecks (no model_of_generate_flags call).
+    let session = @session.Session::open(
+      config,
+      git_access,
+      @session.make_offline_model(),
+      @session.make_offline_embedding(),
+    ).with_git_cli_snapshot_metadata(git_access)
+    let outcome = if f.json {
+      run_generate_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_json_control_clocked(io.out, clock),
+        workspace_root,
+      )
+    } else if f.no_progress {
+      run_generate_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_control(),
+        workspace_root,
+      )
+    } else {
+      run_generate_persist_at_clocked(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_human_control(io.status, clock),
+        workspace_root,
+        Some(clock),
+      )
+    }
+    close_session(session)
+    exit_code_of(outcome)
   } else {
     let model = match model_of_generate_flags(f) {
       Ok(m) => m
@@ -664,6 +704,46 @@ fn run_update_cli_resolved(
         session,
         io,
         make_human_control(io.status, clock),
+        Some(clock),
+      )
+    }
+    close_session(session)
+    exit_code_of(outcome)
+  } else if f.generator == "deterministic" {
+    // ADR-033 Phase 3: deterministic update is zero-model and relaxes the
+    // model/provider prechecks.
+    let session = @session.Session::open(
+      config,
+      git_access,
+      @session.make_offline_model(),
+      @session.make_offline_embedding(),
+    ).with_git_cli_snapshot_metadata(git_access)
+    let outcome = if f.json {
+      run_update_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_json_control_clocked(io.out, clock),
+        ".",
+      )
+    } else if f.no_progress {
+      run_update_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_control(),
+        ".",
+      )
+    } else {
+      run_update_persist_at_clocked(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_human_control(io.status, clock),
+        ".",
         Some(clock),
       )
     }

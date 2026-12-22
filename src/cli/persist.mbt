@@ -608,6 +608,7 @@ pub fn[
               opts.language,
               previous_state,
               citation_policy=policy,
+              generator=opts.generator,
             )
           Err(e) =>
             Err(
@@ -1548,6 +1549,7 @@ pub fn[
           base.provider,
           base.language,
           citation_policy~,
+          generator=base.generator,
         ) {
         Ok(state) => state
         Err(e) => {

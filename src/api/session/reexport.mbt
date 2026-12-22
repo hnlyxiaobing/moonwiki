@@ -72,6 +72,10 @@ pub type EditorialPlan = @plan.EditorialPlan
 /// Bounded prebuilt retrieval materialization (ADR-033 Phase 1 additive).
 pub type IndexMaterialization = @usecases.IndexMaterialization
 
+///|
+/// Generator mode vocabulary (ADR-033 Phase 3 additive, re-exported).
+pub type GeneratorMode = @document.GeneratorMode
+
 // --- Error type -----------------------------------------------------------
 
 ///|

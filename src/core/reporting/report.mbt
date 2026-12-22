@@ -809,6 +809,11 @@ pub struct PageReport {
   /// `pages.manual_edit_preserved`). Empty unless attached with
   /// [PageReport::with_manual_edit_preserved].
   manual_edit_preserved : Array[String]
+  /// Page ids whose LLM narrative slots fell back to deterministic content
+  /// (ADR-033 Phase 3 additive `pages.slot_fallback`). Empty unless attached
+  /// with [PageReport::with_slot_fallback]; omitted from JSON when empty so the
+  /// default `llm` report bytes stay unchanged.
+  slot_fallback : Array[String]
 }
 
 ///|
@@ -842,6 +847,7 @@ pub fn PageReport::make(
     page_outcomes: [],
     evidence: [],
     manual_edit_preserved: [],
+    slot_fallback: [],
   })
 }
 
@@ -881,6 +887,25 @@ pub fn PageReport::manual_edit_preserved(
   self : PageReport,
 ) -> ArrayView[String] {
   self.manual_edit_preserved.clamped_view()
+}
+
+///|
+/// Page ids whose slots fell back to deterministic content, sorted.
+pub fn PageReport::slot_fallback(self : PageReport) -> ArrayView[String] {
+  self.slot_fallback.clamped_view()
+}
+
+///|
+/// Attach the slot-fallback page ids (additive `pages.slot_fallback`).
+pub fn PageReport::with_slot_fallback(
+  self : PageReport,
+  ids : Array[String],
+) -> Result[PageReport, ReportingError] {
+  let normalized = match normalize_page_ids(ids, "pages.slot_fallback") {
+    Ok(values) => values
+    Err(e) => return Err(e)
+  }
+  Ok({ ..self, slot_fallback: normalized, })
 }
 
 ///|
@@ -1260,6 +1285,9 @@ pub struct ReportInput {
   /// [with_editorial_planning]. Omitted from the JSON when `None`; excluded
   /// from `report_hash`.
   editorial_planning : EditorialPlanningSummary?
+  /// Additive ADR-033 generation-mode summary (omitted when None; excluded
+  /// from report_hash).
+  generation : GenerationSummary?
 }
 
 ///|
@@ -1343,6 +1371,7 @@ pub fn ReportInput::make(
     listed_packages: [],
     usage_accounting: None,
     editorial_planning: None,
+    generation: None,
   })
 }
 
@@ -1448,6 +1477,15 @@ pub fn ReportInput::with_editorial_planning(
   summary : EditorialPlanningSummary,
 ) -> ReportInput {
   { ..self, editorial_planning: Some(summary), }
+}
+
+///|
+/// Attach the additive ADR-033 generation summary.
+pub fn ReportInput::with_generation(
+  self : ReportInput,
+  summary : GenerationSummary,
+) -> ReportInput {
+  { ..self, generation: Some(summary), }
 }
 
 ///|
@@ -1688,6 +1726,12 @@ pub fn Report::editorial_planning(self : Report) -> EditorialPlanningSummary? {
 }
 
 ///|
+/// The additive ADR-033 generation summary when present.
+pub fn Report::generation(self : Report) -> GenerationSummary? {
+  self.input.generation
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -1790,6 +1834,11 @@ pub fn Report::to_json(self : Report) -> String {
   match input.editorial_planning {
     Some(summary) =>
       out = out + ",\"editorial_planning\":" + editorial_planning_json(summary)
+    None => ()
+  }
+  match input.generation {
+    Some(summary) =>
+      out = out + ",\"generation\":" + generation_summary_json(summary)
     None => ()
   }
   out + "}"
@@ -2048,6 +2097,9 @@ fn pages_json(pages : PageReport) -> String {
     out = out +
       ",\"manual_edit_preserved\":" +
       json_string_array(pages.manual_edit_preserved)
+  }
+  if pages.slot_fallback.length() > 0 {
+    out = out + ",\"slot_fallback\":" + json_string_array(pages.slot_fallback)
   }
   if pages.evidence.length() > 0 {
     out = out + ",\"evidence\":["

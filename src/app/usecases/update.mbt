@@ -194,6 +194,7 @@ pub fn[
         planned.editorial_plan
       },
       index_materialization: None,
+      generation_summary: None,
     })
   }
 
@@ -270,6 +271,8 @@ pub fn[
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
+  let slot_fallback_ids : Array[String] = []
+  let hybrid_state = HybridDegradeState::make()
   let mut carried : Int32 = 0
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
@@ -480,7 +483,13 @@ pub fn[
         run_event("page.start", base.run_id, seq[0], page_identity),
       )
       seq[0] = seq[0] + 1
-      let run = generate_page_adaptive(
+      let hybrid_enabled = hybrid_auto_degrade_check(
+        hybrid_state,
+        base,
+        page_plan.doc_kind(),
+        warnings,
+      )
+      let run = dispatch_page_run(
         services,
         retry_policy,
         ledger,
@@ -491,17 +500,34 @@ pub fn[
         snapshot,
         page_evidence,
         page_ctx.available_sources,
-        Some(diagram_source),
+        diagram_source,
         page_ctx.system_diagram,
+        graph,
+        hybrid_enabled,
         reserve_id_base,
         seq,
         warnings,
         cancel,
       )
+      if hybrid_enabled {
+        hybrid_degrade_record(hybrid_state, run.outcome)
+      }
       total_input = total_input + run.input_tokens
       total_output = total_output + run.output_tokens
       let processed = match run.outcome {
         PageAccepted(value) => value
+        PageSlotFallback(value, fallback_slots, reason) => {
+          warnings.push(
+            page_label(page_plan) +
+            ": slot_fallback (" +
+            reason +
+            "; slots=" +
+            fallback_slots.join(",") +
+            ")",
+          )
+          push_unique(slot_fallback_ids, page_identity)
+          value
+        }
         PageCancelled => {
           scheduler.dag().cancel_all()
           cancelled_run = true
@@ -746,6 +772,25 @@ pub fn[
     Ok(value) => Some(value)
     Err(e) => return Err(e)
   }
+  let slot_fallback_pages = canonical_ids(slot_fallback_ids)
+  let mut accepted_regenerated : Int32 = 0
+  for p in regenerated {
+    if p.success {
+      accepted_regenerated = accepted_regenerated + 1
+    }
+  }
+  let failed_regenerated = regenerated.length() - accepted_regenerated
+  let generation_summary = match
+    generation_summary_for(
+      base.generator,
+      accepted_regenerated,
+      slot_fallback_pages,
+      failed_regenerated,
+      0,
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let report = match
     build_update_report(
       base,
@@ -765,6 +810,8 @@ pub fn[
       visibility_summary,
       symbol_summary,
       planned.summary,
+      slot_fallback_pages,
+      generation_summary,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -792,6 +839,7 @@ pub fn[
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
     index_materialization,
+    generation_summary,
   })
 }
 
@@ -843,6 +891,8 @@ fn build_update_report(
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
   editorial_summary : @reporting.EditorialPlanningSummary?,
+  slot_fallback_pages : Array[String],
+  generation_summary : @reporting.GenerationSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -876,6 +926,10 @@ fn build_update_report(
     Err(e) => return Err(e)
   }
   let page_report = match page_report.with_page_evidence(evidence_entries) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
+  let page_report = match page_report.with_slot_fallback(slot_fallback_pages) {
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
@@ -950,6 +1004,10 @@ fn build_update_report(
   let report_input = match editorial_summary {
     None => report_input
     Some(value) => report_input.with_editorial_planning(value)
+  }
+  let report_input = match generation_summary {
+    None => report_input
+    Some(value) => report_input.with_generation(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   match @reporting.Report::make(report_input, snapshot) {
@@ -1120,6 +1178,35 @@ pub fn page_generation_fingerprint_for(
   include_reason : String,
   deps : Array[(String, String)],
 ) -> String {
+  page_generation_fingerprint_for_generator(
+    format,
+    model_name,
+    provider,
+    language,
+    page_id,
+    kind_token,
+    include_reason,
+    deps,
+    @document.GeneratorMode::Llm,
+  )
+}
+
+///|
+/// Generator-aware per-page fingerprint (ADR-033 Phase 3). For the default
+/// `llm` generator it returns exactly the historical payload; non-llm modes
+/// append the generator token and slot schema version so changing the mode
+/// invalidates pages while manual-edit/--force rules stay unchanged.
+pub fn page_generation_fingerprint_for_generator(
+  format : @document.OutputFormat,
+  model_name : String,
+  provider : String,
+  language : String,
+  page_id : String,
+  kind_token : String,
+  include_reason : String,
+  deps : Array[(String, String)],
+  generator : @document.GeneratorMode,
+) -> String {
   let mut payload = "moonwiki-page-fingerprint@1"
   payload = payload + "\u{1E}" + page_protocol_version_for(format)
   payload = payload + "\u{1E}" + model_name
@@ -1130,6 +1217,15 @@ pub fn page_generation_fingerprint_for(
   payload = payload + "\u{1E}" + include_reason
   for (path, hash) in deps {
     payload = payload + "\u{1F}" + path + "\u{1E}" + hash
+  }
+  match generator {
+    @document.GeneratorMode::Llm => ()
+    _ =>
+      payload = payload +
+        "\u{1E}" +
+        generator.to_string() +
+        "\u{1E}" +
+        slot_schema_version().to_string()
   }
   @context.stable_hash(payload)
 }
@@ -1218,7 +1314,27 @@ pub fn generation_policy_hash_for(
   provider : String,
   language : String,
 ) -> String {
-  let payload = "moonwiki-generation-policy@1" +
+  generation_policy_hash_for_generator(
+    format,
+    model_name,
+    provider,
+    language,
+    @document.GeneratorMode::Llm,
+  )
+}
+
+///|
+/// Generator-aware generation-policy hash. Identical to the historical hash
+/// for the default `llm` generator; non-llm modes append the generator token
+/// and slot schema version so a mode switch invalidates every page.
+pub fn generation_policy_hash_for_generator(
+  format : @document.OutputFormat,
+  model_name : String,
+  provider : String,
+  language : String,
+  generator : @document.GeneratorMode,
+) -> String {
+  let mut payload = "moonwiki-generation-policy@1" +
     "\n" +
     page_protocol_version_for(format) +
     "\n" +
@@ -1229,7 +1345,22 @@ pub fn generation_policy_hash_for(
     provider +
     "\n" +
     language
+  match generator {
+    @document.GeneratorMode::Llm => ()
+    _ =>
+      payload = payload +
+        "\n" +
+        generator.to_string() +
+        "\nslot-schema:" +
+        slot_schema_version().to_string()
+  }
   @context.stable_hash(payload)
+}
+
+///|
+/// Slot schema version exposed for state/report builders.
+pub fn slot_schema_version() -> Int32 {
+  @facts.SLOT_SCHEMA_VERSION
 }
 
 // ---------------------------------------------------------------------------
@@ -1386,6 +1517,8 @@ pub(all) struct IncrementalUpdateReport {
   editorial_plan : @plan.EditorialPlan?
   /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization.
   index_materialization : IndexMaterialization?
+  /// Additive ADR-033 Phase 3: non-default generator summary.
+  generation_summary : @reporting.GenerationSummary?
 }
 
 ///|
@@ -1480,7 +1613,7 @@ fn current_page_infos(
     let root = page.package_root().to_string()
     let page_id = page.page_identity()
     let deps = page_scoped_dependency_files(snapshot, plan_result, page)
-    let fingerprint = page_generation_fingerprint_for(
+    let fingerprint = page_generation_fingerprint_for_generator(
       base.output_format,
       base.model_name,
       base.provider,
@@ -1489,6 +1622,7 @@ fn current_page_infos(
       page_kind_token(page.page_kind()),
       page.include_reason(),
       dep_strings(deps),
+      base.generator,
     )
     out.push(IncrementalPageInfo::{
       page_id,
@@ -2103,6 +2237,8 @@ pub fn[
         visibility_summary,
         None,
         planned.summary,
+        [],
+        None,
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -2137,6 +2273,7 @@ pub fn[
         planned.editorial_plan
       },
       index_materialization: None,
+      generation_summary: None,
     })
   }
 
@@ -2188,6 +2325,8 @@ pub fn[
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
+  let slot_fallback_ids : Array[String] = []
+  let hybrid_state = HybridDegradeState::make()
   let preserved : Array[String] = []
   let manual_preserved : Array[String] = []
   let failed : Array[String] = []
@@ -2457,7 +2596,13 @@ pub fn[
         run_event("page.start", base.run_id, seq[0], page_id),
       )
       seq[0] = seq[0] + 1
-      let run = generate_page_adaptive(
+      let hybrid_enabled = hybrid_auto_degrade_check(
+        hybrid_state,
+        base,
+        page_plan.doc_kind(),
+        warnings,
+      )
+      let run = dispatch_page_run(
         services,
         retry_policy,
         ledger,
@@ -2468,17 +2613,34 @@ pub fn[
         snapshot,
         page_evidence,
         page_ctx.available_sources,
-        Some(diagram_source),
+        diagram_source,
         page_ctx.system_diagram,
+        graph,
+        hybrid_enabled,
         reserve_id_base,
         seq,
         warnings,
         cancel,
       )
+      if hybrid_enabled {
+        hybrid_degrade_record(hybrid_state, run.outcome)
+      }
       total_input = total_input + run.input_tokens
       total_output = total_output + run.output_tokens
       let processed = match run.outcome {
         PageAccepted(value) => value
+        PageSlotFallback(value, fallback_slots, reason) => {
+          warnings.push(
+            page_label(page_plan) +
+            ": slot_fallback (" +
+            reason +
+            "; slots=" +
+            fallback_slots.join(",") +
+            ")",
+          )
+          push_unique(slot_fallback_ids, page_id)
+          value
+        }
         PageCancelled => {
           scheduler.dag().cancel_all()
           cancelled_run = true
@@ -2763,6 +2925,25 @@ pub fn[
     Ok(value) => Some(value)
     Err(e) => return Err(e)
   }
+  let slot_fallback_pages = canonical_ids(slot_fallback_ids)
+  let mut accepted_regenerated_inc : Int32 = 0
+  for p in regenerated {
+    if p.success {
+      accepted_regenerated_inc = accepted_regenerated_inc + 1
+    }
+  }
+  let failed_regenerated_inc = regenerated.length() - accepted_regenerated_inc
+  let generation_summary_inc = match
+    generation_summary_for(
+      base.generator,
+      accepted_regenerated_inc,
+      slot_fallback_pages,
+      failed_regenerated_inc,
+      manual_preserved.length(),
+    ) {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let report = match
     build_incremental_report(
       base,
@@ -2786,6 +2967,8 @@ pub fn[
       visibility_summary,
       symbol_summary,
       planned.summary,
+      slot_fallback_pages,
+      generation_summary_inc,
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -2817,6 +3000,7 @@ pub fn[
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
     index_materialization,
+    generation_summary: generation_summary_inc,
   })
 }
 
@@ -2870,6 +3054,8 @@ fn build_incremental_report(
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
   editorial_summary : @reporting.EditorialPlanningSummary?,
+  slot_fallback_pages : Array[String],
+  generation_summary : @reporting.GenerationSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -2906,6 +3092,10 @@ fn build_incremental_report(
     Err(e) => return Err(e)
   }
   let page_report = match page_report.with_page_evidence(evidence_entries) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
+  let page_report = match page_report.with_slot_fallback(slot_fallback_pages) {
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
@@ -2981,6 +3171,10 @@ fn build_incremental_report(
   let report_input = match editorial_summary {
     None => report_input
     Some(value) => report_input.with_editorial_planning(value)
+  }
+  let report_input = match generation_summary {
+    None => report_input
+    Some(value) => report_input.with_generation(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let _ = change_report

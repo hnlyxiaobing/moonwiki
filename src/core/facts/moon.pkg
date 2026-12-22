@@ -7,6 +7,7 @@
 // carries existing evidence ids. Unsupported languages produce generic facts
 // only and are marked as missing symbol-parser capability.
 import {
+  "moonbitlang/core/json",
   "hnlyxiaobing/moonwiki/src/core/graph",
   "hnlyxiaobing/moonwiki/src/core/retrieval",
   "hnlyxiaobing/moonwiki/src/core/context",

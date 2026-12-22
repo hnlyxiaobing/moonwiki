@@ -123,6 +123,7 @@ fn compact_options(
     strict_quality: strict,
     planning: o.planning,
     previous_editorial_plan: o.previous_editorial_plan,
+    generator: o.generator,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,

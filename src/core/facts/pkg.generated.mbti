@@ -13,11 +13,27 @@ pub const FACT_EXCERPT_MAX_CHARS : Int32 = 1_800
 
 pub const FACT_SIGNATURE_MAX_CHARS : Int32 = 160
 
+pub const SLOT_MAX_BLOCKS : Int32 = 4
+
+pub const SLOT_PROTOCOL_VERSION : String = "slot-blocks@1"
+
+pub const SLOT_SCHEMA_VERSION : Int32 = 1
+
 pub fn build_page_facts(PageFactsInput) -> PageFacts
 
 pub fn compile_deterministic_page(DeterministicInput) -> Result[DeterministicPage, String]
 
 pub fn deterministic_compiler_supports(@document.DocKind) -> Bool
+
+pub fn merge_hybrid_page(PageFacts, String, Array[String], Array[Array[@document.Block]]) -> Result[@document.PageIr, String]
+
+pub fn parse_slot_response(String, @document.DocKind, String, String, Array[String], Array[String], Array[String]) -> SlotParseResult
+
+pub fn slot_allowed_block_types() -> Array[String]
+
+pub fn slot_spec_for(@document.DocKind, String, String) -> SlotSpec?
+
+pub fn slots_for_doc_kind(@document.DocKind, String) -> Array[SlotSpec]
 
 // Errors
 
@@ -167,6 +183,26 @@ pub struct PageFactsInput {
   graph : @graph.PackageGraph
 }
 pub fn PageFactsInput::make(String, String, @document.DocKind, String, Array[@context.EvidenceItem], @graph.PackageGraph) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SlotParseResult {
+  accepted_slot_ids : Array[String]
+  accepted_blocks : Array[Array[@document.Block]]
+  fallback_slot_ids : Array[String]
+  reasons : Array[String]
+  unknown_keys : Array[String]
+  global_reason : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SlotSpec {
+  slot_id : String
+  section_index : Int32
+  allowed_block_types : Array[String]
+  token_budget : Int32
+  max_blocks : Int32
+  requires_evidence : Bool
+}
 
 // Type aliases
 

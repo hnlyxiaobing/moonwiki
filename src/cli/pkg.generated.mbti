@@ -361,6 +361,7 @@ pub struct GenerateFlags {
   max_output_tokens : String?
   strict_quality : Bool
   planning : String
+  generator : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
@@ -528,6 +529,7 @@ pub struct UpdateFlags {
   max_output_tokens : String?
   strict_quality : Bool
   planning : String
+  generator : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?

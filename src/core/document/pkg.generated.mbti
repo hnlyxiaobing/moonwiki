@@ -57,6 +57,8 @@ pub fn page_output_token_budget(DocKind, Int32) -> Int32
 
 pub fn page_preferred_output_tokens(DocKind, String) -> Int32
 
+pub fn parse_generator_mode(String) -> GeneratorMode?
+
 pub fn parse_mermaid(String) -> Result[MermaidDiagram, DocumentError]
 
 pub fn placeholder_paragraph_prefix() -> String
@@ -264,6 +266,14 @@ pub(all) struct FrontmatterDraft {
   sources : Array[String]?
   extra_fields : Array[String]
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GeneratorMode {
+  Llm
+  Hybrid
+  Deterministic
+}
+pub fn GeneratorMode::to_string(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub struct HeadingBlock {

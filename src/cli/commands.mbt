@@ -120,6 +120,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_output_tokens: None,
     strict_quality: false,
     planning: "deterministic",
+    generator: "llm",
     replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
@@ -193,6 +194,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     max_output_tokens: None,
     strict_quality: false,
     planning: "deterministic",
+    generator: "llm",
     replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
@@ -704,6 +706,24 @@ fn build_generate_options_for_source(
   match @session.with_planning(opts, f.planning) {
     Ok(o) => opts = o
     Err(e) => return Err(SessionFailed(e))
+  }
+  // ADR-033 Phase 3 generator mode (default llm keeps every existing path).
+  match f.generator {
+    "llm" | "hybrid" | "deterministic" => ()
+    _ =>
+      return Err(
+        ArgError(
+          "--generator must be llm, hybrid or deterministic, got: " +
+          f.generator,
+        ),
+      )
+  }
+  match @session.with_generator(opts, f.generator) {
+    Ok(o) => opts = o
+    Err(e) => return Err(SessionFailed(e))
+  }
+  if f.generator == "deterministic" {
+    opts = { ..opts, model_name: "deterministic", provider: "deterministic", }
   }
   // Hard caps (product-spec §6.2/§6.5/§10.2):
   //   * --max-tokens is always available and does not depend on a price table;
@@ -1465,6 +1485,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     max_output_tokens: f.max_output_tokens,
     strict_quality: f.strict_quality,
     planning: f.planning,
+    generator: f.generator,
     replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
@@ -1532,6 +1553,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_output_tokens: f.max_output_tokens,
     strict_quality: f.strict_quality,
     planning: f.planning,
+    generator: f.generator,
     replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
@@ -1639,6 +1661,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   )
   io.err(
     "  --planning <deterministic|llm>  planning mode (default deterministic; llm uses one bounded editorial planning call with deterministic expansion and fallback)",
+  )
+  io.err(
+    "  --generator <llm|hybrid|deterministic>  page generator mode (default llm; hybrid uses deterministic base + narrative slots; deterministic is zero-model)",
   )
   io.err(
     "  --replan            ignore .moonwiki/plan.json and re-run the editorial planner (with --planning llm)",

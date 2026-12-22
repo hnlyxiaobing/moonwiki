@@ -76,6 +76,8 @@ pub struct GenerateFlags {
   strict_quality : Bool
   /// `--planning deterministic|llm` (ADR-023; default deterministic).
   planning : String
+  /// `--generator llm|hybrid|deterministic` (ADR-033 Phase 3; default llm).
+  generator : String
   /// `--replan`: ignore a persisted `.moonwiki/plan.json` and re-run the
   /// editorial planner (only meaningful with `--planning llm`).
   replan : Bool
@@ -190,6 +192,8 @@ pub struct UpdateFlags {
   strict_quality : Bool
   /// `--planning deterministic|llm` (see GenerateFlags; ADR-023).
   planning : String
+  /// `--generator llm|hybrid|deterministic` (see GenerateFlags; ADR-033).
+  generator : String
   /// `--replan` (see GenerateFlags; ADR-023).
   replan : Bool
   /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
@@ -445,6 +449,7 @@ fn parse_generate(
   let mut max_output_tokens : String? = None
   let mut strict_quality = false
   let mut planning = "deterministic"
+  let mut generator = "llm"
   let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
@@ -684,6 +689,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--generator" {
+      match take_value(argv, i, "--generator") {
+        Ok(v) => generator = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--replan" {
       replan = true
     } else if a == "--allow-partial" {
@@ -744,6 +755,7 @@ fn parse_generate(
     max_output_tokens,
     strict_quality,
     planning,
+    generator,
     replan,
     min_source_citation_ratio,
     thin_max_files,
@@ -813,6 +825,7 @@ fn parse_update(
   let mut max_output_tokens : String? = None
   let mut strict_quality = false
   let mut planning = "deterministic"
+  let mut generator = "llm"
   let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
@@ -1023,6 +1036,12 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--generator" {
+      match take_value(argv, i, "--generator") {
+        Ok(v) => generator = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--replan" {
       replan = true
     } else if a == "--allow-partial" {
@@ -1075,6 +1094,7 @@ fn parse_update(
     max_output_tokens,
     strict_quality,
     planning,
+    generator,
     replan,
     min_source_citation_ratio,
     thin_max_files,

@@ -22,6 +22,26 @@ pub fn with_planning(
 }
 
 ///|
+/// Set the generator mode from its CLI spelling (`llm` | `hybrid` |
+/// `deterministic`). Default remains `llm` for every existing caller.
+pub fn with_generator(
+  options : GenerateOptions,
+  spec : String,
+) -> Result[GenerateOptions, SessionError] {
+  match @document.parse_generator_mode(spec) {
+    Some(mode) => Ok({ ..options, generator: mode, })
+    None =>
+      Err(
+        InvalidInput(
+          "invalid --generator value: " +
+          spec +
+          " (expected llm, hybrid or deterministic)",
+        ),
+      )
+  }
+}
+
+///|
 /// Attach a previously persisted editorial plan for reuse when its structure
 /// key/model/prompt identity still matches the current candidate set.
 pub fn with_previous_editorial_plan(

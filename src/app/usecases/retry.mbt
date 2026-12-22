@@ -130,6 +130,7 @@ fn attempt_event_text(
   finish : String,
   cache : String,
   error : String?,
+  slot_id? : String,
 ) -> String {
   let base = "page=" +
     page_id +
@@ -145,8 +146,12 @@ fn attempt_event_text(
     finish +
     " cache=" +
     cache
-  match error {
+  let base = match error {
     Some(label) => base + " error=" + label
+    None => base
+  }
+  match slot_id {
+    Some(slot) => if slot.length() > 0 { base + " slot=" + slot } else { base }
     None => base
   }
 }
@@ -199,6 +204,7 @@ fn[
   seq : Array[Int32],
   warnings : Array[String],
   cancel : C,
+  slot_id? : String,
 ) -> Result[@spi.ModelResponse, UseCaseError] {
   let max_attempts = policy.max_attempts()
   match check_cancel(cancel) {
@@ -232,6 +238,7 @@ fn[
                     finish_reason_label(response.finish_reason()),
                     "hit",
                     None,
+                    slot_id?,
                   ),
                 ),
               )
@@ -306,6 +313,7 @@ fn[
                   finish_reason_label(resp.finish_reason()),
                   "miss",
                   None,
+                  slot_id?,
                 ),
               ),
             )
@@ -342,6 +350,7 @@ fn[
                       "cancelled",
                       "miss",
                       Some("cancelled"),
+                      slot_id?,
                     ),
                   ),
                 )
@@ -366,6 +375,7 @@ fn[
                       "error",
                       "miss",
                       Some(failure_class_label(err)),
+                      slot_id?,
                     ),
                   ),
                 )

@@ -249,6 +249,7 @@ pub fn[
       skipped_reasons: [],
       editorial_plan: None,
       index_materialization: None,
+      generation_summary: None,
     })
   }
 
@@ -357,6 +358,8 @@ pub fn[
   let documented_paths : Array[@model.RepoPath] = []
   let citation_pages : Array[@reporting.CitationPageMetrics] = []
   let citation_gate_pages : Array[@reporting.CitationGatePage] = []
+  let slot_fallback_ids : Array[String] = []
+  let hybrid_state = HybridDegradeState::make()
   let warnings : Array[String] = []
   for w in plan_warnings {
     warnings.push(w)
@@ -569,28 +572,137 @@ pub fn[
         run_event("page.start", options.run_id, seq[0], page_identity),
       )
       seq[0] = seq[0] + 1
-      let run = generate_page_adaptive(
-        services,
-        retry_policy,
-        ledger,
+      let hybrid_enabled = hybrid_auto_degrade_check(
+        hybrid_state,
         options,
-        page_plan,
-        page_ctx.pack,
-        phase_context,
-        snapshot,
-        page_evidence,
-        page_ctx.available_sources,
-        Some(diagram_source),
-        page_ctx.system_diagram,
-        reserve_id_base,
-        seq,
+        page_plan.doc_kind(),
         warnings,
-        cancel,
       )
+      let run = match options.generator {
+        @document.GeneratorMode::Deterministic =>
+          if @facts.deterministic_compiler_supports(page_plan.doc_kind()) {
+            let facts = hybrid_page_facts(
+              page_plan,
+              page_ctx.pack,
+              graph,
+              options,
+            )
+            generate_deterministic_page_run(
+              page_plan,
+              facts,
+              options,
+              snapshot,
+              page_evidence,
+              page_ctx.available_sources,
+              diagram_source,
+            )
+          } else {
+            PageRunResult::make(
+              PageWithheld(
+                "unsupported-doc-kind:" + page_plan.doc_kind().to_string(),
+                None,
+              ),
+              0L,
+              0L,
+            )
+          }
+        @document.GeneratorMode::Hybrid =>
+          if @facts.deterministic_compiler_supports(page_plan.doc_kind()) {
+            let facts = hybrid_page_facts(
+              page_plan,
+              page_ctx.pack,
+              graph,
+              options,
+            )
+            if hybrid_enabled {
+              generate_hybrid_page(
+                services,
+                retry_policy,
+                ledger,
+                options,
+                page_plan,
+                page_ctx.pack,
+                phase_context,
+                snapshot,
+                page_evidence,
+                page_ctx.available_sources,
+                diagram_source,
+                facts,
+                reserve_id_base,
+                seq,
+                warnings,
+                cancel,
+              )
+            } else {
+              generate_deterministic_page_run(
+                page_plan,
+                facts,
+                options,
+                snapshot,
+                page_evidence,
+                page_ctx.available_sources,
+                diagram_source,
+              )
+            }
+          } else {
+            generate_page_adaptive(
+              services,
+              retry_policy,
+              ledger,
+              options,
+              page_plan,
+              page_ctx.pack,
+              phase_context,
+              snapshot,
+              page_evidence,
+              page_ctx.available_sources,
+              Some(diagram_source),
+              page_ctx.system_diagram,
+              reserve_id_base,
+              seq,
+              warnings,
+              cancel,
+            )
+          }
+        @document.GeneratorMode::Llm =>
+          generate_page_adaptive(
+            services,
+            retry_policy,
+            ledger,
+            options,
+            page_plan,
+            page_ctx.pack,
+            phase_context,
+            snapshot,
+            page_evidence,
+            page_ctx.available_sources,
+            Some(diagram_source),
+            page_ctx.system_diagram,
+            reserve_id_base,
+            seq,
+            warnings,
+            cancel,
+          )
+      }
+      if hybrid_enabled {
+        hybrid_degrade_record(hybrid_state, run.outcome)
+      }
       total_input = total_input + run.input_tokens
       total_output = total_output + run.output_tokens
       let processed = match run.outcome {
         PageAccepted(value) => value
+        PageSlotFallback(value, fallback_slots, reason) => {
+          warnings.push(
+            page_label(page_plan) +
+            ": slot_fallback (" +
+            reason +
+            "; slots=" +
+            fallback_slots.join(",") +
+            ")",
+          )
+          push_unique(slot_fallback_ids, page_identity)
+          value
+        }
         PageCancelled => {
           scheduler.dag().cancel_all()
           cancelled_run = true
@@ -624,7 +736,11 @@ pub fn[
             Some(processed) => {
               warnings.push(
                 page_label(page_plan) +
-                ": model output withheld (validation-failed)" +
+                (if options.generator is @document.GeneratorMode::Llm {
+                  ": model output withheld (validation-failed)"
+                } else {
+                  ": output withheld (validation-failed)"
+                }) +
                 blocking_validation_diagnostic(processed.validation_items),
               )
               pages.push(failed_validation_page(page_plan, processed))
@@ -632,7 +748,11 @@ pub fn[
             None => {
               warnings.push(
                 page_label(page_plan) +
-                ": model output withheld (" +
+                (if options.generator is @document.GeneratorMode::Llm {
+                  ": model output withheld ("
+                } else {
+                  ": output withheld ("
+                }) +
                 reason +
                 ")",
               )
@@ -861,6 +981,39 @@ pub fn[
     Ok(value) => Some(value)
     Err(e) => return Err(e)
   }
+  let slot_fallback_pages = canonical_ids(slot_fallback_ids)
+  let generation_summary : @reporting.GenerationSummary? = if options.generator
+    is @document.GeneratorMode::Llm {
+    None
+  } else {
+    let failed_pages = count_failures(pages)
+    let fallback_count = slot_fallback_pages.length()
+    let generated_count = if accepted_count >= fallback_count {
+      accepted_count - fallback_count
+    } else {
+      0
+    }
+    let attempted = pages.length()
+    let pending_count = if plan_result.included_count() > attempted {
+      plan_result.included_count() - attempted
+    } else {
+      0
+    }
+    let summary = match
+      @reporting.GenerationSummary::make(
+        options.generator.to_string(),
+        Some(@facts.SLOT_SCHEMA_VERSION),
+        None,
+        generated_count,
+        fallback_count,
+        failed_pages,
+        pending_count,
+      ) {
+      Ok(s) => s
+      Err(e) => return Err(from_reporting(e))
+    }
+    Some(summary)
+  }
   let report_r = build_report(
     options,
     snapshot,
@@ -878,6 +1031,8 @@ pub fn[
     visibility_summary,
     symbol_summary,
     planned.summary,
+    slot_fallback_pages,
+    generation_summary,
   )
   let report = match report_r {
     Ok(r) => r
@@ -902,6 +1057,7 @@ pub fn[
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
     index_materialization,
+    generation_summary,
   })
 }
 
@@ -4259,6 +4415,8 @@ fn build_report(
   visibility_summary : @reporting.PackageVisibilitySummary?,
   symbol_summary : @reporting.SymbolSummary?,
   editorial_summary : @reporting.EditorialPlanningSummary?,
+  slot_fallback_pages : Array[String],
+  generation_summary : @reporting.GenerationSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   let written : Array[String] = []
@@ -4292,6 +4450,10 @@ fn build_report(
     Err(e) => return Err(e)
   }
   let page_report = match page_report.with_page_evidence(evidence_entries) {
+    Ok(value) => value
+    Err(e) => return Err(from_reporting(e))
+  }
+  let page_report = match page_report.with_slot_fallback(slot_fallback_pages) {
     Ok(value) => value
     Err(e) => return Err(from_reporting(e))
   }
@@ -4367,6 +4529,10 @@ fn build_report(
   let report_input = match editorial_summary {
     None => report_input
     Some(value) => report_input.with_editorial_planning(value)
+  }
+  let report_input = match generation_summary {
+    None => report_input
+    Some(value) => report_input.with_generation(value)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let r_r = @reporting.Report::make(report_input, snapshot)

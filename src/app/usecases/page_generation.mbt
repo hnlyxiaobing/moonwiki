@@ -19,6 +19,10 @@
 ///|
 priv enum PageRunOutcome {
   PageAccepted(ProcessedPage)
+  /// Hybrid page published from deterministic base + accepted slots while one
+  /// or more slots fell back to deterministic content (fallback slot ids, fixed
+  /// reason tag).
+  PageSlotFallback(ProcessedPage, Array[String], String)
   PageWithheld(String, ProcessedPage?)
   PageCancelled
   PageBudgetExhausted(String)

@@ -56,6 +56,9 @@ fn print_usage() -> Unit {
   eprintln(
     "  bench         L4 offline benchmark: fixed metrics + quality thresholds (exit 1 on violation)",
   )
+  eprintln(
+    "  perf          offline zero-model phase profiler (--fixture <repo-path>)",
+  )
   eprintln("")
   eprintln("OPTIONS:")
   eprintln("  --fixture NAME      fixture name (default depends on mode)")
@@ -204,7 +207,8 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     mode != "rubric" &&
     mode != "support" &&
     mode != "localization" &&
-    mode != "bench" {
+    mode != "bench" &&
+    mode != "perf" {
     return Err("unknown mode: " + mode)
   }
   if mode == "replay" {
@@ -400,6 +404,16 @@ fn main {
           @env.exit(1)
         }
       }
+      Err(e) => fail(e)
+    }
+  } else if args.mode == "perf" {
+    let target = if args.fixture == "default" || args.fixture.length() == 0 {
+      "."
+    } else {
+      args.fixture
+    }
+    match run_perf_profile(target) {
+      Ok(report) => println(report)
       Err(e) => fail(e)
     }
   } else {

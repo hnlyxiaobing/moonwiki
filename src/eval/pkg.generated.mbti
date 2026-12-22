@@ -94,6 +94,8 @@ pub fn rubric_user_prompt(Rubric, String, String) -> String
 
 pub fn run_offline_benchmark() -> Result[(String, Bool), EvalError]
 
+pub fn run_perf_profile(String) -> Result[String, EvalError]
+
 pub fn run_recording(Array[@spi.ModelResponse], @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
 
 pub fn run_replay(@spi.ReplayModelProvider, @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
@@ -274,6 +276,11 @@ pub(all) struct ManualSampleReport {
   verdict : String?
   matches_judge : Bool?
 }
+
+type PerfEvent
+
+type PerfSink
+pub impl @spi.ProgressSink for PerfSink
 
 pub(all) struct RecordedExchange {
   key : String

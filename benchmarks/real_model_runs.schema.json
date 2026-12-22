@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://moonwiki.local/schemas/real_model_runs.schema.json",
   "title": "MoonWiki real-model run ledger record",
-  "description": "One append-only JSONL record per authorized real-model MoonWiki run. Records are produced by scripts/record_model_run.mbtx from local run artifacts and operator-supplied metadata. The ledger is benchmarks/real_model_runs.jsonl. Never record credentials, API keys, tokens in URLs, or secret environment values. The schema is designed for later budget calibration and performance optimization: token/cost/budget fields support spend forecasting; performance fields separate pipeline stages and per-page wall time; reliability and validation fields expose retries, withholdings, and strict-contract gaps; configuration/source fields make comparisons controlled. v1 records run-level provider usage only (token_scope=run_total). Schema v2 (ADR-028) adds additive per-attempt and per-page attribution from model.attempt events: top-level attempts[], pages[].token_usage, and pages[].compact_min_chars from state.json. v1 records remain valid and readable; consumers must not infer per-page tokens from average_* fields when attempts[] is absent.",
+  "description": "One append-only JSONL record per authorized real-model MoonWiki run. Records are produced by scripts/record_model_run.mbtx from local run artifacts and operator-supplied metadata. The ledger is benchmarks/real_model_runs.jsonl. Never record credentials, API keys, tokens in URLs, or secret environment values. The schema is designed for later budget calibration and performance optimization: token/cost/budget fields support spend forecasting; performance fields separate pipeline stages and per-page wall time; reliability and validation fields expose retries, withholdings, and strict-contract gaps; configuration/source fields make comparisons controlled. v1 records run-level provider usage only (token_scope=run_total). Schema v2 (ADR-028) adds additive per-attempt and per-page attribution from model.attempt events: top-level attempts[], pages[].token_usage, and pages[].compact_min_chars from state.json. Schema v3 (ADR-033 Phase 0) adds the optional additive generation object (generator mode, slot schema/fallback counters, deterministic fact ratio, shared-materialization hit/fallback counters, failure classes), optional pages[].generation_outcome, attempts[].slot_id, reliability.slot_fallbacks/slot_fallback_pages and performance.phase_share_bps. v1/v2 records remain valid and readable; consumers must not infer per-page tokens from average_* fields when attempts[] is absent.",
   "type": "object",
   "required": [
     "schema_version",
@@ -25,8 +25,8 @@
   "properties": {
     "schema_version": {
       "type": "integer",
-      "enum": [1, 2],
-      "description": "Ledger record schema version. v1 is run-level only; v2 adds additive attempts[] and per-page token_usage/compact_min_chars. Old records stay readable."
+      "enum": [1, 2, 3],
+      "description": "Ledger record schema version. v1 is run-level only; v2 adds additive attempts[] and per-page token_usage/compact_min_chars; v3 adds additive generation metrics, page generation outcomes, attempt slot_id, reliability slot-fallback fields and performance.phase_share_bps. Old records stay readable."
     },
     "recorded_at": {
       "type": "string",
@@ -257,7 +257,9 @@
         "validation_failed_events": { "type": "integer", "minimum": 0, "description": "Retry events with class validation-failed." },
         "network_retryable_events": { "type": "integer", "minimum": 0, "description": "Retry events whose class starts with retryable_." },
         "other_retry_events": { "type": "integer", "minimum": 0, "description": "Remaining retry event classes not classified above." },
-        "unknown_attempts": { "type": "integer", "minimum": 0, "description": "usage_accounting.unknown_attempts (failed/cancelled attempts without observable usage)." }
+        "unknown_attempts": { "type": "integer", "minimum": 0, "description": "usage_accounting.unknown_attempts (failed/cancelled attempts without observable usage)." },
+        "slot_fallbacks": { "type": "integer", "minimum": 0, "description": "Schema v3 additive: pages published from deterministic slot fallback (report.generation.pages.slot_fallback)." },
+        "slot_fallback_pages": { "type": "array", "items": { "type": "string" }, "description": "Schema v3 additive: sorted page ids whose LLM slots fell back to deterministic content." }
       },
       "additionalProperties": false
     },
@@ -286,7 +288,8 @@
         "pages_wall_ms_max": { "type": "integer", "minimum": 0, "description": "Maximum per-page wall_ms." },
         "generate_phase_tokens_per_second": { "type": ["number", "null"], "description": "total_tokens / generate phase seconds, rounded to 2 decimals; null when phase missing/0." },
         "generate_phase_output_tokens_per_second": { "type": ["number", "null"], "description": "output_tokens / generate phase seconds, rounded to 2 decimals." },
-        "generate_phase_pages_per_minute": { "type": ["number", "null"], "description": "written_pages / generate phase minutes, rounded to 2 decimals." }
+        "generate_phase_pages_per_minute": { "type": ["number", "null"], "description": "written_pages / generate phase minutes, rounded to 2 decimals." },
+        "phase_share_bps": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Schema v3 additive: each completed phase's share of total_elapsed_ms in basis points; omitted/empty when total is unavailable." }
       },
       "additionalProperties": false
     },
@@ -329,6 +332,7 @@
             "description": "Evidence-pool stats from report.pages.evidence; null when unavailable."
           },
           "wall_ms": { "type": ["integer", "null"], "minimum": 0, "description": "page.start to page.done/page.failed duration in ms." },
+          "generation_outcome": { "type": ["string", "null"], "enum": ["generated", "slot_fallback", "deterministic", "failed", "pending", "unknown", null], "description": "Schema v3 additive: page outcome classified by generator mode (from report.generation/pages.slot_fallback or page_outcomes); null when unavailable." },
           "compact_min_chars": { "type": ["integer", "null"], "minimum": 1, "description": "ADR-027 compact contract floor persisted in .moonwiki/state.json for this page; null when the full contract applied or unavailable." },
           "token_usage": {
             "type": "object",
@@ -401,7 +405,8 @@
           "elapsed_ms": { "type": ["integer", "null"], "minimum": 0, "description": "model.attempt.start to model.attempt duration in ms; null for cache hits or absent start." },
           "finish": { "type": "string", "description": "Fixed finish token: stop/length/other/error/cancelled." },
           "cache": { "type": "string", "enum": ["hit", "miss"], "description": "Whether the attempt was answered by the user-level model cache." },
-          "error": { "type": ["string", "null"], "description": "Fixed failure class label when the attempt failed; null on success." }
+          "error": { "type": ["string", "null"], "description": "Fixed failure class label when the attempt failed; null on success." },
+          "slot_id": { "type": ["string", "null"], "description": "Schema v3 additive: slot identifier when the attempt carried slot=<id> (multi-slot hybrid call); null for whole-page attempts." }
         },
         "additionalProperties": false
       }
@@ -440,6 +445,33 @@
         "package_visibility": { "type": "object", "additionalProperties": true, "description": "report.package_visibility." },
         "symbols": { "type": "object", "additionalProperties": true, "description": "report.symbols." },
         "sensitive_scan": { "type": "object", "additionalProperties": true, "description": "report.sensitive_scan aggregate counts (no secret values)." }
+      },
+      "additionalProperties": false
+    },
+    "generation": {
+      "type": "object",
+      "description": "Schema v3 additive: generator mode and deterministic/hybrid metrics derived from report.generation, report.pages.slot_fallback and index.export.mode events. Optional for v1/v2 records.",
+      "required": ["generator", "slot_schema_version", "slot_fallback_pages", "deterministic_fact_ratio_bps", "materialization_mode", "materialization_hits", "materialization_fallbacks", "outcomes", "failure_classes"],
+      "properties": {
+        "generator": { "type": "string", "enum": ["deterministic", "hybrid", "llm", "unknown"], "description": "Effective generator mode (default llm when absent)." },
+        "slot_schema_version": { "type": ["integer", "null"], "minimum": 0, "description": "Slot schema version persisted by hybrid/deterministic runs; null for llm/unknown." },
+        "slot_fallback_pages": { "type": "integer", "minimum": 0, "description": "Number of pages published from slot fallback." },
+        "deterministic_fact_ratio_bps": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Share of deterministic facts/content in basis points from report.generation when present; null when not measured." },
+        "materialization_mode": { "type": "string", "enum": ["shared", "fallback", "unknown"], "description": "Index export shared-materialization path: shared (reused chunks/BM25), fallback (step path), unknown (no event)." },
+        "materialization_hits": { "type": "integer", "minimum": 0, "description": "Count of index.export.mode events with mode=shared." },
+        "materialization_fallbacks": { "type": "integer", "minimum": 0, "description": "Count of index.export.mode events with mode=fallback." },
+        "outcomes": {
+          "type": "object",
+          "required": ["generated", "slot_fallback", "failed", "pending"],
+          "properties": {
+            "generated": { "type": "integer", "minimum": 0 },
+            "slot_fallback": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "pending": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "failure_classes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Failure/error class counts across model attempts and retry events." }
       },
       "additionalProperties": false
     },

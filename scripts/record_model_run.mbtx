@@ -330,6 +330,7 @@ struct AttemptRecord {
   finish : String
   cache : String
   error : String?
+  slot_id : String?
 }
 
 ///|
@@ -344,6 +345,8 @@ struct EventMetrics {
   attempts : Array[AttemptRecord]
   mut first_ts : Int64?
   mut last_ts : Int64?
+  mut materialization_hits : Int64
+  mut materialization_fallbacks : Int64
   mut index_start_ts : Int64?
   mut index_done_ts : Int64?
   mut exit_status : Int64?
@@ -366,6 +369,8 @@ fn new_event_metrics() -> EventMetrics {
     attempts: [],
     first_ts: None,
     last_ts: None,
+    materialization_hits: 0L,
+    materialization_fallbacks: 0L,
     index_start_ts: None,
     index_done_ts: None,
     exit_status: None,
@@ -496,6 +501,7 @@ async fn load_events(run_dir : String) -> EventMetrics {
             None => "miss"
           }
           let error = kv_in_text(txt, "error")
+          let slot_id = kv_in_text(txt, "slot")
           let key = page + "#" + attempt.to_string()
           let elapsed_ms = match (ev.attempt_starts.get(key), ts) {
             (Some(start), Some(end)) =>
@@ -516,6 +522,7 @@ async fn load_events(run_dir : String) -> EventMetrics {
             finish,
             cache,
             error,
+            slot_id,
           })
         }
         None => ()
@@ -523,6 +530,15 @@ async fn load_events(run_dir : String) -> EventMetrics {
     } else if kind == "generate.metric" {
       match payload_metric(payload) {
         Some((name, value)) => ev.metric_values[name] = value
+        None => ()
+      }
+    } else if kind == "index.export.mode" {
+      match payload_text(payload) {
+        Some(txt) => match kv_in_text(txt, "mode") {
+          Some("shared") => ev.materialization_hits += 1L
+          Some("fallback") => ev.materialization_fallbacks += 1L
+          _ => ()
+        }
         None => ()
       }
     } else if kind == "index.export.start" {
@@ -781,6 +797,8 @@ async fn main {
   let report_warning_groups = jget_or_null(report, "warning_groups")
   let report_warnings_json = jget_or_null(report, "warnings")
   let report_errors_json = jget_or_null(report, "errors")
+  let report_generation = jget_or_null(report, "generation")
+  let report_generation_pages = jget_or_null(report_generation, "pages")
   let report_usage_accounting = jget_or_null(report, "usage_accounting")
   let state_path = run_dir + "/.moonwiki/state.json"
   let state : Json = if @fs.exists(state_path) {
@@ -822,6 +840,34 @@ async fn main {
   // Report maps: page outcomes, evidence stats, citation metrics.
   // ---------------------------------------------------------------------
   let outcome_map : Map[String, String] = Map([])
+  let slot_fallback_map : Map[String, Bool] = Map([])
+  let slot_fallback_ids : Array[String] = []
+  for item in jarr(report_pages, "slot_fallback") {
+    match item {
+      Json::String(pid) => {
+        slot_fallback_map[pid] = true
+        slot_fallback_ids.push(pid)
+      }
+      _ => ()
+    }
+  }
+  slot_fallback_ids.sort_by(fn(a, b) { a.compare(b) })
+  let generation_mode_raw = match jstr(report_generation, "generator") {
+    Some(s) => s
+    None => match option_opt(opts, "--generator") {
+      Some(s) => s
+      None => match jstr(state, "generator") {
+        Some(s) => s
+        None => "llm"
+      }
+    }
+  }
+  let generation_mode = if generation_mode_raw == "deterministic" ||
+    generation_mode_raw == "hybrid" || generation_mode_raw == "llm" {
+    generation_mode_raw
+  } else {
+    "unknown"
+  }
   let page_outcomes = jarr(report_pages, "page_outcomes")
   for item in page_outcomes {
     match jstr(item, "page_id") {
@@ -968,6 +1014,10 @@ async fn main {
           ("evidence", evidence),
           ("wall_ms", jopt_int(wall_ms)),
           (
+            "generation_outcome",
+            js(page_generation_outcome(pid, outcome, generation_mode, slot_fallback_map)),
+          ),
+          (
             "compact_min_chars",
             match state_compact_map.get(pid) {
               Some(value) => jn(value)
@@ -1006,6 +1056,10 @@ async fn main {
                 ("rendered_utf8_bytes", jn(0L)),
                 ("evidence", jnull()),
                 ("wall_ms", jopt_int(wall_ms)),
+                (
+                  "generation_outcome",
+                  js(page_generation_outcome(pid, outcome, generation_mode, slot_fallback_map)),
+                ),
                 (
                   "compact_min_chars",
                   match state_compact_map.get(pid) {
@@ -1141,6 +1195,20 @@ async fn main {
     }
     phases_json[stage] = jn(ms)
   }
+  let phase_share_json : Map[String, Json] = Map([])
+  match total_elapsed_ms {
+    Some(total) =>
+      if total > 0L {
+        for stage in ev.phase_order {
+          let ms = match ev.phase_ms.get(stage) {
+            Some(v) => v
+            None => 0L
+          }
+          phase_share_json[stage] = jn(ms * 10_000L / total)
+        }
+      }
+    None => ()
+  }
   let generate_tokens_per_second = match generate_ms {
     Some(ms) => rate_per_second_x100(total_tokens, ms)
     None => jnull()
@@ -1262,8 +1330,117 @@ async fn main {
         ("finish", js(a.finish)),
         ("cache", js(a.cache)),
         ("error", jopt_str(a.error)),
+        ("slot_id", jopt_str(a.slot_id)),
       ]),
     )
+  }
+  // Schema v3 additive generation metrics (ADR-033 Phase 0).
+  let generation_pages_json = jo([
+    (
+      "generated",
+      jn(match jint(report_generation_pages, "generated") {
+        Some(v) => v
+        None => {
+          let mut n = 0L
+          for _pid, status in outcome_map {
+            if status == "generated" || status == "preserved" ||
+              status == "manual" {
+              n += 1L
+            }
+          }
+          n
+        }
+      }),
+    ),
+    (
+      "slot_fallback",
+      jn(match jint(report_generation_pages, "slot_fallback") {
+        Some(v) => v
+        None => slot_fallback_ids.length().to_int64()
+      }),
+    ),
+    (
+      "failed",
+      jn(match jint(report_generation_pages, "failed") {
+        Some(v) => v
+        None => {
+          let mut n = 0L
+          for _pid, status in outcome_map {
+            if status == "failed" {
+              n += 1L
+            }
+          }
+          n
+        }
+      }),
+    ),
+    (
+      "pending",
+      jn(match jint(report_generation_pages, "pending") {
+        Some(v) => v
+        None => {
+          let mut n = 0L
+          for _pid, status in outcome_map {
+            if status == "pending" {
+              n += 1L
+            }
+          }
+          n
+        }
+      }),
+    ),
+  ])
+  let slot_schema_version = match jint(report_generation, "slot_schema_version") {
+    Some(v) => Some(v)
+    None => jint(state, "slot_schema_version")
+  }
+  let deterministic_fact_ratio_bps = jint(
+    report_generation,
+    "deterministic_fact_ratio_bps",
+  )
+  let materialization_mode = match jstr(report_generation, "materialization_mode") {
+    Some("shared") => "shared"
+    Some("fallback") => "fallback"
+    Some(_) => "unknown"
+    None =>
+      if ev.materialization_hits > 0L {
+        "shared"
+      } else if ev.materialization_fallbacks > 0L {
+        "fallback"
+      } else {
+        "unknown"
+      }
+  }
+  let failure_classes : Map[String, Json] = Map([])
+  for k, v in ev.retry_class_counts {
+    failure_classes[k] = jn(v)
+  }
+  for a in ev.attempts {
+    match a.error {
+      Some(cls) => {
+        let prev = match failure_classes.get(cls) {
+          Some(Json::Number(d, ..)) => d.to_int64()
+          _ => 0L
+        }
+        failure_classes[cls] = jn(prev + 1L)
+      }
+      None => ()
+    }
+  }
+  let generation_json = jo([
+    ("generator", js(generation_mode)),
+    ("slot_schema_version", jopt_int(slot_schema_version)),
+    ("slot_fallback_pages", jn(slot_fallback_ids.length().to_int64())),
+    ("deterministic_fact_ratio_bps", jopt_int(deterministic_fact_ratio_bps)),
+    ("materialization_mode", js(materialization_mode)),
+    ("materialization_hits", jn(ev.materialization_hits)),
+    ("materialization_fallbacks", jn(ev.materialization_fallbacks)),
+    ("outcomes", generation_pages_json),
+    ("failure_classes", Json::object(failure_classes)),
+  ])
+  let slot_fallback_pages_json : Array[Json] = []
+  for pid in slot_fallback_ids {
+    slot_fallback_pages_json.push(js(pid))
   }
   let token_scope = if ev.attempts.length() > 0 {
     "run_total_with_attempts"
@@ -1271,7 +1448,7 @@ async fn main {
     "run_total"
   }
   let record = jo([
-    ("schema_version", jn(2L)),
+    ("schema_version", jn(3L)),
     ("recorded_at", js(iso_utc(now_ms))),
     ("recorded_at_unix_ms", jn(now_ms)),
     ("label", js(option_or(opts, "--label", "unnamed"))),
@@ -1413,6 +1590,8 @@ async fn main {
           "unknown_attempts",
           jn(jint_or(report_usage_accounting, "unknown_attempts", 0L)),
         ),
+        ("slot_fallbacks", jn(slot_fallback_ids.length().to_int64())),
+        ("slot_fallback_pages", Json::array(slot_fallback_pages_json)),
       ]),
     ),
     (
@@ -1431,8 +1610,10 @@ async fn main {
           generate_output_tokens_per_second,
         ),
         ("generate_phase_pages_per_minute", generate_pages_per_minute),
+        ("phase_share_bps", Json::object(phase_share_json)),
       ]),
     ),
+    ("generation", generation_json),
     ("pages", Json::array(page_records)),
     ("attempts", Json::array(attempts_json)),
     ("validation", validation_report_json),
@@ -1459,6 +1640,33 @@ async fn main {
 
 ///|
 /// Per-page token attribution derived from attempt events (ADR-028 v2).
+fn page_generation_outcome(
+  page_id : String,
+  reported_status : String,
+  generator_mode : String,
+  slot_fallback_map : Map[String, Bool],
+) -> String {
+  match slot_fallback_map.get(page_id) {
+    Some(_) => return "slot_fallback"
+    None => ()
+  }
+  if reported_status == "failed" {
+    return "failed"
+  }
+  if reported_status == "pending" {
+    return "pending"
+  }
+  if generator_mode == "deterministic" {
+    return "deterministic"
+  }
+  if reported_status == "generated" || reported_status == "preserved" ||
+    reported_status == "manual" {
+    return "generated"
+  }
+  "unknown"
+}
+
+///|
 fn attempt_usage_json(
   page_id : String,
   attempts : Array[AttemptRecord],

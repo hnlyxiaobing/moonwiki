@@ -90,6 +90,32 @@ Phase 1 实施优先级（按收益）：
 - **P0-4** 验证：SHA-256/字节/错误码/事件顺序等价性测试；1k/2k/4k/8k 规模回归
   近线性；同配置 A/B 记录到本文件。
 
+## 3.1 Phase 1 P0 优化实测 A/B（同机，2026-12-22）
+
+已实施（均有等价性/回退测试）：
+
+- **context 索引化**：`ContextCache`（逐 chunk 预计算 path/heading token、`has_public_symbol`、路径元数据与 RepoPath；eligible snapshot 路径 HashMap；split-children 根索引；按页缓存 scope 路径集合）替代每页重复扫描/tokenize/`has_split_children` 全计划扫描；
+  `other_modules` 的 `om_owner_root` 线性扫描改为 root 索引 + 前缀查找，摘要收集改为一次遍历；
+  `symbol_graph` 预构建已知路径 HashMap/目录列表（修复每文件重算目录 + 线性去重/查找的 O(N²)）；安全扫描按 token 起始字符分派（保持精确匹配语义）；系统图锚点集合改为 HashMap。
+- **index export 共享物化**：`GenerateReport`/`UpdateReport`/`IncrementalUpdateReport` 携带受上限约束的 `IndexMaterialization`（chunks+BM25+manifest 输入，上限 16,777,216 字符 / 100,000 chunks）；新增 additive `Session::export_index_reusing(options, materialization, rc)`，命中时直接序列化四份索引文件，缺失/身份不匹配/超限回退原分步路径并发出 `index.export.mode`（`mode=shared|fallback`）事件；失效回退不改变 generate 结果。新增 session 测试锁定四文件字节/计数/`bm25_files` 与分步路径一致、None/超限回退一致。
+- **发布写入去重**：`publish_artifacts_seam` 仅跳过内容字节与磁盘完全一致的 artifact；state terminal marker 始终写入，hash/人工修改/`--force`/journal/state-last 语义不变；新增 whitebox 测试覆盖相同字节跳过与变更写入。
+- **未改动项（无 profile 证据）**：`GitCliAccess::find_blob`/Git blob cache、`Bm25Index::find_entry_by_id`（已是二分）、`WorkspaceState::to_json` 等字符串构建；记录为后续 profile 驱动项，不做无证据改写。
+
+| 目标 | 指标 | Phase 0 基线 | Phase 1 后 | 备注 |
+|---|---|---:|---:|---|
+| 自仓（HEAD `5bad05d`，545 eligible / 1,659 chunks） | context | 4,000 ms | **3,735 ms** | 分项：chunks_read 313 / symbol 640 / evidence 94 / **bm25 2,266** / cache 62 / page_contexts 360 ms；bm25 为剩余热点 |
+| 自仓 | index export（分步） | 3,906 ms | 4,547 ms | 同机抖动；共享物化路径 **687 ms**（~6.6× 下降） |
+| 自仓 | 零模型尾部（context+export） | ~7,906 ms | ~4,422 ms | context + 共享 export；约 44% 下降 |
+| `synth_4k`（6,002 eligible / 6,002 chunks） | context | **82,359 ms** | **2,094 ms** | 修复 O(页面×chunk×计划页)+symbol O(N²) 断崖（~39×） |
+| `synth_4k` | index export 共享路径 | 分步 1,937–12,828 ms | **187 ms** | 共享物化直接序列化；分步路径保留 fallback |
+| `synth_1k`（1,502 eligible） | context / 共享 export | — | 328 ms / 47 ms | 规模回归 |
+| `synth_2k`（3,002 eligible） | context / 共享 export | — | 781 ms / 109 ms | 增长近线性 |
+| `synth_4k` | context / 共享 export | — | 2,094 ms / 187 ms | 增长近线性（context 受 chunks_read/bm25 线性项支配） |
+
+说明：`moon run src/eval --mode perf` 的 `context.begin` mark 位于 context 阶段起点，profile 输出中
+其 delta 含前序阶段（已从分项推导中排除）；上述数字为单次代表性同机测量，系统抖动存在，
+后续阶段 A/B 继续使用同配置多轮记录。自仓 eligible 数从 542 变为 545 是本次新增测试/脚本文件所致。
+
 ## 4. 质量/成本/性能度量模板（后续 Phase 2–4 复用）
 
 每次受控运行或离线 A/B 记录以下字段（ledger/报告现有字段优先，不重复造度量）：

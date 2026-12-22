@@ -452,3 +452,32 @@ test "symbol graph can be rebuilt from chunks by path" {
     None => abort("directory import must resolve")
   }
 }
+
+///|
+test "symbol graph resolves hundreds of files with shared path index" {
+  let files : Array[@retrieval.SymbolFile] = []
+  let n = 600
+  let mut i = 0
+  while i < n {
+    let target = (i + 1) % n
+    files.push(
+      @retrieval.SymbolFile::make(
+        "pkg" + i.to_string() + "/a.mbt",
+        "moonbit",
+        "import {\n  \"pkg" +
+        target.to_string() +
+        "/a.mbt\"\n}\n\npub fn f" +
+        i.to_string() +
+        "() -> Int { " +
+        i.to_string() +
+        " }\n",
+      ),
+    )
+    i += 1
+  }
+  let graph = @retrieval.build_symbol_graph(files)
+  assert_eq(graph.files_parsed(), n)
+  assert_true(graph.symbol_count() >= n, msg="one function per file")
+  assert_eq(graph.reference_edge_count(), n)
+  assert_eq(graph.unresolved_import_count(), 0)
+}

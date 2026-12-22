@@ -210,7 +210,24 @@ fn[FS : FileSystem] publish_artifacts_seam(
     report_outcome(outcome, io)
     return Err(outcome)
   }
-  match fs.publish_artifacts(root, run_id, artifacts, state_relative) {
+  // ADR-033 Phase 1 P0: skip writing artifacts whose bytes are already exactly
+  // on disk (unchanged pages/coverage/report) while always keeping the state
+  // terminal marker and all hash/manual-edit/--force semantics upstream.
+  let pending : Array[@session.PublishArtifact] = []
+  for artifact in artifacts {
+    if artifact.relative == state_relative {
+      pending.push(artifact)
+      continue
+    }
+    let unchanged = match fs.read_file(op_fs_path(root, artifact.relative)) {
+      Ok(existing) => existing == artifact.content
+      Err(_) => false
+    }
+    if !unchanged {
+      pending.push(artifact)
+    }
+  }
+  match fs.publish_artifacts(root, run_id, pending, state_relative) {
     Ok(receipt) => {
       for warning in receipt.warnings {
         io.err("warning: " + warning)
@@ -725,7 +742,12 @@ pub fn[
               source,
               inventory_policy,
             }
-            match session.export_index(index_options, rc) {
+            match
+              session.export_index_reusing(
+                index_options,
+                report.index_materialization,
+                rc,
+              ) {
               Ok(exported) => {
                 let index_artifacts_group = index_artifacts(
                   f.index_dir,
@@ -1604,7 +1626,12 @@ pub fn[
         source: base.source,
         inventory_policy: base.inventory_policy,
       }
-      match session.export_index(index_options, rc) {
+      match
+        session.export_index_reusing(
+          index_options,
+          report.index_materialization,
+          rc,
+        ) {
         Ok(exported) =>
           for artifact in index_artifacts(".moonwiki/index", exported) {
             artifacts.push(artifact)

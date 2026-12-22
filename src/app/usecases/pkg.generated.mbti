@@ -17,9 +17,15 @@ import {
 }
 
 // Values
+pub const INDEX_MATERIALIZATION_MAX_CHUNKS : Int32 = 100_000
+
+pub const INDEX_MATERIALIZATION_MAX_CHUNK_CHARS : Int64 = 16_777_216
+
 pub fn build_canonical_snapshot(@spi.SnapshotHandle, @spi.Source, @spi.InventoryPolicy, Array[@inventory.RawFileEntry]) -> Result[@model.Snapshot, UseCaseError]
 
 pub fn build_canonical_snapshot_with_commit(@spi.SnapshotHandle, @spi.Source, @spi.InventoryPolicy, Array[@inventory.RawFileEntry], String?) -> Result[@model.Snapshot, UseCaseError]
+
+pub fn build_index_materialization(@model.Snapshot, @spi.Source, @spi.InventoryPolicy, Array[@retrieval.Chunk], @retrieval.Bm25Index, Array[@reporting.CoverageSkip]) -> IndexMaterialization?
 
 pub fn canonical_page_id(String) -> String
 
@@ -66,6 +72,8 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @s
 pub fn generation_policy_hash(String, String, String) -> String
 
 pub fn generation_policy_hash_for(@document.OutputFormat, String, String, String) -> String
+
+pub fn index_materialization_source_key(@spi.Source, @spi.InventoryPolicy) -> String
 
 pub fn is_source_code_path(String) -> Bool
 
@@ -260,6 +268,7 @@ pub(all) struct GenerateReport {
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
+  index_materialization : IndexMaterialization?
 }
 pub fn GenerateReport::accepted_count(Self) -> Int32
 pub fn GenerateReport::failed_count(Self) -> Int32
@@ -332,8 +341,23 @@ pub(all) struct IncrementalUpdateReport {
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
+  index_materialization : IndexMaterialization?
 }
 pub fn IncrementalUpdateReport::regenerated_count(Self) -> Int32
+
+pub(all) struct IndexMaterialization {
+  source_key : String
+  snapshot_id : String
+  commit : String?
+  commit_reason : String?
+  files_eligible : Int32
+  files_indexed : Int32
+  skipped_files : Int32
+  skipped_reasons : Array[(String, Int32)]
+  chunks : Array[@retrieval.Chunk]
+  bm25 : @retrieval.Bm25Index
+  total_chunk_chars : Int64
+}
 
 pub(all) struct IndexOptions {
   run_id : String
@@ -440,10 +464,12 @@ pub struct Services[G, M, E, P] {
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
+  profile_hook : ((String) -> Unit)?
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
 pub fn[G, M, E, P] Services::with_model_cache(Self[G, M, E, P], ModelCacheHooks) -> Self[G, M, E, P]
+pub fn[G, M, E, P] Services::with_profile_hook(Self[G, M, E, P], (String) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(Self[G, M, E, P], (@spi.SnapshotHandle) -> String?) -> Self[G, M, E, P]
 
@@ -487,6 +513,7 @@ pub(all) struct UpdateReport {
   skipped_files : Int32
   skipped_reasons : Array[(String, Int32)]
   editorial_plan : @plan.EditorialPlan?
+  index_materialization : IndexMaterialization?
 }
 pub fn UpdateReport::regenerated_count(Self) -> Int32
 

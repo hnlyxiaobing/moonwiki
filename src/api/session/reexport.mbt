@@ -68,6 +68,10 @@ pub type OutputFormat = @document.OutputFormat
 /// Persisted editorial plan type (ADR-023; re-exported from core:plan@v1).
 pub type EditorialPlan = @plan.EditorialPlan
 
+///|
+/// Bounded prebuilt retrieval materialization (ADR-033 Phase 1 additive).
+pub type IndexMaterialization = @usecases.IndexMaterialization
+
 // --- Error type -----------------------------------------------------------
 
 ///|

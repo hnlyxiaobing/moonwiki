@@ -248,6 +248,7 @@ pub fn[
       skipped_files: 0,
       skipped_reasons: [],
       editorial_plan: None,
+      index_materialization: None,
     })
   }
 
@@ -260,11 +261,13 @@ pub fn[
   // Chunks + per-page BM25-ranked evidence scopes. Every planned page receives
   // only its own package-root evidence (never a shared global pack) and the
   // selected items are sanitized before any request is built.
+  profile_mark(services, "context.begin")
   let chunk_r = read_chunks_tracked(services.git, handle, snapshot, cancel)
   let (chunks, skipped_chunks) = match chunk_r {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  profile_mark(services, "context.chunks_read")
   emit_progress(
     services.progress,
     metric_event(
@@ -280,14 +283,28 @@ pub fn[
     Ok(v) => Some(v)
     Err(e) => return Err(e)
   }
+  profile_mark(services, "context.symbol_summary")
   let evidence_r = build_evidence(chunks)
   let evidence = match evidence_r {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  profile_mark(services, "context.evidence")
   let bm25 = build_bm25_index(chunks)
+  profile_mark(services, "context.bm25")
+  let index_materialization = build_index_materialization(
+    snapshot,
+    options.source,
+    options.inventory_policy,
+    chunks,
+    bm25,
+    skipped_chunks,
+  )
+  let context_cache = build_context_cache(plan_result, chunks, snapshot)
+  profile_mark(services, "context.cache")
   let contexts_r = build_page_contexts(
     plan_result,
+    context_cache,
     chunks,
     bm25,
     graph,
@@ -298,6 +315,7 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  profile_mark(services, "context.page_contexts")
   emit_sensitive_metrics(
     services.progress,
     "generate.metric",
@@ -541,7 +559,7 @@ pub fn[
       )
       let page_evidence = page_scoped_evidence(evidence, page_ctx)
       let diagram_source = structure_diagram_for_page(
-        graph, snapshot, page_plan, plan_result,
+        graph, context_cache, page_plan, plan_result,
       )
       // `page.start` is emitted BEFORE the (possibly minutes-long) blocking
       // model call so the human channel always shows which page is running;
@@ -883,6 +901,7 @@ pub fn[
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
+    index_materialization,
   })
 }
 
@@ -1247,25 +1266,6 @@ fn page_available_sources(
 }
 
 ///|
-/// Scope-aware available source count for one planned page (ADR-013): split
-/// children measure their subdirectory plus shared package-root files; split
-/// parents measure everything except the split-out subdirectories.
-fn page_scoped_available_sources(
-  snapshot : @model.Snapshot,
-  plan : @plan.PlanResult,
-  page_plan : @plan.PagePlan,
-) -> Int32 {
-  let mut count : Int32 = 0
-  for entry in snapshot.entries() {
-    if entry.eligible() &&
-      path_in_page_scope(plan, page_plan, entry.path().to_string()) {
-      count = count + 1
-    }
-  }
-  count
-}
-
-///|
 /// Number of distinct source paths the page's offered evidence pool contains.
 /// The page contract cannot demand more distinct sources than the evidence
 /// pool the model was allowed to cite (tiny packages may offer fewer than
@@ -1357,29 +1357,6 @@ priv struct SystemDiagramBuild {
 }
 
 ///|
-/// Whether `snapshot` contains `path` as an eligible entry.
-fn snapshot_has_eligible_path(
-  snapshot : @model.Snapshot,
-  path : String,
-) -> Bool {
-  for entry in snapshot.entries() {
-    if entry.eligible() && entry.path().to_string() == path {
-      return true
-    }
-  }
-  false
-}
-
-///|
-/// Whether `path` names a recognised manifest file.
-fn system_chunk_path_is_manifest(path : String) -> Bool {
-  match @graph.ManifestKind::from_file_name(path_base_name(path)) {
-    Some(_) => true
-    None => false
-  }
-}
-
-///|
 /// Whether a manifest/source chunk text carries a dependency/import reference
 /// to the target package (quoted package path, module-qualified path, or path
 /// suffix / package name).
@@ -1445,8 +1422,7 @@ fn system_chunk_better(
 /// reference to `to_root`. Manifests are preferred over source chunks; `None`
 /// means the edge has no real evidence anchor and must not be rendered.
 fn find_edge_evidence_chunk(
-  chunks : Array[@retrieval.Chunk],
-  snapshot : @model.Snapshot,
+  cache : ContextCache,
   page_root : String,
   from_root : String,
   to_root : String,
@@ -1454,37 +1430,31 @@ fn find_edge_evidence_chunk(
 ) -> @retrieval.Chunk? {
   let mut best_manifest : @retrieval.Chunk? = None
   let mut best_source : @retrieval.Chunk? = None
-  for chunk in chunks {
-    let path = chunk.path()
-    if @graph.is_skipped_evidence_path(path) {
-      continue
-    }
-    if chunk.text().length() == 0 {
-      continue
-    }
+  for prepared in cache.chunks {
+    let path = prepared.path
     if !path_under_root(path, page_root) {
       continue
     }
     if !path_under_root(path, from_root) {
       continue
     }
-    if !snapshot_has_eligible_path(snapshot, path) {
+    if !cache.eligible.contains(path) {
       continue
     }
-    let is_manifest = system_chunk_path_is_manifest(path)
-    let is_source = chunk.kind() == @retrieval.ChunkKind::Code
+    let is_manifest = prepared.is_manifest
+    let is_source = prepared.chunk.kind() == @retrieval.ChunkKind::Code
     if !is_manifest && !is_source {
       continue
     }
-    if !chunk_references_package(chunk.text(), to_root, to_module_id) {
+    if !chunk_references_package(prepared.chunk.text(), to_root, to_module_id) {
       continue
     }
     if is_manifest {
-      if system_chunk_better(best_manifest, chunk) {
-        best_manifest = Some(chunk)
+      if system_chunk_better(best_manifest, prepared.chunk) {
+        best_manifest = Some(prepared.chunk)
       }
-    } else if system_chunk_better(best_source, chunk) {
-      best_source = Some(chunk)
+    } else if system_chunk_better(best_source, prepared.chunk) {
+      best_source = Some(prepared.chunk)
     }
   }
   match best_manifest {
@@ -1498,29 +1468,19 @@ fn find_edge_evidence_chunk(
 /// node per file (path-sorted, up to 12), grounded by the chunk covering line 1
 /// of that file. Returns `None` when no grounded file chunk exists.
 fn system_file_diagram(
-  chunks : Array[@retrieval.Chunk],
-  snapshot : @model.Snapshot,
+  cache : ContextCache,
   root : String,
 ) -> @document.SystemDiagram? {
   let candidates : Array[@retrieval.Chunk] = []
-  for chunk in chunks {
-    let path = chunk.path()
-    if @graph.is_skipped_evidence_path(path) {
-      continue
-    }
-    if chunk.text().length() == 0 {
-      continue
-    }
-    if chunk.start_line() != 1 {
-      continue
-    }
+  for prepared in cache.first_line_chunks {
+    let path = prepared.path
     if !path_under_root(path, root) {
       continue
     }
-    if !snapshot_has_eligible_path(snapshot, path) {
+    if !cache.eligible.contains(path) {
       continue
     }
-    candidates.push(chunk)
+    candidates.push(prepared.chunk)
   }
   candidates.sort_by(fn(a, b) {
     let path_order = a.path().compare(b.path())
@@ -1568,30 +1528,21 @@ fn system_file_diagram(
 /// parent without the split-out subdirectories, or the regular package root)
 /// can ground file diagram nodes.
 fn system_file_diagram_scoped(
-  chunks : Array[@retrieval.Chunk],
-  snapshot : @model.Snapshot,
+  cache : ContextCache,
   plan : @plan.PlanResult,
   page_plan : @plan.PagePlan,
 ) -> @document.SystemDiagram? {
+  let scope_set = context_scope_set(cache, plan, page_plan)
   let candidates : Array[@retrieval.Chunk] = []
-  for chunk in chunks {
-    let path = chunk.path()
-    if @graph.is_skipped_evidence_path(path) {
+  for prepared in cache.first_line_chunks {
+    let path = prepared.path
+    if !scope_set.contains(path) {
       continue
     }
-    if chunk.text().length() == 0 {
+    if !cache.eligible.contains(path) {
       continue
     }
-    if chunk.start_line() != 1 {
-      continue
-    }
-    if !path_in_page_scope(plan, page_plan, path) {
-      continue
-    }
-    if !snapshot_has_eligible_path(snapshot, path) {
-      continue
-    }
-    candidates.push(chunk)
+    candidates.push(prepared.chunk)
   }
   candidates.sort_by(fn(a, b) {
     let path_order = a.path().compare(b.path())
@@ -1640,9 +1591,8 @@ fn system_file_diagram_scoped(
 /// When no edge can be anchored, a grounded file diagram under the page root
 /// is used; still without evidence the diagram is not injected.
 fn architecture_system_diagram(
+  cache : ContextCache,
   graph : @graph.PackageGraph,
-  snapshot : @model.Snapshot,
-  chunks : Array[@retrieval.Chunk],
   page_root : String,
 ) -> SystemDiagramBuild {
   let nodes : Array[String] = []
@@ -1661,7 +1611,7 @@ fn architecture_system_diagram(
       None => None
     }
     let chunk = find_edge_evidence_chunk(
-      chunks, snapshot, page_root, from_root, to_root, to_module_id,
+      cache, page_root, from_root, to_root, to_module_id,
     )
     match chunk {
       None => skipped = skipped + 1
@@ -1706,7 +1656,7 @@ fn architecture_system_diagram(
     }
   }
   SystemDiagramBuild::{
-    diagram: system_file_diagram(chunks, snapshot, page_root),
+    diagram: system_file_diagram(cache, page_root),
     skipped_edges: skipped,
   }
 }
@@ -1718,24 +1668,21 @@ fn architecture_system_diagram(
 /// - Module/Layer/Flow/Api: grounded file-level diagram over the page scope;
 /// - other kinds: no system diagram.
 fn system_diagram_for_page(
+  cache : ContextCache,
   graph : @graph.PackageGraph,
-  snapshot : @model.Snapshot,
-  chunks : Array[@retrieval.Chunk],
   page_plan : @plan.PagePlan,
   plan_result : @plan.PlanResult,
 ) -> SystemDiagramBuild {
   let root = page_plan.package_root().to_string()
   match page_plan.doc_kind() {
     @document.DocKind::Architecture =>
-      architecture_system_diagram(graph, snapshot, chunks, root)
+      architecture_system_diagram(cache, graph, root)
     @document.DocKind::Module
     | @document.DocKind::Layer
     | @document.DocKind::Flow
     | @document.DocKind::Api =>
       SystemDiagramBuild::{
-        diagram: system_file_diagram_scoped(
-          chunks, snapshot, plan_result, page_plan,
-        ),
+        diagram: system_file_diagram_scoped(cache, plan_result, page_plan),
         skipped_edges: 0,
       }
     _ => SystemDiagramBuild::{ diagram: None, skipped_edges: 0, }
@@ -1827,6 +1774,7 @@ fn has_public_symbol(text : String) -> Bool {
 /// request.
 fn build_page_context(
   page_plan : @plan.PagePlan,
+  cache : ContextCache,
   chunks : Array[@retrieval.Chunk],
   bm25 : @retrieval.Bm25Index,
   graph : @graph.PackageGraph,
@@ -1860,20 +1808,15 @@ fn build_page_context(
   // scoring every chunk in the repository. `search_allowed` uses the full-index
   // statistics so scores/order stay identical to a whole-index search filtered
   // to these candidates.
-  let candidate_chunks : Array[@retrieval.Chunk] = []
+  let scope_set = context_scope_set(cache, plan_result, page_plan)
+  let candidate_chunks : Array[PreparedChunk] = []
   let candidate_ids : Array[String] = []
-  for chunk in chunks {
-    if @graph.is_skipped_evidence_path(chunk.path()) {
+  for prepared in cache.chunks {
+    if !scope_set.contains(prepared.path) {
       continue
     }
-    if !path_in_page_scope(plan_result, page_plan, chunk.path()) {
-      continue
-    }
-    if chunk.text().length() == 0 {
-      continue
-    }
-    candidate_chunks.push(chunk)
-    candidate_ids.push(chunk.id())
+    candidate_chunks.push(prepared)
+    candidate_ids.push(prepared.chunk.id())
   }
   let bm25_scores : @hashmap.HashMap[String, Double] = @hashmap.HashMap([])
   for
@@ -1908,7 +1851,7 @@ fn build_page_context(
   // boost its real evidence-anchor chunks so selection keeps them in the page
   // evidence pool (no fabricated ids, no out-of-scope anchors).
   let diagram_build = system_diagram_for_page(
-    graph, snapshot, chunks, page_plan, plan_result,
+    cache, graph, page_plan, plan_result,
   )
   let system_candidate = diagram_build.diagram
   let diagram_warnings : Array[String] = []
@@ -1923,9 +1866,14 @@ fn build_page_context(
     Some(diagram) => diagram.evidence_ids()
     None => []
   }
+  let anchor_set : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+  for anchor in anchor_ids {
+    anchor_set.set(anchor, ())
+  }
   let items : Array[@context.EvidenceItem] = []
   let pairs : Array[(String, (@model.RepoPath, Int32))] = []
-  for chunk in candidate_chunks {
+  for prepared in candidate_chunks {
+    let chunk = prepared.chunk
     let chunk_id = chunk.id()
     let mut score = match bm25_scores.get(chunk_id) {
       Some(value) => value
@@ -1933,11 +1881,11 @@ fn build_page_context(
     }
     // A positive deterministic base keeps every candidate ranked above 0.0.
     score = score + 0.01
-    if evidence_id_in(anchor_ids, chunk_id) {
+    if anchor_set.contains(chunk_id) {
       score = score + SYSTEM_DIAGRAM_ANCHOR_BOOST
     }
-    let base = path_base_name(chunk.path())
-    if has_entry && chunk.path() == entry_path {
+    let base = prepared.base
+    if has_entry && prepared.path == entry_path {
       score = score + 3.0
     }
     if base == "README.md" || base == "README" {
@@ -1946,16 +1894,11 @@ fn build_page_context(
     if base == "AGENTS.md" {
       score = score + 1.5
     }
-    let mut is_manifest = false
-    match @graph.ManifestKind::from_file_name(base) {
-      Some(_) => {
-        is_manifest = true
-        score = score + 1.2
-      }
-      None => ()
+    let is_manifest = prepared.is_manifest
+    if is_manifest {
+      score = score + 1.2
     }
-    let is_doc = is_doc_path(chunk.path()) ||
-      chunk.kind() == @retrieval.ChunkKind::Doc
+    let is_doc = prepared.is_doc
     if !is_manifest && is_doc {
       score = score + 0.6
       if page_plan.page_kind() == @plan.PageKind::Architecture {
@@ -1974,27 +1917,20 @@ fn build_page_context(
         _ => ()
       }
     }
-    for
-      token in @retrieval.tokenize(
-        chunk.path(),
-        @retrieval.TokenPolicy::default(),
-      ) {
-      if terms_contain(terms, token.text()) {
+    for token in prepared.path_tokens {
+      if terms_contain(terms, token) {
         score = score + 0.35
       }
     }
-    for heading in chunk.heading_path() {
-      for
-        token in @retrieval.tokenize(heading, @retrieval.TokenPolicy::default()) {
-        if terms_contain(terms, token.text()) {
-          score = score + 0.15
-        }
+    for token in prepared.heading_tokens {
+      if terms_contain(terms, token) {
+        score = score + 0.15
       }
     }
     if fan_in_positive {
       score = score + 0.25
     }
-    if has_public_symbol(chunk.text()) {
+    if prepared.has_public_symbol {
       score = score + 0.3
     }
     let item_r = @context.EvidenceItem::from_chunk(chunk, score, chunk_id)
@@ -2002,10 +1938,13 @@ fn build_page_context(
       Ok(it) => items.push(it)
       Err(e) => return Err(from_context(e))
     }
-    let path_r = @model.RepoPath::parse(chunk.path())
-    match path_r {
-      Ok(p) => pairs.push((chunk_id, (p, chunk.start_line())))
-      Err(e) => return Err(from_model(e))
+    match prepared.repo_path {
+      Some(p) => pairs.push((chunk_id, (p, chunk.start_line())))
+      None =>
+        match @model.RepoPath::parse(prepared.path) {
+          Ok(p) => pairs.push((chunk_id, (p, chunk.start_line())))
+          Err(e) => return Err(from_model(e))
+        }
     }
   }
   let table = @context.EvidenceTable::make(page_id, items)
@@ -2018,9 +1957,7 @@ fn build_page_context(
   }
   // Ensure the page's evidence can honestly support the distinct-source
   // requirement when its scope has at least five source files.
-  let available_sources = page_scoped_available_sources(
-    snapshot, plan_result, page_plan,
-  )
+  let available_sources = context_scope_paths(cache, plan_result, page_plan).length()
   let target_sources = if available_sources < 5 { available_sources } else { 5 }
   let selected_diverse = ensure_source_diversity(
     selected_basic,
@@ -2116,6 +2053,7 @@ fn build_page_context(
 /// sensitive-scan counts across the run.
 fn build_page_contexts(
   plan_result : @plan.PlanResult,
+  cache : ContextCache,
   chunks : Array[@retrieval.Chunk],
   bm25 : @retrieval.Bm25Index,
   graph : @graph.PackageGraph,
@@ -2139,7 +2077,7 @@ fn build_page_contexts(
     let page_id = page.page_identity()
     let context = match
       build_page_context(
-        page, chunks, bm25, graph, page_id, snapshot, plan_result, language,
+        page, cache, chunks, bm25, graph, page_id, snapshot, plan_result, language,
       ) {
       Ok(value) => value
       Err(e) => return Err(e)
@@ -3355,7 +3293,7 @@ fn repair_mermaid_blocks(markdown : String) -> RepairOutcome? {
 /// Module/Layer pages, dependency graph fallback otherwise.
 fn structure_diagram_for_page(
   graph : @graph.PackageGraph,
-  snapshot : @model.Snapshot,
+  cache : ContextCache,
   page_plan : @plan.PagePlan,
   plan_result : @plan.PlanResult,
 ) -> String {
@@ -3364,16 +3302,7 @@ fn structure_diagram_for_page(
     @document.DocKind::Overview | @document.DocKind::Architecture =>
       @graph.layer_flow_diagram(graph, 16)
     @document.DocKind::Module | @document.DocKind::Layer => {
-      let paths : Array[String] = []
-      for entry in snapshot.entries() {
-        if !entry.eligible() {
-          continue
-        }
-        let path = entry.path().to_string()
-        if path_in_page_scope(plan_result, page_plan, path) {
-          paths.push(path)
-        }
-      }
+      let paths = context_scope_paths(cache, plan_result, page_plan)
       if paths.length() == 0 {
         @graph.package_dependency_diagram(graph, 16)
       } else {

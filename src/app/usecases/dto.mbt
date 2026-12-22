@@ -124,6 +124,10 @@ pub struct Services[G, M, E, P] {
   sleeper : (Int64) -> Unit
   model_cache : ModelCacheHooks?
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
+  /// Optional offline profiling hook (ADR-033 Phase 0; never set by product
+  /// entry points). App code reports stage marks to the injected callback and
+  /// never reads a clock itself.
+  profile_hook : ((String) -> Unit)?
 }
 
 ///|
@@ -146,6 +150,7 @@ pub fn[G, M, E, P] Services::make(
     sleeper: fn(_delay_ms : Int64) { () },
     model_cache: None,
     snapshot_commit_resolver: fn(_handle : @spi.SnapshotHandle) { None },
+    profile_hook: None,
   }
 }
 
@@ -168,6 +173,7 @@ pub fn[G, M, E, P] Services::with_sleeper(
     sleeper,
     model_cache: self.model_cache,
     snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: self.profile_hook,
   }
 }
 
@@ -189,6 +195,7 @@ pub fn[G, M, E, P] Services::with_model_cache(
     sleeper: self.sleeper,
     model_cache: Some(hooks),
     snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: self.profile_hook,
   }
 }
 
@@ -213,6 +220,26 @@ pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(
     sleeper: self.sleeper,
     model_cache: self.model_cache,
     snapshot_commit_resolver: resolver,
+    profile_hook: self.profile_hook,
+  }
+}
+
+///|
+/// Attach an optional offline profiling hook (additive; default `None`).
+/// App code reports fixed stage names to the hook and never reads a clock.
+pub fn[G, M, E, P] Services::with_profile_hook(
+  self : Services[G, M, E, P],
+  hook : (String) -> Unit,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: self.model_cache,
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: Some(hook),
   }
 }
 
@@ -436,6 +463,9 @@ pub(all) struct GenerateReport {
   /// Additive ADR-023: accepted/reused editorial plan to persist (only when
   /// `--planning llm` produced or reused one; `None` on deterministic/fallback).
   editorial_plan : @plan.EditorialPlan?
+  /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization for
+  /// the shared index export path (`None` when unavailable or over bound).
+  index_materialization : IndexMaterialization?
 }
 
 ///|
@@ -540,6 +570,8 @@ pub(all) struct UpdateReport {
   skipped_reasons : Array[(String, Int32)]
   /// Additive ADR-023: accepted/reused editorial plan for `.moonwiki/plan.json`.
   editorial_plan : @plan.EditorialPlan?
+  /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization.
+  index_materialization : IndexMaterialization?
 }
 
 ///|

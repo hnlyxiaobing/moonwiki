@@ -98,7 +98,6 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
   )
   let sink = PerfSink::{ events: [], }
   let cancel = @spi.FakeCancellationToken::make()
-  let rc = @session.RunControl::make(sink, cancel)
   let base = @session.GenerateOptions::default(
     "perf-generate", source, policy, "perf-model", "perf-provider", "zh", "1970-01-01T00:00:00Z",
   )
@@ -106,12 +105,25 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     ..base,
     tool_version: "moonwiki perf",
   }
+  let git = @git.GitCliAccess::system()
+  let model = @spi.RecordingModelProvider::make(model_caps(), [])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let marks : Array[(String, Int64)] = []
+  let services = @usecases.Services::with_profile_hook(
+    @usecases.Services::make(git, model, embedding, sink),
+    fn(name : String) { marks.push((name, mw_eval_now_ms())) },
+  )
   let generate_start = mw_eval_now_ms()
-  let generate_ok = match session.generate(options, rc) {
+  let generated = @usecases.generate(services, options, cancel)
+  let generate_ok = match generated {
     Ok(_) => true
     Err(_) => false
   }
   let generate_total_ms = mw_eval_now_ms() - generate_start
+  let materialization = match generated {
+    Ok(report) => report.index_materialization
+    Err(_) => None
+  }
   // Phase durations from event timestamps (the event sink injects its own
   // monotonic ms clock; product code remains clock-free).
   let phase_starts : Map[String, Int64] = Map([])
@@ -187,6 +199,37 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     Err(_) => false
   }
   let index_export_ms = mw_eval_now_ms() - index_start
+  // Shared-materialization export timing (P0-1 A/B).
+  let mut index_export_shared_ok = false
+  let mut index_export_shared_ms = 0L
+  let materialization_present = materialization is Some(_)
+  match materialization {
+    Some(mat) => {
+      let shared_start = mw_eval_now_ms()
+      index_export_shared_ok = match
+        session.export_index_reusing(
+          @session.IndexOptions::{
+            run_id: "perf-index-shared",
+            source,
+            inventory_policy: policy,
+          },
+          Some(mat),
+          @session.RunControl::make(
+            @spi.RecordingProgressSink::make(),
+            @spi.FakeCancellationToken::make(),
+          ),
+        ) {
+        Ok(exported) => {
+          chunks_total = exported.chunk_count.to_int64()
+          eligible_files = exported.files_eligible.to_int64()
+          true
+        }
+        Err(_) => false
+      }
+      index_export_shared_ms = mw_eval_now_ms() - shared_start
+    }
+    None => ()
+  }
   let mut phases_json = "{"
   let mut first = true
   for stage in phase_order {
@@ -205,6 +248,24 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
       ms.to_string()
   }
   phases_json = phases_json + "}"
+  let mut profile_json = "{"
+  let mut first_mark = true
+  let mut prev_ms = generate_start
+  for mark in marks {
+    let (name, ts) = mark
+    let delta = if ts >= prev_ms { ts - prev_ms } else { 0L }
+    prev_ms = ts
+    if !first_mark {
+      profile_json = profile_json + ","
+    }
+    first_mark = false
+    profile_json = profile_json +
+      "\"" +
+      perf_json_escape(name) +
+      "\":" +
+      delta.to_string()
+  }
+  profile_json = profile_json + "}"
   Ok(
     "{\"schema_version\":1" +
     ",\"target\":\"" +
@@ -214,10 +275,18 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     (if generate_ok { "true" } else { "false" }) +
     ",\"index_export_ok\":" +
     (if index_ok { "true" } else { "false" }) +
+    ",\"materialization_present\":" +
+    (if materialization_present { "true" } else { "false" }) +
+    ",\"index_export_shared_ok\":" +
+    (if index_export_shared_ok { "true" } else { "false" }) +
+    ",\"index_export_shared_ms\":" +
+    index_export_shared_ms.to_string() +
     ",\"generate_call_ms\":" +
     generate_total_ms.to_string() +
     ",\"phases_ms\":" +
     phases_json +
+    ",\"profile_ms\":" +
+    profile_json +
     ",\"index_export_ms\":" +
     index_export_ms.to_string() +
     ",\"eligible_files\":" +

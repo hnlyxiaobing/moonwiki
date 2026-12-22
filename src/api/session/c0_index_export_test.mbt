@@ -168,3 +168,116 @@ test "G-HANDOFF export_index applies the same user inventory policy as generate"
       exported.manifest_json,
   )
 }
+
+///|
+test "P1 shared materialization export is byte-identical and falls back safely" {
+  let (session, _model) = fake_session()
+  let generated = must(
+    session.generate(base_opts("run-shared-gen"), rc()),
+    "generate with materialization",
+  )
+  let mat = match generated.index_materialization {
+    Some(value) => value
+    None => abort("generated report must carry bounded materialization")
+  }
+  let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
+  let policy = must_spi(
+    @spi.InventoryPolicy::make([], [], 100, 1_000_000),
+    "policy",
+  )
+  let index_opts = @usecases.IndexOptions::{
+    run_id: "run-shared-export",
+    source,
+    inventory_policy: policy,
+  }
+  let shared_sink = @spi.RecordingProgressSink::make()
+  let shared_rc = @session.RunControl::make(
+    shared_sink,
+    @spi.FakeCancellationToken::make(),
+  )
+  let shared = must(
+    session.export_index_reusing(index_opts, Some(mat), shared_rc),
+    "shared export",
+  )
+  let step_sink = @spi.RecordingProgressSink::make()
+  let step_rc = @session.RunControl::make(
+    step_sink,
+    @spi.FakeCancellationToken::make(),
+  )
+  let step = must(session.export_index(index_opts, step_rc), "step export")
+  let fallback_sink = @spi.RecordingProgressSink::make()
+  let fallback_rc = @session.RunControl::make(
+    fallback_sink,
+    @spi.FakeCancellationToken::make(),
+  )
+  let fallback = must(
+    session.export_index_reusing(index_opts, None, fallback_rc),
+    "fallback export",
+  )
+  let over_cap = @session.IndexMaterialization::{
+    ..mat,
+    total_chunk_chars: @usecases.INDEX_MATERIALIZATION_MAX_CHUNK_CHARS + 1L,
+  }
+  let over_cap_sink = @spi.RecordingProgressSink::make()
+  let over_cap_rc = @session.RunControl::make(
+    over_cap_sink,
+    @spi.FakeCancellationToken::make(),
+  )
+  let over_cap_export = must(
+    session.export_index_reusing(index_opts, Some(over_cap), over_cap_rc),
+    "over-cap fallback export",
+  )
+  session.close()
+  assert_eq(shared.chunk_count, step.chunk_count)
+  assert_eq(shared.files_indexed, step.files_indexed)
+  assert_eq(shared.files_eligible, step.files_eligible)
+  assert_eq(shared.partial, step.partial)
+  assert_eq(shared.skipped_files, step.skipped_files)
+  assert_eq(shared.skipped_reasons, step.skipped_reasons)
+  assert_eq(shared.chunks_jsonl, step.chunks_jsonl)
+  assert_eq(shared.manifest_json, step.manifest_json)
+  assert_eq(shared.bm25_files.length(), step.bm25_files.length())
+  let mut i = 0
+  while i < shared.bm25_files.length() {
+    assert_eq(shared.bm25_files[i].0, step.bm25_files[i].0)
+    assert_eq(shared.bm25_files[i].1, step.bm25_files[i].1)
+    i += 1
+  }
+  assert_eq(fallback.chunks_jsonl, step.chunks_jsonl)
+  assert_eq(fallback.manifest_json, step.manifest_json)
+  assert_eq(over_cap_export.chunks_jsonl, step.chunks_jsonl)
+  assert_eq(over_cap_export.manifest_json, step.manifest_json)
+  let mut over_cap_fallback = false
+  for ev in over_cap_sink.events() {
+    if ev.kind() == "index.export.mode" {
+      match ev.payload() {
+        @spi.RunEventPayload::Text("mode=fallback") => over_cap_fallback = true
+        _ => ()
+      }
+    }
+  }
+  assert_true(
+    over_cap_fallback,
+    msg="over-cap materialization falls back to the step path",
+  )
+  let mut shared_mode = false
+  for ev in shared_sink.events() {
+    if ev.kind() == "index.export.mode" {
+      match ev.payload() {
+        @spi.RunEventPayload::Text("mode=shared") => shared_mode = true
+        _ => ()
+      }
+    }
+  }
+  assert_true(shared_mode, msg="shared path emits mode=shared event")
+  let mut fallback_mode = false
+  for ev in fallback_sink.events() {
+    if ev.kind() == "index.export.mode" {
+      match ev.payload() {
+        @spi.RunEventPayload::Text("mode=fallback") => fallback_mode = true
+        _ => ()
+      }
+    }
+  }
+  assert_true(fallback_mode, msg="missing materialization emits mode=fallback")
+}

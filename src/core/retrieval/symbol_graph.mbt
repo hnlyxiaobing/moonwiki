@@ -291,6 +291,7 @@ pub fn extract_symbols(
     Some(values) => values
     None => []
   }
+  let path_index = sg_path_index(paths)
   let lang = sg_normalize_language(language)
   let family = sg_language_family(lang)
   let warnings : Array[String] = []
@@ -313,7 +314,9 @@ pub fn extract_symbols(
       for entry in finalized {
         entries.push(entry)
       }
-      let (all_edges, unresolved) = sg_resolve_refs(path, kind, raw_refs, paths)
+      let (all_edges, unresolved) = sg_resolve_refs(
+        path, kind, raw_refs, path_index,
+      )
       let mut unresolved_count = 0
       for edge in all_edges {
         edges.push(edge)
@@ -356,12 +359,14 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
     }
   })
   let known_paths : Array[String] = []
+  let known_set : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
   for file in sorted {
-    if file.path.length() > 0 && !sg_contains(known_paths, file.path) {
+    if file.path.length() > 0 && !known_set.contains(file.path) {
+      known_set.set(file.path, ())
       known_paths.push(file.path)
     }
   }
-  let parsed_paths = known_paths
+  let parsed_paths = sg_path_index(known_paths)
   let symbols : Array[SymbolEntry] = []
   let resolved_edges : Array[ReferenceEdge] = []
   let unresolved_edges : Array[ReferenceEdge] = []
@@ -391,6 +396,8 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
           raw_refs,
           parsed_paths,
         )
+        // (the index is prebuilt once; resolution is O(depth), not
+        // O(known_paths) per file)
         for edge in all_edges {
           match edge.to_path {
             Some(_) => resolved_edges.push(edge)
@@ -545,16 +552,6 @@ fn sg_language_family(lang : String) -> String? {
   } else {
     None
   }
-}
-
-///|
-fn sg_contains(items : Array[String], value : String) -> Bool {
-  for item in items {
-    if item == value {
-      return true
-    }
-  }
-  false
 }
 
 ///|
@@ -1309,13 +1306,33 @@ fn sg_finalize_symbols(
 }
 
 ///|
+/// Prebuilt path index shared by all files in one symbol-graph build. Avoids
+/// recomputing directories and scanning `known_paths` per file/import.
+priv struct SgPathIndex {
+  files : Array[String]
+  file_set : @hashmap.HashMap[String, Unit]
+  dirs : Array[String]
+}
+
+///|
+fn sg_path_index(known_paths : Array[String]) -> SgPathIndex {
+  let file_set : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+  for path in known_paths {
+    if path.length() > 0 {
+      file_set.set(path, ())
+    }
+  }
+  let dirs = sg_directories(known_paths)
+  SgPathIndex::{ files: known_paths, file_set, dirs, }
+}
+
+///|
 fn sg_resolve_refs(
   from_path : String,
   family : String,
   raw_refs : Array[SgRawRef],
-  known_paths : Array[String],
+  path_index : SgPathIndex,
 ) -> (Array[ReferenceEdge], Int32) {
-  let dirs = sg_directories(known_paths)
   let edges : Array[ReferenceEdge] = []
   let mut unresolved : Int32 = 0
   for raw in raw_refs {
@@ -1324,9 +1341,14 @@ fn sg_resolve_refs(
       continue
     }
     let target = if family == "moonbit" {
-      sg_resolve_moonbit_specifier(spec, known_paths, dirs)
+      sg_resolve_moonbit_specifier(
+        spec,
+        path_index.files,
+        path_index.file_set,
+        path_index.dirs,
+      )
     } else {
-      sg_resolve_js_specifier(from_path, spec, known_paths)
+      sg_resolve_js_specifier(from_path, spec, path_index.file_set)
     }
     match target {
       None => unresolved = unresolved + 1
@@ -1346,13 +1368,15 @@ fn sg_resolve_refs(
 ///|
 fn sg_directories(paths : Array[String]) -> Array[String] {
   let dirs : Array[String] = []
+  let seen : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
   for path in paths {
     let chars = path.to_array()
     let mut i = 0
     while i < chars.length() {
       if chars[i] == '/' {
         let dir = path[:i].to_owned()
-        if dir.length() > 0 && !sg_contains(dirs, dir) {
+        if dir.length() > 0 && !seen.contains(dir) {
+          seen.set(dir, ())
           dirs.push(dir)
         }
       }
@@ -1367,9 +1391,11 @@ fn sg_directories(paths : Array[String]) -> Array[String] {
 fn sg_resolve_moonbit_specifier(
   spec : String,
   known_files : Array[String],
+  file_set : @hashmap.HashMap[String, Unit],
   known_dirs : Array[String],
 ) -> String? {
-  if sg_contains(known_files, spec) {
+  let _ = known_files
+  if file_set.contains(spec) {
     return Some(spec)
   }
   let matches : Array[String] = []
@@ -1389,7 +1415,7 @@ fn sg_resolve_moonbit_specifier(
 fn sg_resolve_js_specifier(
   from_path : String,
   spec : String,
-  known_files : Array[String],
+  file_set : @hashmap.HashMap[String, Unit],
 ) -> String? {
   let relative = spec == "." ||
     spec == ".." ||
@@ -1426,7 +1452,7 @@ fn sg_resolve_js_specifier(
     candidates.push(normalized + "/index" + ext)
   }
   for candidate in candidates {
-    if sg_contains(known_files, candidate) {
+    if file_set.contains(candidate) {
       return Some(candidate)
     }
   }

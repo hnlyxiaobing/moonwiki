@@ -53,23 +53,50 @@ fn om_is_readme_path(path : String) -> Bool {
 }
 
 ///|
-/// Whether `path` lies under package `root` (`""` contains everything).
-fn om_path_under(path : String, root : String) -> Bool {
-  root.length() == 0 || path == root || path.has_prefix(root + "/")
+/// Map each listed package root to its index in `listed` for O(1) lookup.
+fn om_listed_root_index(
+  listed : Array[String],
+) -> @hashmap.HashMap[String, Int32] {
+  let map : @hashmap.HashMap[String, Int32] = @hashmap.HashMap([])
+  let mut i = 0
+  while i < listed.length() {
+    map.set(listed[i], i)
+    i = i + 1
+  }
+  map
 }
 
 ///|
-/// The deepest listed package root that owns `path`, if any.
-fn om_owner_root(listed : Array[String], path : String) -> String? {
-  let mut best : String? = None
-  let mut best_len = -1
-  for root in listed {
-    if om_path_under(path, root) && root.length() > best_len {
-      best = Some(root)
-      best_len = root.length()
+/// The deepest listed package root that owns `path`, using a prebuilt root
+/// index (same semantics as the historical linear scan, without O(listed) work
+/// per path).
+fn om_owner_with_index(
+  root_index : @hashmap.HashMap[String, Int32],
+  path : String,
+) -> String? {
+  let n = path.length()
+  let boundaries : Array[Int32] = [n]
+  let mut i = 0
+  while i < n {
+    if path.at(i).to_int() == 47 && i > 0 {
+      boundaries.push(i)
     }
+    i = i + 1
   }
-  best
+  let mut k = boundaries.length() - 1
+  while k >= 0 {
+    let len = boundaries[k]
+    let candidate = path[:len].to_owned()
+    match root_index.get(candidate) {
+      Some(_) => return Some(candidate)
+      None => ()
+    }
+    k = k - 1
+  }
+  match root_index.get("") {
+    Some(_) => Some("")
+    None => None
+  }
 }
 
 ///|
@@ -106,6 +133,7 @@ fn other_modules_evidence_paths(
     readme_paths.push([])
     i = i + 1
   }
+  let listed_index = om_listed_root_index(listed)
   for entry in snapshot.entries() {
     if !entry.eligible() {
       continue
@@ -114,26 +142,18 @@ fn other_modules_evidence_paths(
     if @graph.is_skipped_evidence_path(path) {
       continue
     }
-    match om_owner_root(listed, path) {
+    match om_owner_with_index(listed_index, path) {
       None => ()
-      Some(owner) => {
-        let mut root_index = 0
-        let mut found = false
-        while root_index < listed.length() {
-          if listed[root_index] == owner {
-            found = true
-            break
-          }
-          root_index = root_index + 1
+      Some(owner) =>
+        match listed_index.get(owner) {
+          Some(root_index) =>
+            if om_is_manifest_path(path) {
+              manifest_paths[root_index].push(path)
+            } else if om_is_readme_path(path) {
+              readme_paths[root_index].push(path)
+            }
+          None => ()
         }
-        if found {
-          if om_is_manifest_path(path) {
-            manifest_paths[root_index].push(path)
-          } else if om_is_readme_path(path) {
-            readme_paths[root_index].push(path)
-          }
-        }
-      }
     }
   }
   // Deterministic ordering inside each package: manifest rank then path,
@@ -199,20 +219,16 @@ fn other_modules_dependency_files(
   plan : @plan.PlanResult,
 ) -> Array[(@model.RepoPath, String)] {
   let paths = other_modules_evidence_paths(snapshot, plan)
+  let wanted : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+  for candidate in paths {
+    wanted.set(candidate, ())
+  }
   let out : Array[(@model.RepoPath, String)] = []
   for entry in snapshot.entries() {
     if !entry.eligible() {
       continue
     }
-    let path = entry.path().to_string()
-    let mut wanted = false
-    for candidate in paths {
-      if candidate == path {
-        wanted = true
-        break
-      }
-    }
-    if wanted {
+    if wanted.contains(entry.path().to_string()) {
       out.push((entry.path(), entry.content_hash()))
     }
   }
@@ -503,51 +519,34 @@ fn om_readme_summary(text : String) -> String {
 }
 
 ///|
-/// Find the clean evidence text of the manifest / README file for `root`
-/// among the page context items (deepest listed root owns each path).
-fn om_package_summaries(
+/// Collect the first manifest/README evidence text per listed package root in
+/// one pass over the page evidence pack (deepest listed root owns each path).
+fn om_package_summary_sources(
   listed : Array[String],
-  root : String,
   pack : @context.ContextPack,
-  evidence_ids : Array[String],
-) -> (String, String) {
-  let mut manifest_text = ""
-  let mut readme_text = ""
+) -> (@hashmap.HashMap[String, String], @hashmap.HashMap[String, String]) {
+  let manifest_texts : @hashmap.HashMap[String, String] = @hashmap.HashMap([])
+  let readme_texts : @hashmap.HashMap[String, String] = @hashmap.HashMap([])
+  let listed_index = om_listed_root_index(listed)
   for item in pack.items() {
     match item.path() {
       None => ()
       Some(path) => {
         let path_text = path.to_string()
-        match om_owner_root(listed, path_text) {
+        match om_owner_with_index(listed_index, path_text) {
           Some(owner) =>
-            if owner == root {
-              if manifest_text.length() == 0 && om_is_manifest_path(path_text) {
-                manifest_text = item.text()
-              }
-              if readme_text.length() == 0 && om_is_readme_path(path_text) {
-                readme_text = item.text()
-              }
+            if !manifest_texts.contains(owner) && om_is_manifest_path(path_text) {
+              manifest_texts.set(owner, item.text())
+            } else if !readme_texts.contains(owner) &&
+              om_is_readme_path(path_text) {
+              readme_texts.set(owner, item.text())
             }
           None => ()
         }
       }
     }
   }
-  let manifest_desc = if manifest_text.length() == 0 {
-    ""
-  } else {
-    om_sanitize_summary(
-      om_manifest_description(manifest_text),
-      evidence_ids,
-      80,
-    )
-  }
-  let readme_summary = if readme_text.length() == 0 {
-    ""
-  } else {
-    om_sanitize_summary(om_readme_summary(readme_text), evidence_ids, 120)
-  }
-  (manifest_desc, readme_summary)
+  (manifest_texts, readme_texts)
 }
 
 ///|
@@ -562,6 +561,10 @@ fn other_modules_page_ir_json(
 ) -> String {
   let listed = @plan.listed_package_roots(plan_result)
   let evidence_ids = page_ctx.evidence_ids
+  let (manifest_texts, readme_texts) = om_package_summary_sources(
+    listed,
+    page_ctx.pack,
+  )
   let block_list : Array[String] = []
   block_list.push(
     "{\"type\":\"heading\",\"level\":1,\"text\":" +
@@ -581,12 +584,28 @@ fn other_modules_page_ir_json(
     "{\"type\":\"paragraph\",\"text\":" + om_json_string(overview) + "}",
   )
   for root in listed {
-    let (manifest_desc, readme_summary) = om_package_summaries(
-      listed,
-      root,
-      page_ctx.pack,
-      evidence_ids,
-    )
+    let manifest_text = match manifest_texts.get(root) {
+      Some(text) => text
+      None => ""
+    }
+    let readme_text = match readme_texts.get(root) {
+      Some(text) => text
+      None => ""
+    }
+    let manifest_desc = if manifest_text.length() == 0 {
+      ""
+    } else {
+      om_sanitize_summary(
+        om_manifest_description(manifest_text),
+        evidence_ids,
+        80,
+      )
+    }
+    let readme_summary = if readme_text.length() == 0 {
+      ""
+    } else {
+      om_sanitize_summary(om_readme_summary(readme_text), evidence_ids, 120)
+    }
     let description = if manifest_desc.length() == 0 {
       "未找到清单描述"
     } else {

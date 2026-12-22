@@ -111,6 +111,107 @@ pub fn[
   E,
   P : @spi.ProgressSink,
   C : @spi.CancellationToken,
+] Session::export_index_reusing(
+  self : Session[G, M, E],
+  options : IndexOptions,
+  materialization : @usecases.IndexMaterialization?,
+  rc : RunControl[P, C],
+) -> Result[IndexExport, SessionError] {
+  if self.is_closed() {
+    return Err(Closed("session is closed"))
+  }
+  if rc.cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
+  let run_token = @spi.FakeCancellationToken::make()
+  let reg = rc.cancel.on_cancel(fn(_ : Unit) { run_token.cancel() })
+  let seq : Array[Int32] = [0]
+  emit_index_progress(rc.progress, "index.export.start", options.run_id, seq[0])
+  seq[0] = seq[0] + 1
+  let usable = match materialization {
+    Some(mat) =>
+      mat.source_key ==
+      @usecases.index_materialization_source_key(
+        options.source,
+        options.inventory_policy,
+      ) &&
+      mat.chunks.length() <= @usecases.INDEX_MATERIALIZATION_MAX_CHUNKS &&
+      mat.total_chunk_chars <= @usecases.INDEX_MATERIALIZATION_MAX_CHUNK_CHARS
+    None => false
+  }
+  let result = if usable {
+    let mat = match materialization {
+      Some(value) => value
+      None => abort("unreachable: usable materialization is present")
+    }
+    emit_index_export_mode(rc.progress, options.run_id, seq, "shared")
+    export_index_blobs_from_materialization(options, mat, run_token)
+  } else {
+    emit_index_export_mode(rc.progress, options.run_id, seq, "fallback")
+    export_index_blobs(
+      rc.progress,
+      options.run_id,
+      seq,
+      self.git,
+      options,
+      self.snapshot_commit_resolver[0],
+      run_token,
+    )
+  }
+  reg.dispose()
+  match result {
+    Ok(exported) => {
+      emit_index_progress(
+        rc.progress,
+        "index.export.done",
+        options.run_id,
+        seq[0],
+      )
+      seq[0] = seq[0] + 1
+      Ok(exported)
+    }
+    Err(e) => Err(e)
+  }
+}
+
+///|
+/// Emit the additive shared-materialization mode event consumed by the ledger
+/// recorder (`mode=shared|fallback`).
+fn[P : @spi.ProgressSink] emit_index_export_mode(
+  progress : P,
+  run_id : String,
+  seq : Array[Int32],
+  mode : String,
+) -> Unit {
+  match
+    @spi.RunEvent::make(
+      "index.export.mode",
+      run_id,
+      seq[0],
+      @spi.RunEventPayload::Text("mode=" + mode),
+      None,
+    ) {
+    Ok(event) => {
+      let _ = progress.emit(event)
+      seq[0] = seq[0] + 1
+    }
+    Err(_) => ()
+  }
+}
+
+///|
+/// Rebuild the BM25 index over the session's source and return the artifact
+/// contents (product-spec §8.4). Zero model, zero embedding, zero network for
+/// a local source; a remote source uses the already-wired `GitAccess`.
+///
+/// A closed session or an already-cancelled caller token is rejected before
+/// any provider is touched, mirroring the other facades.
+pub fn[
+  G : @spi.GitAccess,
+  M,
+  E,
+  P : @spi.ProgressSink,
+  C : @spi.CancellationToken,
 ] Session::export_index(
   self : Session[G, M, E],
   options : IndexOptions,
@@ -321,23 +422,7 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     emit_index_export_metric(progress, run_id, seq[0], "files_total", eligible)
     seq[0] = seq[0] + 1
   }
-  let jsonl = StringBuilder()
-  let languages : Array[String] = []
-  for chunk in chunks {
-    write_chunk_json_line(jsonl, chunk)
-    jsonl.write_char('\n')
-    let language = chunk.language()
-    let mut seen = false
-    for existing in languages {
-      if existing == language {
-        seen = true
-      }
-    }
-    if !seen {
-      languages.push(language)
-    }
-  }
-  let chunks_jsonl = jsonl.to_string()
+  let (chunks_jsonl, languages) = serialize_export_chunks(chunks)
   let partial = skipped > 0
   // ADR-020: serialize the deterministic prebuilt BM25 store alongside the
   // public chunk records. The store files are published in the same index
@@ -346,14 +431,8 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     chunks,
     @retrieval.Bm25Params::default(),
   )
-  let bm25_files : Array[(String, String)] = []
-  let bm25_file_names : Array[String] = []
-  for pair in @retrieval.serialize_bm25_index(bm25_index) {
-    let (name, content) = pair
-    let relative = "bm25/" + name
-    bm25_files.push((relative, content))
-    bm25_file_names.push(relative)
-  }
+  let bm25_files = serialize_export_bm25(bm25_index)
+  let bm25_file_names = export_bm25_file_names(bm25_files)
   let repo_url = export_repo_url(options.source)
   let manifest = match
     @reporting.IndexManifest::make(
@@ -403,6 +482,124 @@ fn[G : @spi.GitAccess, P : @spi.ProgressSink] export_index_blobs(
     partial,
     skipped_files: skipped,
     skipped_reasons: skipped_sorted,
+    chunks_jsonl,
+    manifest_json: manifest.to_json(),
+    bm25_files,
+  })
+}
+
+///|
+/// Serialize chunks to the public `chunks.jsonl` text and collect the
+/// first-seen language list (shared by step and materialized export paths so
+/// both produce byte-identical output).
+fn serialize_export_chunks(
+  chunks : Array[@retrieval.Chunk],
+) -> (String, Array[String]) {
+  let jsonl = StringBuilder()
+  let languages : Array[String] = []
+  for chunk in chunks {
+    write_chunk_json_line(jsonl, chunk)
+    jsonl.write_char('\n')
+    let language = chunk.language()
+    let mut seen = false
+    for existing in languages {
+      if existing == language {
+        seen = true
+      }
+    }
+    if !seen {
+      languages.push(language)
+    }
+  }
+  (jsonl.to_string(), languages)
+}
+
+///|
+/// Serialize the deterministic BM25 store files with their index-relative
+/// paths (`bm25/<name>`), in the same order as the existing step path.
+fn serialize_export_bm25(
+  bm25_index : @retrieval.Bm25Index,
+) -> Array[(String, String)] {
+  let bm25_files : Array[(String, String)] = []
+  for pair in @retrieval.serialize_bm25_index(bm25_index) {
+    let (name, content) = pair
+    bm25_files.push(("bm25/" + name, content))
+  }
+  bm25_files
+}
+
+///|
+fn export_bm25_file_names(
+  bm25_files : Array[(String, String)],
+) -> Array[String] {
+  let names : Array[String] = []
+  for pair in bm25_files {
+    names.push(pair.0)
+  }
+  names
+}
+
+///|
+/// Serialize the four index files directly from a bounded prebuilt
+/// materialization (no snapshot prepare, no file reads, no re-chunking).
+fn export_index_blobs_from_materialization(
+  options : IndexOptions,
+  mat : @usecases.IndexMaterialization,
+  cancel : @spi.FakeCancellationToken,
+) -> Result[IndexExport, SessionError] {
+  if cancel.is_cancelled() {
+    return Err(UseCase(@usecases.UseCaseError::Cancelled))
+  }
+  let chunks = mat.chunks
+  let (chunks_jsonl, languages) = serialize_export_chunks(chunks)
+  let partial = mat.skipped_files > 0
+  let bm25_files = serialize_export_bm25(mat.bm25)
+  let bm25_file_names = export_bm25_file_names(bm25_files)
+  let repo_url = export_repo_url(options.source)
+  let manifest = match
+    @reporting.IndexManifest::make(
+      @reporting.INDEX_SCHEMA_VERSION,
+      repo_url,
+      mat.commit,
+      "1970-01-01T00:00:00Z",
+      mat.files_eligible,
+      chunks.length(),
+      languages,
+      @reporting.IndexMode::Bm25,
+      None,
+      !partial,
+    ) {
+    Ok(m) => m
+    Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
+  }
+  let bm25_info = match
+    @reporting.Bm25IndexInfo::make(
+      @retrieval.BM25_STORE_FORMAT_VERSION,
+      chunks.length(),
+      bm25_file_names,
+      true,
+    ) {
+    Ok(info) => info
+    Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
+  }
+  let manifest = match mat.commit_reason {
+    Some(reason) => manifest.with_commit_reason(reason)
+    None => manifest
+  }
+  let manifest = manifest.with_bm25_index(bm25_info)
+  let manifest = match
+    manifest.with_skipped_summary(mat.skipped_files, mat.skipped_reasons) {
+    Ok(value) => value
+    Err(e) => return Err(UseCase(@usecases.from_reporting(e)))
+  }
+  Ok(IndexExport::{
+    run_id: options.run_id,
+    chunk_count: chunks.length(),
+    files_indexed: mat.files_indexed,
+    files_eligible: mat.files_eligible,
+    partial,
+    skipped_files: mat.skipped_files,
+    skipped_reasons: mat.skipped_reasons,
     chunks_jsonl,
     manifest_json: manifest.to_json(),
     bm25_files,

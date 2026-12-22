@@ -193,6 +193,7 @@ pub fn[
       } else {
         planned.editorial_plan
       },
+      index_materialization: None,
     })
   }
 
@@ -214,11 +215,21 @@ pub fn[
     Err(e) => return Err(e)
   }
   let bm25 = build_bm25_index(chunks)
+  let index_materialization = build_index_materialization(
+    snapshot,
+    base.source,
+    base.inventory_policy,
+    chunks,
+    bm25,
+    skipped_chunks,
+  )
+  let context_cache = build_context_cache(plan_result, chunks, snapshot)
   // Per-page evidence scope: every planned page is ranked and sanitized
   // against its own package root before any request is built.
   let (page_contexts, sensitive_stats) = match
     build_page_contexts(
       plan_result,
+      context_cache,
       chunks,
       bm25,
       graph,
@@ -461,7 +472,7 @@ pub fn[
       )
       let page_evidence = page_scoped_evidence(evidence, page_ctx)
       let diagram_source = structure_diagram_for_page(
-        graph, snapshot, page_plan, plan_result,
+        graph, context_cache, page_plan, plan_result,
       )
       // `page.start` is emitted before the blocking model call (§7.2).
       emit_progress(
@@ -780,6 +791,7 @@ pub fn[
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
+    index_materialization,
   })
 }
 
@@ -1372,6 +1384,8 @@ pub(all) struct IncrementalUpdateReport {
   skipped_reasons : Array[(String, Int32)]
   /// Additive ADR-023: accepted/reused editorial plan for `.moonwiki/plan.json`.
   editorial_plan : @plan.EditorialPlan?
+  /// Additive ADR-033 Phase 1: bounded prebuilt retrieval materialization.
+  index_materialization : IndexMaterialization?
 }
 
 ///|
@@ -2122,6 +2136,7 @@ pub fn[
       } else {
         planned.editorial_plan
       },
+      index_materialization: None,
     })
   }
 
@@ -2140,6 +2155,15 @@ pub fn[
     Err(e) => return Err(e)
   }
   let bm25 = build_bm25_index(chunks)
+  let index_materialization = build_index_materialization(
+    snapshot,
+    base.source,
+    base.inventory_policy,
+    chunks,
+    bm25,
+    skipped_chunks,
+  )
+  let context_cache = build_context_cache(plan_result, chunks, snapshot)
 
   // 6. Build the runner DAG from the full current plan behind the write lock.
   let scheduler = match @runner.Scheduler::make(base.run_id, 1024) {
@@ -2283,6 +2307,7 @@ pub fn[
       let page_ctx = match
         build_page_context(
           page_plan,
+          context_cache,
           chunks,
           bm25,
           graph,
@@ -2423,7 +2448,7 @@ pub fn[
       )
       let page_evidence = page_scoped_evidence(evidence, page_ctx)
       let diagram_source = structure_diagram_for_page(
-        graph, snapshot, page_plan, plan_result,
+        graph, context_cache, page_plan, plan_result,
       )
       let reserve_id_base = base.run_id + ":" + node_id.id()
       // `page.start` before the blocking model call (§7.2).
@@ -2791,6 +2816,7 @@ pub fn[
     skipped_files: skipped_chunks.length(),
     skipped_reasons: skipped_reason_counts(skipped_chunks),
     editorial_plan: planned.editorial_plan,
+    index_materialization,
   })
 }
 

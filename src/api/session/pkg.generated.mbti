@@ -368,6 +368,7 @@ pub struct Session[G, M, E] {
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::export_index(Self[G, M, E], @usecases.IndexOptions, RunControl[P, C]) -> Result[IndexExport, SessionError]
+pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::export_index_reusing(Self[G, M, E], @usecases.IndexOptions, @usecases.IndexMaterialization?, RunControl[P, C]) -> Result[IndexExport, SessionError]
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E, P : @spi.ProgressSink, C : @spi.CancellationToken] Session::generate(Self[G, M, E], @usecases.GenerateOptions, RunControl[P, C]) -> Result[@usecases.GenerateReport, SessionError]
 pub fn[G, M, E] Session::is_closed(Self[G, M, E]) -> Bool
 pub fn[G, M, E] Session::open(SessionConfig, G, M, E) -> Self[G, M, E]
@@ -493,6 +494,8 @@ pub using @usecases {type GenerateReport}
 pub using @usecases {type IncrementalUpdateOptions}
 
 pub using @usecases {type IncrementalUpdateReport}
+
+pub using @usecases {type IndexMaterialization}
 
 pub using @usecases {type IndexOptions}
 

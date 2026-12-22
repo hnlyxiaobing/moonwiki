@@ -789,6 +789,19 @@ fn token_match_at(text : String, pos : Int32) -> Int32 {
 }
 
 ///|
+/// Whether `code` can start one of the known access-token prefixes.
+fn token_prefix_start_char(code : Int32) -> Bool {
+  code == 115 || // s (sk-, sk_live_, ...)
+  code == 114 || // r (rk_live_, ...)
+  code == 112 || // p (pk_live_, ...)
+  code == 103 || // g (ghp_, github_pat_, glpat-)
+  code == 110 || // n (npm_)
+  code == 65 || // A (AIza, AKIA)
+  code == 120 || // x (xox...)
+  code == 121 // y (ya29.)
+}
+
+///|
 /// Match one long random-looking run at `pos` (only at the start of a run).
 fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
   let n = text.length()
@@ -898,33 +911,40 @@ fn scan_secret_matches(text : String) -> Array[SecretMatch] {
       env_i = env_i + 1
       continue
     }
-    match pem_match_at(text, i) {
-      Some(m) => {
-        out.push(m)
-        i = m.end
+    let code = text.at(i).to_int()
+    if code == 45 {
+      match pem_match_at(text, i) {
+        Some(m) => {
+          out.push(m)
+          i = m.end
+          continue
+        }
+        None => ()
+      }
+    }
+    if token_prefix_start_char(code) {
+      let token_end = token_match_at(text, i)
+      if token_end > i {
+        out.push(SecretMatch::{
+          kind: AccessToken,
+          start: i,
+          end: token_end,
+          redact_start: i,
+          redact_end: token_end,
+        })
+        i = token_end
         continue
       }
-      None => ()
     }
-    let token_end = token_match_at(text, i)
-    if token_end > i {
-      out.push(SecretMatch::{
-        kind: AccessToken,
-        start: i,
-        end: token_end,
-        redact_start: i,
-        redact_end: token_end,
-      })
-      i = token_end
-      continue
-    }
-    match entropy_match_at(text, i) {
-      Some(m) => {
-        out.push(m)
-        i = m.end
-        continue
+    if sec_is_run_char(code) {
+      match entropy_match_at(text, i) {
+        Some(m) => {
+          out.push(m)
+          i = m.end
+          continue
+        }
+        None => ()
       }
-      None => ()
     }
     i = i + 1
   }

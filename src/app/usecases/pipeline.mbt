@@ -39,6 +39,19 @@ fn[P : @spi.ProgressSink] emit_progress(
   }
 }
 
+///|
+/// Report one deterministic profiling stage mark to the optional injected hook
+/// (ADR-033 Phase 0). No-op when no hook is installed; never reads a clock.
+fn[G, M, E, P] profile_mark(
+  services : Services[G, M, E, P],
+  name : String,
+) -> Unit {
+  match services.profile_hook {
+    Some(hook) => hook(name)
+    None => ()
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Sensitive-scan aggregation (product-spec §10.3, G-REPORT ruling)
 // ---------------------------------------------------------------------------

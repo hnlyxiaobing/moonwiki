@@ -37,6 +37,8 @@ pub fn citation_metrics_of(@document.PageIr, @model.Snapshot, Array[@model.Evide
 
 pub fn classify_config_key(String) -> ConfigKeyFinding
 
+pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, P : @spi.ProgressSink, C : @spi.CancellationToken, E] deterministic_shadow(Services[G, M, E, P], GenerateOptions, C) -> Result[DeterministicShadowReport, UseCaseError]
+
 pub fn diagnose_environment(DiagnosticInput) -> DiagnosticReport
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] doctor(Services[G, M, E, P], DoctorOptions, C) -> Result[DoctorReport, UseCaseError]
@@ -166,6 +168,38 @@ pub(all) struct ConfigScan {
 pub(all) struct ConfigViolation {
   key : String
   reason : String
+}
+
+pub(all) struct DeterministicShadowPage {
+  page_id : String
+  package_root : String
+  doc_kind : String
+  compiled : Bool
+  source : String
+  reason : String?
+  markdown : String
+  ir_json : String?
+  validation_ok : Bool
+  advisory_codes : Array[String]
+  error_codes : Array[String]
+  output_warnings : Array[String]
+  facts_files : Int32
+  facts_symbols : Int32
+  facts_dependencies : Int32
+  facts_config_keys : Int32
+  facts_tests : Int32
+  facts_excerpts : Int32
+  unsupported_languages : Array[String]
+  facts_warnings : Array[String]
+}
+
+pub(all) struct DeterministicShadowReport {
+  run_id : String
+  pages : Array[DeterministicShadowPage]
+  warnings : Array[String]
+  pages_compiled : Int32
+  pages_passed : Int32
+  pages_advisory : Int32
 }
 
 #derive(Eq, @debug.Debug)

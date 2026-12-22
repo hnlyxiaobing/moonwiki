@@ -1,0 +1,18 @@
+// core/facts: deterministic page fact cards and the deterministic page block
+// compiler (ADR-033 Phase 2).
+//
+// Pure functions only: no filesystem, network, environment, clock or random
+// source is consulted. Facts are built only from sanitized evidence items
+// (core:context safety entry) and optional package graph metadata; every fact
+// carries existing evidence ids. Unsupported languages produce generic facts
+// only and are marked as missing symbol-parser capability.
+import {
+  "hnlyxiaobing/moonwiki/src/core/graph",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
+  "hnlyxiaobing/moonwiki/src/core/context",
+  "hnlyxiaobing/moonwiki/src/core/document",
+}
+
+import {
+  "hnlyxiaobing/moonwiki/src/core/model",
+} for "test"

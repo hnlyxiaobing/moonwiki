@@ -123,6 +123,7 @@ pub struct CalloutBlock {
 }
 pub fn CalloutBlock::evidence_ids(Self) -> ArrayView[String]
 pub fn CalloutBlock::kind(Self) -> CalloutKind
+pub fn CalloutBlock::make(CalloutKind, String, Array[String]) -> Result[Self, DocumentError]
 pub fn CalloutBlock::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -148,6 +149,7 @@ pub struct CitationBlock {
   evidence_ids : Array[String]
 }
 pub fn CitationBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn CitationBlock::make(Array[String]) -> Result[Self, DocumentError]
 
 #derive(Eq, @debug.Debug)
 pub struct ClaimBlock {
@@ -157,6 +159,7 @@ pub struct ClaimBlock {
 }
 pub fn ClaimBlock::evidence_ids(Self) -> ArrayView[String]
 pub fn ClaimBlock::kind(Self) -> ClaimKind
+pub fn ClaimBlock::make(ClaimKind, String, Array[String]) -> Result[Self, DocumentError]
 pub fn ClaimBlock::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -174,6 +177,7 @@ pub struct CodeBlock {
 }
 pub fn CodeBlock::evidence_ids(Self) -> ArrayView[String]
 pub fn CodeBlock::language(Self) -> String
+pub fn CodeBlock::make(String, String, Array[String]) -> Result[Self, DocumentError]
 pub fn CodeBlock::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -267,6 +271,7 @@ pub struct HeadingBlock {
   text : String
 }
 pub fn HeadingBlock::level(Self) -> Int32
+pub fn HeadingBlock::make(Int32, String) -> Result[Self, DocumentError]
 pub fn HeadingBlock::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -288,6 +293,7 @@ pub struct ListBlock {
 }
 pub fn ListBlock::evidence_ids(Self) -> ArrayView[String]
 pub fn ListBlock::items(Self) -> ArrayView[String]
+pub fn ListBlock::make(Bool, Array[String], Array[String]) -> Result[Self, DocumentError]
 pub fn ListBlock::ordered(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
@@ -297,6 +303,7 @@ pub struct MermaidBlock {
 }
 pub fn MermaidBlock::diagram(Self) -> MermaidDiagram
 pub fn MermaidBlock::evidence_ids(Self) -> ArrayView[String]
+pub fn MermaidBlock::make(String, Array[String]) -> Result[Self, DocumentError]
 
 #derive(Eq, @debug.Debug)
 pub struct MermaidDiagram {
@@ -382,6 +389,7 @@ pub fn PageOutputTokenPlan::required_tokens(Self) -> Int32
 pub struct ParagraphBlock {
   text : String
 }
+pub fn ParagraphBlock::make(String) -> Result[Self, DocumentError]
 pub fn ParagraphBlock::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -447,6 +455,7 @@ pub struct TableBlock {
 }
 pub fn TableBlock::evidence_ids(Self) -> ArrayView[String]
 pub fn TableBlock::headers(Self) -> ArrayView[String]
+pub fn TableBlock::make(Array[String], Array[Array[String]], Array[String]) -> Result[Self, DocumentError]
 pub fn TableBlock::rows(Self) -> ArrayView[Array[String]]
 
 #derive(Eq, @debug.Debug)

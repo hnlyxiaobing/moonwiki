@@ -47,6 +47,7 @@ import {
   "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/core/change",
   "hnlyxiaobing/moonwiki/src/core/reporting",
+  "hnlyxiaobing/moonwiki/src/core/facts",
   "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/api/spi",
   // moonbitlang/core packages referenced directly (@debug / @hashmap /

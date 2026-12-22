@@ -1,0 +1,173 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/core/facts"
+
+import {
+  "hnlyxiaobing/moonwiki/src/core/context",
+  "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/graph",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const FACT_EXCERPT_MAX_CHARS : Int32 = 1_800
+
+pub const FACT_SIGNATURE_MAX_CHARS : Int32 = 160
+
+pub fn build_page_facts(PageFactsInput) -> PageFacts
+
+pub fn compile_deterministic_page(DeterministicInput) -> Result[DeterministicPage, String]
+
+pub fn deterministic_compiler_supports(@document.DocKind) -> Bool
+
+// Errors
+
+// Types and methods
+pub struct DeterministicInput {
+  facts : PageFacts
+  language : String
+}
+pub fn DeterministicInput::make(PageFacts, String) -> Self
+
+pub struct DeterministicPage {
+  ir : @document.PageIr
+  facts : PageFacts
+  warnings : Array[String]
+}
+pub fn DeterministicPage::facts(Self) -> PageFacts
+pub fn DeterministicPage::ir(Self) -> @document.PageIr
+pub fn DeterministicPage::ir_json(Self) -> String
+pub fn DeterministicPage::warnings(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactConfigKey {
+  path : String
+  key : String
+  value : String
+  line : Int32
+  is_default : Bool
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactCoverage {
+  label : String
+  text : String
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactDependency {
+  from_path : String
+  from_package : String
+  to_package : String
+  specifier : String
+  to_path : String
+  kind : String
+  line : Int32
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactEntry {
+  package_root : String
+  kind : String
+  path : String
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactEvidenceCoord {
+  evidence_id : String
+  path : String
+  start_line : Int32
+  end_line : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactExcerpt {
+  path : String
+  language : String
+  category : String
+  evidence_id : String
+  text : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactFile {
+  path : String
+  language : String
+  role : String
+  start_line : Int32
+  end_line : Int32
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactPackage {
+  root : String
+  role : String
+  kind : String
+  manifest_path : String?
+  manifest_kind : String?
+  entry_path : String?
+  entry_kind : String?
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactSymbol {
+  path : String
+  name : String
+  kind : String
+  container : String?
+  start_line : Int32
+  end_line : Int32
+  signature : String
+  language : String
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FactTest {
+  path : String
+  name : String
+  line : Int32
+  evidence_ids : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PageFacts {
+  page_id : String
+  package_root : String
+  doc_kind : @document.DocKind
+  language : String
+  package_fact : FactPackage?
+  package_evidence_ids : Array[String]
+  files : Array[FactFile]
+  symbols : Array[FactSymbol]
+  dependencies : Array[FactDependency]
+  entries : Array[FactEntry]
+  config_keys : Array[FactConfigKey]
+  tests : Array[FactTest]
+  coverage : Array[FactCoverage]
+  evidence_coords : Array[FactEvidenceCoord]
+  excerpts : Array[FactExcerpt]
+  supported_languages : Array[String]
+  unsupported_languages : Array[String]
+  warnings : Array[String]
+  dropped_sensitive_items : Int32
+}
+
+pub struct PageFactsInput {
+  page_id : String
+  package_root : String
+  doc_kind : @document.DocKind
+  language : String
+  items : Array[@context.EvidenceItem]
+  graph : @graph.PackageGraph
+}
+pub fn PageFactsInput::make(String, String, @document.DocKind, String, Array[@context.EvidenceItem], @graph.PackageGraph) -> Self
+
+// Type aliases
+
+// Traits

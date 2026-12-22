@@ -92,6 +92,8 @@ pub fn rubric_system_prompt(Rubric) -> String
 
 pub fn rubric_user_prompt(Rubric, String, String) -> String
 
+pub fn run_deterministic_shadow(String) -> Result[String, EvalError]
+
 pub fn run_offline_benchmark() -> Result[(String, Bool), EvalError]
 
 pub fn run_perf_profile(String) -> Result[String, EvalError]

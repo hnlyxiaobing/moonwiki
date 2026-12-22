@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-本文是 [system-architecture.md](system-architecture.md) v2.9 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份由系统强制注入与覆盖率 JSON 序列化修复、ADR-031 本地 Git commit 传播/Session 解析器注入与本地修订选择口径、ADR-032 `pages.manual_edit_preserved` 报告字段与 P1 边界/校准裁决）。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.9 与 `system-architecture.md` v2.9 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-032。
+本文是 [system-architecture.md](system-architecture.md) v2.10 的**实现增补与现行说明**：系统架构定义总体约束、接口契约与流程；本文记录代码真实采用的数据模型、生成协议、渲染契约、页面契约、输出预算、质量门禁与性能实现（截至 2026-12-21 的实现状态，行为变化时同步更新；含 ADR-022 输出预算与分级门禁、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/受限规范化/语言一致性、ADR-025 清单上限语义与 `.qoder` 证据过滤、ADR-026 输出预算校准/引用定向修复/失败隔离与扫描告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因事件/ledger v2/报告计时语义与覆盖率分母、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份由系统强制注入与覆盖率 JSON 序列化修复、ADR-031 本地 Git commit 传播/Session 解析器注入与本地修订选择口径、ADR-032 `pages.manual_edit_preserved` 报告字段与 P1 边界/校准裁决、ADR-033 混合生成与性能优化路线计划（未实现，不改变本文现状））。实现状态、已验证证据、已知限制与 `unverified` 清单以 [project-status.md](project-status.md) 为准；规范级约束以 [product-spec.md](product-spec.md) v1.10 与 `system-architecture.md` v2.10 为准；已裁决决策见 [decisions.md](decisions.md) ADR-001～ADR-033。
 
 ## 1. 生成流水线（现行）
 
@@ -195,6 +195,13 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **报告计时语义**：`report.json` 保持确定性内容产物（`generated_at` 为占位、不写墙钟时间/阶段耗时；`report_hash` 排除时间、run ID、事件顺序与估算费用）；真实耗时口径为运行事件流 + ledger v2 的 `performance`/`attempts[].elapsed_ms`。
 - **覆盖率比例（additive）**：`coverage.json` 与 `report.json` 的 `coverage` 对象新增 `analyzed_ratio_bps`（analyzed/eligible）、`indexed_ratio_bps`（indexed/eligible）、`documented_ratio_bps`（documented/eligible，对应 `quality.coverage_warn_below`）；分母均为 eligible，三个口径不得混用；既有 count 字段与告警行为不变。破坏性 `page_outcomes` 枚举细分留待独立 ADR。
 
+### 5.10 确定性块编译器与 PageFacts（ADR-033 Phase 2 影子模式，未接入默认）
+
+- 位置与边界：`src/core/facts/{types,build,deterministic}.mbt` 纯函数（不访问 fs/网络/时钟；不依赖 app/api/cli/platform）；`PageFacts` 记录包/文件/语言/角色/行号、按语言能力的符号与签名（MoonBit 与 JS/TS 子集复用 `core/retrieval` 的 `extract_symbols`；Go/C/Python 等无解析器语言只产通用事实并写 `symbol-extract:unsupported:<lang>` 与 `unsupported_languages`，绝不伪造符号）、依赖边（import/require 与包边，未解析如实标 `未解析`）、入口、配置键/显式默认值、测试清单、覆盖率与证据坐标；每条事实带既有 `evidence_id`，事实仅从经 `@context.sanitize_evidence_table` 重新净化的证据项构建（私钥项丢弃、其余脱敏，沿用既有安全口径，不新增扫描器）。
+- 确定性块编译器：仅对收敛 DocKind `module/architecture/overview/flow/config/ops/index` 输出严格 PageIr（`layer/api/testing/glossary/faq` 保持 `llm`，`coverage` 保持既有路径）；只产结构块与查阅型块（H1/TOC/必需 H2 精确顺序、文件/符号/签名/依赖/配置/测试清单/覆盖/证据坐标表、入口与命令列表、有证据的 Mermaid 文件/包图、引用块与已净化证据摘录代码块），不产出 `claim` 叙述；不写占位段落；缺数据时输出固定“未在页面证据中检测到…”说明。硬契约（必需章节精确顺序与无多余 H2、TOC 一致、Architecture「架构概览」带证据图、每图带 `evidence_id`、来源数与字数下限、占位比例、frontmatter/链接/Mermaid/引用审计/源码占比）全部沿用现有 `process_page_output` 门禁与 `--strict-quality` 分级（未达完整性下限在非 strict 下记 advisory，strict 下如实阻断）。
+- 影子运行：`@usecases.deterministic_shadow`（零模型调用、零预算预留、零 progress 事件、无发布/state 写入）复用 generate 的 source/snapshot/graph/plan/context 阶段与 `process_page_output`；合成 other-modules 索引页直接复用 `process_other_modules_page`；`src/eval --mode deterministic-shadow --fixture <path>` 输出离线摘要。默认 `llm` 生成、协议 token、state schema、发布字节与报告哈希不变；该影子模式尚未接入 CLI `--generator`（Phase 3）。
+- 测试：`src/core/facts/{facts,deterministic}_test.mbt`（净化/符号/签名/不伪造/配置/测试/覆盖证据绑定、7 个收敛 DocKind 的严格解析往返/模板/渲染/引用审计/契约/重复字节一致、无数据诚实缺省）；`src/app/usecases/deterministic_shadow_test.mbt`（零模型调用与无事件、other-modules 复用、Architecture+Module 经现有门禁校验、重复运行字节一致、strict 阻断 advisory 级短页、无解析器语言如实降级）；`deterministic_compiler_supports` 拒绝非收敛 DocKind。
+
 ## 6. 产物、报告与索引
 
 | 产物 | 现行要点 |
@@ -221,6 +228,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 - **C0**：未知扩展名语言统一 `"text"`；空文本/读失败/分块失败显式 `empty-text`/`read-failed`/`chunk-failed` 计数进入报告与 index manifest，不再静默丢失 eligible 文件；`partial` 仅真实跳过时为 true。
 - **Q1**：`search_allowed` 按页候选打分（基准 5000 chunks/20 allowed 约 38.5× 加速，结果逐项一致）。
 - **G-MODEL（BLOCKED，ADR-019）**：单进程单 event loop 下同步 provider/HTTP 桥不可在 async 上下文调用（Windows fail-fast `0xc0000409`）；本轮不启用模型并发、不添加无效 `--concurrency`，替代优化为 G-BULK/G-HANDOFF/Q1/上下文裁剪；模型并发需多进程隔离 worker + 预算/事件归并另案裁决，未标记完成。
+- **ADR-033 计划与 Phase 0–2（未改变默认行为）**：质量优先的混合生成与性能优化路线已裁决；默认模式保持 `llm`、协议 token/state schema/发布字节不变、不启用并发。Phase 0（ledger v3 additive 度量、固定夹具、离线 profiler、基线）、Phase 1（context 索引化、symbol graph O(N²) 修复、索引共享物化与回退、发布字节一致跳过）与 Phase 2（`core/facts` PageFacts + 确定性块编译器 + 零模型影子运行，见 §5.10）已离线落地；Phase 3–5（`--generator` 混合槽位/失败隔离、LLM 效率/缓存/增量、默认切换）仍待实现，默认切换需另立 ADR；混合/性能收益与真实模型行为当前 `unverified`。
 
 ## 8. 代码地图
 
@@ -228,6 +236,7 @@ source 解析（远程 URL / 本地 Git 仓库 / 非 Git 本地目录，可带 s
 |---|---|
 | PagePlan、DocKind 映射、树链接、thin/visibility、其他模块索引、厚包拆分 | `src/core/plan/{types,plan,pages,signals,split,other_modules,shrink,budget}.mbt` |
 | DocKind、契约阈值/校验器、输出预算、C2 系统图、协议版本 | `src/core/document/{page_contract,page_template,output_format,output_budget,validation,error}.mbt` |
+| 确定性 PageFacts 与块编译器（ADR-033 Phase 2 影子） | `src/core/facts/{types,build,deterministic}.mbt`、`src/app/usecases/deterministic_shadow.mbt`、`src/eval/shadow.mbt` |
 | 切块、符号/引用图、预构建 BM25、CJK 分词、允许集合检索 | `src/core/retrieval/{chunk,chunk_split,symbol_graph,bm25,bm25_store,token}.mbt` |
 | 证据上下文、排序、范围、敏感扫描 | `src/app/usecases/{generate,update,pipeline,other_modules,retrieval}.mbt`、`core/context/*` |
 | 引用渲染契约、审计、链接策略 | `src/core/document/{render,rendered_citations,links,references}.mbt` |

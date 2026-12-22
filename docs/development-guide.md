@@ -9,7 +9,7 @@
 
 | 路径 | 职责 | 硬约束 |
 |---|---|---|
-| `src/core/**` | 纯领域：model、inventory、graph、plan、retrieval、context、document、change、reporting | 不 import `app/api/cli/platform`；不访问 fs/网络/时钟/环境变量；同输入同输出；公共 API 必须有文档注释 |
+| `src/core/**` | 纯领域：model、inventory、graph、plan、retrieval、context、document（含 generator/块契约）、facts（PageFacts/确定性编译器/槽位/缓存键）、change、reporting | 不 import `app/api/cli/platform`；不访问 fs/网络/时钟/环境变量；同输入同输出；公共 API 必须有文档注释 |
 | `src/app/**` | usecases 编排 + runner（DAG/预算/取消/事件/发布事务/重试） | 只依赖 `core` 与 API 注入的 SPI；不 import 具体 `platform` 或 `cli`；provider 不自重试 |
 | `src/platform/**` | local（fs/http/lock/journal/事务）、git、model_*、embedding 适配器等 | 只实现 `api:spi` 声明的 SPI；不含业务规则；不 import `app/cli`；私有 transport seam 不进公共 `.mbti` |
 | `src/api/**` | `spi`（4 类可替换 SPI + Recording/Replay 假实现）、`session`（公共入口与唯一默认组装根） | `api:spi@v2` 冻结；`api:session@v2` 只允许 additive |
@@ -26,7 +26,7 @@
 
 完整表述见 `system-architecture.md` §9/§13 与项目技能；下面是最容易踩的几条：
 
-- **信任域**：仓库内 `.moonwiki.toml` 不得提供 `base_url` / `api_key_env` / proxy / CA / pricing；模型 provider/base_url/token 变量名只能来自用户级可信配置（四个 `model.*` 键）或显式 CLI 参数，代理/CA 由显式 CLI 参数提供。凭据不得进入 URL、argv、日志、缓存键或报告。
+- **信任域**：仓库内 `.moonwiki.toml` 不得提供 `base_url` / `api_key_env` / proxy / CA / pricing；模型 provider/base_url/token 变量名/输出上限只能来自用户级可信配置（五个 `model.*` 键：provider/model/base_url/token_env/max_output_tokens）或显式 CLI 参数，代理/CA 由显式 CLI 参数提供。凭据不得进入 URL、argv、日志、缓存键或报告。
 - **引用白名单**：模型只能返回 `evidence_id`，由系统映射真实路径/行号并写前校验；模型不得直接制造路径、行号、HTML、`javascript:` 链接或受限 Mermaid 指令。页面 frontmatter 与来源链接由系统注入。
 - **预算**：任何模型/embedding 尝试前 `BudgetLedger.reserve(worst_case)`，结束 `settle(actual)`；每次尝试独立预留/结算；取消或异常释放未用预留。
 - **正确性依据**：增量更新以 manifest/fingerprint 为唯一正确性依据，不用 git diff/commit 替代；state/marker 必须在所有产物写完并校验之后最后提交。
@@ -60,6 +60,9 @@ moon test                                  # 全仓离线测试（通过数见 p
 moon test --target native
 moon run scripts/audit_deps.mbtx           # 依赖方向审计（含 --self-test 夹具自测）
 moon run src/eval --mode bench             # L4 离线基准阈值（已接入 gate）
+moon run src/eval -- --mode generator-ab    # 离线假 A/B/C + 缓存复用 + 槽位消融（回归守卫随 moon test 入 gate）
+moon run src/eval -- --mode deterministic-shadow --fixture <repo-path>  # 确定性编译器影子摘要
+moon run src/eval -- --mode perf --fixture <repo-path>                   # 零模型阶段 profiler
 moon bench -p benchmarks --release         # 性能微基准
 ```
 
@@ -87,6 +90,7 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 - **不得删测试、放宽断言或改夹具期望来“变绿”**；若规格/契约确有变更，必须显式记录理由并在评审中确认。
 - PageJson 页面受真实页面契约约束：测试夹具需提供满足字数（小作用域按可用源数缩放）、必需章节顺序与逐章下限、Architecture/Flow/Module 至少 1 张带证据图、5 个不同来源（或小作用域豁免）的响应；占位超限/逐章过短会被 `contract_placeholder_ratio` / `contract_section_too_short` 阻断，旧 `contract_placeholder_sections` warning 保留；相关夹具调整必须保持原有断言强度。
 - 默认发布协议为 PageJson，渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）在生成门禁与 `mw validate`（默认与 `--strict`）均执行；ADR-010 离线验收夹具在 `scripts/testdata/citation_acceptance/`，旧 Markdown 夹具已迁移为 PageJson 或“拒绝/扣留”断言（PageJson 适配器仅存在于 `*_test.mbt`）。
+- 生成器、缓存与离线评测（ADR-033 Phase 0–5）：`--generator llm|hybrid|deterministic`（默认 `llm`，`--generator llm` kill switch）；hybrid/deterministic 必须共用同一 PageIr/模板/渲染/引用审计/契约/发布门禁且不新增块类型/字段；测试需覆盖三模式 CLI/预检/非法值、槽位解析/回退/最多 1 次削减槽位重试/自动降级（≥4 页且 ≥5000 bps 写 warning）、模型失败/预算耗尽/unknown 记账/敏感值不泄露、确定性编译缓存（完整内容键、严格记录、损坏 warning miss、`--no-cache` 同时关闭两套缓存）、hybrid 页面级模型缓存复用、非 llm report `generation`/`pages[].slot_fallback` 与 state `generator`/`slot_schema_version`（llm 字节/hash 不变、旧 state 兼容）；`moon run src/eval --mode generator-ab` 离线假 A/B/C + 槽位消融（合成字符/4 token 代理，非真实模型）；A/B 必须固定同一配置（含 `repository.exclude`）并记录 `validate` 退出码口径，未实测不写倍率/数字；槽位级缓存/增量槽位复用未启用（`--scope changed` 依赖映射限制）。
 - 输出预算与恢复（ADR-022）：`max_output_tokens` 由页面契约/语言/结构开销派生，未知 provider 能力（0）不是 2048 硬上限，可信用户配置 `model.max_output_tokens` 声明真实上限；`FinishReason::Length` 与非法/引用/硬校验失败按每页最多 3 个自适应回合做升级/compact/定向修正，仍失败才扣留并保留 `validation_items`；测试需覆盖预算、能力、恢复上界、账本 per-attempt 与失败回退。真实 provider 复跑记录 `truncated-output`/400/恢复率（见 project-status §5/§6）。
 - 真实模型运行记录（每次授权运行）：用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 从 run 产物（report.json/state.json/run.stdout.ndjson/IR/validation 日志）生成并追加 `benchmarks/real_model_runs.jsonl`；字段定义见 `benchmarks/real_model_runs.schema.json`（token/预算、阶段与逐页耗时、重试/扣留、校验/质量、配置/来源等），不记录凭据、既有行只追加不覆盖；schema v1 token 为 run 级（`token_scope=run_total`）；schema v2（ADR-028）由 `model.attempt.start`/`model.attempt` 事件归因到 `attempts[]` 与 `pages[].token_usage`（含缓存命中/失败 attempt 与 compact_min_chars），旧 v1 记录保持可读；供后续预算/性能优化任务参考。
 - 编辑规划（ADR-023，opt-in `--planning llm`）：模型只选系统候选 `unit_id`（不可给路径/HTML/身份/优先级），严格 JSON 校验/规范化后由 `plan_with_editorial` 确定性展开，保留薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；最多 1 次规划调用（无自适应修复），候选≤60、响应≤64KiB/决策≤128；规划调用先 reserve/settle 并计入 usage/预算，失败/截断/无效/预算不足回退确定性并告警，仅取消中止；dry-run/无模型不调用；`.moonwiki/plan.json` 仅按结构键+模型+prompt 版本复用，损坏告警忽略；默认 deterministic 模式报告/状态/字节必须保持不变。测试覆盖 L0 候选/结构键/响应校验/环与非法合并/展开可见性/plan 文件解析，L1 接受/失败回退/截断/dry-run/复用/结构变化重规划/令牌与报告 summary/确定性，CLI `--planning`/`--replan`/plan.json 写入与无变化更新 0 调用；真实模型规划质量/服从性/成本 `unverified`。
@@ -109,7 +113,7 @@ git show --name-only --format="" HEAD     # 复核写域
 - 提交前工作树应干净；`gate.mbtx` 对脏工作树只给 WARN，不视为通过依据。
 - 交付前跑 `moon run scripts/gate.mbtx`（Windows 先设隔离 TEMP）。
 - 需要联网的发布动作（`moon publish`、GitHub Release、真实 provider 调用）必须逐项获得用户授权，凭据只经进程环境变量注入。
-- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.9 与 `docs/system-architecture.md` v2.9 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。
+- **基线文档（受控变更，ADR-021）**：`docs/product-spec.md` v1.11 与 `docs/system-architecture.md` v2.11 是现行受控基线；规范级变更须先形成 ADR 并记录到 [decisions.md](decisions.md)，在同一变更中递增版本、同步条款，并按需更新 `wiki-generation-design.md` / `project-status.md` 与门禁/工作流文档；`docs/moonwiki-application.md` 保持历史申报不随实现修改。状态、证据、已知限制与 `unverified` 只维护在 `project-status.md`。ADR-033 Phase 0–5 已离线实现（默认 `llm`/协议/state/发布/并发状态不变，真实模型收益/默认切换 `unverified`），ADR-034 同步落地状态并收敛文档（原 `docs/temp/` 已并入长期文档并删除）。
 
 ## 7. Windows / 运行时工程坑位
 

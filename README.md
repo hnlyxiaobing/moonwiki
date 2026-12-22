@@ -9,6 +9,8 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 > **项目状态（v0.1.9 已发布，含 ADR-022/023/024/025/026/027/028/030/031；最新已发布 v0.1.9；P1 收敛已落地，2026-12-21）：** M0–M4 已收口；2026-12 生成质量优化批次与 **ADR-010 引用可核对硬约束**、**ADR-012 P0 收敛**、**ADR-013–ADR-020 P1 收敛**、**ADR-022 生成体验收敛**已完成：唯一发布协议 PageJson（当前 token `page-json@1+citation-render@1+structure@2`）+ 渲染后引用审计（`citation_missing` / `citation_line_missing` / `citation_mismatch` / `citation_id_leaked`）、`--output-format markdown` 退役（CLI exit 2）、逐条 `path:Lx-Ly` 引用与 `code`/`list` 可见来源、旧协议 state 升级与 `--force` 门；P1 新增厚包拆页/`thin` 配置化、C2 系统图主图（真实证据锚定、`contract_missing_system_diagram`）、文档标题边界切块与符号/引用图报告、结构化两阶段摘要、源码引用占比 60% 门禁与 `validate --strict` 同口径、state `citation_policy`/`--source-links remote --source-base`/人工修改闭环/旧扁平布局告警、排除包“其他模块索引”与 `package_visibility.listed`、真实 `--scope changed`、非 Git 本地目录降级快照、预构建 BM25 索引/搜索 JSON 详情/CJK 分词、G-BULK 批量读取（400 文件 `index rebuild` 79–81s → ~1s）、C0 语言归一、`usage_accounting` 未知尝试记账；G-MODEL 并发按 ADR-019 记 BLOCKED。门禁 `moon run scripts/gate.mbtx` 通过（含依赖审计自测与 L4 离线基准阈值），测试数与最新证据、已知限制与 `unverified` 清单见 [项目状态](docs/project-status.md)；现行设计见 [生成设计](docs/wiki-generation-design.md)，裁决见 [decisions.md](docs/decisions.md)。ADR-022 新增：契约驱动输出预算（未知能力不再按 2048 硬上限）、可信用户配置 `model.max_output_tokens`、逐页有界自适应恢复（升级/compact/定向修正）、信任硬门禁与完整性软质量分级（`--strict-quality` opt-in）、auto 收缩/`--dry-run` 不再伪装失败；ADR-023 新增（opt-in `--planning llm`）：一次有界编辑规划调用只让模型对系统候选知识单元做 include/merge/omit 选择，系统严格校验/规范化/确定性展开并保持可见性 100%/收缩/预算不变量，接受计划写入 `.moonwiki/plan.json` 按结构键复用，失败/截断/无效回退确定性，默认 deterministic 模式与报告字节/hash 不变；ADR-024 新增：块字段契约单一真源（字段表同时驱动严格解析器与提示词字段指南，`paragraph` 仅 `type,text`）；恢复入口仅将精确非空合法 `paragraph.evidence_ids` 规范化为 `claim(fact)` 并记 `schema-normalized` warning；`--lang` 进入 style constraint 与必需章节标题；`malformed-json` 输出内容无关字段级诊断并驱动定向修复；预算系数/阈值保持 ADR-022 不变。ADR-025 新增：单文件读取上限（2 MiB）只约束 eligible 文件，被跳过或排除的超限文件不再拒绝整仓；仓库级文件数/总字节上限仍对全部上报文件在过滤前生效；`.qoder` 等 IDE/Agent 工具目录归入 tooling 证据跳过，本仓库以 `.moonwiki.toml` 的 `repository.exclude = [".qoder/**"]` 收窄清单。真实模型在本轮协议下的恢复率/质量/成本与编辑规划质量/服从性仍 `unverified`，复跑需授权并记录 `truncated-output`/400/恢复计数与规划 outcome。
 > **v0.1.9 变更摘要（2026-12-21）：** ADR-025 清单上限语义与 `.qoder` 过滤、ADR-026 输出预算校准/失败隔离/告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 逐次模型调用归因/ledger v2/报告计时语义/覆盖率显式比例、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用运行时并发）、ADR-030 页面身份系统强制注入/报告覆盖率 JSON 修复、ADR-031 本地 Git 仓库 commit 传播与本地修订选择口径（product-spec v1.8 / system-architecture v2.8）；真实模型受控运行与已知边界见 [项目状态](docs/project-status.md) §4/§5/§6 及 `benchmarks/real_model_runs.jsonl`。
 
+> **当前 main（2026-12-22）：** 含未发布的 ADR-032、ADR-033 Phase 0–5 离线实现（`--generator`，默认仍 `llm`）与 ADR-034 文档基线同步（product-spec v1.11 / system-architecture v2.11）；最新已发布仍 0.1.9。
+
 ## 为什么需要另一个 Wiki 生成器？
 
 多数 AI 文档工具以在线问答体验为中心，而 MoonWiki 解决的是另一个问题：产出团队可以**提交、评审并持续与代码保持同步**的 Wiki 页面。
@@ -19,7 +21,9 @@ MoonWiki 将 Git 仓库转换为一套结构清晰、可评审、可增量更新
 - **增量更新** —— 正确性由 manifest 与内容指纹决定，而不是仅依赖 `git diff`；`update`（以及 `generate --scope changed`）只重生成受影响页（厚包拆分下改一个子目录只重生成对应子页），无变化 0 次模型调用；保留人工修改并标记待复核（`needs_review` / `pending_regeneration` / 报告 warnings），`mw validate` 失败时给 `mw update --force` 提示，`--force` 可覆盖；旧协议 state（`page-json@1` / `page-json@1+citation-render@1` / `markdown-fallback@1`）无人工修改时自动全量重生成并告警，存在人工修改时须显式 `--force`（否则 exit 2，模型 0 调用、人工内容保留）。
 - **默认安全** —— 仓库内配置被视为不可信输入；凭据不会写入 URL、日志、缓存或报告。
 
-现行规范基线为 [docs/product-spec.md](docs/product-spec.md) v1.9 与 [docs/system-architecture.md](docs/system-architecture.md) v2.9（ADR-021/022/023/024/025/027/028/031/032 受控基线）；当前状态、已知限制与 `unverified` 清单只维护在 [docs/project-status.md](docs/project-status.md)。
+现行规范基线为 [docs/product-spec.md](docs/product-spec.md) v1.11 与 [docs/system-architecture.md](docs/system-architecture.md) v2.11（ADR-021～034 受控基线）；当前状态、已知限制与 `unverified` 清单只维护在 [docs/project-status.md](docs/project-status.md)，现行实现设计见 [docs/wiki-generation-design.md](docs/wiki-generation-design.md)。
+
+生成器模式（ADR-033 Phase 0–5 已离线实现，默认仍 `llm`，协议/state/发布/并发不变）：`--generator llm|hybrid|deterministic`（`--generator llm` 可回滚）；`deterministic` 零模型零网络，`hybrid` 为确定性底座+受限叙事槽位/失败隔离/自动降级；真实模型下质量/成本/墙钟与默认切换仍 `unverified`/未批准，详见 [docs/wiki-generation-design.md](docs/wiki-generation-design.md) §5.10–§5.13 与 [docs/project-status.md](docs/project-status.md) §4/§6。
 
 ## 架构一览
 
@@ -32,7 +36,8 @@ src/
 │   ├── inventory  确定性文件发现与过滤
 │   ├── graph      包图、依赖边、入口与角色分类
 │   ├── retrieval  标题边界分块、符号/引用图、CJK 分词、BM25 与预构建索引
-│   ├── document   页面 IR、渲染、页面契约、链接与 Mermaid 校验
+│   ├── document   页面 IR、渲染、页面契约、链接与 Mermaid 校验、生成器模式
+│   ├── facts      PageFacts、确定性块编译器、槽位注册/合并与确定性缓存键（ADR-033）
 │   ├── change     快照比较与影响传播
 │   ├── context    证据表与上下文打包
 │   ├── plan       确定性页面规划与范围收缩
@@ -53,7 +58,7 @@ src/
 └── eval/          离线评测二进制（不被产品二进制依赖）
 ```
 
-依赖区规则（`scripts/audit_deps.mbtx`，当前 24 个包 / 0 violations）：
+依赖区规则（`scripts/audit_deps.mbtx`，当前 25 个包 / 0 violations）：
 
 - `core/**` 只能依赖 `core/**`；纯函数，时间与随机性由调用方注入。
 - `api/spi` 只能依赖 `core/model` 与标准库。
@@ -146,12 +151,13 @@ mw generate . --source-links remote --source-base https://github.com/owner/repo 
 ```
 
 > `--scope changed` 输出固定为 `wiki/` 且不接受 `--single-file`；缺少可信旧 state 时 exit 2（不静默退化全仓）。
-> 模型响应缓存默认开启：位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入仓库 `.moonwiki/cache/`），owner-only 权限、完整身份键与 put-if-absent；损坏/不兼容按 miss + warning 回退，缓存命中不重复计费；`--no-cache` 可关闭，dry-run 不挂载。
+> 模型响应缓存默认开启：位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入仓库 `.moonwiki/cache/`），owner-only 权限、完整身份键与 put-if-absent；损坏/不兼容按 miss + warning 回退，缓存命中不重复计费。`hybrid`/`deterministic` 另使用确定性编译缓存（同目录 `moonwiki/deterministic-cache`，独立内容键、严格 JSON 记录+校验和、单条上限 16 MiB、损坏 warning miss 重编译）；`--no-cache` 同时关闭两套缓存，dry-run 不挂载。
+> 生成器模式：`--generator llm|hybrid|deterministic`（默认 `llm`；`deterministic` 零模型零网络并放宽模型/provider 预检，`hybrid` 每页一次多槽位调用、失败回退确定性底座并预注册自动降级，`--generator llm` 为回滚开关）；三模式共用 PageIr/模板/渲染/引用审计/契约/发布。
 > `--source-links remote` 在非 Git 本地目录/无 commit 快照上会在调用模型前 exit 2；生成的 remote 链接由 state 中的 `citation_policy` 驱动 `mw validate` 离线复跑。
 > 仓库 `.moonwiki.toml` 新增安全键：`quality.min_source_citation_ratio`（只能提高到 ≥0.60）、`planner.thin_max_files`/`planner.thin_max_bytes`、`filters.exclude_tests/fixtures/archives`（bool，默认 false，只能排除）。
 
 **用户级可信配置**：`~/.moonwiki/config.toml`（Windows 为 `%USERPROFILE%\.moonwiki\config.toml`），
-只接受 `model.provider` / `model.model` / `model.base_url` / `model.token_env` 四个键，
+只接受 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` 五个键，
 由 `mw config [list|get|set] --user` 读写；优先级为 CLI flags > 用户级配置 > 内置默认。
 未配置 `model.token_env` 时依次按环境中的 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`MOONWIKI_API_KEY`、
 `ANTHROPIC_API_KEY`、`GEMINI_API_KEY`、`AZURE_OPENAI_API_KEY` 推断变量名（只读取变量名，不读取值）。
@@ -230,7 +236,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 | `mw doctor` | 离线环境检查：git 仓库、配置与信任域、价格表、凭据环境变量是否存在、工作区可写性与平台 |
 | `mw version` | 版本信息 |
 
-> `validate` / `search` / `index rebuild` 的位置参数 `[source]` 缺省为当前目录（必须是本地 Git 仓库）；
+> `validate` / `search` / `index rebuild` 的位置参数 `[source]` 缺省为当前目录（支持本地 Git 仓库或非 Git 本地目录；后者降级为无 commit 的确定性快照）；
 > `config` 的完整语法为 `mw config <list|get|set> [key] [value] [--user]` 与 `mw config pricing <init|set|list>`。
 
 | 退出码 | 含义 |
@@ -252,7 +258,7 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 - `--scope auto|all|changed|packages:<glob>`：`packages:` 支持 `*`、`**`、`?` glob；`changed` 走 state 驱动增量引擎（需已有可信旧 state，缺/损坏 exit 2；无变化 0 调用；输出固定 `wiki`、不接受 `--single-file`）；`all` 必须配合 `--allow-large-repo`。
 - `--package <glob>` / `--exclude-package <glob>`：在 `auto` 基础上强制纳入/排除包；排除优先；`update` 同样支持。`--include` / `--exclude` 追加 inventory 过滤规则（仅 `generate` CLI）。
 - `--allow-large-repo`：仅 CLI 显式参数可放宽仓库上限（仓库配置只能收窄）；默认上限 50,000 文件 / 1 GiB，放宽到 1,000,000 文件 / 2,147,483,647 字节（Int32 上限）。规划收缩未传 `--allow-partial` 时返回 exit 4。
-- `update` 不支持 `--out`、`--max-pages`、`--single-file`、`--include`、`--exclude`、`--source-links`；输出固定为当前目录的 `wiki/`，`project.max_pages` 等仓库配置仍会生效。
+- `update` 不支持 `--out`、`--max-pages`、`--single-file`、`--include`、`--exclude`；支持 `--source-links relative|remote|none` + `--source-base`；输出固定为当前目录的 `wiki/`，`project.max_pages` 等仓库配置仍会生效。
 
 ### 输出目录
 
@@ -266,18 +272,18 @@ moon run <moonwiki-repo>\src\mw -- validate . --out wiki --strict   # 期望 exi
 
 ### 产物
 
-`wiki/` 下包含树形页面（如 `overview/overview.md`、`modules/<pkg>/...`，厚包拆分子页在 `modules/<pkg>/<seg>/`，排除包系统合成页在 `index/other-modules/`；正文为 PageJson 模板 → 渲染 → 审计通过后的产物）、`SUMMARY.md`、目录索引页、`report.json`、`coverage.md`、`coverage.json`（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`（`prompt_version = page-json@1+citation-render@1+structure@2`、additive `citation_policy` 与 `commit_reason`）、`scope.json`、`plan.json`（仅 `--planning llm` 的可选持久编辑计划，结构匹配时复用）、`ir/`（模板化 PageIr 侧车，`mw validate` 据此复跑引用审计、契约与源码占比门禁）与 BM25 索引（`index/chunks.jsonl` + `manifest.json` + 预构建 `index/bm25/{manifest.json,docs.jsonl,postings.jsonl}`）。`generate`/`update` 通过 `.moonwiki/txn/` 发布事务写入产物（运行期目录），`state.json` 作为 terminal marker 最后提交；被扣留页面只写占位 Markdown、不写 IR 侧车。非 Git 本地目录快照的 frontmatter `commit` 写 `local-directory-no-commit`、state/report/index manifest 记录 `commit_reason`，不伪造 commit。
+`wiki/` 下包含树形页面（如 `overview/overview.md`、`modules/<pkg>/...`，厚包拆分子页在 `modules/<pkg>/<seg>/`，排除包系统合成页在 `index/other-modules/`；正文为 PageJson 模板 → 渲染 → 审计通过后的产物）、`SUMMARY.md`、目录索引页、`report.json`、`coverage.md`、`coverage.json`（`--single-file` 额外生成 `wiki.md`）；`.moonwiki/` 下包含 `state.json`（`prompt_version = page-json@1+citation-render@1+structure@2`、additive `citation_policy` 与 `commit_reason`，非 llm 生成器可选 `generator`/`slot_schema_version`）、`scope.json`、`plan.json`（仅 `--planning llm` 的可选持久编辑计划，结构匹配时复用）、`ir/`（模板化 PageIr 侧车，`mw validate` 据此复跑引用审计、契约与源码占比门禁）与 BM25 索引（`index/chunks.jsonl` + `manifest.json` + 预构建 `index/bm25/{manifest.json,docs.jsonl,postings.jsonl}`）。`generate`/`update` 通过 `.moonwiki/txn/` 发布事务写入产物（运行期目录），`state.json` 作为 terminal marker 最后提交；被扣留页面只写占位 Markdown、不写 IR 侧车。非 Git 本地目录快照的 frontmatter `commit` 写 `local-directory-no-commit`、state/report/index manifest 记录 `commit_reason`，不伪造 commit。
 
 ### 已知限制（v0.1）
 
 - `report.json` 的 `generated_at` 是确定性占位 `1970-01-01T00:00:00Z`，`phases` 耗时计数为 0；`scope.json` 的 `scores` 使用规划优先级代理分值，不是 product-spec §5.6 的六因子评分。
-- 模型响应缓存与 `--no-cache` 已实现（用户 OS 缓存目录、owner-only、完整身份键、损坏/不兼容 miss + warning、命中不重复计费）；embedding 缓存、`mkdocs.yml` 与 `vectors.sqlite` 当前未实现；`manual_edit_preserved` 无独立报告字段（以 `needs_review`/`pending_regeneration`/warnings 表达）；`doctor` 仅离线检查，不检查模型连通性或磁盘容量。真实模型下的缓存命中率/成本收益与 Windows 当前用户 ACL 实机审计仍 `unverified`。
+- 缓存与生成器：模型响应缓存 + `--no-cache` 已实现（用户 OS 缓存目录、owner-only、完整身份键、损坏/不兼容 miss + warning、命中不重复计费）；`hybrid`/`deterministic` 另有确定性编译缓存（独立内容键、严格记录、损坏 warning miss 重编译，`--no-cache` 同时关闭）；`--generator llm|hybrid|deterministic` 已离线实现（默认仍 `llm`，真实模型收益/默认切换 `unverified`；槽位级缓存/增量槽位复用未启用）；embedding 缓存、`mkdocs.yml` 与 `vectors.sqlite` 当前未实现；`manual_edit_preserved` 已实现为 `pages.manual_edit_preserved`（非空时输出）；`doctor` 仅离线检查，不检查模型连通性或磁盘容量。真实模型下的缓存命中率/成本收益与 Windows 当前用户 ACL 实机审计仍 `unverified`。
 - 规划器已按确定性信号产出全部 13 种 DocKind（ADR-012 §E；根清单仓库不额外产出独立 Architecture 页；**厚包确定性拆页** `modules/<pkg>/<seg>` 与 thin 阈值配置化按 ADR-013 落地，拆页阈值固定常量、按一级子目录而非符号簇；被排除 product 包生成系统合成“其他模块索引”页并使 `package_visibility.listed` 达到 100%；ADR-022 后 auto 页数上限收缩发布已规划子集并告警（exit 0），显式上限收缩仍需 `--allow-partial`）；文档信号页优先级低、收缩先丢子页再丢信号页；C2 系统图主图已落地（Architecture/Module/Layer/Flow/Api 锚定章节、真实 chunk 证据、模型图为补充、Architecture 缺带证据锚定图由 `contract_missing_system_diagram` 阻断）。硬壳页仍由 `contract_placeholder_ratio`（>25%）、placeholder 必填章节与结构/占位硬门禁阻断；字数/逐章/来源数/图表数不足属于完整性软质量，默认警告并发布（`--strict-quality` 才阻断），旧 `contract_placeholder_sections` warning 保留，小作用域字数按可用源数缩放；旧/新契约阻断口径见 ADR-022。ADR-023 提供 opt-in `--planning llm`：模型仅选择系统候选包单元（`unit_id`），系统校验/规范化后确定性展开并保留薄/角色/深度/信号/拆页/收缩/other-modules index 与可见性 100%；接受计划持久化 `.moonwiki/plan.json` 并按结构键+模型+prompt 版本复用（0 规划调用），失败/截断/无效/预算不足回退确定性并告警，`--dry-run`/无变化复用不调用模型；默认 deterministic 的 10/18/25 auto 档位与非 LLM 报告字节/hash 不变；真实模型编辑规划质量/成本 `unverified`。
 - 唯一发布协议是 PageJson，生成/更新执行五类校验 + 渲染引用审计 + 源码引用占比质量阈值（默认 60%，包身份页聚合，文档信号页/纯文档作用域/有效引用<10 豁免）；ADR-022 后默认未达阈值仅 `quality warning` 并发布已接受可信页，`--strict-quality` 才 exit 6 不发布，`mw validate --strict` 始终同口径复跑；输出预算由页面契约/语言/结构开销派生 + 可信能力配置/ `--max-output-tokens`，未知能力不再按 2048 硬上限，截断/非法/硬校验失败按每页有界自适应恢复（升级/compact/定向修正）；`--output-format markdown` 已退役（CLI 真实入口预检 exit 2、模型 0 调用、无产物）。单个非法 Mermaid 与精确 `paragraph.evidence_ids`→`claim(fact)` 走恢复入口有界规范化（ADR-024，写可见 warning），其余解析错误、臆造 evidence id 或降级后不满足契约仍扣留。`--source-links remote` 支持显式 `--source-base`（非 Git 无 commit/缺失 base exit 2，validate 离线复跑）。`--scope changed` 为真实增量范围（generate/update 共用 state 驱动增量引擎，缺可信 state exit 2、无变化 0 调用）。
 - 引用审计已知边界：`mw validate` 优先读取 state `citation_policy` 构造 resolver，旧 state 缺字段时按形状推断回退并输出 warning，混合/不可重建形状 fail closed 记为 `citation_mismatch`；审计忽略证据池内但未被 IR 引用的无行号裸路径链接；正文出现裸 evidence id 或 `#L<digit>` 形状触发 `citation_id_leaked`（保守明文扫描）；审计不单独强制页首/节末来源行存在（逐 block 可见来源+全局覆盖为准，ADR-017）；手工修改删改引用时 validate exit 6 并提示 `mw update --force` 恢复。旧协议 state（`page-json@1+citation-render@1`/`page-json@1`/`markdown-fallback@1`）不会静默沿用。审计性能已加 release 微基准（200 blocks/1000 与 2000 evidence 池约 152.9ms/246.2ms），超长页与真实模型误报率未验证。
 - `.moonwiki/index/` 导出 `chunks.jsonl`+`manifest.json` 与预构建 `bm25/{manifest.json,docs.jsonl,postings.jsonl}`；`mw search` 优先预构建索引、缺失/损坏/不兼容 warning 回退内存重建，`--json` 保留摘要（`hits` 数值等）并 additive 输出 `hit_details` 详情（id/path/行号/score/heading_path/snippet/text/content_hash）与 `index_source`/`warnings`；CJK 默认单字+bigram 分词（可关闭），无词干化/外部词典。G-BULK 批量读取已落地（400 混合文件 `index rebuild` 约 0.9–1.1s，基线 79–81s；3000+ 规模与预构建搜索性能未复测）。
 - 非 Git 本地目录已支持（降级确定性内容快照：跳过 `.git`/符号链接、无 commit、frontmatter `local-directory-no-commit`、state/report/index manifest 记 `commit_reason`，覆盖 generate/update/validate/search/index rebuild；不带 revision 选择器）。G-MODEL 模型并发按 ADR-019 记 BLOCKED（同步 provider/HTTP 桥不可在 async 上下文调用，未启用 `--concurrency`）；失败/取消无 usage 在 `report.usage_accounting` 中区分 committed/estimated/unknown；不做跨 update 隐式累计账本；旧扁平布局只告警不自动删除/迁移。
-- VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；embedding/hybrid 推迟到 v0.2（`--embed` 拒绝）；真实模型在新协议下的页面质量、契约通过率、引用行号准确率与审计通过率、真实故障矩阵、企业代理/CA 等仍为 `unverified`。完整清单见 [项目状态](docs/project-status.md)。
+- VS Code 插件（v0.2）与 MCP（v0.3）尚未实现；embedding/向量混合检索推迟到 v0.2（`--embed` 拒绝）；真实模型在新协议下的页面质量、契约通过率、引用行号准确率与审计通过率、真实故障矩阵、企业代理/CA、混合生成真实收益与默认切换等仍为 `unverified`。完整清单见 [项目状态](docs/project-status.md)。
 
 ## 开发
 
@@ -315,7 +321,7 @@ moon bench
 
 基准测试位于 [`benchmarks/`](benchmarks)，通过 `moon bench` 运行。
 
-每次获授权的真实模型运行结束后，必须用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 追加一条结构化记录（字段 schema 见 [`benchmarks/real_model_runs.schema.json`](benchmarks/real_model_runs.schema.json)）；不得记录凭据，既有记录只追加不覆盖；schema v2（ADR-028）增加逐次/逐页 token 与耗时归因（attempts[]、pages[].token_usage、compact_min_chars），v1 记录仍可读；该 ledger 作为后续预算校准与性能优化任务的数据源。
+每次获授权的真实模型运行结束后，必须用 `moon run scripts/record_model_run.mbtx -- <run-dir> --label <label> [metadata flags] --append benchmarks/real_model_runs.jsonl` 追加一条结构化记录（字段 schema 见 [`benchmarks/real_model_runs.schema.json`](benchmarks/real_model_runs.schema.json)）；不得记录凭据，既有记录只追加不覆盖；schema v2（ADR-028）增加逐次/逐页 token 与耗时归因（attempts[]、pages[].token_usage、compact_min_chars）；schema v3（ADR-033 Phase 0）additive 解析 report.generation/state.generator/index export mode/model.attempt slot 等；v1/v2 记录仍可读；该 ledger 作为后续预算校准与性能优化任务的数据源。
 
 ### 文档
 
@@ -337,9 +343,9 @@ moon bench
 | M1 | 确定性底座：Snapshot、清单、模块图、BM25、离线 validate/search、Session/CLI/eval | 已完成 |
 | M2 | 可信生成：真实 provider、HTTP/TLS、重试、DAG、预算、页面正文与报告、单文件 | 第一批次已完成；代理/CA 的真实网络分支仍未验证 |
 | M3 | 可持续更新：state.json、manifest 比较、人工保护、pending、恢复矩阵 | 主体已完成 |
-| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.9 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，0.1.8 含 ADR-022/023/024，0.1.9 含 ADR-025/026/027/028/030/031，2026-12-21）；v0.1.9 tag 与三平台 GitHub Release 已发布（2026-12-21，run 50858414020）；详见项目状态 |
-| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目）、ADR-022 生成体验收敛（契约驱动输出预算/能力声明/逐页有界恢复/信任与完整性分级）、ADR-023 opt-in 编辑规划（候选知识单元选择/确定性展开与持久复用/失败回退）、ADR-024 契约对齐/受限规范化/语言一致性（块字段单一真源/`paragraph.evidence_ids`→`claim` 受限规范化/`--lang` 提示词/内容无关诊断）、ADR-025 清单上限语义与 `.qoder` 证据过滤（单文件读取上限只约束 eligible/仓库级 caps 覆盖全部上报文件/`.qoder` tooling 跳过与 `.moonwiki.toml` 收窄）、ADR-026 输出预算校准/失败隔离/告警降噪、ADR-027 compact 有效完整性契约与 strict 统一口径、ADR-028 观测与报告契约收敛（逐次调用归因/ledger v2/覆盖率显式比例）、ADR-029 G-MODEL 多进程隔离 worker 设计裁决（未启用并发）、ADR-030 页面身份强制注入与报告 JSON 修复、ADR-031 本地 Git commit 传播与本地修订选择口径 | P0/P1、ADR-022～ADR-031 已实现并随 0.1.9 发布（ADR-029 仅设计裁决）；L4 离线基准与阈值门禁已完成；真实模型已完成受控阶段 2 运行并写入 ledger v2（见 project-status §4/§6），完整自仓/L4 真实矩阵与 G-MODEL 并发仍待后续授权/墙钟与实现，详见 [项目状态](docs/project-status.md) |
-| 下一步 | L4 真实基准、规划器扩展、性能第二批、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
+| M4 | v0.1 发布候选：覆盖率/范围产物、退出码、发布构建与干净安装、真实证据 | v0.1.1–v0.1.9 已发布到 mooncakes（0.1.5 含 ADR-010 引用契约，0.1.6 含提示词页内契约与扣留诊断，0.1.7 含 ADR-012～020 P1 收敛与文档重基线，0.1.8 含 ADR-022/023/024，0.1.9 含 ADR-025/026/027/028/030/031，2026-12-21）；v0.1.9 tag 与三平台 GitHub Release 已发布（2026-12-21，run 50858414020）；当前 main 另含未发布的 ADR-032、ADR-033 Phase 0–5（离线实现，默认仍 llm）与 ADR-034 文档同步；详见项目状态 |
+| 质量优化（2026-12） | 默认 PageJson、PageIr 扩展、DocKind/模板/树布局、校验与契约门禁、`--out` 深度、ADR-010 渲染引用契约与审计、ADR-012 P0 收敛、ADR-013～020 P1 收敛（厚包拆页/thin/C2 系统图/长文档切块/结构化摘要/验收门禁/BM25/CJK/G-BULK/预算账目）、ADR-022 生成体验收敛、ADR-023 opt-in 编辑规划、ADR-024 契约对齐/规范化/语言一致性、ADR-025 清单上限/`.qoder` 过滤、ADR-026 输出预算校准/失败隔离、ADR-027 compact 与 strict 统一、ADR-028 观测/ledger v2/覆盖率比例、ADR-029 G-MODEL 并发设计裁决（未启用）、ADR-030 页面身份/报告 JSON 修复、ADR-031 本地 Git commit 传播/修订选择、ADR-032 `pages.manual_edit_preserved` 与 P1 边界、ADR-033 Phase 0–5（零模型性能 P0、PageFacts/确定性编译/混合槽位与失败隔离/确定性缓存/离线 A/B/C 与回归守卫，默认仍 llm）、ADR-034 文档状态同步与收敛 | P0/P1、ADR-022～ADR-031 已随 0.1.9 发布；ADR-032/033/034 已离线落地/文档同步但未发布（默认/协议不变）；L4 离线基准与阈值门禁已完成；真实模型受控阶段 2 运行已写入 ledger（见 project-status §4/§6），完整真实模型/L4 矩阵与 G-MODEL 并发仍待后续授权/实现 |
+| 下一步 | 真实模型预注册非劣性/槽位 ROI 评测与默认切换决策（需独立 ADR + 用户批准）、L4 真实基准、v0.2（embedding/插件） | 见 [项目状态](docs/project-status.md) §7 |
 
 ## 许可证
 

@@ -68,7 +68,7 @@ scripts/testdata/citation_acceptance/
   校验和必须等于 `expected/overview.md` 的正文校验和。除生成/回放/旧协议/validate 用例之外，
   该测试直接调用 `@document.validate_rendered_citations`，对生成页做正向审计并覆盖
   label 行号错配、label 缺行号、anchor 错配、删引用、伪造引用与裸 evidence id 负例。
-- `src/cli/citation_acceptance_test.mbt`（8 个测试）：CLI 测试进程 cwd 为模块根，直接读取磁盘上的
+- `src/cli/citation_acceptance_test.mbt`（9 个测试）：CLI 测试进程 cwd 为模块根，直接读取磁盘上的
   `repo/`、`replay/overview.json` 与 `expected/overview.md`，断言同一份清单校验和；
   覆盖默认 generate 页面与 `expected/overview.md` 逐字节一致、干净页 strict/普通 validate
   exit 0、anchor 篡改 exit 6；6 类“links/references/contract 仍通过、仅渲染审计拒绝”的篡改

@@ -17,7 +17,7 @@ moon test -p src/cli -f "*citation acceptance*" --no-parallelize
 
 ```text
 app/usecases: 11 passed, 0 failed
-cli:          8 passed, 0 failed
+cli:          9 passed, 0 failed
 ```
 
 覆盖的端到端断言：
@@ -129,7 +129,7 @@ Get-Content wiki/overview/overview.md
 
 | 验收点 | 断言 | 位置 |
 |---|---|---|
-| AC1 | 页面出现 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`，无裸 evidence id；code/list 有来源行 | app 11 测试 + CLI 8 测试 |
+| AC1 | 页面出现 `[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)`，无裸 evidence id；code/list 有来源行 | app 11 测试 + CLI 9 测试 |
 | AC2 | 成功页 `not_run: []`；旧 Markdown 模型输出被 `malformed-json` 扣留；`--output-format markdown` 在 generate/update 均 exit 2、模型 0 调用、无产物 | app + CLI 测试 |
 | AC4 | 渲染审计拒绝 label 行号错配/缺行号/anchor 错配/删引用/裸 id/伪造引用 | app 直接调用审计 + CLI 审计专属负例 |
 | AC5 | 干净页 strict/普通 validate exit 0；6 类仅审计拒绝的篡改与 anchor 篡改在 strict/普通 validate 均 exit 6 + `error: citation:` | CLI 测试 |

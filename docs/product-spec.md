@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.9（受控基线，替代 v1.8） |
-| 更新日期 | 2026-12-21 |
-| 变更依据 | ADR-001～ADR-032（见 [decisions.md](decisions.md)） |
+| 文档版本 | v1.11（受控基线，替代 v1.10） |
+| 更新日期 | 2026-12-22 |
+| 变更依据 | ADR-001～ADR-034（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.9；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.11；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -187,6 +187,7 @@ wiki/
 - 系统图（C2）由系统按真实证据构造并注入锚定章节：Architecture→架构概览、Module/Layer→定位与职责、Flow→流程概述、Api→接口概览；模型图仅作补充且必须带 `evidence_id`。
 - 文档信号页（Config/Ops/Testing/Glossary/Faq/Coverage/Index）在存在对应信号时生成，不承诺每个仓库都生成固定页数的“术语表/FAQ”。
 - **页面数策略**：默认 `--planning deterministic` 下 `--max-pages auto` 按 eligible 文件数取 10（≤500）/ 18（≤5,000）/ 25（>5,000），硬上限 30。显式 `--planning llm`（ADR-023，opt-in）时，auto 不再使用文件数档位：系统用硬上限 30 约束模型对候选知识单元的选择（显式 `--max-pages <n>` 仍硬约束且夹到 30）；被接受计划持久化到 `.moonwiki/plan.json` 供结构未变的后续运行复用（不含内容大小/价格/预算，仅结构哈希+模型/prompt 版本+决策）；模型失败/截断/无效/预算不足时回退确定性计划并告警（仅取消中止）；`--dry-run` 与无模型调用场景永不调用规划模型（有匹配持久计划时可只读复用预览）。`--max-pages <n>` 可覆盖；少于 6 页输出“内容可能不足”警告。auto 上限触发的规划收缩属于系统选择：发布已规划子集并记录收缩警告/部分报告，不再因未传 `--allow-partial` 退出 4；显式上限收缩仍需 `--allow-partial`；`--dry-run` 预览始终退出 0（参数/配置错误除外）。
+- **混合生成模式（ADR-033，Phase 0–5 已离线实现；默认仍为 `llm`）**：提供 additive `--generator deterministic|hybrid|llm`（默认 `llm` 不变，`--generator llm` 为 kill switch）。`deterministic` 由确定性事实/块编译器生成页面（零模型调用/零网络）；`hybrid` 以确定性层提供结构、事实、引用与逐槽位回退，LLM 只填充受限叙事槽位（每页一次多槽位调用，失败/截断槽位回退确定性底座并记录 `slot_fallback`，回退率达预注册阈值自动降级为确定性并写 warning）；三种模式共用同一 PageIr、模板、渲染、引用审计、契约与发布事务，不新增第二套块 schema，不旁路任何校验；无解析器语言只产通用事实、不伪造符号。非 `llm` 报告 additive 输出 `generation` 与 `pages[].slot_fallback`（不入 report_hash），state additive 写出 `generator`/`slot_schema_version`（llm 字节/哈希不变）。质量优先于性能与成本；任何默认模式切换、协议 token/state schema/发布字节变化或质量/性能/成本宣称均须另有 ADR、受控基线同步与实测证据；真实模型下混合模式的质量/成本/墙钟收益与默认切换仍 `unverified`/未批准。
 - 已知限制：根清单仓库不额外产出独立 Architecture 页；厚包拆页阈值为确定性常量（12/3/4096/2/4，取前 4 组），按一级子目录而非符号簇拆分；thin 阈值可配置（`planner.thin_max_files` 0..8 默认 1、`planner.thin_max_bytes` 4096..65536 默认 4096）；详见 [project-status.md](project-status.md) §5。
 
 ### 5.4 检索索引范围
@@ -298,6 +299,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
 | `--max-pages <n\|auto>` | `auto` | 页面硬上限（≤30）；deterministic auto 按规模取 10/18/25；llm 模式 auto 用 30 硬上限约束模型选择（ADR-023）；auto 收缩发布子集+告警（exit 0），显式上限收缩需 `--allow-partial` |
 | `--planning <deterministic\|llm>` | `deterministic` | 规划模式（ADR-023）：llm 做一次有界编辑规划调用（仅候选 unit_id 选择，候选按上下文窗口≤60、输出≤2048）；失败/截断/无效/预算不足回退确定性并告警；dry-run/无模型不调用；规划用量计入预算与报告 |
+| `--generator <llm\|hybrid\|deterministic>` | `llm` | 生成器模式（ADR-033）：`llm` 整页 PageJson 基线；`hybrid` 确定性底座+受限叙事槽位（每次多槽位调用、失败隔离、预注册自动降级）；`deterministic` 零模型零网络并放宽模型/provider 预检；三模式共用校验/发布门禁，`--generator llm` 可回滚 |
 | `--replan` | 关 | 忽略 `.moonwiki/plan.json`，强制重跑编辑规划（配合 `--planning llm`） |
 | `--max-cost <usd>` / `--max-tokens <n>` | 未设置 | 单次运行硬上限；`--max-cost` 需有效价格表（缺表 exit 2） |
 | `--max-output-tokens <n>` | 契约派生 | 覆盖单页输出预算（256..16384）；自动值由 DocKind 字数×语言+JSON结构开销+余量派生并受已声明 provider 上限约束；能力由可信用户配置 `model.max_output_tokens` 声明 |
@@ -314,7 +316,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--thin-max-files` / `--thin-max-bytes` | 1 / 4096 | thin 包阈值（0..8 / 4096..65536） |
 | `--index <dir>` | `.moonwiki/index` | 索引输出目录 |
 | `--embed` | 关 | v0.1 确定性拒绝（exit 2，ADR-001） |
-| `--dry-run` / `--force` / `--no-cache` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / 传入后关闭用户级模型响应缓存（缓存默认开启，命中不重复计费）/ NDJSON 机器输出 / 关闭状态行 / 详细日志 |
+| `--dry-run` / `--force` / `--no-cache` / `--json` / `--no-progress` / `--verbose` | 关闭 | 计划预估 / 覆盖人工修改与旧协议门 / 传入后同时关闭用户级模型响应缓存与确定性编译缓存（缓存默认开启，命中不重复计费）/ NDJSON 机器输出 / 关闭状态行 / 详细日志 |
 | `--timeout-ms` / `--api-version` / `--deployment` | 默认 | 请求超时与 Azure 部署参数 |
 
 ### 6.3 使用示例
@@ -380,7 +382,7 @@ mw search "请求如何进入 handler" --json
 | 来源 | 允许设置 | 说明 |
 |---|---|---|
 | CLI flags | 全部参数，优先级最高 | 仓库配置不能放宽安全默认值 |
-| 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值 |
+| 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值；`model.max_output_tokens` 声明 provider 真实输出上限（256..16384） |
 | 仓库内 `.moonwiki.toml`（不可信输入） | 安全白名单键（见下） | `provider`/`model`/`base_url`/`api_key_env`/proxy/CA/pricing 等禁止键被忽略并告警；`mw config set` 写入被拒绝（exit 2） |
 | 用户维护价格表 `.moonwiki/pricing.toml`（独立可信文件，可显式 `--pricing-path`） | `[models."<model>"]` 的 `input_usd_per_million` / `output_usd_per_million` | 由 `mw config pricing init/set/list` 管理；仓库 `.moonwiki.toml` 中的 pricing 键永不接受 |
 | 环境变量 | `model.token_env` 指定的模型凭据；`--token-env` / `--source-token-env` 指定的源凭据 | 只在内存使用，不进入 URL、argv、日志、缓存键或报告 |
@@ -536,7 +538,7 @@ output_usd_per_million = 0.0
 `report.json` 至少包含：
 
 - `schema_version`、工具版本、模型、provider、语言、commit/snapshot/commit_reason；
-- 页面计划与实际页面结果（`page_outcomes`、evidence 摘要、失败/扣留原因）；additive `pages.manual_edit_preserved` 记录人工修改被保留的 page id（排序去重，非空时出现；ADR-032）；
+- 页面计划与实际页面结果（`page_outcomes`、evidence 摘要、失败/扣留原因）；additive `pages.manual_edit_preserved` 记录人工修改被保留的 page id（排序去重，非空时出现；ADR-032）；非 `llm` 生成器 additive 输出 `generation`（`generator`/`slot_schema_version`/`deterministic_fact_ratio_bps`/`pages.{generated,slot_fallback,failed,pending}`）与 `pages[].slot_fallback`（排序去重 id，非空时出现；均不入 report_hash，llm 报告字节不变；ADR-033）；
 - 各阶段计时语义（ADR-028）：`report.json` 是确定性内容产物，不含墙钟时间/阶段耗时；真实耗时与逐次调用延迟由带 CLI 注入 `ts` 的事件流及 ledger v2（performance/attempts）提供，`generated_at` 保持确定性占位；
 - token 用量与估算费用、`usage_accounting`（committed/estimated/unknown 及 unknown 尝试统计）；
 - 校验结果（links/references/mermaid/frontmatter/contract 与审计计数）、警告与错误/警告分组；
@@ -650,6 +652,7 @@ output_usd_per_million = 0.0
 - 目标/当前 commit（非 Git 本地快照为 null + `commit_reason`）、`snapshot_id`、`last_complete_commit`、`complete`；
 - 每个页面的状态/provenance：页面身份、`status`、`source_commit`、`last_generated_hash`、`observed_hash`、`generation_fingerprint`、`pending_regeneration`、`deps`、`summary_hash`（additive）；
 - `citation_policy`（mode / output_dir_depth / remote_base 去凭据 / resolved_commit / min_source_citation_ratio_bps）；
+- 可选 `generator`/`slot_schema_version`（仅非 `llm` 生成器写出；非 `llm` 页面生成指纹与 generation_policy_hash 包含 generator 与 slot schema 版本，模式变化按既有指纹/人工修改/`--force` 规则处理；llm state 字节不变；ADR-033）；
 - `index_schema` 等确定性 provenance。
 
 可提交的 state 只含确定性状态，不含绝对路径、Token、代理信息、PID、主机名、锁或 journal；`complete=false` 时不得把 commit 解释为所有页面均来自该 commit；损坏或未来 major 的 state 先报错并给出重建路径，不静默改写。
@@ -669,7 +672,8 @@ output_usd_per_million = 0.0
 ### 11.3 缓存
 
 - **已实现**：远程 Git 来源的 bare 缓存位于当前用户 OS 缓存目录（不在被分析仓库 checkout 内）；本地 Git 批量读取（G-BULK）为每次快照内的内存/对象缓存，非跨运行响应缓存。
-- **已实现（模型响应缓存）**：真实 `generate`/`update`/`update --scope changed` 默认启用用户级模型响应缓存，位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入 `.moonwiki/cache/`）；`--no-cache` 可完全关闭，dry-run 不挂载缓存。实现遵循 architecture §7.3：完整身份键（provider/规范化 endpoint/模型 revision/完整 canonical request/schema/生成参数/脱敏策略与协议版本）、`put-if-absent` 不覆盖冲突、owner-only 权限、缓存根内拒绝 symlink/reparse 路径、缓存内容不可信（反序列化失败/版本不兼容/校验和不符按 miss + 固定 warning 回退）；缓存命中在预算预留前返回且 usage 归零（不重复计费），不改变安全策略、计划、索引算法或覆盖口径。
+- **已实现（模型响应缓存）**：真实 `generate`/`update`/`update --scope changed` 默认启用用户级模型响应缓存，位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入 `.moonwiki/cache/`）；`--no-cache` 可完全关闭，dry-run 不挂载缓存。实现遵循 architecture §7.3：完整身份键（provider/规范化 endpoint/模型 revision/完整 canonical request/schema/生成参数/脱敏策略与协议版本）、`put-if-absent` 不覆盖冲突、owner-only 权限、缓存根内拒绝 symlink/reparse 路径、缓存内容不可信（反序列化失败/版本不兼容/校验和不符按 miss + 固定 warning 回退）；缓存命中在预算预留前返回且 usage 归零（不重复计费），不改变安全策略、计划、索引算法或覆盖口径。hybrid 模式沿用该页面级缓存（完整 messages 变化自动失效），槽位级缓存未启用。
+- **已实现（确定性编译缓存）**：`hybrid`/`deterministic` 对确定性底座编译结果使用独立内容键缓存（`PageFacts` 全字段+语言+槽位/结构/页面协议与键版本，任一变化自动失效；键仅含已净化事实），位于用户 OS 缓存目录 `moonwiki/deterministic-cache`，记录为严格 4 字段 JSON（schema_version/key/payload/checksum，单条上限 16 MiB，owner-only/put-if-absent）；命中后仍以 `PageIr::parse_json` 重解析并走完整 `process_page_output` 门禁；损坏/不兼容/不可用按固定 warning miss 并重新编译（不失败）；`--no-cache` 同时关闭模型缓存与确定性缓存。
 - **未实现（目标，不得在文档/宣传中宣称已启用）**：embedding 缓存（随 v0.2）；向量文件 `vectors.sqlite`。
 - 若后续实现 embedding 缓存，必须与模型缓存同级保护（architecture §7.3 完整身份键、owner-only、损坏回退、不改变计划/索引/覆盖口径）。
 

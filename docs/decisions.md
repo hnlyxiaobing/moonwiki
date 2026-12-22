@@ -1,6 +1,6 @@
 # MoonWiki 决策记录（ADR 摘要）
 
-记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.9 与 [system-architecture.md](system-architecture.md) v2.9（ADR-021/022/023/024/025/027/028/031/032 受控基线；ADR-026 为 ADR-022/012/015 实现校准；ADR-029 为 G-MODEL 并发设计裁决、ADR-030 为 ADR-027/028 缺陷修复，均不改基线版本；ADR-031 为本地 Git commit 传播与修订选择口径、ADR-032 为阶段 3 P1 收敛与边界裁决）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
+记录已经裁决、影响后续开发的设计决定。规范级约束以 [product-spec.md](product-spec.md) v1.11 与 [system-architecture.md](system-architecture.md) v2.11（ADR-021 起受控基线；ADR-022/023/024/025/026/027/028/031/032 已纳入；ADR-033 为混合生成与性能优化路线设计/实施裁决，Phase 0–5 已离线落地；ADR-034 同步 ADR-033 落地状态并收敛文档，基线 v1.10→v1.11 / v2.10→v2.11）为准；现行实现细节见 [wiki-generation-design.md](wiki-generation-design.md)，状态与未验证清单见 [project-status.md](project-status.md)。历史裁决全文可在 Git 历史中查阅。
 
 ## ADR-001：embedding / hybrid 推迟到 v0.2
 
@@ -53,7 +53,7 @@
 
 - **日期**：2026-12-14（v0.1.2 落地）
 - **状态**：已采纳
-- **裁定**：仓库内 `.moonwiki.toml` 仅接受安全白名单字段，拒绝 provider/model/base_url/api_key_env/proxy/CA/pricing 等键（CLI 写入 exit 2，手工写入被忽略并告警）；用户级 `~/.moonwiki/config.toml` 只接受 `model.provider` / `model.model` / `model.base_url` / `model.token_env` 四个键，只保存 token 变量名；模型凭据与源凭据分别由 `--token-env` / `--source-token-env` 指定，只有显式 `--token-env` 才回退为 git 凭据。
+- **裁定**：仓库内 `.moonwiki.toml` 仅接受安全白名单字段，拒绝 provider/model/base_url/api_key_env/proxy/CA/pricing 等键（CLI 写入 exit 2，手工写入被忽略并告警）；用户级 `~/.moonwiki/config.toml` 只接受 `model.provider` / `model.model` / `model.base_url` / `model.token_env`（ADR-022 后新增 `model.max_output_tokens`，共五个键），只保存 token 变量名；模型凭据与源凭据分别由 `--token-env` / `--source-token-env` 指定，只有显式 `--token-env` 才回退为 git 凭据。
 
 ## ADR-007：发布平台三平台矩阵
 
@@ -899,3 +899,37 @@ pub fn validate_rendered_citations(
   6. **厚包拆分**：v0.1 继续使用确定性常量阈值（12/3/4096/2/4，取前 4 组，按一级子目录）；阈值配置化与符号簇拆分留待 v0.2（另立 ADR），不引入未校准配置面。
 - **实现落点**：`src/core/reporting/report.mbt`（`PageReport.manual_edit_preserved` + JSON/校验）、`src/core/reporting/report_test.mbt`、`src/app/usecases/update.mbt`（build_incremental_report 挂接）、`src/app/usecases/update_test.mbt`；文档 `product-spec.md` v1.8→v1.9、`system-architecture.md` v2.8→v2.9、`wiki-generation-design.md`、`project-status.md`、`README.md`、`AGENTS.md`、`docs/README.md`、`docs/development-guide.md`、`.trae/skills/moonwiki-dev/SKILL.md`。
 - **验收与不做**：`moon fmt --check`/`moon check --deny-warn`/全仓测试/`moon run scripts/gate.mbtx` PASS；`manual_edit_preserved` 在核心序列化测试与 update 用例中锁定（默认报告字节不含该键，人工保留时含排序 page id）；不改 `api:spi@v2`/`api:session@v2` 既有签名，不自动读取 origin，不新增破坏性迁移或报告枚举变更，不虚报未实现能力。
+
+## ADR-033：混合生成与性能优化路线——质量优先的确定性事实/块编译器 + LLM 受限叙事槽位（设计/实施裁决；默认与协议不变）
+
+- **日期**：2026-12-22
+- **状态**：已采纳并完成 Phase 0–5 离线实现（实现状态、测试与证据见 [project-status.md](project-status.md) §4 与 [wiki-generation-design.md](wiki-generation-design.md) §5.10–§5.13）；默认仍 `llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1、发布字节与串行模型调用保持不变；不改 `api:spi@v2`；不启用并发；默认切换未批准（条件未满足，需另立 ADR）；真实模型质量/成本/性能收益仍 `unverified`。
+- **背景**：用户放弃 100x 目标，确定质量优先 > 生成性能 > 成本平衡。`benchmarks/real_model_runs.jsonl` 的 15 条记录显示：generate 阶段占总墙钟 91.9%–99.2%（模型延迟主导）；真实失败模式为约 300s 上游断连 `fatal_protocol` 导致整页失败/partial/unknown 记账（自仓 26 页仅写出 2 页、Redis 批次 `cost_capped` 等）；非模型尾部主要成本是 context（4.1–7.4s）与 index export（2.2–6.9s）；基线质量本身未收敛。需在质量优先前提下，以确定性事实层与 LLM 解释能力互补，并先做零模型路径性能优化。
+- **第一性原理**：Wiki 内容分为事实层（包/文件/符号/依赖/入口/配置/测试/覆盖/证据坐标，必须精确）、解释层（职责叙述/流程/取舍/排障/导读，LLM 有增量价值）、呈现与校验层（PageIr/模板/渲染/引用审计/契约/发布，系统唯一）。事实与结构不得交给模型自由生成；解释性内容必须受事实卡、证据白名单与统一门禁约束；模型失败不能让页面无产物。
+- **裁定**：
+  1. **路线采纳**：按 Phase 0–5 分阶段实现（原工作草案的设计约束/实测依据/评测口径已并入 `wiki-generation-design.md` §5.10–§5.13 与 `project-status.md` §4/§6）；新增 additive `--generator deterministic|hybrid|llm`（已离线实现，默认 `llm` 不变）。`deterministic` 为零模型；`hybrid` 为质量优先候选；`llm` 保持现状作为基线与回滚。默认切换须另有 ADR + 受控基线同步 + 旧 state/页面兼容与实测非劣性证据；本 ADR 不预先批准默认切换或协议 token 变化。
+  2. **混合架构**：`PageFacts`（core 纯函数，事实绑定既有 `evidence_id`）→ 确定性块编译器（结构/文件表/符号/依赖/配置/测试/覆盖/引用/系统图/扩展摘录）→ 槽位注册表（仅收敛到实测出现的 DocKind：module/architecture/overview/flow/config/ops/index；`layer/api/testing/glossary/faq` 暂保持 `llm`）→ 每页一次多槽位 LLM 调用（非每槽位一次）→ 合并器生成单个 PageIr → 现有模板/渲染/引用审计/五类校验/契约/发布事务。槽位块只用现有块类型与字段契约单一真源（ADR-024），禁止新增块类型/字段或第二套 schema；运行时强校验（结构、证据白名单、禁止路径/行号/HTML/链接/页面 ID/自造 evidence_id），语义支持度放离线评测。无解析器语言只产通用事实、绝不伪造符号。
+  3. **失败隔离与预算韧性**：模型失败/超时/`fatal_protocol`/预算耗尽时，hybrid 必须发布通过硬门禁的确定性底座并记 `slot_fallback` 警告，不再整页无产物；`cost_capped` 时优先完成已规划页的确定性底座。每次 attempt 仍独立 `reserve→settle/cancel`；失败/取消无 usage 走 `release_unknown`，unknown 口径不变；不得把已消耗 token 记为 0；report additive 区分 `generated`/`slot_fallback`/`failed`/`pending`。
+  4. **分层回退与契约**：核心事实 → 确定性扩展摘录 → LLM 槽位；禁止用占位段落凑字数；`--strict-quality` 已存在并复用，硬门禁/软质量分级口径不变；确定性页必须满足必需章节顺序、TOC、图示/证据、来源数与字数下限（按可用来源缩放）；源码引用占比门禁与引用审计不变；事实卡与确定性块只能从已净化证据构建（`core/context/safety.mbt` 唯一入口），不新增扫描器与口径。
+  5. **两阶段摘要（ADR-018）**：Architecture/Overview 槽位保留已接受 module 页的围栏结构化摘要输入与 DAG 依赖；若后续移除摘要须作为独立实验量化质量退化并纳入评测，未通过不得移除。
+  6. **P0 零模型性能（与混合生成解耦）**：先做共享物化（additive session 入口复用 chunks/BM25，保持 chunk 身份/`chunks.jsonl`/BM25 三文件字节一致，设内存上界与超限回退）、context 先 profile 后优化并保持阶段事件/敏感统计/取消/DAG 语义、按 profile 命中才改线性查找/字符串构建（逐项证明字节/错误码/顺序等价）、发布仅在字节完全一致时跳过写入且保留人工修改 hash/判定/`--force`、Git 缓存/批量读取改造须有 profile 与等价性/规模回归测试。禁止无 profile 的全面改写。
+  7. **P1 LLM 效率**：结构/表格/图/引用由确定性层输出，LLM 仅输出叙事槽位；压缩输入为事实卡+选中证据；沿用页面级模型响应缓存（identity 含完整 messages，提示变化自动失效）；确定性事实/编译缓存需独立失效规则与 `--no-cache` 语义；槽位缓存/增量复用必须先解决 `--scope changed` 依赖映射限制；每页最多 1 次削减槽位重试，槽位失败不整页重跑；不新增超时/中断启发式（实测 300s 失败为上游连接关闭，非本地超时策略可解）。
+  8. **明确不做**：并发（ADR-029 仍 BLOCKED，不新增 `--concurrency`）；紧凑引用渲染/块级锚点等改变已发布字节与 `citation-render@1` 的方案；跨进程缓存共享；跳过/弱化任何校验；默认模式/协议 token/state schema 破坏性变更；新第三方依赖；在 `core` 引入非纯函数。
+  9. **评测与决策**：离线优先（Replay/Fake + 现有 L4 阈值），有限真实模型运行需用户授权 + 预算上限 + ledger 追加；`record_model_run`/ledger schema 扩展必须 additive 且向后兼容；人工盲评为可选、需单独授权、非落地前置，但任何非劣性结论必须预注册阈值与最小样本量；默认切换条件：硬正确性不劣于 `llm`、可读性/理解不劣于 `llm`（预注册阈值内）、失败页/partial 比例显著下降、token/费用与墙钟不劣、每启用槽位 ROI 为正；无实测基线时只标 `unverified`。
+  10. **阶段与门禁**：Phase 0 基线与度量 → Phase 1 P0 零模型性能 → Phase 2 确定性底座影子模式 → Phase 3 混合槽位与失败隔离 → Phase 4 LLM 效率/缓存/增量 → Phase 5 默认切换/清理（需独立 ADR）；每阶段必须 `moon run scripts/gate.mbtx` 通过并不得修改/弱化既有断言。
+- **实现落点（已落地）**：`core:facts`（PageFacts/确定性块编译器/槽位注册表与合并/缓存键）、`core:document`（`GeneratorMode` 与块构造器）、`core:reporting`（`generation` additive 字段）、`app:usecases`（hybrid 多槽位/失败隔离/自动降级/确定性缓存/报告累计）、`api:session`（`with_generator`/state additive 字段/确定性缓存/共享索引物化）、`cli`（`--generator`/缓存挂载）、`platform/local`（确定性缓存根）、`eval`（`deterministic-shadow`/`perf`/`generator-ab` 与离线回归守卫）。
+- **文档与基线同步**：本 ADR 原将计划条款写入 product-spec v1.10 §5.3 与 system-architecture v2.10 §4.4；实现后由 ADR-034 将状态同步为基线 v1.11/v2.11，并同步 `wiki-generation-design.md`、`project-status.md`、`operations-and-release.md`、`README.md`、`AGENTS.md`、`docs/README.md`、`development-guide.md` 与 `moonwiki-dev` 技能。原 `docs/temp/` 工作草案的有效内容已并入长期文档并删除目录；正式状态/证据只维护在 `project-status.md`。
+- **验收与不做**：本轮只做文档与路线裁决，不改源码、不改默认模式/协议 token/state schema、不启用并发；未来各阶段实现须另行提交并通过门禁；不得以计划文档宣称已实现或已达成质量/性能/成本数字。
+
+
+## ADR-034：ADR-033 Phase 0–5 落地后的基线状态同步与文档收敛（product-spec v1.11 / system-architecture v2.11）
+
+- **日期**：2026-12-22
+- **状态**：已采纳并落地；不改变默认生成模式（仍 `llm`）、协议 token、state schema、发布字节或并发策略，不新批准默认切换。
+- **背景**：ADR-033 Phase 0–5 已离线落地（实现与证据见 [project-status.md](project-status.md) §4）；原 `docs/temp/` 临时工作草案中的有效设计约束、实测依据、评测分层/指标、预注册默认切换条件与风险仍需保留；受控基线及入口文档中 ADR-033 仍记为“计划/未实现”，与当前实现状态不一致。
+- **裁定**：
+  1. **基线状态同步**：`product-spec.md` v1.10→v1.11、`system-architecture.md` v2.10→v2.11：将 ADR-033 条款状态同步为“additive `--generator deterministic|hybrid|llm`、混合槽位/失败隔离/自动降级、提示压缩、确定性编译缓存（`--no-cache` 同时禁用两套缓存）、页面级模型缓存复用与离线 A/B/C 评测已离线实现；默认 `llm`、协议 token、state schema v1、发布字节与串行模型调用不变；真实模型质量/成本/墙钟/语义支持度仍 `unverified`；默认切换未批准”；补充 `--generator`、`report.generation`/`pages[].slot_fallback`、state 可选 `generator`/`slot_schema_version` 与确定性缓存契约说明。既有质量/安全不变量与红线不降低。
+  2. **临时文档收敛**：`docs/temp/hybrid-generation-performance-plan.md` 与开发提示词中仍有效的内容（ledger 实测依据、评测分层与指标、预注册默认切换条件、A/B 固定配置纪律、风险与未决项）并入 `wiki-generation-design.md` §5.10–§5.13 与 `project-status.md` §4/§6；删除 `docs/temp/` 目录，不再保留临时工作草案。
+  3. **文档一致性审核**：修正入口/技能/开发/运维文档中的过时描述（ADR-033“未实现”、`docs/temp` 引用、README 的 `update` 参数与 `manual_edit_preserved` 描述、SKILL 的截断/完整性门禁语义、基线版本与 ADR 范围引用），保持单一真源、简洁与准确。
+  4. **默认切换门槛不变**：本 ADR 不批准默认切换；仍需用户明确批准 + 独立 ADR + 基线同步 + 旧 state/页面兼容实测 + 真实模型预注册阈值/最小样本量评测并写入 ledger。
+- **验证与不做**：`moon run scripts/gate.mbtx` PASS；`docs/temp` 临时目录已删除且不再作为现行文档路径被引用，无过时“ADR-033 未实现”描述；不修改源码、默认模式、协议/state schema 或发布字节。

@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.9（受控基线，替代 v2.8） |
+| 文档版本 | v2.11（受控基线，替代 v2.10） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
-| 日期 | 2026-12-21 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.9 |
+| 日期 | 2026-12-22 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.11 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-032（见 [decisions.md](decisions.md)） |
+| 变更依据 | ADR-001～ADR-034（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -36,7 +36,7 @@ v1.0 的方向正确：本地单二进制、确定性页面计划、结构化页
 | P0 | 模型只能返回 `evidence_id`，系统映射真实路径与行号 | 已实现（唯一 PageJson 协议 + 严格解析 + 渲染/审计，ADR-010） |
 | P0 | 增量以旧/新快照清单与页面生成指纹为准，Git diff 仅作加速 | 已实现（state fingerprint/manifest 比较） |
 | P0 | “完整发布 / 显式部分发布”两种自洽状态 | 已实现（发布事务、`complete`、`partial`、state terminal marker） |
-| P0 | 缓存移出不可信 checkout，使用 owner-only 权限和完整身份键 | **已实现（模型响应缓存）/部分实现（embedding）**：git bare 缓存与模型响应缓存均位于用户 OS 缓存目录并遵守 §7.3（模型缓存默认开启，`--no-cache` 可关闭，含完整身份键/owner-only/损坏回退）；embedding 缓存随 v0.2，仍未实现 |
+| P0 | 缓存移出不可信 checkout，使用 owner-only 权限和完整身份键 | **已实现（模型响应缓存 + 确定性编译缓存）/部分实现（embedding）**：git bare 缓存、模型响应缓存与确定性编译缓存均位于用户 OS 缓存目录并遵守 §7.3（默认开启，`--no-cache` 同时关闭两套缓存，含完整身份/内容键、owner-only、损坏回退）；embedding 缓存随 v0.2，仍未实现 |
 | P1 | 收敛为 3 个依赖区、4 类公共扩展边界 | 已实现（`scripts/audit_deps.mbtx` 机械校验） |
 | P1 | 显式 `Session` 持有运行时和适配器，无每次调用启动运行时/全局单例 | 已实现（`api/session`） |
 | P1 | 评测显式注入/捕获 `--json`，移除生产评测后门 | 已实现（`eval` 不被产品二进制依赖；无评测专用环境变量） |
@@ -198,6 +198,17 @@ src/
 - `close` 幂等：停止新工作、取消在途工作、等待资源回收；禁止在已关闭 Session 上启动操作。
 - 同一 workspace 同时只允许一个写操作（OS 锁）；不同 workspace 可并发，但不承诺跨进程共享预算或 provider 限流。
 
+### 4.4 混合生成与性能优化（ADR-033 Phase 0–5 已离线实现，默认仍 `llm`）
+
+- **总体排序与当前状态**：质量优先 > 生成性能 > 成本平衡。Phase 0–5 已离线实现（证据见 [project-status.md](project-status.md) §4 与 [wiki-generation-design.md](wiki-generation-design.md) §5.10–§5.13）；默认仍 `llm`，协议 token `page-json@1+citation-render@1+structure@2`、state schema v1、发布字节与串行模型调用不变，不启用并发（ADR-029 仍 BLOCKED）；真实模型收益与默认切换 `unverified`/未批准（默认切换需独立 ADR）。
+- **生成器模式与混合分层**：additive `--generator llm|hybrid|deterministic`（默认 `llm`，`--generator llm` 为 kill switch）。`hybrid` 由确定性层从已净化证据构建 `PageFacts` 与确定性块（结构、文件/符号/依赖/配置/测试/覆盖/引用与系统图），LLM 只在受限叙事槽位输出既有块类型；系统合并为单个 PageIr 后统一走现有模板、渲染、引用审计、五类校验、契约与发布事务。禁止新增第二套块 schema，禁止旁路校验；无解析器语言只输出通用事实、不伪造符号。
+- **调用与失败隔离**：每页一次多槽位 LLM 调用（不是每槽位一次），逐槽位严格解析；非法/缺证据/截断槽位回退确定性块；响应截断最多 1 次削减槽位重试（独立 reserve/settle）；模型失败/超时/预算耗尽时发布通过硬门禁的确定性底座并记录 `slot_fallback`/warning（不整页重跑）；回退率达预注册阈值（≥4 页且 ≥5000 bps）自动降级为确定性并写 warning（不静默）；取消传播；unknown 记账不变；不允许把已消耗 token 记为 0。
+- **回退与契约**：确定性核心块 → 确定性扩展摘录 → LLM 槽位；占位段落不得用于凑字数；`--strict-quality`、硬门禁/软质量分级、源码引用占比与引用审计口径保持不变；支持槽位/确定性页通过既有 `process_page_output` 全门禁（非 strict 下完整性不足为 advisory，strict 阻断）。
+- **两阶段摘要（ADR-018）**：Architecture/Overview 槽位保留已接受 module 页的围栏结构化摘要输入与 DAG 依赖；移除摘要需独立实验与质量评测。
+- **输入压缩、缓存与度量**：hybrid 提示 fenced 证据有界（12 项/16,000 字符，白名单仅展示 id）；页面级模型缓存沿用（完整 messages identity）；确定性编译缓存独立内容键+严格记录+损坏 warning miss 重编译，`--no-cache` 同时关闭两套缓存；槽位级缓存/增量槽位复用因 `--scope changed` 依赖映射限制未启用；report additive `generation`（含确定性块占比 `deterministic_fact_ratio_bps`）与 `pages[].slot_fallback`（仅非 llm，不入 report_hash）；state additive `generator`/`slot_schema_version`（仅非 llm）。
+- **P0/P1 性能落地**：P0 已落地共享物化（additive session 入口复用 chunks/BM25、内存上界与回退、索引字节一致）、context 索引化/profile 驱动优化、字节等价发布写入跳过（保留人工修改检测/hash/`--force`）；所有优化有字节/错误码/顺序等价性与规模回归测试，禁止无 profile 的全面改写。
+- **评测与阶段**：Phase 0–5 已离线完成（固定夹具、`src/eval --mode perf` / `deterministic-shadow` / `generator-ab`、离线回归守卫）；评测分层/指标/预注册默认切换条件/风险见设计 §5.13；真实模型运行需授权+预算上限+ledger 追加；所有质量/性能/成本目标未实测前均 `unverified`。
+
 ---
 
 ## 5. 核心数据与接口契约
@@ -342,9 +353,9 @@ ProgressSink / CancellationToken:
 | `wiki/*.md` | 树形路径页面（`overview/`、`architecture/`、`layers/`、`flows/`、`api/`、`modules/`、`index/other-modules/`、信号页等）；frontmatter 固定 9 字段（title/slug/order/generated_at/commit/model/language/confidence/sources）；`generated_at` 当前为确定性占位 `1970-01-01T00:00:00Z`，`commit` 无 commit 快照写 `local-directory-no-commit` |
 | `wiki/SUMMARY.md`、`wiki.md`、目录索引页 | 均由同一 PagePlan 和已接受 IR 生成；`wiki.md` 仅 `--single-file`；单文件保留目录、全部已接受页面、图与引用 |
 | `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令 |
-| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence/`pages.manual_edit_preserved`（ADR-032）、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
+| `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence/`pages.manual_edit_preserved`（ADR-032）、`generation` 与 `pages[].slot_fallback`（仅非 llm 生成器，additive、不入 report_hash；ADR-033）、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
 | `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（当前为优先级代理）、budget_pages、contracted |
-| `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；只含可安全提交的确定性状态 |
+| `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；非 llm 可选 `generator`/`slot_schema_version`（ADR-033）；只含可安全提交的确定性状态 |
 | `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
 | `index/chunks.jsonl`、`index/manifest.json` | chunks 行含 schema_version、id、path、start/end_line、language、kind、heading_path、content_hash、text；manifest 含 schema_version、去凭据 repo_url、commit、generated_at、统计、languages、index_mode、complete、bm25_index、skipped/commit_reason |
 | `index/bm25/` | 私有确定性格式（manifest/docs/postings），可演进；公共 JSONL/manifest 兼容承诺不变；随发布事务原子写入 |
@@ -456,6 +467,7 @@ flowchart LR
 
 - 可提交的 state 只含确定性 provenance 和页面状态，不含绝对路径、Token、代理信息、PID、主机名、锁或 journal。
 - 逐页可选 `compact_min_chars`（ADR-027）记录 compact 输出预算下确实降低的完整性下限；仅在实际降低时写出，正常/旧 state 字节不变。`mw validate --strict` 读取该字段并按同一公式夹紧后复用，缺失时按完整契约。
+- 非 `llm` 生成器可选 `generator`/`slot_schema_version`（ADR-033）仅在 hybrid/deterministic 时写出，并纳入非 llm 的页面生成指纹与 generation_policy_hash（模式切换按既有指纹/人工修改/`--force` 规则处理）；llm state 字节不变，schema 版本仍为 v1。
 - `complete=false` 时，`commit` 不得被解释为“所有页面均来自该 commit”；每页 `source_commit/status` 才是事实。
 - 损坏或未来 major 的 state 不得被静默改写；先报错并提供重建路径；旧 state 缺 `citation_policy` 时按形状推断回退并 warning，混合/不可重建 fail closed。
 
@@ -481,12 +493,13 @@ flowchart LR
 | 缓存 | 当前状态 | 完整身份键/安全要求（实现时必须满足） |
 |---|---|---|
 | 仓库/bare 快照 | **已实现**：远程 git bare 缓存位于当前用户 OS 缓存目录（不在不可信 checkout 内） | 去凭据 canonical source + commit + 获取策略；owner-only；完整性校验；损坏重建；拒绝链接跨缓存根 |
-| 模型响应 | **已实现**：用户 OS 缓存目录；`generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭；dry-run 不挂载；实现细节见 wiki-generation-design §5.7 与 project-status | provider + endpoint 身份 + 模型/revision + 完整 canonical request + schema + 生成参数 + 脱敏策略版本；`put-if-absent`；冲突不覆盖并记录；不假定同键响应语义等价 |
+| 模型响应 | **已实现**：用户 OS 缓存目录；`generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭；dry-run 不挂载；hybrid 沿用页面级复用（完整 messages 变化自动失效），槽位级缓存未启用；实现细节见 wiki-generation-design §5.7/§5.12 与 project-status | provider + endpoint 身份 + 模型/revision + 完整 canonical request + schema + 生成参数 + 脱敏策略版本；`put-if-absent`；冲突不覆盖并记录；不假定同键响应语义等价 |
+| 确定性编译 | **已实现**（ADR-033 Phase 4）：用户 OS 缓存目录 `moonwiki/deterministic-cache`，仅 hybrid/deterministic 使用；`--no-cache` 同时关闭；独立内容键（PageFacts 全字段+语言+协议/键版本）；严格 4 字段 JSON 记录（schema_version/key/payload/checksum，单条上限 16 MiB，owner-only/put-if-absent）；命中仍重解析 PageIr 并走完整门禁；损坏/不兼容 warning miss 并重编译 | 键只含已净化事实/无凭据/时钟/run id；内容不可信；prepare/read/write 复用 owner-only 存储机制 |
 | embedding | **未实现**（随 embedding v0.2） | provider/endpoint + 模型/revision + 维度 + 规范化内容 hash + schema；与模型缓存同级保护 |
 
 - endpoint 身份包含规范化 scheme/host/port/base path，不含 userinfo、Token 或敏感 query。
 - 缓存可能含私有代码与模型响应，物理位置在用户 OS 缓存目录；Unix 使用 owner-only 目录/文件权限，Windows 使用当前用户 ACL；拒绝通过链接跨越缓存根。
-- 缓存只是优化：删除缓存可改变模型正文和延迟，但不得改变安全策略、计划、索引算法或覆盖口径；缓存命中不重复计费；反序列化失败/版本不兼容按 miss/警告处理，不执行其中内容。
+- 缓存只是优化：删除缓存可改变模型正文和延迟，但不得改变安全策略、计划、索引算法或覆盖口径；缓存命中不重复计费；反序列化失败/版本不兼容/校验和不符按 miss/固定 warning 处理，不执行其中内容。确定性缓存条目为 `{"schema_version":1,"key":...,"payload":<严格 PageIr JSON>,"checksum":...}`；`--no-cache` 同时禁用模型响应缓存与确定性编译缓存。
 
 ---
 
@@ -502,6 +515,7 @@ flowchart LR
 | 重试 | 仅 429、可重试 5xx、超时等按分类重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置错误不重试 | 已实现（`app/runner/retry`） |
 | 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或 compact 重试一次；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/ADR-024/ADR-027，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
+| 生成器模式 | `--generator llm|hybrid|deterministic`：hybrid 每页一次多槽位调用、逐槽位解析/回退、失败隔离、最多 1 次削减槽位重试、≥4 页且回退率 ≥5000 bps 自动降级确定性并写 warning；deterministic 零模型零预算零网络；`--generator llm` kill switch；三模式共享 PageIr/模板/渲染/审计/契约/发布 | 已离线实现（ADR-033 Phase 0–5，默认仍 `llm`）；真实模型质量/成本/墙钟与默认切换 `unverified`/未批准 |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
 | 总预算 | 单次运行预算包含生成与 embedding 各次尝试；embedding 当前未启用 | per-run ledger 无全局单例；**不跨 update 累计**（后续优化） |
 | 降级 | embedding 失败可降级 BM25；语言解析失败降级目录图并标低置信度；图失败降级文字；引用失败不能降级为无引用事实页 | 引用/图降级已实现；embedding 未启用 |
@@ -524,6 +538,7 @@ flowchart LR
 | 资源 | RSS、磁盘、文件数 | M 档峰值 ≤2 GiB；拒绝/降级有原因 | 未实测 |
 | 成本 | token、估算费用、缓存、重试 | 每次尝试可归因；预算超出量按本地估算为 0 | `usage_accounting` 已实现；真实计费未验证 |
 | 可靠性 | 页面失败率、恢复率、崩溃恢复 | 部分发布全部可校验；kill/磁盘满/锁冲突测试无损坏状态 | 离线测试覆盖；真实故障矩阵未验证 |
+| 生成器/缓存 | 确定性事实占比、槽位回退、缓存命中 | `report.generation.deterministic_fact_ratio_bps`、`pages[].slot_fallback`、`model_cache_hits`/`det_cache_hits`（不入 report_hash）；`--mode generator-ab` 离线回归守卫 | additive 字段已实现；离线合成代理已测；真实模型收益 `unverified` |
 | 安全 | 凭据、路径、注入、越权网络 | 恶意夹具命中与阻断；秘密零落盘/零日志 | 离线恶意夹具覆盖；真实网络未验证 |
 
 ### 8.3 性能目标和同口径对比门禁
@@ -613,7 +628,7 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：v0.1 发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | 离线交付物/0.1.8 mooncakes 已发布（2026-12-21，checksum `32a0782777706d3f609956cc274c1cd2e09590744928e688037aefa8517f025e`）；**验收门禁未闭环**：真实 3 仓库基准/质量报告未执行，v0.1.8 tag 与三平台 GitHub Release 已发布（2026-12-21，run 50751211330 全部成功；ADR-022/023/024 已随 0.1.8 发布但真实基准未验证） |
+| M4：v0.1 发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | 离线交付物/0.1.9 mooncakes 与三平台 GitHub Release 已发布（2026-12-21，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`，release.yml run 50858414020）；**验收门禁未闭环**：真实 3 仓库基准/质量报告未执行；当前源码含未发布的 ADR-032/033 Phase 0–5 离线实现（默认仍 llm），真实基准仍未验证 |
 | M5：后续演进 | VS Code 插件、可选 embedding、更多 provider、解析增强；再评估 MCP/多仓库 | 未开始（仅部分适配器脚手架） |
 
 ---
@@ -631,10 +646,10 @@ flowchart LR
 | 五类 Mermaid 与失败回退、系统图 | 安全 AST、确定性序列化、C2 系统图 | 离线覆盖；官方 parse 对拍/真实误报未验证 |
 | update、人工保护、无变化 0 调用 | manifest/fingerprint、pending、发布事务 | AC-4 离线覆盖；真实模型更新时间 `unverified` |
 | dry-run、token/cost 上限、部分输出 | 统一计划、BudgetLedger、部分发布 | AC-5 离线覆盖；真实计费 `unverified` |
-| BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；embedding/hybrid v0.2 |
+| BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；embedding/向量混合检索 v0.2（生成器 hybrid 模式已离线实现，ADR-033） |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
-| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.1.8 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify 通过），macOS arm64 本地人工复核待做 |
+| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.1.9 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify 通过），macOS arm64 本地人工复核待做 |
 | 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified` |
 | VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 未实现（v0.2） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |
@@ -678,7 +693,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.9 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
+仍开放的产品/实现裁决见 product-spec v1.11 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 并发、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
 
 ---
 

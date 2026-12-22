@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: docs
-title: MoonWiki 受控文档基线（产品规格/架构/生成设计/状态与 ADR）
+title: MoonWiki 受控文档基线（产品/架构/生成设计/状态/决策/运维）
 scope:
     - docs/
 source_files: []

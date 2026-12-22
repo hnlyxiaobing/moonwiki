@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: benchmarks
-title: MoonBit 微基准套件（模型/检索/审计）
+title: MoonWiki 基准套件与真实模型运行记录
 scope:
     - benchmarks/
 source_files: []

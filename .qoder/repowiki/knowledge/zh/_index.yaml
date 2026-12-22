@@ -3,11 +3,11 @@ schema_version: 1
 locale: zh-CN
 branch: main
 nodes_managed: true
-exported_at: "2026-12-21T08:16:24Z"
+exported_at: "2026-12-22T23:31:00Z"
 modules:
     "":
-        dir_name: MoonWiki 仓库根（单一 MoonBit 包与跨子模块契约编排）
-        title: MoonWiki 仓库根（单一 MoonBit 包与跨子模块契约编排）
+        dir_name: MoonWiki 仓库根（moon.mod 装配与跨子模块契约）
+        title: MoonWiki 仓库根（moon.mod 装配与跨子模块契约）
         scope:
             - README.md
             - AGENTS.md
@@ -23,8 +23,8 @@ modules:
         depends_on: []
         related_to: []
     benchmarks:
-        dir_name: MoonBit 微基准套件（模型_检索_审计）
-        title: MoonBit 微基准套件（模型/检索/审计）
+        dir_name: MoonWiki 基准套件与真实模型运行记录
+        title: MoonWiki 基准套件与真实模型运行记录
         scope:
             - benchmarks/
         source_files: []
@@ -33,8 +33,8 @@ modules:
         related_to:
             - path: scripts
     docs:
-        dir_name: MoonWiki 受控文档基线（产品规格_架构_生成设计_状态与 ADR）
-        title: MoonWiki 受控文档基线（产品规格/架构/生成设计/状态与 ADR）
+        dir_name: MoonWiki 受控文档基线（产品_架构_生成设计_状态_决策_运维）
+        title: MoonWiki 受控文档基线（产品/架构/生成设计/状态/决策/运维）
         scope:
             - docs/
         source_files: []
@@ -43,8 +43,8 @@ modules:
         related_to:
             - path: scripts
     scripts:
-        dir_name: 仓库级辅助脚本与离线验收夹具
-        title: 仓库级辅助脚本与离线验收夹具
+        dir_name: 仓库级 MoonBit 辅助脚本与基准夹具
+        title: 仓库级 MoonBit 辅助脚本与基准夹具
         scope:
             - scripts/
         source_files: []

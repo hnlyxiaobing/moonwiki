@@ -24,6 +24,7 @@ import {
 //     [--max-tokens-cap <n>] [--max-output-tokens <n>]
 //     [--provider-max-output-tokens <n|unknown>]
 //     [--cache <enabled|disabled|unknown>] [--planning <deterministic|llm>]
+//     [--concurrency <1..4>]
 //     [--strict-quality <true|false>] [--source-links <relative|none|remote>]
 //     [--session-cap-tokens <n>] [--session-spent-before-tokens <n>]
 //     [--session-spent-after-tokens <n>] [--note <text>]...
@@ -1232,6 +1233,7 @@ async fn main {
         None => "deterministic"
       }
   }
+  let concurrency = parse_i64_opt(option_opt(opts, "--concurrency"))
   let source_links = option_or(opts, "--source-links", citation_mode)
   let cache = option_or(opts, "--cache", "unknown")
   let strict_quality = parse_bool_opt(option_opt(opts, "--strict-quality"))
@@ -1485,6 +1487,7 @@ async fn main {
         ("base_url", jopt_str(option_opt(opts, "--base-url"))),
         ("language", js(jstr_or(report, "language", "unknown"))),
         ("planning", js(planning)),
+        ("concurrency", jopt_int(concurrency)),
         ("max_tokens_cap", jopt_int(max_tokens_cap)),
         ("max_output_tokens_requested", jopt_int(max_output_tokens_requested)),
         ("provider_max_output_tokens", jopt_int(provider_max_output_tokens)),

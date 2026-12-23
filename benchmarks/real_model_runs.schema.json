@@ -116,6 +116,7 @@
         "base_url": { "type": ["string", "null"], "description": "Credential-free canonical provider endpoint from operator metadata; null when not supplied." },
         "language": { "type": "string", "description": "Output language used by the run (zh, en, ...)." },
         "planning": { "type": "string", "enum": ["deterministic", "llm"], "description": "Editing-planning mode. llm is explicit opt-in; deterministic is the default." },
+        "concurrency": { "type": ["integer", "null"], "minimum": 1, "maximum": 4, "description": "Effective model-page concurrency (ADR-038): 1 is serial and the default; 2..4 opt-in native workers. Optional additive field; old records omit it." },
         "max_tokens_cap": { "type": ["integer", "null"], "minimum": 0, "description": "Per-run --max-tokens cap supplied to the CLI; null when not supplied. The actual run budget may be a remaining-session cap." },
         "max_output_tokens_requested": { "type": ["integer", "null"], "minimum": 0, "description": "Explicit --max-output-tokens override in effect; null means contract-derived output budget. Must be 256..16384 when present." },
         "provider_max_output_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "Declared provider output capability in effect; null means unknown/not declared (provider capability 0)." },

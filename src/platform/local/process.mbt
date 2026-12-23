@@ -213,7 +213,7 @@ pub fn run_process_batch(
     @async.with_task_group(fn(group) {
       let mut slot = 0
       while slot < slots {
-        group.spawn_bg(no_wait=true, async fn() {
+        group.spawn_bg(async fn() {
           let mut running = true
           while running {
             if is_cancelled() {

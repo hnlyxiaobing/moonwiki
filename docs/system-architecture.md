@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.13（受控基线，替代 v2.12） |
+| 文档版本 | v2.14（受控基线，替代 v2.13） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-22 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.13 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.14 |
 | 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-038（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；真实模型并发未验证） |
+| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -192,7 +192,7 @@ src/
 ### 4.3 运行时与 `Session`
 
 - 单进程、原生单二进制；`preferred_target = native`，不以 stable llvm 为默认前提；`moonbitlang/core/async` 用于 `platform/local` 的 HTTP/TLS/FS 桥接（同步桥只允许从同步上下文调用）。
-- **模型调用默认串行，opt-in 多进程并发（ADR-029/038）**：默认 `--concurrency 1` 保持串行路径与字节/事件顺序；opt-in `--concurrency N`（上限 4，仅 `llm` 生成器）把同 rank ready 的模型页任务交给内部原生 worker 进程（`mw __worker`），父进程保持计划/DAG/预算账本/事件 seq/发布事务/state 权威；worker 只运行既有同步 provider/HTTP 桥，不共享父进程事件循环或内存状态，从结构上避免 Windows async 嵌套 fail-fast；凭据仅经继承环境变量与 stdin/stdout 协议传递，不进 argv/文件/日志/缓存/报告；每尝试前父进程 reserve、返回后 settle、崩溃/超时/取消/缺失响应 release_unknown，失败隔离且默认不重派；`hybrid`/`deterministic`/编辑规划不进入并发。真实模型并发对照与吞吐收益仍 `unverified`。
+- **模型调用默认串行，opt-in 多进程并发（ADR-029/038）**：默认 `--concurrency 1` 保持串行路径与字节/事件顺序；opt-in `--concurrency N`（上限 4，仅 `llm` 生成器）把同 rank ready 的模型页任务交给内部原生 worker 进程（`mw __worker`），父进程保持计划/DAG/预算账本/事件 seq/发布事务/state 权威；worker 只运行既有同步 provider/HTTP 桥，不共享父进程事件循环或内存状态，从结构上避免 Windows async 嵌套 fail-fast；凭据仅经继承环境变量与 stdin/stdout 协议传递，不进 argv/文件/日志/缓存/报告；每尝试前父进程 reserve、返回后 settle、崩溃/超时/取消/缺失响应 release_unknown，失败隔离且默认不重派；`hybrid`/`deterministic`/编辑规划不进入并发。Windows 本地 mock HTTP 实机回归已验证真实 `mw` 父进程与 `mw __worker` 子进程多 worker 同步 HTTP 桥；授权真实模型单样本对照（`glm-5.3-flash`，`--concurrency 1/2/4`）已验证基本吞吐趋势与预算记账（ADR-039），多模型/多仓/更高并发统计与真实外网故障边界仍 `unverified`，默认仍 1。
 - 每个 `Session` 显式拥有运行时、配置和 provider；每次运行独立拥有 `BudgetLedger`、取消域和事件序列；无全局可变单例。当前 per-run ledger 不跨 `update` 累计。
 - 同步公共门面复用 Session 运行时，不每次调用启动运行时。
 - `close` 幂等：停止新工作、取消在途工作、等待资源回收；禁止在已关闭 Session 上启动操作。
@@ -509,7 +509,7 @@ flowchart LR
 
 | 控制 | 契约 | 当前状态 |
 |---|---|---|
-| 调度/并发 | PageSpec DAG；默认模型并发 1（串行、字节/事件顺序不变）；opt-in `--concurrency N` 上限 4（仅 llm），同 rank ready 页由原生隔离 worker 执行同步 provider/HTTP 桥；父进程拥有计划/DAG/预算/事件/发布权威，结果按 Plan 顺序确定性归并；磁盘枚举/Git 独立上限保留 | 已实现（ADR-029/038，离线 Fake/Replay 契约验证）；真实模型并发对照、收益与 Windows 实机 worker 回归 `unverified` |
+| 调度/并发 | PageSpec DAG；默认模型并发 1（串行、字节/事件顺序不变）；opt-in `--concurrency N` 上限 4（仅 llm），同 rank ready 页由原生隔离 worker 执行同步 provider/HTTP 桥；父进程拥有计划/DAG/预算/事件/发布权威，结果按 Plan 顺序确定性归并；磁盘枚举/Git 独立上限保留 | 已实现（ADR-029/038，离线 Fake/Replay 契约验证）；Windows 本地 mock HTTP 实机 worker 回归与授权真实模型单样本 1/2/4 对照已完成（ADR-039）；多模型/多仓/更高并发统计与外部故障边界 `unverified` |
 | 背压 | 文件、chunk、HTTP、事件使用有界队列；不无上限常驻内存 | 契约保留；大仓库驻留内存未实测 |
 | 超时 | 连接/TLS 默认 15000 ms；响应/头/生成默认 300000 ms；`--timeout-ms` > 用户配置 `model.response_timeout_ms` > 默认；启动行输出 effective timeout/模型画像，短于推荐时预检告警 | 已实现（ADR-037，platform/local 两阶段 deadline + 纯模型画像；真实网络/模型表现 unverified） |
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留；模型 attempt 预留按实际 prompt chars/4+64+请求输出上限，不直接取 planner 整包字节估算（ADR-037） | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0；并发在途预留之和受 `--max-tokens/--max-cost` 约束，worker 崩溃/超时/取消同样记 unknown（ADR-038） |
@@ -694,7 +694,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.13 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 真实并发对照/收益、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
+仍开放的产品/实现裁决见 product-spec v1.14 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
 
 ---
 

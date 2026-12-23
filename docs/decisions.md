@@ -1,4 +1,4 @@
-# MoonWiki 决策索引（ADR-001～038）
+# MoonWiki 决策索引（ADR-001～039）
 
 一行一条；细节查 Git 历史（`git log -- docs/decisions.md`）。新决策只追加一行。
 
@@ -40,3 +40,4 @@
 - 036 工作文档与流程精简（2026-12-22）：除保留原文的 `product-spec.md`/`system-architecture.md`（受控基线，变更仍按 021）与 `moonwiki-application.md`（历史申报不改）外，其余项目文档压缩到约 1/10（合计 <80KB）并保持单一入口/真源；其余文档不维护版本号/多文档同步仪式，过程记录交给 Git；流程改为最小范围+风险评审+唯一门禁，其余重大不可逆决策一行追加本文件；红线/安全/契约冻结不变。
 - 037 生成可靠性（2026-12-22）：响应/生成超时默认 300000 ms、连接/TLS 超时 15000 ms；用户级可信配置新增 additive 键 `model.response_timeout_ms`（1..=600000，优先级 CLI `--timeout-ms` > 用户配置 > 默认）；纯模型画像覆盖 `doubao-seed-2.1-pro`（slow，~300s 上游断连/输出可能超发）、`deepseek-v4.1-flash-1214`（unverified 安全默认）与未知模型并在启动行输出 effective timeout/profile、过短时预检告警；本地 deadline 超时不再原样重试（provider 408/429/5xx 保持退避重试），连续 3 次同类本地超时/协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警；模型 attempt 预算预留改为实际 prompt 字符数/4+请求输出上限+64 安全余量（planner 整包字节估算仅保留为规划代理，不直接作为 attempt reserve）；不启用并发 `--concurrency`、不切换默认生成器（仍 `llm`）。真实模型表现仍未验证，需另行授权与预算复测。
 - 038 原生多进程并发落地（2026-12-22，ADR-029 实现）：`generate`/`update` 新增 opt-in `--concurrency <n>`（默认 1 串行且字节/事件顺序不变；2..4 启用、>4 夹到 4、非法/≤0 exit 2；仅 llm 生成器，合成/确定性/编辑规划仍父进程串行）；父进程保持计划/DAG/预算账本/事件 seq/发布事务与 state 权威，每批在途任务前 reserve、返回 usage 后 settle、崩溃/超时/取消/缺失响应 release_unknown；worker 为内部 `mw __worker` 独立原生进程，只运行同步 provider/HTTP 桥，凭据仅经继承环境变量/管道传递且不进 argv/JSON/文件/日志/缓存/报告；同 rank ready 页确定性归并，页面/报告/state/预算与串行等价并覆盖离线 Fake/Replay 失败/取消回归；默认仍 `llm` + 串行，真实模型并发对照/吞吐收益与 Windows 实机多 worker 回归未验证（不宣称收益），任何回归可回退 `--concurrency 1`。
+- 039 并发授权验证（2026-12-22）：Windows 本地 loopback mock HTTP 实机回归通过（真实 `mw.exe` 父进程 + 真实 `mw __worker` 子进程，`--concurrency 1/2/4` 最大在途 HTTP=1/2/3，report/state/wiki 字节一致，继承凭据到达；修复 `run_process_batch` slot 使用 `no_wait=true` 提前取消的真实缺陷并加白盒回归）；授权真实模型（当前配置 `glm-5.3-flash`，三包夹具，en，`--no-cache`，`max_output_tokens=16384`，单样本）：c1 3/4 accepted/85,601 tokens/1066.9s、c2 4/4/72,763/743.7s、c4 4/4/74,910/580.2s（相对 c1 墙钟 -30.3%/-45.6%，单样本非统计结论，默认仍 `--concurrency 1`）；含 8192 探索运行共消耗 403,874/500,000 tokens 并追加 ledger；真实运行输出/哈希非确定，多模型/多仓/更高并发统计与真实外网 timeout/cancel 故障仍未验证。

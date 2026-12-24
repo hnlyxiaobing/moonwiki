@@ -274,9 +274,8 @@ fn document_signal_pages(
       Some(root) =>
         match @graph.PackagePath::parse(root) {
           Ok(package_root) => {
-            let token_estimate = estimate_tokens(
-              snapshot,
-              package_root,
+            let token_estimate = estimate_bounded_page_tokens(
+              bytes_in_root(snapshot, package_root),
               ReferencedPackage,
               bytes_per_token,
             )

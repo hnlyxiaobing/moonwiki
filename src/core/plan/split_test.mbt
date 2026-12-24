@@ -545,3 +545,51 @@ test "thin thresholds default unchanged and configurable" {
     msg="configured byte threshold makes bigfile thin",
   )
 }
+
+///|
+test "split child token estimates reflect bounded context scope not whole package bytes" {
+  let entries : Array[(String, Int32)] = [
+    ("moon.mod", 30),
+    ("moon.pkg", 20),
+    ("README.md", 100),
+    ("packages/thick/moon.pkg", 20),
+    ("packages/thick/README.md", 80),
+  ]
+  for seg in ["alpha", "beta", "gamma", "delta"] {
+    for idx in 1..<=3 {
+      entries.push(
+        ("packages/thick/" + seg + "/f" + idx.to_string() + ".mbt", 60_000),
+      )
+    }
+  }
+  let result = split_plan(
+    entries,
+    split_manifests_with_thick(),
+    split_identity_input,
+    @plan.BudgetLimit::unlimited(),
+  )
+  let mut parent_seen = false
+  let mut child_count = 0
+  for page in result.pages() {
+    if page.included() &&
+      page.package_root().to_string() == "packages/thick" &&
+      !page.is_split_child() {
+      parent_seen = true
+      assert_true(
+        page.token_estimate() <= 20_000L,
+        msg="parent estimate bounded by context cap, got " +
+          page.token_estimate().to_string(),
+      )
+    }
+    if page.included() && page.is_split_child() {
+      child_count = child_count + 1
+      assert_true(
+        page.token_estimate() > 0L && page.token_estimate() <= 20_000L,
+        msg="child estimate bounded by own context cap, got " +
+          page.token_estimate().to_string(),
+      )
+    }
+  }
+  assert_true(parent_seen, msg="thick parent page present")
+  assert_eq(child_count, 4, msg="four split children planned")
+}

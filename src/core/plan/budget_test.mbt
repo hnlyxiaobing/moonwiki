@@ -203,3 +203,36 @@ test "estimate_attempt_reserve_tokens: large package proxy does not equal prompt
     Err(e) => assert_true(false, msg=e.message())
   }
 }
+
+///|
+test "estimate_bounded_page_tokens caps evidence at selector character budget" {
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(1_001_764L, @plan.CorePackage, 4.0),
+    10_000L,
+  )
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(1_001_764L, @plan.Architecture, 4.0),
+    18_000L,
+  )
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(1_000_000L, @plan.Entry, 4.0),
+    13_000L,
+  )
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(120L, @plan.Architecture, 2.0),
+    90L,
+  )
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(120L, @plan.CorePackage, 4.0),
+    30L,
+  )
+  assert_eq(@plan.estimate_bounded_page_tokens(0L, @plan.CorePackage, 4.0), 0L)
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(-50L, @plan.CorePackage, 4.0),
+    0L,
+  )
+  assert_eq(
+    @plan.estimate_bounded_page_tokens(1000L, @plan.CorePackage, 0.0),
+    0L,
+  )
+}

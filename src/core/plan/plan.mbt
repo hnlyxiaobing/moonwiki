@@ -128,7 +128,11 @@ fn plan_with_selection(
     } else {
       graph.node_count()
     }
-    let tok = estimate_tokens(snapshot, root, kind, bpt)
+    let tok = estimate_bounded_page_tokens(
+      bytes_in_root(snapshot, root),
+      kind,
+      bpt,
+    )
     let cost = estimate_cost_cents(tok, prc)
     let role = @graph.classify_package_role(root.to_string())
     let manifest_backed = match graph.find_node(root) {
@@ -234,7 +238,11 @@ fn plan_with_selection(
     } else {
       graph.node_count()
     }
-    let tok = estimate_tokens(snapshot, root, kind, bpt)
+    let tok = estimate_bounded_page_tokens(
+      bytes_in_root(snapshot, root),
+      kind,
+      bpt,
+    )
     let cost = estimate_cost_cents(tok, prc)
     all_plan.push(
       build_page_plan(
@@ -282,7 +290,7 @@ fn plan_with_selection(
   while base_index < all_plan.length() {
     let page = all_plan[base_index]
     if page_is_splittable(graph, page) {
-      for child in thick_split_children(snapshot, page, taken) {
+      for child in thick_split_children(snapshot, page, taken, bpt, prc) {
         extra_pages.push(child)
         extra_depths.push(plan_depth[base_index])
       }

@@ -223,6 +223,10 @@ pub struct CoverageSummary {
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
+  // ADR-042 optional additive `(eligible_code, eligible_supported_code)` pair.
+  // Kept outside `report.mbt` `coverage_json` / `hash_payload` (those read
+  // individual fields directly and never touch these fields).
+  code_denominators : (Int32, Int32)?
 }
 
 ///|
@@ -377,7 +381,64 @@ pub fn CoverageSummary::from_input(
     skipped_entries,
     skipped_reasons,
     uncovered_entries,
+    code_denominators: None,
   })
+}
+
+///|
+/// ADR-042: attach the code-file denominators `eligible_code` and
+/// `eligible_supported_code` (`eligible_supported_code <= eligible_code <=
+/// self.eligible`). Additive: `from_input` defaults to absent and serializes
+/// byte-identical legacy bytes; `report_hash` never includes these fields.
+pub fn CoverageSummary::with_code_denominators(
+  self : CoverageSummary,
+  eligible_code : Int32,
+  eligible_supported_code : Int32,
+) -> Result[CoverageSummary, ReportingError] {
+  if eligible_code < 0 || eligible_supported_code < 0 {
+    return Err(NegativeValue("coverage.eligible_code"))
+  }
+  if eligible_supported_code > eligible_code || eligible_code > self.eligible {
+    return Err(InvalidText("coverage.eligible_code"))
+  }
+  Ok({
+    ..self,
+    code_denominators: Some((eligible_code, eligible_supported_code)),
+  })
+}
+
+///|
+/// ADR-042 code-class eligible denominator (`None` when not attached).
+pub fn CoverageSummary::eligible_code(self : CoverageSummary) -> Int32? {
+  match self.code_denominators {
+    Some((code, _)) => Some(code)
+    None => None
+  }
+}
+
+///|
+/// ADR-042 symbol-graph-supported subset of `eligible_code` (`None` when not
+/// attached). Never the denominator of the >=90% target ratio.
+pub fn CoverageSummary::eligible_supported_code(
+  self : CoverageSummary,
+) -> Int32? {
+  match self.code_denominators {
+    Some((_, supported)) => Some(supported)
+    None => None
+  }
+}
+
+///|
+/// ADR-042 target ratio `graph_analyzed / eligible_code` in basis points
+/// (`None` when code denominators were not attached; 0 when `eligible_code` is
+/// 0, matching `graph_analyzed_ratio_bps`).
+pub fn CoverageSummary::graph_analyzed_code_ratio_bps(
+  self : CoverageSummary,
+) -> Int32? {
+  match self.code_denominators {
+    Some((code, _)) => Some(coverage_ratio_bps(self.graph_analyzed, code))
+    None => None
+  }
 }
 
 ///|
@@ -725,6 +786,17 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
   out = out +
     ",\"graph_analyzed_ratio_bps\":" +
     self.graph_analyzed_ratio_bps().to_string()
+  match self.code_denominators {
+    Some((code, supported)) =>
+      out = out +
+        ",\"eligible_code\":" +
+        code.to_string() +
+        ",\"eligible_supported_code\":" +
+        supported.to_string() +
+        ",\"graph_analyzed_code_ratio_bps\":" +
+        self.graph_analyzed_code_ratio_bps().unwrap_or(0).to_string()
+    None => ()
+  }
   out + "}"
 }
 
@@ -850,6 +922,17 @@ pub fn coverage_markdown(
   out = out + "- graph_analyzed: " + coverage.graph_analyzed.to_string() + "\n"
   out = out + "- skipped: " + coverage.skipped.to_string() + "\n"
   out = out + "- uncovered: " + coverage.uncovered.to_string() + "\n"
+  match coverage.code_denominators {
+    Some((code, supported)) => {
+      out = out + "- eligible_code: " + code.to_string() + "\n"
+      out = out + "- eligible_supported_code: " + supported.to_string() + "\n"
+      out = out +
+        "- graph_analyzed_code_ratio_bps: " +
+        coverage.graph_analyzed_code_ratio_bps().unwrap_or(0).to_string() +
+        "\n"
+    }
+    None => ()
+  }
   match scope {
     Some(manifest) => {
       out = out + "\n## Scope\n\n"

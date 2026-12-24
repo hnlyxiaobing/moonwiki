@@ -58,6 +58,86 @@ pub fn estimate_tokens(
 }
 
 ///|
+/// Context character budget mirrored from the page context selector policy
+/// (`selector_policy_for_kind` in app/usecases): Architecture 48,000 chars,
+/// every other page kind 40,000 chars. Because UTF-8 character count never
+/// exceeds byte count, a page's selected evidence bytes never exceed this cap.
+fn context_char_budget_for_kind(kind : PageKind) -> Int64 {
+  match kind {
+    Architecture => 48_000L
+    _ => 40_000L
+  }
+}
+
+///|
+/// Bounded per-page evidence token estimate for planning and budget shrink.
+///
+/// Unlike `estimate_tokens` (whole-subtree byte proxy), this caps `scope_bytes`
+/// at the kind's context selector character budget before applying the kind
+/// multiplier and `bytes_per_token`. Planner budget shrink therefore compares
+/// budgets against what a page's context pack can actually carry, instead of
+/// the full directory byte volume.
+pub fn estimate_bounded_page_tokens(
+  scope_bytes : Int64,
+  kind : PageKind,
+  bytes_per_token : Double,
+) -> Int64 {
+  let max_chars = context_char_budget_for_kind(kind)
+  let bounded = if scope_bytes < 0L {
+    0L
+  } else if scope_bytes > max_chars {
+    max_chars
+  } else {
+    scope_bytes
+  }
+  if bytes_per_token <= 0.0 || bounded <= 0L {
+    return 0L
+  }
+  let scaled = bounded.to_double() / bytes_per_token * kind.token_multiplier()
+  let floored = scaled.floor().to_int64()
+  if scaled - scaled.floor() > 0.0 && floored >= 0 {
+    floored + 1
+  } else {
+    floored
+  }
+}
+
+///|
+/// Eligible bytes in a split child page's evidence scope: the child segment
+/// subtree plus files directly under the parent package root (mirrors
+/// `path_in_page_scope` for split children).
+fn split_child_scope_bytes(
+  snapshot : @model.Snapshot,
+  root : String,
+  segment : String,
+) -> Int64 {
+  let child_root = if root.length() == 0 {
+    segment
+  } else {
+    root + "/" + segment
+  }
+  let prefix = root + "/"
+  let mut total : Int64 = 0
+  for entry in snapshot.entries() {
+    if !entry.eligible() {
+      continue
+    }
+    let path = entry.path().to_string()
+    let size = entry.size().to_int64()
+    if path == child_root || path.has_prefix(child_root + "/") {
+      total = total + size
+    } else if root.length() > 0 && path.has_prefix(prefix) {
+      let rest = path[prefix.length():].to_owned()
+      match rest.find("/") {
+        None => total = total + size
+        Some(_) => ()
+      }
+    }
+  }
+  total
+}
+
+///|
 /// Small safety margin added to a per-attempt input estimate.
 pub const ATTEMPT_RESERVE_SAFETY_TOKENS : Int64 = 64L
 

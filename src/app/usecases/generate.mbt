@@ -4249,9 +4249,25 @@ fn build_coverage(
     .with_indexed(indexed)
     .with_documented(documented)
     .with_graph_analyzed(graph_analyzed)
-  let cov_r = @reporting.CoverageSummary::from_input(snapshot, input)
-  match cov_r {
-    Ok(c) => Ok(c)
+  let mut eligible_code = 0
+  let mut eligible_supported_code = 0
+  for entry in snapshot.entries() {
+    if entry.eligible() {
+      let p = entry.path().to_string()
+      if is_source_code_path(p) {
+        eligible_code = eligible_code + 1
+        if @retrieval.symbol_graph_language_supported(entry.language()) {
+          eligible_supported_code = eligible_supported_code + 1
+        }
+      }
+    }
+  }
+  match @reporting.CoverageSummary::from_input(snapshot, input) {
+    Ok(c) =>
+      match c.with_code_denominators(eligible_code, eligible_supported_code) {
+        Ok(enriched) => Ok(enriched)
+        Err(e) => Err(from_reporting(e))
+      }
     Err(e) => Err(from_reporting(e))
   }
 }

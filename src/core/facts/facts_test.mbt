@@ -316,26 +316,37 @@ test "page facts bind sanitized evidence and extract symbols imports config test
     facts.coverage[0].evidence_ids[0] == "coverage#1",
     msg="coverage evidence bound",
   )
-  // Unsupported code language is recorded; docs/config are not marked missing.
+  // ADR-042/048: Go gained a real symbol parser, so PageFacts reports it as
+  // supported with exact bound symbols instead of a capability miss.
   assert_true(
-    ft_has(facts.unsupported_languages, "go"),
-    msg="go capability missing",
+    !ft_has(facts.unsupported_languages, "go"),
+    msg="go not an unsupported language",
   )
   assert_true(
-    !ft_has(facts.supported_languages, "go"),
-    msg="go not marked supported",
+    ft_has(facts.supported_languages, "go"),
+    msg="go marked supported",
   )
   assert_true(
-    ft_has(facts.warnings, "symbol-extract:unsupported:go"),
-    msg="warning tag",
+    !ft_has(facts.warnings, "symbol-extract:unsupported:go"),
+    msg="no unsupported warning for go",
   )
-  let mut go_symbols = 0
+  let mut go_main_found = false
   for s in facts.symbols {
     if s.path == "packages/alpha/src/main.go" {
-      go_symbols = go_symbols + 1
+      assert_true(
+        s.name == "main" && s.kind == "function",
+        msg=s.name + ":" + s.kind,
+      )
+      assert_true(s.start_line == 2, msg=s.start_line.to_string())
+      assert_true(
+        s.evidence_ids.length() == 1 &&
+        s.evidence_ids[0] == "packages/alpha/src/main.go#L1-L3",
+        msg="go symbol evidence bound",
+      )
+      go_main_found = true
     }
   }
-  assert_true(go_symbols == 0, msg="no fabricated Go symbols")
+  assert_true(go_main_found, msg="go main symbol extracted")
   // Every fact evidence id exists in the clean evidence set.
   let valid_ids : Array[String] = [
     "packages/alpha/src/lib.mbt#L10-L30", "packages/alpha/src/lib_test.mbt#L1-L4",
@@ -387,9 +398,18 @@ test "unsupported languages degrade to generic facts without symbols" {
       graph,
     ),
   )
-  assert_true(facts.symbols.length() == 0, msg="no symbols fabricated")
-  assert_true(facts.unsupported_languages.length() == 3, msg="go/python/c")
-  assert_true(ft_has(facts.unsupported_languages, "go"), msg="go listed")
+  // ADR-042/048: only the real Go `main` symbol is produced; python and c stay
+  // unsupported with zero fabricated symbols of their own.
+  assert_true(facts.symbols.length() == 1, msg="only real go main symbol")
+  assert_true(
+    facts.symbols[0].path == "tools/app.go" &&
+    facts.symbols[0].name == "main" &&
+    facts.symbols[0].kind == "function",
+    msg="go main symbol only",
+  )
+  assert_true(facts.unsupported_languages.length() == 2, msg="python/c")
+  assert_true(!ft_has(facts.unsupported_languages, "go"), msg="go supported")
+  assert_true(ft_has(facts.supported_languages, "go"), msg="go in supported")
   assert_true(
     ft_has(facts.unsupported_languages, "python"),
     msg="python listed",
@@ -400,7 +420,8 @@ test "unsupported languages degrade to generic facts without symbols" {
     !ft_has(facts.unsupported_languages, "markdown"),
     msg="docs are not parser capability misses",
   )
-  // Compiled page states the capability gap honestly and emits no symbol table.
+  // Compiled page states the remaining python/c capability gap honestly and
+  // still includes the real parsed symbol table.
   let compiled = match
     @facts.compile_deterministic_page(
       @facts.DeterministicInput::make(facts, "zh"),
@@ -409,12 +430,12 @@ test "unsupported languages degrade to generic facts without symbols" {
     Err(reason) => abort("compile failed: " + reason)
   }
   assert_true(
-    compiled.ir_json().contains("符号解析能力缺失"),
+    compiled.ir_json().contains("符号解析能力缺失：c, python"),
     msg=compiled.ir_json(),
   )
   assert_true(
-    compiled.ir_json().contains("未在页面证据中解析到符号"),
-    msg="absence paragraph",
+    compiled.ir_json().contains("main"),
+    msg="symbol table includes parsed go main",
   )
 }
 

@@ -95,6 +95,8 @@ pub fn entry_roots(@graph.PackageGraph) -> Array[@graph.PackagePath]
 
 pub fn estimate_attempt_reserve_tokens(Int64, Int64) -> Int64
 
+pub fn estimate_bounded_page_tokens(Int64, PageKind, Double) -> Int64
+
 pub fn estimate_cost_cents(Int64, Double) -> Int64
 
 pub fn estimate_prompt_tokens(Int64) -> Int64

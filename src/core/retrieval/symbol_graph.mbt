@@ -2,8 +2,8 @@
 //
 // Pure functions only: no filesystem, network, clock, environment or random
 // source is consulted. Extraction works on a small, line-oriented syntax
-// subset for MoonBit and JavaScript/TypeScript; unsupported languages degrade
-// with a fixed warning category instead of inventing symbols or edges. No
+// subset for MoonBit, JavaScript/TypeScript and Go; unsupported languages
+// degrade with a fixed warning category instead of inventing symbols or edges. No
 // warning or edge echoes source text.
 
 ///|
@@ -194,7 +194,7 @@ pub fn SymbolFile::text(self : SymbolFile) -> String {
 /// Deterministic symbol/reference graph over a set of files.
 ///
 /// `files_total` counts every input file; `files_parsed` counts the files whose
-/// language is supported (MoonBit or JS/TS). Unsupported languages are
+/// language is supported (MoonBit, JS/TS or Go). Unsupported languages are
 /// degraded with a `symbol-extract:unsupported:<language>` warning. Resolved
 /// reference edges are kept separate from unresolved imports, which only count
 /// toward `unresolved_import_count` and the aggregate
@@ -281,9 +281,9 @@ pub fn SymbolGraph::warnings(self : SymbolGraph) -> Array[String] {
 ///|
 /// Extract symbols and import/require directives from one file.
 ///
-/// Supported languages are MoonBit (`moonbit`) and JavaScript/TypeScript
-/// (`javascript`, `js`, `typescript`, `ts`, case-insensitive). An unsupported
-/// language returns empty arrays plus
+/// Supported languages are MoonBit (`moonbit`), JavaScript/TypeScript
+/// (`javascript`, `js`, `typescript`, `ts`) and Go (`go`), all case-insensitive.
+/// An unsupported language returns empty arrays plus
 /// `symbol-extract:unsupported:<normalized-language>`.
 ///
 /// `known_paths`, when provided, is the repository file list used to resolve
@@ -315,12 +315,15 @@ pub fn extract_symbols(
     }
     Some(kind) => {
       let lines = split_lines(text)
-      let (raw_symbols, raw_refs) = if kind == "moonbit" {
-        sg_extract_moonbit(lines)
+      let (finalized, raw_refs) = if kind == "moonbit" {
+        let (raw_symbols, refs) = sg_extract_moonbit(lines)
+        (sg_finalize_symbols(path, raw_symbols, lines.length()), refs)
+      } else if kind == "go" {
+        sg_extract_go(path, lines)
       } else {
-        sg_extract_js(lines)
+        let (raw_symbols, refs) = sg_extract_js(lines)
+        (sg_finalize_symbols(path, raw_symbols, lines.length()), refs)
       }
-      let finalized = sg_finalize_symbols(path, raw_symbols, lines.length())
       for entry in finalized {
         entries.push(entry)
       }
@@ -397,12 +400,16 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
           parsed_file_paths.push(file.path)
         }
         let lines = split_lines(file.text)
-        let (raw_symbols, raw_refs) = if kind == "moonbit" {
-          sg_extract_moonbit(lines)
+        let (finalized, raw_refs) = if kind == "moonbit" {
+          let (raw_symbols, refs) = sg_extract_moonbit(lines)
+          (sg_finalize_symbols(file.path, raw_symbols, lines.length()), refs)
+        } else if kind == "go" {
+          sg_extract_go(file.path, lines)
         } else {
-          sg_extract_js(lines)
+          let (raw_symbols, refs) = sg_extract_js(lines)
+          (sg_finalize_symbols(file.path, raw_symbols, lines.length()), refs)
         }
-        for entry in sg_finalize_symbols(file.path, raw_symbols, lines.length()) {
+        for entry in finalized {
           symbols.push(entry)
         }
         let (all_edges, _) = sg_resolve_refs(
@@ -560,6 +567,8 @@ fn sg_normalize_language(language : String) -> String {
 fn sg_language_family(lang : String) -> String? {
   if lang == "moonbit" {
     Some("moonbit")
+  } else if lang == "go" {
+    Some("go")
   } else if lang == "javascript" ||
     lang == "js" ||
     lang == "typescript" ||
@@ -568,6 +577,13 @@ fn sg_language_family(lang : String) -> String? {
   } else {
     None
   }
+}
+
+///|
+/// ADR-042: whether `language` is handled by the symbol/reference graph
+/// extractor (`moonbit`, `go`, or JavaScript/TypeScript family labels).
+pub fn symbol_graph_language_supported(language : String) -> Bool {
+  sg_language_family(sg_normalize_language(language)) is Some(_)
 }
 
 ///|
@@ -1328,6 +1344,7 @@ priv struct SgPathIndex {
   files : Array[String]
   file_set : @hashmap.HashMap[String, Unit]
   dirs : Array[String]
+  go_dirs : Array[String]
 }
 
 ///|
@@ -1339,7 +1356,8 @@ fn sg_path_index(known_paths : Array[String]) -> SgPathIndex {
     }
   }
   let dirs = sg_directories(known_paths)
-  SgPathIndex::{ files: known_paths, file_set, dirs, }
+  let go_dirs = sg_go_package_dirs(known_paths)
+  SgPathIndex::{ files: known_paths, file_set, dirs, go_dirs, }
 }
 
 ///|
@@ -1363,6 +1381,8 @@ fn sg_resolve_refs(
         path_index.file_set,
         path_index.dirs,
       )
+    } else if family == "go" {
+      sg_resolve_go_specifier(spec, path_index)
     } else {
       sg_resolve_js_specifier(from_path, spec, path_index.file_set)
     }
@@ -1523,4 +1543,735 @@ fn sg_normalize_relative(from_path : String, spec : String) -> String? {
     buf.write_string(part)
   }
   Some(buf.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Go subset extractor (ADR-042)
+// ---------------------------------------------------------------------------
+
+///|
+/// Mask Go comments and literals across lines without shifting line numbers or
+/// brace/paren structure. Returns `(code_lines, lit_lines)`: `code_lines` has all
+/// comments, strings and rune literals replaced by spaces; `lit_lines` keeps
+/// string literals verbatim (for import specifiers) with comments removed.
+fn sg_go_mask_lines(lines : Array[String]) -> (Array[String], Array[String]) {
+  let code_lines : Array[String] = []
+  let lit_lines : Array[String] = []
+  // state: 0 = code, 1 = block comment, 2 = raw string literal
+  let mut state = 0
+  for raw in lines {
+    let chars = raw.to_array()
+    let code_buf = StringBuilder()
+    let lit_buf = StringBuilder()
+    let mut i = 0
+    while i < chars.length() {
+      if state == 1 {
+        if chars[i] == '*' && i + 1 < chars.length() && chars[i + 1] == '/' {
+          code_buf.write_char(' ')
+          code_buf.write_char(' ')
+          lit_buf.write_char(' ')
+          lit_buf.write_char(' ')
+          state = 0
+          i = i + 2
+        } else {
+          code_buf.write_char(' ')
+          lit_buf.write_char(' ')
+          i = i + 1
+        }
+      } else if state == 2 {
+        if chars[i] == '`' {
+          code_buf.write_char(' ')
+          lit_buf.write_char('`')
+          state = 0
+          i = i + 1
+        } else {
+          code_buf.write_char(' ')
+          lit_buf.write_char(chars[i])
+          i = i + 1
+        }
+      } else {
+        let c = chars[i]
+        if c == '/' && i + 1 < chars.length() && chars[i + 1] == '/' {
+          break
+        } else if c == '/' && i + 1 < chars.length() && chars[i + 1] == '*' {
+          code_buf.write_char(' ')
+          code_buf.write_char(' ')
+          lit_buf.write_char(' ')
+          lit_buf.write_char(' ')
+          state = 1
+          i = i + 2
+        } else if c == '`' {
+          code_buf.write_char(' ')
+          lit_buf.write_char('`')
+          state = 2
+          i = i + 1
+        } else if c == '"' || c == '\'' {
+          let quote = c
+          code_buf.write_char(' ')
+          lit_buf.write_char(c)
+          i = i + 1
+          let mut closed = false
+          while i < chars.length() && !closed {
+            let ch = chars[i]
+            if ch == '\\' && i + 1 < chars.length() {
+              code_buf.write_char(' ')
+              code_buf.write_char(' ')
+              lit_buf.write_char(ch)
+              lit_buf.write_char(chars[i + 1])
+              i = i + 2
+            } else if ch == quote {
+              code_buf.write_char(' ')
+              lit_buf.write_char(ch)
+              i = i + 1
+              closed = true
+            } else {
+              code_buf.write_char(' ')
+              lit_buf.write_char(ch)
+              i = i + 1
+            }
+          }
+        } else {
+          code_buf.write_char(c)
+          lit_buf.write_char(c)
+          i = i + 1
+        }
+      }
+    }
+    code_lines.push(code_buf.to_string())
+    lit_lines.push(lit_buf.to_string())
+  }
+  (code_lines, lit_lines)
+}
+
+///|
+fn sg_paren_delta(line : String) -> Int32 {
+  let mut delta : Int32 = 0
+  for c in line {
+    if c == '(' {
+      delta = delta + 1
+    } else if c == ')' {
+      delta = delta - 1
+    }
+  }
+  delta
+}
+
+///|
+/// Keyword followed by whitespace, `(`, `{` or end of line; `None` otherwise.
+fn sg_go_keyword_rest(line : String, keyword : String) -> String? {
+  match sg_prefix_rest(line, keyword) {
+    Some(rest) => return Some(rest)
+    None => ()
+  }
+  if line.has_prefix(keyword) {
+    let rest = sg_slice_from(line, keyword.length())
+    if rest.has_prefix("(") || rest.has_prefix("{") {
+      return Some(rest.trim().to_owned())
+    }
+  }
+  None
+}
+
+///|
+fn sg_go_is_keyword(word : String) -> Bool {
+  let keywords : Array[String] = [
+    "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
+    "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range",
+    "return", "select", "struct", "switch", "type", "var",
+  ]
+  for kw in keywords {
+    if kw == word {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn sg_go_chars_slice(chars : Array[Char], from : Int32, to : Int32) -> String {
+  let buf = StringBuilder()
+  let mut i = from
+  while i < to && i < chars.length() {
+    if i >= 0 {
+      buf.write_char(chars[i])
+    }
+    i = i + 1
+  }
+  buf.to_string()
+}
+
+///|
+/// Strip leading generic type parameter list `[...]` (if present) after a
+/// declaration name and return the trimmed remainder.
+fn sg_go_after_type_params(text : String) -> String {
+  let t = text.trim().to_owned()
+  if !t.has_prefix("[") {
+    return t
+  }
+  let chars = t.to_array()
+  let mut depth = 0
+  let mut i = 0
+  while i < chars.length() {
+    if chars[i] == '[' {
+      depth = depth + 1
+    } else if chars[i] == ']' {
+      depth = depth - 1
+      if depth == 0 {
+        return sg_slice_from(t, i + 1).trim().to_owned()
+      }
+    }
+    i = i + 1
+  }
+  t
+}
+
+///|
+/// Receiver type name from inside `( ... )`: strips parameter variable name,
+/// leading `*`, and generic type arguments (`Stack[T]` -> `Stack`).
+fn sg_go_receiver_name(inner : String) -> String {
+  let tokens : Array[String] = []
+  let chars = inner.to_array()
+  let mut start = -1
+  let mut bracket = 0
+  let mut i = 0
+  while i < chars.length() {
+    let c = chars[i]
+    if c == '[' {
+      bracket = bracket + 1
+    } else if c == ']' && bracket > 0 {
+      bracket = bracket - 1
+    }
+    if c.is_whitespace() && bracket == 0 {
+      if start >= 0 {
+        tokens.push(sg_go_chars_slice(chars, start, i))
+        start = -1
+      }
+    } else if start < 0 {
+      start = i
+    }
+    i = i + 1
+  }
+  if start >= 0 {
+    tokens.push(sg_go_chars_slice(chars, start, chars.length()))
+  }
+  if tokens.length() == 0 {
+    return ""
+  }
+  let mut token = tokens[tokens.length() - 1]
+  while token.has_prefix("*") {
+    token = sg_slice_from(token, 1)
+  }
+  sg_take_identifier(token)
+}
+
+///|
+/// 1-based line number of the `}` matching the first `{` on `code_lines[start_idx]`
+/// at char index `open_char_idx`. Clamps to last line on unbalanced input.
+fn sg_go_matching_brace_line(
+  code_lines : Array[String],
+  start_idx : Int32,
+  open_char_idx : Int32,
+) -> Int32 {
+  let mut bal = 0
+  let mut k = start_idx
+  while k < code_lines.length() {
+    let chars = code_lines[k].to_array()
+    let mut j : Int32 = if k == start_idx { open_char_idx } else { 0 }
+    while j < chars.length() {
+      let c = chars[j]
+      if c == '{' {
+        bal = bal + 1
+      } else if c == '}' {
+        bal = bal - 1
+        if bal == 0 {
+          return k + 1
+        }
+      }
+      j = j + 1
+    }
+    k = k + 1
+  }
+  code_lines.length()
+}
+
+///|
+/// Closing line of a function/method body (line of its closing `}`), or the last
+/// signature line for declarations without a body (including interface methods).
+fn sg_go_func_body_end(code_lines : Array[String], start_idx : Int32) -> Int32 {
+  let mut paren_bal = 0
+  let mut seen_paren = false
+  let mut k = start_idx
+  while k < code_lines.length() {
+    let chars = code_lines[k].to_array()
+    let mut j = 0
+    while j < chars.length() {
+      let c = chars[j]
+      if c == '(' {
+        paren_bal = paren_bal + 1
+        seen_paren = true
+      } else if c == ')' {
+        paren_bal = paren_bal - 1
+      } else if c == '{' && seen_paren && paren_bal == 0 {
+        return sg_go_matching_brace_line(code_lines, k, j)
+      }
+      j = j + 1
+    }
+    let t = code_lines[k].trim().to_owned()
+    if seen_paren && paren_bal <= 0 && !t.has_suffix(",") && !t.has_suffix("(") {
+      return k + 1
+    }
+    k = k + 1
+  }
+  code_lines.length()
+}
+
+///|
+fn sg_go_line_open_brace(
+  code_lines : Array[String],
+  idx : Int32,
+) -> (Int32, Int32) {
+  if idx < 0 || idx >= code_lines.length() {
+    return (-1, -1)
+  }
+  let chars = code_lines[idx].to_array()
+  let mut j = 0
+  while j < chars.length() {
+    if chars[j] == '{' {
+      return (idx, j)
+    }
+    j = j + 1
+  }
+  (-1, -1)
+}
+
+///|
+/// Locate opening `{` of a struct/interface type spec, allowing `{` on the next
+/// line when the current line ends with `struct` or `interface`.
+fn sg_go_type_open_brace(
+  code_lines : Array[String],
+  line_idx : Int32,
+  spec_text : String,
+) -> (Int32, Int32) {
+  let found = sg_go_line_open_brace(code_lines, line_idx)
+  if found.0 >= 0 {
+    return found
+  }
+  let t = spec_text.trim().to_owned()
+  if t.has_suffix("struct") || t.has_suffix("interface") || t.has_suffix("=") {
+    return sg_go_line_open_brace(code_lines, line_idx + 1)
+  }
+  (-1, -1)
+}
+
+///|
+/// Extract interface methods inside `type Name interface { ... }` as `Function`
+/// symbols with `container = Some(Name)` and `start_line == end_line` for normal
+/// single-line signatures.
+fn sg_go_push_interface_methods(
+  symbols : Array[SymbolEntry],
+  path : String,
+  iface_name : String,
+  code_lines : Array[String],
+  open_idx : Int32,
+  end_line : Int32,
+) -> Unit {
+  let mut i_depth : Int32 = 1
+  let mut k : Int32 = open_idx + 1
+  while k < end_line - 1 && k < code_lines.length() {
+    if i_depth == 1 {
+      let t = code_lines[k].trim().to_owned()
+      let mname = sg_take_identifier(t)
+      if mname.length() > 0 && !sg_go_is_keyword(mname) {
+        let after_m = sg_slice_from(t, mname.length()).trim().to_owned()
+        if after_m.has_prefix("(") {
+          let mut mend = sg_go_func_body_end(code_lines, k)
+          if mend > end_line {
+            mend = end_line
+          }
+          symbols.push(SymbolEntry::{
+            name: mname,
+            kind: Function,
+            path,
+            start_line: k + 1,
+            end_line: mend,
+            container: Some(iface_name),
+          })
+        }
+      }
+    }
+    i_depth = i_depth + sg_brace_delta(code_lines[k])
+    if i_depth < 1 {
+      i_depth = 1
+    }
+    k = k + 1
+  }
+}
+
+///|
+/// `spec_text` starts with the declared type name (already stripped of `type`
+/// keyword or inside a `type (...)` group). Computes exact closing-brace
+/// `end_line` for struct/interface bodies and `line_no` for simple aliases.
+fn sg_go_extract_type_spec(
+  symbols : Array[SymbolEntry],
+  path : String,
+  spec_text : String,
+  code_lines : Array[String],
+  line_idx : Int32,
+) -> Unit {
+  let line_no = line_idx + 1
+  let name = sg_take_identifier(spec_text)
+  if name.length() == 0 || sg_go_is_keyword(name) {
+    return
+  }
+  let after_name = sg_go_after_type_params(
+    sg_slice_from(spec_text, name.length()),
+  )
+  if after_name.length() == 0 {
+    return
+  }
+  let (open_idx, open_char) = sg_go_type_open_brace(
+    code_lines, line_idx, spec_text,
+  )
+  let end_line = if open_idx >= 0 {
+    sg_go_matching_brace_line(code_lines, open_idx, open_char)
+  } else {
+    line_no
+  }
+  symbols.push(SymbolEntry::{
+    name,
+    kind: Type,
+    path,
+    start_line: line_no,
+    end_line,
+    container: None,
+  })
+  let mut body_head = after_name
+  if body_head.has_prefix("=") {
+    body_head = sg_slice_from(body_head, 1).trim().to_owned()
+  }
+  let is_iface = match sg_prefix_rest(body_head, "interface") {
+    Some(_) => true
+    None => body_head.has_prefix("interface{")
+  }
+  if is_iface && open_idx >= 0 {
+    sg_go_push_interface_methods(
+      symbols, path, name, code_lines, open_idx, end_line,
+    )
+  }
+}
+
+///|
+/// Extract one `var`/`const` spec (`Name ...` or bare `Name` inside a const
+/// block) as a `Value` symbol on its declaration line.
+fn sg_go_push_value_spec(
+  symbols : Array[SymbolEntry],
+  path : String,
+  spec_text : String,
+  line_no : Int32,
+) -> Unit {
+  let t = spec_text.trim().to_owned()
+  if t.length() == 0 || t.has_prefix(")") {
+    return
+  }
+  let name = sg_take_identifier(t)
+  if name.length() == 0 || name == "_" || sg_go_is_keyword(name) {
+    return
+  }
+  symbols.push(SymbolEntry::{
+    name,
+    kind: Value,
+    path,
+    start_line: line_no,
+    end_line: line_no,
+    container: None,
+  })
+}
+
+///|
+/// Extract `func Name(...)` and `func (r *Recv) Method(...)` declarations.
+/// Methods map to `Function` with `container = Some(Recv)` (matching MoonBit and
+/// JS methods); `Impl` stays reserved for MoonBit `impl` container declarations.
+fn sg_go_try_func(
+  symbols : Array[SymbolEntry],
+  path : String,
+  trimmed : String,
+  code_lines : Array[String],
+  line_idx : Int32,
+) -> Unit {
+  let line_no = line_idx + 1
+  match sg_go_keyword_rest(trimmed, "func") {
+    None => ()
+    Some(rest) =>
+      if rest.has_prefix("(") {
+        let chars = rest.to_array()
+        let mut pbal = 0
+        let mut close_idx = -1
+        let mut k = 0
+        while k < chars.length() {
+          if chars[k] == '(' {
+            pbal = pbal + 1
+          } else if chars[k] == ')' {
+            pbal = pbal - 1
+            if pbal == 0 {
+              close_idx = k
+              break
+            }
+          }
+          k = k + 1
+        }
+        if close_idx > 0 {
+          let inner = sg_go_chars_slice(chars, 1, close_idx)
+          let recv = sg_go_receiver_name(inner)
+          let after_recv = sg_slice_from(rest, close_idx + 1).trim().to_owned()
+          let mname = sg_take_identifier(after_recv)
+          if mname.length() > 0 && !sg_go_is_keyword(mname) && recv.length() > 0 {
+            let after_mname = sg_slice_from(after_recv, mname.length())
+              .trim()
+              .to_owned()
+            if after_mname.has_prefix("(") {
+              let end_line = sg_go_func_body_end(code_lines, line_idx)
+              symbols.push(SymbolEntry::{
+                name: mname,
+                kind: Function,
+                path,
+                start_line: line_no,
+                end_line,
+                container: Some(recv),
+              })
+            }
+          }
+        }
+      } else {
+        let fname = sg_take_identifier(rest)
+        if fname.length() > 0 && !sg_go_is_keyword(fname) {
+          let after_f = sg_go_after_type_params(
+            sg_slice_from(rest, fname.length()),
+          )
+          if after_f.has_prefix("(") {
+            let end_line = sg_go_func_body_end(code_lines, line_idx)
+            symbols.push(SymbolEntry::{
+              name: fname,
+              kind: Function,
+              path,
+              start_line: line_no,
+              end_line,
+              container: None,
+            })
+          }
+        }
+      }
+  }
+}
+
+///|
+/// Go line-oriented subset extractor with exact closing-brace line ranges for
+/// functions/methods and struct/interface bodies. Top-level scope is tracked by
+/// brace depth over masked code, so function-local `var`/`:=` declarations and
+/// struct fields are never emitted as package-level symbols.
+fn sg_extract_go(
+  path : String,
+  lines : Array[String],
+) -> (Array[SymbolEntry], Array[SgRawRef]) {
+  let (code_lines, lit_lines) = sg_go_mask_lines(lines)
+  let symbols : Array[SymbolEntry] = []
+  let refs : Array[SgRawRef] = []
+  let mut brace_depth : Int32 = 0
+  let mut in_group = ""
+  let mut group_paren : Int32 = 0
+  let mut i : Int32 = 0
+  while i < code_lines.length() {
+    let line_no = i + 1
+    let prev_group = in_group
+    let code_line = code_lines[i]
+    let lit_trimmed = lit_lines[i].trim().to_owned()
+    let trimmed = code_line.trim().to_owned()
+    if brace_depth == 0 {
+      if prev_group == "import" {
+        for spec in sg_quoted_strings(lit_trimmed) {
+          if spec.length() > 0 {
+            refs.push(SgRawRef::{
+              specifier: spec,
+              kind: Import,
+              line: line_no,
+            })
+          }
+        }
+      } else if prev_group == "type" {
+        if !trimmed.has_prefix(")") && trimmed.length() > 0 {
+          sg_go_extract_type_spec(symbols, path, trimmed, code_lines, i)
+        }
+      } else if prev_group == "var" || prev_group == "const" {
+        if !trimmed.has_prefix(")") {
+          sg_go_push_value_spec(symbols, path, trimmed, line_no)
+        }
+      } else {
+        let mut handled = false
+        match sg_go_keyword_rest(trimmed, "import") {
+          Some(rest) => {
+            handled = true
+            if rest.has_prefix("(") {
+              in_group = "import"
+              group_paren = 0
+              match sg_go_keyword_rest(lit_trimmed, "import") {
+                Some(lit_rest) =>
+                  for spec in sg_quoted_strings(sg_slice_from(lit_rest, 1)) {
+                    if spec.length() > 0 {
+                      refs.push(SgRawRef::{
+                        specifier: spec,
+                        kind: Import,
+                        line: line_no,
+                      })
+                    }
+                  }
+                None => ()
+              }
+            } else {
+              for spec in sg_quoted_strings(lit_trimmed) {
+                if spec.length() > 0 {
+                  refs.push(SgRawRef::{
+                    specifier: spec,
+                    kind: Import,
+                    line: line_no,
+                  })
+                }
+              }
+            }
+          }
+          None => ()
+        }
+        if !handled {
+          match sg_go_keyword_rest(trimmed, "func") {
+            Some(_) => {
+              handled = true
+              sg_go_try_func(symbols, path, trimmed, code_lines, i)
+            }
+            None => ()
+          }
+        }
+        if !handled {
+          match sg_go_keyword_rest(trimmed, "type") {
+            Some(rest) => {
+              handled = true
+              if rest.has_prefix("(") {
+                in_group = "type"
+                group_paren = 0
+                let inline_spec = sg_slice_from(rest, 1).trim().to_owned()
+                if inline_spec.length() > 0 && !inline_spec.has_prefix(")") {
+                  sg_go_extract_type_spec(
+                    symbols, path, inline_spec, code_lines, i,
+                  )
+                }
+              } else {
+                sg_go_extract_type_spec(symbols, path, rest, code_lines, i)
+              }
+            }
+            None => ()
+          }
+        }
+        if !handled {
+          match sg_go_keyword_rest(trimmed, "var") {
+            Some(rest) => {
+              handled = true
+              if rest.has_prefix("(") {
+                in_group = "var"
+                group_paren = 0
+                sg_go_push_value_spec(
+                  symbols,
+                  path,
+                  sg_slice_from(rest, 1),
+                  line_no,
+                )
+              } else {
+                sg_go_push_value_spec(symbols, path, rest, line_no)
+              }
+            }
+            None => ()
+          }
+        }
+        if !handled {
+          match sg_go_keyword_rest(trimmed, "const") {
+            Some(rest) =>
+              if rest.has_prefix("(") {
+                in_group = "const"
+                group_paren = 0
+                sg_go_push_value_spec(
+                  symbols,
+                  path,
+                  sg_slice_from(rest, 1),
+                  line_no,
+                )
+              } else {
+                sg_go_push_value_spec(symbols, path, rest, line_no)
+              }
+            None => ()
+          }
+        }
+      }
+    }
+    if in_group != "" {
+      group_paren = group_paren + sg_paren_delta(code_line)
+      if group_paren <= 0 {
+        in_group = ""
+        group_paren = 0
+      }
+    }
+    brace_depth = brace_depth + sg_brace_delta(code_line)
+    if brace_depth < 0 {
+      brace_depth = 0
+    }
+    i = i + 1
+  }
+  (symbols, refs)
+}
+
+///|
+/// Sorted unique repository directories that directly contain `.go` files.
+fn sg_go_package_dirs(paths : Array[String]) -> Array[String] {
+  let dirs : Array[String] = []
+  let seen : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+  for p in paths {
+    if p.has_suffix(".go") {
+      let chars = p.to_array()
+      let mut last_slash : Int32 = -1
+      let mut k = 0
+      while k < chars.length() {
+        if chars[k] == '/' {
+          last_slash = k
+        }
+        k = k + 1
+      }
+      if last_slash > 0 {
+        let dir = p[:last_slash].to_owned()
+        if !seen.contains(dir) {
+          seen.set(dir, ())
+          dirs.push(dir)
+        }
+      }
+    }
+  }
+  dirs.sort_by(fn(a, b) { a.lexical_compare(b) })
+  dirs
+}
+
+///|
+/// Resolve a Go package import path conservatively: only a unique repository
+/// package directory (containing `.go` files) matched exactly or by full path
+/// suffix (`spec == dir` or `spec.has_suffix("/" + dir)`) resolves. External
+/// module paths and standard-library packages (`fmt`, `strings`, ...) therefore
+/// stay unresolved with `to_path = None` instead of fabricating a target.
+fn sg_resolve_go_specifier(spec : String, path_index : SgPathIndex) -> String? {
+  if path_index.file_set.contains(spec) && spec.has_suffix(".go") {
+    return Some(spec)
+  }
+  let matches : Array[String] = []
+  for dir in path_index.go_dirs {
+    if spec == dir || spec.has_suffix("/" + dir) {
+      matches.push(dir)
+    }
+  }
+  if matches.length() == 1 {
+    Some(matches[0])
+  } else {
+    None
+  }
 }

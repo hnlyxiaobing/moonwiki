@@ -65,6 +65,8 @@ pub fn search_allowed(Bm25Index, Array[Token], Array[String], Int32) -> Array[Sc
 
 pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
 
+pub fn symbol_graph_language_supported(String) -> Bool
+
 pub fn tokenize(String, TokenPolicy) -> Array[Token]
 
 // Errors

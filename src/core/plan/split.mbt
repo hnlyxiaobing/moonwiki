@@ -40,7 +40,6 @@ const THICK_SPLIT_PRIORITY : Int32 = 13
 priv struct SplitGroup {
   segment : String
   files : Int32
-  bytes : Int64
 }
 
 ///|
@@ -82,39 +81,24 @@ fn page_is_splittable(graph : @graph.PackageGraph, page : PagePlan) -> Bool {
 }
 
 ///|
-/// Split ratio applied to the parent estimate: `parent * part / total`,
-/// always at least `1` (deterministic integer arithmetic, never zero).
-fn split_scale_estimate(
-  parent_value : Int64,
-  part_bytes : Int64,
-  total_bytes : Int64,
-) -> Int64 {
-  if total_bytes <= 0L || part_bytes <= 0L {
-    return 1L
-  }
-  let scaled = parent_value * part_bytes / total_bytes
-  if scaled < 1L {
-    1L
-  } else {
-    scaled
-  }
-}
-
-///|
 /// Build the split child pages for one eligible parent page (deterministic).
 ///
+/// Each child estimates its own bounded context scope rather than scaling the
+/// parent's estimate, so parent and split children never double-count the
+/// whole package byte volume.
 /// `taken` is mutated with each allocated child identity/section path/DAG key
 /// so later parents (and the child's own siblings) never collide.
 fn thick_split_children(
   snapshot : @model.Snapshot,
   parent : PagePlan,
   taken : Array[String],
+  bytes_per_token : Double,
+  price_per_1k : Double,
 ) -> Array[PagePlan] {
   let out : Array[PagePlan] = []
   let root = parent.package_root().to_string()
   let prefix = root + "/"
   let mut total_files : Int32 = 0
-  let mut total_bytes : Int64 = 0
   let group_segments : Array[String] = []
   let group_files : Array[Int32] = []
   let group_bytes : Array[Int64] = []
@@ -128,7 +112,6 @@ fn thick_split_children(
     }
     total_files = total_files + 1
     let size = entry.size().to_int64()
-    total_bytes = total_bytes + size
     let rest = path[prefix.length():].to_owned()
     let segment = match rest.find("/") {
       Some(pos) => rest[0:pos].to_owned()
@@ -165,7 +148,6 @@ fn thick_split_children(
       qualifying.push(SplitGroup::{
         segment: group_segments[i],
         files: group_files[i],
-        bytes: group_bytes[i],
       })
     }
   }
@@ -200,16 +182,12 @@ fn thick_split_children(
     }
     taken.push(candidate)
     taken.push("split:" + candidate)
-    let tok = split_scale_estimate(
-      parent.token_estimate(),
-      group.bytes,
-      total_bytes,
+    let tok = estimate_bounded_page_tokens(
+      split_child_scope_bytes(snapshot, root, group.segment),
+      parent.page_kind(),
+      bytes_per_token,
     )
-    let cost = split_scale_estimate(
-      parent.cost_estimate_cents(),
-      group.bytes,
-      total_bytes,
-    )
+    let cost = estimate_cost_cents(tok, price_per_1k)
     out.push(PagePlan::{
       package_root: parent.package_root(),
       page_kind: parent.page_kind(),

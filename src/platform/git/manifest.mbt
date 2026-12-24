@@ -506,6 +506,8 @@ fn language_of(path : String) -> String {
     "javascript"
   } else if path.has_suffix(".ts") {
     "typescript"
+  } else if path.has_suffix(".go") {
+    "go"
   } else if path.has_suffix(".c") {
     "c"
   } else if path.has_suffix(".h") {

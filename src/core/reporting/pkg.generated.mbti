@@ -183,6 +183,7 @@ pub struct CoverageSummary {
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
+  code_denominators : (Int32, Int32)?
 }
 pub fn CoverageSummary::analyzed(Self) -> Int32
 pub fn CoverageSummary::analyzed_paths(Self) -> ArrayView[@model.RepoPath]
@@ -191,8 +192,11 @@ pub fn CoverageSummary::documented(Self) -> Int32
 pub fn CoverageSummary::documented_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::documented_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::eligible(Self) -> Int32
+pub fn CoverageSummary::eligible_code(Self) -> Int32?
+pub fn CoverageSummary::eligible_supported_code(Self) -> Int32?
 pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
 pub fn CoverageSummary::graph_analyzed(Self) -> Int32
+pub fn CoverageSummary::graph_analyzed_code_ratio_bps(Self) -> Int32?
 pub fn CoverageSummary::graph_analyzed_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::graph_analyzed_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::indexed(Self) -> Int32
@@ -208,6 +212,7 @@ pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(Self, Package
 pub fn CoverageSummary::to_json_with_scope(Self, PackageVisibilitySummary?, Bool?, Bool, Array[String], Array[String], Array[String]) -> String
 pub fn CoverageSummary::uncovered(Self) -> Int32
 pub fn CoverageSummary::uncovered_entries(Self) -> ArrayView[CoverageUncovered]
+pub fn CoverageSummary::with_code_denominators(Self, Int32, Int32) -> Result[Self, ReportingError]
 
 #derive(Eq, @debug.Debug)
 pub struct CoverageUncovered {

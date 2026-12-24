@@ -322,3 +322,66 @@ test "plan: max_deep_packages excludes packages deeper than the cap" {
   }
   assert_true(found, msg="deep package remains in plan as excluded")
 }
+
+///|
+test "plan: large package bytes do not falsely shrink pages under token budget" {
+  let pairs : Array[(String, Int32)] = [
+    ("moon.mod", 30),
+    ("moon.pkg", 20),
+    ("README.md", 100),
+    ("main.mbt", 100),
+  ]
+  let manifests : Array[@graph.ManifestText] = [
+    tree_manifest("moon.mod", "name = \"demo\"\n"),
+    tree_manifest("moon.pkg", ""),
+  ]
+  let mut i = 0
+  while i < 6 {
+    let p = "packages/p" + i.to_string()
+    pairs.push((p + "/moon.pkg", 20))
+    pairs.push((p + "/mod_a.mbt", 120_000))
+    pairs.push((p + "/mod_b.mbt", 120_000))
+    manifests.push(tree_manifest(p + "/moon.pkg", ""))
+    i = i + 1
+  }
+  let snap = test_snapshot(pairs)
+  let graph_input = match @graph.GraphInput::make(snap, manifests) {
+    Ok(gi) => gi
+    Err(_) => abort("fixture graph input")
+  }
+  let graph = @graph.analyze(graph_input)
+  // 6 packages x 240KB each plus root files: whole-package proxy sums to
+  // ~900k tokens against a 450k token budget, while bounded evidence context
+  // (<= 40-48K chars per page) fits in well under 150k tokens.
+  let budget = @plan.BudgetLimit::make(450_000L, 0L, 0)
+  let input = @plan.PlanInput::make(
+    snap,
+    graph,
+    @plan.ScopePolicy::Auto,
+    budget,
+    "m",
+  )
+  let result = @plan.plan(input, 4.0, 0.002)
+  for k in 0..<6 {
+    let want_root = "packages/p" + k.to_string()
+    let mut found = false
+    for page in result.pages() {
+      if page.package_root().to_string() == want_root {
+        found = true
+        assert_true(
+          page.included(),
+          msg="large package page kept by bounded estimate: " +
+            want_root +
+            " exclude_reason=" +
+            page.exclude_reason().unwrap_or(""),
+        )
+      }
+    }
+    assert_true(found, msg="package page present in plan: " + want_root)
+  }
+  assert_true(
+    result.outcome() is @plan.Full,
+    msg="no budget contraction for bounded evidence context",
+  )
+  assert_true(result.total_tokens() < 150_000L, msg="bounded total tokens")
+}

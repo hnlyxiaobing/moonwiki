@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "hnlyxiaobing/moonwiki/src/platform/local"
 
 import {
@@ -145,9 +145,7 @@ pub(all) enum HttpMethod {
   Post
 }
 
-pub struct HttpRequest {
-  // private fields
-}
+type HttpRequest
 pub fn HttpRequest::body(Self) -> String?
 pub fn HttpRequest::describe(Self) -> String
 pub fn HttpRequest::headers(Self) -> ArrayView[(String, String)]
@@ -155,9 +153,7 @@ pub fn HttpRequest::http_method(Self) -> HttpMethod
 pub fn HttpRequest::make(HttpMethod, String, headers? : Array[(String, String)], body? : String) -> Result[Self, HttpError]
 pub fn HttpRequest::url(Self) -> String
 
-pub struct HttpResponse {
-  // private fields
-}
+type HttpResponse
 pub fn HttpResponse::body(Self) -> String
 pub fn HttpResponse::describe(Self) -> String
 pub fn HttpResponse::header(Self, String) -> String?
@@ -167,9 +163,7 @@ pub fn HttpResponse::make(Int32, Array[(String, String)], String) -> Self
 pub fn HttpResponse::retry_after_ms(Self) -> Int32
 pub fn HttpResponse::status(Self) -> Int32
 
-pub struct Journal {
-  // private fields
-}
+type Journal
 pub async fn Journal::append(Self, String, String) -> Result[JournalRecord, JournalError]
 pub fn Journal::entries(Self) -> Array[JournalRecord]
 pub fn Journal::length(Self) -> Int32
@@ -223,9 +217,7 @@ pub enum ModelCacheWrite {
   Failed(String)
 }
 
-pub struct NetworkConfig {
-  // private fields
-}
+type NetworkConfig
 pub fn NetworkConfig::api_key_env(Self) -> String?
 pub fn NetworkConfig::base_url(Self) -> String
 pub fn NetworkConfig::ca_bundle(Self) -> String?
@@ -357,31 +349,23 @@ pub(all) enum TxnFault {
 }
 pub fn TxnFault::all() -> Array[Self]
 
-type TxnTarget
-
 #derive(Eq, @debug.Debug)
 type UrlIssue
 
-pub struct UserDirs {
-  // private fields
-}
+type UserDirs
 pub fn UserDirs::cache_dir(Self) -> String
 pub fn UserDirs::config_dir(Self) -> String
 pub fn UserDirs::home(Self) -> String
 pub fn UserDirs::resolve(String?) -> Result[Self, HomeError]
 pub fn UserDirs::resolve_with(String?, (String) -> String?) -> Result[Self, HomeError]
 
-pub struct WorkspaceLock {
-  // private fields
-}
+type WorkspaceLock
 pub async fn WorkspaceLock::acquire(String) -> Result[Self, LockError]
 pub fn WorkspaceLock::is_held(Self) -> Bool
 pub fn WorkspaceLock::path(Self) -> String
 pub fn WorkspaceLock::release(Self) -> Unit
 
-pub struct WorkspaceTxn {
-  // private fields
-}
+type WorkspaceTxn
 pub async fn WorkspaceTxn::abort(Self) -> Unit
 pub async fn WorkspaceTxn::begin(String, String, fault? : TxnFault) -> Result[Self, TxnError]
 pub async fn WorkspaceTxn::commit(Self, String) -> Result[CommitReport, TxnError]

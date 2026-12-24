@@ -45,11 +45,11 @@ fn OllamaTransport::network() -> OllamaTransport {
 /// Build with [`OllamaProvider::new`]; every call to `complete` performs at most
 /// one HTTP exchange against `{base_url}/api/chat`. The provider is stateless
 /// between calls (no cached response, no retry counter, no global state).
-pub struct OllamaProvider {
-  priv config : OllamaConfig
-  priv chat_url : String
-  priv headers : Array[(String, String)]
-  priv transport : OllamaTransport
+struct OllamaProvider {
+  config : OllamaConfig
+  chat_url : String
+  headers : Array[(String, String)]
+  transport : OllamaTransport
 }
 
 ///|

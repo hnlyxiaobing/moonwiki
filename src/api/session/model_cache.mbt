@@ -34,11 +34,11 @@ pub let model_cache_redaction_policy_version : String = "sensitive-scan@1:redact
 /// Fields are private because only the assembly root constructs identities;
 /// no credential or endpoint userinfo can enter this value (the endpoint is
 /// canonicalized from the validated `NetworkConfig`).
-pub struct ModelCacheIdentity {
-  priv provider : String
-  priv endpoint : String
-  priv api_version : String
-  priv deployment : String
+struct ModelCacheIdentity {
+  provider : String
+  endpoint : String
+  api_version : String
+  deployment : String
 }
 
 ///|

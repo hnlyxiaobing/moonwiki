@@ -41,10 +41,10 @@ pub fn LockError::message(self : LockError) -> String {
 /// (`defer`). Releasing twice is a no-op. If release is skipped, the OS lock
 /// remains held until the handle is closed (process exit); this package keeps
 /// no in-memory registry that could mask or leak that state.
-pub struct WorkspaceLock {
-  priv path : String
-  priv file : @fs.File
-  priv mut released : Bool
+struct WorkspaceLock {
+  path : String
+  file : @fs.File
+  mut released : Bool
 }
 
 ///|

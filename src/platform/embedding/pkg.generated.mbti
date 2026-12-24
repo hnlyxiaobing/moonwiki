@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "hnlyxiaobing/moonwiki/src/platform/embedding"
 
 import {
@@ -11,9 +11,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct EmbeddingConfig {
-  // private fields
-}
+type EmbeddingConfig
 pub fn EmbeddingConfig::capabilities(Self) -> @spi.EmbeddingCapabilities
 pub fn EmbeddingConfig::default_model(Self) -> String?
 pub fn EmbeddingConfig::network(Self) -> @local.NetworkConfig
@@ -24,9 +22,7 @@ pub fn EmbeddingConfig::with_capabilities(Self, @spi.EmbeddingCapabilities) -> S
 pub fn EmbeddingConfig::with_default_model(Self, String) -> Self
 pub fn EmbeddingConfig::with_dimensions_support(Self, Bool) -> Self
 
-pub struct EmbeddingProviderImpl {
-  // private fields
-}
+type EmbeddingProviderImpl
 pub fn EmbeddingProviderImpl::new(EmbeddingConfig) -> Result[Self, @spi.SpiError]
 pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl
 

@@ -30,10 +30,10 @@ pub fn HomeError::message(self : HomeError) -> String {
 ///
 /// All paths use forward slashes and have no trailing separator, so they are
 /// comparable and can be joined with `/` on every platform.
-pub struct UserDirs {
-  priv home : String
-  priv config : String
-  priv cache : String
+struct UserDirs {
+  home : String
+  config : String
+  cache : String
 }
 
 ///|

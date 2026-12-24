@@ -165,9 +165,9 @@ fn replace_literal(
 /// The secret is deliberately not rendered by any accessor: it is only exposed
 /// to the child-environment builder inside this package. This type does not
 /// derive `Debug`, so it cannot be accidentally logged.
-pub struct RemoteCredential {
-  priv username : String
-  priv secret : String
+struct RemoteCredential {
+  username : String
+  secret : String
 }
 
 ///|
@@ -272,19 +272,19 @@ const MAX_CONFIG_VALUE : Int32 = 2048
 /// never from the repository being analyzed. Secrets (`proxy_password`, the
 /// credential) are memory-only and never appear in `argv`, cache keys, logs or
 /// error text.
-pub struct RemoteGitConfig {
-  priv cache_root : String?
-  priv proxy_url : String?
-  priv proxy_username : String?
-  priv proxy_password : String?
-  priv ca_bundle : String?
-  priv no_proxy : String?
-  priv credential : RemoteCredential?
-  priv allow_insecure_http : Bool
-  priv allow_file_protocol : Bool
-  priv command_timeout_ms : Int32
-  priv max_cache_bytes : Int64
-  priv max_cache_files : Int32
+struct RemoteGitConfig {
+  cache_root : String?
+  proxy_url : String?
+  proxy_username : String?
+  proxy_password : String?
+  ca_bundle : String?
+  no_proxy : String?
+  credential : RemoteCredential?
+  allow_insecure_http : Bool
+  allow_file_protocol : Bool
+  command_timeout_ms : Int32
+  max_cache_bytes : Int64
+  max_cache_files : Int32
 }
 
 ///|

@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "hnlyxiaobing/moonwiki/src/app/usecases"
 
 import {
@@ -180,9 +180,7 @@ pub(all) struct ConfigViolation {
   reason : String
 }
 
-pub struct DeterministicCacheHooks {
-  // private fields
-}
+type DeterministicCacheHooks
 pub fn DeterministicCacheHooks::load(Self, String) -> DeterministicCacheLookup
 pub fn DeterministicCacheHooks::make((String) -> DeterministicCacheLookup, (String, String) -> DeterministicCacheStore) -> Self
 pub fn DeterministicCacheHooks::save(Self, String, String) -> DeterministicCacheStore
@@ -447,9 +445,7 @@ pub(all) struct IndexReport {
   skipped_reasons : Array[(String, Int32)]
 }
 
-pub struct ModelCacheHooks {
-  // private fields
-}
+type ModelCacheHooks
 pub fn ModelCacheHooks::load(Self, @spi.ModelRequest) -> ModelCacheLookup
 pub fn ModelCacheHooks::make((@spi.ModelRequest) -> ModelCacheLookup, (@spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore) -> Self
 pub fn ModelCacheHooks::save(Self, @spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore
@@ -483,9 +479,7 @@ pub(all) struct PageValidationResult {
   unverified : Bool
 }
 
-pub struct PageWorkerRunner {
-  // private fields
-}
+type PageWorkerRunner
 pub fn PageWorkerRunner::make((Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]) -> Self
 pub fn PageWorkerRunner::run_batch(Self, Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]
 

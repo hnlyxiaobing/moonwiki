@@ -20,9 +20,9 @@
 /// seam is a plain function rather than a fifth SPI Port: it exists so whitebox
 /// tests can substitute an in-memory fake for the network and must not be made
 /// public.
-pub struct OpenAiProvider {
-  priv config : OpenAiConfig
-  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+struct OpenAiProvider {
+  config : OpenAiConfig
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]

@@ -24,12 +24,12 @@
 ///   carries `dimensions` is still embedded but the field is omitted from the
 ///   request body (sending it to a gateway that does not know it would be a
 ///   `400`).
-pub struct EmbeddingConfig {
-  priv network : @local.NetworkConfig
-  priv api_key : String?
-  priv default_model : String?
-  priv capabilities : @spi.EmbeddingCapabilities
-  priv supports_dimensions : Bool
+struct EmbeddingConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  default_model : String?
+  capabilities : @spi.EmbeddingCapabilities
+  supports_dimensions : Bool
 }
 
 ///|

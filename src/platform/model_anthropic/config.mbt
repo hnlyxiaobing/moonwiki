@@ -25,11 +25,11 @@
 ///   never hardcodes model names, revisions or prices.
 ///
 /// This type intentionally does not derive `Debug`.
-pub struct AnthropicConfig {
-  priv network : @local.NetworkConfig
-  priv api_key : String?
-  priv default_model : String?
-  priv capabilities : @spi.ModelCapabilities
+struct AnthropicConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
 }
 
 ///|

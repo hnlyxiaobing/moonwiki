@@ -171,14 +171,14 @@ pub fn NetworkSettings::with_proxy_credentials(
 /// config, `token_env` names (never contains) the credential environment
 /// variable, and `capabilities` is the declared capability profile. There is no
 /// public accessor for the resolved credential.
-pub struct ProviderSettings {
-  priv kind : ProviderKind
-  priv model : String
-  priv network : NetworkSettings
-  priv token_env : String?
-  priv capabilities : @spi.ModelCapabilities?
-  priv api_version : String
-  priv deployment : String?
+struct ProviderSettings {
+  kind : ProviderKind
+  model : String
+  network : NetworkSettings
+  token_env : String?
+  capabilities : @spi.ModelCapabilities?
+  api_version : String
+  deployment : String?
 }
 
 ///|
@@ -274,19 +274,19 @@ priv enum ProviderImpl {
 /// The assembled model provider: a concrete `@spi.ModelProvider` built from
 /// trusted configuration. This is deliberately NOT a replaceable port — the
 /// library caller who needs custom providers still uses `Session::open`.
-pub struct ModelDispatcher {
-  priv inner : ProviderImpl
-  priv provider_name : String
-  priv model_name : String
-  priv has_key : Bool
-  priv network_description : String
+struct ModelDispatcher {
+  inner : ProviderImpl
+  provider_name : String
+  model_name : String
+  has_key : Bool
+  network_description : String
   // Complete cache endpoint identity (normalized scheme/host/port/base path,
   // credential-free) plus provider-specific parameters (architecture §7.3).
-  priv cache_endpoint : String
-  priv api_version : String
-  priv deployment : String
+  cache_endpoint : String
+  api_version : String
+  deployment : String
   // Trusted, credential-free copy used to launch opt-in page workers (ADR-029).
-  priv worker_config : WorkerProviderConfig
+  worker_config : WorkerProviderConfig
 }
 
 ///|

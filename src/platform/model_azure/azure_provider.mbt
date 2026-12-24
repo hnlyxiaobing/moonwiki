@@ -34,9 +34,9 @@
 /// `transport` seam whose production value is [`@local.send_http`]. The seam is
 /// private so L0 tests can inject a fake transport without the public package
 /// surface exposing an HTTP hook.
-pub struct AzureProvider {
-  priv config : AzureConfig
-  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+struct AzureProvider {
+  config : AzureConfig
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]

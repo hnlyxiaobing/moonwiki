@@ -79,15 +79,15 @@ pub fn default_connect_timeout_ms() -> Int32 {
 /// 15 000 ms). `proxy_password` is a memory-only secret: it is never rendered
 /// by [`NetworkConfig::describe`] and never included in error messages. This
 /// type intentionally does not derive `Debug`.
-pub struct NetworkConfig {
-  priv base_url : String
-  priv proxy : String?
-  priv ca_bundle : String?
-  priv timeout_ms : Int32
-  priv connect_timeout_ms : Int32
-  priv api_key_env : String?
-  priv proxy_username : String?
-  priv proxy_password : String?
+struct NetworkConfig {
+  base_url : String
+  proxy : String?
+  ca_bundle : String?
+  timeout_ms : Int32
+  connect_timeout_ms : Int32
+  api_key_env : String?
+  proxy_username : String?
+  proxy_password : String?
 }
 
 ///|

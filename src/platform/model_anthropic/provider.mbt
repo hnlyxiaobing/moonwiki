@@ -41,9 +41,9 @@ const MESSAGES_PATH : String = "/v1/messages"
 /// The seam takes the `NetworkConfig` explicitly (instead of capturing it in a
 /// closure) so the fake transport can assert which trusted network it was
 /// handed and so the production closure is a thin wrapper over `send_http`.
-pub struct AnthropicProvider {
-  priv config : AnthropicConfig
-  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+struct AnthropicProvider {
+  config : AnthropicConfig
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]

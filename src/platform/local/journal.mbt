@@ -61,11 +61,11 @@ pub fn JournalError::message(self : JournalError) -> String {
 /// file `<path>.tmp`, so the caller MUST hold the [`WorkspaceLock`] for the
 /// target tree (single writer) and must not append from two places
 /// concurrently.
-pub struct Journal {
-  priv path : String
-  priv entries : Array[JournalRecord]
-  priv mut next_seq : Int64
-  priv max_bytes : Int32
+struct Journal {
+  path : String
+  entries : Array[JournalRecord]
+  mut next_seq : Int64
+  max_bytes : Int32
 }
 
 ///|

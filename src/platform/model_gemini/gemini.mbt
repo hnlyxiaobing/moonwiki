@@ -42,11 +42,11 @@ const MAX_MODEL_NAME_LENGTH : Int32 = 200
 /// the type intentionally does not derive `Debug`, so a key can never be read
 /// or rendered from outside this package. Inspect `capabilities` through
 /// [`GeminiProvider::capabilities`]; everything else is consumed internally.
-pub struct GeminiConfig {
-  priv network : @local.NetworkConfig
-  priv api_key : String?
-  priv default_model : String?
-  priv capabilities : @spi.ModelCapabilities
+struct GeminiConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
 }
 
 ///|
@@ -77,9 +77,9 @@ pub fn GeminiConfig::make(
 /// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
 /// configuration is passed on every call and the cancellation probe is handed
 /// to `send_http` so an in-flight exchange can be cancelled.
-pub struct GeminiProvider {
-  priv config : GeminiConfig
-  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+struct GeminiProvider {
+  config : GeminiConfig
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]

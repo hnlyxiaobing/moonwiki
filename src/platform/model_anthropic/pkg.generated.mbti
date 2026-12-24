@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "hnlyxiaobing/moonwiki/src/platform/model_anthropic"
 
 import {
@@ -11,18 +11,14 @@ import {
 // Errors
 
 // Types and methods
-pub struct AnthropicConfig {
-  // private fields
-}
+type AnthropicConfig
 pub fn AnthropicConfig::capabilities(Self) -> @spi.ModelCapabilities
 pub fn AnthropicConfig::default_model(Self) -> String?
 pub fn AnthropicConfig::has_api_key(Self) -> Bool
 pub fn AnthropicConfig::make(@local.NetworkConfig, String?, String?, @spi.ModelCapabilities) -> Self
 pub fn AnthropicConfig::network(Self) -> @local.NetworkConfig
 
-pub struct AnthropicProvider {
-  // private fields
-}
+type AnthropicProvider
 pub fn AnthropicProvider::new(AnthropicConfig) -> Result[Self, @spi.SpiError]
 pub impl @spi.ModelProvider for AnthropicProvider
 

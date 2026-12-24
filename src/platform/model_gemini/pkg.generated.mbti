@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "hnlyxiaobing/moonwiki/src/platform/model_gemini"
 
 import {
@@ -11,14 +11,10 @@ import {
 // Errors
 
 // Types and methods
-pub struct GeminiConfig {
-  // private fields
-}
+type GeminiConfig
 pub fn GeminiConfig::make(@local.NetworkConfig, String?, String?, @spi.ModelCapabilities) -> Self
 
-pub struct GeminiProvider {
-  // private fields
-}
+type GeminiProvider
 pub fn GeminiProvider::capabilities(Self) -> @spi.ModelCapabilities
 pub fn[T : @spi.CancellationToken] GeminiProvider::complete(Self, @spi.ModelRequest, T) -> Result[@spi.ModelResponse, @spi.SpiError]
 pub fn GeminiProvider::new(GeminiConfig) -> Result[Self, @spi.SpiError]

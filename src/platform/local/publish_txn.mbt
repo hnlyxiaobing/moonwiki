@@ -242,7 +242,7 @@ pub(all) struct RecoveryReport {
 
 ///|
 /// One target recorded in the `prepared` journal record.
-struct TxnTarget {
+priv struct TxnTarget {
   relative : String
   digest : String
   previous_digest : String?
@@ -347,17 +347,17 @@ fn decode_prepared(
 /// in [`WorkspaceTxn::commit`], [`WorkspaceTxn::abort`] or at a simulated crash.
 /// Exactly one transaction may be live per workspace; a second writer fails fast
 /// with [`TxnError::Locked`] instead of interleaving writes.
-pub struct WorkspaceTxn {
-  priv root : String
-  priv run_id : String
-  priv staging_dir : String
-  priv backup_dir : String
-  priv journal_path : String
-  priv lock : WorkspaceLock
-  priv targets : Array[TxnTarget]
-  priv fault : TxnFault
-  priv mut active : Bool
-  priv recovery_report : RecoveryReport
+struct WorkspaceTxn {
+  root : String
+  run_id : String
+  staging_dir : String
+  backup_dir : String
+  journal_path : String
+  lock : WorkspaceLock
+  targets : Array[TxnTarget]
+  fault : TxnFault
+  mut active : Bool
+  recovery_report : RecoveryReport
 }
 
 ///|

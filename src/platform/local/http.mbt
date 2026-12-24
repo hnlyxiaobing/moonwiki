@@ -75,11 +75,11 @@ fn HttpMethod::name(self : HttpMethod) -> String {
 /// This type intentionally does not derive `Debug`: its headers may carry
 /// `Authorization` / `x-api-key` values, which must never be printed. Use
 /// [`HttpRequest::describe`] for log-safe diagnostics.
-pub struct HttpRequest {
-  priv http_method : HttpMethod
-  priv url : String
-  priv headers : Array[(String, String)]
-  priv body : String?
+struct HttpRequest {
+  http_method : HttpMethod
+  url : String
+  headers : Array[(String, String)]
+  body : String?
 }
 
 ///|
@@ -186,10 +186,10 @@ pub fn HttpRequest::describe(self : HttpRequest) -> String {
 /// retry class can carry the HTTP status and `Retry-After`. This type
 /// intentionally does not derive `Debug` (a body may echo server-side data);
 /// use [`HttpResponse::describe`] for log-safe diagnostics.
-pub struct HttpResponse {
-  priv status : Int32
-  priv headers : Array[(String, String)]
-  priv body : String
+struct HttpResponse {
+  status : Int32
+  headers : Array[(String, String)]
+  body : String
 }
 
 ///|

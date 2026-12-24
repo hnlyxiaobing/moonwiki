@@ -25,11 +25,11 @@
 /// The type intentionally does not derive `Debug`: it carries a memory-only
 /// credential. Use [`OllamaConfig::describe`] for a log-safe one-line
 /// diagnostic.
-pub struct OllamaConfig {
-  priv network : @local.NetworkConfig
-  priv bearer_token : String?
-  priv default_model : String?
-  priv capabilities : @spi.ModelCapabilities
+struct OllamaConfig {
+  network : @local.NetworkConfig
+  bearer_token : String?
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
 }
 
 ///|

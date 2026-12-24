@@ -57,9 +57,9 @@ pub(all) enum ModelCacheStore {
 /// SPI: `app/**` performs no filesystem I/O and owns no cache path. The
 /// api/session assembly root builds these closures from `platform:local`'s
 /// owner-only cache store and the complete request identity key.
-pub struct ModelCacheHooks {
-  priv load : (@spi.ModelRequest) -> ModelCacheLookup
-  priv save : (@spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore
+struct ModelCacheHooks {
+  load : (@spi.ModelRequest) -> ModelCacheLookup
+  save : (@spi.ModelRequest, @spi.ModelResponse) -> ModelCacheStore
 }
 
 ///|
@@ -119,9 +119,9 @@ pub(all) enum DeterministicCacheStore {
 /// Like the model-response cache seam, `app/**` performs no filesystem I/O and
 /// owns no cache path: the api/session assembly root builds these closures
 /// from `platform:local`'s owner-only storage and the deterministic cache key.
-pub struct DeterministicCacheHooks {
-  priv load : (String) -> DeterministicCacheLookup
-  priv save : (String, String) -> DeterministicCacheStore
+struct DeterministicCacheHooks {
+  load : (String) -> DeterministicCacheLookup
+  save : (String, String) -> DeterministicCacheStore
 }
 
 ///|
@@ -160,8 +160,8 @@ pub fn DeterministicCacheHooks::save(
 /// isolated native worker processes and returns one result per input position.
 /// Injected by the assembly root for opt-in `--concurrency > 1`; absent in the
 /// default serial path and in most L0 tests.
-pub struct PageWorkerRunner {
-  priv run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
+struct PageWorkerRunner {
+  run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
     Result[@spi.ModelResponse, @spi.SpiError],
   ]
 }

@@ -30,13 +30,13 @@
 ///
 /// Deliberately does **not** derive `Debug`: `api_key` is a secret and must
 /// never be rendered by a derived debug representation.
-pub struct AzureConfig {
-  priv network : @local.NetworkConfig
-  priv api_key : String?
-  priv deployment : String?
-  priv api_version : String
-  priv default_model : String?
-  priv capabilities : @spi.ModelCapabilities
+struct AzureConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  deployment : String?
+  api_version : String
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
 }
 
 ///|

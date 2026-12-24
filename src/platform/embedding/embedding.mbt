@@ -55,9 +55,9 @@ priv struct RawVector {
 /// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
 /// configuration is passed on every call and the cancellation probe reaches
 /// `send_http` so the exchange can be cancelled in flight.
-pub struct EmbeddingProviderImpl {
-  priv config : EmbeddingConfig
-  priv transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
+struct EmbeddingProviderImpl {
+  config : EmbeddingConfig
+  transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
     @local.HttpResponse,
     @local.HttpError,
   ]

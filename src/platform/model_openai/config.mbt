@@ -45,11 +45,11 @@ fn conservative_capabilities() -> @spi.ModelCapabilities {
 ///
 /// This type intentionally does not derive `Debug`: the API key must never be
 /// rendered by a derived formatter.
-pub struct OpenAiConfig {
-  priv network : @local.NetworkConfig
-  priv api_key : String?
-  priv default_model : String?
-  priv capabilities : @spi.ModelCapabilities
+struct OpenAiConfig {
+  network : @local.NetworkConfig
+  api_key : String?
+  default_model : String?
+  capabilities : @spi.ModelCapabilities
 }
 
 ///|

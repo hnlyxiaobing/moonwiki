@@ -50,6 +50,10 @@ struct OpenAiConfig {
   api_key : String?
   default_model : String?
   capabilities : @spi.ModelCapabilities
+  reasoning_effort : String?
+  max_completion_tokens : Int32?
+  thinking_type : String?
+  on_reasoning_tokens : ((Int32) -> Unit)?
 }
 
 ///|
@@ -70,5 +74,62 @@ pub fn OpenAiConfig::new(
     api_key,
     default_model,
     capabilities: capabilities.unwrap_or(conservative_capabilities()),
+    reasoning_effort: None,
+    max_completion_tokens: None,
+    thinking_type: None,
+    on_reasoning_tokens: None,
   }
+}
+
+///|
+/// Whether `effort` is one of the supported OpenAI-compatible `reasoning_effort`
+/// levels (`none`, `minimal`, `low`, `medium`, `high`). Exact lowercase match;
+/// `disabled` is NOT a reasoning_effort level and is rejected here.
+pub fn is_valid_reasoning_effort(effort : String) -> Bool {
+  effort == "none" ||
+  effort == "minimal" ||
+  effort == "low" ||
+  effort == "medium" ||
+  effort == "high"
+}
+
+///|
+/// Set explicit `reasoning_effort` (validated in `OpenAiProvider::new`).
+/// Omitted by default so legacy requests stay byte-identical.
+pub fn OpenAiConfig::with_reasoning_effort(
+  self : OpenAiConfig,
+  effort : String,
+) -> OpenAiConfig {
+  { ..self, reasoning_effort: Some(effort), }
+}
+
+///|
+/// Set explicit `max_completion_tokens` (replacing `max_tokens` on the wire so
+/// the two mutually exclusive fields are never sent together).
+pub fn OpenAiConfig::with_max_completion_tokens(
+  self : OpenAiConfig,
+  max_completion_tokens : Int32,
+) -> OpenAiConfig {
+  { ..self, max_completion_tokens: Some(max_completion_tokens), }
+}
+
+///|
+/// Set an explicit provider `thinking.type` string (opt-in only; `None` omits
+/// the `thinking` object entirely — never sends `disabled` by default).
+pub fn OpenAiConfig::with_thinking_type(
+  self : OpenAiConfig,
+  thinking_type : String,
+) -> OpenAiConfig {
+  { ..self, thinking_type: Some(thinking_type), }
+}
+
+///|
+/// Attach the non-SPI per-attempt `reasoning_tokens` diagnostic callback
+/// (ADR-043). Invoked synchronously at most once per successful `complete`
+/// call, only when a valid non-negative reasoning token count was parsed.
+pub fn OpenAiConfig::with_on_reasoning_tokens(
+  self : OpenAiConfig,
+  callback : (Int32) -> Unit,
+) -> OpenAiConfig {
+  { ..self, on_reasoning_tokens: Some(callback), }
 }

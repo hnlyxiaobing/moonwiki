@@ -119,6 +119,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     max_pages: None,
     max_tokens: None,
     max_output_tokens: None,
+    reasoning_effort: "",
     strict_quality: false,
     planning: "deterministic",
     generator: "llm",
@@ -195,6 +196,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     commit_ref: "",
     max_tokens: None,
     max_output_tokens: None,
+    reasoning_effort: "",
     strict_quality: false,
     planning: "deterministic",
     generator: "llm",
@@ -1535,6 +1537,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     commit_ref: f.commit_ref,
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
+    reasoning_effort: f.reasoning_effort,
     strict_quality: f.strict_quality,
     planning: f.planning,
     generator: f.generator,
@@ -1605,6 +1608,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     max_pages: None,
     max_tokens: f.max_tokens,
     max_output_tokens: f.max_output_tokens,
+    reasoning_effort: f.reasoning_effort,
     strict_quality: f.strict_quality,
     planning: f.planning,
     generator: f.generator,
@@ -1742,6 +1746,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   )
   io.err(
     "  --max-output-tokens <n>  per-page model output budget override (default: contract-derived; max 16384; configure model.max_output_tokens in user config for provider capability)",
+  )
+  io.err(
+    "  --reasoning-effort <level>  openai-compatible reasoning effort: none|minimal|low|medium|high (default: calibrated model profile when present)",
   )
   io.err(
     "  --min-source-citation-ratio <0..1>  source-code share quality threshold (default: 0.6; 0 disables; enforced in publish only with --strict-quality)",

@@ -46,6 +46,7 @@ priv struct WorkerProviderConfig {
   deployment : String?
   proxy_username : String?
   proxy_password : String?
+  reasoning_effort : String?
 }
 
 ///|
@@ -92,6 +93,7 @@ fn worker_config_of_settings(
     deployment: settings.deployment,
     proxy_username,
     proxy_password,
+    reasoning_effort: resolve_reasoning_effort(settings),
   }
 }
 
@@ -290,6 +292,10 @@ fn encode_worker_config(config : WorkerProviderConfig) -> Json {
     Some(deployment) => fields.push(("deployment", Json::string(deployment)))
     None => ()
   }
+  match config.reasoning_effort {
+    Some(effort) => fields.push(("reasoning_effort", Json::string(effort)))
+    None => ()
+  }
   wjson_obj(fields)
 }
 
@@ -452,6 +458,17 @@ fn decode_worker_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let reasoning_effort = match wjson_optional_string(map, "reasoning_effort") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match reasoning_effort {
+    Some(e) =>
+      if !@model_openai.is_valid_reasoning_effort(e) {
+        return Err("invalid reasoning_effort")
+      }
+    None => ()
+  }
   Ok(WorkerProviderConfig::{
     kind,
     model,
@@ -465,6 +482,7 @@ fn decode_worker_config(
     deployment,
     proxy_username: None,
     proxy_password: None,
+    reasoning_effort,
   })
 }
 
@@ -601,34 +619,54 @@ fn encode_worker_usage(usage : @spi.Usage) -> Json {
 ///|
 fn encode_worker_response(
   result : Result[@spi.ModelResponse, @spi.SpiError],
+  reasoning_tokens? : Int32,
+  elapsed_ms? : Int64,
 ) -> String {
   let body = match result {
-    Ok(response) =>
-      wjson_obj([
+    Ok(response) => {
+      let fields : Array[(String, Json)] = [
         ("status", Json::string("ok")),
         ("text", Json::string(response.text())),
         ("finish_reason", Json::string(response.finish_reason().to_string())),
         ("usage", encode_worker_usage(response.usage())),
         ("usage_estimated", Json::boolean(response.usage_estimated())),
-      ])
-    Err(@spi.SpiError::Cancelled) =>
-      wjson_obj([
+      ]
+      match reasoning_tokens {
+        Some(rt) =>
+          if rt >= 0 && rt <= response.usage().output_tokens() {
+            fields.push(("reasoning_tokens", wjson_number(rt)))
+          }
+        None => ()
+      }
+      match elapsed_ms {
+        Some(ms) =>
+          if ms >= 0L {
+            fields.push(("elapsed_ms", Json::number(ms.to_double())))
+          }
+        None => ()
+      }
+      wjson_obj(fields)
+    }
+    Err(err) => {
+      let (kind, message) = match err {
+        @spi.SpiError::Cancelled => ("cancelled", "cancelled")
+        @spi.SpiError::Provider(encoded) => ("provider", encoded)
+        other => ("other", other.message())
+      }
+      let fields : Array[(String, Json)] = [
         ("status", Json::string("error")),
-        ("kind", Json::string("cancelled")),
-        ("message", Json::string("cancelled")),
-      ])
-    Err(@spi.SpiError::Provider(encoded)) =>
-      wjson_obj([
-        ("status", Json::string("error")),
-        ("kind", Json::string("provider")),
-        ("message", Json::string(encoded)),
-      ])
-    Err(other) =>
-      wjson_obj([
-        ("status", Json::string("error")),
-        ("kind", Json::string("other")),
-        ("message", Json::string(other.message())),
-      ])
+        ("kind", Json::string(kind)),
+        ("message", Json::string(message)),
+      ]
+      match elapsed_ms {
+        Some(ms) =>
+          if ms >= 0L {
+            fields.push(("elapsed_ms", Json::number(ms.to_double())))
+          }
+        None => ()
+      }
+      wjson_obj(fields)
+    }
   }
   body.stringify()
 }
@@ -672,9 +710,26 @@ fn decode_worker_usage(map : Map[String, Json]) -> Result[@spi.Usage, String] {
 }
 
 ///|
+/// Optional non-negative integer `elapsed_ms` from a worker response.
+fn wjson_optional_elapsed_ms(map : Map[String, Json]) -> Result[Int64?, String] {
+  match map.get("elapsed_ms") {
+    None | Some(Json::Null) => Ok(None)
+    Some(Json::Number(number, ..)) =>
+      if number < 0.0 || number > 2147483647.0 {
+        Err("field out of range: elapsed_ms")
+      } else {
+        Ok(Some(number.to_int64()))
+      }
+    Some(_) => Err("field must be a number: elapsed_ms")
+  }
+}
+
+///|
+/// Decode worker response plus optional `reasoning_tokens` (ADR-043 additive)
+/// and `elapsed_ms` (additive; `moonwiki-worker@1` protocol tag unchanged).
 fn decode_worker_response(
   text : String,
-) -> Result[Result[@spi.ModelResponse, @spi.SpiError], String] {
+) -> Result[(Result[@spi.ModelResponse, @spi.SpiError], Int32?, Int64?), String] {
   let parsed = match parse_worker_json(text) {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -684,6 +739,10 @@ fn decode_worker_response(
     Err(error) => return Err(error)
   }
   let status = match wjson_required_string(root, "status") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let elapsed_ms = match wjson_optional_elapsed_ms(root) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
@@ -713,9 +772,25 @@ fn decode_worker_response(
       Ok(None) => false
       Err(error) => return Err(error)
     }
+    let reasoning = match wjson_optional_int(root, "reasoning_tokens") {
+      Ok(Some(value)) =>
+        if value >= 0 && value <= usage.output_tokens() {
+          Some(value)
+        } else {
+          None
+        }
+      Ok(None) => None
+      Err(error) => return Err(error)
+    }
     Ok(
-      Ok(
-        @spi.ModelResponse::make(response_text, finish_reason, usage, estimated),
+      (
+        Ok(
+          @spi.ModelResponse::make(
+            response_text, finish_reason, usage, estimated,
+          ),
+        ),
+        reasoning,
+        elapsed_ms,
       ),
     )
   } else if status == "error" {
@@ -728,9 +803,9 @@ fn decode_worker_response(
       Err(error) => return Err(error)
     }
     if kind == "cancelled" {
-      Ok(Err(@spi.SpiError::Cancelled))
+      Ok((Err(@spi.SpiError::Cancelled), None, elapsed_ms))
     } else {
-      Ok(Err(@spi.SpiError::Provider(message)))
+      Ok((Err(@spi.SpiError::Provider(message)), None, elapsed_ms))
     }
   } else {
     Err("unknown response status")
@@ -772,6 +847,10 @@ fn build_worker_dispatcher(
   }
   settings = settings.with_capabilities(config.capabilities)
   settings = settings.with_azure(config.api_version, config.deployment)
+  match config.reasoning_effort {
+    Some(effort) => settings = settings.with_reasoning_effort(effort)
+    None => ()
+  }
   match ModelDispatcher::make(settings) {
     Ok(dispatcher) => Ok(dispatcher)
     Err(e) => Err(e.message())
@@ -812,12 +891,24 @@ pub fn run_worker_main() -> Int32 {
   }
   let response = match build_worker_dispatcher(job.config) {
     Ok(dispatcher) => {
+      dispatcher.clear_reasoning_tokens()
+      let started_ms = @async.now()
       let result = provider_complete(
         dispatcher,
         job.request,
         @spi.FakeCancellationToken::make(),
       )
-      encode_worker_response(result)
+      let ended_ms = @async.now()
+      let elapsed_ms = if ended_ms >= started_ms {
+        ended_ms - started_ms
+      } else {
+        0L
+      }
+      let reasoning_tokens = match result {
+        Ok(_) => dispatcher.take_reasoning_tokens()
+        Err(_) => None
+      }
+      encode_worker_response(result, reasoning_tokens?, elapsed_ms~)
     }
     Err(message) =>
       encode_worker_response(Err(@spi.SpiError::Provider(message)))
@@ -987,74 +1078,101 @@ pub fn ModelDispatcher::page_worker(
   }
   let timeout_ms = worker_supervision_timeout_ms(config)
   let auth = WORKER_AUTH
-  let runner = @usecases.PageWorkerRunner::make(fn(
-    requests : Array[@spi.ModelRequest],
-    concurrency : Int32,
-    is_cancelled : () -> Bool,
-  ) -> Array[Result[@spi.ModelResponse, @spi.SpiError]] {
-    let jobs : Array[String] = []
-    for request in requests {
-      jobs.push(encode_worker_job(auth, config, request))
-    }
-    let env : Map[String, String] = Map([(WORKER_AUTH_ENV, auth)])
-    match config.proxy_username {
-      Some(username) => env.set(WORKER_PROXY_USER_ENV, username)
-      None => ()
-    }
-    match config.proxy_password {
-      Some(password) => env.set(WORKER_PROXY_PASSWORD_ENV, password)
-      None => ()
-    }
-    let results = @local.run_process_batch(
-      executable,
-      [WORKER_SUBCOMMAND],
-      jobs,
-      env,
-      timeout_ms,
-      concurrency,
-      is_cancelled,
-    )
-    let out : Array[Result[@spi.ModelResponse, @spi.SpiError]] = []
-    let mut i = 0
-    while i < requests.length() {
-      if i >= results.length() {
-        out.push(
-          Err(
-            @spi.SpiError::Provider(
-              @local.encode_provider_failure(
-                @local.RetryClass::FatalTransport,
-                0,
-                0,
-                "worker-missing-result",
+  let batch_reasoning : Ref[Array[Int32?]] = Ref([])
+  let batch_elapsed : Ref[Array[Int64?]] = Ref([])
+  let runner = @usecases.PageWorkerRunner::make_with_diagnostic_slots(
+    fn(
+      requests : Array[@spi.ModelRequest],
+      concurrency : Int32,
+      is_cancelled : () -> Bool,
+    ) -> Array[Result[@spi.ModelResponse, @spi.SpiError]] {
+      let jobs : Array[String] = []
+      for request in requests {
+        jobs.push(encode_worker_job(auth, config, request))
+      }
+      let env : Map[String, String] = Map([(WORKER_AUTH_ENV, auth)])
+      match config.proxy_username {
+        Some(username) => env.set(WORKER_PROXY_USER_ENV, username)
+        None => ()
+      }
+      match config.proxy_password {
+        Some(password) => env.set(WORKER_PROXY_PASSWORD_ENV, password)
+        None => ()
+      }
+      let results = @local.run_process_batch(
+        executable,
+        [WORKER_SUBCOMMAND],
+        jobs,
+        env,
+        timeout_ms,
+        concurrency,
+        is_cancelled,
+      )
+      let out : Array[Result[@spi.ModelResponse, @spi.SpiError]] = []
+      let reasons : Array[Int32?] = []
+      let elapseds : Array[Int64?] = []
+      let mut i = 0
+      while i < requests.length() {
+        if i >= results.length() {
+          out.push(
+            Err(
+              @spi.SpiError::Provider(
+                @local.encode_provider_failure(
+                  @local.RetryClass::FatalTransport,
+                  0,
+                  0,
+                  "worker-missing-result",
+                ),
               ),
             ),
-          ),
-        )
-      } else {
-        match results[i] {
-          Ok(stdout) =>
-            match decode_worker_response(stdout) {
-              Ok(inner) => out.push(inner)
-              Err(_) =>
-                out.push(
-                  Err(
-                    @spi.SpiError::Provider(
-                      @local.encode_provider_failure(
-                        @local.RetryClass::FatalTransport,
-                        0,
-                        0,
-                        "worker-protocol-error",
+          )
+          reasons.push(None)
+          elapseds.push(None)
+        } else {
+          match results[i] {
+            Ok(stdout) =>
+              match decode_worker_response(stdout) {
+                Ok((inner, rt, el)) => {
+                  let ok_rt = match inner {
+                    Ok(_) => rt
+                    Err(_) => None
+                  }
+                  out.push(inner)
+                  reasons.push(ok_rt)
+                  elapseds.push(el)
+                }
+                Err(_) => {
+                  out.push(
+                    Err(
+                      @spi.SpiError::Provider(
+                        @local.encode_provider_failure(
+                          @local.RetryClass::FatalTransport,
+                          0,
+                          0,
+                          "worker-protocol-error",
+                        ),
                       ),
                     ),
-                  ),
-                )
+                  )
+                  reasons.push(None)
+                  elapseds.push(None)
+                }
+              }
+            Err(error) => {
+              out.push(Err(worker_process_error_to_spi(error)))
+              reasons.push(None)
+              elapseds.push(None)
             }
-          Err(error) => out.push(Err(worker_process_error_to_spi(error)))
+          }
         }
+        i = i + 1
       }
-      i = i + 1
-    }
-    out
-  })
+      batch_reasoning.val = reasons
+      batch_elapsed.val = elapseds
+      out
+    },
+    batch_reasoning,
+    batch_elapsed,
+  )
   Ok(runner)
 }

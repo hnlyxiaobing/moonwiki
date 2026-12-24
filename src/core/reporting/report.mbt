@@ -1288,6 +1288,9 @@ pub struct ReportInput {
   /// Additive ADR-033 generation-mode summary (omitted when None; excluded
   /// from report_hash).
   generation : GenerationSummary?
+  /// Additive ADR-043 reasoning diagnostics (omitted when None; excluded
+  /// from report_hash).
+  reasoning_diagnostics : ReasoningDiagnosticsSummary?
 }
 
 ///|
@@ -1372,6 +1375,7 @@ pub fn ReportInput::make(
     usage_accounting: None,
     editorial_planning: None,
     generation: None,
+    reasoning_diagnostics: None,
   })
 }
 
@@ -1486,6 +1490,15 @@ pub fn ReportInput::with_generation(
   summary : GenerationSummary,
 ) -> ReportInput {
   { ..self, generation: Some(summary), }
+}
+
+///|
+/// Attach the additive ADR-043 reasoning diagnostics summary (non-hash).
+pub fn ReportInput::with_reasoning_diagnostics(
+  self : ReportInput,
+  summary : ReasoningDiagnosticsSummary,
+) -> ReportInput {
+  { ..self, reasoning_diagnostics: Some(summary), }
 }
 
 ///|
@@ -1732,6 +1745,14 @@ pub fn Report::generation(self : Report) -> GenerationSummary? {
 }
 
 ///|
+/// The additive ADR-043 reasoning diagnostics summary when present.
+pub fn Report::reasoning_diagnostics(
+  self : Report,
+) -> ReasoningDiagnosticsSummary? {
+  self.input.reasoning_diagnostics
+}
+
+///|
 /// Warnings in stable text order. Treated as a set: blanks are dropped and
 /// duplicates collapse; encode occurrence counts in the message text if
 /// needed.
@@ -1839,6 +1860,13 @@ pub fn Report::to_json(self : Report) -> String {
   match input.generation {
     Some(summary) =>
       out = out + ",\"generation\":" + generation_summary_json(summary)
+    None => ()
+  }
+  match input.reasoning_diagnostics {
+    Some(summary) =>
+      out = out +
+        ",\"reasoning_diagnostics\":" +
+        reasoning_diagnostics_json(summary)
     None => ()
   }
   out + "}"

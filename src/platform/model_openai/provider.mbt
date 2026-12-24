@@ -91,6 +91,39 @@ pub fn OpenAiProvider::new(
       @spi.InvalidArgument("declared model capabilities must be non-negative"),
     )
   }
+  match config.reasoning_effort {
+    Some(effort) =>
+      if !is_valid_reasoning_effort(effort) {
+        return Err(
+          @spi.InvalidArgument(
+            "reasoning_effort must be one of none, minimal, low, medium, high",
+          ),
+        )
+      }
+    None => ()
+  }
+  match config.max_completion_tokens {
+    Some(tokens) =>
+      if tokens < 1 || tokens > 1_048_576 {
+        return Err(
+          @spi.InvalidArgument(
+            "max_completion_tokens must be positive and <= 1048576",
+          ),
+        )
+      }
+    None => ()
+  }
+  match config.thinking_type {
+    Some(thinking_type) =>
+      if thinking_type.length() == 0 || contains_control_char(thinking_type) {
+        return Err(
+          @spi.InvalidArgument(
+            "thinking_type must be non-empty and free of control characters",
+          ),
+        )
+      }
+    None => ()
+  }
   Ok(
     OpenAiProvider::make_with_transport(config, fn(
       network : @local.NetworkConfig,
@@ -130,7 +163,13 @@ pub fn[T : @spi.CancellationToken] OpenAiProvider::complete(
     Err(error) => return Err(error)
   }
   let url = chat_completions_url(self.config.network)
-  let body = encode_chat_request(request, model)
+  let body = encode_chat_request_with_options(
+    request,
+    model,
+    self.config.reasoning_effort,
+    self.config.max_completion_tokens,
+    self.config.thinking_type,
+  )
   let headers = request_headers(self.config.api_key)
   let http_request = match
     @local.HttpRequest::make(@local.HttpMethod::Post, url, headers~, body~) {
@@ -158,7 +197,16 @@ pub fn[T : @spi.CancellationToken] OpenAiProvider::complete(
       ),
     )
   }
-  parse_chat_response(response.body(), response.status())
+  match parse_chat_response_with_reasoning(response.body(), response.status()) {
+    Ok((model_response, reasoning)) => {
+      match (self.config.on_reasoning_tokens, reasoning) {
+        (Some(callback), Some(tokens)) => callback(tokens)
+        _ => ()
+      }
+      Ok(model_response)
+    }
+    Err(error) => Err(error)
+  }
 }
 
 ///|

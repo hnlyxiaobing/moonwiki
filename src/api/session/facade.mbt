@@ -21,8 +21,12 @@ fn[G, M, E, P] services_with_page_worker(
   self : Session[G, M, E],
   services : @usecases.Services[G, M, E, P],
 ) -> @usecases.Services[G, M, E, P] {
-  match self.page_worker[0] {
+  let services = match self.page_worker[0] {
     Some(runner) => @usecases.Services::with_page_worker(services, runner)
+    None => services
+  }
+  match self.reasoning_tracker[0] {
+    Some(tracker) => services.with_reasoning_tracker(tracker)
     None => services
   }
 }

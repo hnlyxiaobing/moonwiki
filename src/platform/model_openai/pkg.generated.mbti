@@ -7,12 +7,17 @@ import {
 }
 
 // Values
+pub fn is_valid_reasoning_effort(String) -> Bool
 
 // Errors
 
 // Types and methods
 type OpenAiConfig
 pub fn OpenAiConfig::new(@local.NetworkConfig, api_key? : String, default_model? : String, capabilities? : @spi.ModelCapabilities) -> Self
+pub fn OpenAiConfig::with_max_completion_tokens(Self, Int32) -> Self
+pub fn OpenAiConfig::with_on_reasoning_tokens(Self, (Int32) -> Unit) -> Self
+pub fn OpenAiConfig::with_reasoning_effort(Self, String) -> Self
+pub fn OpenAiConfig::with_thinking_type(Self, String) -> Self
 
 type OpenAiProvider
 pub fn OpenAiProvider::capabilities(Self) -> @spi.ModelCapabilities

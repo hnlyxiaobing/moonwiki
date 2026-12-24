@@ -1156,6 +1156,7 @@ pub fn[
     planned.summary,
     slot_fallback_pages,
     generation_summary,
+    reasoning_diagnostics_of(services),
   )
   let report = match report_r {
     Ok(r) => r
@@ -1510,6 +1511,117 @@ fn ensure_source_diversity(
       }
       if trial.length() <= max_items && evidence_text_total(trial) <= max_chars {
         // Remove the old binding: assign into mutable current via clear/push.
+        current.clear()
+        for item in trial {
+          current.push(item)
+        }
+        added = true
+        break
+      }
+    }
+    if !added {
+      break
+    }
+    step_count = step_count + 1
+  }
+  sort_evidence_items(current)
+  current
+}
+
+///|
+/// Count distinct source-code paths represented in `items`.
+fn count_source_code_paths_in(items : Array[@context.EvidenceItem]) -> Int32 {
+  let seen : Array[String] = []
+  for item in items {
+    let path = evidence_item_path_text(item)
+    if path.length() > 0 && is_source_code_path(path) && !seen.contains(path) {
+      seen.push(path)
+    }
+  }
+  seen.length()
+}
+
+///|
+/// ADR-045 / T3: guarantee source-code evidence items are present in the page
+/// pool (up to `target` distinct source-code paths) so pages whose context is
+/// crowded out by README/manifest/doc boosts still have code chunks to cite
+/// for the 60% source-citation gate. Budgets (`max_items`/`max_chars`) are never
+/// exceeded; to make room it evicts lowest-score duplicate-path items first
+/// (never the newly added candidate), then lowest-score non-source-code items,
+/// and never evicts other source-code items. Deterministic on `candidates`.
+fn ensure_source_code_diversity(
+  selected : Array[@context.EvidenceItem],
+  candidates : Array[@context.EvidenceItem],
+  target : Int32,
+  max_items : Int32,
+  max_chars : Int32,
+) -> Array[@context.EvidenceItem] {
+  let current = selected.copy()
+  if target <= 0 || max_items <= 0 {
+    return current
+  }
+  let sorted_candidates = candidates.copy()
+  sort_evidence_items(sorted_candidates)
+  let mut step_count = 0
+  while count_source_code_paths_in(current) < target && step_count < 64 {
+    let mut added = false
+    let before_paths = count_source_code_paths_in(current)
+    for candidate in sorted_candidates {
+      let path = evidence_item_path_text(candidate)
+      if path.length() == 0 || !is_source_code_path(path) {
+        continue
+      }
+      if count_path_in(current, path) > 0 {
+        continue
+      }
+      let keep_id = candidate.evidence_id()
+      let mut already = false
+      for item in current {
+        if item.evidence_id() == keep_id {
+          already = true
+          break
+        }
+      }
+      if already {
+        continue
+      }
+      let mut trial = current.copy()
+      trial.push(candidate)
+      sort_evidence_items(trial)
+      while trial.length() > max_items || evidence_text_total(trial) > max_chars {
+        let mut drop = -1
+        let mut i = trial.length() - 1
+        while i >= 0 {
+          let item = trial[i]
+          let p = evidence_item_path_text(item)
+          if item.evidence_id() != keep_id &&
+            p.length() > 0 &&
+            count_path_in(trial, p) > 1 {
+            drop = i
+            break
+          }
+          i = i - 1
+        }
+        if drop < 0 {
+          i = trial.length() - 1
+          while i >= 0 {
+            let item = trial[i]
+            let p = evidence_item_path_text(item)
+            if item.evidence_id() != keep_id && !is_source_code_path(p) {
+              drop = i
+              break
+            }
+            i = i - 1
+          }
+        }
+        if drop < 0 {
+          break
+        }
+        trial = copy_without(trial, drop)
+      }
+      if trial.length() <= max_items &&
+        evidence_text_total(trial) <= max_chars &&
+        count_source_code_paths_in(trial) > before_paths {
         current.clear()
         for item in trial {
           current.push(item)
@@ -2245,8 +2357,27 @@ fn build_page_context(
     policy.top_k(),
     policy.max_chars(),
   )
-  let selected = ensure_system_anchor_items(
+  let code_scope_paths : Array[String] = []
+  for item in items {
+    let p = evidence_item_path_text(item)
+    if p.length() > 0 && is_source_code_path(p) && !code_scope_paths.contains(p) {
+      code_scope_paths.push(p)
+    }
+  }
+  let target_code_sources = if code_scope_paths.length() < 5 {
+    code_scope_paths.length()
+  } else {
+    5
+  }
+  let selected_code_mix = ensure_source_code_diversity(
     selected_diverse,
+    items,
+    target_code_sources,
+    policy.top_k(),
+    policy.max_chars(),
+  )
+  let selected = ensure_system_anchor_items(
+    selected_code_mix,
     items,
     anchor_ids,
     policy.top_k(),
@@ -2816,7 +2947,7 @@ fn page_contract_prompt(
     "\") when needed.\n"
   if available_sources >= 5 {
     out = out +
-      "- Cite at least five distinct source files: the evidence block contains at least five distinct paths.\n"
+      "- Cite at least five distinct source files, preferring source-code files (src/ paths or code extensions) over README, AGENTS.md, docs or manifests; do not reach five files using documentation files alone (the evidence block contains at least five distinct paths).\n"
   } else if available_sources > 0 {
     out = out +
       "- The evidence scope offers only " +
@@ -2826,6 +2957,8 @@ fn page_contract_prompt(
     out = out +
       "- Cite only evidence ids actually shown; never invent sources.\n"
   }
+  out = out +
+    "- Source-code citation share: when the evidence block offers source-code chunks (src/ paths or code file extensions), at least 60% of the distinct evidence_ids you cite must belong to source-code files, not README, AGENTS.md, docs/*.md or package manifests.\n"
   // ADR-008 C2 / ADR-014: declare the system-injected main diagram and the
   // supplementary-diagram rules. Architecture still requires an
   // evidence-bearing diagram inside its anchored section.
@@ -3644,7 +3777,7 @@ fn process_page_output(
   // first; only bounded recoveries in `parse_json_recovering` apply, and every
   // other strictness rule is unchanged, so a forged evidence id still fails
   // reference validation.
-  let (parsed_ir, degraded_diagrams, normalized_paragraphs) = match
+  let (parsed_ir_raw, degraded_diagrams, normalized_paragraphs) = match
     @document.PageIr::parse_json(body) {
     Ok(value) => (value, 0, 0)
     Err(_) =>
@@ -3658,6 +3791,17 @@ fn process_page_output(
         Err(_) => return Err("malformed-json")
       }
   }
+  // ADR-045 / T3: deterministic whitelist normalization of bare evidence ids
+  // before template/render/audit. Only exact whitelist matches are extracted;
+  // non-whitelist and ambiguous bare strings stay untouched so the citation
+  // audit still catches and withholds them.
+  let whitelist_ids : Array[String] = []
+  for ev in evidence {
+    whitelist_ids.push(ev.evidence_id())
+  }
+  let parsed_ir = @document.normalize_whitelisted_bare_citations(
+    parsed_ir_raw, whitelist_ids,
+  )
   // L1-5: the renderer guarantees the DocKind skeleton (title, TOC,
   // required section headings and a grounded skeleton diagram) before the
   // model's content is rendered; the model only fills content.
@@ -4559,6 +4703,7 @@ fn build_report(
   editorial_summary : @reporting.EditorialPlanningSummary?,
   slot_fallback_pages : Array[String],
   generation_summary : @reporting.GenerationSummary?,
+  reasoning_diagnostics : @reporting.ReasoningDiagnosticsSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   let written : Array[String] = []
@@ -4675,6 +4820,10 @@ fn build_report(
   let report_input = match generation_summary {
     None => report_input
     Some(value) => report_input.with_generation(value)
+  }
+  let report_input = match reasoning_diagnostics {
+    None => report_input
+    Some(summary) => report_input.with_reasoning_diagnostics(summary)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let r_r = @reporting.Report::make(report_input, snapshot)

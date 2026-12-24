@@ -101,6 +101,8 @@ pub fn[G, M, E] inject_real_sleeper(Session[G, M, E]) -> Session[G, M, E]
 
 pub fn ir_page_id_of(String) -> String?
 
+pub fn is_valid_reasoning_effort(String) -> Bool
+
 pub fn make_git_access(@spi.Source, RemoteSettings) -> Result[@git.GitCliAccess, SessionError]
 
 pub fn make_local_source(String, String) -> Result[@spi.Source, SessionError]
@@ -112,6 +114,8 @@ pub fn make_offline_embedding() -> @spi.RecordingEmbeddingProvider
 pub fn make_offline_model() -> @spi.RecordingModelProvider
 
 pub fn make_pricing_table(String, String, Array[@usecases.ModelPrice]) -> @usecases.PricingTable
+
+pub fn make_reasoning_tracker() -> @usecases.ReasoningTracker
 
 pub fn mask_secret(String) -> String
 
@@ -285,17 +289,19 @@ pub(all) struct IndexExport {
 }
 
 type ModelCacheIdentity
-pub fn ModelCacheIdentity::make(String, String, String, String) -> Result[Self, SessionError]
+pub fn ModelCacheIdentity::make(String, String, String, String, reasoning_effort? : String) -> Result[Self, SessionError]
 
 type ModelDispatcher
 pub fn ModelDispatcher::cache_identity(Self) -> ModelCacheIdentity
 pub fn ModelDispatcher::capabilities(Self) -> @spi.ModelCapabilities
+pub fn ModelDispatcher::clear_reasoning_tokens(Self) -> Unit
 pub fn ModelDispatcher::describe(Self) -> String
 pub fn ModelDispatcher::has_api_key(Self) -> Bool
-pub fn ModelDispatcher::make(ProviderSettings) -> Result[Self, SessionError]
+pub fn ModelDispatcher::make(ProviderSettings, on_reasoning_tokens? : (Int32) -> Unit) -> Result[Self, SessionError]
 pub fn ModelDispatcher::model(Self) -> String
 pub fn ModelDispatcher::page_worker(Self) -> Result[@usecases.PageWorkerRunner, SessionError]
 pub fn ModelDispatcher::provider_name(Self) -> String
+pub fn ModelDispatcher::take_reasoning_tokens(Self) -> Int32?
 pub impl @spi.ModelProvider for ModelDispatcher
 
 pub(all) struct NetworkSettings {
@@ -348,6 +354,7 @@ pub fn ProviderSettings::make(ProviderKind, String, NetworkSettings) -> Self
 pub fn ProviderSettings::with_azure(Self, String, String?) -> Self
 pub fn ProviderSettings::with_capabilities(Self, @spi.ModelCapabilities) -> Self
 pub fn ProviderSettings::with_max_output_tokens(Self, Int32) -> Self
+pub fn ProviderSettings::with_reasoning_effort(Self, String) -> Self
 pub fn ProviderSettings::with_token_env(Self, String) -> Self
 
 pub(all) struct PublishArtifact {
@@ -390,6 +397,7 @@ pub struct Session[G, M, E] {
   deterministic_cache : Array[@usecases.DeterministicCacheHooks?]
   snapshot_commit_resolver : Array[(@spi.SnapshotHandle) -> String?]
   page_worker : Array[@usecases.PageWorkerRunner?]
+  reasoning_tracker : Array[@usecases.ReasoningTracker?]
 }
 pub fn[G, M, E] Session::close(Self[G, M, E]) -> Unit
 pub fn[G, M, E] Session::config(Self[G, M, E]) -> SessionConfig
@@ -408,6 +416,7 @@ pub fn[G, M, E] Session::with_deterministic_cache(Self[G, M, E], String?) -> Res
 pub fn[G, M, E] Session::with_git_cli_snapshot_metadata(Self[G, M, E], @git.GitCliAccess) -> Self[G, M, E]
 pub fn[G, M, E] Session::with_model_cache(Self[G, M, E], ModelCacheIdentity, String?) -> Result[Self[G, M, E], SessionError]
 pub fn[G, M, E] Session::with_page_worker(Self[G, M, E], @usecases.PageWorkerRunner) -> Self[G, M, E]
+pub fn[G, M, E] Session::with_reasoning_tracker(Self[G, M, E], @usecases.ReasoningTracker) -> Self[G, M, E]
 pub fn[G, M, E] Session::with_sleeper(Self[G, M, E], (Int64) -> Unit) -> Self[G, M, E]
 
 pub(all) struct SessionConfig {
@@ -542,6 +551,8 @@ pub using @model {type ModelProfile}
 pub using @document {type OutputFormat}
 
 pub using @usecases {type PricingTable}
+
+pub using @usecases {type ReasoningTracker}
 
 pub using @runner {type RecoveryAction}
 

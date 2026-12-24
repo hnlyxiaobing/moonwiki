@@ -374,6 +374,7 @@ pub struct GenerateFlags {
   max_pages : String?
   max_tokens : String?
   max_output_tokens : String?
+  reasoning_effort : String
   strict_quality : Bool
   planning : String
   generator : String
@@ -544,6 +545,7 @@ pub struct UpdateFlags {
   commit_ref : String
   max_tokens : String?
   max_output_tokens : String?
+  reasoning_effort : String
   strict_quality : Bool
   planning : String
   generator : String

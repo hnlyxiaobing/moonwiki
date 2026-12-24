@@ -31,6 +31,8 @@ pub fn generation_summary_json(GenerationSummary) -> String
 
 pub fn group_warnings(Array[String]) -> Array[WarningGroup]
 
+pub fn reasoning_diagnostics_json(ReasoningDiagnosticsSummary) -> String
+
 pub fn sensitive_kind_severity_label(String) -> String
 
 pub fn warning_category(String) -> String
@@ -425,6 +427,14 @@ pub fn ReasonCount::count(Self) -> Int32
 pub fn ReasonCount::reason(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ReasoningDiagnosticsSummary {
+  attempts_with_reasoning : Int32
+  total_reasoning_tokens : Int64
+  reasoning_truncated_attempts : Int32
+}
+pub fn ReasoningDiagnosticsSummary::make(Int32, Int64, Int32) -> Result[Self, ReportingError]
+
+#derive(Eq, @debug.Debug)
 pub struct Report {
   schema_version : Int32
   input : ReportInput
@@ -455,6 +465,7 @@ pub fn Report::partial(Self) -> Bool
 pub fn Report::phases(Self) -> ArrayView[PhaseTiming]
 pub fn Report::pricing(Self) -> PricingProvenance?
 pub fn Report::provider(Self) -> String
+pub fn Report::reasoning_diagnostics(Self) -> ReasoningDiagnosticsSummary?
 pub fn Report::report_hash(Self) -> String
 pub fn Report::run_id(Self) -> String
 pub fn Report::schema_version(Self) -> Int32
@@ -502,6 +513,7 @@ pub struct ReportInput {
   usage_accounting : UsageAccounting?
   editorial_planning : EditorialPlanningSummary?
   generation : GenerationSummary?
+  reasoning_diagnostics : ReasoningDiagnosticsSummary?
 }
 pub fn ReportInput::make(String, String, String, String, String, String, PageReport, Array[PhaseTiming], Usage, ValidationSummary, CoverageInput, Array[String], Array[String], Bool, Bool) -> Result[Self, ReportingError]
 pub fn ReportInput::with_citation_quality(Self, CitationQualitySummary) -> Self
@@ -510,6 +522,7 @@ pub fn ReportInput::with_generation(Self, GenerationSummary) -> Self
 pub fn ReportInput::with_legacy_layout_detected(Self, Bool) -> Self
 pub fn ReportInput::with_package_visibility(Self, PackageVisibilitySummary) -> Self
 pub fn ReportInput::with_pricing(Self, PricingProvenance) -> Self
+pub fn ReportInput::with_reasoning_diagnostics(Self, ReasoningDiagnosticsSummary) -> Self
 pub fn ReportInput::with_scope_summary(Self, Bool, Array[String], Array[String], Array[String]) -> Self
 pub fn ReportInput::with_sensitive_scan(Self, SensitiveScanSummary) -> Self
 pub fn ReportInput::with_symbols(Self, SymbolSummary) -> Self

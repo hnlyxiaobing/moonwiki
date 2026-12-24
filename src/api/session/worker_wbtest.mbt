@@ -61,6 +61,7 @@ fn worker_test_config(
     deployment: Some("deploy-a"),
     proxy_username: username,
     proxy_password: password,
+    reasoning_effort: None,
   }
 }
 
@@ -157,7 +158,7 @@ test "worker response roundtrip preserves usage and provider failure encoding" {
     true,
   )
   match decode_worker_response(encode_worker_response(Ok(response))) {
-    Ok(Ok(decoded)) => {
+    Ok((Ok(decoded), None, None)) => {
       assert_eq(decoded.text(), response.text())
       assert_eq(
         decoded.finish_reason().to_string(),
@@ -172,9 +173,16 @@ test "worker response roundtrip preserves usage and provider failure encoding" {
   }
   match
     decode_worker_response(
+      encode_worker_response(Ok(response), elapsed_ms=1234L),
+    ) {
+    Ok((Ok(_), None, Some(1234L))) => ()
+    _ => abort("ok response must roundtrip elapsed_ms")
+  }
+  match
+    decode_worker_response(
       encode_worker_response(Err(@spi.SpiError::Cancelled)),
     ) {
-    Ok(Err(@spi.SpiError::Cancelled)) => ()
+    Ok((Err(@spi.SpiError::Cancelled), None, None)) => ()
     _ => abort("cancelled error must roundtrip")
   }
   let encoded_failure = "retryable_rate_limit|429|7|slow down"
@@ -182,9 +190,29 @@ test "worker response roundtrip preserves usage and provider failure encoding" {
     decode_worker_response(
       encode_worker_response(Err(@spi.SpiError::Provider(encoded_failure))),
     ) {
-    Ok(Err(@spi.SpiError::Provider(message))) =>
+    Ok((Err(@spi.SpiError::Provider(message)), None, None)) =>
       assert_eq(message, encoded_failure)
     _ => abort("provider failure encoding must roundtrip unchanged")
+  }
+  match
+    decode_worker_response(
+      encode_worker_response(
+        Err(@spi.SpiError::Provider(encoded_failure)),
+        elapsed_ms=88L,
+      ),
+    ) {
+    Ok((Err(@spi.SpiError::Provider(message)), None, Some(88L))) =>
+      assert_eq(message, encoded_failure)
+    _ => abort("error response must roundtrip measured elapsed_ms")
+  }
+  let neg_elapsed = encode_worker_response(Ok(response), elapsed_ms=-1L)
+  assert_true(!neg_elapsed.contains("elapsed_ms"))
+  match
+    decode_worker_response(
+      "{\"status\":\"error\",\"kind\":\"cancelled\",\"message\":\"cancelled\",\"elapsed_ms\":-3}",
+    ) {
+    Err(_) => ()
+    Ok(_) => abort("negative inbound elapsed_ms must be rejected")
   }
   match decode_worker_response("{}") {
     Err(_) => ()

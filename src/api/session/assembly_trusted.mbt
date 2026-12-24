@@ -179,6 +179,7 @@ struct ProviderSettings {
   capabilities : @spi.ModelCapabilities?
   api_version : String
   deployment : String?
+  reasoning_effort : String?
 }
 
 ///|
@@ -196,6 +197,32 @@ pub fn ProviderSettings::make(
     capabilities: None,
     api_version: "",
     deployment: None,
+    reasoning_effort: None,
+  }
+}
+
+///|
+/// Set explicit `reasoning_effort` (OpenAI-compatible only; validated in
+/// `ModelDispatcher::make` and `OpenAiProvider::new`). Precedence over the
+/// calibrated `model_profile_for` default (`ADR-043`).
+pub fn ProviderSettings::with_reasoning_effort(
+  self : ProviderSettings,
+  reasoning_effort : String,
+) -> ProviderSettings {
+  { ..self, reasoning_effort: Some(reasoning_effort), }
+}
+
+///|
+/// Effective OpenAI-compatible `reasoning_effort`: explicit settings value
+/// first, then calibrated model profile default, else `None`. Non-OpenAI
+/// provider families never receive OpenAI wire reasoning keys.
+fn resolve_reasoning_effort(settings : ProviderSettings) -> String? {
+  if !(settings.kind is ProviderKind::OpenAiCompatible) {
+    return None
+  }
+  match settings.reasoning_effort {
+    Some(e) => Some(e)
+    None => @model.model_profile_for(settings.model).reasoning_effort()
   }
 }
 
@@ -287,6 +314,10 @@ struct ModelDispatcher {
   deployment : String
   // Trusted, credential-free copy used to launch opt-in page workers (ADR-029).
   worker_config : WorkerProviderConfig
+  // Effective OpenAI-compatible reasoning_effort (cache identity; ADR-043).
+  reasoning_effort : String?
+  // Per-dispatcher non-SPI diagnostic slot for the last successful sync call.
+  reasoning_slot : Array[Int32?]
 }
 
 ///|
@@ -322,7 +353,27 @@ fn provider_error(e : @spi.SpiError) -> SessionError {
 /// Adapter construction performs no network I/O.
 pub fn ModelDispatcher::make(
   settings : ProviderSettings,
+  on_reasoning_tokens? : (Int32) -> Unit,
 ) -> Result[ModelDispatcher, SessionError] {
+  match settings.reasoning_effort {
+    Some(e) => {
+      if !(settings.kind is ProviderKind::OpenAiCompatible) {
+        return Err(
+          InvalidInput(
+            "reasoning_effort is only supported for openai-compatible provider",
+          ),
+        )
+      }
+      if !@model_openai.is_valid_reasoning_effort(e) {
+        return Err(
+          InvalidInput(
+            "reasoning_effort must be one of none, minimal, low, medium, high",
+          ),
+        )
+      }
+    }
+    None => ()
+  }
   let token = match settings.token_env {
     Some(name) =>
       match @env.get_env_var(name) {
@@ -357,9 +408,11 @@ pub fn ModelDispatcher::make(
   let provider_name = settings.kind.to_string()
   let has_key = token is Some(_)
   let worker_config = worker_config_of_settings(settings, capabilities)
+  let reasoning_effort = resolve_reasoning_effort(settings)
+  let reasoning_slot : Array[Int32?] = [None]
   match settings.kind {
     OpenAiCompatible => {
-      let config = match token {
+      let mut config = match token {
         Some(key) =>
           @model_openai.OpenAiConfig::new(
             network,
@@ -374,6 +427,17 @@ pub fn ModelDispatcher::make(
             capabilities~,
           )
       }
+      match reasoning_effort {
+        Some(effort) => config = config.with_reasoning_effort(effort)
+        None => ()
+      }
+      config = config.with_on_reasoning_tokens(fn(rt : Int32) {
+        reasoning_slot[0] = Some(rt)
+        match on_reasoning_tokens {
+          Some(notify) => notify(rt)
+          None => ()
+        }
+      })
       match @model_openai.OpenAiProvider::new(config) {
         Ok(p) =>
           Ok(ModelDispatcher::{
@@ -386,6 +450,8 @@ pub fn ModelDispatcher::make(
             api_version: cache_api_version,
             deployment: cache_deployment,
             worker_config,
+            reasoning_effort,
+            reasoning_slot,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -409,6 +475,8 @@ pub fn ModelDispatcher::make(
             api_version: cache_api_version,
             deployment: cache_deployment,
             worker_config,
+            reasoning_effort,
+            reasoning_slot,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -437,6 +505,8 @@ pub fn ModelDispatcher::make(
             api_version: cache_api_version,
             deployment: cache_deployment,
             worker_config,
+            reasoning_effort,
+            reasoning_slot,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -461,6 +531,8 @@ pub fn ModelDispatcher::make(
             api_version: cache_api_version,
             deployment: cache_deployment,
             worker_config,
+            reasoning_effort,
+            reasoning_slot,
           })
         Err(e) => Err(provider_error(e))
       }
@@ -491,11 +563,29 @@ pub fn ModelDispatcher::make(
             api_version: cache_api_version,
             deployment: cache_deployment,
             worker_config,
+            reasoning_effort,
+            reasoning_slot,
           })
         Err(e) => Err(provider_error(e))
       }
     }
   }
+}
+
+///|
+/// Consume the reasoning_tokens diagnostic of the most recent synchronous
+/// `complete` call (clears on read; `None` after a cache hit or an attempt that
+/// did not report reasoning details).
+pub fn ModelDispatcher::take_reasoning_tokens(self : ModelDispatcher) -> Int32? {
+  let out = self.reasoning_slot[0]
+  self.reasoning_slot[0] = None
+  out
+}
+
+///|
+/// Clear the pending per-dispatcher reasoning_tokens slot before a model call.
+pub fn ModelDispatcher::clear_reasoning_tokens(self : ModelDispatcher) -> Unit {
+  self.reasoning_slot[0] = None
 }
 
 ///|
@@ -529,6 +619,7 @@ pub fn ModelDispatcher::cache_identity(
     endpoint: self.cache_endpoint,
     api_version: self.api_version,
     deployment: self.deployment,
+    reasoning_effort: self.reasoning_effort,
   }
 }
 

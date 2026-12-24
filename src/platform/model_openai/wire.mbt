@@ -53,16 +53,24 @@ fn request_headers(api_key : String?) -> Array[(String, String)] {
 }
 
 ///|
-/// Encode the Chat Completions request body.
+/// Encode the Chat Completions request body (ADR-043 config-aware).
 ///
-/// Sent: `model`, `messages`, and `temperature` / `max_tokens` /
-/// `response_format` only when the request supplies them. Deliberately NOT
-/// sent: `revision` and `language` (they belong to cache fingerprinting and
-/// prompt assembly in the upper layers; neither field exists on the wire) and
-/// the schema text itself. When a schema is present the adapter sends the
-/// conservative `response_format: {"type":"json_object"}`; the unverified full
-/// `json_schema` form is never emitted.
-fn encode_chat_request(request : @spi.ModelRequest, model : String) -> String {
+/// Sent: `model`, `messages`, and `temperature` / `max_tokens` (or
+/// `max_completion_tokens`) / `response_format` only when the request or
+/// explicit trusted config supplies them. Deliberately NOT sent: `revision`
+/// and `language` (they belong to cache fingerprinting and prompt assembly in
+/// the upper layers; neither field exists on the wire) and the schema text
+/// itself. When a schema is present the adapter sends the conservative
+/// `response_format: {"type":"json_object"}`; the unverified full
+/// `json_schema` form is never emitted. Reasoning/thinking keys are omitted
+/// when all reasoning options are `None` (legacy-identical payload).
+fn encode_chat_request_with_options(
+  request : @spi.ModelRequest,
+  model : String,
+  reasoning_effort : String?,
+  max_completion_tokens : Int32?,
+  thinking_type : String?,
+) -> String {
   let fields : Map[String, @json.Json] = Map([])
   fields["model"] = @json.Json::string(model)
   let messages : Array[@json.Json] = []
@@ -74,9 +82,26 @@ fn encode_chat_request(request : @spi.ModelRequest, model : String) -> String {
     Some(temperature) => fields["temperature"] = @json.Json::number(temperature)
     None => ()
   }
-  match request.max_output_tokens() {
-    Some(max_tokens) =>
-      fields["max_tokens"] = @json.Json::number(max_tokens.to_double())
+  match max_completion_tokens {
+    Some(mct) =>
+      fields["max_completion_tokens"] = @json.Json::number(mct.to_double())
+    None =>
+      match request.max_output_tokens() {
+        Some(max_tokens) =>
+          fields["max_tokens"] = @json.Json::number(max_tokens.to_double())
+        None => ()
+      }
+  }
+  match reasoning_effort {
+    Some(effort) => fields["reasoning_effort"] = @json.Json::string(effort)
+    None => ()
+  }
+  match thinking_type {
+    Some(tt) => {
+      let thinking : Map[String, @json.Json] = Map([])
+      thinking["type"] = @json.Json::string(tt)
+      fields["thinking"] = @json.Json::object(thinking)
+    }
     None => ()
   }
   match request.schema() {
@@ -125,10 +150,17 @@ fn encode_message(message : @spi.Message) -> @json.Json {
 /// missing/incomplete `usage` object yields a zero usage with
 /// `usage_estimated = true`; when only `total_tokens` is missing it is derived
 /// from `prompt_tokens + completion_tokens` and the usage stays exact.
-fn parse_chat_response(
+
+///|
+/// Decode a successful response together with the optional non-SPI
+/// `usage.completion_tokens_details.reasoning_tokens` diagnostic (ADR-043).
+/// `reasoning_tokens` is a SUBSET of `output_tokens` — never added to usage.
+/// Missing, malformed or inconsistent (negative, fractional, exceeding
+/// `completion_tokens`) reasoning details yield `None`, never a failure.
+fn parse_chat_response_with_reasoning(
   body : String,
   status : Int32,
-) -> Result[@spi.ModelResponse, @spi.SpiError] {
+) -> Result[(@spi.ModelResponse, Int32?), @spi.SpiError] {
   let parsed = @json.parse(body) catch {
     _ => return Err(protocol_failure(status, "response body is not valid JSON"))
   }
@@ -172,7 +204,35 @@ fn parse_chat_response(
     Ok(pair) => pair
     Err(error) => return Err(error)
   }
-  Ok(@spi.ModelResponse::make(text, finish_reason, usage, usage_estimated))
+  let reasoning = if usage_estimated {
+    None
+  } else {
+    parse_reasoning_tokens(parsed, usage.output_tokens())
+  }
+  Ok(
+    (
+      @spi.ModelResponse::make(text, finish_reason, usage, usage_estimated),
+      reasoning,
+    ),
+  )
+}
+
+///|
+/// Read `usage.completion_tokens_details.reasoning_tokens` if present, a
+/// non-negative integer and `<= output_tokens`.
+fn parse_reasoning_tokens(parsed : @json.Json, output_tokens : Int32) -> Int32? {
+  match json_object_field(parsed, "usage") {
+    Some(usage_json) =>
+      match json_object_field(usage_json, "completion_tokens_details") {
+        Some(details) =>
+          match json_int_field(details, "reasoning_tokens") {
+            Some(rt) => if rt <= output_tokens { Some(rt) } else { None }
+            None => None
+          }
+        None => None
+      }
+    None => None
+  }
 }
 
 ///|

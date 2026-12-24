@@ -14,6 +14,7 @@ import {
   "hnlyxiaobing/moonwiki/src/core/reporting",
   "hnlyxiaobing/moonwiki/src/core/retrieval",
   "moonbitlang/core/debug",
+  "moonbitlang/core/ref",
 }
 
 // Values
@@ -481,7 +482,11 @@ pub(all) struct PageValidationResult {
 
 type PageWorkerRunner
 pub fn PageWorkerRunner::make((Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]) -> Self
+pub fn PageWorkerRunner::make_with_diagnostic_slots((Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]], @ref.Ref[Array[Int32?]], @ref.Ref[Array[Int64?]]) -> Self
+pub fn PageWorkerRunner::make_with_reasoning_slot((Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]], @ref.Ref[Array[Int32?]]) -> Self
 pub fn PageWorkerRunner::run_batch(Self, Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[Result[@spi.ModelResponse, @spi.SpiError]]
+pub fn PageWorkerRunner::take_batch_elapsed_ms(Self) -> Array[Int64?]
+pub fn PageWorkerRunner::take_batch_reasoning(Self) -> Array[Int32?]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PricingTable {
@@ -489,6 +494,24 @@ pub(all) struct PricingTable {
   updated_at : String
   prices : Array[ModelPrice]
 }
+
+pub struct ReasoningTracker {
+  callback_pending : @ref.Ref[Int32?]
+  last_completed : @ref.Ref[Int32?]
+  mut attempts_with_reasoning : Int32
+  mut total_reasoning_tokens : Int64
+  mut reasoning_truncated_attempts : Int32
+}
+pub fn ReasoningTracker::attempts_with_reasoning(Self) -> Int32
+pub fn ReasoningTracker::clear_last_completed(Self) -> Unit
+pub fn ReasoningTracker::clear_pending(Self) -> Unit
+pub fn ReasoningTracker::make() -> Self
+pub fn ReasoningTracker::note_callback(Self, Int32) -> Unit
+pub fn ReasoningTracker::reasoning_truncated_attempts(Self) -> Int32
+pub fn ReasoningTracker::record_completed(Self, Int32?, Int32, @spi.FinishReason) -> Unit
+pub fn ReasoningTracker::take_callback(Self) -> Int32?
+pub fn ReasoningTracker::take_last_completed(Self) -> Int32?
+pub fn ReasoningTracker::total_reasoning_tokens(Self) -> Int64
 
 pub(all) struct RepoConfigView {
   source : String
@@ -537,6 +560,7 @@ pub struct Services[G, M, E, P] {
   snapshot_commit_resolver : (@spi.SnapshotHandle) -> String?
   profile_hook : ((String) -> Unit)?
   page_worker : PageWorkerRunner?
+  reasoning_tracker : ReasoningTracker?
 }
 pub fn[G, M, E, P] Services::make(G, M, E, P) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::sleep(Self[G, M, E, P], Int64) -> Unit
@@ -544,6 +568,7 @@ pub fn[G, M, E, P] Services::with_deterministic_cache(Self[G, M, E, P], Determin
 pub fn[G, M, E, P] Services::with_model_cache(Self[G, M, E, P], ModelCacheHooks) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_page_worker(Self[G, M, E, P], PageWorkerRunner) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_profile_hook(Self[G, M, E, P], (String) -> Unit) -> Self[G, M, E, P]
+pub fn[G, M, E, P] Services::with_reasoning_tracker(Self[G, M, E, P], ReasoningTracker) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_sleeper(Self[G, M, E, P], (Int64) -> Unit) -> Self[G, M, E, P]
 pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(Self[G, M, E, P], (@spi.SnapshotHandle) -> String?) -> Self[G, M, E, P]
 

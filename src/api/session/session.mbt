@@ -95,6 +95,10 @@ pub struct Session[G, M, E] {
   // the real assembly root. Defaults to None so fake/test sessions keep the
   // serial path byte-identical.
   page_worker : Array[@usecases.PageWorkerRunner?]
+  // Optional per-session reasoning token side channel (ADR-043). Shared by
+  // every facade run attached to this Session; defaults to None so runs
+  // without an installed tracker stay byte-identical.
+  reasoning_tracker : Array[@usecases.ReasoningTracker?]
 }
 
 ///|
@@ -118,6 +122,7 @@ pub fn[G, M, E] Session::open(
     deterministic_cache: [None],
     snapshot_commit_resolver: [fn(_handle : @spi.SnapshotHandle) { None }],
     page_worker: [None],
+    reasoning_tracker: [None],
   }
 }
 
@@ -145,6 +150,18 @@ pub fn[G, M, E] Session::with_page_worker(
   runner : @usecases.PageWorkerRunner,
 ) -> Session[G, M, E] {
   self.page_worker[0] = Some(runner)
+  self
+}
+
+///|
+/// Install the non-SPI `reasoning_tokens` side-channel tracker (ADR-043).
+/// Additive: without a tracker, `model.attempt` KV text and reports are
+/// unchanged.
+pub fn[G, M, E] Session::with_reasoning_tracker(
+  self : Session[G, M, E],
+  tracker : @usecases.ReasoningTracker,
+) -> Session[G, M, E] {
+  self.reasoning_tracker[0] = Some(tracker)
   self
 }
 

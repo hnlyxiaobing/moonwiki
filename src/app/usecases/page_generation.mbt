@@ -292,7 +292,94 @@ fn[
           )
         }
         let truncated = resp.finish_reason() is @spi.FinishReason::Length
+        let reasoning_tokens = match services.reasoning_tracker {
+          Some(t) => t.take_last_completed()
+          None => None
+        }
         if truncated {
+          match reasoning_tokens {
+            Some(rt) if rt > 0 &&
+              output_tokens > 0 &&
+              rt.to_int64() * 2L >= output_tokens.to_int64() => {
+              // ADR-043: reasoning budget exhaustion (reasoning_tokens >= 50%
+              // of output budget with finish=length), NOT visible-body
+              // overlength. Never emit the blind "shorten prose" instruction
+              // at an unchanged budget without trying headroom escalation or
+              // an explicit reasoning-budget correction first.
+              let cap = if provider_max > 0 &&
+                provider_max < @document.PAGE_OUTPUT_TOKENS_MAX {
+                provider_max
+              } else {
+                @document.PAGE_OUTPUT_TOKENS_MAX
+              }
+              let ceiling = if options.max_output_tokens > 0 &&
+                options.max_output_tokens < cap {
+                options.max_output_tokens
+              } else {
+                cap
+              }
+              let doubled = if output_tokens > ceiling / 2 {
+                ceiling
+              } else {
+                output_tokens * 2
+              }
+              let candidate = if budget_plan.preferred_tokens() > doubled {
+                budget_plan.preferred_tokens()
+              } else {
+                doubled
+              }
+              let next = if candidate > ceiling { ceiling } else { candidate }
+              if !escalated && round < max_rounds && next > output_tokens {
+                escalated = true
+                fallback_reason = Some("truncated-output")
+                warnings.push(
+                  label +
+                  ": reasoning-dominated output truncation at max_output_tokens=" +
+                  output_tokens.to_string() +
+                  " (reasoning_tokens=" +
+                  rt.to_string() +
+                  "); escalating budget to " +
+                  next.to_string(),
+                )
+                emit_adaptive_retry_event(
+                  services.progress,
+                  options.run_id,
+                  seq,
+                  page_plan.page_identity(),
+                  round,
+                  "truncated-output",
+                )
+                output_tokens = next
+                continue
+              }
+              if !compact_retried && round < max_rounds {
+                compact_retried = true
+                compact = true
+                fallback_reason = Some("truncated-output")
+                correction = Some(
+                  "The previous response spent most of its output token budget on internal reasoning (finish_reason=length). Keep internal reasoning well under half of the output token budget and emit the complete strict PageIr JSON directly with every required section and valid evidence_id citations.",
+                )
+                warnings.push(
+                  label +
+                  ": reasoning-dominated output truncation at max_output_tokens=" +
+                  output_tokens.to_string() +
+                  " (reasoning_tokens=" +
+                  rt.to_string() +
+                  "); retrying once with reasoning-budget guidance instead of blind shorten-prose",
+                )
+                emit_adaptive_retry_event(
+                  services.progress,
+                  options.run_id,
+                  seq,
+                  page_plan.page_identity(),
+                  round,
+                  "truncated-output",
+                )
+                continue
+              }
+            }
+            _ => ()
+          }
           let can_escalate = !escalated &&
             !compact &&
             options.max_output_tokens <= 0 &&

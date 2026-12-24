@@ -73,6 +73,9 @@ pub struct GenerateFlags {
   /// Optional `--max-output-tokens <n>` per-page model output budget override
   /// (0/absent = derive from the page contract and language; ADR-022).
   max_output_tokens : String?
+  /// Optional `--reasoning-effort <level>` (`none|minimal|low|medium|high`;
+  /// openai-compatible only, ADR-043). Empty = model profile / provider default.
+  reasoning_effort : String
   /// `--strict-quality`: enforce completeness (length/section/source/diagram)
   /// and the aggregate source-citation-ratio gate; default is advisory
   /// (ADR-022). Hard trust/structural gates are always enforced.
@@ -197,6 +200,9 @@ pub struct UpdateFlags {
   max_tokens : String?
   /// Optional `--max-output-tokens <n>` (see GenerateFlags).
   max_output_tokens : String?
+  /// Optional `--reasoning-effort <level>` (`none|minimal|low|medium|high`;
+  /// openai-compatible only, ADR-043). Empty = model profile / provider default.
+  reasoning_effort : String
   /// `--strict-quality` (see GenerateFlags; ADR-022).
   strict_quality : Bool
   /// `--planning deterministic|llm` (see GenerateFlags; ADR-023).
@@ -460,6 +466,7 @@ fn parse_generate(
   let mut max_pages : String? = None
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut reasoning_effort = ""
   let mut strict_quality = false
   let mut planning = "deterministic"
   let mut generator = "llm"
@@ -650,6 +657,19 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--reasoning-effort" {
+      match take_value(argv, i, "--reasoning-effort") {
+        Ok(v) =>
+          if @session.is_valid_reasoning_effort(v) {
+            reasoning_effort = v
+          } else {
+            return Err(
+              "invalid --reasoning-effort: expected one of none, minimal, low, medium, high",
+            )
+          }
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--min-source-citation-ratio" {
       match take_value(argv, i, "--min-source-citation-ratio") {
         Ok(v) => min_source_citation_ratio = Some(v)
@@ -773,6 +793,7 @@ fn parse_generate(
     max_pages,
     max_tokens,
     max_output_tokens,
+    reasoning_effort,
     strict_quality,
     planning,
     generator,
@@ -845,6 +866,7 @@ fn parse_update(
   let mut commit_ref = ""
   let mut max_tokens : String? = None
   let mut max_output_tokens : String? = None
+  let mut reasoning_effort = ""
   let mut strict_quality = false
   let mut planning = "deterministic"
   let mut generator = "llm"
@@ -992,6 +1014,19 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--reasoning-effort" {
+      match take_value(argv, i, "--reasoning-effort") {
+        Ok(v) =>
+          if @session.is_valid_reasoning_effort(v) {
+            reasoning_effort = v
+          } else {
+            return Err(
+              "invalid --reasoning-effort: expected one of none, minimal, low, medium, high",
+            )
+          }
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--min-source-citation-ratio" {
       match take_value(argv, i, "--min-source-citation-ratio") {
         Ok(v) => min_source_citation_ratio = Some(v)
@@ -1121,6 +1156,7 @@ fn parse_update(
     commit_ref,
     max_tokens,
     max_output_tokens,
+    reasoning_effort,
     strict_quality,
     planning,
     generator,

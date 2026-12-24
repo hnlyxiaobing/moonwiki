@@ -839,16 +839,28 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
   worst_cost : Int64,
   price_per_1k : Double,
   cancel : C,
-) -> Result[@spi.ModelResponse, UseCaseError] {
+  reasoning_tracker? : ReasoningTracker,
+) -> (Result[@spi.ModelResponse, UseCaseError], Int32?) {
   match check_cancel(cancel) {
-    Err(e) => return Err(e)
+    Err(e) => return (Err(e), None)
     Ok(_) => ()
   }
   match ledger.reserve(reserve_id, worst_tokens, worst_cost) {
-    Err(e) => return Err(from_runner(e))
+    Err(e) => return (Err(from_runner(e)), None)
     Ok(_) => ()
   }
-  match model.complete(request, cancel) {
+  match reasoning_tracker {
+    Some(t) => t.clear_pending()
+    None => ()
+  }
+  let outcome = model.complete(request, cancel)
+  // Read the adapter callback slot immediately after synchronous complete
+  // returns, before any other provider work or suspension.
+  let reasoning = match reasoning_tracker {
+    Some(t) => t.take_callback()
+    None => None
+  }
+  match outcome {
     Err(e) => {
       // Release the reservation before surfacing the error. ADR-019: a failed
       // or cancelled attempt has no observable usage, so record it as unknown
@@ -856,7 +868,7 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
       // attempt as zero-cost. The pending reserve is still released, keeping
       // `is_idle` and the budget cap semantics unchanged.
       let _ = ledger.release_unknown(reserve_id)
-      Err(from_spi(e))
+      (Err(from_spi(e)), None)
     }
     Ok(resp) => {
       let usage = resp.usage()
@@ -867,7 +879,7 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
       let tokens = usage.total_tokens().to_int64()
       let cost = @plan.estimate_cost_cents(tokens, price_per_1k)
       let _ = ledger.settle(reserve_id, tokens, cost)
-      Ok(resp)
+      (Ok(resp), reasoning)
     }
   }
 }

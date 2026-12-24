@@ -921,6 +921,7 @@ pub fn[
       planned.summary,
       slot_fallback_pages,
       generation_summary,
+      reasoning_diagnostics_of(services),
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -1002,6 +1003,7 @@ fn build_update_report(
   editorial_summary : @reporting.EditorialPlanningSummary?,
   slot_fallback_pages : Array[String],
   generation_summary : @reporting.GenerationSummary?,
+  reasoning_diagnostics : @reporting.ReasoningDiagnosticsSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let planned : Array[String] = []
   for inv in change_report.invalidations() {
@@ -1117,6 +1119,10 @@ fn build_update_report(
   let report_input = match generation_summary {
     None => report_input
     Some(value) => report_input.with_generation(value)
+  }
+  let report_input = match reasoning_diagnostics {
+    None => report_input
+    Some(summary) => report_input.with_reasoning_diagnostics(summary)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   match @reporting.Report::make(report_input, snapshot) {
@@ -2348,6 +2354,7 @@ pub fn[
         planned.summary,
         [],
         None,
+        reasoning_diagnostics_of(services),
       ) {
       Ok(r) => r
       Err(e) => return Err(e)
@@ -3218,6 +3225,7 @@ pub fn[
       planned.summary,
       slot_fallback_pages,
       generation_summary_inc,
+      reasoning_diagnostics_of(services),
     ) {
     Ok(r) => r
     Err(e) => return Err(e)
@@ -3305,6 +3313,7 @@ fn build_incremental_report(
   editorial_summary : @reporting.EditorialPlanningSummary?,
   slot_fallback_pages : Array[String],
   generation_summary : @reporting.GenerationSummary?,
+  reasoning_diagnostics : @reporting.ReasoningDiagnosticsSummary?,
 ) -> Result[@reporting.Report, UseCaseError] {
   let written : Array[String] = []
   let failed : Array[String] = []
@@ -3424,6 +3433,10 @@ fn build_incremental_report(
   let report_input = match generation_summary {
     None => report_input
     Some(value) => report_input.with_generation(value)
+  }
+  let report_input = match reasoning_diagnostics {
+    None => report_input
+    Some(summary) => report_input.with_reasoning_diagnostics(summary)
   }
   let report_input = attach_scope_summary(report_input, plan_result)
   let _ = change_report

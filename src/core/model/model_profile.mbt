@@ -43,6 +43,9 @@ pub(all) struct ModelProfile {
   /// Whether this model has been observed to report output tokens above the
   /// requested max_output_tokens.
   may_exceed_requested_output_tokens : Bool
+  /// Calibrated default OpenAI-compatible `reasoning_effort` (`None` when not
+  /// calibrated; an explicit CLI/settings value always overrides it).
+  reasoning_effort : String?
   /// Fixed, content-free note safe for logs and reports.
   note : String
 }
@@ -79,6 +82,11 @@ pub fn ModelProfile::may_exceed_requested_output_tokens(
 }
 
 ///|
+pub fn ModelProfile::reasoning_effort(self : ModelProfile) -> String? {
+  self.reasoning_effort
+}
+
+///|
 pub fn ModelProfile::note(self : ModelProfile) -> String {
   self.note
 }
@@ -98,11 +106,14 @@ pub fn model_profile_label(model : String) -> String {
 ///|
 /// Look up the provider/model profile for a model id.
 ///
-/// Named profiles are limited to `doubao-seed-2.1-pro` (observed slow pages up
-/// to ~300 s, upstream disconnect near ~300 s, possible output-token overshoot)
-/// and the current `deepseek-v4.1-flash-1214` (unverified; safe default). Every
-/// other model id falls back to an unknown/unverified safe default; no precise
-/// latency number is invented for an unverified model.
+/// Named profiles: `doubao-seed-2.1-pro` (observed slow pages up to ~300 s,
+/// upstream disconnect near ~300 s, possible output-token overshoot),
+/// `deepseek-v4.1-flash-1214` (unverified timing; safe default), and
+/// `glm-5.3-flash` (probe-calibrated OpenAI-compatible default `reasoning_effort`
+/// `"low"` after default effort exhausted 92% of 4096 output tokens on
+/// reasoning; timing class stays `Unverified`). Every other model id falls back
+/// to an unknown/unverified safe default; no precise latency number is invented
+/// for an unverified model.
 pub fn model_profile_for(model : String) -> ModelProfile {
   let id = model.trim().to_owned()
   if id == "doubao-seed-2.1-pro" {
@@ -112,6 +123,7 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       recommended_response_timeout_ms: 300000,
       upstream_disconnect_observed_ms: Some(300000),
       may_exceed_requested_output_tokens: true,
+      reasoning_effort: None,
       note: "slow-response profile: observed successful pages up to ~300 s, upstream close near ~300 s, and output tokens reported above requested max_output_tokens",
     }
   } else if id == "deepseek-v4.1-flash-1214" {
@@ -121,7 +133,18 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       recommended_response_timeout_ms: 300000,
       upstream_disconnect_observed_ms: None,
       may_exceed_requested_output_tokens: false,
+      reasoning_effort: None,
       note: "no verified timing profile; using the safe generation default 300000 ms",
+    }
+  } else if id == "glm-5.3-flash" {
+    ModelProfile::{
+      profile_id: "glm-5.3-flash",
+      latency: Unverified,
+      recommended_response_timeout_ms: 300000,
+      upstream_disconnect_observed_ms: None,
+      may_exceed_requested_output_tokens: false,
+      reasoning_effort: Some("low"),
+      note: "probe-calibrated reasoning_effort default low (override with --reasoning-effort); unverified timing profile, using the safe generation default 300000 ms",
     }
   } else {
     ModelProfile::{
@@ -130,6 +153,7 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       recommended_response_timeout_ms: 300000,
       upstream_disconnect_observed_ms: None,
       may_exceed_requested_output_tokens: false,
+      reasoning_effort: None,
       note: "unknown model; using the safe generation default 300000 ms",
     }
   }

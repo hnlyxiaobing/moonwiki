@@ -164,6 +164,8 @@ struct PageWorkerRunner {
   run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
     Result[@spi.ModelResponse, @spi.SpiError],
   ]
+  batch_reasoning : Ref[Array[Int32?]]
+  batch_elapsed : Ref[Array[Int64?]]
 }
 
 ///|
@@ -173,7 +175,64 @@ pub fn PageWorkerRunner::make(
     Result[@spi.ModelResponse, @spi.SpiError],
   ],
 ) -> PageWorkerRunner {
-  PageWorkerRunner::{ run_batch, }
+  PageWorkerRunner::{
+    run_batch,
+    batch_reasoning: Ref([]),
+    batch_elapsed: Ref([]),
+  }
+}
+
+///|
+/// Build a page-worker runner sharing an explicit indexed reasoning slot
+/// (ADR-043). After each `run_batch` the slot holds one `Int32?` per input
+/// position (or `None` where unknown), read via `take_batch_reasoning`.
+pub fn PageWorkerRunner::make_with_reasoning_slot(
+  run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
+    Result[@spi.ModelResponse, @spi.SpiError],
+  ],
+  batch_reasoning : Ref[Array[Int32?]],
+) -> PageWorkerRunner {
+  PageWorkerRunner::make_with_diagnostic_slots(
+    run_batch,
+    batch_reasoning,
+    Ref([]),
+  )
+}
+
+///|
+/// Build a page-worker runner with explicit reasoning and elapsed-ms slots.
+/// `batch_elapsed` carries one `Int64?` per input position (worker-measured
+/// `provider_complete` duration in ms) and is read via `take_batch_elapsed_ms`.
+pub fn PageWorkerRunner::make_with_diagnostic_slots(
+  run_batch : (Array[@spi.ModelRequest], Int32, () -> Bool) -> Array[
+    Result[@spi.ModelResponse, @spi.SpiError],
+  ],
+  batch_reasoning : Ref[Array[Int32?]],
+  batch_elapsed : Ref[Array[Int64?]],
+) -> PageWorkerRunner {
+  PageWorkerRunner::{ run_batch, batch_reasoning, batch_elapsed, }
+}
+
+///|
+/// Consume the per-position `reasoning_tokens` of the last executed batch
+/// (clears the slot so a skipped/failed batch never reuses stale entries).
+pub fn PageWorkerRunner::take_batch_reasoning(
+  self : PageWorkerRunner,
+) -> Array[Int32?] {
+  let out = self.batch_reasoning.val
+  self.batch_reasoning.val = []
+  out
+}
+
+///|
+/// Consume the per-position worker-measured `elapsed_ms` of the last executed
+/// batch (clears the slot so a skipped/failed batch never reuses stale values).
+pub fn PageWorkerRunner::take_batch_elapsed_ms(
+  self : PageWorkerRunner,
+) -> Array[Int64?] {
+  let out = self.batch_elapsed.val
+  self.batch_elapsed.val = []
+  out
 }
 
 ///|
@@ -234,6 +293,9 @@ pub struct Services[G, M, E, P] {
   /// Optional native multi-process worker runner (ADR-029); `None` keeps the
   /// serial default path byte-identical.
   page_worker : PageWorkerRunner?
+  /// Optional per-run reasoning_tokens diagnostic tracker (ADR-043); `None`
+  /// keeps default behavior and diagnostics byte-identical.
+  reasoning_tracker : ReasoningTracker?
 }
 
 ///|
@@ -259,6 +321,7 @@ pub fn[G, M, E, P] Services::make(
     snapshot_commit_resolver: fn(_handle : @spi.SnapshotHandle) { None },
     profile_hook: None,
     page_worker: None,
+    reasoning_tracker: None,
   }
 }
 
@@ -284,6 +347,7 @@ pub fn[G, M, E, P] Services::with_sleeper(
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
     page_worker: self.page_worker,
+    reasoning_tracker: self.reasoning_tracker,
   }
 }
 
@@ -308,6 +372,7 @@ pub fn[G, M, E, P] Services::with_model_cache(
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
     page_worker: self.page_worker,
+    reasoning_tracker: self.reasoning_tracker,
   }
 }
 
@@ -331,6 +396,7 @@ pub fn[G, M, E, P] Services::with_deterministic_cache(
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
     page_worker: self.page_worker,
+    reasoning_tracker: self.reasoning_tracker,
   }
 }
 
@@ -358,6 +424,7 @@ pub fn[G, M, E, P] Services::with_snapshot_commit_resolver(
     snapshot_commit_resolver: resolver,
     profile_hook: self.profile_hook,
     page_worker: self.page_worker,
+    reasoning_tracker: self.reasoning_tracker,
   }
 }
 
@@ -379,6 +446,7 @@ pub fn[G, M, E, P] Services::with_profile_hook(
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: Some(hook),
     page_worker: self.page_worker,
+    reasoning_tracker: self.reasoning_tracker,
   }
 }
 
@@ -402,6 +470,29 @@ pub fn[G, M, E, P] Services::with_page_worker(
     snapshot_commit_resolver: self.snapshot_commit_resolver,
     profile_hook: self.profile_hook,
     page_worker: Some(runner),
+    reasoning_tracker: self.reasoning_tracker,
+  }
+}
+
+///|
+/// Attach the per-run reasoning_tokens diagnostic tracker (ADR-043).
+/// Additive: without this call `Services` never records reasoning diagnostics.
+pub fn[G, M, E, P] Services::with_reasoning_tracker(
+  self : Services[G, M, E, P],
+  tracker : ReasoningTracker,
+) -> Services[G, M, E, P] {
+  Services::{
+    git: self.git,
+    model: self.model,
+    embedding: self.embedding,
+    progress: self.progress,
+    sleeper: self.sleeper,
+    model_cache: self.model_cache,
+    deterministic_cache: self.deterministic_cache,
+    snapshot_commit_resolver: self.snapshot_commit_resolver,
+    profile_hook: self.profile_hook,
+    page_worker: self.page_worker,
+    reasoning_tracker: Some(tracker),
   }
 }
 

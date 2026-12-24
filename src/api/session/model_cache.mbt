@@ -16,7 +16,7 @@
 ///|
 /// Cache key/record format major. Changing the identity fields or record shape
 /// requires a new major and makes older entries miss/incompatible.
-pub let model_cache_key_version : String = "moonwiki-model-cache-key@1"
+pub let model_cache_key_version : String = "moonwiki-model-cache-key@2"
 
 ///|
 /// Cache record schema version stored in each entry.
@@ -39,15 +39,19 @@ struct ModelCacheIdentity {
   endpoint : String
   api_version : String
   deployment : String
+  reasoning_effort : String?
 }
 
 ///|
 /// Build a cache identity from canonical, credential-free parts.
+/// `reasoning_effort` (optional, ADR-043) is model-visible wire configuration
+/// so different reasoning settings never share a cached response.
 pub fn ModelCacheIdentity::make(
   provider : String,
   endpoint : String,
   api_version : String,
   deployment : String,
+  reasoning_effort? : String,
 ) -> Result[ModelCacheIdentity, SessionError] {
   if provider.length() == 0 {
     return Err(InvalidInput("model cache identity provider is empty"))
@@ -62,7 +66,24 @@ pub fn ModelCacheIdentity::make(
       ),
     )
   }
-  Ok(ModelCacheIdentity::{ provider, endpoint, api_version, deployment, })
+  match reasoning_effort {
+    Some(e) =>
+      if !@model_openai.is_valid_reasoning_effort(e) {
+        return Err(
+          InvalidInput(
+            "model cache identity reasoning_effort must be one of none, minimal, low, medium, high",
+          ),
+        )
+      }
+    None => ()
+  }
+  Ok(ModelCacheIdentity::{
+    provider,
+    endpoint,
+    api_version,
+    deployment,
+    reasoning_effort,
+  })
 }
 
 ///|
@@ -118,6 +139,8 @@ fn model_cache_identity_payload(
     state_json_string(identity.api_version) +
     ",\"deployment\":" +
     state_json_string(identity.deployment) +
+    ",\"reasoning_effort\":" +
+    mc_json_optional(identity.reasoning_effort) +
     "},\"request\":{\"model\":" +
     state_json_string(request.model()) +
     ",\"revision\":" +

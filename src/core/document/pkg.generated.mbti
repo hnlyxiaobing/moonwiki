@@ -37,6 +37,8 @@ pub fn doc_kind_for_tree_path(String) -> DocKind?
 
 pub fn is_placeholder_paragraph(String) -> Bool
 
+pub fn normalize_whitelisted_bare_citations(PageIr, Array[String]) -> PageIr
+
 pub fn page_compact_min_chars(DocKind, String, Int32) -> Int32
 
 pub fn page_contract_output_tokens(DocKind, String) -> Int32

@@ -52,3 +52,20 @@ pub fn model_timeout_preflight_warning(
 ) -> String? {
   @model.model_timeout_preflight_warning(model, effective_response_timeout_ms)
 }
+
+///|
+/// Re-exported non-SPI reasoning diagnostics tracker type (ADR-043).
+pub type ReasoningTracker = @usecases.ReasoningTracker
+
+///|
+/// Construct a fresh per-run `ReasoningTracker` (no global singleton).
+pub fn make_reasoning_tracker() -> ReasoningTracker {
+  @usecases.ReasoningTracker::make()
+}
+
+///|
+/// Whether `effort` is a valid OpenAI-compatible `reasoning_effort` value
+/// (`none`, `minimal`, `low`, `medium`, `high`).
+pub fn is_valid_reasoning_effort(effort : String) -> Bool {
+  @model_openai.is_valid_reasoning_effort(effort)
+}

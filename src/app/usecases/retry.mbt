@@ -193,6 +193,8 @@ fn attempt_event_text(
   cache : String,
   error : String?,
   slot_id? : String,
+  reasoning_tokens? : Int32,
+  elapsed_ms? : Int64,
 ) -> String {
   let base = "page=" +
     page_id +
@@ -212,8 +214,26 @@ fn attempt_event_text(
     Some(label) => base + " error=" + label
     None => base
   }
-  match slot_id {
+  let base = match slot_id {
     Some(slot) => if slot.length() > 0 { base + " slot=" + slot } else { base }
+    None => base
+  }
+  let base = match reasoning_tokens {
+    Some(rt) =>
+      if rt >= 0 {
+        base + " reasoning_tokens=" + rt.to_string()
+      } else {
+        base
+      }
+    None => base
+  }
+  match elapsed_ms {
+    Some(ms) =>
+      if ms >= 0L {
+        base + " elapsed_ms=" + ms.to_string()
+      } else {
+        base
+      }
     None => base
   }
 }
@@ -270,16 +290,24 @@ fn[
   slot_id? : String,
 ) -> Result[@spi.ModelResponse, UseCaseError] {
   let max_attempts = policy.max_attempts()
+  match services.reasoning_tracker {
+    Some(t) => t.clear_last_completed()
+    None => ()
+  }
   let mut prefetched_result : Result[@spi.ModelResponse, UseCaseError]? = None
   let mut prefetched_cache_hit : @spi.ModelResponse? = None
+  let mut prefetched_rt : Int32? = None
+  let mut prefetched_elapsed_ms : Int64? = None
   match prefetched {
     Some(CacheHit(response)) => prefetched_cache_hit = Some(response)
-    Some(FirstAttempt(result, cache_warning)) => {
+    Some(FirstAttempt(result, cache_warning, rt, elapsed_ms)) => {
       match cache_warning {
         Some(warning) => warnings.push(warning)
         None => ()
       }
       prefetched_result = Some(result)
+      prefetched_rt = rt
+      prefetched_elapsed_ms = elapsed_ms
     }
     None => ()
   }
@@ -387,13 +415,19 @@ fn[
           ),
         )
         seq[0] = seq[0] + 1
-        let attempt_result = match prefetched_result {
+        let reasoning_tracker = services.reasoning_tracker
+        let pair : (Result[@spi.ModelResponse, UseCaseError], Int32?, Int64?) = match
+          prefetched_result {
           Some(pre_result) => {
             prefetched_result = None
-            pre_result
+            let rt = prefetched_rt
+            prefetched_rt = None
+            let el = prefetched_elapsed_ms
+            prefetched_elapsed_ms = None
+            (pre_result, rt, el)
           }
-          None =>
-            model_attempt(
+          None => {
+            let serial = model_attempt(
               services.model,
               request,
               ledger,
@@ -402,10 +436,26 @@ fn[
               worst_cost,
               price_per_1k,
               cancel,
+              reasoning_tracker?,
             )
+            (serial.0, serial.1, None)
+          }
         }
+        let attempt_result = pair.0
+        let attempt_rt = pair.1
+        let elapsed_ms : Int64? = pair.2
         match attempt_result {
           Ok(resp) => {
+            match services.reasoning_tracker {
+              Some(t) =>
+                t.record_completed(
+                  attempt_rt,
+                  resp.usage().output_tokens(),
+                  resp.finish_reason(),
+                )
+              None => ()
+            }
+            let reasoning_tokens = attempt_rt
             emit_progress(
               services.progress,
               run_event(
@@ -422,6 +472,8 @@ fn[
                   "miss",
                   None,
                   slot_id?,
+                  reasoning_tokens?,
+                  elapsed_ms?,
                 ),
               ),
             )
@@ -459,6 +511,7 @@ fn[
                       "miss",
                       Some("cancelled"),
                       slot_id?,
+                      elapsed_ms?,
                     ),
                   ),
                 )
@@ -484,6 +537,7 @@ fn[
                       "miss",
                       Some(failure_class_label(err)),
                       slot_id?,
+                      elapsed_ms?,
                     ),
                   ),
                 )

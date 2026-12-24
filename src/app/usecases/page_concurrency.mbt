@@ -14,9 +14,18 @@
 priv enum PrefetchedAttempt {
   /// Cache hit (zero usage, no provider call, no budget reservation).
   CacheHit(@spi.ModelResponse)
-  /// Provider result (already settled on success or release_unknown on error)
-  /// plus an optional cache warning-miss diagnostic to surface in page order.
-  FirstAttempt(Result[@spi.ModelResponse, UseCaseError], String?)
+  /// Provider result (already settled on success or release_unknown on error),
+  /// an optional cache warning-miss diagnostic to surface in page order, and
+  /// the worker-reported `reasoning_tokens` diagnostic for this attempt
+  /// (ADR-043; `None` on error/absent, never reused across indices), plus the
+  /// worker-measured `elapsed_ms` of `provider_complete` (prefetch runs before
+  /// `model.attempt.start` is emitted, so `ts` diff alone would read ~0 ms).
+  FirstAttempt(
+    Result[@spi.ModelResponse, UseCaseError],
+    String?,
+    Int32?,
+    Int64?,
+  )
 }
 
 ///|
@@ -143,7 +152,7 @@ fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_bat
           Err(e) =>
             out.set(
               candidate.key,
-              FirstAttempt(Err(from_runner(e)), cache_warning),
+              FirstAttempt(Err(from_runner(e)), cache_warning, None, None),
             )
         }
       }
@@ -156,14 +165,37 @@ fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_bat
   for item in pending {
     requests.push(item.request)
   }
-  let results : Array[Result[@spi.ModelResponse, @spi.SpiError]] = if cancel.is_cancelled() {
+  let skipped = cancel.is_cancelled()
+  let batch : (Array[Result[@spi.ModelResponse, @spi.SpiError]], Array[Int32?]) = if skipped {
+    ignore(runner.take_batch_reasoning())
+    ignore(runner.take_batch_elapsed_ms())
+    ([], [])
+  } else {
+    let r = runner.run_batch(requests, concurrency, fn() {
+      cancel.is_cancelled()
+    })
+    (r, runner.take_batch_reasoning())
+  }
+  let batch_elapsed : Array[Int64?] = if skipped {
     []
   } else {
-    runner.run_batch(requests, concurrency, fn() { cancel.is_cancelled() })
+    runner.take_batch_elapsed_ms()
   }
+  let results = batch.0
+  let batch_reasoning = batch.1
   let mut index = 0
   while index < pending.length() {
     let item = pending[index]
+    let rt : Int32? = if index < batch_reasoning.length() {
+      batch_reasoning[index]
+    } else {
+      None
+    }
+    let el_ms : Int64? = if index < batch_elapsed.length() {
+      batch_elapsed[index]
+    } else {
+      None
+    }
     let result : Result[@spi.ModelResponse, @spi.SpiError] = if index <
       results.length() {
       results[index]
@@ -179,13 +211,16 @@ fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_bat
         let tokens = response.usage().total_tokens().to_int64()
         let cost = @plan.estimate_cost_cents(tokens, options.price_per_1k)
         let _ = ledger.settle(item.reserve_id, tokens, cost)
-        out.set(item.key, FirstAttempt(Ok(response), item.cache_warning))
+        out.set(
+          item.key,
+          FirstAttempt(Ok(response), item.cache_warning, rt, el_ms),
+        )
       }
       Err(error) => {
         let _ = ledger.release_unknown(item.reserve_id)
         out.set(
           item.key,
-          FirstAttempt(Err(from_spi(error)), item.cache_warning),
+          FirstAttempt(Err(from_spi(error)), item.cache_warning, None, el_ms),
         )
       }
     }

@@ -224,7 +224,18 @@ pub fn emit_model_timeout_preflight_warning(
 pub fn model_of_generate_flags(
   f : GenerateFlags,
 ) -> Result[@session.ModelDispatcher, CliOutcome] {
-  let settings = match
+  model_of_generate_flags_with_tracker(f, None)
+}
+
+///|
+/// Build the real model dispatcher with optional `--reasoning-effort` override
+/// and an optional non-SPI `reasoning_tokens` tracker fed by the adapter
+/// callback (ADR-043). `model_of_generate_flags` delegates with `None` tracker.
+fn model_of_generate_flags_with_tracker(
+  f : GenerateFlags,
+  tracker : @session.ReasoningTracker?,
+) -> Result[@session.ModelDispatcher, CliOutcome] {
+  let mut settings = match
     model_settings_of_flags(
       f.provider,
       f.model,
@@ -251,7 +262,28 @@ pub fn model_of_generate_flags(
     Ok(s) => s
     Err(c) => return Err(c)
   }
-  match @session.ModelDispatcher::make(settings) {
+  if f.reasoning_effort.length() > 0 {
+    match @session.ProviderKind::parse(resolve_provider(f.provider)) {
+      Ok(@session.ProviderKind::OpenAiCompatible) => ()
+      _ =>
+        return Err(
+          ArgError(
+            "--reasoning-effort is only supported for provider openai-compatible",
+          ),
+        )
+    }
+    settings = settings.with_reasoning_effort(f.reasoning_effort)
+  }
+  let made = match tracker {
+    Some(t) =>
+      @session.ModelDispatcher::make(settings, on_reasoning_tokens=fn(
+        rt : Int32,
+      ) {
+        t.note_callback(rt)
+      })
+    None => @session.ModelDispatcher::make(settings)
+  }
+  match made {
     Ok(m) => Ok(m)
     Err(e) => Err(SessionFailed(e))
   }
@@ -655,7 +687,9 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     close_session(session)
     exit_code_of(outcome)
   } else {
-    let model = match model_of_generate_flags(f) {
+    let reasoning_tracker = @session.make_reasoning_tracker()
+    let model = match
+      model_of_generate_flags_with_tracker(f, Some(reasoning_tracker)) {
       Ok(m) => m
       Err(c) => {
         report_outcome(c, io)
@@ -692,6 +726,9 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       Some(runner) => @session.Session::with_page_worker(session, runner)
       None => session
     }
+    let session = @session.Session::with_reasoning_tracker(
+      session, reasoning_tracker,
+    )
     // Real assembly root: provider-retry backoff uses platform:local's blocking
     // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
@@ -909,7 +946,12 @@ fn run_update_cli_resolved(
     exit_code_of(outcome)
   } else {
     let generate_flags = generate_flags_of_update(f)
-    let model = match model_of_generate_flags(generate_flags) {
+    let reasoning_tracker = @session.make_reasoning_tracker()
+    let model = match
+      model_of_generate_flags_with_tracker(
+        generate_flags,
+        Some(reasoning_tracker),
+      ) {
       Ok(m) => m
       Err(c) => {
         report_outcome(c, io)
@@ -947,6 +989,9 @@ fn run_update_cli_resolved(
       Some(runner) => @session.Session::with_page_worker(session, runner)
       None => session
     }
+    let session = @session.Session::with_reasoning_tracker(
+      session, reasoning_tracker,
+    )
     let session = @session.inject_real_sleeper(session)
     let session = enable_model_cache_for_run(
       session,

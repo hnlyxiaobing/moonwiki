@@ -113,6 +113,7 @@ pub(all) struct ModelProfile {
   recommended_response_timeout_ms : Int32
   upstream_disconnect_observed_ms : Int32?
   may_exceed_requested_output_tokens : Bool
+  reasoning_effort : String?
   note : String
 }
 pub fn ModelProfile::is_slow(Self) -> Bool
@@ -120,6 +121,7 @@ pub fn ModelProfile::latency(Self) -> ModelLatencyClass
 pub fn ModelProfile::may_exceed_requested_output_tokens(Self) -> Bool
 pub fn ModelProfile::note(Self) -> String
 pub fn ModelProfile::profile_id(Self) -> String
+pub fn ModelProfile::reasoning_effort(Self) -> String?
 pub fn ModelProfile::recommended_response_timeout_ms(Self) -> Int32
 pub fn ModelProfile::upstream_disconnect_observed_ms(Self) -> Int32?
 

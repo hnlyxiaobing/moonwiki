@@ -2,9 +2,9 @@
 //
 // Pure functions only: no filesystem, network, clock, environment or random
 // source is consulted. Extraction works on a small, line-oriented syntax
-// subset for MoonBit, JavaScript/TypeScript and Go; unsupported languages
-// degrade with a fixed warning category instead of inventing symbols or edges. No
-// warning or edge echoes source text.
+// subset for MoonBit, JavaScript/TypeScript, Go, Python and Java (ADR-051);
+// unsupported languages degrade with a fixed warning category instead of
+// inventing symbols or edges. No warning or edge echoes source text.
 
 ///|
 /// Kind of a top-level or contained symbol declaration.
@@ -282,7 +282,8 @@ pub fn SymbolGraph::warnings(self : SymbolGraph) -> Array[String] {
 /// Extract symbols and import/require directives from one file.
 ///
 /// Supported languages are MoonBit (`moonbit`), JavaScript/TypeScript
-/// (`javascript`, `js`, `typescript`, `ts`) and Go (`go`), all case-insensitive.
+/// (`javascript`, `js`, `typescript`, `ts`), Go (`go`), Python (`python`) and
+/// Java (`java`), all case-insensitive.
 /// An unsupported language returns empty arrays plus
 /// `symbol-extract:unsupported:<normalized-language>`.
 ///
@@ -320,6 +321,10 @@ pub fn extract_symbols(
         (sg_finalize_symbols(path, raw_symbols, lines.length()), refs)
       } else if kind == "go" {
         sg_extract_go(path, lines)
+      } else if kind == "python" {
+        sg_extract_python(path, lines)
+      } else if kind == "java" {
+        sg_extract_java(path, lines)
       } else {
         let (raw_symbols, refs) = sg_extract_js(lines)
         (sg_finalize_symbols(path, raw_symbols, lines.length()), refs)
@@ -405,6 +410,10 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
           (sg_finalize_symbols(file.path, raw_symbols, lines.length()), refs)
         } else if kind == "go" {
           sg_extract_go(file.path, lines)
+        } else if kind == "python" {
+          sg_extract_python(file.path, lines)
+        } else if kind == "java" {
+          sg_extract_java(file.path, lines)
         } else {
           let (raw_symbols, refs) = sg_extract_js(lines)
           (sg_finalize_symbols(file.path, raw_symbols, lines.length()), refs)
@@ -569,6 +578,10 @@ fn sg_language_family(lang : String) -> String? {
     Some("moonbit")
   } else if lang == "go" {
     Some("go")
+  } else if lang == "python" {
+    Some("python")
+  } else if lang == "java" {
+    Some("java")
   } else if lang == "javascript" ||
     lang == "js" ||
     lang == "typescript" ||
@@ -580,8 +593,8 @@ fn sg_language_family(lang : String) -> String? {
 }
 
 ///|
-/// ADR-042: whether `language` is handled by the symbol/reference graph
-/// extractor (`moonbit`, `go`, or JavaScript/TypeScript family labels).
+/// ADR-042/051: whether `language` is handled by the symbol/reference graph
+/// extractor (`moonbit`, `go`, `python`, `java`, or JS/TS family labels).
 pub fn symbol_graph_language_supported(language : String) -> Bool {
   sg_language_family(sg_normalize_language(language)) is Some(_)
 }
@@ -1383,6 +1396,10 @@ fn sg_resolve_refs(
       )
     } else if family == "go" {
       sg_resolve_go_specifier(spec, path_index)
+    } else if family == "python" {
+      sg_resolve_python_specifier(from_path, spec, path_index)
+    } else if family == "java" {
+      sg_resolve_java_specifier(spec, path_index)
     } else {
       sg_resolve_js_specifier(from_path, spec, path_index.file_set)
     }

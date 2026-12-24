@@ -181,11 +181,10 @@ test "deterministic shadow strict quality blocks advisory-grade pages honestly" 
 
 ///|
 test "deterministic shadow degrades non-parser languages without fabricating symbols" {
-  // Non-parser fixture uses python/c only: .go became parser-supported in T4
-  // (FakeGitAccess now labels it "go" like real manifest), covered positively
-  // in the Go shadow test below.
+  // Non-parser fixture uses rust/c: Go/Python/Java are parser-supported (T4
+  // ADR-042/048 and ADR-051) and covered positively in the parser shadow tests.
   let files : Array[@spi.FakeFile] = [
-    gen_file("tools/tool.py", "def run_tool():\n    return 1\n"),
+    gen_file("tools/tool.rs", "fn run_tool() -> i32 {\n    return 1;\n}\n"),
     gen_file("tools/native.c", "int native_entry(void) { return 0; }\n"),
     gen_file("README.md", "# Tools\n\nHelper tools for the repository.\n"),
   ]
@@ -200,7 +199,7 @@ test "deterministic shadow degrades non-parser languages without fabricating sym
       assert_true(page.facts_symbols == 0, msg="no fabricated symbols")
       assert_true(page.facts_files >= 1, msg="generic file facts present")
       assert_true(
-        page.markdown.contains("tools/tool.py"),
+        page.markdown.contains("tools/tool.rs"),
         msg="generic file table lists non-parser source paths",
       )
       assert_true(
@@ -213,6 +212,38 @@ test "deterministic shadow degrades non-parser languages without fabricating sym
     i = i + 1
   }
   assert_true(checked, msg="compiled page checked: " + ds_summary(report))
+}
+
+///|
+test "deterministic shadow extracts Python and Java symbols as parser facts (ADR-051)" {
+  let files : Array[@spi.FakeFile] = [
+    gen_file("tools/tool.py", "def run_tool():\n    return 1\n"),
+    gen_file("tools/App.java", "class App {\n    public void run() {}\n}\n"),
+    gen_file("README.md", "# Tools\n\nPython and Java helpers.\n"),
+  ]
+  let (report, model, _) = ds_run(files, base_options())
+  assert_true(model.recorded_count() == 0, msg="zero model calls")
+  let mut checked_py = false
+  let mut checked_java = false
+  for page in report.pages {
+    if page.compiled && page.markdown.contains("tools/tool.py") {
+      assert_true(page.facts_symbols > 0, msg="python symbols present")
+      assert_true(
+        page.markdown.contains("run_tool"),
+        msg="run_tool in symbol table",
+      )
+      checked_py = true
+    }
+    if page.compiled && page.markdown.contains("tools/App.java") {
+      assert_true(page.facts_symbols > 0, msg="java symbols present")
+      assert_true(page.markdown.contains("App"), msg="App in symbol table")
+      checked_java = true
+    }
+  }
+  assert_true(
+    checked_py && checked_java,
+    msg="python/java pages compiled: " + ds_summary(report),
+  )
 }
 
 ///|

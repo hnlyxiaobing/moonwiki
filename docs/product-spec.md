@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.18（受控基线，替代 v1.17） |
+| 文档版本 | v1.19（受控基线，替代 v1.18） |
 | 更新日期 | 2026-12-24 |
-| 变更依据 | ADR-001～ADR-050（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18） |
+| 变更依据 | ADR-001～ADR-051（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.18；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.19；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -571,7 +571,7 @@ output_usd_per_million = 0.0
 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告，不被定位率替代（2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；**人工抽样未执行，仍 `unverified`**） |
 | Mermaid 校验通过率 | 发出的图内部校验 100% |
 | 正文证据引用覆盖率（指标定义，非 ≥90% 承载项） | `analyzed / eligible`（`analyzed_ratio_bps`）保持原定义：被至少一个成功页 evidence 引用的 eligible 文件比例；另报 indexed/documented/package_visibility，不得混用口径（ADR-042） |
-| 代码图分析覆盖率（≥90% 目标承载项，ADR-042） | 目标：`graph_analyzed / eligible_code ≥ 90%`（`eligible_code` 为代码类 eligible 文件；**不得用已支持语言子集 `eligible_supported_code` 充当达标分母**）。同时公开 `eligible` / `eligible_code` / `eligible_supported_code` 三个分母计数与既有 `graph_analyzed_ratio_bps`（后者分母仍为全 `eligible`，含非代码文件）；新增字段 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 已 additive 落地于 `coverage.json` 与 `coverage.md`（不进 `report.json` 哈希负载与 `report_hash`，未附加时不输出）；≥90% 目标的真实仓库达成率仍 `unverified`（ADR-042/048） |
+| 代码图分析覆盖率（≥90% 目标承载项，ADR-042） | 目标：`graph_analyzed / eligible_code ≥ 90%`（`eligible_code` 为代码类 eligible 文件；**不得用已支持语言子集 `eligible_supported_code` 充当达标分母**）。同时公开 `eligible` / `eligible_code` / `eligible_supported_code` 三个分母计数与既有 `graph_analyzed_ratio_bps`（后者分母仍为全 `eligible`，含非代码文件）；新增字段 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 已 additive 落地于 `coverage.json` 与 `coverage.md`（不进 `report.json` 哈希负载与 `report_hash`，未附加时不输出）；≥90% 目标的真实仓库达成率仍 `unverified`（ADR-042/048）；符号支持族为 MoonBit/JS/TS/Go/Python/Java（ADR-051 子集不改变 `eligible_code` 分母定义） |
 
 辅助规模档位（工程约束）：
 
@@ -750,11 +750,11 @@ output_usd_per_million = 0.0
 > 系列口径（ADR-041）：保留 `0.2.x` 承载本节全部 v0.2 目标；`0.2.0` 为已发布基线先行版本，补丁号允许包含向后兼容的 additive 功能/字段（不含破坏既有 CLI/协议/state 的破坏性变更），新功能包按 `0.2.2` 等后续 `0.2.x` 版本发布。
 
 - `0.2.0`（已发布 2026-12-23）：基线先行版本（含 ADR-032～040）；Phase 2 严格目标多项未达（见 §9.1 验证状态与 §14 v0.1 未闭环项）。
-- `0.2.1`（**未发布**，质量收敛，ADR-041～050）：已离线落地 planner 有界页 token 收缩代理治理、推理参数 builder 与 `--reasoning-effort`/`glm-5.3-flash` 校准 `low`、`reasoning_tokens` 非 SPI 观测与 `reasoning_diagnostics`、模型缓存键 `@2`、白名单裸引用归一化与证据源码多样性、Go 符号解析子集与 `eligible_code` 分母字段、worker `elapsed_ms` 遥测与 loopback 等效验收工具（`scripts/local_acceptance_check.mbtx`）及 BM25 qrels 基线（`--embed` 暂不触发，ADR-049）；compact 同预算盲重试治理与 attempt 单调编号已离线补齐（ADR-050）；修复后真实模型质量/成本收益与分步真实复测（首轮 ≤2M 需另行授权，ADR-046）仍待验证。
-- 后续 `0.2.x` 功能包（候选 `0.2.2`，**目标/未实现**，ADR-045）：
-  - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）。
-  - 更强语言解析与模块图（Go 在 `0.2.1` 先行，后续 Python/Java；纯 MoonBit 子集解析）、六因子选包评分与真实成本触发收缩。
-  - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策（实际外部推送、签名证书与上架均需单独授权）。
+- `0.2.1`（**未发布**，质量收敛，ADR-041～050）：已离线落地 planner 有界页 token 收缩代理治理、推理参数 builder 与 `--reasoning-effort`/`glm-5.3-flash` 校准 `low`、`reasoning_tokens` 非 SPI 观测与 `reasoning_diagnostics`、模型缓存键 `@2`、白名单裸引用归一化与证据源码多样性、Go 符号解析子集与 `eligible_code` 分母字段、worker `elapsed_ms` 遥测与 loopback 等效验收工具（`scripts/local_acceptance_check.mbtx`）及 BM25 qrels 基线（`--embed` 暂不触发，ADR-049）；compact 同预算盲重试治理与 attempt 单调编号已离线补齐（ADR-050）；首轮与第二轮 ≤2M 真实复测均已执行且均未全过（ADR-046/D1-A，见 project-status §4）；Length 分流真实收益仍 `unverified`。
+- 后续 `0.2.x` 功能包（候选 `0.2.2`，分项状态见下，ADR-045/051）：
+  - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）：仓库内代码与离线 mock 测试已交付，真实 Extension Host 验收与上架 `unverified`。
+  - 更强语言解析与模块图（Go 在 `0.2.1` 先行；Python/Java 纯 MoonBit 符号/import 子集已按 ADR-051 离线落地）：六因子选包评分与 planner 真实成本触发收缩仍为目标/未实现。
+  - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策：仓库内模板与离线渲染自测已交付；实际外部推送、签名证书与上架均需单独授权。
 - `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044/049）：BM25 检索相关性 qrels 基线已离线建立（`benchmarks/bm25_qrels.json` 60 查询/6 类型，`src/eval --mode bm25-qrels` 输出 `benchmarks/bm25_qrels_results.json` 与 `benchmarks/bm25_qrels.md`）；基线裁决（ADR-049）为 **`--embed` 暂不触发向量实现**（英文自然语言 R@10=90%、concept/symbol R@10=100%，zh 自然语言 0% 与 path R@1=0% 主因为中文文档词元竞争与无路径字段加权等非语义瓶颈），`vectors.bin`、精确余弦+RRF、OS `moonwiki/embedding-cache` 与 `embedding.*` 四键仍仅为条件预案，当前可信配置仍为六个 `model.*` 键；预案细节为纯 MoonBit 二进制 `vectors.bin` + 精确余弦检索 + RRF、embedding 结果缓存入 OS 缓存目录、用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
 - 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
 
@@ -800,7 +800,7 @@ output_usd_per_million = 0.0
 3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存属未实现的 v0.2 条件触发目标（ADR-044）。
 4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与真实成本触发收缩列为后续 0.2.x 功能包目标（ADR-045）；planner 整包字节代理误收缩已离线改用 `estimate_bounded_page_tokens` 治理（ADR-048），真实 token 收益待授权复测验证。
 5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）；ledger 部分 attempt `elapsed_ms=0` 遥测缺陷已离线修复（worker 实测 `provider_complete` 耗时经 additive `elapsed_ms` 回传并写入 attempt 事件 KV，记录器优先采用，缓存命中/`attempt=0` 记 null；历史 ledger 不改写，ADR-048）；真实模型下的遥测复测待授权。
-6. **覆盖率/断言支持度指标闭环**：`analyzed`/`indexed`/`documented`/`graph_analyzed` 比例字段已输出；按 ADR-042/048，≥90% 目标分母 `graph_analyzed/eligible_code` 与 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 已在 `coverage.json`/`coverage.md` additive 实现，Go 符号图子集已补；但目标口径在真实仓库的 ≥90% 达成率与断言支持度真实值（需人工抽样校准）仍 `unverified`。
+6. **覆盖率/断言支持度指标闭环**：`analyzed`/`indexed`/`documented`/`graph_analyzed` 比例字段已输出；按 ADR-042/048，≥90% 目标分母 `graph_analyzed/eligible_code` 与 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 已在 `coverage.json`/`coverage.md` additive 实现，Go 与 Python/Java 符号图子集已补（ADR-048/051）；但目标口径在真实仓库的 ≥90% 达成率与断言支持度真实值（需人工抽样校准）仍 `unverified`。
 7. **其他产品边界**：已由 ADR-032 收敛——`manual_edit_preserved` 已实现为 `pages.manual_edit_preserved`；`mkdocs.yml`、根清单仓库独立 Architecture 页、`origin` remote 自动推导、旧扁平布局自动迁移入口、符号图接入规划/证据选择、跨 update 外层预算均明确 v0.1 不做/不自动（v0.2 另立 ADR）。
 8. **发布与平台**：P1 变更升版/发布、GitHub Release 三平台附件、macOS arm64 本地复核；macOS Intel 待上游工具链。
 

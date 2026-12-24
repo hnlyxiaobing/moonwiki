@@ -36,17 +36,17 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-24）
 
-最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.18`/`system-architecture v2.18`（ADR-041～050）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java、六因子与包管理（Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048：bounded 估算、推理档位与 GLM 默认 `low`、裸引用归一化+源码多样性、`.go` 与三代码分母、`elapsed_ms`/`local_acceptance_check`）与 ADR-050 compact 盲重试/`attempt` 单调已落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。首轮 ≤2M 真实复测已执行（耗 900,878 tokens，`--summarize` exit 3：53/59 硬门过，S 两轮 `cost_capped`、S 1 页扣留、源码占比 3/4 轮 <60% 未过）；`cost_capped` 页数误标、代码扩展名分类/语言漏判与池源码配比/prompt 口径已离线修复（真实模型收益 `unverified`，后续复测须新预注册+新授权）；成本 `unverified`（价格表空模板），缺环境/人工项 `unverified` 挂账不阻塞 `0.2.1`。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
+最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.19`/`system-architecture v2.19`（ADR-041～051）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java（Python/Java 符号子集与 VS Code/包管理仓库内部分已离线交付）、六因子与包管理（Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048）与 ADR-050 compact 盲重试/`attempt` 单调已离线落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。两轮 ≤2M 真实复测均已执行（耗 900,878 与 920,578 tokens，`--summarize` 均 exit 3：53/59 与 58/59 硬门过；R2 确认 `cost_capped` 误标与源码占比 60% 修复生效，唯一未过为 S GLM `low` support 非劣 0.9191 vs 1.0；后续复测须新预注册+新授权）；本地价格表已配（`cost_status=estimated`），真实账单/订阅摊销与缺环境/人工项仍 `unverified` 挂账不阻塞 `0.2.1`。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.18：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.18：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.19：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.19：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～050，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～051，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

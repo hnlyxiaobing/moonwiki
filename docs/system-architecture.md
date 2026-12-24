@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.18（受控基线，替代 v2.17） |
+| 文档版本 | v2.19（受控基线，替代 v2.18） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-24 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.18 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.19 |
 | 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-050（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18） |
+| 变更依据 | ADR-001～ADR-051（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -531,7 +531,7 @@ flowchart LR
 | 引用 | 定位有效率 | 路径、行号、快照、证据 ID 均有效；目标 100% | 渲染引用审计已实现（4 类 `citation_*`） |
 | 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；人工抽样未执行（`unverified`） |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
-| 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed`、`graph_analyzed_ratio_bps` 以及 `coverage.json/md` 的 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 均已实现（ADR-048，Go 符号解析子集已补）；但 `eligible_code` 目标口径在真实仓库 ≥90% 达成率仍 `unverified`（Phase 2 L 旧实测 9.34% 记录保留不改写） |
+| 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed`、`graph_analyzed_ratio_bps` 以及 `coverage.json/md` 的 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 均已实现（ADR-048/051，Go 与 Python/Java 符号解析子集已补；符号支持族判定 `eligible_supported_code` 随之纳入 Python/Java，`eligible_code` 分母定义不变）；但 `eligible_code` 目标口径在真实仓库 ≥90% 达成率仍 `unverified`（Phase 2 L 旧实测 9.34% 记录保留不改写） |
 | 覆盖 | 正文证据引用覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible；原定义不变） | 已输出（coverage.json + report.coverage）；按 ADR-042 不再承载 ≥90% 目标 |
 | 覆盖 | 索引率 | `indexed / eligible`（`indexed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
 | 覆盖 | 文档证据覆盖率 | 被接受页面事实证据实际引用的 eligible 文件比例（`documented / eligible`，`documented_ratio_bps`）；与 analyzed 分母同为 eligible 但不得混用 | 已输出 additive 比例；与 `quality.coverage_warn_below` 告警口径一致；真实质量分布未验证 |
@@ -695,7 +695,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.18 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、六因子评分、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
+仍开放的产品/实现裁决见 product-spec v1.19 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、六因子评分、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
 
 ---
 

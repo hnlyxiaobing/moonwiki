@@ -502,6 +502,8 @@ fn language_of(path : String) -> String {
     "rust"
   } else if path.has_suffix(".py") {
     "python"
+  } else if path.has_suffix(".java") {
+    "java"
   } else if path.has_suffix(".js") ||
     path.has_suffix(".jsx") ||
     path.has_suffix(".mjs") ||

@@ -398,21 +398,43 @@ test "unsupported languages degrade to generic facts without symbols" {
       graph,
     ),
   )
-  // ADR-042/048: only the real Go `main` symbol is produced; python and c stay
-  // unsupported with zero fabricated symbols of their own.
-  assert_true(facts.symbols.length() == 1, msg="only real go main symbol")
+  // ADR-051 contract upgrade: Go and Python both extract real symbols with
+  // exact coordinates; `c` alone remains unsupported (stronger than the old
+  // Go-only expectation, no fabricated symbols for c or markdown).
+  assert_true(facts.symbols.length() == 2, msg="go main + python run_tool")
+  let mut found_go = false
+  let mut found_py = false
+  for sym in facts.symbols {
+    if sym.path == "tools/app.go" &&
+      sym.name == "main" &&
+      sym.kind == "function" &&
+      sym.start_line == 2 &&
+      sym.end_line == 2 {
+      found_go = true
+    }
+    if sym.path == "tools/tool.py" &&
+      sym.name == "run_tool" &&
+      sym.kind == "function" &&
+      sym.start_line == 1 &&
+      sym.end_line == 2 {
+      found_py = true
+    }
+  }
+  assert_true(found_go, msg="go main symbol coordinates")
+  assert_true(found_py, msg="python run_tool symbol coordinates")
   assert_true(
-    facts.symbols[0].path == "tools/app.go" &&
-    facts.symbols[0].name == "main" &&
-    facts.symbols[0].kind == "function",
-    msg="go main symbol only",
+    facts.unsupported_languages.length() == 1,
+    msg="only c unsupported",
   )
-  assert_true(facts.unsupported_languages.length() == 2, msg="python/c")
   assert_true(!ft_has(facts.unsupported_languages, "go"), msg="go supported")
+  assert_true(
+    !ft_has(facts.unsupported_languages, "python"),
+    msg="py supported",
+  )
   assert_true(ft_has(facts.supported_languages, "go"), msg="go in supported")
   assert_true(
-    ft_has(facts.unsupported_languages, "python"),
-    msg="python listed",
+    ft_has(facts.supported_languages, "python"),
+    msg="py in supported",
   )
   assert_true(ft_has(facts.unsupported_languages, "c"), msg="c listed")
   assert_true(facts.files.length() == 4, msg="generic file facts still present")
@@ -420,8 +442,8 @@ test "unsupported languages degrade to generic facts without symbols" {
     !ft_has(facts.unsupported_languages, "markdown"),
     msg="docs are not parser capability misses",
   )
-  // Compiled page states the remaining python/c capability gap honestly and
-  // still includes the real parsed symbol table.
+  // Compiled page states only the remaining `c` capability gap honestly and
+  // includes both parsed symbols.
   let compiled = match
     @facts.compile_deterministic_page(
       @facts.DeterministicInput::make(facts, "zh"),
@@ -430,12 +452,14 @@ test "unsupported languages degrade to generic facts without symbols" {
     Err(reason) => abort("compile failed: " + reason)
   }
   assert_true(
-    compiled.ir_json().contains("符号解析能力缺失：c, python"),
+    compiled.ir_json().contains("符号解析能力缺失：c") &&
+    !compiled.ir_json().contains("符号解析能力缺失：c, python"),
     msg=compiled.ir_json(),
   )
   assert_true(
-    compiled.ir_json().contains("main"),
-    msg="symbol table includes parsed go main",
+    compiled.ir_json().contains("main") &&
+    compiled.ir_json().contains("run_tool"),
+    msg="symbol table includes parsed go main and python run_tool",
   )
 }
 

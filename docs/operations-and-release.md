@@ -29,6 +29,6 @@
 
 ## 6. 发布流程（维护者）
 
-- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；当前 0.2.0，最新 tag/Release v0.2.0 已发布（上一版 v0.1.9）。
+- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；当前 0.2.0，最新 tag/Release v0.2.0 已发布（release.yml run 51482126419，mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 验证成功；上一版 v0.1.9）。
 - 步骤：门禁全绿+工作树干净 → 更新版本 → `moon run scripts/release.mbtx -- all`（本地构建/归档/校验，产物 `_build/release/dist/mw-<ver>-<os>-<arch>.zip|tar.gz`+`SHA256SUMS`）→ 推 tag `v<version>`（release.yml 三平台 build+verify、合并 SHA256SUMS `--expect 3` 并自动 `gh release create/upload --clobber`；手动 workflow_dispatch 只上传 artifact）→ mooncakes：`moon publish --dry-run` 后 `moon publish`（需用户授权，当前最新 0.2.0）。
 - 约束：POSIX 归档 `chmod +x`；Windows runner 已装 MoonBit 时跳过安装；不做签名/notarization、不声明 bit-for-bit 可复现；macOS Intel 不提供；release.mbtx 子命令 build/verify/checksums/all/version/self-test。未验证边界见 project-status.md。

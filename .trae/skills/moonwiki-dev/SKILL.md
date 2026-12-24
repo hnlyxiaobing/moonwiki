@@ -5,7 +5,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 
 # MoonWiki 开发规则（精简技能）
 
-第一入口是根 [AGENTS.md](../../../AGENTS.md)；`product-spec.md`（v1.12）与 `system-architecture.md`（v2.12）为受控基线、`moonwiki-application.md` 为历史申报（均原文保留）；其余细节按需查 `docs/` 单一真源（wiki-generation-design/project-status/operations/development-guide/decisions）。
+第一入口是根 [AGENTS.md](../../../AGENTS.md)；`product-spec.md`/`system-architecture.md` 为受控基线（文首版本为准）；其余细节按需查 `docs/` 单一真源（wiki-generation-design/project-status/operations/development-guide/decisions）。
 
 ## 必守红线
 

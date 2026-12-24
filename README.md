@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-24）**：最新发布 **v0.2.0**（mooncakes + GitHub Releases 三平台归档，含 ADR-032～040 分层超时熔断与 opt-in `--concurrency`）；main 开发版 `0.2.1`（未发布）已离线落地 ADR-041～050（T1–T5 推理侧通道/有界估算/裸引用归一化/Go 分母/遥测修复与 compact 同预算盲重试治理、页级 `attempt` 单调编号，受控基线 v1.19/v2.19），裁决 `--embed` 暂不启动（ADR-049）；两轮 ≤2M 真实复测已执行均未全过（R2 58/59 硬门过、S GLM support 非劣未过），Python/Java 符号子集（ADR-051）已离线落地。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1 与默认串行不变；`hybrid`/`deterministic` 默认切换未批准（ADR-035）。Phase 2 严格目标多项未达，成本/人工抽样/企业网络/外网故障等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-24）**：最新发布 **v0.2.0**（mooncakes + GitHub Releases 三平台归档，含 ADR-032～040 分层超时熔断与 opt-in `--concurrency`）；main 开发版 `0.2.1`（未发布）已离线落地 ADR-041～050（T1–T5 推理侧通道/有界估算/裸引用归一化/Go 分母/遥测修复与 compact 同预算盲重试治理、页级 `attempt` 单调编号），裁决 `--embed` 暂不启动（ADR-049）；两轮 ≤2M 真实复测已执行均未全过（R2 58/59 硬门过、S GLM support 非劣未过），Python/Java 符号子集（ADR-051）与六因子选包评分/planner 微美元成本收缩（ADR-052，基线 v1.20/v2.20）已离线落地。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1 与默认串行不变；`hybrid`/`deterministic` 默认切换未批准（ADR-035）。Phase 2 严格目标多项未达，成本/人工抽样/企业网络/外网故障等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
 
 ## 安装
 
@@ -56,7 +56,7 @@ moon run scripts/gate.mbtx   # version sync → fmt --check → check --deny-war
 - 日常先读 [AGENTS.md](AGENTS.md)（唯一必读入口）；最小范围改动+回归测试；命令/坑位见 [docs/development-guide.md](docs/development-guide.md)。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放 `_build`），不并发运行 `moon`；`moon fmt --check` 必须项目级不带路径。
 - 开发期禁真实模型/外部网络（只用 L0/L1 离线测试与 Fake/Recording/Replay）；真实运行需授权+预算并用 `scripts/record_model_run.mbtx ... --append benchmarks/real_model_runs.jsonl` 记账。
-- 文档索引见 [docs/README.md](docs/README.md)（受控基线 v1.15/v2.15 原文、生成设计/状态/运维/开发、一行式决策索引与历史申报原文）。
+- 文档索引见 [docs/README.md](docs/README.md)（受控基线与生成设计/状态/运维/开发/决策索引）。
 
 ## 许可证
 

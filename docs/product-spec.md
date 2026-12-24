@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.19（受控基线，替代 v1.18） |
+| 文档版本 | v1.20（受控基线，替代 v1.19） |
 | 更新日期 | 2026-12-24 |
-| 变更依据 | ADR-001～ADR-051（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19） |
+| 变更依据 | ADR-001～ADR-052（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩并升基线至 v1.20/v2.20） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.19；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.20；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -219,9 +219,9 @@ wiki/
 
 #### 触发与收缩
 
-- 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲低优先级页面/厚包子页/文档信号页，缩减原因必须记录。在 `--planning llm` 下模型选择只决定哪些候选包争取深页，不改变上述确定性顺序/免疫集合；未被选择/被合并的 product 包由其他模块索引保持可见性 100%。
+- 规划器在检测到多包、页面计划超过 `--max-pages`/auto 档位或显式过滤时进行单调收缩；优先保留概览、架构、入口与“其他模块索引”的可见性，优先牺牲厚包子页（priority 13）→文档信号页（6–12）→普通包页（5/4/3），同 priority 依次按六因子分低者、深度深者、路径反字典序删除（`priority≤2` 的 Architecture/Entry/合成索引页免疫删除），缩减原因必须记录。在 `--planning llm` 下模型选择只决定哪些候选包争取深页，不改变上述确定性顺序/免疫集合；未被选择/被合并的 product 包由其他模块索引保持可见性 100%。
 - 显式范围/页数约束导致收缩且未传 `--allow-partial` 时 exit 4，并提示 `--dry-run` 或 `--allow-partial`；auto 页数上限导致的系统收缩发布已规划子集并告警、exit 0；`--dry-run` 只读预览（含显式上限收缩）exit 0；`--scope all` 需要同时传 `--allow-large-repo`。
-- 成本触发的提前收缩属于规划目标；v0.1 当前实现以页数、包识别与显式过滤为主，真实成本触发待验证（ADR-032：留待 v0.2）。
+- planner 成本预算收缩（ADR-052 已落地离线机制）：各页按 `estimate_cost_micros(tokens, price_per_1k)` 向上取整微美元估算并累计，与 `max_cost_cents×10_000` 微美元上限比较触发收缩（消除逐页向上取整美分的进位放大；`max_cost_cents<=0` 不限成本，超出 Int64 微美元表示上限时夹紧防溢出）；缺价格行时页微美元成本为 0、不触发 planner 成本收缩，显式 `--max-cost` 无价格行仍 exit 2。运行期 `BudgetLedger` 逐 attempt 美分 `reserve`/`settle` 与 `report.json` `estimated_cost_micros`（逐 attempt 美分进位×10,000）口径不变；真实模型 token/成本收益仍 `unverified`。
 
 #### 包识别
 
@@ -230,15 +230,16 @@ wiki/
 - 识别深度 ≤4；跳过 `node_modules`、`vendor`、`dist`、构建产物。
 - 无法识别包时降级为“顶层目录”作为范围单位，并在报告中标注低置信度。
 
-#### 选包评分（目标口径）
+#### 选包评分（ADR-052 已落地）
 
 ```text
 score = 0.30 * fan_in + 0.20 * entrypoint + 0.15 * public_api
       + 0.15 * doc_gap + 0.10 * size + 0.10 * churn
 ```
 
-- 同分按包路径字典序，保证确定性；明细写入 `scope.json`。
-- **当前实现状态（ADR-032）**：v0.1 规范口径为确定性规划优先级代理分值（写入 `scope.json.scores`）；完整六因子公式与成本触发收缩作为 v0.2 目标参考，不构成 v0.1 验收必达。
+- 六因子均取整数百分比 `0..=100`（纯整数计算、无浮点进入产物）：`fan_in` 为包图入度相对最大包入度百分比（向下取整并夹 `0..100`）；`entrypoint` 为包图节点含入口（`entry`）得 100 否则 0；`public_api` 为包内 eligible `Source` 中公共文件占比（相对包根目录段小写后非 `internal`/`private`，文件名小写后不以 `_`/`test_` 开头且不含 `_test.`；无 Source 得 0）；`doc_gap` 为 `100 - doc_bytes×100/(src_bytes+doc_bytes)`（eligible `Source` 与 `Documentation` 字节，分母 ≤0 得 0，夹 `0..100`）；`size` 为包内 eligible 字节相对最大包图节点字节百分比；`churn` 为包 churn 计数相对最大值百分比（同 root 累加、负值夹 0、按包路径排序规范化，置换不变且不修改调用方数组；经 `PlanInput::with_churn_counts` 传入，默认 planner/CLI 管线未接 git 历史，默认 `churn=0`）。
+- 纯整数基点结果：`score_bps = 30*fan_in + 20*entrypoint + 15*public_api + 15*doc_gap + 10*size + 10*churn`（权重和 100 直接乘百分比即得 `0..=10000` 基点），写入 `PagePlan.scope_score_bps`（拆页子页承父页分，合成 `other-modules` 索引页为 0）。
+- `scope.json` 保持 schema v1 与 `scores` 元素结构 `{"package":"...","score_basis_points":N}` 不变，跳过拆页子页与合成索引页后按包路径字典序输出并拒重复。被收缩页写 `exclude_reason` 并置 `partial`，token/成本触发置 `token_or_cost_capped`（`cost_capped` 语义与 `report_hash` 字段列表不变）。
 
 #### 预算分配与可见性
 
@@ -751,9 +752,9 @@ output_usd_per_million = 0.0
 
 - `0.2.0`（已发布 2026-12-23）：基线先行版本（含 ADR-032～040）；Phase 2 严格目标多项未达（见 §9.1 验证状态与 §14 v0.1 未闭环项）。
 - `0.2.1`（**未发布**，质量收敛，ADR-041～050）：已离线落地 planner 有界页 token 收缩代理治理、推理参数 builder 与 `--reasoning-effort`/`glm-5.3-flash` 校准 `low`、`reasoning_tokens` 非 SPI 观测与 `reasoning_diagnostics`、模型缓存键 `@2`、白名单裸引用归一化与证据源码多样性、Go 符号解析子集与 `eligible_code` 分母字段、worker `elapsed_ms` 遥测与 loopback 等效验收工具（`scripts/local_acceptance_check.mbtx`）及 BM25 qrels 基线（`--embed` 暂不触发，ADR-049）；compact 同预算盲重试治理与 attempt 单调编号已离线补齐（ADR-050）；首轮与第二轮 ≤2M 真实复测均已执行且均未全过（ADR-046/D1-A，见 project-status §4）；Length 分流真实收益仍 `unverified`。
-- 后续 `0.2.x` 功能包（候选 `0.2.2`，分项状态见下，ADR-045/051）：
+- 后续 `0.2.x` 功能包（候选 `0.2.2`，分项状态见下，ADR-045/051/052）：
   - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）：仓库内代码与离线 mock 测试已交付，真实 Extension Host 验收与上架 `unverified`。
-  - 更强语言解析与模块图（Go 在 `0.2.1` 先行；Python/Java 纯 MoonBit 符号/import 子集已按 ADR-051 离线落地）：六因子选包评分与 planner 真实成本触发收缩仍为目标/未实现。
+  - 更强语言解析与模块图（Go 在 `0.2.1` 先行；Python/Java 纯 MoonBit 符号/import 子集按 ADR-051 离线落地）：六因子选包评分与 planner 微美元成本预算收缩已按 ADR-052 离线落地（默认管线 churn=0，真实 token/成本收益 `unverified`）。
   - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策：仓库内模板与离线渲染自测已交付；实际外部推送、签名证书与上架均需单独授权。
 - `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044/049）：BM25 检索相关性 qrels 基线已离线建立（`benchmarks/bm25_qrels.json` 60 查询/6 类型，`src/eval --mode bm25-qrels` 输出 `benchmarks/bm25_qrels_results.json` 与 `benchmarks/bm25_qrels.md`）；基线裁决（ADR-049）为 **`--embed` 暂不触发向量实现**（英文自然语言 R@10=90%、concept/symbol R@10=100%，zh 自然语言 0% 与 path R@1=0% 主因为中文文档词元竞争与无路径字段加权等非语义瓶颈），`vectors.bin`、精确余弦+RRF、OS `moonwiki/embedding-cache` 与 `embedding.*` 四键仍仅为条件预案，当前可信配置仍为六个 `model.*` 键；预案细节为纯 MoonBit 二进制 `vectors.bin` + 精确余弦检索 + RRF、embedding 结果缓存入 OS 缓存目录、用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
 - 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
@@ -798,7 +799,7 @@ output_usd_per_million = 0.0
 1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
 2. **G-MODEL 并发对照**：ADR-029/038 已落地 opt-in 原生多进程并发（默认仍 1 串行、上限 4），离线等价/失败/取消测试与授权真实模型单样本对照已完成（ADR-039；多模型/多仓/更高并发统计与外部故障边界仍 `unverified`）；默认切换仍需独立 ADR。
 3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存属未实现的 v0.2 条件触发目标（ADR-044）。
-4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与真实成本触发收缩列为后续 0.2.x 功能包目标（ADR-045）；planner 整包字节代理误收缩已离线改用 `estimate_bounded_page_tokens` 治理（ADR-048），真实 token 收益待授权复测验证。
+4. **选包评分与成本收缩的真实收益验证**：六因子评分与 planner 微美元成本预算收缩机制已由 ADR-052 离线落地（默认管线 churn 未接 git 历史故为 0），planner 整包字节代理亦已由 `estimate_bounded_page_tokens` 治理（ADR-048）；上述规划改动对真实模型 token/成本/质量的影响仍 `unverified`，需另行预注册与授权复测。
 5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）；ledger 部分 attempt `elapsed_ms=0` 遥测缺陷已离线修复（worker 实测 `provider_complete` 耗时经 additive `elapsed_ms` 回传并写入 attempt 事件 KV，记录器优先采用，缓存命中/`attempt=0` 记 null；历史 ledger 不改写，ADR-048）；真实模型下的遥测复测待授权。
 6. **覆盖率/断言支持度指标闭环**：`analyzed`/`indexed`/`documented`/`graph_analyzed` 比例字段已输出；按 ADR-042/048，≥90% 目标分母 `graph_analyzed/eligible_code` 与 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 已在 `coverage.json`/`coverage.md` additive 实现，Go 与 Python/Java 符号图子集已补（ADR-048/051）；但目标口径在真实仓库的 ≥90% 达成率与断言支持度真实值（需人工抽样校准）仍 `unverified`。
 7. **其他产品边界**：已由 ADR-032 收敛——`manual_edit_preserved` 已实现为 `pages.manual_edit_preserved`；`mkdocs.yml`、根清单仓库独立 Architecture 页、`origin` remote 自动推导、旧扁平布局自动迁移入口、符号图接入规划/证据选择、跨 update 外层预算均明确 v0.1 不做/不自动（v0.2 另立 ADR）。

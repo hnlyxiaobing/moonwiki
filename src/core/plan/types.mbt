@@ -155,8 +155,11 @@ pub struct PagePlan {
   priority : Int32
   /// Deterministically estimated token count for this page.
   token_estimate : Int64
-  /// Deterministically estimated cost in cents.
+  /// Deterministically estimated cost in cents (display/summary estimate).
   cost_estimate_cents : Int64
+  /// Deterministically estimated cost in micro-USD (`1e-6` USD) used for
+  /// planner cost-budget shrinking (ADR-052) to avoid per-page cent rounding.
+  cost_estimate_micros : Int64
   /// Whether this page is included in the final plan.
   included : Bool
   /// Short human-readable reason why this page is in scope.
@@ -185,6 +188,9 @@ pub struct PagePlan {
   /// (ADR-015): `DocKind::Index`, tree id `index/other-modules`, not a package
   /// identity page and never produced by a model call.
   synthetic_index : Bool
+  /// Six-factor scope score in basis points (`0..=10000`, ADR-052).
+  /// `0` for `PagePlan::make` candidates without snapshot/graph context.
+  scope_score_bps : Int32
 }
 
 ///|
@@ -221,6 +227,11 @@ pub fn PagePlan::make(
     priority,
     token_estimate,
     cost_estimate_cents,
+    cost_estimate_micros: if cost_estimate_cents > 0L {
+      cost_estimate_cents * 10_000L
+    } else {
+      0L
+    },
     included,
     include_reason,
     exclude_reason,
@@ -232,6 +243,7 @@ pub fn PagePlan::make(
     role: @graph.classify_package_role(root),
     split_segment: None,
     synthetic_index: false,
+    scope_score_bps: 0,
   }
 }
 
@@ -263,6 +275,18 @@ pub fn PagePlan::token_estimate(self : PagePlan) -> Int64 {
 /// Estimated cost in cents (never negative).
 pub fn PagePlan::cost_estimate_cents(self : PagePlan) -> Int64 {
   self.cost_estimate_cents
+}
+
+///|
+/// Estimated cost in micro-USD (`1e-6` USD) used by cost-budget shrinking.
+pub fn PagePlan::cost_estimate_micros(self : PagePlan) -> Int64 {
+  self.cost_estimate_micros
+}
+
+///|
+/// Six-factor scope score in basis points (`0..=10000`, ADR-052).
+pub fn PagePlan::scope_score_bps(self : PagePlan) -> Int32 {
+  self.scope_score_bps
 }
 
 ///|
@@ -519,6 +543,9 @@ pub struct PlanInput {
   /// Thin-package threshold: maximum eligible bytes (`0` = default `4096`,
   /// valid range `4096..=65536`, ADR-013).
   thin_max_bytes : Int64
+  /// Optional per-package churn counts (`(package_root, count)`), normalized
+  /// by `with_churn_counts`; empty by default so `churn` factor is `0`.
+  churn_counts : Array[(String, Int64)]
 }
 
 ///|
@@ -539,6 +566,7 @@ pub fn PlanInput::make(
     max_deep_packages: 0,
     thin_max_files: 0,
     thin_max_bytes: 0L,
+    churn_counts: [],
   }
 }
 
@@ -613,4 +641,16 @@ pub fn PlanInput::thin_max_files(self : PlanInput) -> Int32 {
 /// Raw configured thin-package max bytes (`0` = default).
 pub fn PlanInput::thin_max_bytes(self : PlanInput) -> Int64 {
   self.thin_max_bytes
+}
+
+///|
+/// Attach optional per-package churn counts (ADR-052). Negative counts are
+/// clamped to zero, duplicate roots are summed and entries are sorted by
+/// root string so results do not depend on input order. Additive:
+/// `PlanInput::make` leaves churn empty, which scores `churn = 0`.
+pub fn PlanInput::with_churn_counts(
+  self : PlanInput,
+  churn_counts : Array[(String, Int64)],
+) -> PlanInput {
+  { ..self, churn_counts: normalize_churn_counts(churn_counts), }
 }

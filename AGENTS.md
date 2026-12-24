@@ -17,7 +17,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
 2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
 3. 快速迭代用 `moon check --deny-warn` 与按包 `moon test -p <pkg>`；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
-4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.18）与 `docs/system-architecture.md`（v2.18）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
+4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`/`docs/system-architecture.md` 为受控基线（文首版本为准），规范级变更按 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
 6. 行为变化按需更新：用户可见 → `README.md`/`operations-and-release.md`；实现契约 → `wiki-generation-design.md`；状态/限制 → `project-status.md`（一次只改相关处；规范级条款变化另按受控基线规则）。
 
@@ -36,17 +36,17 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-24）
 
-最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.19`/`system-architecture v2.19`（ADR-041～051）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java（Python/Java 符号子集与 VS Code/包管理仓库内部分已离线交付）、六因子与包管理（Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048）与 ADR-050 compact 盲重试/`attempt` 单调已离线落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。两轮 ≤2M 真实复测均已执行（耗 900,878 与 920,578 tokens，`--summarize` 均 exit 3：53/59 与 58/59 硬门过；R2 确认 `cost_capped` 误标与源码占比 60% 修复生效，唯一未过为 S GLM `low` support 非劣 0.9191 vs 1.0；后续复测须新预注册+新授权）；本地价格表已配（`cost_status=estimated`），真实账单/订阅摊销与缺环境/人工项仍 `unverified` 挂账不阻塞 `0.2.1`。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
+最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.20`/`system-architecture v2.20`（ADR-041～052）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java/六因子/包管理的仓库内部分均已离线交付（ADR-051/052，六因子默认 churn=0、真实收益 `unverified`；Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048）与 ADR-050 compact 盲重试/`attempt` 单调已离线落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。两轮 ≤2M 真实复测均已执行（耗 900,878 与 920,578 tokens，`--summarize` 均 exit 3：53/59 与 58/59 硬门过；R2 确认 `cost_capped` 误标与源码占比 60% 修复生效，唯一未过为 S GLM `low` support 非劣 0.9191 vs 1.0；后续复测须新预注册+新授权）；本地价格表已配（`cost_status=estimated`），真实账单/订阅摊销与缺环境/人工项仍 `unverified` 挂账不阻塞 `0.2.1`。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.19：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.19：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.20：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.20：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～051，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～052，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

@@ -99,6 +99,8 @@ pub fn estimate_bounded_page_tokens(Int64, PageKind, Double) -> Int64
 
 pub fn estimate_cost_cents(Int64, Double) -> Int64
 
+pub fn estimate_cost_micros(Int64, Double) -> Int64
+
 pub fn estimate_prompt_tokens(Int64) -> Int64
 
 pub fn estimate_tokens(@model.Snapshot, @graph.PackagePath, PageKind, Double) -> Int64
@@ -235,6 +237,7 @@ pub struct PagePlan {
   priority : Int32
   token_estimate : Int64
   cost_estimate_cents : Int64
+  cost_estimate_micros : Int64
   included : Bool
   include_reason : String
   exclude_reason : String?
@@ -246,9 +249,11 @@ pub struct PagePlan {
   role : @graph.Role
   split_segment : String?
   synthetic_index : Bool
+  scope_score_bps : Int32
 }
 pub fn PagePlan::children(Self) -> ArrayView[String]
 pub fn PagePlan::cost_estimate_cents(Self) -> Int64
+pub fn PagePlan::cost_estimate_micros(Self) -> Int64
 pub fn PagePlan::dag_node_key(Self) -> String
 pub fn PagePlan::deep_page(Self) -> Bool
 pub fn PagePlan::doc_kind(Self) -> @document.DocKind
@@ -267,6 +272,7 @@ pub fn PagePlan::page_kind(Self) -> PageKind
 pub fn PagePlan::parent_id(Self) -> String?
 pub fn PagePlan::priority(Self) -> Int32
 pub fn PagePlan::role(Self) -> @graph.Role
+pub fn PagePlan::scope_score_bps(Self) -> Int32
 pub fn PagePlan::section_path(Self) -> String
 pub fn PagePlan::split_parent_id(Self) -> String?
 pub fn PagePlan::split_segment(Self) -> String?
@@ -284,6 +290,7 @@ pub struct PlanInput {
   max_deep_packages : Int32
   thin_max_files : Int32
   thin_max_bytes : Int64
+  churn_counts : Array[(String, Int64)]
 }
 pub fn PlanInput::budget(Self) -> BudgetLimit
 pub fn PlanInput::graph(Self) -> @graph.PackageGraph
@@ -294,6 +301,7 @@ pub fn PlanInput::scope(Self) -> ScopePolicy
 pub fn PlanInput::snapshot(Self) -> @model.Snapshot
 pub fn PlanInput::thin_max_bytes(Self) -> Int64
 pub fn PlanInput::thin_max_files(Self) -> Int32
+pub fn PlanInput::with_churn_counts(Self, Array[(String, Int64)]) -> Self
 pub fn PlanInput::with_max_deep_packages(Self, Int32) -> Self
 pub fn PlanInput::with_thin_thresholds(Self, Int32, Int64) -> Self
 

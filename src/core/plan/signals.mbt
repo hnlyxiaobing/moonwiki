@@ -219,9 +219,11 @@ fn doc_signal_path_allowed(path : String) -> Bool {
 /// by the lexicographically smallest matching signal path.
 fn document_signal_pages(
   snapshot : @model.Snapshot,
+  graph : @graph.PackageGraph,
   existing_roots : Array[String],
   bytes_per_token : Double,
   price_per_1k : Double,
+  score_ctx : ScopeScoreContext,
 ) -> Array[PagePlan] {
   let out : Array[PagePlan] = []
   let used_roots : Array[String] = []
@@ -287,6 +289,9 @@ fn document_signal_pages(
               cost_estimate_cents: estimate_cost_cents(
                 token_estimate, price_per_1k,
               ),
+              cost_estimate_micros: estimate_cost_micros(
+                token_estimate, price_per_1k,
+              ),
               included: true,
               include_reason: "documentation signal: " + kind.to_string(),
               exclude_reason: None,
@@ -298,6 +303,9 @@ fn document_signal_pages(
               role: @graph.classify_path_role(root),
               split_segment: None,
               synthetic_index: false,
+              scope_score_bps: scope_score_bps_of(
+                score_ctx, snapshot, graph, package_root,
+              ),
             })
             used_roots.push(root)
           }

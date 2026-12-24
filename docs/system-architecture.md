@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.19（受控基线，替代 v2.18） |
+| 文档版本 | v2.20（受控基线，替代 v2.19） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-24 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.19 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.20 |
 | 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-051（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19） |
+| 变更依据 | ADR-001～ADR-052（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩并升基线至 v2.20） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -247,10 +247,10 @@ PageSpec { page_id, kind, slug, title, order, module_ids, seed_files, depends_on
 
 1. 识别模块、计算不依赖模型的评分和强制包含/排除项。
 2. 生成最大候选页面集合，估算每页输入/输出上界与可选费用。
-3. 超限时按固定顺序降低深度（低优先级流程/信号页 → 厚包子页 → 低分深度页）；每轮重新估算并记录原因；概览、架构与“其他模块索引”的可见性不被静默删除。
+3. 超限时按固定顺序单调收缩：仅删 `priority > 2` 页（厚包拆页子页 13 → 文档信号页 6–12 → 包页 5/4/3），同 priority 依次按六因子 `scope_score_bps` 低者、BFS 深度深者、`package_root` 与 `section_path` 反字典序删除，每轮重算累计值并记录原因；`priority≤2` 的概览/架构（Overview/Architecture）、入口（Entry）与“其他模块索引”（合成索引 priority 0）免疫删除，免疫集超限则返回 `Partial` 原因。
 4. 平局按路径字典序；达到下限仍无法满足硬限制时，在调用模型前失败并给出可操作建议。
 5. 非 TTY 的显式范围/页数约束导致的收缩仍遵守 `--allow-partial`（exit 4）；`auto` 页数上限触发的系统收缩发布已规划子集并告警（exit 0）；`--dry-run` 预览始终 exit 0（参数/配置错误除外）；运行中成本耗尽产生部分结果，不受该参数阻断（ADR-022）。
-6. 包识别、触发阈值与评分权重以 [product-spec.md](product-spec.md) §5.6 为唯一权威来源，代码不维护第二套漂移默认值；当前实现评分为优先级代理分值，六因子公式为目标口径（见 project-status §5）。
+6. 包识别、触发阈值与评分权重以 [product-spec.md](product-spec.md) §5.6 为唯一权威来源，代码不维护第二套漂移默认值；评分已按 ADR-052 落地六因子纯整数基点公式（`scope_score_bps`），planner 成本预算按逐页向上取整微美元累计与 `max_cost_cents×10_000` 比较（`BudgetLedger` 逐 attempt 美分结算不变）。
 7. `auto` 页数：默认 `--planning deterministic` 下 ≤500 eligible 文件 → 10 页；≤5,000 → 18 页；>5,000 → 25 页；硬上限 30；少于 6 页输出内容不足警告；auto 上限触发的收缩不要求 `--allow-partial`（ADR-022）。显式 `--planning llm`（ADR-023）时 auto 以 30 硬上限约束模型候选选择（显式 `--max-pages` 仍硬约束）；模型只能引用系统候选 `unit_id`，校验/规范化/展开/收缩/可见性/文档信号/拆页/thin 仍由确定性规划器完成；接受的计划以结构哈希（不含大小/内容/预算/价格）+ 模型/prompt 版本冻结于 `.moonwiki/plan.json`，结构匹配时复用（0 规划调用），变化或 `--replan` 才重新规划；规划调用先 reserve/settle、计入运行 usage 与预算、失败/截断/无效/预算不足回退确定性并告警；`--dry-run` 与无变化/无模型场景不调用（可只读复用）。
 
 两个哈希职责不同：
@@ -355,7 +355,7 @@ ProgressSink / CancellationToken:
 | `wiki/SUMMARY.md`、`wiki.md`、目录索引页 | 均由同一 PagePlan 和已接受 IR 生成；`wiki.md` 仅 `--single-file`；单文件保留目录、全部已接受页面、图与引用 |
 | `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented 与已实现的 `graph_analyzed`/`graph_analyzed_ratio_bps`（分母仍为全 `eligible`）、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令；`with_code_denominators` 附加后 additive 输出 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps`（≥90% 目标口径分母为 `eligible_code`，已实现；不进入 `report.json` 的 coverage 哈希负载或 `report_hash`，未附加时不输出；ADR-042/048） |
 | `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence/`pages.manual_edit_preserved`（ADR-032）、`generation` 与 `pages[].slot_fallback`（仅非 llm 生成器，additive、不入 report_hash；ADR-033）、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected、additive `reasoning_diagnostics`（仅附加时输出，且显式排除于 `report_hash`，ADR-048）；`coverage` 内不含 `eligible_code` 等新分母字段；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
-| `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（当前为优先级代理）、budget_pages、contracted |
+| `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（六因子 `score_basis_points` 0..=10000，ADR-052）、budget_pages、contracted |
 | `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；非 llm 可选 `generator`/`slot_schema_version`（ADR-033）；只含可安全提交的确定性状态 |
 | `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
 | `index/chunks.jsonl`、`index/manifest.json` | chunks 行含 schema_version、id、path、start/end_line、language、kind、heading_path、content_hash、text；manifest 含 schema_version、去凭据 repo_url、commit、generated_at、统计、languages、index_mode、complete、bm25_index、skipped/commit_reason |
@@ -631,7 +631,7 @@ flowchart LR
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
 | M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.2.0 mooncakes 与三平台 GitHub Release 已发布（2026-12-23，release.yml run 51482126419；上一版 v0.1.9 于 2026-12-21 发布，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；**严格验收未全部达标**：2026-12-23 Phase 2 单样本已执行但 S/M/L 墙钟、M/L 页数、M strict validate 与覆盖率等未达，repowiki 对比/人工抽样/企业网络未验证（见 project-status §4/§6 与 v0.1-acceptance-matrix §6）；后续 0.2.x 发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
-| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；再评估 MCP/多仓库 | 质量收敛目标已立项未实现；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` 待 qrels 触发） |
+| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；再评估 MCP/多仓库 | 质量收敛 T1–T5/ADR-050 已离线落地，严格目标未全达；功能包范围按 ADR-045 裁剪（VS Code/Python/Java/六因子/包管理仓库内部分已离线交付，Bedrock 暂缓、企业协议仅 spike、`--embed` ADR-049 No-Go） |
 
 ---
 
@@ -695,7 +695,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.19 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、六因子评分、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
+仍开放的产品/实现裁决见 product-spec v1.20 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
 
 ---
 

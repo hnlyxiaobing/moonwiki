@@ -145,6 +145,10 @@ fn build_other_modules_index_page(
         priority: OTHER_MODULES_INDEX_PRIORITY,
         token_estimate: OTHER_MODULES_INDEX_TOKEN_ESTIMATE,
         cost_estimate_cents: cost,
+        cost_estimate_micros: estimate_cost_micros(
+          OTHER_MODULES_INDEX_TOKEN_ESTIMATE,
+          price_per_1k,
+        ),
         included: true,
         include_reason: reason,
         exclude_reason: None,
@@ -156,6 +160,7 @@ fn build_other_modules_index_page(
         role: @graph.Role::Doc,
         split_segment: None,
         synthetic_index: true,
+        scope_score_bps: 0,
       })
     }
   }

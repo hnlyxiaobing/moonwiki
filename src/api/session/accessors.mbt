@@ -582,22 +582,6 @@ pub fn coverage_artifacts_scope_json(self : CoverageArtifacts) -> String {
 }
 
 ///|
-/// Map a plan page kind to the deterministic scope score basis points.
-///
-/// These are the planner's static priority proxies, not the six-factor
-/// product-spec §5.6 score (the full scoring model is a documented v0.1
-/// deviation recorded in `docs/project-status.md`).
-fn scope_score_of_kind(kind : @plan.PageKind) -> Int32 {
-  match kind {
-    @plan.PageKind::Architecture => 10_000
-    @plan.PageKind::Entry => 8_000
-    @plan.PageKind::CorePackage => 6_000
-    @plan.PageKind::DependencyPackage => 4_000
-    @plan.PageKind::ReferencedPackage => 2_000
-  }
-}
-
-///|
 /// Canonical package path for the scope manifest. The repository-root package
 /// has an empty internal root; `ScopeManifest` requires non-blank names and `.`
 /// is the conventional stable spelling for the root.
@@ -673,8 +657,7 @@ fn coverage_artifacts_of(
       continue
     }
     let path = scope_package_path(page.package_root().to_string())
-    match
-      @reporting.PackageScore::make(path, scope_score_of_kind(page.page_kind())) {
+    match @reporting.PackageScore::make(path, page.scope_score_bps()) {
       Ok(score) => scores.push(score)
       Err(e) => return Err(InvalidInput(e.message()))
     }

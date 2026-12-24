@@ -3,8 +3,8 @@
 ## 1. 快照
 
 - 版本 `0.2.0` 于 2026-12-23 发布 mooncakes（`moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 已验证）与 GitHub Release（tag `v0.2.0`，release.yml run 51482126419，三平台归档 SHA256 见该 Release `checksums.txt`）；上一版 `0.1.9`（2026-12-21，run 50858414020）。
-- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.19`/`system-architecture v2.19`（含 ADR-051 Python/Java 符号子集）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。相关提交均在本地未推送。
-- 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2237 passed/0 failed**；自仓 auto dry-run exit 0（eligible 697、plan 26/18、scope_contracted=true）。
+- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.20`/`system-architecture v2.20`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。相关提交均在本地未推送。
+- 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2241 passed/0 failed**。
 
 ## 2. 已实现
 
@@ -45,7 +45,7 @@
 - 审计校验 id/路径/内容指纹/label/anchor，不逐字复核行区间；不单独强制页首/节末来源；remote 需显式 base；旧扁平布局只告警不迁移；非 Git 无 revision；本地 Git 忽略 revision 选择器。
 - 源码占比/完整性默认 advisory；≥90% 目标分母为 `graph_analyzed/eligible_code`（`graph_analyzed_ratio_bps` 分母仍全 `eligible`，`report.json` 与 `report_hash` 不含新分母）；首轮 S 74.40%/M 91.44%、R2 S 75.28%/M 95.43%（大 Go 仓未测）。
 - G-MODEL 默认仍 `--concurrency 1`（多模型/多仓/外网故障等见 §6）：R2 实测 `cost_capped` 误标消除、源码占比 4/4 过 60%（仅 n=1 非统计），attempt 预留仍请求级；per-run ledger 不跨 update 累计；`reasoning_effort` 仅 OpenAI 兼容发送；两轮均零 Length 截断，ADR-050 Length 分流收益 `unverified`；GLM `low` 单样本墙钟更慢且 R2 的 S support 非劣未过。
-- `report.generated_at` 占位/phases=0 为契约保留（ledger `elapsed_ms` 已修并串行验证）；`scope.json.scores` 尚为优先级代理非六因子；`vectors.bin`/向量缓存/mkdocs.yml/槽位缓存/跨 update 预算/逐页发布/`--improve`/v0.3 MCP 未实现；`--embed` ADR-049 No-Go，Bedrock 暂缓；VS Code 扩展与包管理清单仅仓库内离线交付（未上架/未真实 Extension Host 验收）。
+- `report.generated_at` 占位/phases=0 为契约保留（ledger `elapsed_ms` 已修并串行验证）；`scope.json.scores` 已写六因子分（ADR-052，默认管线 churn=0 未接 git 历史，真实 token/成本收益 `unverified`）；`vectors.bin`/向量缓存/mkdocs.yml/槽位缓存/跨 update 预算/逐页发布/`--improve`/v0.3 MCP 未实现；`--embed` ADR-049 No-Go，Bedrock 暂缓；VS Code 扩展与包管理清单仅仓库内离线交付（未上架/未真实 Extension Host 验收）。
 
 ## 6. unverified
 
@@ -59,5 +59,5 @@
 1. **`0.2.1` 生成质量收敛（ADR-041～050，离线已齐未发布）**：T1–T5、ADR-050 与测试接缝/`JudgeBudget` 硬顶已落地，默认 `llm`/协议/state/SPI/串行不变；首轮与第二轮真实复测均未全过（§4）。
 2. **分步真实模型复测（ADR-046）**：①≤200k 探针完成（91,157/200,000）。②首轮与第二轮 ≤2M **均已授权执行**（实耗 **900,878** 与 **920,578 tokens**，均在各自 2M 硬顶内），`--summarize` 均 **exit 3**（53/59 与 58/59；见 §4）。R2 确认 `cost_capped` 误标消除、4/4 源码占比过 60%，但新出现 S GLM `low` support 非劣未过（0.9191 vs 1.0，n=1）；L 级约 5M 阶段未授权未测，后续真实复测仍需**新预注册+新显式授权**。真实账单与 judge `--runs 1` 方差 `unverified`。
 3. **`--embed` 基线（ADR-044/049）**：60 查询 qrels 基线已交付（§4），**裁决 No-Go**：zh R@10=0% 与 path R@1=0% 主因 CJK 词元竞争/无路径加权而非普遍语义短板；不加 `embedding.*` 可信键、不发真实 embedding，先做确定性路径/代码域加权与纯释义子集复评，再证短板才另立 ADR+授权。
-4. **下一 0.2.x 功能包（ADR-045/051）**：0.2.2 仓库内 VS Code 薄插件、包管理清单与签名/市场评估、Python/Java 符号子集已交付（未上架/未真实 Extension Host 验收）；六因子/成本收缩与 `.vue` spike 推进中；Bedrock 暂缓、企业协议仅 spike；G-MODEL 默认保持 `--concurrency 1`，多模型/多仓/更高并发与外部故障矩阵另需授权，默认切换需独立 ADR。
+4. **下一 0.2.x 功能包（ADR-045/051/052）**：0.2.2 仓库内 VS Code 薄插件、包管理清单与签名/市场评估、Python/Java 符号子集、六因子与微美元成本收缩已离线交付（未上架/未真实 Extension Host 验收）；`.vue` spike 待执行；Bedrock 暂缓、企业协议仅 spike；G-MODEL 默认保持 `--concurrency 1`，多模型/多仓/更高并发与外部故障矩阵另需授权，默认切换需独立 ADR。
 5. **分层发布验收（ADR-046）**：硬门=本机+CI 三平台离线 gate、预算内预注册真实目标、本机/loopback 闭环项；AC-2/AC-10/人工盲评/macOS arm64/repowiki 对比保持 `unverified` 挂账不阻塞 `0.2.1`。混合默认切换须另预注册+新 ADR；tag/mooncakes/Release/外部上架均需单独授权。

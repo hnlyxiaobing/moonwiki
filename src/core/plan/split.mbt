@@ -194,6 +194,7 @@ fn thick_split_children(
       priority: THICK_SPLIT_PRIORITY,
       token_estimate: tok,
       cost_estimate_cents: cost,
+      cost_estimate_micros: estimate_cost_micros(tok, price_per_1k),
       included: true,
       include_reason: "thick package split: " + group.segment,
       exclude_reason: None,
@@ -205,6 +206,7 @@ fn thick_split_children(
       role: parent.role(),
       split_segment: Some(group.segment),
       synthetic_index: false,
+      scope_score_bps: parent.scope_score_bps(),
     })
     i = i + 1
   }

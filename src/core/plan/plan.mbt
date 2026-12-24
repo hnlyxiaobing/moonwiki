@@ -114,6 +114,7 @@ fn plan_with_selection(
   // Sanitise negatives.
   let bpt = if bytes_per_token < 0.0 { 0.0 } else { bytes_per_token }
   let prc = if price_per_1k < 0.0 { 0.0 } else { price_per_1k }
+  let score_ctx = scope_score_context(snapshot, graph, input.churn_counts)
 
   // Step 4+5: build every candidate PagePlan.
   let all_plan : Array[PagePlan] = []
@@ -162,6 +163,8 @@ fn plan_with_selection(
             " does not produce module pages (L1-7)",
           ),
           false,
+          score_ctx,
+          prc,
         ),
       )
     } else if max_deep > 0 && package_path_depth(root) > max_deep {
@@ -180,6 +183,8 @@ fn plan_with_selection(
             max_deep.to_string(),
           ),
           false,
+          score_ctx,
+          prc,
         ),
       )
     } else {
@@ -223,6 +228,8 @@ fn plan_with_selection(
           include_reason_for(kind),
           exclude_reason,
           thin,
+          score_ctx,
+          prc,
         ),
       )
     }
@@ -258,6 +265,8 @@ fn plan_with_selection(
         include_reason_for(kind),
         Some("excluded by scope policy"),
         false,
+        score_ctx,
+        prc,
       ),
     )
     plan_depth.push(d)
@@ -270,7 +279,10 @@ fn plan_with_selection(
   for page in all_plan {
     existing_roots.push(page.package_root().to_string())
   }
-  for signal_page in document_signal_pages(snapshot, existing_roots, bpt, prc) {
+  for
+    signal_page in document_signal_pages(
+      snapshot, graph, existing_roots, bpt, prc, score_ctx,
+    ) {
     plan_depth.push(0)
     all_plan.push(signal_page)
   }
@@ -458,17 +470,19 @@ fn build_page_plan(
   include_reason : String,
   exclude_reason : String?,
   thin : Bool,
+  score_ctx : ScopeScoreContext,
+  price_per_1k : Double,
 ) -> PagePlan {
   let root_str = root.to_string()
   let (doc_kind, section_path) = package_doc_placement(root_str, kind, graph)
   let parent_id = if root_str.length() == 0 { None } else { Some("overview") }
-  let _ = snapshot
   PagePlan::{
     package_root: root,
     page_kind: kind,
     priority: kind.priority_rank(),
     token_estimate: tok,
     cost_estimate_cents: cost,
+    cost_estimate_micros: estimate_cost_micros(tok, price_per_1k),
     included,
     include_reason,
     exclude_reason,
@@ -480,6 +494,7 @@ fn build_page_plan(
     role: @graph.classify_package_role(root_str),
     split_segment: None,
     synthetic_index: false,
+    scope_score_bps: scope_score_bps_of(score_ctx, snapshot, graph, root),
   }
 }
 
@@ -541,6 +556,7 @@ fn page_with_tree(
     priority: page.priority,
     token_estimate: page.token_estimate,
     cost_estimate_cents: page.cost_estimate_cents,
+    cost_estimate_micros: page.cost_estimate_micros,
     included: page.included,
     include_reason: page.include_reason,
     exclude_reason: page.exclude_reason,
@@ -552,6 +568,7 @@ fn page_with_tree(
     role: page.role,
     split_segment: page.split_segment,
     synthetic_index: page.synthetic_index,
+    scope_score_bps: page.scope_score_bps,
   }
 }
 

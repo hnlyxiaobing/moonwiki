@@ -183,3 +183,22 @@ pub fn estimate_cost_cents(tokens : Int64, price_per_1k : Double) -> Int64 {
     floored
   }
 }
+
+///|
+/// Convert a token count into micro-USD (`1e-6` USD) at `price_per_1k`
+/// (dollars per 1k tokens). Returns `ceil(tokens / 1000 * price_per_1k *
+/// 1_000_000)` so fractional micro-dollars round up conservatively while
+/// avoiding the per-page whole-cent inflation of `estimate_cost_cents`.
+pub fn estimate_cost_micros(tokens : Int64, price_per_1k : Double) -> Int64 {
+  if tokens <= 0 || price_per_1k <= 0.0 {
+    return 0
+  }
+  let scaled = tokens.to_double() / 1000.0 * price_per_1k * 1_000_000.0
+  let floored = scaled.floor().to_int64()
+  let has_fraction = scaled - scaled.floor() > 0.0
+  if has_fraction && floored >= 0 {
+    floored + 1
+  } else {
+    floored
+  }
+}

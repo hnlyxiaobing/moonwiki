@@ -1,10 +1,12 @@
 ///|
 /// Monotonic shrinking: starting from a full set of in-scope pages,
-/// remove pages from lowest priority first (ReferencedPackage →
-/// DependencyPackage → CorePackage), breaking ties by deepest depth first
-/// then reverse-path-order, until every hard budget cap is satisfied.
+/// remove pages with priority > 2 (largest rank number first: split children
+/// 13, signal pages 6..=12, package pages 5/4/3), breaking ties by lower
+/// `scope_score_bps`, then deepest depth, then reverse package/section path,
+/// until every hard budget cap is satisfied (cost compared in micro-USD).
 ///
-/// Architecture and Entry pages are **never** removed. If even those
+/// Pages with priority <= 2 (Architecture, Entry, synthetic other-modules
+/// index) are **never** removed. If even those
 /// two exceed the combined budget the planner returns a `Partial`
 /// outcome with an explanation.
 
@@ -18,18 +20,34 @@ enum BudgetExceeded {
 }
 
 ///|
+/// Cost budget cap expressed in micro-USD (`0` = unlimited). Caps that would
+/// overflow micro-USD `Int64` are clamped to `Int64` max (effectively infinite).
+fn budget_cost_cap_micros(max_cost_cents : Int64) -> Int64 {
+  if max_cost_cents <= 0L {
+    0L
+  } else if max_cost_cents > 922_337_203_685_477L {
+    9_223_372_036_854_775_807L
+  } else {
+    max_cost_cents * 10_000L
+  }
+}
+
+///|
 /// Whether the currently-included pages violate any hard budget cap.
-/// Only budget dimensions that are active (non-zero) are checked.
+/// Only budget dimensions that are active (non-zero) are checked. Cost is
+/// compared in micro-USD (`total_cost_micros` vs `max_cost_cents * 10_000`)
+/// so planner pages do not accumulate per-page cent rounding error (ADR-052).
 fn budget_violated(
   total_tokens : Int64,
-  total_cost : Int64,
+  total_cost_micros : Int64,
   count : Int32,
   budget : BudgetLimit,
 ) -> BudgetExceeded? {
   if budget.max_tokens() > 0 && total_tokens > budget.max_tokens() {
     return Some(Tokens)
   }
-  if budget.max_cost_cents() > 0 && total_cost > budget.max_cost_cents() {
+  let cap_micros = budget_cost_cap_micros(budget.max_cost_cents())
+  if cap_micros > 0L && total_cost_micros > cap_micros {
     return Some(Cost)
   }
   if budget.max_pages() > 0 && count > budget.max_pages() {
@@ -48,7 +66,7 @@ fn included_totals(pages : Array[PagePlan]) -> (Int64, Int64, Int32) {
   for p in pages {
     if p.included() {
       tok = tok + p.token_estimate()
-      cost = cost + p.cost_estimate_cents()
+      cost = cost + p.cost_estimate_micros()
       cnt = cnt + 1
     }
   }
@@ -56,10 +74,12 @@ fn included_totals(pages : Array[PagePlan]) -> (Int64, Int64, Int32) {
 }
 
 ///|
-/// Compare two candidate pages for shrinking order: highest kind rank
-/// first (least important removed first), then deepest depth first, then
-/// reverse path string. Returns negative if `pa` should be removed before
-/// `pb`.
+/// Compare two candidate pages for shrinking order: highest priority rank
+/// number first (least important removed first), then lower six-factor
+/// `scope_score_bps` first, then deepest depth first, then reverse path string.
+/// Returns negative if `pa` should be removed before `pb`. Pages built via
+/// `PagePlan::make` default `scope_score_bps` to 0 so legacy shrink ordering
+/// for direct `shrink` callers is unchanged (ADR-052).
 fn compare_for_shrink(
   pa : PagePlan,
   da : Int32,
@@ -75,7 +95,16 @@ fn compare_for_shrink(
   if ka < kb {
     return 1
   }
-  // Same rank: deeper pages removed first.
+  // Same priority rank: lower six-factor score removed first.
+  let sa_score = pa.scope_score_bps()
+  let sb_score = pb.scope_score_bps()
+  if sa_score < sb_score {
+    return -1
+  }
+  if sa_score > sb_score {
+    return 1
+  }
+  // Same score: deeper pages removed first.
   if da > db {
     return -1
   }
@@ -213,6 +242,7 @@ fn shrink_detailed(
         priority: src.priority(),
         token_estimate: src.token_estimate(),
         cost_estimate_cents: src.cost_estimate_cents(),
+        cost_estimate_micros: src.cost_estimate_micros(),
         included: false,
         include_reason: src.include_reason(),
         exclude_reason: reason_text,
@@ -224,6 +254,7 @@ fn shrink_detailed(
         role: src.role(),
         split_segment: src.split_segment,
         synthetic_index: src.synthetic_index,
+        scope_score_bps: src.scope_score_bps(),
       })
     } else {
       result.push(src)
@@ -248,7 +279,7 @@ fn totals_with_flags(
   while j < n {
     if !removed[j] && pages[j].included() {
       tok = tok + pages[j].token_estimate()
-      cost = cost + pages[j].cost_estimate_cents()
+      cost = cost + pages[j].cost_estimate_micros()
       cnt = cnt + 1
     }
     j = j + 1

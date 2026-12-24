@@ -310,7 +310,7 @@ fn make_rubric_judge_request(
       None,
       Some("en"),
       Some(config.temperature),
-      Some(512),
+      Some(2048),
       messages,
     ) {
     Ok(request) => Ok(request)
@@ -466,6 +466,9 @@ pub(all) struct RubricReport {
   cache_hits : Int32
   cache_misses : Int32
   cache_invalidations : Array[String]
+  judge_input_tokens : Int32
+  judge_output_tokens : Int32
+  judge_usage_estimated : Bool
   passed : Bool
   status : String
   baseline_status : String
@@ -595,7 +598,13 @@ pub fn RubricReport::to_json(self : RubricReport) -> String {
   self.cache_misses.to_string() +
   ",\"cache_invalidations\":" +
   json_str_list(self.cache_invalidations) +
-  ",\"passed\":" +
+  ",\"judge_usage\":{\"input_tokens\":" +
+  self.judge_input_tokens.to_string() +
+  ",\"output_tokens\":" +
+  self.judge_output_tokens.to_string() +
+  ",\"estimated\":" +
+  bool_str(self.judge_usage_estimated) +
+  "},\"passed\":" +
   bool_str(self.passed) +
   ",\"status\":" +
   json_str(self.status) +
@@ -746,6 +755,9 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
   let cache_invalidations = cache_prepare(cache, fingerprint)
   let mut cache_hits = 0
   let mut cache_misses = 0
+  let mut judge_input_tokens = 0
+  let mut judge_output_tokens = 0
+  let mut judge_usage_estimated = false
   let page_reports : Array[RubricPageReport] = []
   for page in fixture.pages {
     let key = cache_key(fingerprint, page.page_id, page.markdown)
@@ -774,6 +786,13 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
           let response = match call_judge(provider, request) {
             Ok(value) => value
             Err(error) => return Err(error)
+          }
+          judge_input_tokens = judge_input_tokens +
+            response.usage().input_tokens()
+          judge_output_tokens = judge_output_tokens +
+            response.usage().output_tokens()
+          if response.usage_estimated() {
+            judge_usage_estimated = true
           }
           collected.push(response.text())
           run_index = run_index + 1
@@ -874,6 +893,9 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
     cache_hits,
     cache_misses,
     cache_invalidations,
+    judge_input_tokens,
+    judge_output_tokens,
+    judge_usage_estimated,
     passed,
     status: "unverified_offline_fixture",
     baseline_status: "unverified",

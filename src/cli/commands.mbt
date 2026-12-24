@@ -230,7 +230,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
 }
 
 ///|
-const CLI_VERSION : String = "0.1.9"
+const CLI_VERSION : String = "0.2.0"
 
 ///|
 /// Deterministic `generated_at` placeholder for every artifact this build
@@ -331,6 +331,27 @@ fn build_source_spec(
 /// the narrowing is applied through the generate flags (see below).
 fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
   build_policy_value([], [], 50000, 1_073_741_824)
+}
+
+///|
+/// Inventory policy for read-only commands (validate/search/index rebuild):
+/// load the untrusted repository `.moonwiki.toml` through the injected file
+/// system and apply its trust-filtered narrowing (include/exclude, semantic
+/// filters, max files/bytes), exactly like generate/update. The repository may
+/// only narrow the built-in defaults; CLI work is zero-model.
+fn[FS : FileSystem] build_repo_inventory_policy(
+  fs : FS,
+  io : Stdio,
+) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  let cfg = load_project_config(fs)
+  report_project_config_warnings(cfg, io)
+  let (includes, excludes, max_files_raw, max_bytes_raw) = repo_config_inventory_parts(
+    cfg,
+  )
+  let (max_files, max_bytes) = clamp_inventory_flags(
+    max_files_raw, max_bytes_raw, io,
+  )
+  build_policy_value(includes, excludes, max_files, max_bytes)
 }
 
 ///|
@@ -2265,7 +2286,7 @@ pub fn[
       return c
     }
   }
-  let policy = match build_inventory_policy() {
+  let policy = match build_repo_inventory_policy(fs, io) {
     Ok(p) => p
     Err(c) => {
       report_outcome(c, io)
@@ -2531,7 +2552,7 @@ pub fn[
       return c
     }
   }
-  let policy = match build_inventory_policy() {
+  let policy = match build_repo_inventory_policy(fs, io) {
     Ok(p) => p
     Err(c) => {
       report_outcome(c, io)

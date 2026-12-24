@@ -53,6 +53,7 @@ pub struct CoverageInput {
   skipped : Array[CoverageSkip]
   indexed : Array[@model.RepoPath]
   documented : Array[@model.RepoPath]
+  graph_analyzed : Array[@model.RepoPath]
 }
 
 ///|
@@ -68,6 +69,7 @@ pub fn CoverageInput::make(
     skipped: skipped.copy(),
     indexed: [],
     documented: [],
+    graph_analyzed: [],
   }
 }
 
@@ -93,9 +95,25 @@ pub fn CoverageInput::with_documented(
 }
 
 ///|
+/// Attach the graph-analyzed set (eligible files whose language was handled by
+/// the symbol/reference graph extractor). Additive.
+pub fn CoverageInput::with_graph_analyzed(
+  self : CoverageInput,
+  graph_analyzed : Array[@model.RepoPath],
+) -> CoverageInput {
+  { ..self, graph_analyzed: graph_analyzed.copy(), }
+}
+
+///|
 /// A coverage input with no analyzed, skipped or indexed paths.
 pub fn CoverageInput::empty() -> CoverageInput {
-  CoverageInput::{ analyzed: [], skipped: [], indexed: [], documented: [], }
+  CoverageInput::{
+    analyzed: [],
+    skipped: [],
+    indexed: [],
+    documented: [],
+    graph_analyzed: [],
+  }
 }
 
 ///|
@@ -126,6 +144,14 @@ pub fn CoverageInput::documented(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
   self.documented.clamped_view()
+}
+
+///|
+/// The graph-analyzed paths as injected.
+pub fn CoverageInput::graph_analyzed(
+  self : CoverageInput,
+) -> ArrayView[@model.RepoPath] {
+  self.graph_analyzed.clamped_view()
 }
 
 ///|
@@ -189,9 +215,11 @@ pub struct CoverageSummary {
   uncovered : Int32
   indexed : Int32
   documented : Int32
+  graph_analyzed : Int32
   analyzed_paths : Array[@model.RepoPath]
   indexed_paths : Array[@model.RepoPath]
   documented_paths : Array[@model.RepoPath]
+  graph_analyzed_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
@@ -292,6 +320,22 @@ pub fn CoverageSummary::from_input(
       documented_paths.push(path)
     }
   }
+  let graph_sorted = input.graph_analyzed.copy()
+  graph_sorted.sort_by(fn(a, b) { a.compare(b) })
+  let graph_analyzed_paths : Array[@model.RepoPath] = []
+  for path in graph_sorted {
+    match snapshot.find_entry(path) {
+      None => return Err(UnknownCoveragePath(path.to_string()))
+      Some(entry) =>
+        if !entry.eligible() {
+          return Err(IneligibleCoveragePath(path.to_string()))
+        }
+    }
+    let last = graph_analyzed_paths.length() - 1
+    if last < 0 || graph_analyzed_paths[last] != path {
+      graph_analyzed_paths.push(path)
+    }
+  }
   let eligible_paths : Array[@model.RepoPath] = []
   for entry in snapshot.entries() {
     if entry.eligible() {
@@ -316,6 +360,7 @@ pub fn CoverageSummary::from_input(
   let skipped_count = skipped_entries.length()
   let indexed_count = indexed_paths.length()
   let documented_count = documented_paths.length()
+  let graph_analyzed_count = graph_analyzed_paths.length()
   let skipped_reasons = aggregate_reasons(skipped_entries)
   Ok(CoverageSummary::{
     eligible,
@@ -324,9 +369,11 @@ pub fn CoverageSummary::from_input(
     uncovered: eligible - analyzed_count - skipped_count,
     indexed: indexed_count,
     documented: documented_count,
+    graph_analyzed: graph_analyzed_count,
     analyzed_paths,
     indexed_paths,
     documented_paths,
+    graph_analyzed_paths,
     skipped_entries,
     skipped_reasons,
     uncovered_entries,
@@ -368,6 +415,21 @@ pub fn CoverageSummary::indexed(self : CoverageSummary) -> Int32 {
 /// evidence ids (L3-3 documented coverage numerator).
 pub fn CoverageSummary::documented(self : CoverageSummary) -> Int32 {
   self.documented
+}
+
+///|
+/// The number of distinct eligible paths whose graph/symbol extraction ran
+/// (supported language files). Independent numerator for `graph_analyzed / eligible`.
+pub fn CoverageSummary::graph_analyzed(self : CoverageSummary) -> Int32 {
+  self.graph_analyzed
+}
+
+///|
+/// Graph-analyzed paths in `RepoPath::compare` order (duplicates removed).
+pub fn CoverageSummary::graph_analyzed_paths(
+  self : CoverageSummary,
+) -> ArrayView[@model.RepoPath] {
+  self.graph_analyzed_paths.clamped_view()
 }
 
 ///|
@@ -554,6 +616,16 @@ pub fn CoverageSummary::documented_ratio_bps(self : CoverageSummary) -> Int32 {
 }
 
 ///|
+/// `graph_analyzed / eligible` in basis points (architecture §8.2): the
+/// whole-repository/scope graph-analysis ratio, independent of analyzed,
+/// indexed and documented coverage. 0 when the eligible denominator is empty.
+pub fn CoverageSummary::graph_analyzed_ratio_bps(
+  self : CoverageSummary,
+) -> Int32 {
+  coverage_ratio_bps(self.graph_analyzed, self.eligible)
+}
+
+///|
 /// Render `coverage.json` with a fixed field order (deterministic bytes).
 pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
   let mut out = "{"
@@ -633,6 +705,16 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
     first = false
     out = out + json_string(path.to_string())
   }
+  out = out + "],\"graph_analyzed\":" + self.graph_analyzed.to_string()
+  out = out + ",\"graph_analyzed_files\":["
+  first = true
+  for path in self.graph_analyzed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
   out = out +
     "],\"analyzed_ratio_bps\":" +
     self.analyzed_ratio_bps().to_string()
@@ -640,6 +722,9 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
   out = out +
     ",\"documented_ratio_bps\":" +
     self.documented_ratio_bps().to_string()
+  out = out +
+    ",\"graph_analyzed_ratio_bps\":" +
+    self.graph_analyzed_ratio_bps().to_string()
   out + "}"
 }
 
@@ -762,6 +847,7 @@ pub fn coverage_markdown(
   out = out + "- analyzed: " + coverage.analyzed.to_string() + "\n"
   out = out + "- indexed: " + coverage.indexed.to_string() + "\n"
   out = out + "- documented: " + coverage.documented.to_string() + "\n"
+  out = out + "- graph_analyzed: " + coverage.graph_analyzed.to_string() + "\n"
   out = out + "- skipped: " + coverage.skipped.to_string() + "\n"
   out = out + "- uncovered: " + coverage.uncovered.to_string() + "\n"
   match scope {

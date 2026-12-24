@@ -164,7 +164,7 @@ pub fn[
 
   // 6. no-change / dry-run short-circuit: zero model, no publish advancement.
   if no_change || base.dry_run {
-    let coverage = match build_coverage(snapshot, [], [], [], []) {
+    let coverage = match build_coverage(snapshot, [], [], [], [], []) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
@@ -207,8 +207,8 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let symbol_summary = match symbol_summary_of(chunks) {
-    Ok(v) => Some(v)
+  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+    Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }
   let evidence = match build_evidence(chunks) {
@@ -792,6 +792,7 @@ pub fn[
   let coverage = match
     build_coverage(
       snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths,
+      graph_analyzed_paths,
     ) {
     Ok(c) => c
     Err(e) => return Err(e)
@@ -2303,7 +2304,7 @@ pub fn[
   }
 
   if no_change || base.dry_run {
-    let coverage = match build_coverage(snapshot, [], [], [], []) {
+    let coverage = match build_coverage(snapshot, [], [], [], [], []) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
@@ -2391,8 +2392,8 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let symbol_summary = match symbol_summary_of(chunks) {
-    Ok(v) => Some(v)
+  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+    Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }
   let evidence = match build_evidence(chunks) {
@@ -3074,6 +3075,7 @@ pub fn[
   let coverage = match
     build_coverage(
       snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths,
+      graph_analyzed_paths,
     ) {
     Ok(c) => c
     Err(e) => return Err(e)

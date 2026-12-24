@@ -226,7 +226,7 @@ pub fn[
 
   // 4. Dry-run: plan + coverage only, no model, no publish advancement.
   if options.dry_run {
-    let cov_r = build_coverage(snapshot, [], [], [], [])
+    let cov_r = build_coverage(snapshot, [], [], [], [], [])
     let coverage = match cov_r {
       Ok(c) => c
       Err(e) => return Err(e)
@@ -280,8 +280,8 @@ pub fn[
     ),
   )
   seq[0] = seq[0] + 1
-  let symbol_summary = match symbol_summary_of(chunks) {
-    Ok(v) => Some(v)
+  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+    Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }
   profile_mark(services, "context.symbol_summary")
@@ -1015,7 +1015,7 @@ pub fn[
     Err(e) => return Err(e)
   }
   let cov_r = build_coverage(
-    snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths,
+    snapshot, analyzed_paths, skipped_chunks, indexed_paths, documented_paths, graph_analyzed_paths,
   )
   let coverage = match cov_r {
     Ok(c) => c
@@ -4243,10 +4243,12 @@ fn build_coverage(
   skipped : Array[@reporting.CoverageSkip],
   indexed : Array[@model.RepoPath],
   documented : Array[@model.RepoPath],
+  graph_analyzed : Array[@model.RepoPath],
 ) -> Result[@reporting.CoverageSummary, UseCaseError] {
   let input = @reporting.CoverageInput::make(analyzed, skipped)
     .with_indexed(indexed)
     .with_documented(documented)
+    .with_graph_analyzed(graph_analyzed)
   let cov_r = @reporting.CoverageSummary::from_input(snapshot, input)
   match cov_r {
     Ok(c) => Ok(c)
@@ -4274,7 +4276,8 @@ fn coverage_input_from_summary(
       skipped,
     )
     .with_indexed(coverage.indexed_paths().to_owned())
-    .with_documented(coverage.documented_paths().to_owned()),
+    .with_documented(coverage.documented_paths().to_owned())
+    .with_graph_analyzed(coverage.graph_analyzed_paths().to_owned()),
   )
 }
 

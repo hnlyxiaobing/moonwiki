@@ -717,6 +717,22 @@ fn repo_effective_excludes(cfg : RepoConfig) -> Array[String] {
 }
 
 ///|
+/// Empty/effective inventory narrowing inputs of a repository config:
+/// `(include_globs, effective_excludes, max_files_raw, max_bytes_raw)`.
+/// Numeric values are raw repository values so the caller clamps them with
+/// `clamp_inventory_flags` (a repository may narrow, never widen).
+pub fn repo_config_inventory_parts(
+  cfg : RepoConfig,
+) -> (Array[String], Array[String], Int32, Int32) {
+  (
+    cfg.include_globs.copy(),
+    repo_effective_excludes(cfg),
+    cfg.max_files,
+    repo_size_mib_to_bytes(cfg.max_size_mib),
+  )
+}
+
+///|
 /// Apply the trust-filtered repository config to generate flags. CLI-explicit
 /// values (lang_set / out_set) always win; scope is only taken from the config
 /// when the user passed no --scope. Inventory narrowing is stored raw and

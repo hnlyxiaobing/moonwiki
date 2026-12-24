@@ -856,7 +856,7 @@ pub fn[
       return c
     }
   }
-  let policy = match build_inventory_policy() {
+  let policy = match build_repo_inventory_policy(fs, io) {
     Ok(p) => p
     Err(c) => {
       report_outcome(c, io)

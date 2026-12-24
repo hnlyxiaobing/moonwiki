@@ -145,14 +145,17 @@ pub struct CoverageInput {
   skipped : Array[CoverageSkip]
   indexed : Array[@model.RepoPath]
   documented : Array[@model.RepoPath]
+  graph_analyzed : Array[@model.RepoPath]
 }
 pub fn CoverageInput::analyzed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::documented(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::empty() -> Self
+pub fn CoverageInput::graph_analyzed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::indexed(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageInput::make(Array[@model.RepoPath], Array[CoverageSkip]) -> Self
 pub fn CoverageInput::skipped(Self) -> ArrayView[CoverageSkip]
 pub fn CoverageInput::with_documented(Self, Array[@model.RepoPath]) -> Self
+pub fn CoverageInput::with_graph_analyzed(Self, Array[@model.RepoPath]) -> Self
 pub fn CoverageInput::with_indexed(Self, Array[@model.RepoPath]) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -172,9 +175,11 @@ pub struct CoverageSummary {
   uncovered : Int32
   indexed : Int32
   documented : Int32
+  graph_analyzed : Int32
   analyzed_paths : Array[@model.RepoPath]
   indexed_paths : Array[@model.RepoPath]
   documented_paths : Array[@model.RepoPath]
+  graph_analyzed_paths : Array[@model.RepoPath]
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
@@ -187,6 +192,9 @@ pub fn CoverageSummary::documented_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::documented_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::eligible(Self) -> Int32
 pub fn CoverageSummary::from_input(@model.Snapshot, CoverageInput) -> Result[Self, ReportingError]
+pub fn CoverageSummary::graph_analyzed(Self) -> Int32
+pub fn CoverageSummary::graph_analyzed_paths(Self) -> ArrayView[@model.RepoPath]
+pub fn CoverageSummary::graph_analyzed_ratio_bps(Self) -> Int32
 pub fn CoverageSummary::indexed(Self) -> Int32
 pub fn CoverageSummary::indexed_paths(Self) -> ArrayView[@model.RepoPath]
 pub fn CoverageSummary::indexed_ratio_bps(Self) -> Int32

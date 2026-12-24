@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-22）**：最新发布 **v0.1.9**（mooncakes + GitHub Releases 三平台归档）。main 含未发布 ADR-032～039（ADR-037：分层超时默认响应 300s/连接 15s、可信 `model.response_timeout_ms`、本地超时不原样重试与运行级熔断；ADR-038：opt-in `--concurrency` 原生多进程页并发，默认 1 串行、上限 4、仅 `--generator llm`；ADR-039：Windows 本地 mock HTTP 实机 worker 回归通过，授权真实模型 `glm-5.3-flash` 单样本 1/2/4 对照完成）；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 多模型/多仓/更高并发统计与真实外网故障边界仍 `unverified`。限制与 `unverified` 清单以 [docs/project-status.md](docs/project-status.md) 为准。
+> **状态（2026-12-23）**：最新发布 **v0.2.0**（mooncakes + GitHub Releases 三平台归档）。包含 ADR-032～040：ADR-037 分层超时/范围熔断，ADR-038/039 opt-in `--concurrency` 原生多进程与 Windows 实机/单样本验证，ADR-040 0.2.0 发布与 Phase 2 实测同步；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 关键门槛失败/未验证）。2026-12-23 授权 Phase 2 已完成 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL，但严格目标多项未达（S/M/L 墙钟、M/L 页面数、M strict validate、analyzed/eligible 覆盖率、L exit 4），成本/人工抽样/repowiki/真实私有远端/企业网络/外部故障等仍 `unverified`；详见 [docs/project-status.md](docs/project-status.md) 与 [docs/v0.1-acceptance-matrix.md](docs/v0.1-acceptance-matrix.md) §6。
 
 ## 安装
 
@@ -56,7 +56,7 @@ moon run scripts/gate.mbtx   # version sync → fmt --check → check --deny-war
 - 日常先读 [AGENTS.md](AGENTS.md)（唯一必读入口）；最小范围改动+回归测试；命令/坑位见 [docs/development-guide.md](docs/development-guide.md)。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放 `_build`），不并发运行 `moon`；`moon fmt --check` 必须项目级不带路径。
 - 开发期禁真实模型/外部网络（只用 L0/L1 离线测试与 Fake/Recording/Replay）；真实运行需授权+预算并用 `scripts/record_model_run.mbtx ... --append benchmarks/real_model_runs.jsonl` 记账。
-- 文档索引见 [docs/README.md](docs/README.md)（受控基线 v1.14/v2.14 原文、生成设计/状态/运维/开发、一行式决策索引与历史申报原文）。
+- 文档索引见 [docs/README.md](docs/README.md)（受控基线 v1.15/v2.15 原文、生成设计/状态/运维/开发、一行式决策索引与历史申报原文）。
 
 ## 许可证
 

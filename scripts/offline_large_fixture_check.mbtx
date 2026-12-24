@@ -1,0 +1,133 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+---
+
+// Offline acceptance check for a non-Git local directory larger than 3,000
+// files: deterministic generate (zero model), strict validate, prebuilt BM25
+// index rebuild and search. No network, no model provider, no credentials.
+//
+// Usage:
+//   moon run scripts/offline_large_fixture_check.mbtx -- <work-root> <mw-binary>
+//
+// <work-root> is a scratch directory (created/replaced by this script); it is
+// safe to point it at a session scratch path, never at the repository root.
+// <mw-binary> is the native `mw` executable produced by
+// `moon build --target native src/mw` (for example
+// `_build/native/debug/build/src/mw/mw.exe` on Windows or
+// `_build/native/debug/build/src/mw/mw` elsewhere).
+
+///|
+fn el_now() -> Int64 {
+  @async.now()
+}
+
+///|
+async fn write_file(path : String, content : String) -> Unit raise {
+  @fs.write_text(path, content)
+}
+
+///|
+async fn run_check(
+  label : String,
+  program : String,
+  args : Array[String],
+  cwd : String,
+) -> Unit raise {
+  let start = el_now()
+  let result = @process.run(
+    program, args, stdin=Empty, stdout=Collect, stderr=Collect, cwd=cwd,
+  )
+  let elapsed = el_now() - start
+  if result.exit_code != 0 {
+    let out = result.stdout_text()[:1500].to_owned()
+    let err = result.stderr_text()[:1500].to_owned()
+    fail(
+      label +
+      " failed (exit " +
+      result.exit_code.to_string() +
+      ", " +
+      elapsed.to_string() +
+      " ms)\nstdout: " +
+      out +
+      "\nstderr: " +
+      err,
+    )
+  }
+  println("[PASS] " + label + " (" + elapsed.to_string() + " ms)")
+}
+
+///|
+async fn main {
+  let (root, mw) = match @env.args()[1:] {
+    [r, m] => (r, m)
+    _ =>
+      fail(
+        "usage: moon run scripts/offline_large_fixture_check.mbtx -- <work-root> <mw-binary>",
+      )
+  }
+  let base = root + "/run-" + el_now().to_string()
+  let repo = base + "/large-repo"
+  let ws = base + "/ws"
+  @fs.mkdir(repo + "/src", recursive=true)
+  @fs.mkdir(ws, recursive=true)
+  write_file(
+    repo + "/moon.mod",
+    "name = \"offline/large-repo\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\n",
+  )
+  write_file(
+    repo + "/README.md",
+    "# Large offline repository\n\nA deterministic non-Git fixture with 3,005 eligible source files.\n",
+  )
+  let mut i = 0
+  while i < 3005 {
+    let name = "f" + i.to_string() + ".mbt"
+    write_file(
+      repo + "/src/" + name,
+      "pub fn fn_" +
+      i.to_string() +
+      "(x : Int32) -> Int32 {\n  x + " +
+      i.to_string() +
+      "\n}\n",
+    )
+    i = i + 1
+  }
+  println("fixture: 3005 .mbt files + manifests under " + repo)
+  run_check(
+    "large non-Git generate --generator deterministic",
+    mw,
+    [
+      "generate",
+      repo,
+      "--out",
+      "wiki",
+      "--generator",
+      "deterministic",
+      "--no-progress",
+      "--no-cache",
+    ],
+    ws,
+  )
+  run_check(
+    "large non-Git validate --strict",
+    mw,
+    ["validate", repo, "--out", "wiki", "--strict"],
+    ws,
+  )
+  run_check(
+    "large non-Git index rebuild",
+    mw,
+    ["index", "rebuild", repo],
+    ws,
+  )
+  run_check(
+    "large non-Git prebuilt search",
+    mw,
+    ["search", "fn_0", repo, "--json"],
+    ws,
+  )
+}

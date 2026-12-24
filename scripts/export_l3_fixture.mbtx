@@ -1,0 +1,585 @@
+---
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+---
+
+// Export real MoonWiki run pages into L3 judge fixture JSON documents.
+//
+// Usage (run from the module root):
+//   moon run scripts/export_l3_fixture.mbtx -- \
+//     --run-dir <run-dir> --repo <repo-dir> --out <out-dir> --name <fixture-name> \
+//     [--rubric-pages page-a,page-b] [--support-pages page-a,page-b] \
+//     [--excerpt-max-chars N]
+//
+// Outputs:
+//   <out>/rubric_fixture.json   all accepted (generated) pages, page body only
+//   <out>/support_fixtures.json selected accepted pages with IR claims plus
+//                               evidence excerpts read from the repo checkout
+//
+// Only pages whose report.json outcome is "generated" are exported. Pages with
+// no IR claim that cites evidence are skipped for assertion support. The script
+// never calls a model; the fixture JSON is consumed later by
+// `moon run src/eval --mode rubric|support --live --fixture-file <json>`.
+
+///|
+fn[T] fail_export(message : String) -> T {
+  eprintln("export_l3_fixture: " + message)
+  @env.exit(2)
+}
+
+///|
+fn parse_int_arg(text : String) -> Int {
+  let n : Int = @string.from_str(text) catch { _ => -1 }
+  n
+}
+
+///|
+fn basename(path : String) -> String {
+  let s = path
+  let mut last = -1
+  let mut i = 0
+  while i < s.length() {
+    if s[i] == '/' || s[i] == '\\' {
+      last = i
+    }
+    i = i + 1
+  }
+  if last < 0 {
+    s
+  } else {
+    s[(last + 1):].to_owned()
+  }
+}
+
+///|
+async fn collect_files(
+  dir : String,
+  suffix : String,
+  acc : Array[String],
+) -> Unit {
+  for name in @fs.readdir(dir, sort=true) {
+    let path = dir + "/" + name
+    match @fs.kind(path) {
+      Directory => collect_files(path, suffix, acc)
+      _ =>
+        if name.has_suffix(suffix) {
+          acc.push(path)
+        }
+    }
+  }
+}
+
+///|
+/// Split a markdown page with optional YAML frontmatter into
+/// (slug, body). `slug` is None when there is no frontmatter `slug` field
+/// (directory index stubs have no frontmatter at all).
+fn parse_page_frontmatter(text : String) -> (String?, String) {
+  let lines = text.split("\n").collect()
+  if lines.length() == 0 || lines[0].trim() != "---" {
+    return (None, text)
+  }
+  let mut index = 1
+  let mut slug : String? = None
+  let mut closed = -1
+  while index < lines.length() {
+    let line = lines[index].trim()
+    if line == "---" {
+      closed = index
+      break
+    }
+    if line.has_prefix("slug:") {
+      let raw = line[5:].to_owned()
+      let trimmed = raw.trim()
+      let value = if trimmed.length() >= 2 &&
+        trimmed[0] == '"' &&
+        trimmed[trimmed.length() - 1] == '"' {
+        trimmed[1:(trimmed.length() - 1)].to_owned()
+      } else {
+        trimmed.to_owned()
+      }
+      slug = Some(value)
+    }
+    index = index + 1
+  }
+  if closed < 0 {
+    return (None, text)
+  }
+  let body_lines : Array[String] = []
+  let mut i = closed + 1
+  while i < lines.length() {
+    body_lines.push(lines[i].to_owned())
+    i = i + 1
+  }
+  (slug, body_lines.join("\n"))
+}
+
+///|
+/// Parse "Lstart-Lend" (1-based inclusive). Returns None on any other shape.
+fn parse_line_range(range : String) -> (Int, Int)? {
+  let parts = range.split("-").collect()
+  if parts.length() != 2 {
+    return None
+  }
+  let left = parts[0].to_owned()
+  let right = parts[1].to_owned()
+  if !left.has_prefix("L") || !right.has_prefix("L") {
+    return None
+  }
+  let start : Int = @string.from_str(left[1:].to_owned()) catch {
+    _ => return None
+  }
+  let end : Int = @string.from_str(right[1:].to_owned()) catch {
+    _ => return None
+  }
+  if start < 1 || end < start {
+    return None
+  }
+  Some((start, end))
+}
+
+///|
+fn line_count_of(text : String) -> Int {
+  if text.length() == 0 {
+    return 0
+  }
+  let lines = text.split("\n").collect()
+  if lines.length() > 0 && lines[lines.length() - 1].is_empty() {
+    lines.length() - 1
+  } else {
+    lines.length()
+  }
+}
+
+///|
+/// The repo checkout is read through this cache; missing files yield None so
+/// the exporter can report them instead of aborting the whole fixture.
+async fn load_file_lines(
+  repo_dir : String,
+  path : String,
+  cache : Map[String, Array[String]?],
+) -> Array[String]? {
+  match cache.get(path) {
+    Some(value) => value
+    None => {
+      let loaded : String = @fs.read_text(repo_dir + "/" + path) catch {
+        _ => ""
+      }
+      let lines = if loaded.length() == 0 {
+        None
+      } else {
+        let arr : Array[String] = []
+        for line in loaded.split("\n") {
+          arr.push(line.to_owned())
+        }
+        Some(arr)
+      }
+      cache[path] = lines
+      lines
+    }
+  }
+}
+
+///|
+fn evidence_excerpt(
+  lines : Array[String],
+  start_line : Int,
+  end_line : Int,
+) -> String {
+  let builder = StringBuilder()
+  let count = lines.length()
+  let mut i = start_line - 1
+  let limit = if end_line < count { end_line } else { count }
+  let mut first = true
+  while i < limit {
+    if i >= 0 {
+      if !first {
+        builder.write_string("\n")
+      }
+      first = false
+      builder.write_string(lines[i])
+    }
+    i = i + 1
+  }
+  builder.to_string()
+}
+
+///|
+fn truncate_excerpt(text : String, max_chars : Int) -> String {
+  if max_chars <= 0 || text.length() <= max_chars {
+    text
+  } else {
+    text[:max_chars].to_owned() + "\n...[truncated]"
+  }
+}
+
+///|
+async fn main {
+  let args = @env.args()[1:]
+  let mut run_dir = ""
+  let mut repo_dir = ""
+  let mut out_dir = ""
+  let mut name = ""
+  let rubric_pages_filter : Array[String] = []
+  let support_pages : Array[String] = []
+  let mut excerpt_max_chars = 0
+  let mut i = 0
+  while i < args.length() {
+    let a = args[i]
+    if a == "--run-dir" && i + 1 < args.length() {
+      run_dir = args[i + 1]
+      i += 1
+    } else if a == "--repo" && i + 1 < args.length() {
+      repo_dir = args[i + 1]
+      i += 1
+    } else if a == "--out" && i + 1 < args.length() {
+      out_dir = args[i + 1]
+      i += 1
+    } else if a == "--name" && i + 1 < args.length() {
+      name = args[i + 1]
+      i += 1
+    } else if a == "--rubric-pages" && i + 1 < args.length() {
+      for part in args[i + 1].split(",") {
+        let page = part.trim().to_owned()
+        if page.length() > 0 {
+          rubric_pages_filter.push(page)
+        }
+      }
+      i += 1
+    } else if a == "--support-pages" && i + 1 < args.length() {
+      for part in args[i + 1].split(",") {
+        let page = part.trim().to_owned()
+        if page.length() > 0 {
+          support_pages.push(page)
+        }
+      }
+      i += 1
+    } else if a == "--excerpt-max-chars" && i + 1 < args.length() {
+      excerpt_max_chars = parse_int_arg(args[i + 1])
+      i += 1
+    } else if a == "--help" || a == "-h" {
+      println(
+        "usage: export_l3_fixture.mbtx --run-dir DIR --repo DIR --out DIR --name NAME [--rubric-pages a,b] [--support-pages a,b] [--excerpt-max-chars N]",
+      )
+      return
+    } else {
+      fail_export("unknown argument: " + a)
+    }
+    i += 1
+  }
+  if run_dir.length() == 0 || repo_dir.length() == 0 || out_dir.length() == 0 {
+    fail_export("--run-dir, --repo and --out are required")
+  }
+  if name.length() == 0 {
+    name = basename(run_dir)
+  }
+  if excerpt_max_chars < 0 {
+    fail_export("--excerpt-max-chars must be >= 0")
+  }
+
+  // 1) Accepted pages from report.json.
+  let report_text = @fs.read_text(run_dir + "/wiki/report.json") catch {
+    _ => fail_export("cannot read wiki/report.json under run dir")
+  }
+  let report = @json.parse(report_text) catch {
+    _ => fail_export("wiki/report.json is not valid JSON")
+  }
+  let accepted : Array[String] = []
+  let mut snapshot_id = ""
+  match report {
+    @json.Json::Object(fields) => {
+      match fields.get("snapshot_id") {
+        Some(@json.Json::String(value)) => snapshot_id = value
+        _ => ()
+      }
+      match fields.get("pages") {
+        Some(@json.Json::Object(pages)) => {
+          match pages.get("page_outcomes") {
+            Some(@json.Json::Array(outcomes)) => {
+              for outcome in outcomes {
+                if outcome is {
+                  "page_id": @json.Json::String(page_id),
+                  "status": @json.Json::String(status),
+                  ..
+                } && status == "generated" {
+                  accepted.push(page_id)
+                }
+              }
+            }
+            _ => ()
+          }
+          if accepted.length() == 0 {
+            match pages.get("written") {
+              Some(@json.Json::Array(written)) => {
+                for item in written {
+                  if item is @json.Json::String(page_id) {
+                    accepted.push(page_id)
+                  }
+                }
+              }
+              _ => ()
+            }
+          }
+        }
+        _ => ()
+      }
+    }
+    _ => fail_export("wiki/report.json is not a JSON object")
+  }
+  if accepted.length() == 0 {
+    fail_export("report.json has no accepted (generated) pages")
+  }
+
+  // 2) Wiki markdown pages, mapped to page_id through frontmatter slug.
+  let md_files : Array[String] = []
+  collect_files(run_dir + "/wiki", ".md", md_files)
+  let page_ids : Array[String] = []
+  let page_markdowns : Array[String] = []
+  for path in md_files {
+    let text = @fs.read_text(path) catch { _ => "" }
+    let (slug, body) = parse_page_frontmatter(text)
+    match slug {
+      Some(page_id) =>
+        if accepted.contains(page_id) && !page_ids.contains(page_id) {
+          page_ids.push(page_id)
+          page_markdowns.push(body)
+        }
+      None => ()
+    }
+  }
+  if page_ids.length() == 0 {
+    fail_export("no wiki markdown page matched an accepted page_id")
+  }
+  // Deterministic order by page_id.
+  let order : Array[Int] = []
+  let mut k = 0
+  while k < page_ids.length() {
+    order.push(k)
+    k += 1
+  }
+  order.sort_by(fn(a : Int, b : Int) -> Int {
+    page_ids[a].compare(page_ids[b])
+  })
+  let sorted_ids : Array[String] = []
+  let sorted_mds : Array[String] = []
+  for idx in order {
+    sorted_ids.push(page_ids[idx])
+    sorted_mds.push(page_markdowns[idx])
+  }
+
+  @fs.mkdir(out_dir, recursive=true, allow_existing=true) catch {
+    _ => fail_export("cannot create output directory")
+  }
+
+  // 3) Rubric fixture JSON: every accepted page.
+  let rubric_pages : Array[Json] = []
+  let rubric_selected_ids : Array[String] = []
+  let mut p = 0
+  while p < sorted_ids.length() {
+    if rubric_pages_filter.length() > 0 &&
+      !rubric_pages_filter.contains(sorted_ids[p]) {
+      p += 1
+      continue
+    }
+    rubric_selected_ids.push(sorted_ids[p])
+    let page_json : Json = {
+      "page_id": sorted_ids[p],
+      "markdown": sorted_mds[p],
+    }
+    rubric_pages.push(page_json)
+    p += 1
+  }
+  let rubric_doc : Json = {
+    "name": name,
+    "pages": Json::array(rubric_pages),
+  }
+  @fs.write_text(out_dir + "/rubric_fixture.json", rubric_doc.stringify()) catch {
+    _ => fail_export("cannot write rubric_fixture.json")
+  }
+
+  // 4) IR claims per page_id.
+  let ir_files : Array[String] = []
+  collect_files(run_dir + "/.moonwiki/ir", ".json", ir_files)
+  let ir_page_ids : Array[String] = []
+  let ir_claim_texts : Array[Array[String]] = []
+  let ir_claim_evidence : Array[Array[Array[String]]] = []
+  for path in ir_files {
+    let text = @fs.read_text(path) catch { _ => continue }
+    let ir_json = @json.parse(text) catch { _ => continue }
+    match ir_json {
+      @json.Json::Object(ir) => {
+        let page_id = match ir.get("page_id") {
+          Some(@json.Json::String(value)) => value
+          _ => continue
+        }
+        let texts : Array[String] = []
+        let evidence_lists : Array[Array[String]] = []
+        match ir.get("blocks") {
+          Some(@json.Json::Array(blocks)) => {
+            for block in blocks {
+              if block is {
+                "type": @json.Json::String(block_type),
+                "text": @json.Json::String(claim_text),
+                "evidence_ids": @json.Json::Array(ids),
+                ..
+              } && block_type == "claim" {
+                let ids_out : Array[String] = []
+                for id_item in ids {
+                  if id_item is @json.Json::String(id) {
+                    ids_out.push(id)
+                  }
+                }
+                if ids_out.length() > 0 {
+                  texts.push(claim_text)
+                  evidence_lists.push(ids_out)
+                }
+              }
+            }
+          }
+          _ => ()
+        }
+        ir_page_ids.push(page_id)
+        ir_claim_texts.push(texts)
+        ir_claim_evidence.push(evidence_lists)
+      }
+      _ => ()
+    }
+  }
+
+  // 5) Support fixtures for selected accepted pages with claims.
+  let support_json_pages : Array[Json] = []
+  let file_lines : Map[String, Array[String]?] = Map([])
+  let mut skipped_no_claims = 0
+  let selected_page_ids : Array[String] = []
+  let mut selected_pages = 0
+  let mut total_assertions = 0
+  let mut missing_evidence_files = 0
+  let mut unparsed_evidence_ids = 0
+  let mut q = 0
+  while q < sorted_ids.length() {
+    let page_id = sorted_ids[q]
+    if support_pages.length() > 0 && !support_pages.contains(page_id) {
+      q += 1
+      continue
+    }
+    let mut ir_index = -1
+    let mut r = 0
+    while r < ir_page_ids.length() {
+      if ir_page_ids[r] == page_id {
+        ir_index = r
+        break
+      }
+      r += 1
+    }
+    if ir_index < 0 || ir_claim_texts[ir_index].length() == 0 {
+      skipped_no_claims += 1
+      q += 1
+      continue
+    }
+    let claim_texts = ir_claim_texts[ir_index]
+    let claim_evidence = ir_claim_evidence[ir_index]
+    let snapshot_files : Array[Json] = []
+    let snapshot_paths : Array[String] = []
+    let evidence : Array[Json] = []
+    let evidence_ids_seen : Array[String] = []
+    let assertions : Array[Json] = []
+    let mut a = 0
+    while a < claim_texts.length() {
+      let ids = claim_evidence[a]
+      let assertion_json : Json = {
+        "id": "a" + (a + 1).to_string(),
+        "text": claim_texts[a],
+        "evidence_ids": Json::array(ids.map(id => Json::string(id))),
+      }
+      assertions.push(assertion_json)
+      total_assertions += 1
+      for id_value in ids {
+        if evidence_ids_seen.contains(id_value) {
+          continue
+        }
+        evidence_ids_seen.push(id_value)
+        let hash = id_value.split("#").collect()
+        if hash.length() != 2 {
+          unparsed_evidence_ids += 1
+          continue
+        }
+        let path = hash[0].to_owned()
+        let range = match parse_line_range(hash[1].to_owned()) {
+          Some(value) => value
+          None => {
+            unparsed_evidence_ids += 1
+            continue
+          }
+        }
+        let (start_line, end_line) = range
+        let lines = match load_file_lines(repo_dir, path, file_lines) {
+          Some(value) => value
+          None => {
+            missing_evidence_files += 1
+            continue
+          }
+        }
+        let line_count = line_count_of(lines.join("\n"))
+        if !snapshot_paths.contains(path) {
+          snapshot_paths.push(path)
+          let file_json : Json = {
+            "path": path,
+            "line_count": line_count,
+          }
+          snapshot_files.push(file_json)
+        }
+        let excerpt = evidence_excerpt(lines, start_line, end_line)
+        let evidence_json : Json = {
+          "evidence_id": id_value,
+          "path": path,
+          "snapshot_id": snapshot_id,
+          "start_line": start_line,
+          "end_line": end_line,
+          "excerpt": truncate_excerpt(excerpt, excerpt_max_chars),
+        }
+        evidence.push(evidence_json)
+      }
+      a += 1
+    }
+    let page_json : Json = {
+      "page_id": page_id,
+      "markdown": sorted_mds[q],
+      "snapshot_id": snapshot_id,
+      "snapshot_files": Json::array(snapshot_files),
+      "evidence": Json::array(evidence),
+      "assertions": Json::array(assertions),
+    }
+    support_json_pages.push(page_json)
+    selected_page_ids.push(page_id)
+    selected_pages += 1
+    q += 1
+  }
+  let support_doc : Json = {
+    "name": name,
+    "pages": Json::array(support_json_pages),
+  }
+  @fs.write_text(
+    out_dir + "/support_fixtures.json",
+    support_doc.stringify(),
+  ) catch {
+    _ => fail_export("cannot write support_fixtures.json")
+  }
+
+  let summary : Json = {
+    "name": name,
+    "snapshot_id": snapshot_id,
+    "accepted_pages": Json::array(sorted_ids.map(Json::string)),
+    "rubric_pages": rubric_pages.length(),
+    "rubric_page_ids": Json::array(rubric_selected_ids.map(Json::string)),
+    "support_pages": selected_pages,
+    "support_page_ids": Json::array(selected_page_ids.map(Json::string)),
+    "support_assertions": total_assertions,
+    "support_skipped_no_claims": skipped_no_claims,
+    "support_evidence_missing_files": missing_evidence_files,
+    "support_evidence_unparsed_ids": unparsed_evidence_ids,
+  }
+  println(summary.stringify())
+}

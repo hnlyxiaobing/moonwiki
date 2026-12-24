@@ -256,6 +256,7 @@ pub fn SymbolFile::text(Self) -> String
 pub struct SymbolGraph {
   files_total : Int32
   files_parsed : Int32
+  parsed_paths : Array[String]
   symbols : Array[SymbolEntry]
   reference_edges : Array[ReferenceEdge]
   unresolved_imports : Array[ReferenceEdge]
@@ -263,6 +264,7 @@ pub struct SymbolGraph {
 }
 pub fn SymbolGraph::files_parsed(Self) -> Int32
 pub fn SymbolGraph::files_total(Self) -> Int32
+pub fn SymbolGraph::parsed_paths(Self) -> Array[String]
 pub fn SymbolGraph::reference_edge_count(Self) -> Int32
 pub fn SymbolGraph::reference_edges(Self) -> Array[ReferenceEdge]
 pub fn SymbolGraph::symbol_count(Self) -> Int32

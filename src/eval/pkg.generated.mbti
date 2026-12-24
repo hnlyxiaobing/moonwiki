@@ -68,7 +68,11 @@ pub fn offline_benchmark_metrics() -> Result[BenchmarkMetrics, EvalError]
 
 pub fn parse_recording(String) -> Result[Array[RecordedExchange], EvalError]
 
+pub fn parse_rubric_fixture_json(String) -> Result[RubricFixture, JudgeError]
+
 pub fn parse_rubric_judge_output(Rubric, String) -> Result[Array[DimensionGrade], String]
+
+pub fn parse_support_fixtures_json(String) -> Result[Array[SupportFixture], JudgeError]
 
 pub fn parse_support_judge_output(String) -> Result[(Array[(String, SupportVerdict)], Array[String]), String]
 
@@ -377,6 +381,9 @@ pub(all) struct RubricReport {
   cache_hits : Int32
   cache_misses : Int32
   cache_invalidations : Array[String]
+  judge_input_tokens : Int32
+  judge_output_tokens : Int32
+  judge_usage_estimated : Bool
   passed : Bool
   status : String
   baseline_status : String
@@ -429,6 +436,9 @@ pub(all) struct SupportReport {
   page_id : String
   judge : JudgeConfig
   judge_fingerprint : String
+  judge_input_tokens : Int32
+  judge_output_tokens : Int32
+  judge_usage_estimated : Bool
   runs : Int32
   assertions : Array[SupportAssertionReport]
   judged : Int32

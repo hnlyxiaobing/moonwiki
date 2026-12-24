@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.14（受控基线，替代 v1.13） |
-| 更新日期 | 2026-12-22 |
-| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`） |
+| 文档版本 | v1.15（受控基线，替代 v1.14） |
+| 更新日期 | 2026-12-23 |
+| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.14；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.15；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -567,7 +567,7 @@ output_usd_per_million = 0.0
 | 增量更新时间（变更 ≤5%） | ≤ 2 分钟 |
 | 无变更重跑 | 0 次生成模型调用（严格定义见 §11.2） |
 | 引用定位有效率 | 100%（路径、行号、快照、证据 ID 有效；实现已做产物级审计） |
-| 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告，不被定位率替代（**当前仅评测工具存在，真实模型结果 `unverified`**） |
+| 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告，不被定位率替代（2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；**人工抽样未执行，仍 `unverified`**） |
 | Mermaid 校验通过率 | 发出的图内部校验 100% |
 | 代码文件覆盖率 | ≥ 90%（`analyzed / eligible`，排除项需有记录；另报 indexed/documented/package_visibility，不得混用口径） |
 
@@ -580,7 +580,7 @@ output_usd_per_million = 0.0
 | 50 万行 | ≤30 分钟 | 15–25 | ≥68 | ≤$8 |
 | 100 万行以上 | 允许显式范围收缩 | 15–25 | ≥65 | ≤$10 |
 
-> **验证状态（必须如实表述）**：上述质量、时间、成本、覆盖率与真实模型通过率目标在当前协议（PageJson + structure@2）下**尚未验证**；离线契约/门禁/基准与真实模型复跑是不同证据层级，不得用离线结果宣称真实质量达标。详见 [project-status.md](project-status.md) §4/§6。
+> **验证状态（必须如实表述）**：2026-12-23 已执行授权 Phase 2 真实模型/网络单样本（S/M/L、L3 judge、AC-1/4、最小 G-MODEL）并记入 ledger，但上述目标**未全部达标**：S/M/L 墙钟（619.5/1677.4/3977.6s）、M 9 页/L 11 页、M strict validate（source ratio 4975bps）与 analyzed/eligible 覆盖率（27.84%/19.52%/9.34%）未达；成本、人工抽样、repowiki 对比、AC-2/5/10 真实环境与扩展 G-MODEL 仍 `unverified`。离线契约/门禁/基准与真实复跑是不同证据层级，不得用离线结果或有限样本宣称全面达标。详见 [project-status.md](project-status.md) §4/§6 与 [v0.1-acceptance-matrix.md](v0.1-acceptance-matrix.md) §6。
 
 ### 9.2 基准方法
 
@@ -718,7 +718,7 @@ output_usd_per_million = 0.0
 | 平台 | Windows 10+ x86_64、macOS 12+ arm64、主流 Linux（glibc）x86_64；macOS Intel 待上游工具链支持（ADR-007） |
 | 架构 | MoonBit 原生单二进制；不依赖 Node/Python 运行时 |
 | Git | 允许调用系统 `git`；`doctor` 检查版本；远程优先 bare 快照 + plumbing 读取 |
-| 性能 | 目标：10 万行仓库 p50 ≤10 分钟；当前真实模型性能未验证；模型并发 4 为目标，当前默认串行（`--concurrency 1`），opt-in `--concurrency 2..4` 原生多进程并发已实现（ADR-029/038），已获授权完成单样本真实模型对照（ADR-039，多模型/多仓统计仍 `unverified`）；磁盘/Git 有独立批量优化（G-BULK/G-HANDOFF/Q1） |
+| 性能 | 目标：10 万行仓库 p50 ≤10 分钟；2026-12-23 授权单样本实测 S/M/L 619.5/1677.4/3977.6s，均超目标；模型并发 4 为目标，当前默认串行（`--concurrency 1`），opt-in `--concurrency 2..4` 原生多进程并发已实现（ADR-029/038），已获授权完成单样本真实模型对照（ADR-039，多模型/多仓统计仍 `unverified`）；磁盘/Git 有独立批量优化（G-BULK/G-HANDOFF/Q1） |
 | 内存 | 目标：10 万行仓库峰值 ≤2 GiB；大仓库允许流式读取/有界缓存；真实大仓库未测 |
 | 离线 | BM25 索引、`validate`、`search` 可完全离线；生成可用 Ollama 或内网 OpenAI 兼容网关 |
 | 企业网络 | v0.1 支持 HTTP/HTTPS 代理、自定义 CA、内网模型网关；不支持 PAC、mTLS |
@@ -740,7 +740,7 @@ output_usd_per_million = 0.0
 - PageJson 唯一发布协议、页面契约/模板/系统图、引用渲染审计、源码引用占比门禁、发布事务与增量更新。
 - 库 API（CLI 与库共用同一套核心）；企业代理、自定义 CA、OpenAI 兼容内网网关（真实网络未验证）。
 - Windows/Linux x86_64、macOS arm64 单二进制（发布附件/版本状态见 project-status）。
-- **尚未闭环的 v0.1 验收**：真实模型质量/成本/延迟与 L4 3 仓库基准、G-MODEL 多模型/多仓/更高并发统计与真实故障矩阵、企业网络矩阵、发布收尾；详见 [project-status.md](project-status.md) §6/§7。
+- **尚未闭环的 v0.1 验收**：Phase 2 单样本已执行但严格目标多项未达（见 §9.1 验证状态）；人工抽样/repowiki 对比、G-MODEL 多模型/多仓/更高并发统计与真实故障矩阵、企业网络/真实私有远端、macOS arm64 人工复核仍待补；详见 [project-status.md](project-status.md) §6/§7 与 [v0.1-acceptance-matrix.md](v0.1-acceptance-matrix.md) §6。
 
 ### v0.2
 

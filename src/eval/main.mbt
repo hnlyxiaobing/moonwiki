@@ -10,6 +10,7 @@
 struct Args {
   mode : String
   fixture : String
+  fixture_file : String?
   replay_file : String?
   runs : Int32
   help : Bool
@@ -69,6 +70,9 @@ fn print_usage() -> Unit {
   eprintln("OPTIONS:")
   eprintln("  --fixture NAME      fixture name (default depends on mode)")
   eprintln(
+    "  --fixture-file PATH real-page fixture JSON (requires --live with --mode rubric|support)",
+  )
+  eprintln(
     "  --replay-file PATH  recording JSON to replay (required for --mode replay)",
   )
   eprintln(
@@ -116,6 +120,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   // by default, so we build the Args record at the end.
   let mut mode = "run"
   let mut fixture = ""
+  let mut fixture_file : String? = None
   let mut replay_file : String? = None
   let mut runs = default_rubric_runs()
   let mut help = false
@@ -145,6 +150,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
         return Err("--fixture requires a value")
       }
       fixture = argv[i + 1]
+      i = i + 1
+    } else if a == "--fixture-file" {
+      if i + 1 >= n {
+        return Err("--fixture-file requires a value")
+      }
+      fixture_file = Some(argv[i + 1])
       i = i + 1
     } else if a == "--replay-file" {
       if i + 1 >= n {
@@ -236,6 +247,22 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       return Err("--live requires --base-url")
     }
   }
+  match fixture_file {
+    Some(path) => {
+      if mode != "rubric" && mode != "support" {
+        return Err(
+          "--fixture-file is only supported with --mode rubric|support",
+        )
+      }
+      if !live {
+        return Err("--fixture-file requires --live")
+      }
+      if path.length() == 0 {
+        return Err("--fixture-file requires a non-empty path")
+      }
+    }
+    None => ()
+  }
   let resolved_fixture = if fixture.length() == 0 {
     default_fixture_for_mode(mode)
   } else {
@@ -244,6 +271,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   Ok(Args::{
     mode,
     fixture: resolved_fixture,
+    fixture_file,
     replay_file,
     runs,
     help,
@@ -334,11 +362,23 @@ fn main {
       Err(e) => fail(e)
     }
   } else if args.mode == "rubric" {
-    let fixture = match rubric_fixture(args.fixture) {
-      Ok(value) => value
-      Err(e) => fail_judge(e)
-    }
     if args.live {
+      let fixture = match args.fixture_file {
+        Some(path) =>
+          match read_text_sync(path) {
+            Ok(text) =>
+              match parse_rubric_fixture_json(text) {
+                Ok(value) => value
+                Err(e) => fail_judge(e)
+              }
+            Err(message) => fail_judge(InvalidFixture(message))
+          }
+        None =>
+          match rubric_fixture(args.fixture) {
+            Ok(value) => value
+            Err(e) => fail_judge(e)
+          }
+      }
       let config = match
         live_judge_config(args.model, rubric_prompt_version()) {
         Ok(value) => value
@@ -361,6 +401,10 @@ fn main {
         Err(e) => fail_judge(e)
       }
     } else {
+      let fixture = match rubric_fixture(args.fixture) {
+        Ok(value) => value
+        Err(e) => fail_judge(e)
+      }
       let config = default_rubric_judge_config()
       let provider = @spi.RecordingModelProvider::make(
         model_caps(),
@@ -381,9 +425,21 @@ fn main {
     }
   } else if args.mode == "support" {
     if args.live {
-      let fixture = match support_fixture(args.fixture) {
-        Ok(value) => value
-        Err(e) => fail_judge(e)
+      let fixtures : Array[SupportFixture] = match args.fixture_file {
+        Some(path) =>
+          match read_text_sync(path) {
+            Ok(text) =>
+              match parse_support_fixtures_json(text) {
+                Ok(value) => value
+                Err(e) => fail_judge(e)
+              }
+            Err(message) => fail_judge(InvalidFixture(message))
+          }
+        None =>
+          match support_fixture(args.fixture) {
+            Ok(value) => [value]
+            Err(e) => fail_judge(e)
+          }
       }
       let config_r = live_judge_config(args.model, support_prompt_version())
       let config = match config_r {
@@ -394,9 +450,11 @@ fn main {
         Ok(value) => value
         Err(message) => fail_judge(InvalidConfig(message))
       }
-      match run_support_with_provider(fixture, config, provider) {
-        Ok(report) => println(measured_support_report(report, args).to_json())
-        Err(e) => fail_judge(e)
+      for fixture in fixtures {
+        match run_support_with_provider(fixture, config, provider) {
+          Ok(report) => println(measured_support_report(report, args).to_json())
+          Err(e) => fail_judge(e)
+        }
       }
     } else {
       match assess_support(args.fixture) {
@@ -494,8 +552,11 @@ fn measured_rubric_report(report : RubricReport, args : Args) -> RubricReport {
   RubricReport::{
     ..report,
     status: "measured_live",
-    notes: report.notes +
-    ["live judge: provider=" + args.provider + " model=" + args.model],
+    notes: [
+      "manual live measurement: the judge is a real provider over fixture pages; no offline calibration claim is made",
+      "live judge: provider=" + args.provider + " model=" + args.model,
+      "baseline comparison is unverified; publicly published competitor numbers are single runs and are not treated as an industry average",
+    ],
   }
 }
 
@@ -508,7 +569,10 @@ fn measured_support_report(
   SupportReport::{
     ..report,
     status: "measured_live",
-    notes: report.notes +
-    ["live judge: provider=" + args.provider + " model=" + args.model],
+    notes: [
+      "manual live measurement: the support judge is a real provider over fixture pages; no offline calibration claim is made",
+      "live judge: provider=" + args.provider + " model=" + args.model,
+      "assertion support is reported independently from reference localization; the two rates are never combined",
+    ],
   }
 }

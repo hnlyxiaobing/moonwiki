@@ -232,7 +232,7 @@ fn make_support_judge_request(
       None,
       Some("en"),
       Some(config.temperature),
-      Some(512),
+      Some(2048),
       messages,
     ) {
     Ok(request) => Ok(request)
@@ -348,6 +348,9 @@ pub(all) struct SupportReport {
   page_id : String
   judge : JudgeConfig
   judge_fingerprint : String
+  judge_input_tokens : Int32
+  judge_output_tokens : Int32
+  judge_usage_estimated : Bool
   runs : Int32
   assertions : Array[SupportAssertionReport]
   judged : Int32
@@ -452,6 +455,8 @@ pub fn[M : @spi.ModelProvider] run_support_with_provider(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let usage = response.usage()
+  let usage_estimated = response.usage_estimated()
   let failures : Array[String] = []
   let empty_verdicts : Array[(String, SupportVerdict)] = []
   let empty_problems : Array[String] = []
@@ -565,6 +570,9 @@ pub fn[M : @spi.ModelProvider] run_support_with_provider(
     page_id: fixture.page.page_id,
     judge: config,
     judge_fingerprint: fingerprint,
+    judge_input_tokens: usage.input_tokens(),
+    judge_output_tokens: usage.output_tokens(),
+    judge_usage_estimated: usage_estimated,
     runs: 1,
     assertions,
     judged,
@@ -670,7 +678,13 @@ pub fn SupportReport::to_json(self : SupportReport) -> String {
   json_str(self.judge.prompt_version) +
   ",\"judge_fingerprint\":" +
   json_str(self.judge_fingerprint) +
-  ",\"runs\":" +
+  ",\"judge_usage\":{\"input_tokens\":" +
+  self.judge_input_tokens.to_string() +
+  ",\"output_tokens\":" +
+  self.judge_output_tokens.to_string() +
+  ",\"estimated\":" +
+  bool_str(self.judge_usage_estimated) +
+  "},\"runs\":" +
   self.runs.to_string() +
   ",\"assertions\":[" +
   assertions +

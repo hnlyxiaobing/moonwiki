@@ -2279,6 +2279,7 @@ fn coverage_json(summary : CoverageSummary) -> String {
   out = out + ",\"uncovered\":" + summary.uncovered.to_string()
   out = out + ",\"indexed\":" + summary.indexed.to_string()
   out = out + ",\"documented\":" + summary.documented.to_string()
+  out = out + ",\"graph_analyzed\":" + summary.graph_analyzed.to_string()
   out = out + ",\"skipped_reasons\":["
   let mut first = true
   for reason in summary.skipped_reasons {
@@ -2325,6 +2326,15 @@ fn coverage_json(summary : CoverageSummary) -> String {
     first = false
     out = out + json_string(path.to_string())
   }
+  out = out + "],\"graph_analyzed_files\":["
+  first = true
+  for path in summary.graph_analyzed_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
   out = out +
     "],\"analyzed_ratio_bps\":" +
     summary.analyzed_ratio_bps().to_string()
@@ -2334,6 +2344,9 @@ fn coverage_json(summary : CoverageSummary) -> String {
   out = out +
     ",\"documented_ratio_bps\":" +
     summary.documented_ratio_bps().to_string()
+  out = out +
+    ",\"graph_analyzed_ratio_bps\":" +
+    summary.graph_analyzed_ratio_bps().to_string()
   out + "}"
 }
 
@@ -2391,6 +2404,15 @@ fn coverage_paths_json(summary : CoverageSummary) -> String {
   out = out + "],\"documented\":["
   first = true
   for path in summary.documented_paths {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out + json_string(path.to_string())
+  }
+  out = out + "],\"graph_analyzed\":["
+  first = true
+  for path in summary.graph_analyzed_paths {
     if !first {
       out = out + ","
     }

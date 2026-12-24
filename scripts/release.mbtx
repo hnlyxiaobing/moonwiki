@@ -151,7 +151,12 @@ fn join_path(os : String, a : String, b : String) -> String {
   }
   let sep = path_sep(os)
   let base = if a.has_suffix(sep) { a } else { a + sep }
-  base + b
+  let joined = base + b
+  if is_windows(os) {
+    joined.replace_all(old="/", new="\\")
+  } else {
+    joined
+  }
 }
 
 ///|
@@ -1169,6 +1174,12 @@ fn cmd_self_test() -> Unit raise ReleaseError {
     counters,
     join_path("windows", "dist", "") == "dist",
     "join_path ignores an empty leaf",
+  )
+  st_expect(
+    counters,
+    join_path("windows", "fixture", "packages/a/src") ==
+    "fixture\\packages\\a\\src",
+    "join_path normalizes nested separators on Windows",
   )
   st_expect(
     counters,

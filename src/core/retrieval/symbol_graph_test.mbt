@@ -43,6 +43,8 @@ test "moonbit symbols capture functions types values impl test and multiline imp
   let graph = @retrieval.build_symbol_graph(files)
   assert_eq(graph.files_total(), 1)
   assert_eq(graph.files_parsed(), 1)
+  assert_eq(graph.parsed_paths().length(), 1)
+  assert_eq(graph.parsed_paths()[0], "src/core/model/a.mbt")
   assert_eq(graph.symbol_count(), 12)
   let symbols = graph.symbols()
   match sg_test_find(symbols, "alpha", @retrieval.SymbolKind::Function) {

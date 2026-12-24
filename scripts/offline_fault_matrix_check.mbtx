@@ -1,0 +1,108 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+---
+
+// Focused offline fault/cache/recovery/network matrix evidence run.
+//
+// Every case is already part of `moon test` (and therefore the three-platform
+// CI gate); this script runs the selected exact tests one by one and fails if
+// any case is missing (0 tests) or fails, so a local or CI log can be kept as
+// the Phase 1 offline evidence summary. No network, real model or credential.
+//
+// Usage:
+//   moon run scripts/offline_fault_matrix_check.mbtx
+
+///|
+async fn run_case(pkg : String, name : String) -> Unit raise {
+  let result = @process.run(
+    "moon",
+    ["test", "-p", pkg, "--filter", name],
+    stdin=Empty,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  let out = result.stdout_text() catch { _ => "" }
+  let err = result.stderr_text() catch { _ => "" }
+  if result.exit_code != 0 ||
+    !out.contains("Total tests: 1, passed: 1, failed: 0") {
+    fail(
+      "fault matrix case failed: " +
+      pkg +
+      " :: " +
+      name +
+      "\nexit=" +
+      result.exit_code.to_string() +
+      "\nstdout: " +
+      out[:1000].to_owned() +
+      "\nstderr: " +
+      err[:1000].to_owned(),
+    )
+  }
+  println("[PASS] " + pkg + " :: " + name)
+}
+
+///|
+async fn main {
+  let cases : Array[(String, String)] = [
+    (
+      "src/api/session",
+      "recovery completes a crashed committed publish (roll forward)",
+    ),
+    (
+      "src/api/session",
+      "recovery rolls an uncommitted crash back and keeps the previous version",
+    ),
+    (
+      "src/api/session",
+      "cache hooks miss/store/hit zero-cost/conflict/corrupt-fallback end to end",
+    ),
+    (
+      "src/platform/local",
+      "simulated disk-full during staging leaves no half file",
+    ),
+    (
+      "src/platform/local",
+      "disk-full staging write leaves the previous generation and no torn file",
+    ),
+    (
+      "src/platform/local",
+      "loopback 429 is classified as a rate limit and honours Retry-After",
+    ),
+    (
+      "src/platform/local",
+      "a custom CA bundle is wired into TLS trust and never disables verification",
+    ),
+    (
+      "src/platform/git",
+      "loopback HTTP git clone authenticates via askpass without argv leak",
+    ),
+    (
+      "src/app/usecases",
+      "429 retries once then succeeds with a fresh reserve per attempt",
+    ),
+    (
+      "src/app/usecases",
+      "ADR-037 circuit breaker stops after 3 consecutive local timeouts with no success",
+    ),
+    (
+      "src/cli",
+      "validate/search/index rebuild apply repository exclude narrowing",
+    ),
+    (
+      "src/cli",
+      "citation acceptance CLI: old-protocol state auto-regenerates all pages on update and generate",
+    ),
+  ]
+  for case in cases {
+    run_case(case.0, case.1)
+  }
+  println(
+    "[PASS] offline fault/cache/recovery/network matrix: " +
+    cases.length().to_string() +
+    " cases",
+  )
+}

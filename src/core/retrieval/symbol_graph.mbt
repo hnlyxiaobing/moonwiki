@@ -204,6 +204,8 @@ pub fn SymbolFile::text(self : SymbolFile) -> String {
 pub struct SymbolGraph {
   files_total : Int32
   files_parsed : Int32
+  /// Paths of files whose language was supported and parsed (sorted unique).
+  parsed_paths : Array[String]
   symbols : Array[SymbolEntry]
   reference_edges : Array[ReferenceEdge]
   unresolved_imports : Array[ReferenceEdge]
@@ -220,6 +222,14 @@ pub fn SymbolGraph::files_total(self : SymbolGraph) -> Int32 {
 /// Number of files with a supported language that were parsed.
 pub fn SymbolGraph::files_parsed(self : SymbolGraph) -> Int32 {
   self.files_parsed
+}
+
+///|
+/// Paths of files whose language was supported and parsed, sorted and
+/// de-duplicated. Used for the independent graph-analysis coverage metric
+/// (`graph_analyzed / eligible`).
+pub fn SymbolGraph::parsed_paths(self : SymbolGraph) -> Array[String] {
+  self.parsed_paths.copy()
 }
 
 ///|
@@ -371,6 +381,7 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
   let resolved_edges : Array[ReferenceEdge] = []
   let unresolved_edges : Array[ReferenceEdge] = []
   let warnings : Array[String] = []
+  let parsed_file_paths : Array[String] = []
   let mut files_parsed = 0
   for file in sorted {
     let lang = sg_normalize_language(file.language)
@@ -381,6 +392,10 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
       }
       Some(kind) => {
         files_parsed = files_parsed + 1
+        let last_parsed = parsed_file_paths.length() - 1
+        if last_parsed < 0 || parsed_file_paths[last_parsed] != file.path {
+          parsed_file_paths.push(file.path)
+        }
         let lines = split_lines(file.text)
         let (raw_symbols, raw_refs) = if kind == "moonbit" {
           sg_extract_moonbit(lines)
@@ -444,6 +459,7 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
   SymbolGraph::{
     files_total: sorted.length(),
     files_parsed,
+    parsed_paths: parsed_file_paths,
     symbols,
     reference_edges: resolved_sorted,
     unresolved_imports: unresolved_sorted,

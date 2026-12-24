@@ -755,8 +755,15 @@ fn build_bm25_index(chunks : Array[@retrieval.Chunk]) -> @retrieval.Bm25Index {
 /// and map the deterministic graph counts into the report summary (ADR-014).
 fn symbol_summary_of(
   chunks : Array[@retrieval.Chunk],
-) -> Result[@reporting.SymbolSummary, UseCaseError] {
+) -> Result[(@reporting.SymbolSummary, Array[@model.RepoPath]), UseCaseError] {
   let graph = @retrieval.build_symbol_graph_from_chunks(chunks)
+  let graph_paths : Array[@model.RepoPath] = []
+  for raw in graph.parsed_paths() {
+    match @model.RepoPath::parse(raw) {
+      Ok(path) => graph_paths.push(path)
+      Err(e) => return Err(from_model(e))
+    }
+  }
   match
     @reporting.SymbolSummary::make(
       graph.files_parsed(),
@@ -765,7 +772,7 @@ fn symbol_summary_of(
       graph.unresolved_import_count(),
       graph.warnings(),
     ) {
-    Ok(value) => Ok(value)
+    Ok(value) => Ok((value, graph_paths))
     Err(e) => Err(from_reporting(e))
   }
 }

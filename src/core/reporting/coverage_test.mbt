@@ -282,6 +282,7 @@ test "ADR-028 coverage ratios expose explicit eligible denominators" {
   let input = @reporting.CoverageInput::make([path("src/lib.mbt")], [])
     .with_indexed([path("src/lib.mbt"), path("README.md")])
     .with_documented([path("src/lib.mbt")])
+    .with_graph_analyzed([path("src/lib.mbt"), path("README.md")])
   let summary = match
     @reporting.CoverageSummary::from_input(sample_snapshot(), input) {
     Ok(value) => value
@@ -291,6 +292,10 @@ test "ADR-028 coverage ratios expose explicit eligible denominators" {
   assert_eq(summary.analyzed_ratio_bps(), 2_500)
   assert_eq(summary.indexed_ratio_bps(), 5_000)
   assert_eq(summary.documented_ratio_bps(), 2_500)
+  assert_eq(summary.graph_analyzed(), 2)
+  assert_eq(summary.graph_analyzed_ratio_bps(), 5_000)
+  assert_eq(summary.graph_analyzed_paths()[0].to_string(), "README.md")
+  assert_eq(summary.graph_analyzed_paths()[1].to_string(), "src/lib.mbt")
   let json = summary.to_json()
   assert_true(
     json.contains("\"analyzed_ratio_bps\":2500"),
@@ -304,6 +309,34 @@ test "ADR-028 coverage ratios expose explicit eligible denominators" {
     json.contains("\"documented_ratio_bps\":2500"),
     msg="coverage JSON exposes documented ratio: " + json,
   )
+  assert_true(
+    json.contains("\"graph_analyzed\":2") &&
+    json.contains("\"graph_analyzed_ratio_bps\":5000"),
+    msg="coverage JSON exposes graph analysis ratio: " + json,
+  )
+}
+
+///|
+test "coverage graph_analyzed rejects unknown and ineligible paths" {
+  let unknown = @reporting.CoverageInput::empty().with_graph_analyzed([
+    path("missing.mbt"),
+  ])
+  match @reporting.CoverageSummary::from_input(sample_snapshot(), unknown) {
+    Ok(_) => abort("unknown graph_analyzed path must be rejected")
+    Err(e) =>
+      assert_eq(
+        e.message(),
+        "coverage path is not in the snapshot: missing.mbt",
+      )
+  }
+  let ineligible = @reporting.CoverageInput::empty().with_graph_analyzed([
+    path("docs/notes.md"),
+  ])
+  match @reporting.CoverageSummary::from_input(sample_snapshot(), ineligible) {
+    Ok(_) => abort("ineligible graph_analyzed path must be rejected")
+    Err(e) =>
+      assert_eq(e.message(), "coverage path is not eligible: docs/notes.md")
+  }
 }
 
 ///|

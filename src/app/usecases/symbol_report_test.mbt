@@ -48,7 +48,14 @@ test "generate report symbols match the fixture graph and repeat byte-identicall
       assert_eq(warnings[0], "symbol-extract:unsupported:markdown")
     }
   }
+  let coverage = rendered.coverage()
+  assert_eq(coverage.graph_analyzed(), 2)
+  assert_eq(coverage.graph_analyzed_ratio_bps(), 6_666)
   let json = rendered.to_json()
+  assert_true(
+    json.contains("\"graph_analyzed_ratio_bps\":6666"),
+    msg="report carries independent graph analysis ratio: " + json,
+  )
   assert_true(
     json.contains(
       "\"symbols\":{\"files_parsed\":2,\"symbols\":2,\"reference_edges\":1,\"unresolved_imports\":0,\"warnings\":[\"symbol-extract:unsupported:markdown\"]}",

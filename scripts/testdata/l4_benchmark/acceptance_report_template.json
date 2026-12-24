@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "kind": "moonwiki-v0.1-l4-acceptance-report",
+  "description": "Template for recording authorized real-model L4 acceptance measurements (product-spec §9.1/§9.2). Every value starts null/empty and must be filled only from recorded runs and benchmarks/real_model_runs.jsonl evidence. Never store credentials, provider payloads, or invented numbers.",
+  "environment": {
+    "tool_commit": null,
+    "tool_version": null,
+    "os": null,
+    "arch": null,
+    "hardware": null,
+    "network": null,
+    "model": null,
+    "provider": null,
+    "base_url_redacted": null,
+    "prompt_version": null,
+    "generator": "llm",
+    "concurrency": 1,
+    "language": null,
+    "cache_mode": null,
+    "max_output_tokens": null,
+    "timeout_ms": null,
+    "pricing_table_source": null,
+    "authorized_budget_cap_tokens": null
+  },
+  "cases": [
+    {
+      "case_id": "size-s",
+      "tier": "S",
+      "repository": null,
+      "commit": null,
+      "lines": null,
+      "sample_count": 0,
+      "status": "unverified",
+      "full_generate": {
+        "samples_seconds": [],
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "planned_pages": null,
+        "accepted_pages": null,
+        "failed_pages": null,
+        "withheld_pages": null,
+        "report_hash": null,
+        "report_path": null,
+        "state_path": null,
+        "ledger_ref": null,
+        "exit_code": null,
+        "strict_validate_exit_code": null
+      },
+      "quality": {
+        "rubric_score": null,
+        "rubric_median": null,
+        "rubric_variance": null,
+        "rubric_judge_model": null,
+        "assertion_support_bps": null,
+        "assertion_support_judge_model": null,
+        "manual_sampling_path": null,
+        "manual_sampling_samples": null,
+        "citation_line_accuracy_bps": null,
+        "mermaid_validation_pass_rate_bps": null,
+        "placeholder_ratio_bps": null
+      },
+      "coverage": {
+        "analyzed_ratio_bps": null,
+        "indexed_ratio_bps": null,
+        "documented_ratio_bps": null,
+        "graph_analyzed_ratio_bps": null,
+        "package_visibility_bps": null
+      },
+      "resources": {
+        "tokens_input": null,
+        "tokens_output": null,
+        "tokens_total": null,
+        "unknown_attempts": null,
+        "estimated_cost_usd": null,
+        "rss_peak_mib": null,
+        "disk_mib": null
+      },
+      "update": {
+        "no_change_model_calls": null,
+        "change_1pct_seconds": null,
+        "change_5pct_seconds": null,
+        "change_20pct_seconds": null,
+        "preserved_manual_edits": null
+      }
+    },
+    {
+      "case_id": "size-m",
+      "tier": "M",
+      "repository": null,
+      "commit": null,
+      "lines": null,
+      "sample_count": 0,
+      "status": "unverified",
+      "full_generate": {
+        "samples_seconds": [],
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "planned_pages": null,
+        "accepted_pages": null,
+        "failed_pages": null,
+        "withheld_pages": null,
+        "report_hash": null,
+        "report_path": null,
+        "state_path": null,
+        "ledger_ref": null,
+        "exit_code": null,
+        "strict_validate_exit_code": null
+      },
+      "quality": {
+        "rubric_score": null,
+        "rubric_median": null,
+        "rubric_variance": null,
+        "rubric_judge_model": null,
+        "assertion_support_bps": null,
+        "assertion_support_judge_model": null,
+        "manual_sampling_path": null,
+        "manual_sampling_samples": null,
+        "citation_line_accuracy_bps": null,
+        "mermaid_validation_pass_rate_bps": null,
+        "placeholder_ratio_bps": null
+      },
+      "coverage": {
+        "analyzed_ratio_bps": null,
+        "indexed_ratio_bps": null,
+        "documented_ratio_bps": null,
+        "graph_analyzed_ratio_bps": null,
+        "package_visibility_bps": null
+      },
+      "resources": {
+        "tokens_input": null,
+        "tokens_output": null,
+        "tokens_total": null,
+        "unknown_attempts": null,
+        "estimated_cost_usd": null,
+        "rss_peak_mib": null,
+        "disk_mib": null
+      },
+      "update": {
+        "no_change_model_calls": null,
+        "change_1pct_seconds": null,
+        "change_5pct_seconds": null,
+        "change_20pct_seconds": null,
+        "preserved_manual_edits": null
+      }
+    },
+    {
+      "case_id": "size-l",
+      "tier": "L",
+      "repository": null,
+      "commit": null,
+      "lines": null,
+      "sample_count": 0,
+      "status": "unverified",
+      "full_generate": {
+        "samples_seconds": [],
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "planned_pages": null,
+        "accepted_pages": null,
+        "failed_pages": null,
+        "withheld_pages": null,
+        "report_hash": null,
+        "report_path": null,
+        "state_path": null,
+        "ledger_ref": null,
+        "exit_code": null,
+        "strict_validate_exit_code": null
+      },
+      "quality": {
+        "rubric_score": null,
+        "rubric_median": null,
+        "rubric_variance": null,
+        "rubric_judge_model": null,
+        "assertion_support_bps": null,
+        "assertion_support_judge_model": null,
+        "manual_sampling_path": null,
+        "manual_sampling_samples": null,
+        "citation_line_accuracy_bps": null,
+        "mermaid_validation_pass_rate_bps": null,
+        "placeholder_ratio_bps": null
+      },
+      "coverage": {
+        "analyzed_ratio_bps": null,
+        "indexed_ratio_bps": null,
+        "documented_ratio_bps": null,
+        "graph_analyzed_ratio_bps": null,
+        "package_visibility_bps": null
+      },
+      "resources": {
+        "tokens_input": null,
+        "tokens_output": null,
+        "tokens_total": null,
+        "unknown_attempts": null,
+        "estimated_cost_usd": null,
+        "rss_peak_mib": null,
+        "disk_mib": null
+      },
+      "update": {
+        "no_change_model_calls": null,
+        "change_1pct_seconds": null,
+        "change_5pct_seconds": null,
+        "change_20pct_seconds": null,
+        "preserved_manual_edits": null
+      }
+    }
+  ],
+  "g_model": {
+    "models": [],
+    "repos": [],
+    "concurrency_matrix": [1, 2, 4],
+    "repeats": 0,
+    "status": "unverified",
+    "notes": []
+  },
+  "enterprise_network": {
+    "proxy": null,
+    "custom_ca": null,
+    "internal_gateway": null,
+    "platforms": [],
+    "status": "unverified",
+    "notes": []
+  },
+  "repowiki_compare": {
+    "status": "unverified",
+    "path": "scripts/testdata/l4_benchmark/repowiki_compare.json"
+  },
+  "notes": []
+}

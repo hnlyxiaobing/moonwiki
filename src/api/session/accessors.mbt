@@ -707,7 +707,15 @@ fn coverage_artifacts_of(
   // them explicitly in the scope explanation instead of dropping them silently.
   for pair in @graph.skipped_package_manifests(snapshot) {
     let fixture_root = scope_package_path(pair.0)
+    // A Testing documentation-signal page may legitimately own this root
+    // (e.g. a repo `tests` module): the root is then already selected and must
+    // not also be listed as excluded.
     let mut already = false
+    for existing in selected {
+      if existing == fixture_root {
+        already = true
+      }
+    }
     for existing in excluded {
       if existing == fixture_root {
         already = true

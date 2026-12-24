@@ -154,6 +154,8 @@ pub fn recover_workspace_real(String, Stdio) -> CliOutcome
 
 pub fn redact_secret(String) -> String
 
+pub fn repo_config_inventory_parts(RepoConfig) -> (Array[String], Array[String], Int32, Int32)
+
 pub fn report_project_config_warnings(RepoConfig, Stdio) -> Unit
 
 pub fn[FS : FileSystem] resolve_generate_trusted_flags(GenerateFlags, FS, Stdio) -> GenerateFlags

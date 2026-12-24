@@ -400,3 +400,65 @@ test "ADR-017 citation gate code category and ratio parser" {
   assert_true(@session.parse_citation_ratio_bps("abc") == None)
   assert_true(@session.parse_citation_ratio_bps("") == None)
 }
+
+///|
+test "documentation signal page under tests is not also listed as excluded" {
+  // Regression: `tests/go.mod` (like etcd) is skipped by package recognition
+  // and therefore listed in `skipped_package_manifests`, while the Testing
+  // documentation signal creates a page whose package_root is `tests`. The
+  // scope manifest must keep selected and excluded disjoint instead of failing
+  // with "package both selected and excluded: tests".
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "moon.mod.json",
+      content: @encoding/utf8.encode(
+        "{\"name\": \"scope-demo\", \"version\": \"0.1.0\"}\n",
+      ).to_array(),
+    },
+    @spi.FakeFile::{
+      path: "README.md",
+      content: @encoding/utf8.encode("# Demo\n\nBody.\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "tests/package.json",
+      content: @encoding/utf8.encode("{}\n").to_array(),
+    },
+    @spi.FakeFile::{
+      path: "fixtures/demo/package.json",
+      content: @encoding/utf8.encode("{}\n").to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = LjCompatModel::make(
+    @spi.RecordingModelProvider::make(model_caps(), [
+      model_resp("# Overview\n\nbody"),
+      model_resp("# Testing\n\nbody"),
+      model_resp("# Extra\n\nbody"),
+    ]),
+  )
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let cfg = @session.SessionConfig::make("model-x", "provider-x", "en")
+  let session = @session.Session::open(cfg, git, model, embedding)
+  let opts = base_opts("run-tests-signal-scope")
+  let report = must(session.generate(opts, rc()), "generate ok")
+  let artifacts = match @session.coverage_artifacts(opts, report) {
+    Ok(a) => a
+    Err(e) => abort("coverage artifacts: " + e.message())
+  }
+  let scope_json = @session.coverage_artifacts_scope_json(artifacts)
+  assert_true(
+    scope_json.contains("\"selected_packages\":[\".\",\"tests\"]"),
+    msg="tests signal page is selected: " + scope_json,
+  )
+  assert_true(
+    !scope_json.contains("\"package\":\"tests\",\"reason\""),
+    msg="tests is not also listed as excluded: " + scope_json,
+  )
+  assert_true(
+    scope_json.contains(
+      "{\"package\":\"fixtures/demo\",\"reason\":\"test/fixture/archive directory excluded from package recognition\"}",
+    ),
+    msg="skipped fixture manifest is still excluded: " + scope_json,
+  )
+  session.close()
+}

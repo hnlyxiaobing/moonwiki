@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.14（受控基线，替代 v2.13） |
+| 文档版本 | v2.15（受控基线，替代 v2.14） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
-| 日期 | 2026-12-22 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.14 |
-| 适用版本 | v0.1 当前基线，兼顾 v0.2–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证） |
+| 日期 | 2026-12-23 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.15 |
+| 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
+| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -207,7 +207,7 @@ src/
 - **两阶段摘要（ADR-018）**：Architecture/Overview 槽位保留已接受 module 页的围栏结构化摘要输入与 DAG 依赖；移除摘要需独立实验与质量评测。
 - **输入压缩、缓存与度量**：hybrid 提示 fenced 证据有界（12 项/16,000 字符，白名单仅展示 id）；页面级模型缓存沿用（完整 messages identity）；确定性编译缓存独立内容键+严格记录+损坏 warning miss 重编译，`--no-cache` 同时关闭两套缓存；槽位级缓存/增量槽位复用因 `--scope changed` 依赖映射限制未启用；report additive `generation`（含确定性块占比 `deterministic_fact_ratio_bps`）与 `pages[].slot_fallback`（仅非 llm，不入 report_hash）；state additive `generator`/`slot_schema_version`（仅非 llm）。
 - **P0/P1 性能落地**：P0 已落地共享物化（additive session 入口复用 chunks/BM25、内存上界与回退、索引字节一致）、context 索引化/profile 驱动优化、字节等价发布写入跳过（保留人工修改检测/hash/`--force`）；所有优化有字节/错误码/顺序等价性与规模回归测试，禁止无 profile 的全面改写。
-- **评测与阶段**：Phase 0–5 已离线完成（固定夹具、`src/eval --mode perf` / `deterministic-shadow` / `generator-ab`、离线回归守卫）；评测分层/指标/预注册默认切换条件/风险见设计 §5.13；真实模型运行需授权+预算上限+ledger 追加；ADR-035 已执行预注册真实评测（36 样本）但关键门槛失败/未验证，默认仍 `llm`（证据见 project-status §4/§6）；所有质量/性能/成本目标未实测或未验证前均 `unverified`。
+- **评测与阶段**：Phase 0–5 已离线完成（固定夹具、`src/eval --mode perf` / `deterministic-shadow` / `generator-ab`、离线回归守卫）；评测分层/指标/预注册默认切换条件/风险见设计 §5.13；真实模型运行需授权+预算上限+ledger 追加；ADR-035 已执行预注册真实评测（36 样本）但关键门槛失败/未验证，默认仍 `llm`（证据见 project-status §4/§6）；2026-12-23 授权 Phase 2 已执行 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL，严格目标多项未达（详见 project-status §4/§6 与 v0.1-acceptance-matrix §6）；未测或未达目标仍标 `unverified`/失败。
 
 ---
 
@@ -526,9 +526,9 @@ flowchart LR
 
 | 维度 | 指标 | 口径/门禁 | 当前状态 |
 |---|---|---|---|
-| 质量 | CodeWikiBench 风格分 | 固定 rubric、judge、commit、配置；M 档 ≥70，报告中位数与方差 | L3 评测工具存在；真实模型未测（`unverified`） |
+| 质量 | CodeWikiBench 风格分 | 固定 rubric、judge、commit、配置；M 档 ≥70，报告中位数与方差 | 2026-12-23 真实 judge S/M/L 78.75/74.17/76.59（抽样 runs=3 方差 0）；人工抽样/repowiki 对比 `unverified` |
 | 引用 | 定位有效率 | 路径、行号、快照、证据 ID 均有效；目标 100% | 渲染引用审计已实现（4 类 `citation_*`） |
-| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | L3 评测工具存在；真实结果 `unverified` |
+| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；人工抽样未执行（`unverified`） |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
 | 覆盖 | 全仓/范围内图分析率 | `graph_analyzed / eligible_*` | **未按独立指标输出**（见 project-status 待决） |
 | 覆盖 | 代码文件覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
@@ -555,7 +555,7 @@ flowchart LR
 
 - 变更 ≤5% 的 update ≤2 分钟；无变化按 §6.2 严格定义 0 次生成调用。
 - 每次发布候选执行：固定仓库/commit/干净或脏工作区/硬件/OS/网络/模型配置；与可运行基线使用同一代码快照和可比模型配置；冷/暖缓存分开，报告样本数/p50/p95/失败率/方差；核心链路相对门禁为“质量不下降前提下延迟和估算成本不劣于同口径基线中位数”；公开数据不足时结论为 `unverified`。
-- **当前状态**：真实 3 仓库基准、repowiki 同口径对比和人工抽样尚未执行；`project-status.md` §6 将其列为 `unverified`。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
+- **当前状态**：2026-12-23 已完成授权 Phase 2 的 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL；严格目标多项未达（墙钟、M/L 页数、M strict validate、覆盖率、L exit 4），repowiki 同口径对比与人工抽样仍未执行，`project-status.md` §6 将其列为 `unverified`。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
 
 ### 8.4 分层测试
 
@@ -563,8 +563,8 @@ flowchart LR
 |---|---|---|
 | L0 | schema、路径、配置信任域、BM25、IR、Mermaid、安全 AST、退出码 | 每次提交；已接入 gate |
 | L1 | 固定模型回放、计划/索引确定性、增量、预算、崩溃恢复、并发锁 | 每次提交/每日；已接入 gate（离线） |
-| L2 | 真实 provider 的 S/M/L 端到端、企业代理和 CA、资源与性能 | 每夜/发布前；**未验证/需授权** |
-| L3 | rubric judge、断言支持度、人工抽样、同口径基线 | 里程碑/发布前；工具存在，真实校准未完成 |
+| L2 | 真实 provider 的 S/M/L 端到端、企业代理和 CA、资源与性能 | 2026-12-23 已执行 S/M/L 单样本（多项未达）；企业代理/CA、真实私有远端、真实故障矩阵未验证 |
+| L3 | rubric judge、断言支持度、人工抽样、同口径基线 | 2026-12-23 已完成 S/M/L 抽样 judge；人工抽样/同口径基线与 repowiki 对比未完成 |
 | L4 | kill、磁盘满、429/5xx、畸形响应、恶意仓库、路径/缓存攻击 | 发布前及安全变更后；离线夹具与基准已接入 gate；真实故障/网络未验证 |
 
 评测工具只通过公共 `Session` 注入 Recording/Replay Provider 和事件 sink，或在进程外捕获 CLI `--json`；生产代码不读取评测专用环境变量，也不提供通用指标插件。
@@ -629,7 +629,7 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：v0.1 发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | 离线交付物/0.1.9 mooncakes 与三平台 GitHub Release 已发布（2026-12-21，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`，release.yml run 50858414020）；**验收门禁未闭环**：真实 3 仓库基准/质量报告未执行；当前源码含未发布的 ADR-032/033 Phase 0–5 离线实现（默认仍 llm），真实基准仍未验证 |
+| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.2.0 mooncakes 与三平台 GitHub Release 已发布（2026-12-23；上一版 v0.1.9 于 2026-12-21 发布，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；**严格验收未全部达标**：2026-12-23 Phase 2 单样本已执行但 S/M/L 墙钟、M/L 页数、M strict validate 与覆盖率等未达，repowiki 对比/人工抽样/企业网络未验证（见 project-status §4/§6 与 v0.1-acceptance-matrix §6） |
 | M5：后续演进 | VS Code 插件、可选 embedding、更多 provider、解析增强；再评估 MCP/多仓库 | 未开始（仅部分适配器脚手架） |
 
 ---
@@ -650,7 +650,7 @@ flowchart LR
 | BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；embedding/向量混合检索 v0.2（生成器 hybrid 模式已离线实现，ADR-033） |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
-| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.1.9 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify 通过），macOS arm64 本地人工复核待做 |
+| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify），macOS arm64 本地人工复核待做 |
 | 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified` |
 | VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 未实现（v0.2） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |

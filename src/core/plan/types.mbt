@@ -451,12 +451,20 @@ pub struct PlanResult {
   included_count : Int32
   total_tokens : Int64
   total_cost_cents : Int64
+  token_or_cost_capped : Bool
 }
 
 ///|
 /// Whether the run filled the budget or partially shrank.
 pub fn PlanResult::outcome(self : PlanResult) -> PlanOutcome {
   self.outcome
+}
+
+///|
+/// Whether token or cost budget caps (never a page-count-only cap) caused
+/// planning shrink or immune-set overflow.
+pub fn PlanResult::token_or_cost_capped(self : PlanResult) -> Bool {
+  self.token_or_cost_capped
 }
 
 ///|

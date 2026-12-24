@@ -60,6 +60,7 @@ fn plan_with_selection(
       included_count: 0,
       total_tokens: 0,
       total_cost_cents: 0,
+      token_or_cost_capped: false,
     }
   }
   if snapshot.entry_count() == 0 {
@@ -69,6 +70,7 @@ fn plan_with_selection(
       included_count: 0,
       total_tokens: 0,
       total_cost_cents: 0,
+      token_or_cost_capped: false,
     }
   }
 
@@ -308,19 +310,21 @@ fn plan_with_selection(
   )
 
   // Step 7: monotonic shrink against budget.
-  let (first_shrunk, first_reason) = shrink(sorted_pages, sorted_depths, budget)
+  let (first_shrunk, first_reason, first_tc_capped) = shrink_detailed(
+    sorted_pages, sorted_depths, budget,
+  )
   // Step 7a: ADR-015 other-modules index page. When shrinking/scope/depth
   // excluded recognised product packages, add exactly one synthetic Index
   // page (priority 0, immune to shrink) and re-shrink so it fits the budget
   // without displacing Architecture/Entry pages. If the page cap cannot fit
   // even the immune pages plus the index, the page is omitted explicitly
   // (scope_contraction_warnings reports the omission).
-  let (shrunk_raw, shrink_reason) = match
+  let (shrunk_raw, shrink_reason, shrink_tc_capped) = match
     attach_other_modules_index(
       first_shrunk, first_reason, sorted_pages, sorted_depths, budget, prc,
     ) {
     Some(value) => value
-    None => (first_shrunk, first_reason)
+    None => (first_shrunk, first_reason, first_tc_capped)
   }
   // Step 7b: populate the documentation tree (L1-3/L1-4): parent/children
   // links over included pages, path-style tree ids and deterministic order.
@@ -349,6 +353,7 @@ fn plan_with_selection(
     included_count: included,
     total_tokens,
     total_cost_cents: total_cost,
+    token_or_cost_capped: first_tc_capped || shrink_tc_capped,
   }
 }
 
@@ -716,7 +721,7 @@ fn attach_other_modules_index(
   base_depths : Array[Int32],
   budget : BudgetLimit,
   price_per_1k : Double,
-) -> (Array[PagePlan], String?)? {
+) -> (Array[PagePlan], String?, Bool)? {
   let listed = excluded_product_roots_in_pages(first_shrunk)
   if listed.length() == 0 {
     return None
@@ -742,7 +747,7 @@ fn attach_other_modules_index(
   let (sorted_pages, sorted_depths) = sort_pages_with_depths(
     combined_pages, combined_depths,
   )
-  let (second_shrunk, second_reason) = shrink(
+  let (second_shrunk, second_reason, second_tc_capped) = shrink_detailed(
     sorted_pages, sorted_depths, budget,
   )
   let listed_final = excluded_product_roots_in_pages(second_shrunk)
@@ -750,7 +755,7 @@ fn attach_other_modules_index(
     second_shrunk, listed_final,
   )
   let _ = first_reason
-  Some((with_reason, second_reason))
+  Some((with_reason, second_reason, second_tc_capped))
 }
 
 ///|

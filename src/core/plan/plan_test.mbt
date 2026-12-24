@@ -165,6 +165,76 @@ test "plan: extreme page-count cap triggers shrinking" {
     result.included_count() <= 1,
     msg="at most 1 page included, got " + result.included_count().to_string(),
   )
+  assert_true(
+    !result.token_or_cost_capped(),
+    msg="page-count-only cap shrink is not a token/cost budget cap",
+  )
+  assert_false(
+    @plan.plan(
+      @plan.PlanInput::make(
+        snap,
+        graph,
+        @plan.ScopePolicy::Auto,
+        @plan.BudgetLimit::default(),
+        "m",
+      ),
+      4.0,
+      0.002,
+    ).token_or_cost_capped(),
+  )
+}
+
+///|
+test "plan: token_or_cost_capped distinguishes token/cost shrink from page-count" {
+  let snap = test_snapshot([
+    ("pkg-a/main.mbt", 10000),
+    ("pkg-b/lib.mbt", 10000),
+    ("pkg-c/util.mbt", 10000),
+  ])
+  let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
+  let token_capped = @plan.plan(
+    @plan.PlanInput::make(
+      snap,
+      graph,
+      @plan.ScopePolicy::Auto,
+      @plan.BudgetLimit::make(2000L, 0, 0),
+      "m",
+    ),
+    4.0,
+    0.002,
+  )
+  assert_true(
+    token_capped.token_or_cost_capped(),
+    msg="token cap shrink sets token_or_cost_capped",
+  )
+  let cost_capped = @plan.plan(
+    @plan.PlanInput::make(
+      snap,
+      graph,
+      @plan.ScopePolicy::Auto,
+      @plan.BudgetLimit::make(0L, 1, 0),
+      "m",
+    ),
+    4.0,
+    0.1,
+  )
+  assert_true(
+    cost_capped.token_or_cost_capped(),
+    msg="cost cap shrink sets token_or_cost_capped",
+  )
+  // Immune-set overflow: only page-count cap -> false even if immune overflow.
+  let immune_pages_cap = @plan.plan(
+    @plan.PlanInput::make(
+      test_snapshot([("main.mbt", 100), ("src/main.mbt", 100)]),
+      test_graph([""]),
+      @plan.ScopePolicy::Auto,
+      @plan.BudgetLimit::make(0L, 0, 0),
+      "m",
+    ),
+    4.0,
+    0.002,
+  )
+  assert_true(immune_pages_cap.token_or_cost_capped() == false)
 }
 
 ///|

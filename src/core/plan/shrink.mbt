@@ -96,6 +96,14 @@ fn compare_for_shrink(
 }
 
 ///|
+fn is_token_or_cost_exceeded(exceeded : BudgetExceeded?) -> Bool {
+  match exceeded {
+    Some(Tokens) | Some(Cost) => true
+    _ => false
+  }
+}
+
+///|
 /// Given the full set of candidate pages in deterministic order plus
 /// the BFS depth for each, remove pages monotonically until all active
 /// budget caps are satisfied.
@@ -109,11 +117,25 @@ pub fn shrink(
   depths : Array[Int32],
   budget : BudgetLimit,
 ) -> (Array[PagePlan], String?) {
+  let (result, reason, _) = shrink_detailed(pages, depths, budget)
+  (result, reason)
+}
+
+///|
+/// Like `shrink`, also reporting whether a token or cost budget cap was
+/// violated at any point (including immune-set overflow), as distinct from
+/// a page-count-only budget contraction. Never derived from reason strings.
+fn shrink_detailed(
+  pages : Array[PagePlan],
+  depths : Array[Int32],
+  budget : BudgetLimit,
+) -> (Array[PagePlan], String?, Bool) {
   let (t0, c0, n0) = included_totals(pages)
   let exceeded = budget_violated(t0, c0, n0, budget)
   if exceeded == None {
-    return (pages, None)
+    return (pages, None, false)
   }
+  let mut token_or_cost_capped = is_token_or_cost_exceeded(exceeded)
   // Collect shrinkable indices: must be both low-priority AND currently
   // included. Scope-excluded pages never enter this set — shrinking
   // operates only on pages that made it past scope filtering.
@@ -134,7 +156,7 @@ pub fn shrink(
       Some(Pages) => "entry + architecture pages exceed page-count budget"
       None => ""
     }
-    return (pages, Some(reason))
+    return (pages, Some(reason), token_or_cost_capped)
   }
   // Sort shrinkable indices by removal order.
   shrinkable.sort_by(fn(a : Int32, b : Int32) -> Int32 {
@@ -159,6 +181,9 @@ pub fn shrink(
       None => break
       Some(kind) => {
         removed[idx] = true
+        if is_token_or_cost_exceeded(Some(kind)) {
+          token_or_cost_capped = true
+        }
         match kind {
           Tokens =>
             reason_text = Some(
@@ -205,7 +230,7 @@ pub fn shrink(
     }
     k = k + 1
   }
-  (result, reason_text)
+  (result, reason_text, token_or_cost_capped)
 }
 
 ///|

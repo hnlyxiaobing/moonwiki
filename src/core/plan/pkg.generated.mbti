@@ -310,10 +310,12 @@ pub struct PlanResult {
   included_count : Int32
   total_tokens : Int64
   total_cost_cents : Int64
+  token_or_cost_capped : Bool
 }
 pub fn PlanResult::included_count(Self) -> Int32
 pub fn PlanResult::outcome(Self) -> PlanOutcome
 pub fn PlanResult::pages(Self) -> ArrayView[PagePlan]
+pub fn PlanResult::token_or_cost_capped(Self) -> Bool
 pub fn PlanResult::total_cost_cents(Self) -> Int64
 pub fn PlanResult::total_tokens(Self) -> Int64
 

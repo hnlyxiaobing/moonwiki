@@ -13,14 +13,17 @@
 - [user_config.mbt](file://src/cli/user_config.mbt)
 - [progress.mbt](file://src/cli/progress.mbt)
 - [warnings.mbt](file://src/cli/warnings.mbt)
+- [persist.mbt](file://src/cli/persist.mbt)
 - [output_format.mbt](file://src/core/document/output_format.mbt)
 - [generate.mbt](file://src/app/usecases/generate.mbt)
 - [update.mbt](file://src/app/usecases/update.mbt)
+- [eval_main.mbt](file://src/eval/main.mbt)
+- [eval_judge.mbt](file://src/eval/judge.mbt)
 </cite>
 
 ## 更新摘要
 
-本次更新把 ADR-022 的行为变化纳入现有参考：`generate` 与 `update` 新增 `--strict-quality` 标志；自动页数上限收缩和 `--dry-run` 预览不再返回退出码 4，只有显式 `--max-pages <n>` 且未传 `--allow-partial` 的收缩才返回 4；用户级可信配置新增 `model.max_output_tokens`（256..16384），用于声明 provider 真实输出能力并影响契约驱动的单页输出预算。
+本次更新把已合并的仓库清单策略、索引重建状态持久化与离线评测输出上限变化纳入现有参考：`validate` 与 `search` 现在通过 `build_repo_inventory_policy` 读取 `.moonwiki.toml` 中的 `include`、`exclude`、`max_files`、`max_size_mib`，并只收窄内置限制；`index rebuild` 与生成流程共享同一套工作区状态读取、协议门控与发布事务路径；L3 judge 响应 token 上限从 512 提升到 2048，新增 `--fixture-file` 支持在 `rubric` 与 `support` 模式下加载真实页面 JSON，但必须配合 `--live`。
 
 ## 目录
 
@@ -71,6 +74,7 @@ Commands --> UserConfig["用户配置<br/>user_config.mbt"]
 Commands --> ExitCodes["退出码映射<br/>exit_codes.mbt"]
 Commands --> Progress["人类进度渲染<br/>progress.mbt"]
 Commands --> Warnings["警告过滤与输出<br/>warnings.mbt"]
+Commands --> Persist["持久化与发布事务<br/>persist.mbt"]
 ProjectConfig --> TrustDomain["信任域白名单<br/>api/session"]
 UserConfig --> TrustDomain
 Session --> Core["核心领域逻辑<br/>core/*"]
@@ -87,6 +91,7 @@ Core --> OutputFormat["页面输出协议<br/>document/output_format.mbt"]
 - [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
 - [progress.mbt:200-258](file://src/cli/progress.mbt#L200-L258)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
+- [persist.mbt:1-25](file://src/cli/persist.mbt#L1-L25)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 
 ### 入口流程
@@ -174,15 +179,21 @@ Doctor --> MapExit
 - 在 `build_generate_options_for_source` 中调用 `@session.with_output_format(opts, f.output_format)`，把 `json` 或 `markdown` 字符串转换为 `OutputFormat`；未知取值返回 `ArgError`，最终映射为退出码 2。
 - 在 `generate_flags_of_update` 中把 `UpdateFlags.output_format` 透传到内部 `GenerateFlags`，使增量更新与初始生成的输出协议保持一致。
 - 在 `print_usage` 中输出 `--output-format <json>` 提示，说明默认协议为 `json`，而 Markdown 仅作为 PageJson 的渲染产物存在，不再作为独立输出协议。
+- 提供 `build_repo_inventory_policy`，让 `validate` 与 `search` 像 `generate` 与 `update` 一样加载 `.moonwiki.toml` 的可信过滤清单，只收窄 `include`、`exclude`、`max_files` 与 `max_size_mib`。
+- 把 `CLI_VERSION` 提升为 `0.2.0`，与 `moon.mod` 及 release 流水线保持一致。
 
 **本节来源**
 - [commands.mbt:1-10](file://src/cli/commands.mbt#L1-L10)
+- [commands.mbt:230-230](file://src/cli/commands.mbt#L230-L230)
+- [commands.mbt:333-359](file://src/cli/commands.mbt#L333-L359)
 - [commands.mbt:119-123](file://src/cli/commands.mbt#L119-L123)
 - [commands.mbt:173-178](file://src/cli/commands.mbt#L173-L178)
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:1000-1040](file://src/cli/commands.mbt#L1000-L1040)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
 - [commands.mbt:1149-1195](file://src/cli/commands.mbt#L1149-L1195)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
 
 ### 页面输出协议层
 
@@ -300,6 +311,7 @@ sensitive scan: 42 findings sanitized (high_entropy_string=40, access_token=2)
 - [project_config.mbt:267-363](file://src/cli/project_config.mbt#L267-L363)
 - [project_config.mbt:534-621](file://src/cli/project_config.mbt#L534-L621)
 - [project_config.mbt:683-788](file://src/cli/project_config.mbt#L683-L788)
+- [project_config.mbt:716-732](file://src/cli/project_config.mbt#L716-L732)
 
 #### 用户级配置
 
@@ -378,6 +390,7 @@ participant Cmd as "commands.mbt"
 participant Format as "OutputFormat"
 participant Progress as "progress.mbt"
 participant Warnings as "warnings.mbt"
+participant Persist as "persist.mbt"
 participant Session as "api/session"
 participant Core as "core/*"
 participant Platform as "platform/*"
@@ -388,16 +401,16 @@ Args-->>Main : "Command.Generate(flags with output_format)"
 Main->>Cmd : "run_generate_defaulted(flags, io)"
 Cmd->>Format : "with_output_format(opts, flags.output_format)"
 Format-->>Cmd : "PageJson 或 Markdown"
-Cmd->>Progress : "make_human_control 或 JsonProgressSink"
-Cmd->>Session : "generate(options, run_control)"
+Cmd->>Persist : "run_generate_persist_at(...)"
+Persist->>Session : "generate(options, run_control)"
 Session->>Core : "规划、索引、上下文打包、生成"
 Core->>Platform : "Git、模型、嵌入、文件系统"
 Platform-->>Core : "快照、响应、文件"
 Core-->>Session : "GenerationReport"
-Session-->>Cmd : "report"
-Cmd->>Warnings : "visible_warnings + emit_warnings"
-Cmd->>Progress : "status 通道里程碑行"
-Cmd->>Exit : "classify_generate_outcome(report)"
+Session-->>Persist : "report + artifacts"
+Persist->>Warnings : "visible_warnings + emit_warnings"
+Persist->>Progress : "status 通道里程碑行"
+Persist->>Exit : "classify_generate_outcome(report)"
 Exit-->>Main : "退出码"
 Main-->>Shell : "NDJSON 或人类可读摘要"
 ```
@@ -407,6 +420,10 @@ Main-->>Shell : "NDJSON 或人类可读摘要"
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [persist.mbt:349-387](file://src/cli/persist.mbt#L349-L387)
+- [persist.mbt:394-431](file://src/cli/persist.mbt#L394-L431)
+- [persist.mbt:494-535](file://src/cli/persist.mbt#L494-L535)
+- [persist.mbt:557-794](file://src/cli/persist.mbt#L557-L794)
 - [output_format.mbt:17-47](file://src/core/document/output_format.mbt#L17-L47)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
@@ -416,7 +433,7 @@ Main-->>Shell : "NDJSON 或人类可读摘要"
 
 ### `mw version`
 
-打印 MoonWiki CLI 版本。当前实现中版本常量位于命令调度层。
+打印 MoonWiki CLI 版本。当前实现中版本常量位于命令调度层，已随 v0.2.0 发布同步。
 
 | 项目 | 值 |
 | --- | --- |
@@ -432,6 +449,7 @@ Main-->>Shell : "NDJSON 或人类可读摘要"
 - [main.mbt:32-36](file://src/cli/main.mbt#L32-L36)
 - [args.mbt:276-279](file://src/cli/args.mbt#L276-L279)
 - [commands.mbt:1144-1146](file://src/cli/commands.mbt#L1144-L1146)
+- [commands.mbt:230-230](file://src/cli/commands.mbt#L230-L230)
 
 ### `mw help`
 
@@ -543,6 +561,10 @@ mw generate <source> [标志]
 - `--output-format` 的未知取值会返回 `ArgError`，最终映射为退出码 2。
 - `--strict-quality` 把占位/空壳页、字数不足、逐章字数不足、来源数不足、图表数不足以及源码引用占比低于 `--min-source-citation-ratio` 的质量问题从告警升级为阻断发布，返回退出码 6。
 - 自动页数上限触发的规划收缩不再返回退出码 4；只有显式 `--max-pages <n>` 导致的收缩且未传 `--allow-partial` 时才返回 4。
+- 实际发布路径由 `persist.mbt` 负责：先恢复中断的工作区事务，再读取 `.moonwiki/state.json`，执行协议门控，构建 wiki、`SUMMARY.md`、`report.json`、`coverage.*`、`.moonwiki/scope.json` 与 BM25 索引，最后通过 `publish_artifacts_seam` 原子写入。
+- 如果上一次状态使用了已退役的 `prompt_version`，且未传 `--force`，会拒绝继续携带手动编辑；`--force` 会重新生成全部页面。
+- 非 dry-run 生成会把 `pricing_source` 与 `pricing_updated_at` 附加到 `report.json`，前提是价格表中存在该模型的定价行。
+- 所有页面都因模型失败时，原本成功的 outcome 会被升级为 exit 7。
 
 #### 产物
 
@@ -589,6 +611,12 @@ mw generate <source> [标志]
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
 - [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [persist.mbt:349-387](file://src/cli/persist.mbt#L349-L387)
+- [persist.mbt:394-431](file://src/cli/persist.mbt#L394-L431)
+- [persist.mbt:494-535](file://src/cli/persist.mbt#L494-L535)
+- [persist.mbt:557-794](file://src/cli/persist.mbt#L557-L794)
+- [persist.mbt:191-243](file://src/cli/persist.mbt#L191-L243)
+- [persist.mbt:249-279](file://src/cli/persist.mbt#L249-L279)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
@@ -698,9 +726,13 @@ mw update [path] [标志]
 
 校验失败时返回退出码 6，并在标准错误输出错误信息。JSON 模式适合在 CI 中做自动化判定。
 
+**更新** `validate` 现在通过 `build_repo_inventory_policy` 读取 `.moonwiki.toml` 中的 `repository.include`、`repository.exclude`、`repository.max_files` 与 `repository.max_size_mib`，并只收窄内置清单限制；随后通过 `session.rebuild_index` 重建零模型快照，再对 wiki 页面执行 frontmatter、links、mermaid、citation audit 与源码引用占比检查。
+
 **本节来源**
 - [main.mbt:44-44](file://src/cli/main.mbt#L44-L44)
 - [args.mbt:154-165](file://src/cli/args.mbt#L154-L165)
+- [commands.mbt:2500-2699](file://src/cli/commands.mbt#L2500-L2699)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
 - [exit_codes.mbt:130-141](file://src/cli/exit_codes.mbt#L130-L141)
 - [README.md:157-167](file://README.md#L157-L167)
 
@@ -717,9 +749,13 @@ mw update [path] [标志]
 | 成功退出码 | 0 |
 | 失败退出码 | 2、3、8 |
 
+**更新** `search` 现在通过 `build_repo_inventory_policy` 加载 `.moonwiki.toml` 的可信过滤清单，使 `include`、`exclude`、`max_files` 与 `max_size_mib` 对 BM25 搜索生效；它仍然保持零模型、零网络。
+
 **本节来源**
 - [args.mbt:167-177](file://src/cli/args.mbt#L167-L177)
 - [main.mbt:45-45](file://src/cli/main.mbt#L45-L45)
+- [commands.mbt:2268-2375](file://src/cli/commands.mbt#L2268-L2375)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
 - [README.md:157-167](file://README.md#L157-L167)
 - [README.md:210-219](file://README.md#L210-L219)
 
@@ -737,9 +773,13 @@ mw update [path] [标志]
 
 `--embed` 在当前版本中作为 v0.2 特性被拒绝，而不是静默忽略。
 
+**更新** `index rebuild` 与 `generate` 共享 `persist.mbt` 中的工作区恢复、状态读取、协议门控与发布事务路径；损坏的 `.moonwiki/state.json` 会阻止后续工作，而不是静默覆盖。
+
 **本节来源**
 - [args.mbt:179-191](file://src/cli/args.mbt#L179-L191)
 - [main.mbt:46-46](file://src/cli/main.mbt#L46-L46)
+- [persist.mbt:111-131](file://src/cli/persist.mbt#L111-L131)
+- [persist.mbt:191-243](file://src/cli/persist.mbt#L191-L243)
 - [README.md:157-167](file://README.md#L157-L167)
 
 ### `mw config get/set/list`
@@ -790,6 +830,50 @@ mw update [path] [标志]
 - [main.mbt:48-48](file://src/cli/main.mbt#L48-L48)
 - [README.md:157-167](file://README.md#L157-L167)
 
+### 离线评测命令 `moonwiki-eval`
+
+`moonwiki-eval` 是独立的离线评测二进制，负责 recording、replay、L3 rubric/support/localization、benchmark、perf、deterministic-shadow 与 generator-ab 模式。
+
+| 项目 | 值 |
+| --- | --- |
+| 语法 | `moonwiki-eval [--mode run|record|replay|rubric|support|localization|bench|perf|deterministic-shadow|generator-ab] [--fixture NAME] [--fixture-file PATH] [--replay-file PATH] [--runs N] [--live] [--provider NAME] [--model NAME] [--base-url URL] [--token-env NAME] [--timeout-ms N] [--json]` |
+| 必需参数 | 无；不同 mode 有不同必填标志 |
+| 可选标志 | 见下表 |
+| 成功退出码 | 0 |
+| 失败退出码 | 1、2 |
+
+#### 重要标志
+
+| 标志 | 说明 |
+| --- | --- |
+| `--mode` | 评测模式；默认 `run` |
+| `--fixture` | 内置 fixture 名称；`rubric` 默认 `rubric-calibration`，`support` 与 `localization` 默认 `support-full` |
+| `--fixture-file` | 真实页面 JSON 路径；仅 `rubric` 与 `support` 模式支持，且必须配合 `--live` |
+| `--replay-file` | replay 模式必需的录制文件 |
+| `--runs` | rubric 模式每页 judge 次数，默认 3，取值 1..100 |
+| `--live` | 使用真实 provider 执行 L3 judge；offline tests 与 CI 不使用 |
+| `--provider` | live 模式的 provider 名称，默认 `openai-compatible` |
+| `--model` | live 模式 judge 模型 |
+| `--base-url` | live 模式模型 API 地址 |
+| `--token-env` | 持有凭据的环境变量名 |
+| `--timeout-ms` | live 请求超时毫秒，默认 300000，取值 1..3600000 |
+| `--json` | 报告模式始终输出机器可读 JSON |
+
+#### Judge 输出上限
+
+L3 rubric judge 请求的 `max_output_tokens` 已提升到 2048。judge 输出仍被严格解析为 `{ dimensions, rationale }`，未知字段、缺失维度、非整数等级或越界等级都会返回 `JudgeError`，不会把意外输出记为零分。
+
+**本节来源**
+- [eval_main.mbt:1-101](file://src/eval/main.mbt#L1-L101)
+- [eval_main.mbt:117-285](file://src/eval/main.mbt#L117-L285)
+- [eval_main.mbt:323-505](file://src/eval/main.mbt#L323-L505)
+- [eval_main.mbt:515-546](file://src/eval/main.mbt#L515-L546)
+- [eval_judge.mbt:22-126](file://src/eval/judge.mbt#L22-L126)
+- [eval_judge.mbt:281-319](file://src/eval/judge.mbt#L281-L319)
+- [eval_judge.mbt:325-416](file://src/eval/judge.mbt#L325-L416)
+- [eval_judge.mbt:448-618](file://src/eval/judge.mbt#L448-L618)
+- [eval_judge.mbt:733-800](file://src/eval/judge.mbt#L733-L800)
+
 ## 依赖关系分析
 
 ```mermaid
@@ -801,6 +885,7 @@ Commands --> ProjectConfig["project_config.mbt"]
 Commands --> UserConfig["user_config.mbt"]
 Commands --> Progress["progress.mbt"]
 Commands --> Warnings["warnings.mbt"]
+Commands --> Persist["persist.mbt"]
 Commands --> OutputFormat["document/output_format.mbt"]
 ProjectConfig --> Session["api/session"]
 UserConfig --> Session
@@ -818,15 +903,20 @@ Session --> Platform["platform/*"]
 - [exit_codes.mbt:1-9](file://src/cli/exit_codes.mbt#L1-L9)
 - [progress.mbt:200-258](file://src/cli/progress.mbt#L200-L258)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
+- [persist.mbt:1-25](file://src/cli/persist.mbt#L1-L25)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 
-CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`platform` 交互。配置层通过信任域白名单与钳制逻辑保证仓库配置只能收窄系统限制，不能放宽。输出协议选择属于 CLI 与核心文档层的契约：`args.mbt` 负责词法解析，`commands.mbt` 负责传递，`core/document/output_format.mbt` 负责协议、schema 与状态版本，`progress.mbt` 与 `warnings.mbt` 属于展示层，不参与领域决策。
+CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`platform` 交互。配置层通过信任域白名单与钳制逻辑保证仓库配置只能收窄系统限制，不能放宽。输出协议选择属于 CLI 与核心文档层的契约：`args.mbt` 负责词法解析，`commands.mbt` 负责传递，`core/document/output_format.mbt` 负责协议、schema 与状态版本，`progress.mbt` 与 `warnings.mbt` 属于展示层，不参与领域决策。`validate` 与 `search` 现在通过 `build_repo_inventory_policy` 复用仓库清单收窄逻辑，`index rebuild` 与 `generate` 共享 `persist.mbt` 的事务与状态持久化路径。
 
 **本节来源**
 - [README.md:23-52](file://README.md#L23-L52)
 - [project_config.mbt:1-17](file://src/cli/project_config.mbt#L1-L17)
 - [user_config.mbt:1-18](file://src/cli/user_config.mbt#L1-L18)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
+- [commands.mbt:333-359](file://src/cli/commands.mbt#L333-L359)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
+- [persist.mbt:1-25](file://src/cli/persist.mbt#L1-L25)
 
 ## 性能与成本注意事项
 
@@ -847,6 +937,9 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - `--output-format json` 是默认且推荐的生产协议；它的 schema、state 版本与指纹与 `page-json@1+citation-render@1` 绑定，便于比较不同构建的产物。
 - 未知 provider 输出上限不再按 2048 硬上限猜测；可信用户配置中的 `model.max_output_tokens` 应反映 provider 真实能力。
 - 每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。
+- `validate` 与 `search` 现在读取 `.moonwiki.toml` 的 `include`、`exclude`、`max_files`、`max_size_mib`，但只能收窄内置限制。
+- `index rebuild` 与 `generate` 共享损坏状态保护、协议门控与发布事务；损坏的 `.moonwiki/state.json` 会停止命令，而不是静默覆盖。
+- `moonwiki-eval` 的 L3 rubric judge 输出上限为 2048 tokens；`--fixture-file` 只能在 `rubric` 或 `support` 模式中使用，并且必须配合 `--live`。
 
 **本节来源**
 - [commands.mbt:418-498](file://src/cli/commands.mbt#L418-L498)
@@ -854,6 +947,9 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
 - [commands.mbt:1104-1147](file://src/cli/commands.mbt#L1104-L1147)
+- [commands.mbt:333-359](file://src/cli/commands.mbt#L333-L359)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:1-18](file://src/cli/progress.mbt#L1-L18)
 - [progress.mbt:513-558](file://src/cli/progress.mbt#L513-L558)
@@ -861,6 +957,11 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [project_config.mbt:650-677](file://src/cli/project_config.mbt#L650-L677)
 - [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 - [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
+- [persist.mbt:111-131](file://src/cli/persist.mbt#L111-L131)
+- [persist.mbt:191-243](file://src/cli/persist.mbt#L191-L243)
+- [eval_main.mbt:70-99](file://src/eval/main.mbt#L70-L99)
+- [eval_main.mbt:250-265](file://src/eval/main.mbt#L250-L265)
+- [eval_judge.mbt:281-319](file://src/eval/judge.mbt#L281-L319)
 - [README.md:180-219](file://README.md#L180-L219)
 - [product-spec.md:286-314](file://docs/product-spec.md#L286-L314)
 - [operations-and-release.md:56-58](file://docs/operations-and-release.md#L56-L58)
@@ -871,7 +972,7 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 
 | 退出码 | 典型原因 | 建议操作 |
 | --- | --- | --- |
-| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、显式传入 `--output-format markdown`、写入敏感配置键、`model.max_output_tokens` 超出 256..16384 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `--output-format json`、修正用户级配置 |
+| 2 | 缺少 `<source>`、未知标志、`--max-cost` 缺少价格表、`--output-format` 取值非法、显式传入 `--output-format markdown`、写入敏感配置键、`model.max_output_tokens` 超出 256..16384、`--fixture-file` 未配合 `--live` 或使用了不支持的模式 | 检查参数、运行 `mw config pricing init`、改用 `--max-tokens`、使用 `--output-format json`、修正用户级配置 |
 | 3 | 网络不可达、权限不足、Token 缺失、无效 Git 源 | 检查 `--source-token-env`、代理、CA、SSH 与 HTTPS 凭据 |
 | 4 | 显式 `--max-pages <n>` 或仓库配置导致 Monorepo 规划收缩且未传 `--allow-partial` | 添加 `--allow-partial`、缩小范围，或改用 `--max-pages auto` |
 | 5 | 达到 token 或成本上限 | 提高 `--max-tokens`、`--max-cost`，或缩小范围 |
@@ -937,6 +1038,17 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - `mw config --user set model.max_output_tokens` 的值必须是 256..16384 的整数，否则返回退出码 2。
 - 仓库配置只能收窄内置限制；超出安全信封的值会被钳制并输出警告。
 - `model.max_output_tokens` 是可信能力声明，不应设置为远大于 provider 真实输出的值，否则契约驱动的单页预算可能超出模型实际响应容量。
+- `validate` 与 `search` 现在读取 `.moonwiki.toml` 的 `include`、`exclude`、`max_files`、`max_size_mib`；这些值不会放宽内置清单。
+- `index rebuild` 遇到损坏的 `.moonwiki/state.json` 会停止命令，而不是静默覆盖。
+
+### 离线评测排查
+
+| 现象 | 可能原因 | 建议操作 |
+| --- | --- | --- |
+| `--fixture-file` 报参数错误 | 未在 `rubric` 或 `support` 模式中使用，或未加 `--live` | 使用 `--mode rubric --fixture-file <path> --live` 或 `--mode support --fixture-file <path> --live` |
+| rubric 输出被截断 | judge 输出上限为 2048 tokens | 检查 prompt 长度与 judge 输出 schema；不要假设 judge 可以返回任意长度的 rationale |
+| offline rubric 与 live rubric 指纹不同 | live 模式使用 `live` revision，offline 模式使用录制脚本 | 分别比较离线校准结果与 measured_live 结果，不得混用 |
+| replay miss 或 script exhausted | judge fingerprint、sample count 或 fixture 发生变化 | 重新录制或更新 fixture，不要复用不匹配的 recording |
 
 **本节来源**
 - [exit_codes.mbt:31-99](file://src/cli/exit_codes.mbt#L31-L99)
@@ -945,6 +1057,9 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [commands.mbt:541-544](file://src/cli/commands.mbt#L541-L544)
 - [commands.mbt:732-841](file://src/cli/commands.mbt#L732-L841)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
+- [commands.mbt:333-359](file://src/cli/commands.mbt#L333-L359)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
 - [output_format.mbt:17-47](file://src/core/document/output_format.mbt#L17-L47)
 - [progress.mbt:513-558](file://src/cli/progress.mbt#L513-L558)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
@@ -952,45 +1067,34 @@ CLI 层不直接持有业务规则，而是通过 `api/session` 与 `core`、`pl
 - [user_config.mbt:410-433](file://src/cli/user_config.mbt#L410-L433)
 - [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
 - [project_config.mbt:428-470](file://src/cli/project_config.mbt#L428-L470)
+- [persist.mbt:111-131](file://src/cli/persist.mbt#L111-L131)
+- [persist.mbt:191-243](file://src/cli/persist.mbt#L191-L243)
+- [eval_main.mbt:250-265](file://src/eval/main.mbt#L250-L265)
+- [eval_judge.mbt:281-319](file://src/eval/judge.mbt#L281-L319)
 - [README.md:145-153](file://README.md#L145-L153)
 
 ## 结论
 
-MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、输出协议选择、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
+MoonWiki CLI 采用清晰的分层设计：`args.mbt` 负责参数解析，`commands.mbt` 负责命令调度与输出，`project_config.mbt` 与 `user_config.mbt` 负责可信配置，`exit_codes.mbt` 集中管理退出码，`persist.mbt` 负责生成与索引重建的持久化与发布事务。`generate` 与 `update` 支持 dry-run、token 与成本上限、Monorepo 范围控制、输出协议选择、JSON 输出与详细日志；`validate`、`search`、`index`、`config`、`doctor`、`version` 覆盖了文档质量、检索、索引、配置与环境自检。
 
-ADR-022 进一步收敛生成体验：
-
-- `--strict-quality` 把完整性软质量与源码引用占比门禁从告警升级为阻断发布，返回退出码 6。
-- 自动页数上限收缩不再返回退出码 4；只有显式 `--max-pages <n>` 且未传 `--allow-partial` 的收缩才返回 4。
-- `--dry-run` 预览始终返回退出码 0，除非参数或配置本身非法。
-- 用户级可信配置新增 `model.max_output_tokens`（256..16384），用于声明 provider 真实输出能力，并影响契约驱动的单页输出预算。
-- 未知 provider 输出上限不再按 2048 硬上限猜测，每页自适应恢复尝试同样计入运行 token 总量。
-
-`--output-format` 现在明确收敛到 PageJson-only 协议：默认 `json` 使用严格 PageIr JSON、schema 与 `page-json@1+citation-render@1` 状态指纹，并启用机器校验的引用检查；显式 `markdown` 不再作为独立输出协议，而是在 `generate` 与 `update` 中提前返回退出码 2。未知取值在 API 边界被拒绝，最终返回退出码 2。
-
-新增的进度与警告体系进一步分离了机器通道、人类通道与安全通道：
-
-- `--json` 输出稳定的 `run_finished` NDJSON 事件，包含 accepted、failed、partial、tokens、cost_cents、planned_pages、included_count 与过滤后的 warnings。
-- 人类可读状态通道通过 `Stdio.status` 输出 `generate.phase.start`、`generate.phase.done`、`page.start`、`page.done`、`page.failed`、`model.retry`、`model.failed` 等里程碑行。
-- `--no-progress` 可关闭人类可读状态行，但不影响警告、错误与 JSON 输出。
-- `visible_warnings` 与 `emit_sensitive_verbose_line` 确保敏感扫描明细不进入终端，仅以计数形式出现在 `--verbose` 输出与报告中。
-- `--output-format` 与 `--json` 是两个正交维度：前者决定页面生成协议与引用检查，后者决定 CLI 的标准输出格式。
-- 验证失败警告现在携带 `[category:code xN]` 后缀，便于脚本识别具体校验类别。
+`validate` 与 `search` 现在通过 `build_repo_inventory_policy` 读取 `.moonwiki.toml` 的 `include`、`exclude`、`max_files` 与 `max_size_mib`，并只收窄内置清单限制；`index rebuild` 与 `generate` 共享损坏状态保护、协议门控与发布事务；`CLI_VERSION` 已同步为 `0.2.0`。离线评测方面，L3 rubric judge 的 `max_output_tokens` 提升到 2048，`--fixture-file` 支持在 `rubric` 与 `support` 模式下加载真实页面 JSON，但必须配合 `--live`。
 
 对于生产环境，建议：
 
 1. 使用 `mw init` 初始化仓库配置与价格表模板。
 2. 通过 `mw config --user` 保存 provider、model、base_url、token 环境变量名与 `model.max_output_tokens`。
-3. 在 CI 中先用 `--dry-run` 验证计划与成本。
-4. 使用 `--max-tokens` 或 `--max-cost` 保护预算。
-5. 显式固定 `--output-format json`，避免默认值在未来发生破坏性变化。
-6. 用 `mw validate` 和 `--json` 接入自动化门禁。
-7. 根据退出码区分参数错误、仓库访问失败、范围收缩、预算耗尽、校验失败与模型失败。
-8. 在长时间运行的生成任务中，优先解析 `--json` 的 `run_finished` 事件；人类可读状态行更适合交互式调试。
-9. 使用 `--no-progress` 抑制终端刷屏，但仍保留 JSON 与警告通道。
-10. 不要把 `--output-format markdown` 用于任何流水线；它已退役，会立即返回退出码 2。
-11. 对完整性要求严格的流水线添加 `--strict-quality`，让字数、章节、来源与图表不足以及源码引用占比不足直接阻断发布。
-12. 在可信用户配置中设置 `model.max_output_tokens`，使契约驱动的单页输出预算与 provider 真实能力保持一致。
+3. 在 `.moonwiki.toml` 中只写入 `include`、`exclude`、`max_files`、`max_size_mib` 等安全键，并记住它们只能收窄内置限制。
+4. 在 CI 中先用 `--dry-run` 验证计划与成本。
+5. 使用 `--max-tokens` 或 `--max-cost` 保护预算。
+6. 显式固定 `--output-format json`，避免默认值在未来发生破坏性变化。
+7. 用 `mw validate` 和 `--json` 接入自动化门禁。
+8. 根据退出码区分参数错误、仓库访问失败、范围收缩、预算耗尽、校验失败与模型失败。
+9. 在长时间运行的生成任务中，优先解析 `--json` 的 `run_finished` 事件；人类可读状态行更适合交互式调试。
+10. 使用 `--no-progress` 抑制终端刷屏，但仍保留 JSON 与警告通道。
+11. 不要把 `--output-format markdown` 用于任何流水线；它已退役，会立即返回退出码 2。
+12. 对完整性要求严格的流水线添加 `--strict-quality`，让字数、章节、来源与图表不足以及源码引用占比不足直接阻断发布。
+13. 在可信用户配置中设置 `model.max_output_tokens`，使契约驱动的单页输出预算与 provider 真实能力保持一致。
+14. 使用 `moonwiki-eval` 评估 L3 质量时，注意 rubric judge 输出上限为 2048 tokens；`--fixture-file` 只能在 `rubric` 或 `support` 模式中使用，并且必须配合 `--live`。
 
 **本节来源**
 - [README.md:155-221](file://README.md#L155-L221)
@@ -999,11 +1103,19 @@ ADR-022 进一步收敛生成体验：
 - [commands.mbt:435-545](file://src/cli/commands.mbt#L435-L545)
 - [commands.mbt:1000-1040](file://src/cli/commands.mbt#L1000-L1040)
 - [commands.mbt:1095-1100](file://src/cli/commands.mbt#L1095-L1100)
+- [commands.mbt:333-359](file://src/cli/commands.mbt#L333-L359)
+- [commands.mbt:2286-2295](file://src/cli/commands.mbt#L2286-L2295)
+- [commands.mbt:2552-2561](file://src/cli/commands.mbt#L2552-L2561)
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:260-424](file://src/cli/progress.mbt#L260-L424)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
 - [exit_codes.mbt:121-154](file://src/cli/exit_codes.mbt#L121-L154)
 - [user_config.mbt:456-474](file://src/cli/user_config.mbt#L456-L474)
+- [persist.mbt:111-131](file://src/cli/persist.mbt#L111-L131)
+- [persist.mbt:191-243](file://src/cli/persist.mbt#L191-L243)
+- [eval_main.mbt:70-99](file://src/eval/main.mbt#L70-L99)
+- [eval_main.mbt:250-265](file://src/eval/main.mbt#L250-L265)
+- [eval_judge.mbt:281-319](file://src/eval/judge.mbt#L281-L319)
 
 ## 附录：常用命令序列
 
@@ -1092,6 +1204,14 @@ mw generate https://github.com/owner/repo --max-tokens 2000000 --output-format j
 echo $?
 ```
 
+### 离线 L3 评测
+
+```text
+moonwiki-eval --mode rubric --runs 3
+moonwiki-eval --mode rubric --fixture-file fixtures/page.json --live --provider openai-compatible --model gpt-4o-mini --base-url https://api.openai.com/v1 --token-env OPENAI_API_KEY
+moonwiki-eval --mode support --fixture-file fixtures/pages.json --live --provider openai-compatible --model gpt-4o-mini --base-url https://api.openai.com/v1 --token-env OPENAI_API_KEY
+```
+
 **本节来源**
 - [README.md:96-153](file://README.md#L96-L153)
 - [README.md:155-221](file://README.md#L155-L221)
@@ -1102,3 +1222,5 @@ echo $?
 - [output_format.mbt:1-55](file://src/core/document/output_format.mbt#L1-L55)
 - [progress.mbt:574-587](file://src/cli/progress.mbt#L574-L587)
 - [warnings.mbt:77-151](file://src/cli/warnings.mbt#L77-L151)
+- [eval_main.mbt:70-99](file://src/eval/main.mbt#L70-L99)
+- [eval_main.mbt:250-265](file://src/eval/main.mbt#L250-L265)

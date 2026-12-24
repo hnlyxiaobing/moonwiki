@@ -3,7 +3,7 @@ schema_version: 1
 locale: zh-CN
 branch: main
 nodes_managed: true
-exported_at: "2026-12-23T03:23:59Z"
+exported_at: "2026-12-24T04:22:45Z"
 modules:
     "":
         dir_name: MoonWiki 仓库根（moon.mod 装配与跨子模块契约）
@@ -23,8 +23,8 @@ modules:
         depends_on: []
         related_to: []
     benchmarks:
-        dir_name: MoonWiki 基准套件与真实模型运行记录
-        title: MoonWiki 基准套件与真实模型运行记录
+        dir_name: MoonWiki 微基准与真实模型运行账本
+        title: MoonWiki 微基准与真实模型运行账本
         scope:
             - benchmarks/
         source_files: []
@@ -33,8 +33,8 @@ modules:
         related_to:
             - path: scripts
     docs:
-        dir_name: MoonWiki 受控文档基线（产品_架构_生成设计_状态_决策_运维）
-        title: MoonWiki 受控文档基线（产品/架构/生成设计/状态/决策/运维）
+        dir_name: MoonWiki 受控文档与验收台账
+        title: MoonWiki 受控文档与验收台账
         scope:
             - docs/
         source_files: []
@@ -43,8 +43,8 @@ modules:
         related_to:
             - path: scripts
     scripts:
-        dir_name: 仓库级 MoonBit 辅助脚本与基准夹具
-        title: 仓库级 MoonBit 辅助脚本与基准夹具
+        dir_name: 仓库级 MoonBit 辅助脚本与测试夹具
+        title: 仓库级 MoonBit 辅助脚本与测试夹具
         scope:
             - scripts/
         source_files: []

@@ -1,0 +1,21 @@
+{
+  "version": "{{VERSION}}",
+  "description": "Generate verifiable Markdown wiki from Git repositories",
+  "homepage": "https://github.com/hnlyxiaobing/moonwiki",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/hnlyxiaobing/moonwiki/releases/download/v{{VERSION}}/mw-{{VERSION}}-windows-x86_64.zip",
+      "hash": "sha256:{{SHA256_WINDOWS_X86_64}}"
+    }
+  },
+  "bin": "mw.exe",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/hnlyxiaobing/moonwiki/releases/download/v$version/mw-$version-windows-x86_64.zip"
+      }
+    }
+  }
+}

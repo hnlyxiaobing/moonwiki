@@ -1,0 +1,13 @@
+PackageIdentifier: MoonWiki.MoonWiki
+PackageVersion: "{{VERSION}}"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: mw.exe
+    PortableCommandAlias: mw
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/hnlyxiaobing/moonwiki/releases/download/v{{VERSION}}/mw-{{VERSION}}-windows-x86_64.zip
+    InstallerSha256: {{SHA256_WINDOWS_X86_64_UPPER}}
+ManifestType: installer
+ManifestVersion: 1.6.0

@@ -1,0 +1,62 @@
+# 包管理与分发准备（Homebrew / Scoop / Winget / Marketplace / macOS 签名）
+
+本目录只做**仓库内准备与离线渲染**，不包含任何外部上架动作；发布、推 tag、向 tap/bucket/winget-pkgs/Marketplace 提交均需用户显式授权。
+
+## 1. 包管理器清单生成
+
+Release 资产命名与 `scripts/release.mbtx` / `.github/workflows/release.yml` 完全一致：
+
+- `mw-<ver>-macos-arm64.tar.gz`（仅 Apple Silicon；macOS Intel 暂不提供）
+- `mw-<ver>-linux-x86_64.tar.gz`
+- `mw-<ver>-windows-x86_64.zip`
+- 合并校验文件 `SHA256SUMS`（标准 `<64-hex>  <filename>` 格式）
+
+归档内部为扁平结构，可执行文件直接位于根目录（POSIX 为 `mw`，Windows 为 `mw.exe`），因此 Homebrew `bin.install "mw"` 与 Winget `RelativeFilePath: mw.exe` 可直接命中。
+
+从 GitHub Release 下载 `SHA256SUMS`（核对版本与来源可信）后离线渲染：
+
+```sh
+python -I packaging/render_manifests.py --self-test
+python -I packaging/render_manifests.py \
+  --version 0.2.2 \
+  --sha256sums ./SHA256SUMS \
+  --out-dir ./packaging/dist
+```
+
+输出 5 个文件（`packaging/dist/` 已 gitignore）：
+
+| 目标渠道 | 生成文件 | 目标仓库落位 |
+|---|---|---|
+| Homebrew 自建 tap | `homebrew/moonwiki.rb` | `hnlyxiaobing/homebrew-tap` 的 `Formula/moonwiki.rb` |
+| Scoop 自建 bucket | `scoop/moonwiki.json` | Scoop bucket 的 `bucket/moonwiki.json`（或根目录，按 bucket 约定） |
+| Windows Package Manager | `winget/*.yaml`（3 件） | `microsoft/winget-pkgs` 的 `manifests/m/MoonWiki/MoonWiki/<ver>/` |
+
+外部校验命令（需对应平台工具链与外网，本轮未执行，标记 `unverified`）：
+
+- Homebrew：`brew style Formula/moonwiki.rb`、`brew audit --strict Formula/moonwiki.rb`、`brew install --build-from-source ./Formula/moonwiki.rb`（需要真实 macOS/Linux 环境；arm64 与 Intel Mac 的差异：Intel Mac 无预编译资产，模板刻意不提供 `on_intel` macOS 块，避免误指向不存在的 Intel 归档）。
+- Scoop：在 bucket 目录执行 `scoop checkver moonwiki -p`、`scoop install -a .\bucket\moonwiki.json`（安装后 `mw --version`）。
+- Winget：先安装 `winget-create` 或使用 `winget validate --manifest manifests/m/MoonWiki/MoonWiki/<ver>`，再用 `wingetcreate submit` 提交 PR；首次提交 `MoonWiki.MoonWiki` 需要发布者 GitHub 账号签 CLA。Winget 的 `InstallerSha256` 规范为大写十六进制（渲染器已输出大写 `_UPPER`）。
+
+## 2. macOS 签名与 Notarization 方案（未实施，仅方案）
+
+现状：`release.yml` 当前直接打包原生二进制、不做 codesign/notarization（`docs/operations-and-release.md` 明确声明）。通过浏览器下载的未签名二进制带 `com.apple.quarantine`，首次运行会被 Gatekeeper 拦截；curl 下载虽不自动附加 quarantine，但分发质量不足。
+
+推荐方案（Developer ID + Hardened Runtime + Notarytool，调整 CI 时按以下顺序）：
+
+1. **凭据保管**：Apple Developer Program 账号创建 `Developer ID Application` 证书，导出 `.p12` 存为 GitHub Actions Secret（`MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD`），另配 App Store Connect API Key（`ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_API_KEY_P8_BASE64`，优先于 Apple ID app-specific password，避免会话过期）与 `APPLE_TEAM_ID`。证书/私钥只进临时 Keychain，绝不写入仓库或日志。
+2. **CI 临时 Keychain**：job 内 `security create-keychain -p "$RUNNER_PASSWORD" build.keychain` → `security default-keychain -s build.keychain` → `security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign` → `security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_PASSWORD" build.keychain`，结束后 `security delete-keychain build.keychain`（`always()` 清理）。
+3. **签名（在打包 tar.gz 之前）**：`codesign --force --options runtime --timestamp --sign "Developer ID Application: <Name> (<TeamID>)" mw`；MoonWiki 不内嵌 JIT、不加载第三方动态库，默认无需额外 entitlement（如后续崩溃/拒绝再按需添加最小 entitlement 并回归测试）。`codesign --verify --strict --verbose=2 mw` 验证。
+4. **公证与 staple（顺序很重要）**：Apple `stapler staple` 作用于 **Mach-O 可执行文件本身**（不直接 staple `.tar.gz`）。流程：先用 `ditto -c -k --keepParent mw mw-notarize.zip` 压缩签名后的二进制 → `xcrun notarytool submit mw-notarize.zip --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --key "$ASC_KEY_PATH" --wait` → 公证 `Accepted` 后 `xcrun stapler staple ./mw` → 再重新生成发布 `tar.gz` 并更新 `SHA256SUMS`（确保 SHA256 对应的是 stapled 后归档）。只公证不 staple 也可在联网校验通过，但 staple 后离线/首跑更稳。
+5. **验证与回归**：`codesign -dv --verbose=4 mw` 确认 `Authority=Developer ID Application` 与 `flags=0x10000(runtime)`；`spctl -a -vv -t install mw`（或 `spctl -a -t exec -vv mw`）确认 `accepted source=Notarized Developer ID`。验证纳入 CI macOS job，本地方案当前 `unverified`（本机无 Apple 证书与 macOS runner）。
+
+## 3. VS Code Marketplace 上架评估（只评估，不上架）
+
+结论：**技术上可打包上架，当前不上架**。扩展源码零第三方依赖、纯 CommonJS、`engines.vscode ^1.85.0`，`package.json` 与入口符合标准扩展结构，`.vscodeignore` 已排除测试文件。
+
+上架前必须完成的清单：
+
+1. **Publisher 与身份**：注册 VS Code Marketplace publisher（`package.json` 当前 `publisher: "moonwiki"` 为占位，若发布到个人或组织 publisher 需改为真实 publisher ID 并设置 `repository` 字段）；publisher 域名验证可消除扩展列表“未验证”警告；商标/名称 `MoonWiki` 需与既有扩展检索确认无冲突。
+2. **真实 Extension Host 验收**：当前只跑了离线 mock `vscode` 测试（22 项通过），尚未在真实 VS Code `Extension Development Host` 中运行（`unverified`）。上架前至少手工/自动化验证 5 命令、SecretStorage 持久化、`mw` 不在 PATH 时的报错提示、长任务取消与部分产物保留行为。
+3. **打包工具与打包审计**：安装官方 `@vscode/vsce` 后执行 `vsce ls`（确认不含测试/无关文件）、`vsce package --no-dependencies` 生成 `.vsix`；`package.json` 需补 `repository`、`icon`（PNG，≥128px，非 SVG）与 `CHANGELOG.md` 才能过 Marketplace 上架质量提示；建议同时补充 MIT `LICENSE` 文件。
+4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险。
+5. **Open VSX 备选**：如面向 VSCodium/Cursor 用户，可同步评估 Open VSX Registry（Eclipse 账号 + 签署 Publisher Agreement）；同样需用户显式授权后才可发布。

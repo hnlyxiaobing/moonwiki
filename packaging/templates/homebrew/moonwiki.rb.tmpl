@@ -1,0 +1,31 @@
+# typed: false
+# frozen_string_literal: true
+
+class Moonwiki < Formula
+  desc "Generate verifiable Markdown wiki from Git repositories"
+  homepage "https://github.com/hnlyxiaobing/moonwiki"
+  version "{{VERSION}}"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/hnlyxiaobing/moonwiki/releases/download/v#{version}/mw-#{version}-macos-arm64.tar.gz"
+      sha256 "{{SHA256_MACOS_ARM64}}"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/hnlyxiaobing/moonwiki/releases/download/v#{version}/mw-#{version}-linux-x86_64.tar.gz"
+      sha256 "{{SHA256_LINUX_X86_64}}"
+    end
+  end
+
+  def install
+    bin.install "mw"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/mw --version")
+  end
+end

@@ -1,9 +1,0 @@
-schema_version: 1
-module_path: docs
-title: MoonWiki 受控文档与验收台账
-scope:
-    - docs/
-source_files: []
-depends_on: []
-related_to:
-    - path: scripts

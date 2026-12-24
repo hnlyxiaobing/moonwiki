@@ -8,6 +8,9 @@ _build/
 # Local agent workspace memory (not part of the product)
 .workbuddy/
 
+# External tool-generated wiki (local only, not tracked)
+.qoder/
+
 
 # Trae screenshots
 .screenshots/

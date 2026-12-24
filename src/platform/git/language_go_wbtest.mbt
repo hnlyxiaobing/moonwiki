@@ -18,4 +18,7 @@ test "language_of maps ESM/CJS JS/TS module extensions to script languages" {
   assert_eq(language_of("scripts/smoke.cjs"), "javascript")
   assert_eq(language_of("vitest.config.mts"), "typescript")
   assert_eq(local_language_of("webpack.config.cts"), "typescript")
+  assert_eq(language_of("src/App.jsx"), "javascript")
+  assert_eq(local_language_of("src/view.tsx"), "typescript")
+  assert_eq(language_of("packages/ui/page.tsx"), "typescript")
 }

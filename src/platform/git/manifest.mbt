@@ -503,10 +503,12 @@ fn language_of(path : String) -> String {
   } else if path.has_suffix(".py") {
     "python"
   } else if path.has_suffix(".js") ||
+    path.has_suffix(".jsx") ||
     path.has_suffix(".mjs") ||
     path.has_suffix(".cjs") {
     "javascript"
   } else if path.has_suffix(".ts") ||
+    path.has_suffix(".tsx") ||
     path.has_suffix(".mts") ||
     path.has_suffix(".cts") {
     "typescript"

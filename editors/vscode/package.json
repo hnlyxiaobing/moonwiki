@@ -1,0 +1,74 @@
+{
+  "name": "moonwiki",
+  "displayName": "MoonWiki",
+  "description": "Thin VS Code client for the MoonWiki CLI: generate/update wiki, open wiki and coverage report, manage model API key in SecretStorage.",
+  "version": "0.2.2",
+  "publisher": "moonwiki",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:moonwiki.generate",
+    "onCommand:moonwiki.update",
+    "onCommand:moonwiki.openWiki",
+    "onCommand:moonwiki.showCoverageReport",
+    "onCommand:moonwiki.setModelApiKey"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "moonwiki.generate",
+        "title": "Generate Wiki",
+        "category": "MoonWiki"
+      },
+      {
+        "command": "moonwiki.update",
+        "title": "Update Wiki",
+        "category": "MoonWiki"
+      },
+      {
+        "command": "moonwiki.openWiki",
+        "title": "Open Wiki",
+        "category": "MoonWiki"
+      },
+      {
+        "command": "moonwiki.showCoverageReport",
+        "title": "Show Coverage Report",
+        "category": "MoonWiki"
+      },
+      {
+        "command": "moonwiki.setModelApiKey",
+        "title": "Set Model / API Key",
+        "category": "MoonWiki"
+      }
+    ],
+    "configuration": {
+      "title": "MoonWiki",
+      "properties": {
+        "moonwiki.mwPath": {
+          "type": "string",
+          "default": "mw",
+          "description": "Path to the moonwiki (mw) executable. Must point to a trusted local binary."
+        },
+        "moonwiki.outDir": {
+          "type": "string",
+          "default": "wiki",
+          "description": "Default relative output directory used by Generate Wiki and Open Wiki (update always uses wiki/ per CLI contract)."
+        },
+        "moonwiki.tokenEnv": {
+          "type": "string",
+          "default": "DEEPSEEK_API_KEY",
+          "description": "Environment variable NAME used to pass the API key from SecretStorage to the mw child process. The key value itself is never put on argv or in settings."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

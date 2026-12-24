@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.15（受控基线，替代 v2.14） |
+| 文档版本 | v2.16（受控基线，替代 v2.15） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
-| 日期 | 2026-12-23 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.15 |
+| 日期 | 2026-12-24 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.16 |
 | 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15） |
+| 变更依据 | ADR-001～ADR-046（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -98,7 +98,7 @@ CodeWikiBench 论文 v6 七仓库均分：deepwiki-open 50.05±4.02、官方 Dee
 - 两波生成改为依赖 DAG（默认按 ready 集合顺序串行执行；opt-in `--concurrency` 在同 rank ready 集内并发，合成页仍按依赖分相，见 §4.3/§8.1）。
 - 删除通用 `MetricCollector` 插件体系与 `MOONWIKI_EVAL_*` 后门；评测通过公共 Session 或 CLI `--json`。
 - 不自研 SHA-256/完整 TOML/YAML/TLS；使用审计过的实现或严格子集。
-- 向量索引/embedding 归 v0.2（ADR-001）；当前不引入 SQLite 向量服务。
+- 向量索引/embedding 归 v0.2 且由 qrels 基线触发（ADR-001/044）；当前不引入 SQLite 向量服务，也不引入 SQLite C FFI：条件触发后的向量持久化目标为纯 MoonBit 确定性二进制 `vectors.bin` + 精确余弦扫描（**未实现**，ADR-044）。
 
 ### 3.3 质量属性优先级
 
@@ -193,6 +193,7 @@ src/
 
 - 单进程、原生单二进制；`preferred_target = native`，不以 stable llvm 为默认前提；`moonbitlang/core/async` 用于 `platform/local` 的 HTTP/TLS/FS 桥接（同步桥只允许从同步上下文调用）。
 - **模型调用默认串行，opt-in 多进程并发（ADR-029/038）**：默认 `--concurrency 1` 保持串行路径与字节/事件顺序；opt-in `--concurrency N`（上限 4，仅 `llm` 生成器）把同 rank ready 的模型页任务交给内部原生 worker 进程（`mw __worker`），父进程保持计划/DAG/预算账本/事件 seq/发布事务/state 权威；worker 只运行既有同步 provider/HTTP 桥，不共享父进程事件循环或内存状态，从结构上避免 Windows async 嵌套 fail-fast；凭据仅经继承环境变量与 stdin/stdout 协议传递，不进 argv/文件/日志/缓存/报告；每尝试前父进程 reserve、返回后 settle、崩溃/超时/取消/缺失响应 release_unknown，失败隔离且默认不重派；`hybrid`/`deterministic`/编辑规划不进入并发。Windows 本地 mock HTTP 实机回归已验证真实 `mw` 父进程与 `mw __worker` 子进程多 worker 同步 HTTP 桥；授权真实模型单样本对照（`glm-5.3-flash`，`--concurrency 1/2/4`）已验证基本吞吐趋势与预算记账（ADR-039），多模型/多仓/更高并发统计与真实外网故障边界仍 `unverified`，默认仍 1。
+- **推理参数与诊断侧通道（目标/未实现，ADR-043）**：`api:spi@v2` 冻结，`ModelRequest`/`ModelResponse`/`Usage` 不增加 provider 私有推理字段；provider 推理/输出参数由 `platform` 适配器配置 builder 承载并由 `api/session` 组装根注入（仅按显式配置发送）。`completion_tokens_details.reasoning_tokens` 等非 SPI 诊断由组装根注入的收集器回调在进程内汇总；worker 并发路径在内部 `mw __worker` 结果协议中以 additive 可选字段回传父进程（仅计数/分类诊断，不含凭据或原始响应体），由父进程写入 ledger 与非 `report_hash` 诊断，不进 `ModelResponse` 或 `report_hash`。
 - 每个 `Session` 显式拥有运行时、配置和 provider；每次运行独立拥有 `BudgetLedger`、取消域和事件序列；无全局可变单例。当前 per-run ledger 不跨 `update` 累计。
 - 同步公共门面复用 Session 运行时，不每次调用启动运行时。
 - `close` 幂等：停止新工作、取消在途工作、等待资源回收；禁止在已关闭 Session 上启动操作。
@@ -352,16 +353,16 @@ ProgressSink / CancellationToken:
 |---|---|
 | `wiki/*.md` | 树形路径页面（`overview/`、`architecture/`、`layers/`、`flows/`、`api/`、`modules/`、`index/other-modules/`、信号页等）；frontmatter 固定 9 字段（title/slug/order/generated_at/commit/model/language/confidence/sources）；`generated_at` 当前为确定性占位 `1970-01-01T00:00:00Z`，`commit` 无 commit 快照写 `local-directory-no-commit` |
 | `wiki/SUMMARY.md`、`wiki.md`、目录索引页 | 均由同一 PagePlan 和已接受 IR 生成；`wiki.md` 仅 `--single-file`；单文件保留目录、全部已接受页面、图与引用 |
-| `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令 |
+| `coverage.md/json` | 同一 Coverage 对象渲染；包含 eligible/analyzed/skipped/uncovered/indexed/documented 与已实现的 `graph_analyzed`/`graph_analyzed_ratio_bps`、范围内口径说明、deep/thin/listed 与排除原因；收缩时顶部 `## 范围说明` + 纳入命令；ADR-042 目标新增 `eligible_code`/`eligible_supported_code` 分母计数（additive、未实现） |
 | `report.json` | schema_version；工具/模型/provider/commit/snapshot/计划与实际页、页 outcome/evidence/`pages.manual_edit_preserved`（ADR-032）、`generation` 与 `pages[].slot_fallback`（仅非 llm 生成器，additive、不入 report_hash；ADR-033）、token/usage_accounting、校验、警告分组、覆盖率（含 ADR-028 `analyzed_ratio_bps`/`indexed_ratio_bps`/`documented_ratio_bps`，分母均为 eligible）、可见性、源码引用占比门禁、symbols、sensitive_scan、partial/cost_capped、legacy_layout_detected；确定性内容产物，不含墙钟时间/阶段耗时（真实耗时只在事件流与 ledger v2，ADR-028） |
 | `.moonwiki/scope.json` | schema_version；记录 scope/selected/deep/thin/excluded/原因、scores（当前为优先级代理）、budget_pages、contracted |
 | `.moonwiki/state.json` | schema_version + 页面 provenance（页面身份、status、last_generated_hash、observed_hash、generation_fingerprint、pending_regeneration、deps、source_commit）、citation_policy、commit_reason、prompt_version token、complete；非 llm 可选 `generator`/`slot_schema_version`（ADR-033）；只含可安全提交的确定性状态 |
 | `.moonwiki/ir/<...>.json` | 模板化后的 PageIr 侧车，供 `mw validate`/`--strict` 复算引用、契约与源码占比门禁 |
 | `index/chunks.jsonl`、`index/manifest.json` | chunks 行含 schema_version、id、path、start/end_line、language、kind、heading_path、content_hash、text；manifest 含 schema_version、去凭据 repo_url、commit、generated_at、统计、languages、index_mode、complete、bm25_index、skipped/commit_reason |
 | `index/bm25/` | 私有确定性格式（manifest/docs/postings），可演进；公共 JSONL/manifest 兼容承诺不变；随发布事务原子写入 |
-| `mkdocs.yml`、`vectors.sqlite` | **当前不产出**；向量文件属 v0.2（ADR-001） |
+| `mkdocs.yml`、`vectors.bin`（原规划名 `vectors.sqlite`，ADR-044） | **当前不产出**；向量文件属 qrels 基线条件触发的 v0.2 目标（未实现，纯 MoonBit 二进制格式、不引入 SQLite 依赖，本地工作区落盘不默认建议提交 git，ADR-001/044） |
 
-所有 JSON/JSONL 使用 UTF-8、LF、稳定键序和稳定集合顺序；正文允许模型波动，schema、计划、索引和覆盖率的确定性哈希不包含时间戳。确定性报告不含墙钟时间，因此 `generated_at` 保持确定性占位，真实耗时只出现在终端状态行、带 `ts` 的运行事件与由事件派生的 ledger v2（ADR-028；报告不声称提供计时）。
+所有 JSON/JSONL 使用 UTF-8、LF、稳定键序和稳定集合顺序；正文允许模型波动，schema、计划、索引和覆盖率的确定性哈希不包含时间戳。确定性报告不含墙钟时间，因此 `generated_at` 保持确定性占位，真实耗时只出现在终端状态行、带 `ts` 的运行事件与由事件派生的 ledger v2（ADR-028；报告不声称提供计时）；provider 推理诊断（如 `reasoning_tokens` 计数，目标未实现）按 ADR-043 写入 ledger/终端与显式排除于 `report_hash` 的诊断区，不改变 `report_hash`。
 
 ---
 
@@ -495,7 +496,7 @@ flowchart LR
 | 仓库/bare 快照 | **已实现**：远程 git bare 缓存位于当前用户 OS 缓存目录（不在不可信 checkout 内） | 去凭据 canonical source + commit + 获取策略；owner-only；完整性校验；损坏重建；拒绝链接跨缓存根 |
 | 模型响应 | **已实现**：用户 OS 缓存目录；`generate`/`update`/`update --scope changed` 默认开启，`--no-cache` 关闭；dry-run 不挂载；hybrid 沿用页面级复用（完整 messages 变化自动失效），槽位级缓存未启用；实现细节见 wiki-generation-design §5.7/§5.12 与 project-status | provider + endpoint 身份 + 模型/revision + 完整 canonical request + schema + 生成参数 + 脱敏策略版本；`put-if-absent`；冲突不覆盖并记录；不假定同键响应语义等价 |
 | 确定性编译 | **已实现**（ADR-033 Phase 4）：用户 OS 缓存目录 `moonwiki/deterministic-cache`，仅 hybrid/deterministic 使用；`--no-cache` 同时关闭；独立内容键（PageFacts 全字段+语言+协议/键版本）；严格 4 字段 JSON 记录（schema_version/key/payload/checksum，单条上限 16 MiB，owner-only/put-if-absent）；命中仍重解析 PageIr 并走完整门禁；损坏/不兼容 warning miss 并重编译 | 键只含已净化事实/无凭据/时钟/run id；内容不可信；prepare/read/write 复用 owner-only 存储机制 |
-| embedding | **未实现**（随 embedding v0.2） | provider/endpoint + 模型/revision + 维度 + 规范化内容 hash + schema；与模型缓存同级保护 |
+| embedding | **未实现**（qrels 基线条件触发，ADR-001/044） | 目标位于用户 OS 缓存目录 `moonwiki/embedding-cache`；provider/endpoint + 模型/revision + 维度 + 规范化内容 hash + schema；与模型缓存同级保护，`--no-cache` 关闭 |
 
 - endpoint 身份包含规范化 scheme/host/port/base path，不含 userinfo、Token 或敏感 query。
 - 缓存可能含私有代码与模型响应，物理位置在用户 OS 缓存目录；Unix 使用 owner-only 目录/文件权限，Windows 使用当前用户 ACL；拒绝通过链接跨越缓存根。
@@ -530,8 +531,8 @@ flowchart LR
 | 引用 | 定位有效率 | 路径、行号、快照、证据 ID 均有效；目标 100% | 渲染引用审计已实现（4 类 `citation_*`） |
 | 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；人工抽样未执行（`unverified`） |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
-| 覆盖 | 全仓/范围内图分析率 | `graph_analyzed / eligible_*` | **未按独立指标输出**（见 project-status 待决） |
-| 覆盖 | 代码文件覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
+| 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed` 与 `graph_analyzed_ratio_bps` 已输出；`eligible_code`/`eligible_supported_code` 分母计数与 `eligible_code` 目标口径未实现（ADR-042） |
+| 覆盖 | 正文证据引用覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible；原定义不变） | 已输出（coverage.json + report.coverage）；按 ADR-042 不再承载 ≥90% 目标 |
 | 覆盖 | 索引率 | `indexed / eligible`（`indexed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
 | 覆盖 | 文档证据覆盖率 | 被接受页面事实证据实际引用的 eligible 文件比例（`documented / eligible`，`documented_ratio_bps`）；与 analyzed 分母同为 eligible 但不得混用 | 已输出 additive 比例；与 `quality.coverage_warn_below` 告警口径一致；真实质量分布未验证 |
 | 覆盖 | 包可见性 | `(deep + thin + listed) / recognized = 100%` | 已实现并输出 |
@@ -629,8 +630,8 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.2.0 mooncakes 与三平台 GitHub Release 已发布（2026-12-23，release.yml run 51482126419；上一版 v0.1.9 于 2026-12-21 发布，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；**严格验收未全部达标**：2026-12-23 Phase 2 单样本已执行但 S/M/L 墙钟、M/L 页数、M strict validate 与覆盖率等未达，repowiki 对比/人工抽样/企业网络未验证（见 project-status §4/§6 与 v0.1-acceptance-matrix §6） |
-| M5：后续演进 | VS Code 插件、可选 embedding、更多 provider、解析增强；再评估 MCP/多仓库 | 未开始（仅部分适配器脚手架） |
+| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.2.0 mooncakes 与三平台 GitHub Release 已发布（2026-12-23，release.yml run 51482126419；上一版 v0.1.9 于 2026-12-21 发布，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`）；**严格验收未全部达标**：2026-12-23 Phase 2 单样本已执行但 S/M/L 墙钟、M/L 页数、M strict validate 与覆盖率等未达，repowiki 对比/人工抽样/企业网络未验证（见 project-status §4/§6 与 v0.1-acceptance-matrix §6）；后续 0.2.x 发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
+| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；再评估 MCP/多仓库 | 质量收敛目标已立项未实现；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` 待 qrels 触发） |
 
 ---
 
@@ -640,19 +641,19 @@ flowchart LR
 
 | 产品要求 | 架构落点 | 验收/当前状态 |
 |---|---|---|
-| 公开/私有 GitHub、GitLab、Gitee、本地 Git/非 Git 目录 | GitAccess、bare/本地/确定性快照、内存凭据 | AC-1/2 离线覆盖；真实远程分支 `unverified` |
+| 公开/私有 GitHub、GitLab、Gitee、本地 Git/非 Git 目录 | GitAccess、bare/本地/确定性快照、内存凭据 | AC-1/2 离线覆盖；真实远程分支 `unverified`（按 ADR-046 分层挂账） |
 | 分支/tag/commit、subdir、include/exclude | Source 解析、Snapshot 裁剪、路径策略 | L0/L1 已覆盖 |
 | 多页、导航、单文件、目录索引 | PagePlan、PageIR、统一渲染/组装 | AC-1/3 离线覆盖 |
 | 事实行号引用、推断标注 | Evidence ID、严格 IR、写前/离线校验、渲染审计 | AC-7 离线覆盖；断言支持度真实值 `unverified` |
 | 五类 Mermaid 与失败回退、系统图 | 安全 AST、确定性序列化、C2 系统图 | 离线覆盖；官方 parse 对拍/真实误报未验证 |
 | update、人工保护、无变化 0 调用 | manifest/fingerprint、pending、发布事务 | AC-4 离线覆盖；真实模型更新时间 `unverified` |
 | dry-run、token/cost 上限、部分输出 | 统一计划、BudgetLedger、部分发布 | AC-5 离线覆盖；真实计费 `unverified` |
-| BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；embedding/向量混合检索 v0.2（生成器 hybrid 模式已离线实现，ADR-033） |
+| BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；`--embed` 向量混合检索按 ADR-001/044 待 qrels 基线触发（未实现；生成器 hybrid 模式已离线实现，ADR-033） |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
 | Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify），macOS arm64 本地人工复核待做 |
-| 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified` |
-| VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 未实现（v0.2） |
+| 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified`；PAC/mTLS/NTLM/Kerberos 仅 spike（ADR-045） |
+| VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 未实现（下一 0.2.x 功能包目标，ADR-045） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |
 
 ### 11.2 扩展空间
@@ -694,7 +695,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.14 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 缓存、六因子评分、断言支持度指标闭环、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与覆盖率分母口径已由 ADR-028 收敛。
+仍开放的产品/实现裁决见 product-spec v1.16 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 缓存与 qrels 基线、六因子评分、代码图分析新分母字段落地与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
 
 ---
 

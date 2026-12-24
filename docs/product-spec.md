@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.15（受控基线，替代 v1.14） |
-| 更新日期 | 2026-12-23 |
-| 变更依据 | ADR-001～ADR-039（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写） |
+| 文档版本 | v1.16（受控基线，替代 v1.15） |
+| 更新日期 | 2026-12-24 |
+| 变更依据 | ADR-001～ADR-046（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.15；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.16；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -569,7 +569,8 @@ output_usd_per_million = 0.0
 | 引用定位有效率 | 100%（路径、行号、快照、证据 ID 有效；实现已做产物级审计） |
 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告，不被定位率替代（2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；**人工抽样未执行，仍 `unverified`**） |
 | Mermaid 校验通过率 | 发出的图内部校验 100% |
-| 代码文件覆盖率 | ≥ 90%（`analyzed / eligible`，排除项需有记录；另报 indexed/documented/package_visibility，不得混用口径） |
+| 正文证据引用覆盖率（指标定义，非 ≥90% 承载项） | `analyzed / eligible`（`analyzed_ratio_bps`）保持原定义：被至少一个成功页 evidence 引用的 eligible 文件比例；另报 indexed/documented/package_visibility，不得混用口径（ADR-042） |
+| 代码图分析覆盖率（≥90% 目标承载项，ADR-042） | 目标：`graph_analyzed / eligible_code ≥ 90%`（`eligible_code` 为代码类 eligible 文件；**不得用已支持语言子集 `eligible_supported_code` 充当达标分母**）。同时公开 `eligible` / `eligible_code` / `eligible_supported_code` 三个分母计数与既有 `graph_analyzed_ratio_bps`（后者分母仍为全 `eligible`，含非代码文件）；新增分母计数为 additive **目标字段（未实现）**，落 `coverage.json` 与非 `report_hash` 诊断 |
 
 辅助规模档位（工程约束）：
 
@@ -580,7 +581,7 @@ output_usd_per_million = 0.0
 | 50 万行 | ≤30 分钟 | 15–25 | ≥68 | ≤$8 |
 | 100 万行以上 | 允许显式范围收缩 | 15–25 | ≥65 | ≤$10 |
 
-> **验证状态（必须如实表述）**：2026-12-23 已执行授权 Phase 2 真实模型/网络单样本（S/M/L、L3 judge、AC-1/4、最小 G-MODEL）并记入 ledger，但上述目标**未全部达标**：S/M/L 墙钟（619.5/1677.4/3977.6s）、M 9 页/L 11 页、M strict validate（source ratio 4975bps）与 analyzed/eligible 覆盖率（27.84%/19.52%/9.34%）未达；成本、人工抽样、repowiki 对比、AC-2/5/10 真实环境与扩展 G-MODEL 仍 `unverified`。离线契约/门禁/基准与真实复跑是不同证据层级，不得用离线结果或有限样本宣称全面达标。详见 [project-status.md](project-status.md) §4/§6 与 [v0.1-acceptance-matrix.md](v0.1-acceptance-matrix.md) §6。
+> **验证状态（必须如实表述）**：2026-12-23 已执行授权 Phase 2 真实模型/网络单样本（S/M/L、L3 judge、AC-1/4、最小 G-MODEL）并记入 ledger，但上述目标**未全部达标**：S/M/L 墙钟（619.5/1677.4/3977.6s）、M 9 页/L 11 页、M strict validate（source ratio 4975bps）与 analyzed/eligible 覆盖率（27.84%/19.52%/9.34%）未达；其中 27.84%/19.52%/9.34% 是旧 `analyzed/eligible`（正文证据引用）口径的历史实测，按 ADR-042 保留为历史证据、不与新 `graph_analyzed/eligible_code` 目标直接等同比较（新口径字段与分母计数尚未实现）；成本、人工抽样、repowiki 对比、AC-2/5/10 真实环境与扩展 G-MODEL 仍 `unverified`。离线契约/门禁/基准与真实复跑是不同证据层级，不得用离线结果或有限样本宣称全面达标。详见 [project-status.md](project-status.md) §4/§6 与 [v0.1-acceptance-matrix.md](v0.1-acceptance-matrix.md) §6。
 
 ### 9.2 基准方法
 
@@ -616,7 +617,7 @@ output_usd_per_million = 0.0
 | Google Gemini | 支持（适配器） | 原生 API |
 | Ollama | 支持（适配器） | 本地/离线 |
 | Azure OpenAI | 支持（适配器，含 `--api-version`/`--deployment`） | 真实链路验证状态见 project-status §6；不再列入 v0.2 待做 |
-| AWS Bedrock | v0.2 | 未实现 |
+| AWS Bedrock | 暂缓（ADR-045） | 未实现；无明确 AWS 使用需求与凭据环境前不列入下一功能包必达项，需要时另立 ADR 提前 |
 
 - `mw init` 询问 provider 与 model 并写入安全模板；**不预置隐式默认模型**。
 - 提供 `fast`、`balanced`、`quality`、`local` 四个模板作为建议映射，模型名由用户确认写入用户级配置。
@@ -631,6 +632,7 @@ output_usd_per_million = 0.0
 - 失败/取消无 usage 的尝试记入 `usage_accounting.unknown_*`，不静默当 0；当前 per-run ledger 无全局单例，不做跨 `update` 隐式累计账本（属于后续优化项）。
 - 输出能力与恢复（ADR-022）：未知 provider 输出上限不当作 2048 硬上限；用户可在可信用户配置声明 `model.max_output_tokens`（256..16384）。每页自适应恢复尝试同样先 reserve/settle 并计入运行 token 总量，默认最多 3 个自适应回合。compact 预算下的有效完整性下限与 `validate --strict` 同口径（ADR-027），不改变未知能力回退与恢复回合数。
 - 请求级预算预留（ADR-037）：每次模型 attempt 的 `reserve(worst_case)` 按实际构造 prompt 字符数估算（`chars/4 + 64` 安全余量）加请求输出 token 上限计算，不直接使用 planner 的整包字节代理估算；planner 估算仅用于规划/收缩/排序。失败/取消无 usage 仍按该请求级预留记 `unknown_*`。
+- 规划收缩与推理/截断治理（**目标/未实现**，ADR-043）：Phase 2 出现 planner 整包字节代理导致预算未用尽却 `cost_capped` 收缩（S 14→6 页），0.2.1 目标为治理规划收缩代理与实际 token 预算消耗的脱节（离线回归验证，不改历史断言变绿）。provider 推理/输出参数（如 `reasoning_effort`、thinking 开关、`max_completion_tokens`）由 platform 适配器配置 builder 显式承载并由组装根从 CLI 参数（如 `--reasoning-effort`，未实现）或校准后模型画像注入，仅按显式配置发送；`api:spi@v2` 与 `ModelResponse`/`Usage` 不变。`completion_tokens_details.reasoning_tokens` 等诊断经非 SPI 收集器与 worker IPC additive 字段写入 ledger/终端与非 `report_hash` 诊断；compact 重试区分推理/预算耗尽与可见正文不足，避免同预算盲重试（阈值离线校准后落地）。
 - 超时与重试（ADR-037）：连接/TLS 超时默认 15000 ms、响应/头/生成超时默认 300000 ms（可由可信用户配置或 `--timeout-ms` 覆盖）；本地 deadline 超时不得以相同 timeout 原样重试，provider 408/429/5xx 保持退避重试；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并输出聚合根因告警（含实际超时、模型名、建议修复），剩余页面不再调用模型。
 - 模型页并发（ADR-029/038）：默认并发 1（串行、字节与事件顺序不变）；opt-in `--concurrency N`（上限 4，仅 `llm` 生成器）使用原生多进程 worker，worker 只执行同步 provider/HTTP 桥、不进入合成/确定性/编辑规划，凭据仅经继承环境变量与管道传递且不进 argv/文件/日志/缓存/报告；父进程保持计划/DAG/预算账本/事件 seq/发布事务权威，在途预留之和受上限约束，每次尝试在父进程 reserve/settle，worker 崩溃/超时/取消/无 usage 记 `unknown_*`，页面/报告/state 按 Plan 顺序确定性归并；失败隔离且不无限重派，可随时回退 `--concurrency 1`；已取得授权真实模型单样本对照（`glm-5.3-flash` 三包夹具：`--concurrency 1/2/4` 墙钟 1066.9s/743.7s/580.2s，c2/c4 4/4 accepted，c1 3/4 因截断 partial；单样本非统计结论），多模型/多仓库/更高并发统计与真实外网故障边界仍 `unverified`（ADR-039）。
 - 编辑规划成本（ADR-023）：`--planning llm` 每次运行最多 1 次规划模型调用，同样先 reserve/settle、计入 `--max-tokens/--max-cost` 与 `usage_accounting.unknown_*`；预算不足/提供方失败回退确定性计划并告警；`--dry-run` 与 deterministic 模式不产生规划调用。
@@ -678,8 +680,8 @@ output_usd_per_million = 0.0
 - **已实现**：远程 Git 来源的 bare 缓存位于当前用户 OS 缓存目录（不在被分析仓库 checkout 内）；本地 Git 批量读取（G-BULK）为每次快照内的内存/对象缓存，非跨运行响应缓存。
 - **已实现（模型响应缓存）**：真实 `generate`/`update`/`update --scope changed` 默认启用用户级模型响应缓存，位于用户 OS 缓存目录的 `moonwiki/model-cache`（不写入 `.moonwiki/cache/`）；`--no-cache` 可完全关闭，dry-run 不挂载缓存。实现遵循 architecture §7.3：完整身份键（provider/规范化 endpoint/模型 revision/完整 canonical request/schema/生成参数/脱敏策略与协议版本）、`put-if-absent` 不覆盖冲突、owner-only 权限、缓存根内拒绝 symlink/reparse 路径、缓存内容不可信（反序列化失败/版本不兼容/校验和不符按 miss + 固定 warning 回退）；缓存命中在预算预留前返回且 usage 归零（不重复计费），不改变安全策略、计划、索引算法或覆盖口径。hybrid 模式沿用该页面级缓存（完整 messages 变化自动失效），槽位级缓存未启用。
 - **已实现（确定性编译缓存）**：`hybrid`/`deterministic` 对确定性底座编译结果使用独立内容键缓存（`PageFacts` 全字段+语言+槽位/结构/页面协议与键版本，任一变化自动失效；键仅含已净化事实），位于用户 OS 缓存目录 `moonwiki/deterministic-cache`，记录为严格 4 字段 JSON（schema_version/key/payload/checksum，单条上限 16 MiB，owner-only/put-if-absent）；命中后仍以 `PageIr::parse_json` 重解析并走完整 `process_page_output` 门禁；损坏/不兼容/不可用按固定 warning miss 并重新编译（不失败）；`--no-cache` 同时关闭模型缓存与确定性缓存。
-- **未实现（目标，不得在文档/宣传中宣称已启用）**：embedding 缓存（随 v0.2）；向量文件 `vectors.sqlite`。
-- 若后续实现 embedding 缓存，必须与模型缓存同级保护（architecture §7.3 完整身份键、owner-only、损坏回退、不改变计划/索引/覆盖口径）。
+- **未实现（目标，不得在文档/宣传中宣称已启用）**：embedding 缓存与向量索引均受 ADR-044 qrels 基线触发约束；条件触发后的目标为用户 OS 缓存目录 `moonwiki/embedding-cache` 与纯 MoonBit 二进制向量文件 `vectors.bin`（ADR-044 替代原规划名 `vectors.sqlite`，本地工作区落盘但不默认建议提交 git，缺失/损坏降级 `index_mode=bm25`+warning）。
+- 若后续实现 embedding 缓存，必须与模型缓存同级保护（architecture §7.3 完整身份键、owner-only、损坏回退、`--no-cache` 关闭、不改变计划/索引/覆盖口径）。
 
 ---
 
@@ -698,14 +700,14 @@ output_usd_per_million = 0.0
 | 资源耗尽 | 仓库大小/文件数/单文件/页面数/成本/超时均有上限；Git 批量读取有批大小/缓存上限与回退 |
 | 错误输出 | 明确退出码与可操作建议，不吞错；诊断与警告走 stderr，机器事件走 stdout NDJSON |
 
-### 12.1 企业网络与离线部署（v0.1）
+### 12.1 企业网络与离线部署（v0.1 基线与 v0.2.x 边界）
 
-采用方案 A：v0.1 支持**代理、自定义 CA、任意 OpenAI 兼容网关**；mTLS、PAC、模型发现放 v0.2。
+采用方案 A：v0.1 支持**代理、自定义 CA、任意 OpenAI 兼容网关**。按 ADR-045，PAC/mTLS/NTLM/Kerberos 在当前里程碑只做 timeboxed spike 与可行性 ADR，**不在 v0.2.x 承诺交付**（模型列表自动发现亦未承诺）；`doctor` 默认保持纯离线。
 
 - **代理**：识别 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`（大小写均支持）；CLI `--proxy`、`--no-proxy`；代理认证优先 `MOONWIKI_PROXY_PASSWORD`，URL 中凭据只用于内存；git clone/fetch 继承同一代理；v0.1 不支持 PAC 自动发现与 NTLM/Kerberos。
 - **自定义 CA**：CLI `--ca-bundle <path>` / `MOONWIKI_CA_BUNDLE`；将额外根证书追加到 TLS 信任链，不替换系统信任库；系统 git 同步 `GIT_SSL_CAINFO`；不提供默认 `--insecure`。
 - **离线模型网关**：任意 OpenAI 兼容 `base_url`（Ollama、vLLM、LiteLLM、企业网关）；无鉴权网关需显式配置；不发送遥测；除用户配置的仓库与模型地址外不发起网络请求。
-- **`mw doctor` 边界**：离线检查 git 仓库、配置与信任域、价格表、凭据环境变量是否存在（不读取值）、工作区可写性与平台；**不检查**网关可达性/鉴权/模型列表/磁盘容量（product-spec v1.0 的连通性检查未实现，真实网络诊断在 v0.2 评估）。
+- **`mw doctor` 边界**：离线检查 git 仓库、配置与信任域、价格表、凭据环境变量是否存在（不读取值）、工作区可写性与平台；**不检查**网关可达性/鉴权/模型列表/磁盘容量（product-spec v1.0 的连通性检查未实现；按 ADR-045 默认 `doctor` 继续保持纯离线，真实网络诊断如后续评估须另立 ADR）。
 - **配置优先级**：CLI 参数 > 用户级可信配置（模型）/ 仓库安全配置（项目与质量收窄）> 内置默认；代理/CA 通过 CLI 或环境变量提供；凭据值不进入仓库配置。
 - **v0.1 明确不支持**：PAC 自动发现、mTLS 客户端证书、代理 NTLM/Kerberos、模型列表自动发现。
 
@@ -726,7 +728,7 @@ output_usd_per_million = 0.0
 | 可观测 | `--json` 输出结构化 NDJSON 事件；人类状态行走 stderr；`report.json` 含 token 与校验/覆盖信息（真实耗时仅终端/事件） |
 | 可访问性 | 生成的 Markdown 使用语义化标题层级、表格有表头、图片有 alt |
 | 国际化 | 中文/英文输出；CLI 帮助英文，错误信息可本地化 |
-| 兼容性 | 索引 schema v1 向后兼容；CLI 参数遵循语义化版本；`api:spi@v2` 冻结 |
+| 兼容性 | 索引 schema v1 向后兼容；CLI 参数向后兼容演进（0.2.x 系列补丁号允许含 additive 功能/字段、不含破坏性变更，显式偏离严格 SemVer 补丁语义见 ADR-041）；`api:spi@v2` 冻结 |
 
 ---
 
@@ -742,12 +744,18 @@ output_usd_per_million = 0.0
 - Windows/Linux x86_64、macOS arm64 单二进制（发布附件/版本状态见 project-status）。
 - **尚未闭环的 v0.1 验收**：Phase 2 单样本已执行但严格目标多项未达（见 §9.1 验证状态）；人工抽样/repowiki 对比、G-MODEL 多模型/多仓/更高并发统计与真实故障矩阵、企业网络/真实私有远端、macOS arm64 人工复核仍待补；详见 [project-status.md](project-status.md) §6/§7 与 [v0.1-acceptance-matrix.md](v0.1-acceptance-matrix.md) §6。
 
-### v0.2
+### v0.2（0.2.x 系列总目标，ADR-041）
 
-- VS Code 插件（US-7 / AC-9）。
-- `--embed` 混合检索：embedding provider、向量索引、RRF（需满足 ADR-001 前置清单）。
-- AWS Bedrock；更强语言解析与模块图。
-- PAC 自动发现、mTLS、代理 NTLM/Kerberos；Homebrew / Scoop / Winget；插件市场评估。
+> 系列口径（ADR-041）：保留 `0.2.x` 承载本节全部 v0.2 目标；`0.2.0` 为已发布基线先行版本，补丁号允许包含向后兼容的 additive 功能/字段（不含破坏既有 CLI/协议/state 的破坏性变更），新功能包按 `0.2.2` 等后续 `0.2.x` 版本发布。
+
+- `0.2.0`（已发布 2026-12-23）：基线先行版本（含 ADR-032～040）；Phase 2 严格目标多项未达（见 §9.1 验证状态与 §14 v0.1 未闭环项）。
+- `0.2.1`（**目标/未发布**，质量收敛，ADR-042/043）：planner 收缩代理治理、推理参数与 `reasoning_tokens` 非 SPI 观测、截断/compact 重试与引用稳定性治理、Go 符号解析与 `eligible_code` 图分析覆盖分母口径、attempt 遥测与 loopback 等效验收补齐；配分步授权的真实复测（ADR-046）。
+- 后续 `0.2.x` 功能包（候选 `0.2.2`，**目标/未实现**，ADR-045）：
+  - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）。
+  - 更强语言解析与模块图（Go 在 `0.2.1` 先行，后续 Python/Java；纯 MoonBit 子集解析）、六因子选包评分与真实成本触发收缩。
+  - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策（实际外部推送、签名证书与上架均需单独授权）。
+- `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044）：先离线建立 BM25 检索相关性 qrels 基线（Recall@K/MRR）证明语义召回短板后才启动；目标向量文件为纯 MoonBit 二进制 `vectors.bin`（替代原规划名 `vectors.sqlite`）+ 精确余弦检索 + RRF，embedding 结果缓存入 OS 缓存目录，可信配置预案为用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
+- 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
 
 ### v0.3
 
@@ -788,10 +796,10 @@ output_usd_per_million = 0.0
 
 1. **真实模型复跑与 L4 基准**（需授权/预算）：当前协议下的通过率、质量、行数/引用准确率、断言支持度、成本/延迟。
 2. **G-MODEL 并发对照**：ADR-029/038 已落地 opt-in 原生多进程并发（默认仍 1 串行、上限 4），离线等价/失败/取消测试与授权真实模型单样本对照已完成（ADR-039；多模型/多仓/更高并发统计与外部故障边界仍 `unverified`）；默认切换仍需独立 ADR。
-3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存仍属 v0.2。
-4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与成本触发收缩列为 v0.2 目标。
-5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）。
-6. **覆盖率/断言支持度指标闭环**：architecture §8.2 的图分析率、文档证据覆盖率、断言支持度当前未按完整口径输出或未真实校准。
+3. **模型响应缓存**：已实现（含 `--no-cache`、完整身份键、owner-only 存储与损坏回退；见 §11.3 与 architecture §7.3）；embedding 缓存属未实现的 v0.2 条件触发目标（ADR-044）。
+4. **六因子选包评分与成本触发收缩**：已由 ADR-032 裁决——v0.1 规范口径为确定性优先级代理分值；完整六因子与真实成本触发收缩列为后续 0.2.x 功能包目标（ADR-045），`0.2.1` 先行治理 planner 整包字节代理误收缩（ADR-043）。
+5. **报告计时语义**：是否需要真实 `generated_at`/阶段耗时进入报告（与确定性哈希的取舍需 ADR）；ledger 部分 attempt `elapsed_ms=0` 遥测缺陷列入 `0.2.1` 修复。
+6. **覆盖率/断言支持度指标闭环**：`analyzed`/`indexed`/`documented`/`graph_analyzed` 比例字段已输出；按 ADR-042，≥90% 目标改挂 `graph_analyzed/eligible_code` 并新增 `eligible_code`/`eligible_supported_code` 分母计数（**目标/未实现**）；断言支持度真实值仍需人工抽样校准。
 7. **其他产品边界**：已由 ADR-032 收敛——`manual_edit_preserved` 已实现为 `pages.manual_edit_preserved`；`mkdocs.yml`、根清单仓库独立 Architecture 页、`origin` remote 自动推导、旧扁平布局自动迁移入口、符号图接入规划/证据选择、跨 update 外层预算均明确 v0.1 不做/不自动（v0.2 另立 ADR）。
 8. **发布与平台**：P1 变更升版/发布、GitHub Release 三平台附件、macOS arm64 本地复核；macOS Intel 待上游工具链。
 

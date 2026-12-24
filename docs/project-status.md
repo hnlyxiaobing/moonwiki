@@ -1,10 +1,11 @@
-# MoonWiki 项目状态（2026-12-23）
+# MoonWiki 项目状态（2026-12-24）
 
 ## 1. 快照
 
 - 版本 `0.2.0` 于 2026-12-23 发布到 mooncakes（`moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 验证成功）；tag `v0.2.0` 与 GitHub Release 三平台归档+SHA256SUMS 已发布（release.yml run 51482126419，Release https://github.com/hnlyxiaobing/moonwiki/releases/tag/v0.2.0；归档 SHA256：linux `5c25107097409c78c6ad32582faa95af7bac57cd4d89840547c7cc93397f5b90`、macos `a54958389e8df004febaed7119eea8ed152b78d4f347f2e54bffe03523dddc28`、windows `288f55852616f68fbeb90c8ef024a7a13b8f2c7fe3f5ff39e0c8d9db3addfd3b`）；上一版 `0.1.9`（2026-12-21，checksum `2b17c115343b9067cd8ceb100197fd7d7efd1f6ffcaf84951c6a0348a2ca2d36`，release.yml run 50858414020）。
-- main 另含未发布 ADR-032～039：ADR-033 混合生成 Phase 0–5 离线实现（默认仍 `llm`）、ADR-034 状态同步、ADR-035 默认切换预注册评测已执行（36 样本=24 模型+12 deterministic；关键门槛失败/未验证）并裁决不切换；ADR-037 生成可靠性：分层超时（响应/生成默认 300s、连接/TLS 15s）、可信用户配置 `model.response_timeout_ms`、模型画像启动提示、本地 deadline 超时不原样重试、连续 3 次同类基础设施失败且无成功模型页时运行级熔断、请求级 attempt 预算预留；ADR-038 落地 ADR-029 opt-in 原生多进程并发（`--concurrency` 默认 1 串行、上限 4、仅 llm 生成器、父进程预算/事件/发布权威、零信任 worker）；ADR-039 完成 Windows 本地 mock HTTP 实机 worker 回归与授权真实模型单样本 1/2/4 对照；默认 `llm`/协议 token/state schema/发布字节与默认串行调用不变。
+- ADR-032～040 已随 `v0.2.0` tag 发布（tag 含 ADR-033 混合生成离线实现、ADR-035 不切换裁决、ADR-037 分层超时/可信 `model.response_timeout_ms`/本地 deadline 不重试/运行级熔断/请求级 attempt 预留、ADR-038 `--concurrency` opt-in 原生多进程 worker、ADR-039 Windows mock HTTP 回归与单样本对照）；`v0.2.0` 之后 main 仅有 CI 修复与文档/wiki 提交。2026-12-24 阶段 0 落地 ADR-041～046（用户裁决 D1=B、其余按推荐）：版本系列保留 `0.2.x`（main `moon.mod`/`CLI_VERSION` 已推进为 `0.2.1` 未发布，含 additive 项的补丁号约定见 ADR-041）、≥90% 覆盖目标改挂 `graph_analyzed/eligible_code`（新分母字段未实现，`analyzed` 原义保留）、SPI 冻结下推理参数/诊断侧通道路线、`--embed` 先做 qrels 基线触发（`vectors.bin`/`embedding.*` 仅预案未实现）、下一功能包裁剪（VS Code/多语言与六因子/包管理准备；Bedrock 暂缓、企业四协议仅 spike）与分层验收/复测授权纪律；受控基线升至 `product-spec v1.16` / `system-architecture v2.16`。默认 `llm`/协议 token/state schema/`api:spi@v2`/默认串行不变；可信用户配置代码仍为六个 `model.*` 键。仓库卫生：本地 10 个已合并陈旧分支已删除，`.qoder/` 已加入 `.gitignore`（git 停止跟踪 `git rm -r --cached .qoder` 待本地提交授权时一并执行）。
 - 门禁（外部 TEMP，2026-12-23，发布前）：`moon run scripts/gate.mbtx` PASS；`moon test` **2143 passed / 0 failed**（新增 ADR-038 串行/并发等价、worker 失败/取消 unknown、协议/凭据边界、CLI `--concurrency` 与 process batch 等待缺陷回归）；依赖审计 25 packages / 0 violations。离线 dry-run 自仓默认 auto：exit 0、eligible=697、plan_total=26、plan_included=18、scope_contracted=true、listed 8 个（src/platform/*）、package_visibility 100%。
+- 门禁（外部 TEMP，2026-12-24，阶段 0 版本与 ADR-041～046 基线同步后、未提交工作树）：`moon run scripts/gate.mbtx` **PASS**（version sync `0.2.1`、fmt/check/测试/依赖审计及自测/L4 阈值全过），`moon test` 单独复跑 **2143 passed / 0 failed**；本轮仅版本号、`.gitignore` 与文档变更，无产品行为改动故未新增测试。
 
 ## 2. 已实现
 
@@ -32,9 +33,9 @@
 
 - 厚包阈值未配置化/按一级子目录非符号簇；根清单仓库无独立 Architecture 页；other-modules 超页数会省略告警；符号图仅 MoonBit/JS/TS 子集且只进报告。
 - 审计校验 id/路径/内容指纹/label/anchor，不逐字复核行区间；不单独强制页首/节末来源；remote 需显式 base；旧扁平布局只告警不迁移；非 Git 无 revision；本地 Git 忽略 revision 选择器。
-- 源码占比/完整性默认 advisory；真实模型通过率/行号准确率/成本延迟不足以宣称达标；`validate`/`search`/`index rebuild` 已应用 `repository.exclude`（2026-12-23 修复自仓 `.qoder` metadata >2MiB 的 exit 4 缺陷）。
-- G-MODEL 并发按 ADR-029/038 已落地为 opt-in（默认 `--concurrency 1` 串行）；离线 Fake/Replay 串行并发等价、失败/取消/unknown 记账、worker 协议/凭据边界测试、Windows 本地 mock HTTP 实机 worker 回归与授权真实模型单样本 1/2/4 对照已通过；但多模型/多仓库/重复样本统计、更高并发、真实外网 timeout/cancel/限流故障下的 worker 账本/发布收敛与长期吞吐收益仍未验证；真实 provider 长页 ~300s 断连与 output_tokens 口径待样本；per-run ledger 不跨 update 累计；ADR-037 模型画像/超时/熔断阈值基于有限历史 ledger 与离线 Fake，真实网络下连接/响应超时分层、熔断墙钟收益与 `deepseek-v4.1-flash-1214` 表现未验证；planner 整包字节代理仍用于规划/收缩/排序（plan.json/既有 planned 字节兼容性保留），attempt 预算改为请求级。
-- `report.generated_at` 占位/phases=0；`scope.json.scores` 为代理非六因子；embedding/向量缓存、mkdocs.yml、vectors.sqlite、槽位级缓存、跨 update 预算、逐页渐进发布/`--improve` 未实现；v0.2 VS Code/embedding、v0.3 MCP 未实现。
+- 源码占比/完整性默认 advisory；真实模型通过率/行号准确率/成本延迟不足以宣称达标；`validate`/`search`/`index rebuild` 已应用 `repository.exclude`（2026-12-23 修复自仓 `.qoder` metadata >2MiB 的 exit 4 缺陷）；覆盖率 ≥90% 目标已按 ADR-042 改挂 `graph_analyzed/eligible_code`，但新分母 `eligible_code`/`eligible_supported_code` 计数与目标口径尚未实现（当前 `graph_analyzed_ratio_bps` 分母仍为全 `eligible`），`analyzed` 字段原义不变。
+- G-MODEL 并发按 ADR-029/038 已落地为 opt-in（默认 `--concurrency 1` 串行）；离线 Fake/Replay 串行并发等价、失败/取消/unknown 记账、worker 协议/凭据边界测试、Windows 本地 mock HTTP 实机 worker 回归与授权真实模型单样本 1/2/4 对照已通过；但多模型/多仓库/重复样本统计、更高并发、真实外网 timeout/cancel/限流故障下的 worker 账本/发布收敛与长期吞吐收益仍未验证；真实 provider 长页 ~300s 断连与 output_tokens 口径待样本；per-run ledger 不跨 update 累计；ADR-037 模型画像/超时/熔断阈值基于有限历史 ledger 与离线 Fake，真实网络下连接/响应超时分层、熔断墙钟收益与 `deepseek-v4.1-flash-1214` 表现未验证；planner 整包字节代理仍用于规划/收缩/排序（Phase 2 已造成 S 预算未用尽却 cost_capped 收缩的代理误收缩，治理目标见 ADR-043，代码未改），attempt 预算已为请求级；推理参数与 `reasoning_tokens` 侧通道观测按 ADR-043 尚未实现（当前 SPI `ModelResponse`/`Usage` 无该字段）。
+- `report.generated_at` 占位/phases=0（ledger 中部分 attempt `elapsed_ms=0` 遥测缺陷待修）；`scope.json.scores` 为代理非六因子；embedding 缓存与向量文件（条件触发目标名 `vectors.bin`，原规划名 `vectors.sqlite`，ADR-044 未实现）、mkdocs.yml、槽位级缓存、跨 update 预算、逐页渐进发布/`--improve` 未实现；v0.2 VS Code/`--embed`、v0.3 MCP 未实现（Bedrock 按 ADR-045 暂缓）。
 
 ## 6. unverified
 
@@ -45,7 +46,8 @@
 
 ## 7. 下一步
 
-1. 0.2.0 已执行 S/M/L 单样本与最小 L3/G-MODEL（见 §4 与 v0.1-acceptance-matrix §6）；后续在预算与授权内补多仓/多模型重复统计、人工抽样与价格表，记录 `model.max_output_tokens`、截断/400/恢复/扣留/ledger；不得以有限样本宣称通过率。
-2. G-MODEL 扩展真实验证（需授权+预算+ledger）：多仓库/更高并发重复统计与真实外网 timeout/cancel/限流故障；当前已完成 Windows 本地 mock HTTP 实机回归、`glm-5.3-flash` 单样本 1/2/4 对照（ADR-039）及 0.2.0 click 2 模型 c1/c2/c4 重复矩阵（deepseek-chat 约 1.21×、GLM 高方差+truncated-output）；默认保持 1，任何回归回退 `--concurrency 1`；默认切换需独立 ADR。
-3. 补测 remote 链接、旧 token 升级、3000+ 索引重建/预构建搜索/Q1 收益（离线 3,005 文件单次已通过）；`validate`/`search`/`index rebuild` 的 `repository.exclude` 一致性已修复。
-4. 混合生成若再尝试默认切换，先修复槽位回退/strict 短页阻断并补齐逐槽位 ROI/盲评/断言/价格表，重新预注册并新 ADR；不得复用失败样本；0.2.0 已发布，下一版本发布需单独授权。
+1. **`0.2.1` 生成质量收敛（当前主线，离线先行，ADR-041/042/043）**：T1 治理 planner 整包字节代理导致的 `cost_capped` 误收缩（Phase 2 S 14→6 页时仅用 12.65 万/45 万 token）；T2 按 ADR-043 落地 OpenAI 兼容适配器推理参数 builder、组装根注入与非 SPI `reasoning_tokens` 诊断收集/worker IPC 透传（先小探针验证字段与参数接受度），并治理同预算 compact 盲重试；T3 在不放宽引用审计与 60% 源码占比门禁前提下治理 `citation_id_leaked` 扣留与源码占比不足；T4 纯 MoonBit 补齐 Go 符号解析（后续 Python/Java）与 `eligible_code`/`eligible_supported_code` 分母计数输出；T5 修复 ledger 部分 attempt `elapsed_ms=0` 遥测并补本机/loopback 可闭环验收工具（AC-4 5%/20%、RSS、故障注入等）。新行为先补失败回归测试，不动默认 `llm`/协议/state/`api:spi@v2`。
+2. **分步真实模型复测（ADR-046，发起真实 API 调用前按 AGENTS 再核对预算与凭据）**：第一步探针 `--max-tokens` 硬上限 ≤200,000 tokens（Ark `glm-5.3-flash`，取证原始 `usage.completion_tokens_details.reasoning_tokens` 与推理参数接受度）；第二步首轮 session 累计 ≤2,000,000 tokens 硬上限（judge 消耗计入同一累计），跑 `deepseek-chat` 契约基线 + 校准后 GLM 对照（S/M 代表样本）；有效后再单独申请完整 S/M/L（约 5M cap）。所有运行用 `scripts/record_model_run.mbtx ... --append` 记 ledger（不记凭据）。**预检事实（2026-12-24）**：`DEEPSEEK_API_KEY` 与 `ARK_API_KEY` 环境变量均已设置；用户 `~/.moonwiki/config.toml` 默认模型为 `deepseek-chat`；`~/.moonwiki/pricing.toml` 存在但为空模板（无任何模型单价行），因此 `--max-tokens` 立即可用，而美元成本在用户提供/确认真实单价写入价格表前仍 `unverified`（不编造价格）。L 档位 pin 与规格 §9.2“约 50 万行 Go/Java”口径差异（现 pin etcd @ `f85a0b35` 约 22.35 万 Go / 26.32 万总行）以及 L `--max-pages 25` 收缩 exit 4 的运行参数（未带 `--allow-partial`）在复测前明确记录。
+3. **`--embed` 检索相关性基线（离线，ADR-001/044）**：花 3–5d 建 query→相关路径/行段 qrels 评测集（覆盖自然语言概念、中英文描述、符号/路径/错误串等查询类型）与 Recall@K/MRR 计算（不复用只校验引用行号有效性的 `src/eval/localization.mbt`）；用数据判断 BM25 语义召回是否存在显著短板，再决定是否启动 `vectors.bin` 与 `embedding.*` 实现（届时才改 `user_config.mbt` 并同步 AGENTS 可信键红线）。
+4. **下一 0.2.x 功能包与 G-MODEL 边界（ADR-045，0.2.1 收口后）**：VS Code 薄插件（§5.5 五命令、SecretStorage 注入子进程环境、`mw --json` NDJSON、AC-9 离线验收，Marketplace 仅评估）、Python/Java 解析续作与六因子/真实成本收缩、Homebrew/Scoop/Winget 仓库内清单/哈希更新脚本与 macOS 签名/notarization 方案决策；PAC/mTLS/NTLM/Kerberos 仅 timeboxed spike；AWS Bedrock 暂缓。G-MODEL 默认保持 `--concurrency 1`，多模型/多仓/更高并发统计与外部故障矩阵仍需单独授权，默认切换需独立 ADR。
+5. **分层发布验收（ADR-046）**：发版硬门为本机+CI 三平台离线 gate、当轮预注册且授权预算内的真实回归目标、本机/loopback 可闭环验收项；真实私有远端 AC-2、真实企业代理+CA AC-10、人工抽样/盲评一致性、macOS arm64 人工复核、repowiki 同口径对比等保持 `unverified` 显式挂账、不阻塞 `0.2.1` 发布且不改写为已通过。混合生成若再尝试默认切换仍须先修复槽位回退/strict 短页阻断并重新预注册与新 ADR（ADR-035 边界不变）；任何对外发布（tag/mooncakes/Release/包管理外部仓库）均需单独授权。

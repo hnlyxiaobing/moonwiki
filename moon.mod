@@ -1,6 +1,6 @@
 name = "hnlyxiaobing/moonwiki"
 
-version = "0.2.0"
+version = "0.2.1"
 
 preferred_target = "native"
 

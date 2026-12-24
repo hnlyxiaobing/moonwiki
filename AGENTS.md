@@ -17,7 +17,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
 2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
 3. 快速迭代用 `moon check --deny-warn` 与按包 `moon test -p <pkg>`；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
-4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.15）与 `docs/system-architecture.md`（v2.15）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
+4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.16）与 `docs/system-architecture.md`（v2.16）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
 6. 行为变化按需更新：用户可见 → `README.md`/`operations-and-release.md`；实现契约 → `wiki-generation-design.md`；状态/限制 → `project-status.md`（一次只改相关处；规范级条款变化另按受控基线规则）。
 
@@ -34,19 +34,19 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 - `.qoder/**` 是其他工具生成的 Wiki 产物，已由根 `.moonwiki.toml` exclude；不要阅读、修改或提交它。
 - 更多工程坑位（中文字符串处理、POSIX 归档 chmod、CI 安装）见 `docs/development-guide.md`。
 
-## 当前快照（2026-12-23）
+## 当前快照（2026-12-24）
 
-版本 `0.2.0`（最新发布：mooncakes + GitHub Releases 三平台归档）；含 ADR-032～040（ADR-040 为 0.2.0 发布与 Phase 2 实测基线同步）。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行模型调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 预注册评测关键门槛失败/未验证）；G-MODEL 已按 ADR-029/038 落地 opt-in 原生多进程并发（`--concurrency` 默认 1、上限 4、仅 llm），ADR-039 已完成 Windows 本地 mock HTTP 实机 worker 回归与当前配置 `glm-5.3-flash` 单样本 1/2/4 对照（默认仍 1；多模型/多仓/更高并发统计与外部故障边界 `unverified`）；ADR-037 已落地分层超时（默认响应 300s/连接 15s）、可信 `model.response_timeout_ms`、模型画像启动提示、本地 deadline 超时不原样重试、运行级熔断与请求级 attempt 预算预留。2026-12-23 授权 Phase 2 已完成 S/M/L 单样本、真实页 L3 judge、AC-1/4 与最小 G-MODEL 矩阵并记入 `benchmarks/real_model_runs.jsonl`；严格目标多项未达（S/M/L 墙钟、M/L 页面数、M strict validate、analyzed/eligible 覆盖率、L exit 4），成本/人工抽样/repowiki/真实私有远端/企业网络/外部故障矩阵仍 `unverified`；详见 `docs/project-status.md` 与 `docs/v0.1-acceptance-matrix.md` §6。
+最新已发布版本 `0.2.0`（2026-12-23 mooncakes + GitHub Releases 三平台归档，已含 ADR-032～040）；main 开发版本 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步），当前推进阶段 0/1 生成质量收敛。已裁决 ADR-041～046：①保留 `0.2.x` 系列承载规格 §14 v0.2 全部目标（`0.2.1` 质量收敛、`0.2.2` 等功能包；补丁号可含 additive 功能/字段的约定见 ADR-041）；②`analyzed` 原义保留改称“正文证据引用覆盖率”，≥90% 目标改挂 `graph_analyzed / eligible_code` 并另报三个分母（新分母字段未实现），符号图优先补 Go（后续 Python/Java）；③推理参数走 platform 适配器配置 builder，`reasoning_tokens` 走非 SPI 收集器/worker IPC 侧通道进 ledger/非 `report_hash` 诊断，`api:spi@v2` 不动；④`--embed` 先做 BM25 qrels 相关性基线（Recall@K/MRR，非 `localization.mbt`）再决定启动，`vectors.bin`/`embedding.*` 仅为条件预案（未实现，扩可信键前 `user_config.mbt` 仍为六 `model.*` 键）；⑤下一功能包只做 VS Code/多语言与六因子/包管理仓库内准备，Bedrock 暂缓、企业协议四件套仅 spike，`doctor` 默认纯离线；⑥缺环境/人工的验收项保持 `unverified` 挂账不阻塞 `0.2.1`，真实复测先 ≤200k token 探针再首轮 ≤2M token（`--max-tokens` 强制、追加 ledger、需真实单价表才解除成本 `unverified`）。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行模型调用不变；G-MODEL 默认仍 1；Phase 2 严格目标多项未达与既有 `unverified` 项见 `docs/project-status.md` 与 `docs/v0.1-acceptance-matrix.md` §6。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.15：产品目标、范围、用户可见契约与验收口径（原文保留） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.15：架构不变量、接口/数据契约、安全与事务（原文保留） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.16：产品目标、范围、用户可见契约与验收口径（原文保留） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.16：架构不变量、接口/数据契约、安全与事务（原文保留） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～040，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～046，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

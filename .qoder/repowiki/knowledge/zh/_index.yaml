@@ -3,7 +3,7 @@ schema_version: 1
 locale: zh-CN
 branch: main
 nodes_managed: true
-exported_at: "2026-12-22T23:31:00Z"
+exported_at: "2026-12-23T03:23:59Z"
 modules:
     "":
         dir_name: MoonWiki 仓库根（moon.mod 装配与跨子模块契约）

@@ -97,4 +97,74 @@ test "page_contract_prompt keeps leak ban and adds 60 percent source-code share 
   let small = page_contract_prompt(plan, 3, "zh-CN", None)
   assert_true(small.contains("offers only 3 distinct source file(s)"))
   assert_true(small.contains("at least 60% of the distinct evidence_ids"))
+  assert_true(prompt.contains("at least 60% of all citation references"))
+}
+
+///|
+test "target_code_source_count scales with pool top_k and caps by available code paths" {
+  assert_eq(target_code_source_count(30, 24), 16)
+  assert_eq(target_code_source_count(30, 32), 21)
+  assert_eq(target_code_source_count(30, 12), 8)
+  assert_eq(target_code_source_count(30, 6), 5)
+  assert_eq(target_code_source_count(30, 4), 5)
+  assert_eq(target_code_source_count(4, 24), 4)
+  assert_eq(target_code_source_count(0, 24), 0)
+  assert_eq(target_code_source_count(10, 0), 0)
+}
+
+///|
+test "pool code-mix target lifts source paths and item majority from doc-heavy initial selection" {
+  // Mimic production skew: 20 high-score non-code items (README/AGENTS/docs)
+  // outscore 30 distinct source-code files so plain top_k selects only 4 code
+  // files out of 24 items (well under the 60% citation-share requirement).
+  let candidates : Array[@context.EvidenceItem] = []
+  for i in 0..<20 {
+    let path = if i == 0 {
+      "README.md"
+    } else if i == 1 {
+      "AGENTS.md"
+    } else if i == 2 {
+      "package.json"
+    } else {
+      "docs/d" + i.to_string() + ".md"
+    }
+    candidates.push(
+      wb_mix_item(path, 5.0 - i.to_double() * 0.01, "x".repeat(600)),
+    )
+  }
+  for i in 0..<30 {
+    candidates.push(
+      wb_mix_item(
+        "src/pkg/file_" + i.to_string() + ".mjs",
+        0.3 - i.to_double() * 0.001,
+        "y".repeat(600),
+      ),
+    )
+  }
+  let initial = candidates[0:24].to_owned()
+  assert_eq(count_source_code_paths_in(initial), 4)
+  let target = target_code_source_count(30, 24)
+  let out = ensure_source_code_diversity(initial, candidates, target, 24, 14400)
+  assert_true(out.length() <= 24)
+  assert_true(evidence_text_total(out) <= 14400)
+  assert_true(count_source_code_paths_in(out) >= target)
+  let mut code_items = 0
+  for item in out {
+    match item.path() {
+      Some(p) =>
+        if is_source_code_path(p.to_string()) {
+          code_items = code_items + 1
+        }
+      None => ()
+    }
+  }
+  assert_true(code_items * 10 >= out.length() * 6)
+  // Deterministic: running again on the same input yields the same selection.
+  let out2 = ensure_source_code_diversity(
+    initial, candidates, target, 24, 14400,
+  )
+  assert_eq(out.length(), out2.length())
+  for i in 0..<out.length() {
+    assert_eq(out[i].evidence_id(), out2[i].evidence_id())
+  }
 }

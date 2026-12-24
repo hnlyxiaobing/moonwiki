@@ -191,10 +191,11 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
-  let cost_capped = match plan_result.outcome() {
+  let plan_shrunk = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
   }
+  let cost_capped_plan = plan_result.token_or_cost_capped()
   for w in @plan.page_count_warnings(plan_result) {
     plan_warnings.push(w)
   }
@@ -241,7 +242,7 @@ pub fn[
       committed_tokens: 0L,
       committed_cost_cents: 0L,
       publish_phase: @runner.PublishPhase::Idle,
-      partial: cost_capped,
+      partial: plan_shrunk,
       chunks_built: 0,
       warnings: plan_warnings,
       output_format: options.output_format,
@@ -372,6 +373,7 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  let mut runtime_budget_capped = false
   // Run-level infrastructure circuit breaker (ADR-037): track consecutive
   // same-category infrastructure failures and stop remaining model pages when
   // the threshold is reached before any successful model page.
@@ -793,6 +795,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
+          runtime_budget_capped = true
           let _ = scheduler.dag().mark_settled(node_id)
           breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
@@ -957,7 +960,8 @@ pub fn[
     None => ()
   }
   let failed_count = count_failures(pages)
-  let partial = cancelled_run || failed_count > 0 || cost_capped
+  let partial = cancelled_run || failed_count > 0 || plan_shrunk
+  let cost_capped = cost_capped_plan || runtime_budget_capped
   emit_progress(
     services.progress,
     stage_event("generate.phase.done", options.run_id, seq[0], "generate"),
@@ -1526,6 +1530,25 @@ fn ensure_source_diversity(
   }
   sort_evidence_items(current)
   current
+}
+
+///|
+/// Target distinct source-code paths for the page pool: two thirds of the
+/// item budget (at least 5 when the item budget allows it), capped by the
+/// distinct source paths the page scope actually offers. Capping at 5 made
+/// 5/N source items the ceiling in every pool; two thirds gives source code
+/// a clear majority when code candidates exist without raising top_k/chars.
+fn target_code_source_count(code_scope_count : Int32, top_k : Int32) -> Int32 {
+  if code_scope_count <= 0 || top_k <= 0 {
+    return 0
+  }
+  let two_thirds = top_k * 2 / 3
+  let desired = if two_thirds < 5 { 5 } else { two_thirds }
+  if code_scope_count < desired {
+    code_scope_count
+  } else {
+    desired
+  }
 }
 
 ///|
@@ -2364,11 +2387,10 @@ fn build_page_context(
       code_scope_paths.push(p)
     }
   }
-  let target_code_sources = if code_scope_paths.length() < 5 {
-    code_scope_paths.length()
-  } else {
-    5
-  }
+  let target_code_sources = target_code_source_count(
+    code_scope_paths.length(),
+    policy.top_k(),
+  )
   let selected_code_mix = ensure_source_code_diversity(
     selected_diverse,
     items,
@@ -2947,7 +2969,7 @@ fn page_contract_prompt(
     "\") when needed.\n"
   if available_sources >= 5 {
     out = out +
-      "- Cite at least five distinct source files, preferring source-code files (src/ paths or code extensions) over README, AGENTS.md, docs or manifests; do not reach five files using documentation files alone (the evidence block contains at least five distinct paths).\n"
+      "- Cite at least five distinct source files, preferring source-code files (src/ paths or code extensions) over README, AGENTS.md, docs or manifests; when the evidence block offers many source-code files, cite more than five distinct source-code files instead of relying on only five code files plus many non-code files; do not reach five files using documentation files alone (the evidence block contains at least five distinct paths).\n"
   } else if available_sources > 0 {
     out = out +
       "- The evidence scope offers only " +
@@ -2958,7 +2980,7 @@ fn page_contract_prompt(
       "- Cite only evidence ids actually shown; never invent sources.\n"
   }
   out = out +
-    "- Source-code citation share: when the evidence block offers source-code chunks (src/ paths or code file extensions), at least 60% of the distinct evidence_ids you cite must belong to source-code files, not README, AGENTS.md, docs/*.md or package manifests.\n"
+    "- Source-code citation share: when the evidence block offers source-code chunks (src/ paths or code file extensions), at least 60% of the distinct evidence_ids you cite AND at least 60% of all citation references across the page (every evidence_id reference counts, including repeated citations) must belong to source-code files, not README, AGENTS.md, docs/*.md or package manifests; do not pad sections with extra non-source citations.\n"
   // ADR-008 C2 / ADR-014: declare the system-injected main diagram and the
   // supplementary-diagram rules. Architecture still requires an
   // evidence-bearing diagram inside its anchored section.

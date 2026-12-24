@@ -10,3 +10,12 @@ test "language_of and local_language_of map .go to go while unknown stays text" 
   assert_eq(language_of("src/lib.rs"), "rust")
   assert_eq(language_of("notes.txt"), "text")
 }
+
+///|
+test "language_of maps ESM/CJS JS/TS module extensions to script languages" {
+  assert_eq(language_of("rollup.config.mjs"), "javascript")
+  assert_eq(local_language_of("scripts/check-size.mjs"), "javascript")
+  assert_eq(language_of("scripts/smoke.cjs"), "javascript")
+  assert_eq(language_of("vitest.config.mts"), "typescript")
+  assert_eq(local_language_of("webpack.config.cts"), "typescript")
+}

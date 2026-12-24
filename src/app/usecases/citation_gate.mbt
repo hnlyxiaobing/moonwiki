@@ -15,9 +15,10 @@ pub fn is_source_code_path(path : String) -> Bool {
   let lower = path.to_lower()
   for
     ext in [
-      ".mbt", ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".kt",
-      ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".scala",
-      ".sh", ".ps1", ".sql", ".vue", ".svelte", ".zig", ".lua", ".r", ".dart",
+      ".mbt", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+      ".py", ".go", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb",
+      ".php", ".swift", ".scala", ".sh", ".ps1", ".sql", ".vue", ".svelte", ".zig",
+      ".lua", ".r", ".dart",
     ] {
     if lower.has_suffix(ext) {
       return true

@@ -145,10 +145,11 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
-  let cost_capped = match plan_result.outcome() {
+  let plan_shrunk = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
   }
+  let cost_capped_plan = plan_result.token_or_cost_capped()
   for w in @plan.page_count_warnings(plan_result) {
     warnings.push(w)
   }
@@ -181,7 +182,7 @@ pub fn[
       committed_tokens: 0L,
       committed_cost_cents: 0L,
       publish_phase: @runner.PublishPhase::Idle,
-      partial: cost_capped,
+      partial: plan_shrunk,
       no_change,
       chunks_built: 0,
       warnings,
@@ -279,6 +280,7 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  let mut runtime_budget_capped = false
   let breaker = ModelCircuitBreaker::make()
   // Shared run-event sequence counter (continues from the context-phase
   // metrics emitted above).
@@ -611,6 +613,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
+          runtime_budget_capped = true
           let _ = scheduler.dag().mark_settled(node_id)
           breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + node_id.id() + " (" + msg + ")")
@@ -760,7 +763,8 @@ pub fn[
     None => ()
   }
   let failed_count = count_failures(regenerated)
-  let partial = cancelled_run || failed_count > 0 || cost_capped
+  let partial = cancelled_run || failed_count > 0 || plan_shrunk
+  let cost_capped = cost_capped_plan || runtime_budget_capped
 
   // 10b. ADR-017 publish gate over the pages actually regenerated and accepted
   //      in this run (same aggregate calibre as generate); a failure blocks
@@ -2189,10 +2193,11 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
-  let cost_capped = match plan_result.outcome() {
+  let plan_shrunk = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
   }
+  let cost_capped_plan = plan_result.token_or_cost_capped()
 
   // 2. Current plan projection + explicit invalidation reasons.
   let infos = current_page_infos(plan_result, snapshot, base)
@@ -2344,8 +2349,8 @@ pub fn[
         warnings,
         planned.input_tokens,
         planned.output_tokens,
-        cost_capped,
-        cost_capped,
+        plan_shrunk,
+        cost_capped_plan,
         no_change,
         None,
         None,
@@ -2376,7 +2381,7 @@ pub fn[
       committed_tokens: ledger.committed_tokens(),
       committed_cost_cents: ledger.committed_cost_cents(),
       publish_phase: @runner.PublishPhase::Idle,
-      partial: cost_capped,
+      partial: plan_shrunk,
       no_change,
       chunks_built: 0,
       warnings,
@@ -2453,6 +2458,7 @@ pub fn[
   let mut total_input : Int64 = planned.input_tokens
   let mut total_output : Int64 = planned.output_tokens
   let mut cancelled_run = false
+  let mut runtime_budget_capped = false
   let breaker = ModelCircuitBreaker::make()
   // Aggregate sensitive-scan findings across every regenerated page's scoped
   // scan (each page's evidence scope is sanitized before its model request).
@@ -2871,6 +2877,7 @@ pub fn[
           break
         }
         PageBudgetExhausted(msg) => {
+          runtime_budget_capped = true
           let _ = scheduler.dag().mark_settled(node_id)
           breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
@@ -3049,7 +3056,8 @@ pub fn[
     }
   }
   let failed_count = count_failures(regenerated)
-  let partial = cancelled_run || failed_count > 0 || cost_capped
+  let partial = cancelled_run || failed_count > 0 || plan_shrunk
+  let cost_capped = cost_capped_plan || runtime_budget_capped
 
   // 7b. ADR-017 publish gate over the pages actually regenerated and accepted
   //     in this incremental run; a failure blocks before any artifact is

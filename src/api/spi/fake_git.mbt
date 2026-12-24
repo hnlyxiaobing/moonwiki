@@ -379,9 +379,13 @@ fn fake_language(path : String) -> String {
     "rust"
   } else if path.has_suffix(".py") {
     "python"
-  } else if path.has_suffix(".js") {
+  } else if path.has_suffix(".js") ||
+    path.has_suffix(".mjs") ||
+    path.has_suffix(".cjs") {
     "javascript"
-  } else if path.has_suffix(".ts") {
+  } else if path.has_suffix(".ts") ||
+    path.has_suffix(".mts") ||
+    path.has_suffix(".cts") {
     "typescript"
   } else if path.has_suffix(".go") {
     "go"

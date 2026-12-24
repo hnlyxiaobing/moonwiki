@@ -293,6 +293,13 @@ test "ADR-017 gate helpers classify doc kinds, source paths and exemptions" {
   assert_true(@usecases.is_source_code_path("src/notes.txt"))
   assert_true(@usecases.is_source_code_path("packages/a/mod.mbt"))
   assert_true(@usecases.is_source_code_path("Web/App.TS"))
+  assert_true(@usecases.is_source_code_path("packages/a/rollup.config.mjs"))
+  assert_true(@usecases.is_source_code_path("scripts/check-size.mjs"))
+  assert_true(@usecases.is_source_code_path("packages/a/smoke.cjs"))
+  assert_true(@usecases.is_source_code_path("packages/a/vitest.config.mts"))
+  assert_true(@usecases.is_source_code_path("packages/a/webpack.config.cts"))
+  assert_true(@usecases.is_source_code_path("scripts/TOOL.MJS"))
+  assert_true(!@usecases.is_source_code_path("packages/a/package.json"))
   assert_true(!@usecases.is_source_code_path("docs/guide.md"))
   let source_pool = [cg_evidence("s1", "src/a.mbt")]
   let doc_pool = [cg_evidence("d1", "docs/a.md")]

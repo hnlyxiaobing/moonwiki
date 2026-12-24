@@ -17,7 +17,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
 2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
 3. 快速迭代用 `moon check --deny-warn` 与按包 `moon test -p <pkg>`；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
-4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.16）与 `docs/system-architecture.md`（v2.16）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
+4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`（v1.17）与 `docs/system-architecture.md`（v2.17）是受控基线，规范级变更按各自文首 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
 6. 行为变化按需更新：用户可见 → `README.md`/`operations-and-release.md`；实现契约 → `wiki-generation-design.md`；状态/限制 → `project-status.md`（一次只改相关处；规范级条款变化另按受控基线规则）。
 
@@ -36,17 +36,17 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-24）
 
-最新已发布版本 `0.2.0`（2026-12-23 mooncakes + GitHub Releases 三平台归档，已含 ADR-032～040）；main 开发版本 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步），当前推进阶段 0/1 生成质量收敛。已裁决 ADR-041～046：①保留 `0.2.x` 系列承载规格 §14 v0.2 全部目标（`0.2.1` 质量收敛、`0.2.2` 等功能包；补丁号可含 additive 功能/字段的约定见 ADR-041）；②`analyzed` 原义保留改称“正文证据引用覆盖率”，≥90% 目标改挂 `graph_analyzed / eligible_code` 并另报三个分母（新分母字段未实现），符号图优先补 Go（后续 Python/Java）；③推理参数走 platform 适配器配置 builder，`reasoning_tokens` 走非 SPI 收集器/worker IPC 侧通道进 ledger/非 `report_hash` 诊断，`api:spi@v2` 不动；④`--embed` 先做 BM25 qrels 相关性基线（Recall@K/MRR，非 `localization.mbt`）再决定启动，`vectors.bin`/`embedding.*` 仅为条件预案（未实现，扩可信键前 `user_config.mbt` 仍为六 `model.*` 键）；⑤下一功能包只做 VS Code/多语言与六因子/包管理仓库内准备，Bedrock 暂缓、企业协议四件套仅 spike，`doctor` 默认纯离线；⑥缺环境/人工的验收项保持 `unverified` 挂账不阻塞 `0.2.1`，真实复测先 ≤200k token 探针再首轮 ≤2M token（`--max-tokens` 强制、追加 ledger、需真实单价表才解除成本 `unverified`）。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行模型调用不变；G-MODEL 默认仍 1；Phase 2 严格目标多项未达与既有 `unverified` 项见 `docs/project-status.md` 与 `docs/v0.1-acceptance-matrix.md` §6。
+最新已发布版本 `0.2.0`（2026-12-23 mooncakes + GitHub Releases，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步）。受控基线 `product-spec v1.17`/`system-architecture v2.17`（ADR-041～049）：保留 `0.2.x`（补丁号可含 additive）；`analyzed` 改称“正文证据引用覆盖率”、≥90% 改挂 `graph_analyzed/eligible_code`；推理参数走 builder、`reasoning_tokens` 走非 SPI 侧通道（`api:spi@v2` 冻结）；`0.2.2` 候选为 VS Code/Python/Java 与六因子/包管理准备（Bedrock 暂缓、企业四协议仅 spike、`doctor` 纯离线）；缺环境/人工项保持 `unverified` 不阻塞 `0.2.1`。已离线落地 T1–T5（ADR-047/048）：①`estimate_bounded_page_tokens`；②`OpenAiConfig` builder、`--reasoning-effort`（`none/minimal/low/medium/high`，仅 OpenAI 兼容）、`glm-5.3-flash` 默认 `low`（latency `unverified`），`ReasoningTracker`+worker `@1` additive `reasoning_tokens`/`elapsed_ms` 进 KV/ledger 与非哈希 `reasoning_diagnostics`（不进 `settle`），缓存键 `moonwiki-model-cache-key@2`；③渲染前白名单裸引用归一化（审计不放宽）+源码多样性；④`.go`→`go`、Go 符号子集、`coverage` 三代码分母字段（Python/Java 未做，非哈希）；⑤worker `elapsed_ms` 修复、`scripts/local_acceptance_check.mbtx` 与 BM25 qrels 基线——**ADR-049 裁决 `--embed` 暂不启动**（zh NL/path 0% 主因中文文档词元竞争/无路径加权等非语义瓶颈），`vectors.bin`/`embedding.*` 仅预案，`user_config` 仍六 `model.*` 键。**未完成**：compact 同预算盲重试与 `attempt` 重置修复；≤200k 探针已用 91,157/200,000（剩余非新授权），≤2M 复测须另行授权；成本 `unverified`（价格表空模板）。默认 `llm`/协议 token/state v1/默认串行/G-MODEL=1 不变；细节与 `unverified` 见 `docs/project-status.md`。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.16：产品目标、范围、用户可见契约与验收口径（原文保留） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.16：架构不变量、接口/数据契约、安全与事务（原文保留） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.17：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.17：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～046，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～049，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

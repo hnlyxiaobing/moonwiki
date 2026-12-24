@@ -1,0 +1,119 @@
+// Offline L0 tests for the ADR-044 BM25 qrels baseline runner.
+
+///|
+fn bq_test_chunk(
+  path_text : String,
+  start : Int32,
+  end : Int32,
+  text : String,
+) -> @retrieval.Chunk {
+  let path = match @model.RepoPath::parse(path_text) {
+    Ok(p) => p
+    Err(e) => abort("repo path fixture: " + e.message())
+  }
+  match
+    @retrieval.Chunk::make(
+      path,
+      start,
+      end,
+      "moonbit",
+      @model.FileKind::Source,
+      [],
+      "hash-fixture",
+      text,
+    ) {
+    Ok(c) => c
+    Err(e) => abort("chunk fixture: " + e.message())
+  }
+}
+
+///|
+test "parse_bm25_qrels validates schema, ids, types and spans" {
+  let valid = "{\"schema_version\":1,\"content_digest\":\"fnv1a32:test\",\"queries\":[" +
+    "{\"id\":\"q1\",\"query_type\":\"symbol\",\"query\":\"BudgetLedger\",\"relevant\":[{\"path\":\"src/a.mbt\",\"start_line\":3,\"end_line\":9}]}," +
+    "{\"id\":\"q2\",\"query_type\":\"concept\",\"query\":\"budget\",\"relevant\":[{\"path\":\"src/b.mbt\"}]}" +
+    "]}"
+  match parse_bm25_qrels(valid) {
+    Ok((digest, queries)) => {
+      assert_eq(digest, "fnv1a32:test")
+      assert_eq(queries.length(), 2)
+      assert_eq(queries[0].targets[0].start_line(), Some(3))
+      assert_eq(queries[0].targets[0].end_line(), Some(9))
+      assert_eq(queries[1].targets[0].start_line(), None)
+    }
+    Err(e) => abort("valid qrels rejected: " + e)
+  }
+  let bad_cases = [
+    "not json", "{\"schema_version\":2,\"content_digest\":\"d\",\"queries\":[]}",
+    "{\"schema_version\":1,\"content_digest\":\"d\",\"queries\":[]}", "{\"schema_version\":1,\"content_digest\":\"d\",\"queries\":[{\"id\":\"q1\",\"query_type\":\"bogus\",\"query\":\"x\",\"relevant\":[{\"path\":\"a\"}]}]}",
+    "{\"schema_version\":1,\"content_digest\":\"d\",\"queries\":[{\"id\":\"q1\",\"query_type\":\"symbol\",\"query\":\"x\",\"relevant\":[{\"path\":\"a\",\"start_line\":0}]}]}",
+    "{\"schema_version\":1,\"content_digest\":\"d\",\"queries\":[{\"id\":\"q1\",\"query_type\":\"symbol\",\"query\":\"x\",\"relevant\":[]}]}",
+  ]
+  for bad in bad_cases {
+    match parse_bm25_qrels(bad) {
+      Err(_) => ()
+      Ok(_) => abort("invalid qrels must be rejected: " + bad)
+    }
+  }
+  let dup_id = "{\"schema_version\":1,\"content_digest\":\"d\",\"queries\":[" +
+    "{\"id\":\"q1\",\"query_type\":\"symbol\",\"query\":\"x\",\"relevant\":[{\"path\":\"a\"}]}," +
+    "{\"id\":\"q1\",\"query_type\":\"symbol\",\"query\":\"y\",\"relevant\":[{\"path\":\"b\"}]}" +
+    "]}"
+  match parse_bm25_qrels(dup_id) {
+    Err(_) => ()
+    Ok(_) => abort("duplicate qrels id must be rejected")
+  }
+}
+
+///|
+test "bm25-qrels runner computes file metrics and span hits deterministically" {
+  let chunks = [
+    bq_test_chunk(
+      "src/auth/budget.mbt", 1, 20, "BudgetLedger reserve settle release_unknown token budget ledger reserve settle",
+    ),
+    bq_test_chunk(
+      "src/wiki/render.mbt", 1, 15, "markdown citation render source link renderer deterministic citation audit",
+    ),
+    bq_test_chunk(
+      "src/net/http.mbt", 1, 15, "http client timeout retry backoff connection pool proxy",
+    ),
+  ]
+  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
+  let files = @retrieval.serialize_bm25_index(index)
+  let qrels = "{\"schema_version\":1,\"content_digest\":\"expected-digest\",\"queries\":[" +
+    "{\"id\":\"q-budget\",\"query_type\":\"symbol\",\"query\":\"BudgetLedger reserve settle\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\",\"start_line\":1,\"end_line\":20}]}," +
+    "{\"id\":\"q-cite\",\"query_type\":\"concept\",\"query\":\"markdown citation render\",\"relevant\":[{\"path\":\"src/wiki/render.mbt\",\"start_line\":1,\"end_line\":15}]}" +
+    "]}"
+  match run_bm25_qrels_files(files, qrels) {
+    Ok(report) => {
+      assert_eq(report.query_count, 2)
+      assert_eq(report.index_chunk_count, 3)
+      assert_true(report.index_content_digest != report.expected_content_digest)
+      assert_true(report.overall.recall_at_1 > 0.99)
+      assert_true(report.overall.mrr_at_10 > 0.99)
+      assert_true(report.overall.span_hit_at_10 > 0.99)
+      assert_eq(report.by_type.length(), 2)
+      let j1 = report.to_json()
+      let j2 = report.to_json()
+      assert_eq(j1, j2)
+      assert_true(j1.contains("\"kind\":\"bm25-qrels-baseline\""))
+      assert_true(j1.contains("\"recall_at_1_bps\":10000"))
+      let parsed = @json.parse(j1) catch {
+        _ => abort("report JSON must parse")
+      }
+      match parsed {
+        Object(m) =>
+          match m.get("query_count") {
+            Some(Number(n, ..)) => assert_eq(n, 2.0)
+            _ => abort("query_count must be 2")
+          }
+        _ => abort("report root must be object")
+      }
+      let md = report.to_markdown()
+      assert_eq(md, report.to_markdown())
+      assert_true(md.contains("BM25 qrels"))
+      assert_true(!md.contains("1970-"))
+    }
+    Err(e) => abort("run_bm25_qrels_files failed: " + e)
+  }
+}

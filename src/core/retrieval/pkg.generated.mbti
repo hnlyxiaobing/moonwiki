@@ -39,6 +39,8 @@ pub const DEFAULT_TOKEN_MIN_LENGTH : Int32 = 1
 
 pub const INDEX_SCHEMA_VERSION : Int32 = 1
 
+pub fn average(Array[Double]) -> Double
+
 pub fn build_index(Array[Chunk], Bm25Params) -> Bm25Index
 
 pub fn build_index_with_policy(Array[Chunk], Bm25Params, TokenPolicy) -> Bm25Index
@@ -48,6 +50,10 @@ pub fn build_symbol_graph(Array[SymbolFile]) -> SymbolGraph
 pub fn build_symbol_graph_from_chunks(Array[Chunk]) -> SymbolGraph
 
 pub fn chunk_file(ChunkInput, ChunkPolicy) -> Result[Array[Chunk], RetrievalError]
+
+pub fn chunk_matches_span(String, Int32, Int32, RelevantSpan) -> Bool
+
+pub fn dedupe_ranked_paths(Array[String]) -> Array[String]
 
 pub fn extract_symbols(String, String, String, known_paths? : Array[String]) -> (Array[SymbolEntry], Array[ReferenceEdge], Array[String])
 
@@ -59,11 +65,19 @@ pub fn normalize_chunk_language(String) -> String
 
 pub fn parse_bm25_index(Array[(String, String)]) -> Result[Bm25Index, RetrievalError]
 
+pub fn ranked_paths_of_chunks(Array[Chunk]) -> Array[String]
+
+pub fn recall_at_k(Array[String], Array[String], Int32) -> Double
+
+pub fn reciprocal_rank_at_k(Array[String], Array[String], Int32) -> Double
+
 pub fn search(Bm25Index, Array[Token], Int32) -> Array[ScoredChunk]
 
 pub fn search_allowed(Bm25Index, Array[Token], Array[String], Int32) -> Array[ScoredChunk]
 
 pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
+
+pub fn span_hit_at_k(Array[Chunk], RelevantSpan, Int32) -> Bool
 
 pub fn symbol_graph_language_supported(String) -> Bool
 
@@ -204,6 +218,16 @@ pub(all) enum ReferenceEdgeKind {
   Require
 }
 pub fn ReferenceEdgeKind::to_string(Self) -> String
+
+pub struct RelevantSpan {
+  path : String
+  start_line : Int32?
+  end_line : Int32?
+}
+pub fn RelevantSpan::end_line(Self) -> Int32?
+pub fn RelevantSpan::make(String, start_line? : Int32, end_line? : Int32) -> Self
+pub fn RelevantSpan::path(Self) -> String
+pub fn RelevantSpan::start_line(Self) -> Int32?
 
 #derive(Eq, @debug.Debug)
 pub enum RetrievalError {

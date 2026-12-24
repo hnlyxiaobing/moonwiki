@@ -23,6 +23,9 @@ struct Args {
   /// Environment variable NAME that holds the credential (never the value).
   token_env : String
   timeout_ms : Int32
+  index_dir : String
+  qrels_file : String
+  markdown : Bool
 }
 
 ///|
@@ -66,6 +69,9 @@ fn print_usage() -> Unit {
   eprintln(
     "  generator-ab  offline fake A/B/C + cache-reuse + slot-ablation summary",
   )
+  eprintln(
+    "  bm25-qrels  offline BM25 qrels relevance baseline (ADR-044, --index-dir / --qrels-file / --markdown)",
+  )
   eprintln("")
   eprintln("OPTIONS:")
   eprintln("  --fixture NAME      fixture name (default depends on mode)")
@@ -94,6 +100,13 @@ fn print_usage() -> Unit {
   eprintln(
     "  --timeout-ms N      live request timeout in ms (default: 300000; connect/TLS 15000)",
   )
+  eprintln(
+    "  --index-dir DIR     BM25 index dir for --mode bm25-qrels (default: .moonwiki/index/bm25)",
+  )
+  eprintln(
+    "  --qrels-file PATH   qrels JSON for --mode bm25-qrels (default: benchmarks/bm25_qrels.json)",
+  )
+  eprintln("  --markdown          emit Markdown summary for --mode bm25-qrels")
   eprintln(
     "  --json              emit machine-parseable output (always on for reports)",
   )
@@ -130,6 +143,9 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut base_url = ""
   let mut token_env = ""
   let mut timeout_ms = 0
+  let mut index_dir = ".moonwiki/index/bm25"
+  let mut qrels_file = "benchmarks/bm25_qrels.json"
+  let mut markdown = false
   let n = argv.length()
   let mut i : Int32 = 1 // skip argv[0] (program path)
   while i < n {
@@ -213,6 +229,20 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
         return Err("--timeout-ms must be in [1, 3600000]")
       }
       i = i + 1
+    } else if a == "--index-dir" {
+      if i + 1 >= n {
+        return Err("--index-dir requires a value")
+      }
+      index_dir = argv[i + 1]
+      i = i + 1
+    } else if a == "--qrels-file" {
+      if i + 1 >= n {
+        return Err("--qrels-file requires a value")
+      }
+      qrels_file = argv[i + 1]
+      i = i + 1
+    } else if a == "--markdown" {
+      markdown = true
     } else {
       return Err("unknown argument: " + a)
     }
@@ -227,8 +257,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     mode != "bench" &&
     mode != "perf" &&
     mode != "deterministic-shadow" &&
-    mode != "generator-ab" {
+    mode != "generator-ab" &&
+    mode != "bm25-qrels" {
     return Err("unknown mode: " + mode)
+  }
+  if markdown && mode != "bm25-qrels" {
+    return Err("--markdown is only supported with --mode bm25-qrels")
   }
   if mode == "replay" {
     match replay_file {
@@ -281,6 +315,9 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     base_url,
     token_env,
     timeout_ms,
+    index_dir,
+    qrels_file,
+    markdown,
   })
 }
 
@@ -496,6 +533,37 @@ fn main {
     match run_generator_ab() {
       Ok(report) => println(report)
       Err(e) => fail(e)
+    }
+  } else if args.mode == "bm25-qrels" {
+    let qrels_text = match read_text_sync(args.qrels_file) {
+      Ok(text) => text
+      Err(message) => {
+        eprintln("error: " + message)
+        @env.exit(1)
+      }
+    }
+    let names = ["manifest.json", "docs.jsonl", "postings.jsonl"]
+    let files : Array[(String, String)] = []
+    for name in names {
+      match read_text_sync(args.index_dir + "/" + name) {
+        Ok(text) => files.push((name, text))
+        Err(message) => {
+          eprintln("error: " + message)
+          @env.exit(1)
+        }
+      }
+    }
+    match run_bm25_qrels_files(files, qrels_text) {
+      Ok(report) =>
+        if args.markdown {
+          println(report.to_markdown())
+        } else {
+          println(report.to_json())
+        }
+      Err(message) => {
+        eprintln("error: " + message)
+        @env.exit(1)
+      }
     }
   } else {
     match assess_localization(args.fixture) {

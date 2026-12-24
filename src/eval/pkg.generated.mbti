@@ -175,6 +175,16 @@ pub(all) struct BenchmarkThresholds {
   placeholder_ratio_bps_max : Int32
 }
 
+type Bm25QrelsGroupScore
+
+type Bm25QrelsMetrics
+
+type Bm25QrelsQuery
+
+type Bm25QrelsQueryScore
+
+type Bm25QrelsReport
+
 pub(all) struct DimensionGrade {
   id : String
   grade : Int32

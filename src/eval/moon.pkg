@@ -13,10 +13,15 @@ import {
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "hnlyxiaobing/moonwiki/src/core/document",
+  "hnlyxiaobing/moonwiki/src/core/retrieval",
   "moonbitlang/core/json",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
 }
+
+import {
+  "hnlyxiaobing/moonwiki/src/core/model",
+} for "wbtest"
 
 options(
   "native-stub": [ "stub.c" ],

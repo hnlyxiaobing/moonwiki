@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-23）**：最新发布 **v0.2.0**（mooncakes + GitHub Releases 三平台归档）。包含 ADR-032～040：ADR-037 分层超时/范围熔断，ADR-038/039 opt-in `--concurrency` 原生多进程与 Windows 实机/单样本验证，ADR-040 0.2.0 发布与 Phase 2 实测同步；默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state schema v1 与默认串行调用不变；`hybrid`/`deterministic` 已离线实现但默认切换未批准（ADR-035 关键门槛失败/未验证）。2026-12-23 授权 Phase 2 已完成 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL，但严格目标多项未达（S/M/L 墙钟、M/L 页面数、M strict validate、analyzed/eligible 覆盖率、L exit 4），成本/人工抽样/repowiki/真实私有远端/企业网络/外部故障等仍 `unverified`；详见 [docs/project-status.md](docs/project-status.md) 与 [docs/v0.1-acceptance-matrix.md](docs/v0.1-acceptance-matrix.md) §6。
+> **状态（2026-12-24）**：最新发布 **v0.2.0**（mooncakes + GitHub Releases 三平台归档，含 ADR-032～040 分层超时熔断与 opt-in `--concurrency`）；main 开发版 `0.2.1`（未发布）已离线落地 ADR-041～049（T1–T5 推理侧通道/有界估算/裸引用归一化/Go 符号与代码覆盖分母/遥测修复，受控基线 v1.17/v2.17），并裁决 `--embed` 暂不启动（ADR-049）；compact 两项问题未修。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1 与默认串行不变；`hybrid`/`deterministic` 默认切换未批准（ADR-035）。Phase 2 严格目标多项未达，成本/人工抽样/企业网络/外网故障等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
 
 ## 安装
 

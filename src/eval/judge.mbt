@@ -30,6 +30,7 @@ pub(all) enum JudgeError {
   ReplayFailed(String)
   ScriptExhausted(String)
   ProviderFailed(String)
+  BudgetExceeded(String)
 }
 
 ///|
@@ -42,6 +43,7 @@ pub fn JudgeError::kind(self : JudgeError) -> String {
     ReplayFailed(_) => "replay_failed"
     ScriptExhausted(_) => "script_exhausted"
     ProviderFailed(_) => "provider_failed"
+    BudgetExceeded(_) => "budget_exceeded"
   }
 }
 
@@ -55,6 +57,7 @@ pub fn JudgeError::message(self : JudgeError) -> String {
     ReplayFailed(m) => m
     ScriptExhausted(m) => m
     ProviderFailed(m) => m
+    BudgetExceeded(m) => m
   }
 }
 
@@ -256,16 +259,158 @@ fn judge_error_of_spi(error : @spi.SpiError) -> JudgeError {
 }
 
 ///|
-/// Call the injected model provider once. Cancellation comes from a fake token;
-/// the harness has no clock and no real network path.
-fn[M : @spi.ModelProvider] call_judge(
+/// Hard token budget guard for live judge calls. Wraps a per-instance
+/// `BudgetLedger` (no global state): every provider call reserves the
+/// worst-case prompt estimate + `max_output_tokens` before invocation, settles
+/// with actual input+output usage on success, and calls `release_unknown` on
+/// failure so unknown-usage attempts still consume cap headroom (ADR-019/046).
+pub struct JudgeBudget {
+  ledger : @runner.BudgetLedger
+  next_seq : Array[Int32]
+}
+
+///|
+pub fn JudgeBudget::make(max_tokens : Int64) -> Result[JudgeBudget, JudgeError] {
+  if max_tokens <= 0L {
+    return Err(InvalidConfig("judge max_tokens must be > 0"))
+  }
+  Ok(JudgeBudget::{
+    ledger: @runner.BudgetLedger::make(@runner.BudgetCaps::make(max_tokens, 0L)),
+    next_seq: [0],
+  })
+}
+
+///|
+pub fn JudgeBudget::max_tokens(self : JudgeBudget) -> Int64 {
+  self.ledger.caps().max_tokens()
+}
+
+///|
+pub fn JudgeBudget::committed_tokens(self : JudgeBudget) -> Int64 {
+  self.ledger.committed_tokens()
+}
+
+///|
+pub fn JudgeBudget::unknown_reserved_tokens(self : JudgeBudget) -> Int64 {
+  self.ledger.unknown_reserved_tokens()
+}
+
+///|
+pub fn JudgeBudget::unknown_attempts(self : JudgeBudget) -> Int64 {
+  self.ledger.unknown_attempts()
+}
+
+///|
+/// Budget already consumed or reserved as unknown (committed + unknown +
+/// still-pending). `BudgetLedger::reserve` alone ignores `unknown_reserved_tokens`
+/// in its cap check, so `JudgeBudget` enforces this sum explicitly before each
+/// reserve.
+pub fn JudgeBudget::accounted_tokens(self : JudgeBudget) -> Int64 {
+  self.ledger.committed_tokens() +
+  self.ledger.unknown_reserved_tokens() +
+  self.ledger.pending_tokens()
+}
+
+///|
+pub fn JudgeBudget::is_idle(self : JudgeBudget) -> Bool {
+  self.ledger.is_idle()
+}
+
+///|
+fn JudgeBudget::reserve_worst_case(
+  self : JudgeBudget,
+  request : @spi.ModelRequest,
+) -> Result[String, JudgeError] {
+  let mut prompt_chars : Int64 = 0L
+  for message in request.messages() {
+    prompt_chars = prompt_chars + message.content().length().to_int64()
+  }
+  let output_ceiling = match request.max_output_tokens() {
+    Some(value) => value.to_int64()
+    None => 8192L
+  }
+  let reserve_tokens = prompt_chars / 4L + 64L + output_ceiling
+  let cap = self.max_tokens()
+  let accounted = self.accounted_tokens()
+  if accounted + reserve_tokens > cap {
+    return Err(
+      BudgetExceeded(
+        "judge token budget exceeded before call: accounted=" +
+        accounted.to_string() +
+        " reserve=" +
+        reserve_tokens.to_string() +
+        " cap=" +
+        cap.to_string(),
+      ),
+    )
+  }
+  let id = "judge-" + self.next_seq[0].to_string()
+  self.next_seq[0] = self.next_seq[0] + 1
+  match self.ledger.reserve(id, reserve_tokens, 0L) {
+    Ok(_) => Ok(id)
+    Err(e) => Err(BudgetExceeded("judge reserve rejected: " + e.message()))
+  }
+}
+
+///|
+fn[M : @spi.ModelProvider] judge_budget_complete(
+  budget : JudgeBudget,
   provider : M,
   request : @spi.ModelRequest,
 ) -> Result[@spi.ModelResponse, JudgeError] {
+  let reserve_id = match budget.reserve_worst_case(request) {
+    Ok(id) => id
+    Err(e) => return Err(e)
+  }
   let cancel = @spi.FakeCancellationToken::make()
   match provider.complete(request, cancel) {
-    Ok(response) => Ok(response)
-    Err(error) => Err(judge_error_of_spi(error))
+    Ok(response) => {
+      let usage = response.usage()
+      let actual = usage.input_tokens().to_int64() +
+        usage.output_tokens().to_int64()
+      if budget.ledger.settle(reserve_id, actual, 0L) is Err(e) {
+        let _ = budget.ledger.release_unknown(reserve_id)
+        return Err(BudgetExceeded("judge settle failed: " + e.message()))
+      }
+      if budget.committed_tokens() + budget.unknown_reserved_tokens() >
+        budget.max_tokens() {
+        return Err(
+          BudgetExceeded(
+            "judge token usage exceeded cap after settle: spent=" +
+            (budget.committed_tokens() + budget.unknown_reserved_tokens()).to_string() +
+            " cap=" +
+            budget.max_tokens().to_string(),
+          ),
+        )
+      }
+      Ok(response)
+    }
+    Err(error) => {
+      let _ = budget.ledger.release_unknown(reserve_id)
+      Err(judge_error_of_spi(error))
+    }
+  }
+}
+
+///|
+/// Call the injected model provider once. Cancellation comes from a fake token;
+/// the harness has no clock and no real network path. When `budget` is supplied
+/// the call is guarded by `reserve`/`settle`/`release_unknown` and a hard token
+/// cap; without it (offline scripted/replay calibration) behavior is unchanged.
+fn[M : @spi.ModelProvider] call_judge(
+  provider : M,
+  request : @spi.ModelRequest,
+  budget? : JudgeBudget,
+) -> Result[@spi.ModelResponse, JudgeError] {
+  match budget {
+    Some(b) => judge_budget_complete(b, provider, request)
+    None => {
+      let cancel = @spi.FakeCancellationToken::make()
+      match provider.complete(request, cancel) {
+        Ok(response) => Ok(response)
+        Err(error) => Err(judge_error_of_spi(error))
+      }
+    }
   }
 }
 
@@ -741,6 +886,7 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
   runs : Int32,
   provider : M,
   cache : JudgeCache,
+  budget? : JudgeBudget,
 ) -> Result[RubricReport, JudgeError] {
   if runs < 1 {
     return Err(InvalidConfig("runs must be >= 1"))
@@ -783,7 +929,7 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
             Ok(value) => value
             Err(error) => return Err(error)
           }
-          let response = match call_judge(provider, request) {
+          let response = match call_judge(provider, request, budget?) {
             Ok(value) => value
             Err(error) => return Err(error)
           }

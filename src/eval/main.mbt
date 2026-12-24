@@ -23,6 +23,8 @@ struct Args {
   /// Environment variable NAME that holds the credential (never the value).
   token_env : String
   timeout_ms : Int32
+  /// Hard judge token budget for `--live` (must be > 0 with `--live`).
+  max_tokens : Int64
   index_dir : String
   qrels_file : String
   markdown : Bool
@@ -101,6 +103,9 @@ fn print_usage() -> Unit {
     "  --timeout-ms N      live request timeout in ms (default: 300000; connect/TLS 15000)",
   )
   eprintln(
+    "  --max-tokens N      hard judge token cap including failed/unknown attempts (required with --live)",
+  )
+  eprintln(
     "  --index-dir DIR     BM25 index dir for --mode bm25-qrels (default: .moonwiki/index/bm25)",
   )
   eprintln(
@@ -143,6 +148,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut base_url = ""
   let mut token_env = ""
   let mut timeout_ms = 0
+  let mut max_tokens : Int64 = 0L
   let mut index_dir = ".moonwiki/index/bm25"
   let mut qrels_file = "benchmarks/bm25_qrels.json"
   let mut markdown = false
@@ -229,6 +235,15 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
         return Err("--timeout-ms must be in [1, 3600000]")
       }
       i = i + 1
+    } else if a == "--max-tokens" {
+      if i + 1 >= n {
+        return Err("--max-tokens requires a value")
+      }
+      max_tokens = match int_of_string(argv[i + 1]) {
+        Some(value) => value.to_int64()
+        None => return Err("--max-tokens requires a positive integer")
+      }
+      i = i + 1
     } else if a == "--index-dir" {
       if i + 1 >= n {
         return Err("--index-dir requires a value")
@@ -280,6 +295,9 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     if base_url.length() == 0 {
       return Err("--live requires --base-url")
     }
+    if max_tokens <= 0L {
+      return Err("--live requires --max-tokens > 0 (hard judge token budget)")
+    }
   }
   match fixture_file {
     Some(path) => {
@@ -315,6 +333,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     base_url,
     token_env,
     timeout_ms,
+    max_tokens,
     index_dir,
     qrels_file,
     markdown,
@@ -421,6 +440,10 @@ fn main {
         Ok(value) => value
         Err(message) => fail_judge(InvalidConfig(message))
       }
+      let budget = match JudgeBudget::make(args.max_tokens) {
+        Ok(value) => value
+        Err(e) => fail_judge(e)
+      }
       let provider = match live_provider(args) {
         Ok(value) => value
         Err(message) => fail_judge(InvalidConfig(message))
@@ -433,6 +456,7 @@ fn main {
           args.runs,
           provider,
           JudgeCache::make(),
+          budget~,
         ) {
         Ok(report) => println(measured_rubric_report(report, args).to_json())
         Err(e) => fail_judge(e)
@@ -483,12 +507,16 @@ fn main {
         Ok(value) => value
         Err(message) => fail_judge(InvalidConfig(message))
       }
+      let budget = match JudgeBudget::make(args.max_tokens) {
+        Ok(value) => value
+        Err(e) => fail_judge(e)
+      }
       let provider = match live_provider(args) {
         Ok(value) => value
         Err(message) => fail_judge(InvalidConfig(message))
       }
       for fixture in fixtures {
-        match run_support_with_provider(fixture, config, provider) {
+        match run_support_with_provider(fixture, config, provider, budget~) {
           Ok(report) => println(measured_support_report(report, args).to_json())
           Err(e) => fail_judge(e)
         }

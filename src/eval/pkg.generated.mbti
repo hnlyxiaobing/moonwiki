@@ -3,6 +3,7 @@ package "hnlyxiaobing/moonwiki/src/eval"
 
 import {
   "hnlyxiaobing/moonwiki/src/api/spi",
+  "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "moonbitlang/core/json",
 }
@@ -108,9 +109,9 @@ pub fn run_recording(Array[@spi.ModelResponse], @usecases.GenerateOptions) -> Re
 
 pub fn run_replay(@spi.ReplayModelProvider, @usecases.GenerateOptions) -> Result[RunOutcome, EvalError]
 
-pub fn[M : @spi.ModelProvider] run_rubric_with_provider(RubricFixture, Rubric, JudgeConfig, Int32, M, JudgeCache) -> Result[RubricReport, JudgeError]
+pub fn[M : @spi.ModelProvider] run_rubric_with_provider(RubricFixture, Rubric, JudgeConfig, Int32, M, JudgeCache, budget? : JudgeBudget) -> Result[RubricReport, JudgeError]
 
-pub fn[M : @spi.ModelProvider] run_support_with_provider(SupportFixture, JudgeConfig, M) -> Result[SupportReport, JudgeError]
+pub fn[M : @spi.ModelProvider] run_support_with_provider(SupportFixture, JudgeConfig, M, budget? : JudgeBudget) -> Result[SupportReport, JudgeError]
 
 pub fn scripted_model_response(String) -> @spi.ModelResponse
 
@@ -226,6 +227,18 @@ pub(all) struct EvidenceSpan {
   excerpt : String
 }
 
+pub struct JudgeBudget {
+  ledger : @runner.BudgetLedger
+  next_seq : Array[Int32]
+}
+pub fn JudgeBudget::accounted_tokens(Self) -> Int64
+pub fn JudgeBudget::committed_tokens(Self) -> Int64
+pub fn JudgeBudget::is_idle(Self) -> Bool
+pub fn JudgeBudget::make(Int64) -> Result[Self, JudgeError]
+pub fn JudgeBudget::max_tokens(Self) -> Int64
+pub fn JudgeBudget::unknown_attempts(Self) -> Int64
+pub fn JudgeBudget::unknown_reserved_tokens(Self) -> Int64
+
 pub struct JudgeCache {
   entries : Array[JudgeCacheEntry]
   mut last_fingerprint : String?
@@ -253,6 +266,7 @@ pub(all) enum JudgeError {
   ReplayFailed(String)
   ScriptExhausted(String)
   ProviderFailed(String)
+  BudgetExceeded(String)
 }
 pub fn JudgeError::kind(Self) -> String
 pub fn JudgeError::message(Self) -> String

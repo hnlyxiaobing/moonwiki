@@ -441,6 +441,7 @@ pub fn[M : @spi.ModelProvider] run_support_with_provider(
   fixture : SupportFixture,
   config : JudgeConfig,
   provider : M,
+  budget? : JudgeBudget,
 ) -> Result[SupportReport, JudgeError] {
   if fixture.page.assertions.length() == 0 {
     return Err(InvalidFixture("support fixture has no assertions"))
@@ -451,7 +452,7 @@ pub fn[M : @spi.ModelProvider] run_support_with_provider(
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  let response = match call_judge(provider, request) {
+  let response = match call_judge(provider, request, budget?) {
     Ok(value) => value
     Err(error) => return Err(error)
   }

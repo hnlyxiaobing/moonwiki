@@ -11,6 +11,7 @@ import {
   "hnlyxiaobing/moonwiki/src/api/session",
   "hnlyxiaobing/moonwiki/src/api/spi",
   "hnlyxiaobing/moonwiki/src/app/usecases",
+  "hnlyxiaobing/moonwiki/src/app/runner",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/core/retrieval",

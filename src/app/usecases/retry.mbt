@@ -253,7 +253,11 @@ fn attempt_event_text(
 /// (a progress failure never aborts the pipeline, §6.1).
 ///
 /// `reserve_id_base` is `<run_id>:<node_id>`; the helper appends
-/// `:attempt-<n>` so reserve ids are unique per attempt.
+/// `:attempt-<n>` so reserve ids are unique per attempt. When `attempt_counter`
+/// (a single-element mutable counter per page) is supplied, event/reserve
+/// `attempt` numbers increment monotonically across calls (adaptive rounds)
+/// while the retry policy's backoff/limit index still starts at 1 per call.
+/// Cache hits keep `attempt=0` and never consume the counter.
 ///
 /// `seq` is the shared run event sequence counter (mutable array because
 /// MoonBit passes scalars by value); the caller keeps using it for page
@@ -288,6 +292,7 @@ fn[
   cancel : C,
   prefetched : PrefetchedAttempt?,
   slot_id? : String,
+  attempt_counter? : Array[Int32],
 ) -> Result[@spi.ModelResponse, UseCaseError] {
   let max_attempts = policy.max_attempts()
   match services.reasoning_tracker {
@@ -404,14 +409,23 @@ fn[
         done = true
       }
       Ok(_) => {
-        let reserve_id = reserve_id_base + ":attempt-" + attempt.to_string()
+        let event_attempt = match attempt_counter {
+          Some(counter) => {
+            counter[0] = counter[0] + 1
+            counter[0]
+          }
+          None => attempt
+        }
+        let reserve_id = reserve_id_base +
+          ":attempt-" +
+          event_attempt.to_string()
         emit_progress(
           services.progress,
           run_event(
             "model.attempt.start",
             run_id,
             seq[0],
-            "page=" + page_id + " attempt=" + attempt.to_string(),
+            "page=" + page_id + " attempt=" + event_attempt.to_string(),
           ),
         )
         seq[0] = seq[0] + 1
@@ -464,7 +478,7 @@ fn[
                 seq[0],
                 attempt_event_text(
                   page_id,
-                  attempt,
+                  event_attempt,
                   resp.usage().input_tokens().to_int64(),
                   resp.usage().output_tokens().to_int64(),
                   resp.usage().total_tokens().to_int64(),
@@ -503,7 +517,7 @@ fn[
                     seq[0],
                     attempt_event_text(
                       page_id,
-                      attempt,
+                      event_attempt,
                       0L,
                       0L,
                       0L,
@@ -529,7 +543,7 @@ fn[
                     seq[0],
                     attempt_event_text(
                       page_id,
-                      attempt,
+                      event_attempt,
                       0L,
                       0L,
                       0L,
@@ -562,7 +576,7 @@ fn[
                       "model.failed",
                       run_id,
                       seq[0],
-                      failed_event_text(page_id, attempt, label),
+                      failed_event_text(page_id, event_attempt, label),
                     ),
                   )
                   seq[0] = seq[0] + 1
@@ -581,7 +595,7 @@ fn[
                       "model.retry",
                       run_id,
                       seq[0],
-                      retry_event_text(page_id, attempt, delay, label),
+                      retry_event_text(page_id, event_attempt, delay, label),
                     ),
                   )
                   seq[0] = seq[0] + 1

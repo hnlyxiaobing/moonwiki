@@ -509,8 +509,8 @@ async fn load_events(run_dir : String) -> EventMetrics {
             None => None
           }
           let key = page + "#" + attempt.to_string()
-          // Consume the start entry once so repeated attempt=1 adaptive rounds
-          // never pair with a stale start from an earlier round.
+          // Consume the start entry once so legacy repeated attempt=1 adaptive
+          // rounds (or any stale start) never pair twice.
           let start_ts = ev.attempt_starts.remove_and_get(key)
           let measured_elapsed_ms = match
             parse_i64_opt(kv_in_text(txt, "elapsed_ms")) {

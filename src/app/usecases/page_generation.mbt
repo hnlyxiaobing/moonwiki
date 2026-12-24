@@ -190,6 +190,7 @@ fn[
   )
   let max_rounds = 3
   let mut round = 0
+  let attempt_counter = [0]
   let mut output_tokens = budget_plan.request_tokens()
   let mut compact = budget_plan.compact()
   let mut escalated = false
@@ -245,6 +246,7 @@ fn[
       } else {
         None
       },
+      attempt_counter~,
     )
     match attempt {
       Err(Cancelled) =>
@@ -297,88 +299,102 @@ fn[
           None => None
         }
         if truncated {
-          match reasoning_tokens {
-            Some(rt) if rt > 0 &&
+          let reasoning_dominated = match reasoning_tokens {
+            Some(rt) =>
+              rt > 0 &&
               output_tokens > 0 &&
-              rt.to_int64() * 2L >= output_tokens.to_int64() => {
-              // ADR-043: reasoning budget exhaustion (reasoning_tokens >= 50%
-              // of output budget with finish=length), NOT visible-body
-              // overlength. Never emit the blind "shorten prose" instruction
-              // at an unchanged budget without trying headroom escalation or
-              // an explicit reasoning-budget correction first.
-              let cap = if provider_max > 0 &&
-                provider_max < @document.PAGE_OUTPUT_TOKENS_MAX {
-                provider_max
-              } else {
-                @document.PAGE_OUTPUT_TOKENS_MAX
-              }
-              let ceiling = if options.max_output_tokens > 0 &&
-                options.max_output_tokens < cap {
-                options.max_output_tokens
-              } else {
-                cap
-              }
-              let doubled = if output_tokens > ceiling / 2 {
-                ceiling
-              } else {
-                output_tokens * 2
-              }
-              let candidate = if budget_plan.preferred_tokens() > doubled {
-                budget_plan.preferred_tokens()
-              } else {
-                doubled
-              }
-              let next = if candidate > ceiling { ceiling } else { candidate }
-              if !escalated && round < max_rounds && next > output_tokens {
-                escalated = true
-                fallback_reason = Some("truncated-output")
-                warnings.push(
-                  label +
-                  ": reasoning-dominated output truncation at max_output_tokens=" +
-                  output_tokens.to_string() +
-                  " (reasoning_tokens=" +
-                  rt.to_string() +
-                  "); escalating budget to " +
-                  next.to_string(),
-                )
-                emit_adaptive_retry_event(
-                  services.progress,
-                  options.run_id,
-                  seq,
-                  page_plan.page_identity(),
-                  round,
-                  "truncated-output",
-                )
-                output_tokens = next
-                continue
-              }
-              if !compact_retried && round < max_rounds {
-                compact_retried = true
-                compact = true
-                fallback_reason = Some("truncated-output")
-                correction = Some(
-                  "The previous response spent most of its output token budget on internal reasoning (finish_reason=length). Keep internal reasoning well under half of the output token budget and emit the complete strict PageIr JSON directly with every required section and valid evidence_id citations.",
-                )
-                warnings.push(
-                  label +
-                  ": reasoning-dominated output truncation at max_output_tokens=" +
-                  output_tokens.to_string() +
-                  " (reasoning_tokens=" +
-                  rt.to_string() +
-                  "); retrying once with reasoning-budget guidance instead of blind shorten-prose",
-                )
-                emit_adaptive_retry_event(
-                  services.progress,
-                  options.run_id,
-                  seq,
-                  page_plan.page_identity(),
-                  round,
-                  "truncated-output",
-                )
-                continue
-              }
+              rt.to_int64() * 2L >= output_tokens.to_int64()
+            None => false
+          }
+          let rt_label = match reasoning_tokens {
+            Some(rt) => rt.to_string()
+            None => "unknown"
+          }
+          let body_overlength_confirmed = match reasoning_tokens {
+            Some(rt) => rt >= 0 && !reasoning_dominated
+            None => false
+          }
+          if reasoning_dominated {
+            // ADR-043/050: reasoning budget exhaustion (reasoning_tokens >= 50%
+            // of output budget with finish=length), NOT visible-body
+            // overlength. Escalate headroom once, else at most one
+            // reasoning-budget guidance retry that never switches a full
+            // budget into compact mode or emits blind "shorten prose".
+            let cap = if provider_max > 0 &&
+              provider_max < @document.PAGE_OUTPUT_TOKENS_MAX {
+              provider_max
+            } else {
+              @document.PAGE_OUTPUT_TOKENS_MAX
             }
-            _ => ()
+            let ceiling = if options.max_output_tokens > 0 &&
+              options.max_output_tokens < cap {
+              options.max_output_tokens
+            } else {
+              cap
+            }
+            let doubled = if output_tokens > ceiling / 2 {
+              ceiling
+            } else {
+              output_tokens * 2
+            }
+            let candidate = if budget_plan.preferred_tokens() > doubled {
+              budget_plan.preferred_tokens()
+            } else {
+              doubled
+            }
+            let next = if candidate > ceiling { ceiling } else { candidate }
+            if !escalated && round < max_rounds && next > output_tokens {
+              escalated = true
+              fallback_reason = Some("truncated-output")
+              warnings.push(
+                label +
+                ": reasoning-dominated output truncation at max_output_tokens=" +
+                output_tokens.to_string() +
+                " (reasoning_tokens=" +
+                rt_label +
+                "); escalating budget to " +
+                next.to_string(),
+              )
+              emit_adaptive_retry_event(
+                services.progress,
+                options.run_id,
+                seq,
+                page_plan.page_identity(),
+                attempt_counter[0],
+                "truncated-output",
+              )
+              output_tokens = next
+              continue
+            }
+            if !compact_retried && round < max_rounds {
+              compact_retried = true
+              fallback_reason = Some("truncated-output")
+              correction = Some(
+                "The previous response spent most of its output token budget on internal reasoning (finish_reason=length). Keep internal reasoning well under half of the output token budget and emit the complete strict PageIr JSON directly with every required section and valid evidence_id citations.",
+              )
+              warnings.push(
+                label +
+                ": reasoning-dominated output truncation at max_output_tokens=" +
+                output_tokens.to_string() +
+                " (reasoning_tokens=" +
+                rt_label +
+                "); retrying once with reasoning-budget guidance instead of blind shorten-prose",
+              )
+              emit_adaptive_retry_event(
+                services.progress,
+                options.run_id,
+                seq,
+                page_plan.page_identity(),
+                attempt_counter[0],
+                "truncated-output",
+              )
+              continue
+            }
+            return PageRunResult::make(
+              PageWithheld("truncated-output", None),
+              total_input,
+              total_output,
+            )
           }
           let can_escalate = !escalated &&
             !compact &&
@@ -418,13 +434,22 @@ fn[
               options.run_id,
               seq,
               page_plan.page_identity(),
-              round,
+              attempt_counter[0],
               "truncated-output",
             )
             output_tokens = next
             continue
           }
-          if !compact_retried && round < max_rounds {
+          if !compact_retried &&
+            round < max_rounds &&
+            (
+              compact ||
+              output_tokens < budget_plan.required_tokens() ||
+              body_overlength_confirmed
+            ) {
+            // Compact retry at unchanged budget only when the budget itself
+            // is compact or visible-body overlength is positively measured
+            // (low reasoning share). Never blind on a full budget (ADR-050).
             compact_retried = true
             compact = true
             fallback_reason = Some("truncated-output")
@@ -447,10 +472,25 @@ fn[
               options.run_id,
               seq,
               page_plan.page_identity(),
-              round,
+              attempt_counter[0],
               "truncated-output",
             )
             continue
+          }
+          if !compact_retried && round < max_rounds {
+            warnings.push(
+              label +
+              ": truncated-output at max_output_tokens=" +
+              output_tokens.to_string() +
+              "; skipping blind same-budget compact retry (reasoning_tokens unreported and budget already meets full contract)" +
+              (if options.max_output_tokens > 0 {
+                "; raise/remove --max-output-tokens or set --reasoning-effort low for reasoning-heavy models"
+              } else if provider_max <= 0 {
+                "; provider output limit is unknown; declare model.max_output_tokens in user config or pass --max-output-tokens"
+              } else {
+                ""
+              }),
+            )
           }
           return PageRunResult::make(
             PageWithheld("truncated-output", None),
@@ -491,7 +531,7 @@ fn[
                 options.run_id,
                 seq,
                 page_plan.page_identity(),
-                round,
+                attempt_counter[0],
                 reason,
               )
               continue
@@ -555,7 +595,7 @@ fn[
               options.run_id,
               seq,
               page_plan.page_identity(),
-              round,
+              attempt_counter[0],
               "validation-failed",
             )
             continue

@@ -1,4 +1,4 @@
-# MoonWiki 决策索引（ADR-001～049）
+# MoonWiki 决策索引（ADR-001～050）
 
 一行一条；细节查 Git 历史（`git log -- docs/decisions.md`）。新决策只追加一行。
 
@@ -52,3 +52,4 @@
 - 047 推理参数与缓存身份/GLM 校准（2026-12-24）：OpenAiConfig builder 支持 reasoning_effort（none/minimal/low/medium/high）/max_completion_tokens（互斥 max_tokens）/thinking_type（opt-in）/on_reasoning_tokens；显式值 > 画像默认且仅 OpenAiCompatible 发送；glm-5.3-flash 默认 low（latency unverified、超时建议 300s）；缓存键含 reasoning_effort 升 @2（moonwiki-model-cache-key@2）；SPI 不动、session additive。
 - 048 0.2.1 T1–T5 离线落地与基线 v1.17/v2.17（2026-12-24）：T1 estimate_bounded_page_tokens；T3 渲染前白名单裸引用归一化（审计不放宽）+ensure_source_code_diversity；T4 .go→go、Go 符号子集（Python/Java 未做）与 coverage 三代码分母字段（非哈希）；T5 worker elapsed_ms 修复与 local_acceptance_check.mbtx（非真实证据）；compact 两项未修；按 ADR-021 升 product-spec v1.17/system-architecture v2.17。
 - 049 BM25 qrels 基线与 --embed No-Go（2026-12-24，执行 ADR-044）：交付 qrels_metrics、60 查询（6 类各 10）与 src/eval --mode bm25-qrels（overall R@1/5/10=31.67%/58.33%/65.00%，en NL R@10=90%，zh NL R@10=0%、path R@1=0%）；裁决 --embed 暂不启动（0% 主因中文文档词元竞争/无路径加权等非语义瓶颈），vectors.bin 仅预案、user_config 仍六 model.* 键；先做路径/代码域确定性加权与纯释义子集复评，再证短板才另立 ADR+授权。
+- 050 compact 同预算盲重试治理与页级 attempt 单调（2026-12-24，D2=A）：Length 三分流——rt>0 且 ≥预算 50%：有裕度升预算一次，无裕度至多一次推理指导（无 shorten prose、compact 下限与预算不变），再截断扣留 truncated-output；rt≥0 且 <50%（含 0）或预算已 compact（<required）：允许一次定向 compact；rt 未上报且满完整预算无升级裕度：禁同预算盲 compact、记 warning 扣留。非 Length advisory/--strict-quality 不变。真实调用 attempt（model.attempt/.start/.retry/.failed）跨回合与轮内重试从 1 单调递增（退避按轮内序号），cache hit=0 不耗计数；app/usecases 私有实现，SPI/session 契约不变，record_model_run page#attempt 不再跨回合重号。真实收益 unverified、≤2M 未授权；升基线 v1.18/v2.18。

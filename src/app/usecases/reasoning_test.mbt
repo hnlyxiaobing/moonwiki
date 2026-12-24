@@ -165,7 +165,10 @@ test "ADR-043 model.attempt KV reports reasoning_tokens without leaking or touch
     )
     if text.contains("reasoning_tokens=") {
       miss_with_rt = miss_with_rt + 1
-    } else if text.contains("cache=miss") && text.contains("attempt=1") {
+    } else if text.contains("cache=miss") {
+      // ADR-050: adaptive attempts number monotonically per page (the retried
+      // attempt is attempt=2, not attempt=1); every non-reporting cache-miss
+      // attempt must omit reasoning_tokens.
       miss_without_rt = miss_without_rt + 1
     }
   }

@@ -2,7 +2,8 @@
 //
 // Pure functions only: no filesystem, network, clock, environment or random
 // source is consulted. Extraction works on a small, line-oriented syntax
-// subset for MoonBit, JavaScript/TypeScript, Go, Python and Java (ADR-051);
+// subset for MoonBit, JavaScript/TypeScript, Go, Python, Java and Vue SFC
+// `<script>` blocks (ADR-051/053);
 // unsupported languages degrade with a fixed warning category instead of
 // inventing symbols or edges. No warning or edge echoes source text.
 
@@ -194,7 +195,7 @@ pub fn SymbolFile::text(self : SymbolFile) -> String {
 /// Deterministic symbol/reference graph over a set of files.
 ///
 /// `files_total` counts every input file; `files_parsed` counts the files whose
-/// language is supported (MoonBit, JS/TS or Go). Unsupported languages are
+/// language is supported (MoonBit, JS/TS, Go, Python, Java or Vue SFC). Unsupported languages are
 /// degraded with a `symbol-extract:unsupported:<language>` warning. Resolved
 /// reference edges are kept separate from unresolved imports, which only count
 /// toward `unresolved_import_count` and the aggregate
@@ -282,8 +283,9 @@ pub fn SymbolGraph::warnings(self : SymbolGraph) -> Array[String] {
 /// Extract symbols and import/require directives from one file.
 ///
 /// Supported languages are MoonBit (`moonbit`), JavaScript/TypeScript
-/// (`javascript`, `js`, `typescript`, `ts`), Go (`go`), Python (`python`) and
-/// Java (`java`), all case-insensitive.
+/// (`javascript`, `js`, `typescript`, `ts`), Go (`go`), Python (`python`),
+/// Java (`java`) and Vue SFC (`vue`, only `<script>` / `<script setup>`
+/// blocks; ADR-053), all case-insensitive.
 /// An unsupported language returns empty arrays plus
 /// `symbol-extract:unsupported:<normalized-language>`.
 ///
@@ -325,6 +327,8 @@ pub fn extract_symbols(
         sg_extract_python(path, lines)
       } else if kind == "java" {
         sg_extract_java(path, lines)
+      } else if kind == "vue" {
+        sg_extract_vue(path, lines)
       } else {
         let (raw_symbols, refs) = sg_extract_js(lines)
         (sg_finalize_symbols(path, raw_symbols, lines.length()), refs)
@@ -414,6 +418,8 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
           sg_extract_python(file.path, lines)
         } else if kind == "java" {
           sg_extract_java(file.path, lines)
+        } else if kind == "vue" {
+          sg_extract_vue(file.path, lines)
         } else {
           let (raw_symbols, refs) = sg_extract_js(lines)
           (sg_finalize_symbols(file.path, raw_symbols, lines.length()), refs)
@@ -582,6 +588,8 @@ fn sg_language_family(lang : String) -> String? {
     Some("python")
   } else if lang == "java" {
     Some("java")
+  } else if lang == "vue" {
+    Some("vue")
   } else if lang == "javascript" ||
     lang == "js" ||
     lang == "typescript" ||
@@ -1496,7 +1504,7 @@ fn sg_resolve_js_specifier(
     candidates.push(prefix + ".cts")
   }
   let exts : Array[String] = [
-    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue",
   ]
   for ext in exts {
     candidates.push(normalized + ext)

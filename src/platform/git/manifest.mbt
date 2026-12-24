@@ -514,6 +514,8 @@ fn language_of(path : String) -> String {
     path.has_suffix(".mts") ||
     path.has_suffix(".cts") {
     "typescript"
+  } else if path.has_suffix(".vue") {
+    "vue"
   } else if path.has_suffix(".go") {
     "go"
   } else if path.has_suffix(".c") {

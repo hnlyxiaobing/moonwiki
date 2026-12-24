@@ -332,6 +332,7 @@ struct AttemptRecord {
   cache : String
   error : String?
   slot_id : String?
+  reasoning_tokens : Int64?
 }
 
 ///|
@@ -503,15 +504,35 @@ async fn load_events(run_dir : String) -> EventMetrics {
           }
           let error = kv_in_text(txt, "error")
           let slot_id = kv_in_text(txt, "slot")
+          let reasoning_tokens = match parse_i64_opt(kv_in_text(txt, "reasoning_tokens")) {
+            Some(v) => if v >= 0L && v <= output_tokens { Some(v) } else { None }
+            None => None
+          }
           let key = page + "#" + attempt.to_string()
-          let elapsed_ms = match (ev.attempt_starts.get(key), ts) {
-            (Some(start), Some(end)) =>
-              if end >= start {
-                Some((end - start) / 1_000_000L)
-              } else {
-                None
-              }
-            _ => None
+          // Consume the start entry once so repeated attempt=1 adaptive rounds
+          // never pair with a stale start from an earlier round.
+          let start_ts = ev.attempt_starts.remove_and_get(key)
+          let measured_elapsed_ms = match
+            parse_i64_opt(kv_in_text(txt, "elapsed_ms")) {
+            Some(v) => if v >= 0L { Some(v) } else { None }
+            None => None
+          }
+          let elapsed_ms = if cache == "hit" || attempt == 0L {
+            None
+          } else {
+            match measured_elapsed_ms {
+              Some(v) => Some(v)
+              None =>
+                match (start_ts, ts) {
+                  (Some(start), Some(end)) =>
+                    if end >= start {
+                      Some((end - start) / 1_000_000L)
+                    } else {
+                      None
+                    }
+                  _ => None
+                }
+            }
           }
           ev.attempts.push(AttemptRecord::{
             page,
@@ -524,6 +545,7 @@ async fn load_events(run_dir : String) -> EventMetrics {
             cache,
             error,
             slot_id,
+            reasoning_tokens,
           })
         }
         None => ()
@@ -1333,6 +1355,7 @@ async fn main {
         ("cache", js(a.cache)),
         ("error", jopt_str(a.error)),
         ("slot_id", jopt_str(a.slot_id)),
+        ("reasoning_tokens", jopt_int(a.reasoning_tokens)),
       ]),
     )
   }

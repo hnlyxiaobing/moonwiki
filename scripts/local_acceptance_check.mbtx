@@ -1,0 +1,1314 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+---
+
+// Local / loopback-closable acceptance measurement tool (T5, ADR-041/045).
+//
+// Usage:
+//   moon run scripts/local_acceptance_check.mbtx -- <mw-exe> <work-root>
+//
+// Runs the real `mw` binary (serial default concurrency) against a loopback-only
+// (127.0.0.1) OpenAI-compatible mock server in this script process and measures:
+//   * AC-4 no-change update (0 model HTTP calls), manual edit preservation
+//     (marker kept, pending_regeneration=true, warning, 0 model HTTP calls),
+//     and 1% / 5% / 20% deterministic source-change incremental updates
+//     (wall seconds, HTTP model call count, <=120s target flag);
+//   * peak working set RSS of each `mw` child process (Windows kernel
+//     `PeakWorkingSet64` read via a local PowerShell Process object after exit;
+//     main `mw` process RSS, never claimed as whole process-tree RSS; null on
+//     platforms where the PowerShell runner is unavailable);
+//   * loopback fault injection on real child processes: HTTP 429 then success,
+//     persistent HTTP 500 (no clean full-success, no crash), and untrusted
+//     non-whitelist citation injection (page withheld, partial=true, leak
+//     label recorded, injected id never published in page markdown).
+//
+// Scope honesty: this is `loopback-mock` evidence (`real_model_evidence: false`).
+// It never contacts external networks, never uses real credentials, never
+// writes to `benchmarks/real_model_runs.jsonl`, and never emits timestamps.
+// Passing it closes the local/loopback tooling gap ONLY; real-model L4
+// acceptance items stay `unverified` until separately authorized runs.
+
+const MOCK_TOKEN : String = "local-acceptance-token"
+
+const AC4_LIMIT_MS : Int64 = 120000L
+
+const LEAK_EVIDENCE_ID : String = "src/evil_nonexistent_t5.mbt#L999-L1000"
+
+///|
+struct ChildRunResult {
+  exit_code : Int32
+  elapsed_ms : Int64
+  peak_rss_bytes : Int64?
+  stdout_text : String
+  stderr_text : String
+}
+
+///|
+struct ChildRunner {
+  mw_exe : String
+  work_dir : String
+  ps_path : String
+  seq : Array[Int32]
+  ps_ok : Array[Bool]
+}
+
+///|
+fn jnum(n : Int64) -> Json {
+  Json::number(n.to_double())
+}
+
+///|
+fn jstr(s : String) -> Json {
+  Json::string(s)
+}
+
+///|
+fn jobj(fields : Array[(String, Json)]) -> Json {
+  Json::object(Map(fields))
+}
+
+///|
+fn jfield(value : Json, key : String) -> Json? {
+  match value {
+    Json::Object(map) => map.get(key)
+    _ => None
+  }
+}
+
+///|
+fn jstr_field(value : Json, key : String) -> String? {
+  match jfield(value, key) {
+    Some(Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn jint_field(value : Json, key : String) -> Int64? {
+  match jfield(value, key) {
+    Some(Json::Number(n, ..)) => Some(n.to_int64())
+    _ => None
+  }
+}
+
+///|
+fn jbool_field(value : Json, key : String) -> Bool? {
+  match jfield(value, key) {
+    Some(Json::True) => Some(true)
+    Some(Json::False) => Some(false)
+    _ => None
+  }
+}
+
+///|
+fn must_jint(value : Json, key : String) -> Int64 {
+  match jint_field(value, key) {
+    Some(n) => n
+    None => abort("missing integer JSON field: " + key)
+  }
+}
+
+///|
+///|
+fn hex2(code : Int32) -> String {
+  let d : Array[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  d[code / 16].to_string() + d[code % 16].to_string()
+}
+
+///|
+fn seq_label(n : Int32) -> String {
+  if n < 10 {
+    "00" + n.to_string()
+  } else if n < 100 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn two_digits(n : Int32) -> String {
+  if n < 10 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn json_escape(s : String) -> String {
+  let out = StringBuilder()
+  for c in s {
+    if c == '"' {
+      out.write_string("\\\"")
+    } else if c == '\\' {
+      out.write_string("\\\\")
+    } else if c.to_int() == 10 {
+      out.write_string("\\n")
+    } else if c.to_int() == 13 {
+      out.write_string("\\r")
+    } else if c.to_int() == 9 {
+      out.write_string("\\t")
+    } else if c.to_int() < 32 {
+      out.write_string("\\u00" + hex2(c.to_int()))
+    } else {
+      out.write_char(c)
+    }
+  }
+  out.to_string()
+}
+
+///|
+fn repeat_str(s : String, n : Int32) -> String {
+  let out = StringBuilder()
+  let mut i = 0
+  while i < n {
+    out.write_string(s)
+    i = i + 1
+  }
+  out.to_string()
+}
+
+///|
+fn mock_prompt_user(body : String) -> String {
+  let parsed = @json.parse(body) catch { _ => return "" }
+  let messages = match jfield(parsed, "messages") {
+    Some(Json::Array(items)) => items
+    _ => []
+  }
+  for message in messages {
+    if jstr_field(message, "role") == Some("user") {
+      match jstr_field(message, "content") {
+        Some(content) => return content
+        None => ()
+      }
+    }
+  }
+  ""
+}
+
+///|
+fn mock_evidence_bindings(user : String) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for raw in user.split("\n") {
+    let line = raw.to_owned()
+    if !line.has_prefix("<<<MOONWIKI_UNTRUSTED_EVIDENCE id=") {
+      continue
+    }
+    let mut id = ""
+    let mut path = ""
+    for part in line.split(" ") {
+      let token = part.to_owned()
+      if token.has_prefix("id=") {
+        id = token[3:token.length()].to_owned()
+      } else if token.has_prefix("path=") {
+        path = token[5:token.length()].to_owned()
+      }
+    }
+    if id.length() == 0 || path.length() == 0 {
+      continue
+    }
+    let mut seen = false
+    for pair in out {
+      if pair.0 == path {
+        seen = true
+        break
+      }
+    }
+    if !seen {
+      out.push((path, id))
+    }
+  }
+  out
+}
+
+///|
+fn mock_prompt_package_root(user : String) -> String {
+  let prefix = "Generate the wiki page for package: "
+  if !user.has_prefix(prefix) {
+    return ""
+  }
+  let rest = user[prefix.length():user.length()]
+  let mut i = 0
+  while i < rest.length() && rest.at(i).to_int() != 10 {
+    i = i + 1
+  }
+  rest[:i].to_owned()
+}
+
+///|
+fn mock_doc_kind(user : String) -> String {
+  let root = mock_prompt_package_root(user)
+  if root.length() == 0 {
+    "overview"
+  } else if user.contains("Page kind: Architecture") {
+    "architecture"
+  } else {
+    "module"
+  }
+}
+
+///|
+fn mock_required_sections(doc_kind : String) -> Array[String] {
+  if doc_kind == "overview" {
+    ["项目概览", "核心组件", "快速开始"]
+  } else if doc_kind == "architecture" {
+    ["架构概览", "组件边界", "依赖方向", "关键流程"]
+  } else {
+    ["定位与职责", "文件与符号", "依赖与被依赖", "关键流程", "常见改动点", "排障"]
+  }
+}
+
+///|
+fn mock_padding_chars(doc_kind : String) -> Int32 {
+  if doc_kind == "overview" {
+    1700
+  } else if doc_kind == "architecture" {
+    8400
+  } else {
+    4400
+  }
+}
+
+///|
+fn mock_default_title(user : String) -> String {
+  let root = mock_prompt_package_root(user)
+  if root.length() == 0 {
+    "Overview"
+  } else if mock_doc_kind(user) == "architecture" {
+    "Architecture"
+  } else {
+    root
+  }
+}
+
+///|
+fn mock_page_json(user : String, leak : Bool) -> String {
+  let doc_kind = mock_doc_kind(user)
+  let title = mock_default_title(user)
+  let sections = mock_required_sections(doc_kind)
+  let bindings = mock_evidence_bindings(user)
+  let blocks : Array[String] = []
+  blocks.push(
+    "{\"type\":\"heading\",\"level\":1,\"text\":\"" +
+    json_escape(title) +
+    "\"}",
+  )
+  let per_section_pad = if sections.length() > 0 {
+    mock_padding_chars(doc_kind) / sections.length()
+  } else {
+    0
+  }
+  let mut section_index = 0
+  while section_index < sections.length() {
+    let section = sections[section_index]
+    blocks.push(
+      "{\"type\":\"heading\",\"level\":2,\"text\":\"" +
+      json_escape(section) +
+      "\"}",
+    )
+    if section_index == 0 {
+      blocks.push("{\"type\":\"paragraph\",\"text\":\"本节内容基于页面证据。\"}")
+      if leak {
+        blocks.push(
+          "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"注入非白名单引用。\",\"evidence_ids\":[\"" +
+          LEAK_EVIDENCE_ID +
+          "\"]}",
+        )
+      }
+      let mut cited = 0
+      for pair in bindings {
+        blocks.push(
+          "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"" +
+          json_escape("来源依据 " + (cited + 1).to_string() + "。") +
+          "\",\"evidence_ids\":[\"" +
+          json_escape(pair.1) +
+          "\"]}",
+        )
+        cited = cited + 1
+      }
+    } else {
+      blocks.push(
+        "{\"type\":\"paragraph\",\"text\":\"" +
+        json_escape(section + "相关说明。") +
+        "\"}",
+      )
+    }
+    if per_section_pad > 0 {
+      blocks.push(
+        "{\"type\":\"paragraph\",\"text\":\"" +
+        repeat_str("x", per_section_pad) +
+        "\"}",
+      )
+    }
+    section_index = section_index + 1
+  }
+  let mut body = ""
+  let mut i = 0
+  while i < blocks.length() {
+    if i > 0 {
+      body = body + ","
+    }
+    body = body + blocks[i]
+    i = i + 1
+  }
+  let page_id = if doc_kind == "overview" {
+    "overview"
+  } else if doc_kind == "architecture" {
+    "architecture"
+  } else {
+    "module"
+  }
+  "{\"schema_version\":1,\"page_id\":\"" +
+  page_id +
+  "\",\"confidence\":\"high\",\"blocks\":[" +
+  body +
+  "]}"
+}
+
+///|
+fn mock_openai_response(content : String) -> String {
+  jobj([
+    ("id", jstr("mock-completion")),
+    ("object", jstr("chat.completion")),
+    (
+      "choices",
+      Json::array([
+        jobj([
+          ("index", jnum(0L)),
+          (
+            "message",
+            jobj([("role", jstr("assistant")), ("content", jstr(content))]),
+          ),
+          ("finish_reason", jstr("stop")),
+        ]),
+      ]),
+    ),
+    (
+      "usage",
+      jobj([
+        ("prompt_tokens", jnum(100L)),
+        ("completion_tokens", jnum(50L)),
+        ("total_tokens", jnum(150L)),
+      ]),
+    ),
+  ]).stringify()
+}
+
+///|
+async fn git_commit_all(root : String, message : String) -> Unit {
+  let env : Map[String, String] = Map([
+    ("GIT_AUTHOR_NAME", "Local Acceptance"),
+    ("GIT_AUTHOR_EMAIL", "acceptance@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Local Acceptance"),
+    ("GIT_COMMITTER_EMAIL", "acceptance@example.invalid"),
+  ])
+  let add = @process.run(
+    "git",
+    ["add", "--", "."],
+    cwd=root,
+    extra_env=env,
+    inherit_env=true,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  if add.exit_code != 0 {
+    abort("fixture git add failed: " + (add.stderr_text() catch { _ => "" }))
+  }
+  let commit = @process.run(
+    "git",
+    ["-c", "core.hooksPath=", "commit", "--allow-empty", "-m", message],
+    cwd=root,
+    extra_env=env,
+    inherit_env=true,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  if commit.exit_code != 0 {
+    abort("fixture git commit failed: " + (commit.stderr_text() catch { _ => "" }))
+  }
+}
+
+///|
+async fn write_fixture(
+  root : String,
+  package_count : Int32,
+  files_per_pkg : Int32,
+) -> Unit {
+  @fs.mkdir(root, recursive=true)
+  @fs.write_text(
+    root + "/moon.mod",
+    "name = \"local/acceptance_fixture\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\n",
+  )
+  @fs.write_text(
+    root + "/README.md",
+    "# acceptance_fixture\n\nDeterministic local fixture for AC-4 and RSS loopback measurement.\n",
+  )
+  let mut p = 0
+  while p < package_count {
+    let pkg = "pkg" + two_digits(p)
+    let dir = root + "/packages/" + pkg
+    @fs.mkdir(dir, recursive=true)
+    @fs.write_text(dir + "/moon.pkg", "import {\n  \"moonbitlang/core/string\"\n}\n")
+    @fs.write_text(
+      dir + "/README.md",
+      "# " + pkg + "\n\nPackage " + pkg + " deterministic module notes.\n",
+    )
+    let mut f = 0
+    while f < files_per_pkg {
+      let body = "/// Computes value " + f.to_string() + " for " + pkg +
+        ".\npub fn " + pkg + "_f" + f.to_string() + "(x : Int32) -> Int32 {\n  x + " +
+        (p * 100 + f).to_string() +
+        "\n}\n\npub fn " +
+        pkg +
+        "_g" +
+        f.to_string() +
+        "(x : Int32) -> Int32 {\n  " +
+        pkg +
+        "_f" +
+        f.to_string() +
+        "(x) * 2\n}\n"
+      @fs.write_text(dir + "/lib" + f.to_string() + ".mbt", body)
+      f = f + 1
+    }
+    p = p + 1
+  }
+  @fs.write_text(root + "/.gitignore", ".moonwiki/\nwiki/\n_build/\n")
+  let init = @process.run(
+    "git",
+    ["init"],
+    cwd=root,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  if init.exit_code != 0 {
+    abort("fixture git init failed: " + (init.stderr_text() catch { _ => "" }))
+  }
+  git_commit_all(root, "fixture baseline")
+}
+
+///|
+async fn copy_tree(src : String, dst : String) -> Unit {
+  @fs.mkdir(dst, recursive=true)
+  let names = @fs.readdir(src, sort=true)
+  for name in names {
+    let s = src + "/" + name
+    let d = dst + "/" + name
+    if @fs.kind(s, follow_symlink=false) == @fs.Directory {
+      copy_tree(s, d)
+    } else {
+      let bytes = @fs.read_binary(s)
+      @fs.write_binary(d, bytes)
+    }
+  }
+}
+
+///|
+async fn collect_files_with_suffix(
+  root : String,
+  rel : String,
+  suffix : String,
+  out : Array[String],
+) -> Unit {
+  let dir = if rel.length() == 0 { root } else { root + "/" + rel }
+  if !(@fs.exists(dir)) {
+    return
+  }
+  for name in @fs.readdir(dir, sort=true) {
+    let child_rel = if rel.length() == 0 {
+      name
+    } else {
+      rel + "/" + name
+    }
+    let child = root + "/" + child_rel
+    if @fs.kind(child, follow_symlink=false) == @fs.Directory {
+      collect_files_with_suffix(root, child_rel, suffix, out)
+    } else if child_rel.has_suffix(suffix) {
+      out.push(child_rel)
+    }
+  }
+}
+
+///|
+async fn write_ps_runner(path : String) -> Unit {
+  let lines = [
+    "param([Parameter(Mandatory=$true)][string]$SpecPath)",
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -TypeDefinition @'",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public static class MwRssUtil {",
+    "  [StructLayout(LayoutKind.Sequential)]",
+    "  public struct PMC { public uint cb; public uint PageFaultCount; public UIntPtr PeakWorkingSetSize; public UIntPtr WorkingSetSize; public UIntPtr QuotaPeakPagedPoolUsage; public UIntPtr QuotaPagedPoolUsage; public UIntPtr QuotaPeakNonPagedPoolUsage; public UIntPtr QuotaNonPagedPoolUsage; public UIntPtr PagefileUsage; public UIntPtr PeakPagefileUsage; }",
+    "  [DllImport(\"psapi.dll\")] public static extern bool GetProcessMemoryInfo(IntPtr hProcess, out PMC counters, uint size);",
+    "  public static ulong PeakRss(IntPtr h) { PMC c = new PMC(); c.cb = (uint)Marshal.SizeOf(typeof(PMC)); if (GetProcessMemoryInfo(h, out c, c.cb)) { return c.PeakWorkingSetSize.ToUInt64(); } return 0; }",
+    "}",
+    "'@",
+    "$spec = Get-Content -Raw -LiteralPath $SpecPath | ConvertFrom-Json",
+    "$psi = New-Object System.Diagnostics.ProcessStartInfo",
+    "$psi.FileName = [string]$spec.exe",
+    "$psi.WorkingDirectory = [string]$spec.cwd",
+    "$psi.UseShellExecute = $false",
+    "$psi.CreateNoWindow = $true",
+    "$psi.RedirectStandardOutput = $true",
+    "$psi.RedirectStandardError = $true",
+    "$argParts = @()",
+    "foreach ($a in $spec.args) {",
+    "  $s = [string]$a",
+    "  if ($s -notmatch '\\s') { $argParts += $s } else { $argParts += ('\"' + $s + '\"') }",
+    "}",
+    "$psi.Arguments = ($argParts -join ' ')",
+    "foreach ($prop in $spec.env.PSObject.Properties) { $psi.EnvironmentVariables[$prop.Name] = [string]$prop.Value }",
+    "$sw = [System.Diagnostics.Stopwatch]::StartNew()",
+    "$p = [System.Diagnostics.Process]::Start($psi)",
+    "$handle = $p.Handle",
+    "$outTask = $p.StandardOutput.ReadToEndAsync()",
+    "$errTask = $p.StandardError.ReadToEndAsync()",
+    "$sampledPeak = [uint64]0",
+    "while (!$p.HasExited) { try { $w = [uint64]$p.WorkingSet64; if ($w -gt $sampledPeak) { $sampledPeak = $w } } catch {}; Start-Sleep -Milliseconds 25 }",
+    "$p.WaitForExit()",
+    "$sw.Stop()",
+    "$exitCode = [int]$p.ExitCode",
+    "$apiPeak = [MwRssUtil]::PeakRss($handle)",
+    "$peak = $apiPeak; if ($sampledPeak -gt $peak) { $peak = $sampledPeak }",
+    "try { $w64 = [uint64]$p.PeakWorkingSet64; if ($w64 -gt $peak) { $peak = $w64 } } catch {}",
+    "$utf8 = New-Object System.Text.UTF8Encoding($false)",
+    "[System.IO.File]::WriteAllText([string]$spec.stdout_path, $outTask.Result, $utf8)",
+    "[System.IO.File]::WriteAllText([string]$spec.stderr_path, $errTask.Result, $utf8)",
+    "$res = '{\"exit_code\":' + $exitCode.ToString() + ',\"elapsed_ms\":' + $sw.ElapsedMilliseconds.ToString() + ',\"peak_rss_bytes\":' + $peak.ToString() + '}'",
+    "[System.IO.File]::WriteAllText([string]$spec.result_path, $res, $utf8)",
+  ]
+  @fs.write_text(path, lines.join("\n") + "\n")
+}
+
+///|
+fn absolute_path(path : String) -> String {
+  if path.has_prefix("/") || (path.length() >= 2 && path.at(1) == ':') {
+    return path
+  }
+  let cwd = @env.current_dir().unwrap_or(".")
+  cwd + "/" + path
+}
+
+///|
+async fn ChildRunner::run(
+  self : ChildRunner,
+  tag : String,
+  cwd : String,
+  args : Array[String],
+) -> ChildRunResult {
+  let n = self.seq[0] + 1
+  self.seq[0] = n
+  let stem = self.work_dir + "/" +
+    seq_label(n) + "-" + tag
+  if self.ps_ok[0] {
+    let spec_path = stem + ".spec.json"
+    let result_path = stem + ".result.json"
+    let stdout_path = stem + ".stdout.txt"
+    let stderr_path = stem + ".stderr.txt"
+    @fs.write_text(
+      spec_path,
+      jobj([
+        ("exe", jstr(self.mw_exe)),
+        ("args", Json::array(args.map(fn(a) { jstr(a) }))),
+        ("cwd", jstr(cwd)),
+        ("env", jobj([("MOCK_TOKEN", jstr(MOCK_TOKEN))])),
+        ("stdout_path", jstr(stdout_path)),
+        ("stderr_path", jstr(stderr_path)),
+        ("result_path", jstr(result_path)),
+      ]).stringify(),
+    )
+    let ps_run = @process.run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        self.ps_path,
+        "-SpecPath",
+        spec_path,
+      ],
+      cwd=self.work_dir,
+      stdin=Inherit,
+      stdout=Collect,
+      stderr=Collect,
+    )
+    if ps_run.exit_code == 0 && @fs.exists(result_path) {
+      let res = @json.parse(@fs.read_text(result_path))
+      let out_text = @fs.read_text(stdout_path)
+      let err_text = @fs.read_text(stderr_path)
+      @fs.write_text(stem + ".mw.stdout.ndjson", out_text)
+      @fs.write_text(stem + ".mw.stderr.log", err_text)
+      let peak = must_jint(res, "peak_rss_bytes")
+      return ChildRunResult::{
+        exit_code: must_jint(res, "exit_code").to_int(),
+        elapsed_ms: must_jint(res, "elapsed_ms"),
+        peak_rss_bytes: if peak > 0L { Some(peak) } else { None },
+        stdout_text: out_text,
+        stderr_text: err_text,
+      }
+    }
+    self.ps_ok[0] = false
+    eprintln(
+      "warning: PowerShell RSS runner unavailable; falling back to direct process run without RSS",
+    )
+  }
+  let t0 = @async.now()
+  let result = @process.run(
+    self.mw_exe,
+    args,
+    cwd=cwd,
+    extra_env={ "MOCK_TOKEN": MOCK_TOKEN },
+    inherit_env=true,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  let elapsed = @async.now() - t0
+  let out_text = result.stdout_text() catch { _ => "" }
+  let err_text = result.stderr_text() catch { _ => "" }
+  @fs.write_text(stem + ".mw.stdout.ndjson", out_text)
+  @fs.write_text(stem + ".mw.stderr.log", err_text)
+  ChildRunResult::{
+    exit_code: result.exit_code,
+    elapsed_ms: if elapsed >= 0L { elapsed } else { 0L },
+    peak_rss_bytes: None,
+    stdout_text: out_text,
+    stderr_text: err_text,
+  }
+}
+
+///|
+fn check_no_crash(r : ChildRunResult, label : String) -> Unit {
+  if r.exit_code < 0 || r.exit_code >= 100 {
+    abort(label + ": abnormal child exit code " + r.exit_code.to_string())
+  }
+}
+
+///|
+fn seconds_json(ms : Int64) -> Json {
+  let centi = (ms + 5L) / 10L
+  Json::number(centi.to_double() / 100.0)
+}
+
+///|
+fn rss_mib_json(r : ChildRunResult) -> Json {
+  match r.peak_rss_bytes {
+    Some(b) => jnum((b + 524288L) / 1048576L)
+    None => Json::null()
+  }
+}
+
+///|
+fn common_model_flags(port : UInt16) -> Array[String] {
+  [
+    "--lang",
+    "en",
+    "--provider",
+    "openai-compatible",
+    "--model",
+    "mock-model",
+    "--base-url",
+    "http://127.0.0.1:" + port.to_string() + "/v1",
+    "--token-env",
+    "MOCK_TOKEN",
+    "--no-cache",
+    "--source-links",
+    "none",
+    "--max-output-tokens",
+    "8192",
+    "--max-tokens",
+    "2000000",
+    "--timeout-ms",
+    "300000",
+    "--json",
+  ]
+}
+
+///|
+fn combine_args(a : Array[String], b : Array[String]) -> Array[String] {
+  let out = a.copy()
+  for item in b {
+    out.push(item)
+  }
+  out
+}
+
+///|
+async fn read_report_partial(ws : String) -> Bool? {
+  let p = ws + "/wiki/report.json"
+  if !(@fs.exists(p)) {
+    return None
+  }
+  let json = @json.parse(@fs.read_text(p)) catch { _ => return None }
+  jbool_field(json, "partial")
+}
+
+///|
+fn pages_accepted_of(stdout_text : String) -> Int64? {
+  let mut found : Int64? = None
+  for raw in stdout_text.split("\n") {
+    let line = raw.to_owned()
+    if !line.contains("\"run_finished\"") {
+      continue
+    }
+    let obj = @json.parse(line) catch { _ => continue }
+    match jint_field(obj, "pages_accepted") {
+      Some(n) => found = Some(n)
+      None => ()
+    }
+  }
+  found
+}
+
+///|
+async fn main {
+  let cli_args = @env.args()[1:]
+  let (mw_arg, work_root) = match cli_args {
+    [exe, root, ..] => (exe, root)
+    _ =>
+      abort(
+        "usage: moon run scripts/local_acceptance_check.mbtx -- <mw-exe> <work-root>",
+      )
+  }
+  let mw_exe = absolute_path(mw_arg)
+  if !(@fs.exists(mw_exe)) {
+    abort("mw executable not found: " + mw_exe)
+  }
+  let base_dir = absolute_path(work_root) + "/run-" + @async.now().to_string()
+  @fs.mkdir(base_dir, recursive=true)
+  let children_dir = base_dir + "/children"
+  @fs.mkdir(children_dir, recursive=true)
+  let ps_path = children_dir + "/run_child.ps1"
+  write_ps_runner(ps_path)
+  let runner = ChildRunner::{
+    mw_exe,
+    work_dir: children_dir,
+    ps_path,
+    seq: [0],
+    ps_ok: [true],
+  }
+
+  let pkg_count : Int32 = 4
+  let files_per_pkg : Int32 = 50
+  let total_source_files = pkg_count * files_per_pkg
+
+  let fixture_base = base_dir + "/source_base"
+  write_fixture(fixture_base, pkg_count, files_per_pkg)
+
+  let fault_mode : Array[Int32] = [0]
+  let req_count : Array[Int32] = [0]
+  let sent_429 : Array[Bool] = [false]
+  let status_429_sent : Array[Int32] = [0]
+  let status_500_sent : Array[Int32] = [0]
+  let auth_ok : Array[Bool] = [false]
+
+  @async.with_task_group(async fn(group) {
+    let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      server.run_forever(
+        async fn(request, conn) {
+          req_count[0] = req_count[0] + 1
+          let auth_value = match request.headers.get("authorization") {
+            Some(value) => value
+            None =>
+              match request.headers.get("Authorization") {
+                Some(value) => value
+                None => ""
+              }
+          }
+          if auth_value == "Bearer " + MOCK_TOKEN {
+            auth_ok[0] = true
+          }
+          let body = conn.text.read_all() catch { _ => "" }
+          let mode = fault_mode[0]
+          if mode == 1 && !sent_429[0] {
+            sent_429[0] = true
+            status_429_sent[0] = status_429_sent[0] + 1
+            let payload = "{\"error\":{\"message\":\"loopback 429\",\"type\":\"rate_limit_error\"}}"
+            conn.send_response(
+              429,
+              "Too Many Requests",
+              extra_headers={
+                "content-type": "application/json",
+                "retry-after": "0",
+              },
+            )
+            conn.text.write_string(payload) catch { _ => () }
+            conn.end_response()
+            conn.close()
+            return
+          }
+          if mode == 2 {
+            status_500_sent[0] = status_500_sent[0] + 1
+            let payload = "{\"error\":{\"message\":\"loopback 500\",\"type\":\"server_error\"}}"
+            conn.send_response(
+              500,
+              "Internal Server Error",
+              extra_headers={ "content-type": "application/json" },
+            )
+            conn.text.write_string(payload) catch { _ => () }
+            conn.end_response()
+            conn.close()
+            return
+          }
+          let user = mock_prompt_user(body)
+          let content = mock_page_json(user, mode == 3)
+          @async.sleep(20)
+          let payload = mock_openai_response(content)
+          conn.send_response(
+            200,
+            "OK",
+            extra_headers={ "content-type": "application/json" },
+          )
+          conn.text.write_string(payload) catch { _ => () }
+          conn.end_response()
+          conn.close()
+        },
+        max_connections=64,
+      )
+    })
+
+    let base_flags = common_model_flags(port)
+
+    // 1. Baseline full generate.
+    let ws_base = base_dir + "/ws_base"
+    @fs.mkdir(ws_base, recursive=true)
+    let before_gen = req_count[0]
+    let r_gen = runner.run(
+      "baseline-generate",
+      ws_base,
+      combine_args(
+        ["generate", fixture_base, "--out", "wiki"],
+        base_flags,
+      ),
+    )
+    check_no_crash(r_gen, "baseline generate")
+    if r_gen.exit_code != 0 {
+      abort(
+        "baseline generate exited " +
+        r_gen.exit_code.to_string() +
+        ": " +
+        r_gen.stderr_text,
+      )
+    }
+    if read_report_partial(ws_base) != Some(false) {
+      abort("baseline generate report partial != false")
+    }
+    let baseline_model_calls = req_count[0] - before_gen
+    let baseline_pages = pages_accepted_of(r_gen.stdout_text)
+    eprintln(
+      "[ac4] baseline generate ok pages_accepted=" +
+      baseline_pages.unwrap_or(0L).to_string() +
+      " http_requests=" +
+      baseline_model_calls.to_string(),
+    )
+
+    // 2. AC-4 no-change update.
+    let before_nc = req_count[0]
+    let r_nc = runner.run(
+      "no-change-update",
+      ws_base,
+      combine_args(["update", fixture_base], base_flags),
+    )
+    check_no_crash(r_nc, "no-change update")
+    let no_change_calls = req_count[0] - before_nc
+    if r_nc.exit_code != 0 || no_change_calls != 0 {
+      abort(
+        "no-change update violated AC-4: exit=" +
+        r_nc.exit_code.to_string() +
+        " model_http_calls=" +
+        no_change_calls.to_string(),
+      )
+    }
+
+    // 3. AC-4 manual edit preserved (no source change).
+    let ws_manual = base_dir + "/ws_manual"
+    copy_tree(ws_base, ws_manual)
+    let wiki_root = ws_manual + "/wiki"
+    let mds : Array[String] = []
+    collect_files_with_suffix(wiki_root, "", ".md", mds)
+    let mut manual_rel = ""
+    for rel in mds {
+      if rel != "report.md" && rel != "coverage.md" && manual_rel == "" {
+        manual_rel = rel
+      }
+    }
+    if manual_rel == "" {
+      abort("could not find a published wiki page markdown to edit manually")
+    }
+    let manual_path = wiki_root + "/" + manual_rel
+    let manual_marker = "LOCAL_ACCEPTANCE_MANUAL_MARKER_T5"
+    @fs.write_text(
+      manual_path,
+      @fs.read_text(manual_path) + "\n\n" + manual_marker + "\n",
+    )
+    let before_manual = req_count[0]
+    let r_manual = runner.run(
+      "manual-edit-update",
+      ws_manual,
+      combine_args(["update", fixture_base], base_flags),
+    )
+    check_no_crash(r_manual, "manual edit update")
+    let manual_calls = req_count[0] - before_manual
+    let marker_kept = @fs.read_text(manual_path).contains(manual_marker)
+    let state_manual = @fs.read_text(ws_manual + "/.moonwiki/state.json")
+    let pending_regen = state_manual.contains("\"pending_regeneration\":true")
+    let warning_seen = r_manual.stderr_text.contains("manual edit preserved") ||
+      r_manual.stdout_text.contains("manual edit preserved")
+    if !marker_kept || !pending_regen || !warning_seen || manual_calls != 0 {
+      abort(
+        "manual edit preservation invariant failed: marker=" +
+        marker_kept.to_string() +
+        " pending=" +
+        pending_regen.to_string() +
+        " warning=" +
+        warning_seen.to_string() +
+        " model_calls=" +
+        manual_calls.to_string() +
+        " exit=" +
+        r_manual.exit_code.to_string(),
+      )
+    }
+    eprintln("[ac4] manual edit preserved with 0 model calls")
+
+    // 4. AC-4 1% / 5% / 20% source change matrix on fresh source/workspace copies.
+    let change_reports : Array[Json] = []
+    for pct in [1, 5, 20] {
+      let p_int : Int32 = pct
+      let src_dir = base_dir + "/source_p" + p_int.to_string()
+      let ws_p = base_dir + "/ws_p" + p_int.to_string()
+      copy_tree(fixture_base, src_dir)
+      copy_tree(ws_base, ws_p)
+      let mbt_files : Array[String] = []
+      collect_files_with_suffix(src_dir + "/packages", "", ".mbt", mbt_files)
+      let k = total_source_files * p_int / 100
+      if k < 1 || k > mbt_files.length() {
+        abort("invalid change file count k for pct " + p_int.to_string())
+      }
+      let mut i = 0
+      while i < k {
+        let fpath = src_dir + "/packages/" + mbt_files[i * mbt_files.length() / k]
+        let addition = "\n/// Acceptance change marker " +
+          p_int.to_string() +
+          "-" +
+          i.to_string() +
+          ".\npub fn t5_changed_" +
+          p_int.to_string() +
+          "_" +
+          i.to_string() +
+          "(x : Int32) -> Int32 {\n  x + " +
+          (1000 + p_int * 100 + i).to_string() +
+          "\n}\n"
+        @fs.write_text(fpath, @fs.read_text(fpath) + addition)
+        i = i + 1
+      }
+      git_commit_all(src_dir, "change " + p_int.to_string() + "pct")
+      let before = req_count[0]
+      let r_p = runner.run(
+        "change-" + p_int.to_string() + "pct-update",
+        ws_p,
+        combine_args(["update", src_dir], base_flags),
+      )
+      check_no_crash(r_p, "change update " + p_int.to_string() + "pct")
+      let calls = req_count[0] - before
+      if r_p.exit_code != 0 || calls < 1 {
+        abort(
+          p_int.to_string() +
+          "% update failed to regenerate incrementally: exit=" +
+          r_p.exit_code.to_string() +
+          " calls=" +
+          calls.to_string(),
+        )
+      }
+      let within = r_p.elapsed_ms <= AC4_LIMIT_MS
+      if p_int <= 5 && !within {
+        abort(
+          p_int.to_string() +
+          "% update exceeded 120s target: " +
+          r_p.elapsed_ms.to_string() +
+          " ms",
+        )
+      }
+      change_reports.push(
+        jobj([
+          ("change_percent", jnum(p_int.to_int64())),
+          ("changed_ratio_bps", jnum(p_int.to_int64() * 100L)),
+          ("changed_source_files", jnum(k.to_int64())),
+          ("fixture_source_files", jnum(total_source_files.to_int64())),
+          ("exit_code", jnum(r_p.exit_code.to_int64())),
+          ("model_http_requests", jnum(calls.to_int64())),
+          ("elapsed_ms", jnum(r_p.elapsed_ms)),
+          ("seconds", seconds_json(r_p.elapsed_ms)),
+          ("within_120s", Json::boolean(within)),
+          ("rss_peak_mib", rss_mib_json(r_p)),
+        ]),
+      )
+      eprintln(
+        "[ac4] change " +
+        p_int.to_string() +
+        "% ok ms=" +
+        r_p.elapsed_ms.to_string() +
+        " http_requests=" +
+        calls.to_string(),
+      )
+    }
+
+    // 5. Fault injection: 429 once (Retry-After: 0) then normal 200.
+    fault_mode[0] = 1
+    sent_429[0] = false
+    let ws_429 = base_dir + "/ws_fault_429"
+    @fs.mkdir(ws_429, recursive=true)
+    let before_429 = req_count[0]
+    let r_429 = runner.run(
+      "fault-429-once",
+      ws_429,
+      combine_args(
+        ["generate", fixture_base, "--out", "wiki"],
+        base_flags,
+      ),
+    )
+    fault_mode[0] = 0
+    check_no_crash(r_429, "fault 429 then ok")
+    let calls_429 = req_count[0] - before_429
+    if r_429.exit_code != 0 ||
+      status_429_sent[0] != 1 ||
+      read_report_partial(ws_429) != Some(false) {
+      abort(
+        "429 fault recovery failed: exit=" +
+        r_429.exit_code.to_string() +
+        " 429s=" +
+        status_429_sent[0].to_string() +
+        " http_delta=" +
+        calls_429.to_string(),
+      )
+    }
+    eprintln("[fault] 429-then-ok recovered with exit 0")
+
+    // 6. Fault injection: persistent HTTP 500 (bounded pages, no clean success).
+    fault_mode[0] = 2
+    let ws_500 = base_dir + "/ws_fault_500"
+    @fs.mkdir(ws_500, recursive=true)
+    let before_500 = req_count[0]
+    let r_500 = runner.run(
+      "fault-500-persistent",
+      ws_500,
+      combine_args(
+        ["generate", fixture_base, "--out", "wiki", "--max-pages", "4"],
+        base_flags,
+      ),
+    )
+    fault_mode[0] = 0
+    let calls_500 = req_count[0] - before_500
+    check_no_crash(r_500, "persistent 500")
+    let s500 = status_500_sent[0]
+    let partial_500 = read_report_partial(ws_500)
+    let clean_success_500 = r_500.exit_code == 0 && partial_500 == Some(false)
+    if clean_success_500 || s500 < 2 || s500 > 100 {
+      abort(
+        "persistent 500 contract violated: exit=" +
+        r_500.exit_code.to_string() +
+        " 500s=" +
+        s500.to_string() +
+        " calls=" +
+        calls_500.to_string(),
+      )
+    }
+    eprintln(
+      "[fault] persistent 500 handled without clean pass (exit=" +
+      r_500.exit_code.to_string() +
+      ")",
+    )
+
+    // 7. Fault injection: non-whitelist citation leak -> protocol rejects with
+    // invalid-references, page.failed, non-clean exit, nothing leaked on disk.
+    fault_mode[0] = 3
+    let ws_leak = base_dir + "/ws_fault_leak"
+    @fs.mkdir(ws_leak, recursive=true)
+    let r_leak = runner.run(
+      "fault-citation-leak",
+      ws_leak,
+      combine_args(
+        ["generate", fixture_base, "--out", "wiki"],
+        base_flags,
+      ),
+    )
+    fault_mode[0] = 0
+    check_no_crash(r_leak, "citation leak injection")
+    let leak_partial_report = read_report_partial(ws_leak)
+    let clean_leak_success = r_leak.exit_code == 0 &&
+      leak_partial_report != Some(true)
+    let leak_rejected_for_refs = r_leak.stderr_text.contains("invalid-references") ||
+      r_leak.stdout_text.contains("invalid-references")
+    let mut page_failed_count = 0
+    for line in r_leak.stdout_text.split("\n") {
+      if line.contains("\"page.failed\"") {
+        page_failed_count = page_failed_count + 1
+      }
+    }
+    let leak_all_files : Array[String] = []
+    collect_files_with_suffix(ws_leak, "", "", leak_all_files)
+    let mut leak_files_on_disk = 0
+    for rel in leak_all_files {
+      let txt = @fs.read_text(ws_leak + "/" + rel) catch { _ => "" }
+      if txt.contains("src/evil_nonexistent_t5.mbt") {
+        leak_files_on_disk = leak_files_on_disk + 1
+      }
+    }
+    if clean_leak_success ||
+      !leak_rejected_for_refs ||
+      page_failed_count < 1 ||
+      leak_files_on_disk != 0 {
+      abort(
+        "citation leak containment failed: clean=" +
+        clean_leak_success.to_string() +
+        " refs_reject=" +
+        leak_rejected_for_refs.to_string() +
+        " page_failed=" +
+        page_failed_count.to_string() +
+        " files_with_leak=" +
+        leak_files_on_disk.to_string(),
+      )
+    }
+    eprintln("[fault] non-whitelist citation leak contained (page withheld)")
+
+    if !auth_ok[0] {
+      abort("mock server never saw expected bearer token")
+    }
+
+    let ac4_obj = jobj([
+      (
+        "baseline_generate",
+        jobj([
+          ("exit_code", jnum(r_gen.exit_code.to_int64())),
+          (
+            "pages_accepted",
+            match baseline_pages {
+              Some(n) => jnum(n)
+              None => Json::null()
+            },
+          ),
+          ("model_http_requests", jnum(baseline_model_calls.to_int64())),
+          ("elapsed_ms", jnum(r_gen.elapsed_ms)),
+          ("seconds", seconds_json(r_gen.elapsed_ms)),
+          ("rss_peak_mib", rss_mib_json(r_gen)),
+        ]),
+      ),
+      (
+        "no_change_update",
+        jobj([
+          ("exit_code", jnum(r_nc.exit_code.to_int64())),
+          ("no_change_model_calls", jnum(no_change_calls.to_int64())),
+          ("elapsed_ms", jnum(r_nc.elapsed_ms)),
+          ("rss_peak_mib", rss_mib_json(r_nc)),
+        ]),
+      ),
+      (
+        "manual_edit_preservation",
+        jobj([
+          ("exit_code", jnum(r_manual.exit_code.to_int64())),
+          ("preserved_manual_edits", Json::boolean(true)),
+          ("marker_kept", Json::boolean(marker_kept)),
+          ("pending_regeneration", Json::boolean(pending_regen)),
+          ("warning_seen", Json::boolean(warning_seen)),
+          ("model_http_requests", jnum(manual_calls.to_int64())),
+          ("edited_page", jstr(manual_rel)),
+          ("rss_peak_mib", rss_mib_json(r_manual)),
+        ]),
+      ),
+      ("source_change_matrix", Json::array(change_reports)),
+      ("within_120s_limit_ms", jnum(AC4_LIMIT_MS)),
+    ])
+    let faults_obj = jobj([
+      (
+        "http_429_once_then_ok",
+        jobj([
+          ("exit_code", jnum(r_429.exit_code.to_int64())),
+          ("rate_limit_responses", jnum(status_429_sent[0].to_int64())),
+          ("model_http_requests", jnum(calls_429.to_int64())),
+          ("partial", Json::boolean(false)),
+          ("elapsed_ms", jnum(r_429.elapsed_ms)),
+          ("rss_peak_mib", rss_mib_json(r_429)),
+        ]),
+      ),
+      (
+        "http_500_persistent",
+        jobj([
+          ("exit_code", jnum(r_500.exit_code.to_int64())),
+          ("http_500_responses", jnum(s500.to_int64())),
+          ("model_http_requests", jnum(calls_500.to_int64())),
+          (
+            "report_partial",
+            match partial_500 {
+              Some(b) => Json::boolean(b)
+              None => Json::null()
+            },
+          ),
+          ("clean_full_success", Json::boolean(clean_success_500)),
+          ("elapsed_ms", jnum(r_500.elapsed_ms)),
+          ("rss_peak_mib", rss_mib_json(r_500)),
+        ]),
+      ),
+      (
+        "untrusted_citation_leak",
+        jobj([
+          ("exit_code", jnum(r_leak.exit_code.to_int64())),
+          ("clean_full_success", Json::boolean(clean_leak_success)),
+          ("invalid_references_rejection", Json::boolean(leak_rejected_for_refs)),
+          ("page_failed_events", jnum(page_failed_count.to_int64())),
+          (
+            "workspace_files_containing_leak",
+            jnum(leak_files_on_disk.to_int64()),
+          ),
+          ("elapsed_ms", jnum(r_leak.elapsed_ms)),
+          ("rss_peak_mib", rss_mib_json(r_leak)),
+        ]),
+      ),
+    ])
+    let report = jobj([
+      ("schema_version", jnum(1L)),
+      ("kind", jstr("moonwiki-local-acceptance-report")),
+      ("mode", jstr("loopback-mock")),
+      ("real_model_evidence", Json::boolean(false)),
+      ("network_scope", jstr("127.0.0.1 loopback only")),
+      (
+        "rss_measurement",
+        jobj([
+          ("source", jstr("windows_psapi_GetProcessMemoryInfo_PeakWorkingSetSize")),
+          ("scope", jstr("mw main child process only")),
+          ("available", Json::boolean(runner.ps_ok[0])),
+        ]),
+      ),
+      (
+        "fixture",
+        jobj([
+          ("packages", jnum(pkg_count.to_int64())),
+          ("source_mbt_files", jnum(total_source_files.to_int64())),
+        ]),
+      ),
+      ("ac4", ac4_obj),
+      ("faults", faults_obj),
+      ("all_passed", Json::boolean(true)),
+    ])
+    let report_path = base_dir + "/local_acceptance_report.json"
+    @fs.write_text(report_path, report.stringify())
+    println(report.stringify())
+    eprintln("PASS: local loopback acceptance report written to " + report_path)
+    @env.exit(0)
+  })
+}

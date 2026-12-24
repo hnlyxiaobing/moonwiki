@@ -363,12 +363,34 @@ fn fake_file_kind(path : String) -> @model.FileKind {
 
 ///|
 fn fake_language(path : String) -> String {
+  // Mirror platform/git manifest language_of so fake snapshots exercise the
+  // same symbol-graph language families and `text` fallback (ADR-019 C0).
   if path.has_suffix(".mbt") {
     "moonbit"
-  } else if path.has_suffix(".md") {
+  } else if path.has_suffix(".md") || path.has_suffix(".markdown") {
     "markdown"
+  } else if path.has_suffix(".json") {
+    "json"
+  } else if path.has_suffix(".toml") {
+    "toml"
+  } else if path.has_suffix(".yaml") || path.has_suffix(".yml") {
+    "yaml"
+  } else if path.has_suffix(".rs") {
+    "rust"
+  } else if path.has_suffix(".py") {
+    "python"
+  } else if path.has_suffix(".js") {
+    "javascript"
+  } else if path.has_suffix(".ts") {
+    "typescript"
+  } else if path.has_suffix(".go") {
+    "go"
+  } else if path.has_suffix(".c") {
+    "c"
+  } else if path.has_suffix(".h") {
+    "c-header"
   } else {
-    ""
+    "text"
   }
 }
 

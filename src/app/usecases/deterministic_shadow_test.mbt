@@ -181,10 +181,10 @@ test "deterministic shadow strict quality blocks advisory-grade pages honestly" 
 
 ///|
 test "deterministic shadow degrades non-parser languages without fabricating symbols" {
+  // Non-parser fixture uses python/c only: .go became parser-supported in T4
+  // (FakeGitAccess now labels it "go" like real manifest), covered positively
+  // in the Go shadow test below.
   let files : Array[@spi.FakeFile] = [
-    gen_file(
-      "tools/app.go", "package main\nfunc main() {\n  println(\"hello\")\n}\n",
-    ),
     gen_file("tools/tool.py", "def run_tool():\n    return 1\n"),
     gen_file("tools/native.c", "int native_entry(void) { return 0; }\n"),
     gen_file("README.md", "# Tools\n\nHelper tools for the repository.\n"),
@@ -200,7 +200,7 @@ test "deterministic shadow degrades non-parser languages without fabricating sym
       assert_true(page.facts_symbols == 0, msg="no fabricated symbols")
       assert_true(page.facts_files >= 1, msg="generic file facts present")
       assert_true(
-        page.markdown.contains("tools/app.go"),
+        page.markdown.contains("tools/tool.py"),
         msg="generic file table lists non-parser source paths",
       )
       assert_true(
@@ -213,6 +213,30 @@ test "deterministic shadow degrades non-parser languages without fabricating sym
     i = i + 1
   }
   assert_true(checked, msg="compiled page checked: " + ds_summary(report))
+}
+
+///|
+test "deterministic shadow extracts Go symbols as positive parser facts (T4)" {
+  let files : Array[@spi.FakeFile] = [
+    gen_file(
+      "pkg/run.go", "package pkg\n\nfunc RunTool() int {\n  return 1\n}\n",
+    ),
+    gen_file("README.md", "# Pkg\n\nGo package with entry function.\n"),
+  ]
+  let (report, model, _) = ds_run(files, base_options())
+  assert_true(model.recorded_count() == 0, msg="zero model calls")
+  let mut checked_go = false
+  for page in report.pages {
+    if page.compiled && page.markdown.contains("pkg/run.go") {
+      assert_true(
+        page.facts_symbols >= 1,
+        msg="Go parser-supported file yields symbols in facts: " +
+          ds_summary(report),
+      )
+      checked_go = true
+    }
+  }
+  assert_true(checked_go, msg="Go file present in a compiled page")
 }
 
 ///|

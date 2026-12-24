@@ -476,6 +476,14 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
   // judge block
   let judge = jsub(prereg, "judge")
   let j_token_env = jstr_or(judge, "token_env", "")
+  // ADR-054: the judge evidence excerpt cap is pre-registered per round. The
+  // historical 600-char cap truncated cited line ranges for the support judge;
+  // allow a declared cap in [600, 8000] (8000 = default chunk byte window) while
+  // thresholds/margins stay unchanged.
+  let excerpt_ok = match jint(judge, "excerpt_max_chars") {
+    Some(n) => n >= 600L && n <= 8000L
+    None => false
+  }
   err_add(
     errors,
     jstr(judge, "provider") == Some("openai-compatible") &&
@@ -486,8 +494,8 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     }) &&
     valid_env_name(j_token_env) &&
     jint(judge, "rubric_runs") == Some(1L) &&
-    jint(judge, "excerpt_max_chars") == Some(600L),
-    "judge config must pin deepseek-chat/openai-compatible/https URL/env-name token_env/rubric_runs 1/excerpt_max_chars 600",
+    excerpt_ok,
+    "judge config must pin deepseek-chat/openai-compatible/https URL/env-name token_env/rubric_runs 1/excerpt_max_chars in [600,8000]",
   )
   err_add(
     errors,
@@ -2402,6 +2410,10 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   st_reject(manifest, st_mut(prereg, ["authorization", "status"], js("authorized")), "authorization.status must stay", "reject authorization.status=authorized", count, failures)
   st_reject(manifest, st_mut_run_field(prereg, "retest021_s_glm_low", "token_env", js("sk-abc")), "run arm model/base_url/token_env mismatch", "reject lowercase secret-like token_env value", count, failures)
   st_reject(manifest, st_mut(prereg, ["judge", "token_env"], js("sk-secret")), "judge config must pin", "reject judge token_env holding secret value", count, failures)
+  st_reject(manifest, st_mut(prereg, ["judge", "excerpt_max_chars"], jn(599L)), "excerpt_max_chars", "reject judge excerpt_max_chars below 600", count, failures)
+  st_reject(manifest, st_mut(prereg, ["judge", "excerpt_max_chars"], jn(8001L)), "excerpt_max_chars", "reject judge excerpt_max_chars above 8000", count, failures)
+  let widened = st_mut(deep_copy_json(prereg), ["judge", "excerpt_max_chars"], jn(8000L))
+  st_check(validate_prereg(widened, manifest).length() == 0, "judge excerpt_max_chars 8000 accepted as pre-registered cap", count, failures)
   st_reject(manifest, st_mut_run_field(prereg, "retest021_s_deepseek_baseline", "base_url", js("https://user:pw@api.deepseek.com")), "run arm model/base_url/token_env mismatch", "reject base_url containing userinfo credentials", count, failures)
   st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "base_url", js("http://ark.cn-beijing.volces.com/api/coding/v3")), "run arm model/base_url/token_env mismatch", "reject non-https base_url", count, failures)
 

@@ -1,0 +1,256 @@
+{
+  "schema": "moonwiki-retest-prereg@1",
+  "title": "MoonWiki 0.2.1 S/M round-3 real-model retest pre-registration after judge evidence-excerpt fix (ADR-046/054)",
+  "adr_refs": [
+    "ADR-041",
+    "ADR-042",
+    "ADR-046",
+    "ADR-047",
+    "ADR-048",
+    "ADR-050",
+    "ADR-053",
+    "ADR-054"
+  ],
+  "baseline_versions": {
+    "product_spec": "v1.21",
+    "system_architecture": "v2.21",
+    "moonwiki_dev_version": "0.2.1"
+  },
+  "authorization": {
+    "status": "unauthorized",
+    "required_before_execution": true,
+    "authorized_by_this_document": false,
+    "notes": "本文件仅作执行前预注册，自身不构成授权（authorization.status 按 scripts/retest_021.mbtx 固定契约保持 unauthorized）。本轮为 R2（exit 3，唯一未过 S_support_non_inferiority）后的第三轮独立预注册草稿：等待用户新的显式授权与预算确认后才可执行；授权范围为独立第三轮 S/M 四臂生成+judge 真实运行，会话 token 硬顶 2,000,000（含 judge 与 unknown 预留），不含 L 大仓、不含推送、不修改前两轮预注册/阈值/ledger 历史行。相对 R2 仅改 judge.excerpt_max_chars 600→8000 与 support-judge-v2 证据去重（ADR-054）、support_max_tokens 55000→105000、rubric_max_tokens 130000/110000→70000（R2 实测 36500–46066 tokens，留余量；计划总 cap 仍 1,960,000 ≤ 2,000,000）、四个新 label 及元数据；阈值/margin/pin/页面清单/生成参数不变。"
+  },
+  "session_budget": {
+    "hard_cap_total_tokens": 2000000,
+    "planned_process_cap_sum_tokens": 1960000,
+    "prior_probe_cap_tokens": 0,
+    "prior_probe_spent_tokens": 0,
+    "prior_probe_balance_is_new_authorization": false,
+    "cost_status": "unverified",
+    "price_table_status": "configured_official_list_rates_cost_estimated_but_verifier_cost_status_fixed_unverified",
+    "cost_status_note": "scripts/retest_021.mbtx validate_prereg hardcodes session_budget.cost_status == 'unverified' and emits observational cost_usd = null; R3 allows a pre-registered judge.excerpt_max_chars in [600,8000] and uses support-judge-v2 deduplicated evidence excerpts (ADR-054) without changing any gate or threshold. User-level pricing table .moonwiki/pricing.toml was populated from official list prices (fetched 2026-12-24); ledger rows record usage.estimated_cost_micros and pricing_configured=true. Estimated USD cost is list-price ceiling estimation, not provider invoice; GLM uses Volcano Ark Coding Plan subscription endpoint, and deepseek-chat is priced at deepseek-flash peak rates by mapping."
+  },
+  "checkout_policy": {
+    "allow_implicit_clone": false,
+    "require_clean_worktree": true,
+    "require_exact_commit": true,
+    "manifest_path": "scripts/testdata/l4_benchmark/manifest.json"
+  },
+  "repos": [
+    {
+      "tier": "S",
+      "l4_case_id": "size-s",
+      "url": "https://github.com/vuejs/pinia",
+      "commit": "f2077c78fa8825cb8a6e2e433c25783aedb91395",
+      "rubric_pages": [
+        "index/other-modules",
+        "modules/packages/nuxt/src",
+        "modules/packages/nuxt/test",
+        "overview",
+        "packages/docs",
+        "packages/docs/.vitepress/config",
+        "packages/nuxt",
+        "packages/nuxt/playground",
+        "packages/nuxt/test",
+        "packages/online-playground",
+        "packages/pinia",
+        "packages/playground",
+        "packages/size-check",
+        "packages/testing"
+      ],
+      "support_pages": [
+        "overview",
+        "packages/online-playground",
+        "packages/pinia",
+        "packages/playground"
+      ],
+      "min_judged_rubric_pages": 6,
+      "min_judged_support_pages": 3,
+      "observational_max_wall_time_ms": 120000
+    },
+    {
+      "tier": "M",
+      "l4_case_id": "size-m",
+      "url": "https://github.com/supabase/supabase-js",
+      "commit": "a8c8d664b73f70a3373d9245ad5fe953a3d31e04",
+      "rubric_pages": [
+        "overview",
+        "packages/core/auth-js",
+        "packages/core/auth-js/infra",
+        "packages/core/auth-js/test",
+        "packages/core/functions-js",
+        "packages/core/postgrest-js",
+        "packages/core/realtime-js",
+        "packages/core/realtime-js/example",
+        "packages/core/storage-js",
+        "packages/core/supabase-js",
+        "packages/shared/tracing"
+      ],
+      "support_pages": [
+        "packages/core/auth-js",
+        "packages/core/realtime-js",
+        "packages/core/storage-js",
+        "packages/core/supabase-js"
+      ],
+      "min_judged_rubric_pages": 8,
+      "min_judged_support_pages": 3,
+      "observational_max_wall_time_ms": 600000
+    }
+  ],
+  "generation_common": {
+    "generator": "llm",
+    "planning": "deterministic",
+    "lang": "zh",
+    "cache": "disabled",
+    "no_cache": true,
+    "concurrency": 1,
+    "max_output_tokens": 16384,
+    "source_links": "none",
+    "timeout_ms": 300000,
+    "strict_quality": false,
+    "output_format": "json",
+    "min_source_citation_ratio_bps": 6000
+  },
+  "runs": [
+    {
+      "run_id": "retest021r3_s_deepseek_baseline",
+      "label": "retest021r3_s_deepseek_baseline",
+      "repo_tier": "S",
+      "arm": "deepseek_baseline",
+      "provider": "openai-compatible",
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com",
+      "token_env": "DEEPSEEK_API_KEY",
+      "max_tokens": 300000,
+      "max_output_tokens": 16384,
+      "reasoning_effort": null,
+      "min_accepted_pages": 6,
+      "rubric_max_tokens": 70000,
+      "support_max_tokens": 105000
+    },
+    {
+      "run_id": "retest021r3_s_glm_low",
+      "label": "retest021r3_s_glm_low",
+      "repo_tier": "S",
+      "arm": "glm_low",
+      "provider": "openai-compatible",
+      "model": "glm-5.3-flash",
+      "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+      "token_env": "ARK_API_KEY",
+      "max_tokens": 300000,
+      "max_output_tokens": 16384,
+      "reasoning_effort": "low",
+      "min_accepted_pages": 6,
+      "rubric_max_tokens": 70000,
+      "support_max_tokens": 105000
+    },
+    {
+      "run_id": "retest021r3_m_deepseek_baseline",
+      "label": "retest021r3_m_deepseek_baseline",
+      "repo_tier": "M",
+      "arm": "deepseek_baseline",
+      "provider": "openai-compatible",
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com",
+      "token_env": "DEEPSEEK_API_KEY",
+      "max_tokens": 330000,
+      "max_output_tokens": 16384,
+      "reasoning_effort": null,
+      "min_accepted_pages": 10,
+      "rubric_max_tokens": 70000,
+      "support_max_tokens": 105000
+    },
+    {
+      "run_id": "retest021r3_m_glm_low",
+      "label": "retest021r3_m_glm_low",
+      "repo_tier": "M",
+      "arm": "glm_low",
+      "provider": "openai-compatible",
+      "model": "glm-5.3-flash",
+      "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+      "token_env": "ARK_API_KEY",
+      "max_tokens": 330000,
+      "max_output_tokens": 16384,
+      "reasoning_effort": "low",
+      "min_accepted_pages": 10,
+      "rubric_max_tokens": 70000,
+      "support_max_tokens": 105000
+    }
+  ],
+  "judge": {
+    "provider": "openai-compatible",
+    "model": "deepseek-chat",
+    "base_url": "https://api.deepseek.com",
+    "token_env": "DEEPSEEK_API_KEY",
+    "timeout_ms": 300000,
+    "rubric_runs": 1,
+    "rubric_score_min": 70.0,
+    "excerpt_max_chars": 8000,
+    "margin_rubric_points": 5.0,
+    "margin_support_rate": 0.05,
+    "non_inferiority_pairs": [
+      {
+        "tier": "S",
+        "baseline_label": "retest021r3_s_deepseek_baseline",
+        "challenger_label": "retest021r3_s_glm_low"
+      },
+      {
+        "tier": "M",
+        "baseline_label": "retest021r3_m_deepseek_baseline",
+        "challenger_label": "retest021r3_m_glm_low"
+      }
+    ]
+  },
+  "hard_gate_policy": {
+    "states": [
+      "pass",
+      "fail",
+      "unverified"
+    ],
+    "exit_codes": {
+      "all_pass": 0,
+      "any_fail": 3,
+      "unverified_only": 4,
+      "usage_or_config_error": 2
+    },
+    "requires_exact_single_ledger_row_per_label": true,
+    "requires_judge_status_measured_live": true,
+    "forbids_using_calibration_passed_flag": true,
+    "requires_attempt_sequence": "per page non-cache attempts sorted ascending equal 1..k (no duplicates, no 0); cache==hit entries must have attempt==0"
+  },
+  "observational_or_stretch": [
+    {
+      "key": "wall_time_target_ms",
+      "description": "S performance.total_elapsed_ms <= 120000 ms; M <= 600000 ms (L4 manifest wall-time targets). Reported per run; never blocks hard-gate pass."
+    },
+    {
+      "key": "strict_validate_exit_zero",
+      "description": "validation.strict_validate_exit == 0 (strict contract/source-link checks beyond the hard plain-validate and source-ratio gates)."
+    },
+    {
+      "key": "graph_analyzed_code_ratio_90pct",
+      "description": "coverage.graph_analyzed_code_ratio_bps >= 9000 on S/M repos (graph_analyzed / eligible_code). ADR-053 Vue SFC symbol support brings S offline deterministic to 9827 bps; the real-model run remains observational/stretch and the large Go repo is unverified because L is deferred."
+    },
+    {
+      "key": "legacy_analyzed_ratio_bps",
+      "description": "report.coverage.analyzed_ratio_bps reported as-is (renamed from legacy 'analyzed' wording; graph_analyzed/eligible_code is the code-file target denominator)."
+    },
+    {
+      "key": "reasoning_tokens_total",
+      "description": "Sum of non-null attempts[].reasoning_tokens from ledger (non-hash diagnostic only; never enters BudgetLedger.settle)."
+    },
+    {
+      "key": "cost_usd",
+      "description": "Observational only. retest_021.mbtx emits cost_usd=null by fixed contract; USD list-price estimates are recorded in ledger usage.estimated_cost_micros (price_per_1k = max(input,output) ceiling of official list rates; GLM Coding Plan is subscription-billed and deepseek-chat uses Flash peak rate mapping, so actual billed cost is not claimed)."
+    }
+  ],
+  "unverified": [
+    "Round-3 S/M real-model outcomes after the offline judge evidence-excerpt fix (support-judge-v2 deduplicates evidence excerpts; ADR-054; R2 failed only S_support_non_inferiority: 11 partial verdicts on S GLM = 2 inference claims, >=6 fact claims whose cited line ranges were hidden by the 600-char excerpt cap, 2 claims whose cited files did not cover cross-file/size-check statements) and after ADR-053 Vue SFC symbol support; until executed and verified by offline --summarize; passing offline gates does not generalize beyond n=1 per cell.",
+    "L-size etcd on Go (~22.35k vs ~26.32k counted lines, spec ~50k) and ~5M-token S/M/L full stage (D2: explicitly deferred and unauthorized in this round).",
+    "Judge single-run (rubric --runs 1) variance and sampling noise; G-MODEL multi-model/multi-repo/higher-concurrency statistics and real external network failure/cancellation boundaries remain unverified.",
+    "Actual provider billing and invoice cost: Volcano Ark GLM endpoint is Coding Plan subscription (Lite/Pro monthly fee, not per-token postpaid), deepseek-chat official name is retired/mapped on pricing page (priced here at deepseek-flash peak rates), and DeepSeek cache-hit/off-peak mix varies; ledger estimated_cost_micros is a list-price ceiling estimate only.",
+    "Human blind rubric/support review and inter-rater agreement, assertion human sampling, external repowiki human comparison, AC-2 real private remote, AC-10 enterprise proxy+CA+intranet gateway, macOS arm64 manual review (all kept unverified, non-blocking per ADR-046)."
+  ]
+}

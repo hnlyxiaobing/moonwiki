@@ -26,8 +26,9 @@ import {
 //   4. moon test
 //   5. moon run scripts/audit_deps.mbtx --root .
 //   6. moon run scripts/audit_deps.mbtx --self-test
-//   7. L4 benchmark thresholds (moon run src/eval --mode bench)
-//   8. coverage ratchet (--coverage-max N, optional): fail when uncovered
+//   7. retest 0.2.1 offline self-test (scripts/retest_021.mbtx --self-test)
+//   8. L4 benchmark thresholds (moon run src/eval --mode bench)
+//   9. coverage ratchet (--coverage-max N, optional): fail when uncovered
 //      lines exceed N
 //
 // Expected failures print a diagnostic and exit non-zero; never panic.
@@ -366,6 +367,16 @@ async fn main {
       ["run", "scripts/audit_deps.mbtx", "--self-test"],
     )
     steps.push(StepResult::{ name: "dependency audit self-test", ok: ok })
+    failed = !ok
+  }
+  if !failed {
+    let ok = run_step(
+      root,
+      "retest 0.2.1 self-test",
+      "moon",
+      ["run", "scripts/retest_021.mbtx", "--self-test"],
+    )
+    steps.push(StepResult::{ name: "retest 0.2.1 self-test", ok: ok })
     failed = !ok
   }
   if !failed {

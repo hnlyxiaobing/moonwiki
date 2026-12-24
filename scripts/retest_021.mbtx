@@ -1,0 +1,2953 @@
+----
+import {
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/async/fs" @fs,
+  "moonbitlang/core/async/process" @process,
+  "moonbitlang/core/json" @json,
+}
+----
+
+// Offline pre-registration, preflight and summarizer for the 0.2.1 S/M bounded
+// real-model retest (ADR-046 first <=2M stage). Never runs mw generate, src/eval
+// or any model/network command in any mode, and never modifies the ledger.
+
+let default_prereg_path : String = "benchmarks/retest_021_prereg.json"
+let default_manifest_path : String = "scripts/testdata/l4_benchmark/manifest.json"
+let default_ledger_path : String = "benchmarks/real_model_runs.jsonl"
+
+struct Gate {
+  key : String
+  status : String
+  detail : String
+}
+
+struct ObsMetric {
+  key : String
+  value : Json
+  met : Json
+  note : String
+}
+
+struct SummaryResult {
+  json_text : String
+  md_text : String
+  all_passed : Bool
+  any_fail : Bool
+  any_unverified : Bool
+  exit_code : Int
+}
+
+fn jget(v : Json, key : String) -> Json? {
+  match v {
+    Json::Object(m) => m.get(key)
+    _ => None
+  }
+}
+
+fn jor_null(v : Json?) -> Json {
+  match v {
+    Some(x) => x
+    None => Json::null()
+  }
+}
+
+fn jstr(v : Json, key : String) -> String? {
+  match jget(v, key) {
+    Some(Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+fn jstr_or(v : Json, key : String, fallback : String) -> String {
+  match jstr(v, key) {
+    Some(s) => s
+    None => fallback
+  }
+}
+
+fn jint(v : Json, key : String) -> Int64? {
+  match jget(v, key) {
+    Some(Json::Number(d, ..)) =>
+      if d == d.to_int64().to_double() {
+        Some(d.to_int64())
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+fn jdbl(v : Json, key : String) -> Double? {
+  match jget(v, key) {
+    Some(Json::Number(d, ..)) => Some(d)
+    _ => None
+  }
+}
+
+fn jbool(v : Json, key : String) -> Bool? {
+  match jget(v, key) {
+    Some(Json::True) => Some(true)
+    Some(Json::False) => Some(false)
+    _ => None
+  }
+}
+
+fn jarr(v : Json, key : String) -> Array[Json] {
+  match jget(v, key) {
+    Some(Json::Array(a)) => a
+    _ => []
+  }
+}
+
+fn is_null_json(v : Json?) -> Bool {
+  match v {
+    None => true
+    Some(Json::Null) => true
+    _ => false
+  }
+}
+
+fn js(s : String) -> Json {
+  Json::string(s)
+}
+
+fn jn(n : Int64) -> Json {
+  Json::number(n.to_double(), repr=n.to_string())
+}
+
+fn jb(b : Bool) -> Json {
+  Json::boolean(b)
+}
+
+fn jopt_int(n : Int64?) -> Json {
+  match n {
+    Some(v) => jn(v)
+    None => Json::null()
+  }
+}
+
+fn jo(entries : Array[(String, Json)]) -> Json {
+  let m : Map[String, Json] = Map([])
+  for (k, v) in entries {
+    m[k] = v
+  }
+  Json::object(m)
+}
+
+fn jsub(v : Json, key : String) -> Json {
+  jor_null(jget(v, key))
+}
+
+fn err_add(errors : Array[String], ok : Bool, msg : String) -> Unit {
+  if !ok {
+    errors.push(msg)
+  }
+}
+
+fn valid_env_name(s : String) -> Bool {
+  if s.length() == 0 || s.length() > 128 {
+    return false
+  }
+  let mut i = 0
+  for c in s {
+    let code = c.to_int()
+    let upper = code >= 65 && code <= 90
+    let digit = code >= 48 && code <= 57
+    if !(upper || digit || code == 95) {
+      return false
+    }
+    if i == 0 && digit {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+fn valid_https_url(u : String) -> Bool {
+  u.has_prefix("https://") && !u.contains("@")
+}
+
+fn is_abs_path(p : String) -> Bool {
+  if p.has_prefix("/") {
+    return true
+  }
+  if p.length() >= 3 {
+    let chars : Array[Char] = []
+    for c in p {
+      chars.push(c)
+    }
+    let drive = chars[0].to_int()
+    let alpha = (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122)
+    return alpha && chars[1] == ':' && chars[2] == '/'
+  }
+  false
+}
+
+fn norm_path(p : String) -> String {
+  let mut out = ""
+  for c in p {
+    out = out + (if c == '\\' { "/" } else { c.to_string() })
+  }
+  while out.has_suffix("/") && out.length() > 1 {
+    out = out[:out.length() - 1].to_owned()
+  }
+  out
+}
+
+fn sorted_unique_problem(v : Json, key : String) -> String? {
+  let arr = jarr(v, key)
+  if arr.length() == 0 {
+    return Some(key + " is empty or not an array")
+  }
+  let mut prev = ""
+  let mut first = true
+  for item in arr {
+    match item {
+      Json::String(s) => {
+        if s.length() == 0 {
+          return Some(key + " contains empty string")
+        }
+        if !first && s.lexical_compare(prev) <= 0 {
+          return Some(key + " not strictly sorted at " + prev + " -> " + s)
+        }
+        prev = s
+        first = false
+      }
+      _ => return Some(key + " contains non-string item")
+    }
+  }
+  None
+}
+
+fn fingerprint_text(text : String) -> String {
+  let bytes = @encoding/utf8.encode(text)
+  let mut h : Int64 = 2_166_136_261 % 2_147_483_647
+  for i in 0..<bytes.length() {
+    h = (h * 16_777_619 + bytes[i].to_int().to_int64()) % 2_147_483_647
+  }
+  let digits = "0123456789abcdef"
+  let chars : Array[Char] = []
+  for c in digits {
+    chars.push(c)
+  }
+  let mut x = h.to_int()
+  let buf : Array[Char] = []
+  for _ in 0..<8 {
+    let d = x % 16
+    buf.push(chars[d])
+    x = x / 16
+  }
+  let mut out = ""
+  let mut i = buf.length() - 1
+  while i >= 0 {
+    out = out + buf[i].to_string()
+    i = i - 1
+  }
+  out
+}
+
+fn deep_copy_json(v : Json) -> Json {
+  @json.parse(v.stringify()) catch {
+    _ => v
+  }
+}
+
+fn hard_gate_metric_names() -> Array[String] {
+  [
+    "ledger_single_row_per_label",
+    "run_exit_status_zero",
+    "run_token_cap_respected",
+    "no_cache_serial_config_match",
+    "not_cost_capped",
+    "accepted_pages_and_failed_pages",
+    "plain_validate_pass",
+    "citation_quality_gates",
+    "attempt_monotonic_per_page",
+    "t4_coverage_denominators",
+    "judge_rubric_measured",
+    "judge_rubric_score_floor",
+    "judge_support_measured",
+    "rubric_fingerprints_consistent",
+    "support_fingerprints_consistent",
+    "session_token_budget_within_hard_cap",
+    "rubric_non_inferiority",
+    "support_non_inferiority",
+  ]
+}
+
+fn find_l4_case(manifest : Json, id : String) -> Json? {
+  for c in jarr(manifest, "cases") {
+    if jstr(c, "id") == Some(id) {
+      return Some(c)
+    }
+  }
+  None
+}
+
+fn find_run_by_label(prereg : Json, label : String) -> Json? {
+  for r in jarr(prereg, "runs") {
+    if jstr(r, "label") == Some(label) {
+      return Some(r)
+    }
+  }
+  None
+}
+
+fn find_repo_by_tier(prereg : Json, tier : String) -> Json? {
+  for r in jarr(prereg, "repos") {
+    if jstr(r, "tier") == Some(tier) {
+      return Some(r)
+    }
+  }
+  None
+}
+
+fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
+  let errors : Array[String] = []
+  err_add(
+    errors,
+    jstr(prereg, "schema") == Some("moonwiki-retest-prereg@1"),
+    "prereg schema must be moonwiki-retest-prereg@1",
+  )
+  let auth = jsub(prereg, "authorization")
+  err_add(
+    errors,
+    jstr(auth, "status") == Some("unauthorized"),
+    "authorization.status must stay 'unauthorized' in frozen pre-reg (execution needs separate user authorization)",
+  )
+  err_add(
+    errors,
+    jbool(auth, "authorized_by_this_document") == Some(false),
+    "authorization.authorized_by_this_document must be false",
+  )
+  err_add(
+    errors,
+    jbool(auth, "required_before_execution") == Some(true),
+    "authorization.required_before_execution must be true",
+  )
+
+  let sb = jsub(prereg, "session_budget")
+  let hard_cap = jint(sb, "hard_cap_total_tokens")
+  let planned_sum = jint(sb, "planned_process_cap_sum_tokens")
+  err_add(
+    errors,
+    match hard_cap {
+      Some(v) => v > 0L && v <= 2_000_000L
+      None => false
+    },
+    "session_budget.hard_cap_total_tokens must be in (0, 2000000]",
+  )
+  err_add(
+    errors,
+    jbool(sb, "prior_probe_balance_is_new_authorization") == Some(false),
+    "prior_probe_balance_is_new_authorization must be false",
+  )
+  err_add(
+    errors,
+    jstr(sb, "cost_status") == Some("unverified"),
+    "session_budget.cost_status must be 'unverified' (empty pricing template)",
+  )
+
+  let cp = jsub(prereg, "checkout_policy")
+  err_add(
+    errors,
+    jbool(cp, "allow_implicit_clone") == Some(false) &&
+    jbool(cp, "require_clean_worktree") == Some(true) &&
+    jbool(cp, "require_exact_commit") == Some(true),
+    "checkout_policy must forbid implicit clone and require clean exact-commit checkout",
+  )
+
+  // generation_common fixed contract
+  let gc = jsub(prereg, "generation_common")
+  err_add(
+    errors,
+    jstr(gc, "generator") == Some("llm") &&
+    jstr(gc, "planning") == Some("deterministic") &&
+    jstr(gc, "lang") == Some("zh") &&
+    jstr(gc, "cache") == Some("disabled") &&
+    jbool(gc, "no_cache") == Some(true) &&
+    jint(gc, "concurrency") == Some(1L) &&
+    jint(gc, "max_output_tokens") == Some(16_384L) &&
+    jstr(gc, "source_links") == Some("none") &&
+    jbool(gc, "strict_quality") == Some(false) &&
+    jstr(gc, "output_format") == Some("json"),
+    "generation_common must fix llm/deterministic/zh/--no-cache/concurrency 1/max_output_tokens 16384/source-links none/json",
+  )
+  err_add(
+    errors,
+    match jint(gc, "min_source_citation_ratio_bps") {
+      Some(v) => v >= 6_000L
+      None => false
+    },
+    "generation_common.min_source_citation_ratio_bps must be >= 6000",
+  )
+
+  // repos cross-checked against L4 manifest
+  let repos = jarr(prereg, "repos")
+  err_add(errors, repos.length() == 2, "repos must list exactly S and M")
+  let mut tier_s_seen = 0
+  let mut tier_m_seen = 0
+  for repo in repos {
+    let tier = jstr_or(repo, "tier", "")
+    if tier == "S" {
+      tier_s_seen = tier_s_seen + 1
+    } else if tier == "M" {
+      tier_m_seen = tier_m_seen + 1
+    } else {
+      err_add(errors, false, "repo tier must be S or M, got " + tier)
+    }
+    let case_id = jstr_or(repo, "l4_case_id", "")
+    match find_l4_case(manifest, case_id) {
+      None => err_add(errors, false, "L4 manifest missing case " + case_id)
+      Some(case_j) => {
+        err_add(
+          errors,
+          jstr(repo, "url") == jstr(case_j, "repository") &&
+          jstr(repo, "commit") == jstr(case_j, "commit") &&
+          jstr(repo, "commit") != Some("unverified"),
+          "repo pin/commit for " + tier + " must equal L4 manifest " + case_id,
+        )
+        let em = jsub(case_j, "expected_metrics")
+        match jint(em, "pages_min") {
+          Some(pmin) => {
+            for r in jarr(prereg, "runs") {
+              if jstr(r, "repo_tier") == Some(tier) {
+                err_add(
+                  errors,
+                  jint(r, "min_accepted_pages") == Some(pmin),
+                  "run min_accepted_pages must equal L4 pages_min for " + tier,
+                )
+              }
+            }
+          }
+          None =>
+            err_add(errors, false, "L4 case " + case_id + " missing expected_metrics.pages_min")
+        }
+        let wall_expected = match tier {
+          "S" => jint(em, "max_wall_time_seconds")
+          _ => jint(em, "max_wall_time_p50_seconds")
+        }
+        err_add(
+          errors,
+          match (wall_expected, jint(repo, "observational_max_wall_time_ms")) {
+            (Some(sec), Some(ms)) => ms == sec * 1_000L
+            _ => false
+          },
+          "observational_max_wall_time_ms must match L4 wall-time target for " + tier,
+        )
+      }
+    }
+    for pk in ["rubric_pages", "support_pages"] {
+      match sorted_unique_problem(repo, pk) {
+        Some(prob) => err_add(errors, false, tier + " " + prob)
+        None => ()
+      }
+    }
+    let rub_pages = jarr(repo, "rubric_pages")
+    let sup_pages = jarr(repo, "support_pages")
+    let mut all_sup_in_rub = true
+    for sp in sup_pages {
+      if !rub_pages.contains(sp) {
+        all_sup_in_rub = false
+      }
+    }
+    err_add(
+      errors,
+      all_sup_in_rub,
+      tier + " support_pages must be a subset of rubric_pages",
+    )
+    let min_rub_j = jint(repo, "min_judged_rubric_pages")
+    let min_sup_j = jint(repo, "min_judged_support_pages")
+    err_add(
+      errors,
+      match (min_rub_j, min_sup_j) {
+        (Some(mr), Some(ms)) =>
+          mr > 0L && mr <= rub_pages.length().to_int64() &&
+          ms > 0L && ms <= sup_pages.length().to_int64()
+        _ => false
+      },
+      tier + " min_judged page bounds must be positive and within page list sizes",
+    )
+  }
+  err_add(errors, tier_s_seen == 1 && tier_m_seen == 1, "tiers S and M must each appear once")
+
+  // judge block
+  let judge = jsub(prereg, "judge")
+  let j_token_env = jstr_or(judge, "token_env", "")
+  err_add(
+    errors,
+    jstr(judge, "provider") == Some("openai-compatible") &&
+    jstr(judge, "model") == Some("deepseek-chat") &&
+    (match jstr(judge, "base_url") {
+      Some(u) => valid_https_url(u)
+      None => false
+    }) &&
+    valid_env_name(j_token_env) &&
+    jint(judge, "rubric_runs") == Some(1L) &&
+    jint(judge, "excerpt_max_chars") == Some(600L),
+    "judge config must pin deepseek-chat/openai-compatible/https URL/env-name token_env/rubric_runs 1/excerpt_max_chars 600",
+  )
+  err_add(
+    errors,
+    match (jdbl(judge, "margin_rubric_points"), jdbl(judge, "margin_support_rate")) {
+      (Some(mr), Some(ms)) => mr >= 0.0 && ms >= 0.0 && ms <= 1.0
+      _ => false
+    },
+    "judge non-inferiority margins must be non-negative (support margin <= 1)",
+  )
+  let rub_score_min = jdbl(judge, "rubric_score_min")
+  let rub_min_matches_l4 = match (rub_score_min, find_l4_case(manifest, "size-s")) {
+    (Some(v), Some(cs)) =>
+      match jint(jsub(cs, "expected_metrics"), "rubric_score_bps_min") {
+        Some(bps) => v * 100.0 == bps.to_double()
+        None => false
+      }
+    _ => false
+  }
+  err_add(
+    errors,
+    rub_min_matches_l4,
+    "judge.rubric_score_min must equal L4 rubric_score_bps_min / 100",
+  )
+
+  // runs checks + budget sum
+  let runs = jarr(prereg, "runs")
+  err_add(errors, runs.length() == 4, "runs must contain exactly 4 runs")
+  let seen_ids : Array[String] = []
+  let seen_labels : Array[String] = []
+  let mut gen_sum = 0L
+  let mut judge_sum = 0L
+  for r in runs {
+    let rid = jstr_or(r, "run_id", "")
+    let label = jstr_or(r, "label", "")
+    err_add(
+      errors,
+      rid.length() > 0 && label == rid && !seen_ids.contains(rid) && !seen_labels.contains(label),
+      "run_id and label must be equal non-empty unique strings (duplicate: " + rid + ")",
+    )
+    seen_ids.push(rid)
+    seen_labels.push(label)
+    let arm = jstr_or(r, "arm", "")
+    let tier = jstr_or(r, "repo_tier", "")
+    err_add(errors, tier == "S" || tier == "M", "run repo_tier must be S or M")
+    err_add(
+      errors,
+      find_repo_by_tier(prereg, tier) is Some(_),
+      "run repo_tier must reference a declared repo",
+    )
+    let arm_model_ok = if arm == "deepseek_baseline" {
+      jstr(r, "model") == Some("deepseek-chat") && is_null_json(jget(r, "reasoning_effort"))
+    } else if arm == "glm_low" {
+      jstr(r, "model") == Some("glm-5.3-flash") && jstr(r, "reasoning_effort") == Some("low")
+    } else {
+      false
+    }
+    let url_ok = match jstr(r, "base_url") {
+      Some(u) => valid_https_url(u)
+      None => false
+    }
+    err_add(
+      errors,
+      arm_model_ok &&
+      jstr(r, "provider") == Some("openai-compatible") &&
+      url_ok &&
+      valid_env_name(jstr_or(r, "token_env", "")),
+      "run arm model/base_url/token_env mismatch for " + rid,
+    )
+    let mt = jint(r, "max_tokens")
+    let rm = jint(r, "rubric_max_tokens")
+    let sm = jint(r, "support_max_tokens")
+    err_add(
+      errors,
+      match (mt, rm, sm) {
+        (Some(a), Some(b), Some(c)) => a > 0L && b > 0L && c > 0L
+        _ => false
+      },
+      "run max_tokens, rubric_max_tokens, support_max_tokens must be positive (>0) for " + rid,
+    )
+    match mt {
+      Some(v) => gen_sum = gen_sum + v
+      None => ()
+    }
+    match (rm, sm) {
+      (Some(b), Some(c)) => judge_sum = judge_sum + b + c
+      _ => ()
+    }
+    err_add(
+      errors,
+      jint(r, "max_output_tokens") == Some(16_384L),
+      "run max_output_tokens must be 16384 for " + rid,
+    )
+  }
+  // fairness: same tier arms share generation and judge caps
+  for r1 in runs {
+    for r2 in runs {
+      if jstr(r1, "arm") == Some("deepseek_baseline") && jstr(r2, "arm") == Some("glm_low") && jstr(r1, "repo_tier") == jstr(r2, "repo_tier") {
+        err_add(
+          errors,
+          jint(r1, "max_tokens") == jint(r2, "max_tokens") &&
+          jint(r1, "rubric_max_tokens") == jint(r2, "rubric_max_tokens") &&
+          jint(r1, "support_max_tokens") == jint(r2, "support_max_tokens"),
+          "same-tier arms must share identical max_tokens and judge caps for fairness",
+        )
+      }
+    }
+  }
+
+  let total_sum = gen_sum + judge_sum
+  err_add(
+    errors,
+    planned_sum == Some(total_sum),
+    "planned_process_cap_sum_tokens must equal computed sum of process caps (" + total_sum.to_string() + ")",
+  )
+  err_add(
+    errors,
+    match hard_cap {
+      Some(hc) => total_sum <= hc
+      None => false
+    },
+    "sum of all process hard caps (" + total_sum.to_string() + ") must be <= hard_cap_total_tokens",
+  )
+
+  // non-inferiority pairs refer to correct labels/arms
+  let pairs = jarr(judge, "non_inferiority_pairs")
+  err_add(errors, pairs.length() == 2, "non_inferiority_pairs must contain S and M")
+  for p in pairs {
+    let pt = jstr_or(p, "tier", "")
+    let bl = jstr_or(p, "baseline_label", "")
+    let cl = jstr_or(p, "challenger_label", "")
+    let b_run = find_run_by_label(prereg, bl)
+    let c_run = find_run_by_label(prereg, cl)
+    err_add(
+      errors,
+      match (b_run, c_run) {
+        (Some(b), Some(c)) =>
+          jstr(b, "arm") == Some("deepseek_baseline") &&
+          jstr(c, "arm") == Some("glm_low") &&
+          jstr(b, "repo_tier") == Some(pt) &&
+          jstr(c, "repo_tier") == Some(pt)
+        _ => false
+      },
+      "non-inferiority pair for " + pt + " must map deepseek_baseline vs glm_low of same tier",
+    )
+  }
+
+  // hard vs observational key disjointness
+  let hard_names = hard_gate_metric_names()
+  let obs_names : Array[String] = []
+  for o in jarr(prereg, "observational_or_stretch") {
+    let ok = jstr_or(o, "key", "")
+    err_add(
+      errors,
+      !obs_names.contains(ok) && !hard_names.contains(ok),
+      "observational metric key overlaps or duplicated: " + ok,
+    )
+    obs_names.push(ok)
+  }
+  err_add(
+    errors,
+    obs_names.contains("cost_usd"),
+    "observational_or_stretch must include cost_usd (always unverified)",
+  )
+  let hp = jsub(prereg, "hard_gate_policy")
+  err_add(
+    errors,
+    jbool(hp, "forbids_using_calibration_passed_flag") == Some(true) &&
+    jbool(hp, "requires_judge_status_measured_live") == Some(true) &&
+    jbool(hp, "requires_exact_single_ledger_row_per_label") == Some(true),
+    "hard_gate_policy must forbid calibration passed flag, require measured_live and single ledger row",
+  )
+  err_add(
+    errors,
+    jarr(prereg, "unverified").length() > 0,
+    "unverified list must be non-empty",
+  )
+  errors
+}
+
+struct RunEval {
+  label : String
+  gates : Array[Gate]
+  obs : Array[ObsMetric]
+  gen_tokens : Int64?
+  rub_tokens : Int64?
+  sup_tokens : Int64?
+  rub_score : Double?
+  sup_rate : Double?
+  rub_fp : String?
+  sup_fps : Array[String]
+}
+
+fn mk_gate(key : String, status : String, detail : String) -> Gate {
+  Gate::{ key, status, detail }
+}
+
+fn gate_status(gates : Array[Gate], key : String) -> String {
+  for g in gates {
+    if g.key == key {
+      return g.status
+    }
+  }
+  "unverified"
+}
+
+fn i64_opt_str(v : Int64?) -> String {
+  match v {
+    Some(n) => n.to_string()
+    None => "missing"
+  }
+}
+
+fn support_sums(reports : Array[Json]) -> (Int64, Int64, Int64, Int64)? {
+  let mut s = 0L
+  let mut p = 0L
+  let mut j = 0L
+  let mut u = 0L
+  for r in reports {
+    match (
+      jint(r, "supported"),
+      jint(r, "partial"),
+      jint(r, "judged"),
+      jint(r, "unscored"),
+    ) {
+      (Some(a), Some(b), Some(c), Some(d)) => {
+        s = s + a
+        p = p + b
+        j = j + c
+        u = u + d
+      }
+      _ => return None
+    }
+  }
+  Some((s, p, j, u))
+}
+
+fn attempt_monotonic_gate(attempts : Array[Json]) -> Gate {
+  if attempts.length() == 0 {
+    return mk_gate("attempt_monotonic_per_page", "unverified", "attempts array is missing or empty")
+  }
+  let by_page : Map[String, Array[Int64]] = Map([])
+  let mut total_miss = 0
+  for a in attempts {
+    let page = match jstr(a, "page") {
+      Some(p) if p.length() > 0 => p
+      _ => return mk_gate("attempt_monotonic_per_page", "fail", "attempt entry missing non-empty page")
+    }
+    let att = match jint(a, "attempt") {
+      Some(v) => v
+      None => return mk_gate("attempt_monotonic_per_page", "fail", "attempt entry has non-integer attempt for " + page)
+    }
+    let cache = jstr_or(a, "cache", "miss")
+    if cache == "hit" {
+      if att != 0L {
+        return mk_gate("attempt_monotonic_per_page", "fail", "cache==hit attempt must be 0, got " + att.to_string() + " on " + page)
+      }
+    } else {
+      if att < 1L {
+        return mk_gate("attempt_monotonic_per_page", "fail", "non-cache attempt must be >= 1, got " + att.to_string() + " on " + page)
+      }
+      let cur = match by_page.get(page) {
+        Some(list) => list
+        None => {
+          let nl : Array[Int64] = []
+          by_page[page] = nl
+          nl
+        }
+      }
+      cur.push(att)
+      total_miss = total_miss + 1
+    }
+  }
+  for page, list in by_page {
+    list.sort_by(fn(x : Int64, y : Int64) -> Int { x.compare(y) })
+    for idx in 0..<list.length() {
+      let expected = (idx + 1).to_int64()
+      if list[idx] != expected {
+        return mk_gate("attempt_monotonic_per_page", "fail", "page " + page + " non-cache attempts not consecutive 1..k at position " + idx.to_string() + ": got " + list[idx].to_string() + " expected " + expected.to_string())
+      }
+    }
+  }
+  mk_gate("attempt_monotonic_per_page", "pass", "all non-cache attempts form consecutive 1..k per page (" + total_miss.to_string() + " model attempts, " + by_page.length().to_string() + " pages)")
+}
+
+fn eval_coverage_gate(art : Json) -> Gate {
+  let key = "t4_coverage_denominators"
+  if jbool(art, "coverage_present") != Some(true) {
+    return mk_gate(key, "unverified", "wiki/coverage.json missing")
+  }
+  if jbool(art, "coverage_valid_json") != Some(true) {
+    return mk_gate(key, "fail", "wiki/coverage.json is not valid JSON")
+  }
+  let cov = jsub(art, "coverage")
+  let eligible = jint(cov, "eligible")
+  let graph_analyzed = jint(cov, "graph_analyzed")
+  let code = jint(cov, "eligible_code")
+  let supported = jint(cov, "eligible_supported_code")
+  let code_bps = jint(cov, "graph_analyzed_code_ratio_bps")
+  let legacy_bps = jint(cov, "graph_analyzed_ratio_bps")
+  match (eligible, graph_analyzed, code, supported, code_bps, legacy_bps) {
+    (Some(el), Some(ga), Some(ec), Some(es), Some(cb), Some(lb)) => {
+      if es < 0L || ec < 0L || el < 0L || ga < 0L {
+        return mk_gate(key, "fail", "negative coverage denominator")
+      }
+      if !(es <= ec && ec <= el) {
+        return mk_gate(key, "fail", "expected eligible_supported_code <= eligible_code <= eligible, got " + es.to_string() + " <= " + ec.to_string() + " <= " + el.to_string())
+      }
+      if ga > el {
+        return mk_gate(key, "fail", "graph_analyzed exceeds eligible")
+      }
+      let expected_cb = if ec == 0L { 0L } else { ga * 10_000L / ec }
+      if cb != expected_cb {
+        return mk_gate(key, "fail", "graph_analyzed_code_ratio_bps=" + cb.to_string() + " != graph_analyzed*10000/eligible_code=" + expected_cb.to_string())
+      }
+      if jbool(art, "report_present") != Some(true) {
+        return mk_gate(key, "unverified", "wiki/report.json missing for cross-check")
+      }
+      if jbool(art, "report_valid_json") != Some(true) {
+        return mk_gate(key, "fail", "wiki/report.json is not valid JSON")
+      }
+      if jbool(art, "report_text_has_eligible_code") != Some(false) {
+        return mk_gate(key, "fail", "report.json contains additive eligible_code field (hash/schema boundary breach)")
+      }
+      let rep_cov = jsub(jsub(art, "report"), "coverage")
+      let r_ga = jint(rep_cov, "graph_analyzed")
+      let r_lb = jint(rep_cov, "graph_analyzed_ratio_bps")
+      match (r_ga, r_lb) {
+        (Some(a), Some(b)) => {
+          if a != ga || b != lb {
+            mk_gate(key, "fail", "report.json coverage graph_analyzed/graph_analyzed_ratio_bps disagree with coverage.json")
+          } else {
+            mk_gate(key, "pass", "T4 code denominators consistent: graph_analyzed=" + ga.to_string() + ", eligible_code=" + ec.to_string() + ", code_bps=" + cb.to_string() + ", legacy_bps=" + lb.to_string())
+          }
+        }
+        _ => mk_gate(key, "unverified", "report.json coverage missing graph_analyzed/graph_analyzed_ratio_bps")
+      }
+    }
+    _ => mk_gate(key, "unverified", "coverage.json missing T4 integer denominator fields (eligible_code/eligible_supported_code/graph_analyzed_code_ratio_bps)")
+  }
+}
+
+fn eval_rubric_gates(run_spec : Json, judge_cfg : Json, repo_spec : Json, art : Json) -> (Array[Gate], Int64?, Double?, String?) {
+  let measured_key = "judge_rubric_measured"
+  let floor_key = "judge_rubric_score_floor"
+  let max_t = jint(run_spec, "rubric_max_tokens").unwrap_or(0L)
+  let mut measured = mk_gate(measured_key, "unverified", "rubric judge evidence incomplete")
+  let mut score_opt : Double? = None
+  let mut fp_opt : String? = None
+  let mut tok_opt : Int64? = None
+
+  if jbool(art, "rubric_exit_present") == Some(true) {
+    if jint(art, "rubric_exit") != Some(0L) {
+      measured = mk_gate(measured_key, "fail", "judge/rubric.exit_code is not 0: " + jor_null(jget(art, "rubric_exit")).stringify())
+    }
+  } else {
+    measured = mk_gate(measured_key, "unverified", "judge/rubric.exit_code sidecar missing")
+  }
+
+  if measured.status != "fail" {
+    if jbool(art, "rubric_present") != Some(true) {
+      measured = mk_gate(measured_key, "unverified", "judge/rubric.json missing")
+    } else if jbool(art, "rubric_valid_json") != Some(true) {
+      measured = mk_gate(measured_key, "fail", "judge/rubric.json is not valid JSON")
+    } else {
+      let r = jsub(art, "rubric")
+      let problems : Array[String] = []
+      let missing : Array[String] = []
+      if jstr(r, "kind") != Some("rubric_judge") {
+        problems.push("kind != rubric_judge")
+      }
+      if jstr(r, "status") != Some("measured_live") {
+        problems.push("status != measured_live (never use offline/calibration status)")
+      }
+      if jstr(r, "judge_model") != jstr(judge_cfg, "model") {
+        problems.push("judge_model mismatch")
+      }
+      match jint(r, "runs") {
+        Some(n) => if n != jint(judge_cfg, "rubric_runs").unwrap_or(1L) { problems.push("runs != prereg rubric_runs") }
+        None => missing.push("runs")
+      }
+      if jget(r, "aggregate_score") is None {
+        missing.push("aggregate_score")
+      } else {
+        match jdbl(r, "aggregate_score") {
+          Some(sc) => score_opt = Some(sc)
+          None => problems.push("aggregate_score is null/non-numeric (unscored)")
+        }
+      }
+      match jint(r, "unscored_pages") {
+        Some(u) => if u != 0L { problems.push("unscored_pages=" + u.to_string()) }
+        None => missing.push("unscored_pages")
+      }
+      match jint(r, "page_count") {
+        Some(pc) => {
+          let min_pc = jint(repo_spec, "min_judged_rubric_pages").unwrap_or(1L)
+          if pc < min_pc {
+            problems.push("page_count " + pc.to_string() + " < min_judged_rubric_pages " + min_pc.to_string())
+          }
+        }
+        None => missing.push("page_count")
+      }
+      match jstr(r, "judge_fingerprint") {
+        Some(fp) if fp.length() > 0 => fp_opt = Some(fp)
+        _ => problems.push("missing/empty judge_fingerprint")
+      }
+      match (jint(jsub(r, "judge_usage"), "input_tokens"), jint(jsub(r, "judge_usage"), "output_tokens")) {
+        (Some(it), Some(ot)) => {
+          if it < 0L || ot < 0L {
+            problems.push("negative judge_usage tokens")
+          } else {
+            tok_opt = Some(it + ot)
+            if it + ot > max_t {
+              problems.push("judge_usage tokens " + (it + ot).to_string() + " exceed rubric_max_tokens " + max_t.to_string())
+            }
+          }
+        }
+        _ => missing.push("judge_usage")
+      }
+      if problems.length() > 0 {
+        measured = mk_gate(measured_key, "fail", problems.join("; "))
+      } else if missing.length() > 0 {
+        measured = mk_gate(measured_key, "unverified", "rubric report missing fields: " + missing.join(","))
+      } else {
+        measured = mk_gate(measured_key, "pass", "measured_live rubric ok (runs=1, scored, usage <= cap)")
+      }
+    }
+  }
+
+  let min_score = jdbl(judge_cfg, "rubric_score_min").unwrap_or(70.0)
+  let floor_gate = match (score_opt, measured.status) {
+    (Some(sc), "pass") =>
+      if sc >= min_score {
+        mk_gate(floor_key, "pass", "aggregate_score=" + sc.to_string() + " >= " + min_score.to_string())
+      } else {
+        mk_gate(floor_key, "fail", "aggregate_score=" + sc.to_string() + " < " + min_score.to_string())
+      }
+    (_, "fail") => mk_gate(floor_key, "fail", "rubric measurement failed hard validity checks")
+    _ => mk_gate(floor_key, "unverified", "rubric measurement not verified or score missing")
+  }
+  ([measured, floor_gate], tok_opt, score_opt, fp_opt)
+}
+
+fn eval_support_gates(run_spec : Json, judge_cfg : Json, repo_spec : Json, art : Json) -> (Gate, Int64?, Double?, Array[String]) {
+  let key = "judge_support_measured"
+  let max_t = jint(run_spec, "support_max_tokens").unwrap_or(0L)
+  let mut tok_opt : Int64? = None
+  let mut rate_opt : Double? = None
+  let fps : Array[String] = []
+
+  if jbool(art, "support_exit_present") == Some(true) {
+    if jint(art, "support_exit") != Some(0L) {
+      return (mk_gate(key, "fail", "judge/support.exit_code is not 0"), None, None, fps)
+    }
+  } else {
+    return (mk_gate(key, "unverified", "judge/support.exit_code sidecar missing"), None, None, fps)
+  }
+  if jbool(art, "support_present") != Some(true) {
+    return (mk_gate(key, "unverified", "judge/support.json missing"), None, None, fps)
+  }
+  if jbool(art, "support_lines_valid") != Some(true) {
+    return (mk_gate(key, "fail", "judge/support.json contains non-JSON line"), None, None, fps)
+  }
+  let reports = jarr(art, "support_reports")
+  let min_pages = jint(repo_spec, "min_judged_support_pages").unwrap_or(1L)
+  if reports.length().to_int64() < min_pages {
+    return (mk_gate(key, "fail", "support.json line count " + reports.length().to_string() + " < min_judged_support_pages " + min_pages.to_string()), None, None, fps)
+  }
+
+  let problems : Array[String] = []
+  let missing : Array[String] = []
+  let mut tok_sum = 0L
+  let jmodel = jstr(judge_cfg, "model")
+  for r in reports {
+    if jstr(r, "kind") != Some("assertion_support") {
+      problems.push("kind != assertion_support")
+    }
+    if jstr(r, "status") != Some("measured_live") {
+      problems.push("status != measured_live")
+    }
+    if jstr(r, "judge_model") != jmodel {
+      problems.push("judge_model mismatch")
+    }
+    match jint(r, "unscored") {
+      Some(u) => if u != 0L { problems.push("unscored=" + u.to_string()) }
+      None => missing.push("unscored")
+    }
+    match jdbl(r, "support_rate") {
+      Some(_) => ()
+      None => problems.push("support_rate null/non-numeric")
+    }
+    match jstr(r, "judge_fingerprint") {
+      Some(fp) if fp.length() > 0 => fps.push(fp)
+      _ => problems.push("missing/empty judge_fingerprint")
+    }
+    match (jint(jsub(r, "judge_usage"), "input_tokens"), jint(jsub(r, "judge_usage"), "output_tokens")) {
+      (Some(it), Some(ot)) => {
+        if it < 0L || ot < 0L {
+          problems.push("negative judge_usage")
+        } else {
+          tok_sum = tok_sum + it + ot
+        }
+      }
+      _ => missing.push("judge_usage")
+    }
+  }
+  match support_sums(reports) {
+    Some((s, p, j, _)) => {
+      if j <= 0L {
+        problems.push("aggregate judged assertions == 0")
+      } else {
+        rate_opt = Some((s.to_double() + 0.5 * p.to_double()) / j.to_double())
+      }
+    }
+    None => missing.push("supported/partial/judged")
+  }
+  if tok_sum > max_t {
+    problems.push("sum support judge tokens " + tok_sum.to_string() + " > support_max_tokens " + max_t.to_string())
+  }
+  if problems.length() == 0 && missing.length() == 0 {
+    tok_opt = Some(tok_sum)
+  }
+  if problems.length() > 0 {
+    return (mk_gate(key, "fail", problems.join("; ")), tok_opt, rate_opt, fps)
+  }
+  if missing.length() > 0 {
+    return (mk_gate(key, "unverified", "support reports missing fields: " + missing.join(",")), None, None, fps)
+  }
+  tok_opt = Some(tok_sum)
+  (mk_gate(key, "pass", "measured_live support ok (" + reports.length().to_string() + " page reports, tokens " + tok_sum.to_string() + ")"), tok_opt, rate_opt, fps)
+}
+
+fn eval_run_gates(prereg : Json, run_spec : Json, rows : Array[Json], art : Json) -> RunEval {
+  let gates : Array[Gate] = []
+  let obs : Array[ObsMetric] = []
+  let label = jstr_or(run_spec, "label", "")
+  let run_id = jstr_or(run_spec, "run_id", "")
+  let repo = match find_repo_by_tier(prereg, jstr_or(run_spec, "repo_tier", "")) {
+    Some(r) => r
+    None => Json::null()
+  }
+  let common = jsub(prereg, "generation_common")
+  let judge_cfg = jsub(prereg, "judge")
+  let gates_ref = gates
+
+  gates_ref.push(
+    mk_gate(
+      "ledger_single_row_per_label",
+      if rows.length() == 0 { "unverified" } else if rows.length() == 1 { "pass" } else { "fail" },
+      "ledger rows matching exact label " + label + ": " + rows.length().to_string(),
+    ),
+  )
+  let row : Json? = if rows.length() == 1 { Some(rows[0]) } else { None }
+
+  // Ledger-backed gates
+  match row {
+    None => {
+      for k in [
+        "run_exit_status_zero",
+        "run_token_cap_respected",
+        "no_cache_serial_config_match",
+        "not_cost_capped",
+        "accepted_pages_and_failed_pages",
+        "plain_validate_pass",
+        "citation_quality_gates",
+        "attempt_monotonic_per_page",
+      ] {
+        gates_ref.push(mk_gate(k, "unverified", "no unique ledger row for label " + label))
+      }
+    }
+    Some(rj) => {
+      let run_sec = jsub(rj, "run")
+      let cfg = jsub(rj, "configuration")
+      let usage = jsub(rj, "usage")
+      let ua = jsub(usage, "usage_accounting")
+      let gen_sec = jsub(rj, "generation")
+
+      match jint(run_sec, "exit_status") {
+        Some(0) => gates_ref.push(mk_gate("run_exit_status_zero", "pass", "exit_status == 0"))
+        Some(n) => gates_ref.push(mk_gate("run_exit_status_zero", "fail", "exit_status = " + n.to_string()))
+        None => gates_ref.push(mk_gate("run_exit_status_zero", "unverified", "run.exit_status missing"))
+      }
+
+      let mt_cap = jint(cfg, "max_tokens_cap")
+      let committed = jint(ua, "committed_tokens")
+      let unk = jint(ua, "unknown_reserved_tokens")
+      let want_mt = jint(run_spec, "max_tokens").unwrap_or(0L)
+      match (mt_cap, committed, unk) {
+        (Some(mc), Some(c), Some(u)) => {
+          if mc != want_mt {
+            gates_ref.push(mk_gate("run_token_cap_respected", "fail", "configuration.max_tokens_cap " + mc.to_string() + " != prereg " + want_mt.to_string()))
+          } else if c < 0L || u < 0L || c + u > want_mt {
+            gates_ref.push(mk_gate("run_token_cap_respected", "fail", "committed+unknown_reserved (" + (c + u).to_string() + ") exceeds run cap " + want_mt.to_string()))
+          } else {
+            gates_ref.push(mk_gate("run_token_cap_respected", "pass", "max_tokens_cap=" + mc.to_string() + ", committed+unknown_reserved=" + (c + u).to_string()))
+          }
+        }
+        _ => gates_ref.push(mk_gate("run_token_cap_respected", "unverified", "max_tokens_cap or usage_accounting missing"))
+      }
+
+      // Config match (missing key -> unverified, wrong value -> fail)
+      let cfg_missing : Array[String] = []
+      let cfg_bad : Array[String] = []
+      if jstr(cfg, "cache") is None { cfg_missing.push("cache") } else if jstr(cfg, "cache") != Some("disabled") { cfg_bad.push("cache!=disabled") }
+      if jint(cfg, "concurrency") is None { cfg_missing.push("concurrency") } else if jint(cfg, "concurrency") != Some(1L) { cfg_bad.push("concurrency!=1") }
+      if jstr(cfg, "planning") is None { cfg_missing.push("planning") } else if jstr(cfg, "planning") != jstr(common, "planning") { cfg_bad.push("planning") }
+      if jstr(cfg, "model") is None { cfg_missing.push("model") } else if jstr(cfg, "model") != jstr(run_spec, "model") { cfg_bad.push("model") }
+      if jstr(cfg, "provider") is None { cfg_missing.push("provider") } else if jstr(cfg, "provider") != jstr(run_spec, "provider") { cfg_bad.push("provider") }
+      if jstr(cfg, "base_url") is None { cfg_missing.push("base_url") } else if jstr(cfg, "base_url") != jstr(run_spec, "base_url") { cfg_bad.push("base_url") }
+      if jstr(cfg, "language") is None { cfg_missing.push("language") } else if jstr(cfg, "language") != jstr(common, "lang") { cfg_bad.push("language") }
+      if jint(cfg, "max_output_tokens_requested") is None { cfg_missing.push("max_output_tokens_requested") } else if jint(cfg, "max_output_tokens_requested") != jint(run_spec, "max_output_tokens") { cfg_bad.push("max_output_tokens_requested") }
+      if jstr(cfg, "source_links") is None { cfg_missing.push("source_links") } else if jstr(cfg, "source_links") != Some("none") { cfg_bad.push("source_links") }
+      if jbool(cfg, "strict_quality") is None { cfg_missing.push("strict_quality") } else if jbool(cfg, "strict_quality") != Some(false) { cfg_bad.push("strict_quality") }
+      if jint(cfg, "min_source_citation_ratio_bps") is None { cfg_missing.push("min_source_citation_ratio_bps") } else if jint(cfg, "min_source_citation_ratio_bps").unwrap_or(0L) < 6_000L { cfg_bad.push("min_source_citation_ratio_bps<6000") }
+      if jstr(gen_sec, "generator") is None { cfg_missing.push("generation.generator") } else if jstr(gen_sec, "generator") != Some("llm") { cfg_bad.push("generator!=llm") }
+      if cfg_bad.length() > 0 {
+        gates_ref.push(mk_gate("no_cache_serial_config_match", "fail", "config mismatch: " + cfg_bad.join(",")))
+      } else if cfg_missing.length() > 0 {
+        gates_ref.push(mk_gate("no_cache_serial_config_match", "unverified", "config keys missing: " + cfg_missing.join(",")))
+      } else {
+        gates_ref.push(mk_gate("no_cache_serial_config_match", "pass", "cache=disabled, concurrency=1, model/arm/URL/lang/16k output/source-links=none verified"))
+      }
+
+      match jbool(run_sec, "cost_capped") {
+        Some(false) => gates_ref.push(mk_gate("not_cost_capped", "pass", "cost_capped == false (T1 target)"))
+        Some(true) => gates_ref.push(mk_gate("not_cost_capped", "fail", "cost_capped == true (planner scope contracted)"))
+        None => gates_ref.push(mk_gate("not_cost_capped", "unverified", "run.cost_capped missing"))
+      }
+
+      match (jint(run_sec, "accepted_pages"), jint(run_sec, "failed_pages")) {
+        (Some(acc), Some(fail_n)) => {
+          let min_acc = jint(run_spec, "min_accepted_pages").unwrap_or(0L)
+          if acc >= min_acc && fail_n == 0L {
+            gates_ref.push(mk_gate("accepted_pages_and_failed_pages", "pass", "accepted_pages=" + acc.to_string() + " >= " + min_acc.to_string() + ", failed_pages=0"))
+          } else {
+            gates_ref.push(mk_gate("accepted_pages_and_failed_pages", "fail", "accepted_pages=" + acc.to_string() + " (min " + min_acc.to_string() + "), failed_pages=" + fail_n.to_string()))
+          }
+        }
+        _ => gates_ref.push(mk_gate("accepted_pages_and_failed_pages", "unverified", "accepted_pages/failed_pages missing"))
+      }
+
+      match jint(jsub(rj, "validation"), "plain_validate_exit") {
+        Some(0) => gates_ref.push(mk_gate("plain_validate_pass", "pass", "plain_validate_exit == 0"))
+        Some(n) => gates_ref.push(mk_gate("plain_validate_pass", "fail", "plain_validate_exit = " + n.to_string()))
+        None => gates_ref.push(mk_gate("plain_validate_pass", "unverified", "plain_validate_exit missing"))
+      }
+
+      let cq = jsub(jsub(rj, "quality"), "citation_quality")
+      match (jint(cq, "valid_citation_rate_bps"), jbool(jsub(cq, "gate"), "passed")) {
+        (Some(v), Some(g)) => {
+          if v == 10_000L && g {
+            gates_ref.push(mk_gate("citation_quality_gates", "pass", "valid_citation_rate_bps=10000 and citation gate passed"))
+          } else {
+            gates_ref.push(mk_gate("citation_quality_gates", "fail", "valid_citation_rate_bps=" + v.to_string() + ", gate.passed=" + g.to_string()))
+          }
+        }
+        _ => gates_ref.push(mk_gate("citation_quality_gates", "unverified", "citation_quality fields missing"))
+      }
+
+      match jget(rj, "attempts") {
+        Some(Json::Array(a)) => gates_ref.push(attempt_monotonic_gate(a))
+        _ => gates_ref.push(mk_gate("attempt_monotonic_per_page", "unverified", "ledger attempts array missing"))
+      }
+
+      // Observational metrics from ledger
+      let perf = jsub(rj, "performance")
+      let elapsed = jint(perf, "total_elapsed_ms")
+      let wall_target = jint(repo, "observational_max_wall_time_ms")
+      obs.push(ObsMetric::{
+        key: run_id + ":wall_time_target_ms",
+        value: jopt_int(elapsed),
+        met: match (elapsed, wall_target) {
+          (Some(e), Some(t)) => jb(e <= t)
+          _ => Json::null()
+        },
+        note: "L4 wall-time target " + i64_opt_str(wall_target) + " ms (stretch/observational only)",
+      })
+      let strict_exit = jint(jsub(rj, "validation"), "strict_validate_exit")
+      obs.push(ObsMetric::{
+        key: run_id + ":strict_validate_exit",
+        value: jopt_int(strict_exit),
+        met: match strict_exit {
+          Some(0) => jb(true)
+          Some(_) => jb(false)
+          None => Json::null()
+        },
+        note: "strict validate exit (observational)",
+      })
+      let mut r_sum = 0L
+      let mut r_cnt = 0
+      for a in jarr(rj, "attempts") {
+        match jint(a, "reasoning_tokens") {
+          Some(rv) => {
+            r_sum = r_sum + rv
+            r_cnt = r_cnt + 1
+          }
+          None => ()
+        }
+      }
+      obs.push(ObsMetric::{
+        key: run_id + ":reasoning_tokens_total",
+        value: if r_cnt > 0 { jn(r_sum) } else { Json::null() },
+        met: Json::null(),
+        note: r_cnt.to_string() + " attempts reported reasoning_tokens (non-hash diagnostic, never in settle)",
+      })
+      obs.push(ObsMetric::{
+        key: run_id + ":cost_usd",
+        value: Json::null(),
+        met: Json::null(),
+        note: "unverified: pricing.toml empty template; no USD estimate",
+      })
+    }
+  }
+
+  gates_ref.push(eval_coverage_gate(art))
+
+  let cov = jsub(art, "coverage")
+  let code_bps = jint(cov, "graph_analyzed_code_ratio_bps")
+  obs.push(ObsMetric::{
+    key: run_id + ":graph_analyzed_code_ratio_90pct",
+    value: jopt_int(code_bps),
+    met: match code_bps {
+      Some(b) => jb(b >= 9_000L)
+      None => Json::null()
+    },
+    note: "graph_analyzed/eligible_code >= 90% stretch on TS S/M (observational)",
+  })
+  let legacy_cov = jsub(jsub(art, "report"), "coverage")
+  obs.push(ObsMetric::{
+    key: run_id + ":legacy_analyzed_ratio_bps",
+    value: jopt_int(jint(legacy_cov, "analyzed_ratio_bps")),
+    met: Json::null(),
+    note: "legacy analyzed_ratio_bps reported for traceability only; target ratio is graph_analyzed/eligible_code",
+  })
+
+  let (rg, rtok, rscore, rfp) = eval_rubric_gates(run_spec, judge_cfg, repo, art)
+  for g in rg {
+    gates_ref.push(g)
+  }
+  let (sg, stok, srate, sfps) = eval_support_gates(run_spec, judge_cfg, repo, art)
+  gates_ref.push(sg)
+
+  let gen_tokens : Int64? = match row {
+    Some(rj) => {
+      let ua = jsub(jsub(rj, "usage"), "usage_accounting")
+      match (jint(ua, "committed_tokens"), jint(ua, "unknown_reserved_tokens")) {
+        (Some(c), Some(u)) => Some(c + u)
+        _ => None
+      }
+    }
+    None => None
+  }
+  RunEval::{
+    label,
+    gates,
+    obs,
+    gen_tokens,
+    rub_tokens: rtok,
+    sup_tokens: stok,
+    rub_score: if gate_status(gates, "judge_rubric_measured") == "pass" { rscore } else { None },
+    sup_rate: if gate_status(gates, "judge_support_measured") == "pass" { srate } else { None },
+    rub_fp: rfp,
+    sup_fps: sfps,
+  }
+}
+
+
+fn eval_session_budget_gate(gen_vals : Array[Int64?], judge_vals : Array[Int64?], hard_cap : Int64) -> Gate {
+  let key = "session_token_budget_within_hard_cap"
+  let mut total = 0L
+  let mut missing = 0
+  for v in gen_vals {
+    match v {
+      Some(n) => total = total + n
+      None => missing = missing + 1
+    }
+  }
+  for v in judge_vals {
+    match v {
+      Some(n) => total = total + n
+      None => missing = missing + 1
+    }
+  }
+  if total > hard_cap {
+    return mk_gate(key, "fail", "accounted token sum " + total.to_string() + " already exceeds hard cap " + hard_cap.to_string())
+  }
+  if missing > 0 {
+    return mk_gate(key, "unverified", "incomplete token accounting for " + missing.to_string() + " streams (known partial sum " + total.to_string() + " <= " + hard_cap.to_string() + ")")
+  }
+  mk_gate(key, "pass", "total generation+unknown+judge tokens = " + total.to_string() + " <= hard cap " + hard_cap.to_string())
+}
+
+fn eval_fp_consistency(key : String, fps : Array[String], expected_min_count : Int) -> Gate {
+  if fps.length() < expected_min_count || fps.length() == 0 {
+    return mk_gate(key, "unverified", "only " + fps.length().to_string() + " fingerprint values available, need >= " + expected_min_count.to_string())
+  }
+  let first = fps[0]
+  for f in fps {
+    if f != first || f.length() == 0 {
+      return mk_gate(key, "fail", "judge_fingerprint drift across runs (" + f + " != " + first + ")")
+    }
+  }
+  mk_gate(key, "pass", "all " + fps.length().to_string() + " reports share judge_fingerprint " + first)
+}
+
+fn build_summary(prereg : Json, ledger_rows : Array[Json], artifacts_by_run : Map[String, Json]) -> SummaryResult {
+  let runs = jarr(prereg, "runs")
+  let labels : Array[String] = []
+  for r in runs {
+    labels.push(jstr_or(r, "label", ""))
+  }
+
+  let run_evals : Array[RunEval] = []
+  let all_gates : Array[Gate] = []
+  let all_obs : Array[ObsMetric] = []
+  for r in runs {
+    let label = jstr_or(r, "label", "")
+    let rid = jstr_or(r, "run_id", "")
+    let matching : Array[Json] = []
+    for row in ledger_rows {
+      if jstr(row, "label") == Some(label) {
+        matching.push(row)
+      }
+    }
+    let art = match artifacts_by_run.get(rid) {
+      Some(a) => a
+      None => empty_artifacts()
+    }
+    let ev = eval_run_gates(prereg, r, matching, art)
+    for g in ev.gates {
+      all_gates.push(mk_gate(rid + "/" + g.key, g.status, g.detail))
+    }
+    for o in ev.obs {
+      all_obs.push(o)
+    }
+    run_evals.push(ev)
+  }
+
+  // Session gates
+  let gen_vals : Array[Int64?] = []
+  let judge_vals : Array[Int64?] = []
+  let rub_fps : Array[String] = []
+  let sup_fps_all : Array[String] = []
+  for ev in run_evals {
+    gen_vals.push(ev.gen_tokens)
+    judge_vals.push(ev.rub_tokens)
+    judge_vals.push(ev.sup_tokens)
+    match ev.rub_fp {
+      Some(f) => rub_fps.push(f)
+      None => ()
+    }
+    for f in ev.sup_fps {
+      sup_fps_all.push(f)
+    }
+  }
+  let sb = jsub(prereg, "session_budget")
+  let hard_cap = jint(sb, "hard_cap_total_tokens").unwrap_or(2_000_000L)
+  let sgates : Array[Gate] = []
+  sgates.push(eval_session_budget_gate(gen_vals, judge_vals, hard_cap))
+  sgates.push(eval_fp_consistency("rubric_fingerprints_consistent", rub_fps, 4))
+  sgates.push(eval_fp_consistency("support_fingerprints_consistent", sup_fps_all, 8))
+
+  let judge_cfg = jsub(prereg, "judge")
+  let margin_rub = jdbl(judge_cfg, "margin_rubric_points").unwrap_or(5.0)
+  let margin_sup = jdbl(judge_cfg, "margin_support_rate").unwrap_or(0.05)
+  for pair in jarr(judge_cfg, "non_inferiority_pairs") {
+    let tier = jstr_or(pair, "tier", "")
+    let bl = jstr_or(pair, "baseline_label", "")
+    let cl = jstr_or(pair, "challenger_label", "")
+    let mut b_ev : RunEval? = None
+    let mut c_ev : RunEval? = None
+    for ev in run_evals {
+      if ev.label == bl {
+        b_ev = Some(ev)
+      }
+      if ev.label == cl {
+        c_ev = Some(ev)
+      }
+    }
+    match (b_ev, c_ev) {
+      (Some(b), Some(c)) => {
+        let rk = tier + "_rubric_non_inferiority"
+        match (b.rub_score, c.rub_score) {
+          (Some(bs), Some(cs)) => {
+            let limit = bs - margin_rub
+            sgates.push(
+              mk_gate(
+                rk,
+                if cs >= limit { "pass" } else { "fail" },
+                "glm_low rubric " + cs.to_string() + " vs baseline " + bs.to_string() + " (limit >= " + limit.to_string() + ", margin " + margin_rub.to_string() + ")",
+              ),
+            )
+          }
+          _ => sgates.push(mk_gate(rk, "unverified", "rubric scores unavailable for pair " + tier))
+        }
+        let sk = tier + "_support_non_inferiority"
+        match (b.sup_rate, c.sup_rate) {
+          (Some(bs), Some(cs)) => {
+            let limit = bs - margin_sup
+            sgates.push(
+              mk_gate(
+                sk,
+                if cs >= limit - 0.0000000001 { "pass" } else { "fail" },
+                "glm_low support rate " + cs.to_string() + " vs baseline " + bs.to_string() + " (margin " + margin_sup.to_string() + ")",
+              ),
+            )
+          }
+          _ => sgates.push(mk_gate(sk, "unverified", "support rates unavailable for pair " + tier))
+        }
+      }
+      _ => {
+        sgates.push(mk_gate(tier + "_rubric_non_inferiority", "unverified", "pair runs missing"))
+        sgates.push(mk_gate(tier + "_support_non_inferiority", "unverified", "pair runs missing"))
+      }
+    }
+  }
+
+  let mut any_fail = false
+  let mut any_unverified = false
+  for g in sgates {
+    all_gates.push(mk_gate("session/" + g.key, g.status, g.detail))
+  }
+  for g in all_gates {
+    if g.status == "fail" {
+      any_fail = true
+    } else if g.status == "unverified" {
+      any_unverified = true
+    }
+  }
+  let all_passed = !any_fail && !any_unverified
+  let exit_code = if all_passed { 0 } else if any_fail { 3 } else { 4 }
+
+  // JSON document (deterministic key insertion order, no timestamps/run ids)
+  let gate_jsons : Array[Json] = []
+  for g in all_gates {
+    gate_jsons.push(jo([("key", js(g.key)), ("status", js(g.status)), ("detail", js(g.detail))]))
+  }
+  let obs_jsons : Array[Json] = []
+  for o in all_obs {
+    obs_jsons.push(jo([("key", js(o.key)), ("value", o.value), ("met", o.met), ("note", js(o.note))]))
+  }
+  let unver_jsons : Array[Json] = []
+  for u in jarr(prereg, "unverified") {
+    unver_jsons.push(u)
+  }
+  let prereg_fp = fingerprint_text(prereg.stringify())
+  let summary_json = jo([
+    ("schema", js("moonwiki-retest-summary@1")),
+    ("prereg_schema", jsub(prereg, "schema")),
+    ("prereg_fingerprint", js(prereg_fp)),
+    ("authorization_status_in_prereg", jsub(jsub(prereg, "authorization"), "status")),
+    ("note", js("Offline artifact verification only. Ledger not modified; execution authorization is separate from this report.")),
+    ("all_hard_gates_passed", jb(all_passed)),
+    ("any_fail", jb(any_fail)),
+    ("any_unverified", jb(any_unverified)),
+    ("exit_code", jn(exit_code.to_int64())),
+    ("hard_gates", Json::array(gate_jsons)),
+    ("observational_or_stretch", Json::array(obs_jsons)),
+    ("unverified", Json::array(unver_jsons)),
+  ])
+
+  // Markdown document
+  let lines : Array[String] = []
+  lines.push("# 0.2.1 S/M 复测离线汇总（ADR-046 ≤2M）")
+  lines.push("")
+  lines.push("- `prereg_fingerprint`: `" + prereg_fp + "`")
+  lines.push("- 授权状态（预注册字段）: `" + jstr_or(jsub(prereg, "authorization"), "status", "") + "`（本报告只做离线证据核对，不代表或代替用户授权；ledger 未被修改）")
+  lines.push("- **all_hard_gates_passed**: `" + all_passed.to_string() + "`，退出码 `" + exit_code.to_string() + "`（0=全 pass，3=有 fail，4=无 fail 但有 unverified）")
+  lines.push("")
+  lines.push("## 硬门禁（发布门槛）")
+  lines.push("")
+  lines.push("| Gate | Status | Detail |")
+  lines.push("|---|---|---|")
+  for g in all_gates {
+    lines.push("| `" + g.key + "` | " + g.status + " | " + g.detail.replace(old="|", new="/") + " |")
+  }
+  lines.push("")
+  lines.push("## 观察 / 拉伸指标（不影响硬门禁与退出码）")
+  lines.push("")
+  lines.push("| Metric | Value | Met (non-gating) | Note |")
+  lines.push("|---|---|---|---|")
+  for o in all_obs {
+    lines.push("| `" + o.key + "` | `" + o.value.stringify() + "` | `" + o.met.stringify() + "` | " + o.note.replace(old="|", new="/") + " |")
+  }
+  lines.push("")
+  lines.push("## 明确 unverified 项")
+  lines.push("")
+  for u in jarr(prereg, "unverified") {
+    match u {
+      Json::String(s) => lines.push("- " + s)
+      _ => ()
+    }
+  }
+  lines.push("")
+
+  SummaryResult::{
+    json_text: summary_json.stringify(indent=2) + "\n",
+    md_text: lines.join("\n"),
+    all_passed,
+    any_fail,
+    any_unverified,
+    exit_code,
+  }
+}
+
+fn empty_artifacts() -> Json {
+  jo([
+    ("report_present", jb(false)),
+    ("report_valid_json", jb(false)),
+    ("report_text_has_eligible_code", jb(false)),
+    ("report", Json::null()),
+    ("coverage_present", jb(false)),
+    ("coverage_valid_json", jb(false)),
+    ("coverage", Json::null()),
+    ("rubric_present", jb(false)),
+    ("rubric_valid_json", jb(false)),
+    ("rubric", Json::null()),
+    ("rubric_exit_present", jb(false)),
+    ("rubric_exit", Json::null()),
+    ("support_present", jb(false)),
+    ("support_lines_valid", jb(true)),
+    ("support_reports", Json::array([])),
+    ("support_exit_present", jb(false)),
+    ("support_exit", Json::null()),
+  ])
+}
+
+async fn read_text_opt(path : String) -> String? {
+  try {
+    Some(@fs.read_text(path))
+  } catch {
+    _ => None
+  }
+}
+
+fn parse_nonneg_int64(s : String) -> Int64? {
+  let t = s.trim().to_owned()
+  if t.length() == 0 || t.length() > 18 {
+    return None
+  }
+  let mut n = 0L
+  for c in t {
+    let d = c.to_int() - '0'.to_int()
+    if d < 0 || d > 9 {
+      return None
+    }
+    n = n * 10L + d.to_int64()
+  }
+  Some(n)
+}
+
+async fn load_run_artifacts(runs_root : String, run_spec : Json) -> Json {
+  let base = runs_root + "/" + jstr_or(run_spec, "run_id", "")
+  let art = match deep_copy_json(empty_artifacts()) {
+    Json::Object(m) => m
+    _ => Map([])
+  }
+
+  let report_path = base + "/wiki/report.json"
+  let report_present = @fs.exists(report_path)
+  art["report_present"] = jb(report_present)
+  if report_present {
+    match read_text_opt(report_path) {
+      Some(text) => {
+        art["report_text_has_eligible_code"] = jb(text.contains("\"eligible_code\""))
+        try {
+          art["report"] = @json.parse(text)
+          art["report_valid_json"] = jb(true)
+        } catch {
+          _ => {
+            art["report_valid_json"] = jb(false)
+            art["report"] = Json::null()
+          }
+        }
+      }
+      None => art["report_valid_json"] = jb(false)
+    }
+  }
+
+  let cov_path = base + "/wiki/coverage.json"
+  let cov_present = @fs.exists(cov_path)
+  art["coverage_present"] = jb(cov_present)
+  if cov_present {
+    match read_text_opt(cov_path) {
+      Some(text) =>
+        try {
+          art["coverage"] = @json.parse(text)
+          art["coverage_valid_json"] = jb(true)
+        } catch {
+          _ => {
+            art["coverage_valid_json"] = jb(false)
+            art["coverage"] = Json::null()
+          }
+        }
+      None => art["coverage_valid_json"] = jb(false)
+    }
+  }
+
+  let rub_path = base + "/judge/rubric.json"
+  let rub_present = @fs.exists(rub_path)
+  art["rubric_present"] = jb(rub_present)
+  if rub_present {
+    match read_text_opt(rub_path) {
+      Some(text) =>
+        try {
+          art["rubric"] = @json.parse(text)
+          art["rubric_valid_json"] = jb(true)
+        } catch {
+          _ => {
+            art["rubric_valid_json"] = jb(false)
+            art["rubric"] = Json::null()
+          }
+        }
+      None => art["rubric_valid_json"] = jb(false)
+    }
+  }
+  let rub_exit_path = base + "/judge/rubric.exit_code"
+  let rub_exit_present = @fs.exists(rub_exit_path)
+  art["rubric_exit_present"] = jb(rub_exit_present)
+  if rub_exit_present {
+    match read_text_opt(rub_exit_path) {
+      Some(text) => art["rubric_exit"] = jopt_int(parse_nonneg_int64(text))
+      None => art["rubric_exit"] = Json::null()
+    }
+  }
+
+  let sup_path = base + "/judge/support.json"
+  let sup_present = @fs.exists(sup_path)
+  art["support_present"] = jb(sup_present)
+  if sup_present {
+    match read_text_opt(sup_path) {
+      Some(text) => {
+        let mut lines_ok = true
+        let reports : Array[Json] = []
+        for raw in text.split("\n") {
+          let line = raw.trim().to_owned()
+          if line.length() == 0 {
+            continue
+          }
+          try {
+            reports.push(@json.parse(line))
+          } catch {
+            _ => lines_ok = false
+          }
+        }
+        art["support_lines_valid"] = jb(lines_ok)
+        art["support_reports"] = Json::array(reports)
+      }
+      None => art["support_lines_valid"] = jb(false)
+    }
+  }
+  let sup_exit_path = base + "/judge/support.exit_code"
+  let sup_exit_present = @fs.exists(sup_exit_path)
+  art["support_exit_present"] = jb(sup_exit_present)
+  if sup_exit_present {
+    match read_text_opt(sup_exit_path) {
+      Some(text) => art["support_exit"] = jopt_int(parse_nonneg_int64(text))
+      None => art["support_exit"] = Json::null()
+    }
+  }
+
+  Json::object(art)
+}
+
+async fn load_ledger_rows(path : String) -> Result[Array[Json], String] {
+  if !(@fs.exists(path)) {
+    return Err("ledger file does not exist: " + path)
+  }
+  let text = match read_text_opt(path) {
+    Some(t) => t
+    None => return Err("cannot read ledger file: " + path)
+  }
+  let rows : Array[Json] = []
+  let mut line_no = 0
+  for raw in text.split("\n") {
+    line_no = line_no + 1
+    let line = raw.trim().to_owned()
+    if line.length() == 0 {
+      continue
+    }
+    try {
+      let v = @json.parse(line)
+      match v {
+        Json::Object(_) => rows.push(v)
+        _ => return Err("ledger line " + line_no.to_string() + " is not a JSON object")
+      }
+    } catch {
+      _ => return Err("ledger line " + line_no.to_string() + " is not valid JSON")
+    }
+  }
+  Ok(rows)
+}
+
+async fn summarize_from_disk(prereg : Json, runs_root : String, ledger_path : String) -> Result[SummaryResult, String] {
+  let rows = match load_ledger_rows(ledger_path) {
+    Ok(r) => r
+    Err(e) => return Err(e)
+  }
+  let artifacts : Map[String, Json] = Map([])
+  for r in jarr(prereg, "runs") {
+    let rid = jstr_or(r, "run_id", "")
+    artifacts[rid] = load_run_artifacts(runs_root, r)
+  }
+  Ok(build_summary(prereg, rows, artifacts))
+}
+
+fn json_strings_join(arr : Array[Json]) -> String {
+  let out : Array[String] = []
+  for item in arr {
+    match item {
+      Json::String(s) => out.push(s)
+      _ => ()
+    }
+  }
+  out.join(",")
+}
+
+fn gen_argv_for_run(prereg : Json, run_spec : Json, repo_dir : String, runs_root : String) -> Array[Json] {
+  let gc = jsub(prereg, "generation_common")
+  let rid = jstr_or(run_spec, "run_id", "")
+  let out_wiki = runs_root + "/" + rid + "/wiki"
+  let args : Array[String] = [
+    "generate",
+    repo_dir,
+    "--out", out_wiki,
+    "--lang", jstr_or(gc, "lang", "zh"),
+    "--generator", jstr_or(gc, "generator", "llm"),
+    "--planning", jstr_or(gc, "planning", "deterministic"),
+    "--no-cache",
+    "--concurrency", "1",
+    "--max-tokens", jint(run_spec, "max_tokens").unwrap_or(0L).to_string(),
+    "--max-output-tokens", jint(run_spec, "max_output_tokens").unwrap_or(16_384L).to_string(),
+    "--timeout-ms", jint(gc, "timeout_ms").unwrap_or(300_000L).to_string(),
+    "--model", jstr_or(run_spec, "model", ""),
+    "--provider", jstr_or(run_spec, "provider", "openai-compatible"),
+    "--base-url", jstr_or(run_spec, "base_url", ""),
+    "--token-env", jstr_or(run_spec, "token_env", ""),
+    "--source-links", jstr_or(gc, "source_links", "none"),
+    "--output-format", "json",
+    "--json",
+  ]
+  match jstr(run_spec, "reasoning_effort") {
+    Some(eff) => {
+      args.push("--reasoning-effort")
+      args.push(eff)
+    }
+    None => ()
+  }
+  let jargs : Array[Json] = []
+  for a in args {
+    jargs.push(js(a))
+  }
+  jargs
+}
+
+fn build_plan_manifest(prereg : Json, manifest : Json, runs_root : String, mw_path : String, s_dir : String, m_dir : String, ledger_path : String) -> Json {
+  let steps : Array[Json] = []
+  for r in jarr(prereg, "runs") {
+    let rid = jstr_or(r, "run_id", "")
+    let tier = jstr_or(r, "repo_tier", "")
+    let repo_dir = if tier == "S" { "$S_DIR" } else { "$M_DIR" }
+    let run_dir = "$RUNS_ROOT/" + rid
+    let repo = match find_repo_by_tier(prereg, tier) {
+      Some(rp) => rp
+      None => Json::null()
+    }
+    steps.push(jo([
+      ("step", js("generate")),
+      ("run_id", js(rid)),
+      ("program", js("mw")),
+      ("argv", Json::array(gen_argv_for_run(prereg, r, repo_dir, "$RUNS_ROOT"))),
+    ]))
+    for strict_flag in [false, true] {
+      let vargs : Array[Json] = [
+        js("validate"), js(repo_dir), js("--out"), js(run_dir + "/wiki"),
+        js("--lang"), js(jstr_or(jsub(prereg, "generation_common"), "lang", "zh")),
+        js("--json"),
+      ]
+      if strict_flag {
+        vargs.push(js("--strict"))
+      }
+      steps.push(jo([
+        ("step", js(if strict_flag { "validate_strict" } else { "validate_plain" })),
+        ("run_id", js(rid)),
+        ("program", js("mw")),
+        ("argv", Json::array(vargs)),
+      ]))
+    }
+    steps.push(jo([
+      ("step", js("export_judge_fixtures")),
+      ("run_id", js(rid)),
+      ("program", js("moon")),
+      ("argv", Json::array([
+        js("run"), js("scripts/export_l3_fixture.mbtx"), js("--"),
+        js("--run-dir"), js(run_dir),
+        js("--repo"), js(repo_dir),
+        js("--out"), js(run_dir + "/judge/export"),
+        js("--name"), js(rid),
+        js("--rubric-pages"), js(json_strings_join(jarr(repo, "rubric_pages"))),
+        js("--support-pages"), js(json_strings_join(jarr(repo, "support_pages"))),
+        js("--excerpt-max-chars"), js(jint(jsub(prereg, "judge"), "excerpt_max_chars").unwrap_or(600L).to_string()),
+      ])),
+    ]))
+    let jm = jstr_or(jsub(prereg, "judge"), "model", "deepseek-chat")
+    let jp = jstr_or(jsub(prereg, "judge"), "provider", "openai-compatible")
+    let jurl = jstr_or(jsub(prereg, "judge"), "base_url", "")
+    let jenv = jstr_or(jsub(prereg, "judge"), "token_env", "")
+    let jto = jint(jsub(prereg, "judge"), "timeout_ms").unwrap_or(300_000L).to_string()
+    steps.push(jo([
+      ("step", js("judge_rubric")),
+      ("run_id", js(rid)),
+      ("program", js("moon")),
+      ("argv", Json::array([
+        js("run"), js("src/eval"), js("--mode"), js("rubric"), js("--live"),
+        js("--fixture-file"), js(run_dir + "/judge/export/rubric_fixture.json"),
+        js("--runs"), js(jint(jsub(prereg, "judge"), "rubric_runs").unwrap_or(1L).to_string()),
+        js("--provider"), js(jp), js("--model"), js(jm), js("--base-url"), js(jurl),
+        js("--token-env"), js(jenv), js("--timeout-ms"), js(jto),
+        js("--max-tokens"), js(jint(r, "rubric_max_tokens").unwrap_or(0L).to_string()),
+        js("--json"),
+      ])),
+    ]))
+    steps.push(jo([
+      ("step", js("judge_support")),
+      ("run_id", js(rid)),
+      ("program", js("moon")),
+      ("argv", Json::array([
+        js("run"), js("src/eval"), js("--mode"), js("support"), js("--live"),
+        js("--fixture-file"), js(run_dir + "/judge/export/support_fixtures.json"),
+        js("--provider"), js(jp), js("--model"), js(jm), js("--base-url"), js(jurl),
+        js("--token-env"), js(jenv), js("--timeout-ms"), js(jto),
+        js("--max-tokens"), js(jint(r, "support_max_tokens").unwrap_or(0L).to_string()),
+        js("--json"),
+      ])),
+    ]))
+  }
+  jo([
+    ("schema", js("moonwiki-retest-plan@1")),
+    ("prereg_fingerprint", js(fingerprint_text(prereg.stringify()))),
+    ("l4_manifest_fingerprint", js(fingerprint_text(manifest.stringify()))),
+    ("authorization", jsub(prereg, "authorization")),
+    ("session_budget", jsub(prereg, "session_budget")),
+    ("checkout_policy", jsub(prereg, "checkout_policy")),
+    ("generation_common", jsub(prereg, "generation_common")),
+    ("judge", jsub(prereg, "judge")),
+    ("inputs", jo([
+      ("s_dir", js(s_dir)),
+      ("m_dir", js(m_dir)),
+      ("runs_root", js(runs_root)),
+      ("mw", js(mw_path)),
+      ("ledger", js(ledger_path)),
+    ])),
+    ("execution_rule", js("TEMPLATE ONLY: retest_021.mbtx never executes these steps. Run only after separate explicit user authorization and budget confirmation.")),
+    ("steps", Json::array(steps)),
+  ])
+}
+
+fn build_operator_script(prereg : Json, runs_root : String, mw_path : String, ledger_path : String, s_dir : String, m_dir : String) -> String {
+  let fp = fingerprint_text(prereg.stringify())
+  let hard_cap = jint(jsub(prereg, "session_budget"), "hard_cap_total_tokens").unwrap_or(2_000_000L).to_string()
+  let lines : Array[String] = []
+  lines.push("#!/usr/bin/env bash")
+  lines.push("# GENERATED TEMPLATE ONLY — scripts/retest_021.mbtx never executes this script.")
+  lines.push("# DO NOT RUN without separate, explicit user authorization and budget cap confirmation.")
+  lines.push("# prereg_fingerprint: " + fp)
+  lines.push("set -uo pipefail")
+  lines.push("")
+  let mw_assign = if mw_path == "mw" { "\"${MW:-mw}\"" } else { "'" + mw_path + "'" }
+  let rr_assign = if runs_root.length() == 0 { "\"${RUNS_ROOT:?set RUNS_ROOT to an absolute run directory}\"" } else { "'" + runs_root + "'" }
+  let s_assign = if s_dir.length() == 0 { "\"${S_DIR:?set S_DIR to pinned pinia checkout}\"" } else { "'" + s_dir + "'" }
+  let m_assign = if m_dir.length() == 0 { "\"${M_DIR:?set M_DIR to pinned supabase checkout}\"" } else { "'" + m_dir + "'" }
+  lines.push("MW=" + mw_assign)
+  lines.push("RUNS_ROOT=" + rr_assign)
+  lines.push("LEDGER='" + ledger_path + "'")
+  lines.push("S_DIR=" + s_assign)
+  lines.push("M_DIR=" + m_assign)
+  lines.push("")
+  lines.push("# Verify required credential env var NAMES are non-empty (never echo values)")
+  let env_names : Array[String] = []
+  for r in jarr(prereg, "runs") {
+    let e = jstr_or(r, "token_env", "")
+    if !env_names.contains(e) {
+      env_names.push(e)
+    }
+  }
+  let je = jstr_or(jsub(prereg, "judge"), "token_env", "")
+  if !env_names.contains(je) {
+    env_names.push(je)
+  }
+  for e in env_names {
+    lines.push(": \"${" + e + ":?" + e + " must be set in the environment}\"")
+  }
+  lines.push("if [ ! -d \"$RUNS_ROOT\" ]; then mkdir -p \"$RUNS_ROOT\"; fi")
+  lines.push("case \"$RUNS_ROOT\" in /*|?:/*) ;; *) echo \"RUNS_ROOT must be absolute\" >&2; exit 2 ;; esac")
+  lines.push("")
+
+  for r in jarr(prereg, "runs") {
+    let rid = jstr_or(r, "run_id", "")
+    let tier = jstr_or(r, "repo_tier", "")
+    let repo_dir_var = if tier == "S" { "$S_DIR" } else { "$M_DIR" }
+    let repo = match find_repo_by_tier(prereg, tier) {
+      Some(rp) => rp
+      None => Json::null()
+    }
+    let commit = jstr_or(repo, "commit", "")
+    let gc = jstr_or(jsub(prereg, "generation_common"), "lang", "zh")
+    let mt = jint(r, "max_tokens").unwrap_or(0L).to_string()
+    let mout = jint(r, "max_output_tokens").unwrap_or(16_384L).to_string()
+    let tmo = jint(jsub(prereg, "generation_common"), "timeout_ms").unwrap_or(300_000L).to_string()
+    let model = jstr_or(r, "model", "")
+    let provider = jstr_or(r, "provider", "openai-compatible")
+    let burl = jstr_or(r, "base_url", "")
+    let tenv = jstr_or(r, "token_env", "")
+
+    let gen_args = "generate \"$REPO_DIR\" --out \"$RUN_DIR/wiki\" --lang " + gc +
+      " --generator llm --planning deterministic --no-cache --concurrency 1" +
+      " --max-tokens " + mt + " --max-output-tokens " + mout + " --timeout-ms " + tmo +
+      " --model " + model + " --provider " + provider + " --base-url " + burl +
+      " --token-env " + tenv + " --source-links none --output-format json --json"
+    let mut eff_suffix = ""
+    match jstr(r, "reasoning_effort") {
+      Some(e) => eff_suffix = " --reasoning-effort " + e
+      None => ()
+    }
+
+    let jm = jstr_or(jsub(prereg, "judge"), "model", "")
+    let jurl = jstr_or(jsub(prereg, "judge"), "base_url", "")
+    let jenv = jstr_or(jsub(prereg, "judge"), "token_env", "")
+    let jto = jint(jsub(prereg, "judge"), "timeout_ms").unwrap_or(300_000L).to_string()
+    let rmt = jint(r, "rubric_max_tokens").unwrap_or(0L).to_string()
+    let smt = jint(r, "support_max_tokens").unwrap_or(0L).to_string()
+    let rpages = json_strings_join(jarr(repo, "rubric_pages"))
+    let spages = json_strings_join(jarr(repo, "support_pages"))
+    let exmax = jint(jsub(prereg, "judge"), "excerpt_max_chars").unwrap_or(600L).to_string()
+
+    lines.push("# ---- " + rid + " ----")
+    lines.push("REPO_DIR=\"" + repo_dir_var + "\"")
+    lines.push("RUN_ID=\"" + rid + "\"")
+    lines.push("LABEL=\"" + rid + "\"")
+    lines.push("RUN_DIR=\"$RUNS_ROOT/$RUN_ID\"")
+    lines.push("if [ -e \"$RUN_DIR/wiki/report.json\" ]; then echo \"refusing to overwrite existing $RUN_DIR/wiki/report.json\" >&2; exit 2; fi")
+    lines.push("if [ -f \"$LEDGER\" ] && grep -qF \"\\\"label\\\":\\\"$LABEL\\\"\" \"$LEDGER\"; then echo \"label $LABEL already in ledger\" >&2; exit 2; fi")
+    lines.push("mkdir -p \"$RUN_DIR/validation\" \"$RUN_DIR/judge/export\"")
+    lines.push("\"$MW\" " + gen_args + eff_suffix + " > \"$RUN_DIR/run.stdout.ndjson\" 2> \"$RUN_DIR/run.stderr.log\"")
+    lines.push("printf '%s\\n' \"$?\" > \"$RUN_DIR/generate.exit_code\"")
+    lines.push("\"$MW\" validate \"$REPO_DIR\" --out \"$RUN_DIR/wiki\" --lang " + gc + " --json > \"$RUN_DIR/validation/validate_plain.stdout.ndjson\" 2> \"$RUN_DIR/validation/validate_plain.stderr.log\"")
+    lines.push("printf '%s\\n' \"$?\" > \"$RUN_DIR/validation/validate_plain.exit_code\"")
+    lines.push("\"$MW\" validate \"$REPO_DIR\" --out \"$RUN_DIR/wiki\" --lang " + gc + " --strict --json > \"$RUN_DIR/validation/validate_strict.stdout.ndjson\" 2> \"$RUN_DIR/validation/validate_strict.stderr.log\"")
+    lines.push("printf '%s\\n' \"$?\" > \"$RUN_DIR/validation/validate_strict.exit_code\"")
+    lines.push("moon run scripts/record_model_run.mbtx -- \"$RUN_DIR\" --label \"$LABEL\" --append \"$LEDGER\" --base-url \"" + burl + "\" --max-tokens-cap " + mt + " --max-output-tokens " + mout + " --cache disabled --concurrency 1 --planning deterministic --strict-quality false --source-links none --session-cap-tokens " + hard_cap + " --source-git-head " + commit + " --note \"prereg_fingerprint=" + fp + "\"")
+    lines.push("moon run scripts/export_l3_fixture.mbtx -- --run-dir \"$RUN_DIR\" --repo \"$REPO_DIR\" --out \"$RUN_DIR/judge/export\" --name \"$RUN_ID\" --rubric-pages \"" + rpages + "\" --support-pages \"" + spages + "\" --excerpt-max-chars " + exmax)
+    lines.push("moon run src/eval --mode rubric --live --fixture-file \"$RUN_DIR/judge/export/rubric_fixture.json\" --runs 1 --provider openai-compatible --model " + jm + " --base-url \"" + jurl + "\" --token-env " + jenv + " --timeout-ms " + jto + " --max-tokens " + rmt + " --json > \"$RUN_DIR/judge/rubric.json\" 2> \"$RUN_DIR/judge/rubric.stderr.log\"")
+    lines.push("printf '%s\\n' \"$?\" > \"$RUN_DIR/judge/rubric.exit_code\"")
+    lines.push("moon run src/eval --mode support --live --fixture-file \"$RUN_DIR/judge/export/support_fixtures.json\" --provider openai-compatible --model " + jm + " --base-url \"" + jurl + "\" --token-env " + jenv + " --timeout-ms " + jto + " --max-tokens " + smt + " --json > \"$RUN_DIR/judge/support.json\" 2> \"$RUN_DIR/judge/support.stderr.log\"")
+    lines.push("printf '%s\\n' \"$?\" > \"$RUN_DIR/judge/support.exit_code\"")
+    lines.push("")
+  }
+  lines.push("echo \"Operator run script finished. Now run (offline):\"")
+  lines.push("echo \"  moon run scripts/retest_021.mbtx -- --summarize --runs-root \\\"$RUNS_ROOT\\\" --ledger \\\"$LEDGER\\\"\"")
+  lines.join("\n") + "\n"
+}
+
+fn env_present_nonempty(name : String) -> Bool {
+  match @env.get_env_var(name) {
+    Some(v) => v.trim().to_owned().length() > 0
+    None => false
+  }
+}
+
+async fn path_executable_exists(name : String) -> Bool {
+  if name.contains("/") || name.contains("\\") {
+    return @fs.exists(name)
+  }
+  let path_val = match @env.get_env_var("PATH") {
+    Some(v) => v
+    None => return false
+  }
+  let sep = if path_val.contains(";") { ";" } else { ":" }
+  for dir_view in path_val.split(sep) {
+    let dir = dir_view.trim().to_owned()
+    if dir.length() == 0 {
+      continue
+    }
+    let d = norm_path(dir)
+    if @fs.exists(d + "/" + name) {
+      return true
+    }
+    if sep == ";" && !name.has_suffix(".exe") && @fs.exists(d + "/" + name + ".exe") {
+      return true
+    }
+  }
+  false
+}
+
+struct PreflightCheck {
+  name : String
+  ok : Bool
+  detail : String
+}
+
+fn pf_add(list : Array[PreflightCheck], name : String, ok : Bool, detail : String) -> Unit {
+  list.push(PreflightCheck::{ name, ok, detail })
+}
+
+async fn run_preflight(prereg : Json, manifest : Json, s_dir : String, m_dir : String, runs_root : String, mw_path : String, ledger_path : String) -> (Json, Bool) {
+  let checks : Array[PreflightCheck] = []
+  let spec_errors = validate_prereg(prereg, manifest)
+  pf_add(checks, "prereg_and_manifest_valid", spec_errors.length() == 0, if spec_errors.length() == 0 { "pre-reg and L4 manifest pins/caps valid" } else { spec_errors.join("; ") })
+
+  let run_root_ok = runs_root.length() > 0 && is_abs_path(runs_root)
+  pf_add(checks, "runs_root_absolute", run_root_ok, "runs_root=" + runs_root)
+
+  let mut outside_checkouts = true
+  let nr = norm_path(runs_root)
+  for d in [s_dir, m_dir] {
+    let nd = norm_path(d)
+    if nd.length() > 0 && (nr == nd || nr.has_prefix(nd + "/")) {
+      outside_checkouts = false
+    }
+  }
+  pf_add(checks, "runs_root_outside_checkouts", outside_checkouts, "runs_root must not be inside pinned repo checkouts")
+
+  let dirs : Array[(String, String, String)] = [
+    ("S", s_dir, jstr_or(find_repo_by_tier(prereg, "S").unwrap_or(Json::null()), "commit", "")),
+    ("M", m_dir, jstr_or(find_repo_by_tier(prereg, "M").unwrap_or(Json::null()), "commit", "")),
+  ]
+  for (tier, dir, want_commit) in dirs {
+    if dir.length() == 0 || !(@fs.exists(dir)) {
+      pf_add(checks, "checkout_" + tier + "_exists", false, "checkout dir missing: " + dir)
+      continue
+    }
+    pf_add(checks, "checkout_" + tier + "_exists", true, "checkout dir exists: " + dir)
+    let head_res = try {
+      Some(@process.run("git", ["-C", dir, "rev-parse", "HEAD"], stdout=Collect, stderr=Collect))
+    } catch {
+      _ => None
+    }
+    match head_res {
+      Some(r) => {
+        let got = (try { r.stdout_text() } catch { _ => "" }).trim().to_owned()
+        pf_add(checks, "checkout_" + tier + "_exact_commit", r.exit_code == 0 && got == want_commit, "expected commit " + want_commit + ", git rev-parse exit " + r.exit_code.to_string())
+      }
+      None => pf_add(checks, "checkout_" + tier + "_exact_commit", false, "cannot execute git rev-parse HEAD")
+    }
+    let status_res = try {
+      Some(@process.run("git", ["-C", dir, "status", "--porcelain"], stdout=Collect, stderr=Collect))
+    } catch {
+      _ => None
+    }
+    match status_res {
+      Some(r) => {
+        let out = (try { r.stdout_text() } catch { _ => "" }).trim().to_owned()
+        pf_add(checks, "checkout_" + tier + "_clean_worktree", r.exit_code == 0 && out.length() == 0, "git status --porcelain exit " + r.exit_code.to_string() + (if out.length() == 0 { ", clean" } else { ", dirty entries present" }))
+      }
+      None => pf_add(checks, "checkout_" + tier + "_clean_worktree", false, "cannot execute git status --porcelain")
+    }
+  }
+
+  pf_add(checks, "mw_binary_present", path_executable_exists(mw_path), "mw path candidate checked by existence only (never spawned): " + mw_path)
+
+  let env_names : Array[String] = []
+  for r in jarr(prereg, "runs") {
+    let e = jstr_or(r, "token_env", "")
+    if !env_names.contains(e) {
+      env_names.push(e)
+    }
+  }
+  let je = jstr_or(jsub(prereg, "judge"), "token_env", "")
+  if !env_names.contains(je) {
+    env_names.push(je)
+  }
+  for e in env_names {
+    // Presence boolean only; value is never read into output, logged or printed.
+    let present = env_present_nonempty(e)
+    pf_add(checks, "env_present:" + e, present, if present { e + " is set (value not read/printed)" } else { e + " is NOT set or empty" })
+  }
+
+  let ledger_ok = match load_ledger_rows(ledger_path) {
+    Ok(_) => true
+    Err(_) => false
+  }
+  pf_add(checks, "ledger_jsonl_parseable", ledger_ok, "ledger JSONL line-by-line parse check: " + ledger_path)
+
+  let mut all_ok = true
+  let cj : Array[Json] = []
+  for c in checks {
+    if !c.ok {
+      all_ok = false
+    }
+    cj.push(jo([("name", js(c.name)), ("ok", jb(c.ok)), ("detail", js(c.detail))]))
+  }
+  let out = jo([
+    ("kind", js("retest_021_preflight")),
+    ("ok", jb(all_ok)),
+    ("executes_model_or_network", jb(false)),
+    ("checks", Json::array(cj)),
+  ])
+  (out, all_ok)
+}
+
+fn st_check(cond : Bool, name : String, count : Array[Int], failures : Array[String]) -> Unit {
+  count[0] = count[0] + 1
+  if !cond {
+    failures.push(name)
+  }
+}
+
+fn st_set_in(obj : Json, keys : Array[String], idx : Int, val : Json) -> Json {
+  if idx >= keys.length() {
+    return val
+  }
+  match obj {
+    Json::Object(m) => {
+      let k = keys[idx]
+      if idx == keys.length() - 1 {
+        m[k] = val
+      } else {
+        let child = match m.get(k) {
+          Some(c) => c
+          None => Json::object(Map([]))
+        }
+        m[k] = st_set_in(child, keys, idx + 1, val)
+      }
+      Json::object(m)
+    }
+    _ => val
+  }
+}
+
+fn st_mut(root : Json, keys : Array[String], val : Json) -> Json {
+  st_set_in(deep_copy_json(root), keys, 0, val)
+}
+
+fn st_mut_run_field(prereg : Json, run_id : String, key : String, val : Json) -> Json {
+  let copy = deep_copy_json(prereg)
+  match copy {
+    Json::Object(m) => {
+      match m.get("runs") {
+        Some(Json::Array(arr)) => {
+          for i in 0..<arr.length() {
+            if jstr(arr[i], "run_id") == Some(run_id) {
+              arr[i] = st_set_in(arr[i], [key], 0, val)
+            }
+          }
+          m["runs"] = Json::array(arr)
+        }
+        _ => ()
+      }
+      Json::object(m)
+    }
+    _ => prereg
+  }
+}
+
+fn st_mut_repo_field(prereg : Json, tier : String, key : String, val : Json) -> Json {
+  let copy = deep_copy_json(prereg)
+  match copy {
+    Json::Object(m) => {
+      match m.get("repos") {
+        Some(Json::Array(arr)) => {
+          for i in 0..<arr.length() {
+            if jstr(arr[i], "tier") == Some(tier) {
+              arr[i] = st_set_in(arr[i], [key], 0, val)
+            }
+          }
+          m["repos"] = Json::array(arr)
+        }
+        _ => ()
+      }
+      Json::object(m)
+    }
+    _ => prereg
+  }
+}
+
+fn st_mut_pair_field(prereg : Json, tier : String, key : String, val : Json) -> Json {
+  let copy = deep_copy_json(prereg)
+  match copy {
+    Json::Object(m) => {
+      let judge = match m.get("judge") {
+        Some(j) => deep_copy_json(j)
+        None => Json::object(Map([]))
+      }
+      match judge {
+        Json::Object(jm) => {
+          match jm.get("non_inferiority_pairs") {
+            Some(Json::Array(arr)) => {
+              for i in 0..<arr.length() {
+                if jstr(arr[i], "tier") == Some(tier) {
+                  arr[i] = st_set_in(arr[i], [key], 0, val)
+                }
+              }
+              jm["non_inferiority_pairs"] = Json::array(arr)
+            }
+            _ => ()
+          }
+          m["judge"] = Json::object(jm)
+        }
+        _ => ()
+      }
+      Json::object(m)
+    }
+    _ => prereg
+  }
+}
+
+fn has_err_sub(errors : Array[String], sub : String) -> Bool {
+  for e in errors {
+    if e.contains(sub) {
+      return true
+    }
+  }
+  false
+}
+
+fn st_make_row(run_spec : Json) -> Json {
+  let tier = jstr_or(run_spec, "repo_tier", "S")
+  let gen_used = if tier == "S" { 120_000L } else { 140_000L }
+  let accepted = jint(run_spec, "min_accepted_pages").unwrap_or(6L)
+  jo([
+    ("label", js(jstr_or(run_spec, "label", ""))),
+    ("run", jo([
+      ("exit_status", jn(0L)),
+      ("cost_capped", jb(false)),
+      ("accepted_pages", jn(accepted)),
+      ("failed_pages", jn(0L)),
+      ("partial", jb(false)),
+    ])),
+    ("configuration", jo([
+      ("provider", jsub(run_spec, "provider")),
+      ("model", jsub(run_spec, "model")),
+      ("base_url", jsub(run_spec, "base_url")),
+      ("language", js("zh")),
+      ("planning", js("deterministic")),
+      ("concurrency", jn(1L)),
+      ("max_tokens_cap", jsub(run_spec, "max_tokens")),
+      ("max_output_tokens_requested", jsub(run_spec, "max_output_tokens")),
+      ("cache", js("disabled")),
+      ("source_links", js("none")),
+      ("strict_quality", jb(false)),
+      ("min_source_citation_ratio_bps", jn(6_000L)),
+    ])),
+    ("generation", jo([("generator", js("llm"))])),
+    ("usage", jo([
+      ("usage_accounting", jo([
+        ("committed_tokens", jn(gen_used)),
+        ("unknown_reserved_tokens", jn(0L)),
+      ])),
+    ])),
+    ("quality", jo([
+      ("citation_quality", jo([
+        ("valid_citation_rate_bps", jn(10_000L)),
+        ("gate", jo([("passed", jb(true)), ("threshold_bps", jn(6_000L))])),
+      ])),
+    ])),
+    ("validation", jo([
+      ("plain_validate_exit", jn(0L)),
+      ("strict_validate_exit", jn(0L)),
+    ])),
+    ("performance", jo([("total_elapsed_ms", jn(45_000L))])),
+    ("attempts", Json::array([
+      jo([("page", js("p1")), ("attempt", jn(1L)), ("cache", js("miss")), ("reasoning_tokens", jn(100L))]),
+      jo([("page", js("p1")), ("attempt", jn(2L)), ("cache", js("miss")), ("reasoning_tokens", jn(150L))]),
+      jo([("page", js("p2")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+      jo([("page", js("p2")), ("attempt", jn(0L)), ("cache", js("hit"))]),
+    ])),
+  ])
+}
+
+fn st_make_artifacts(judge_model : String, rub_score : Double, sup_supported : Int64) -> Json {
+  let coverage = jo([
+    ("eligible", jn(100L)),
+    ("graph_analyzed", jn(60L)),
+    ("analyzed_ratio_bps", jn(6_000L)),
+    ("graph_analyzed_ratio_bps", jn(6_000L)),
+    ("eligible_code", jn(80L)),
+    ("eligible_supported_code", jn(40L)),
+    ("graph_analyzed_code_ratio_bps", jn(7_500L)),
+  ])
+  let report = jo([
+    ("coverage", jo([
+      ("graph_analyzed", jn(60L)),
+      ("graph_analyzed_ratio_bps", jn(6_000L)),
+      ("analyzed_ratio_bps", jn(6_000L)),
+    ])),
+  ])
+  let rubric = jo([
+    ("kind", js("rubric_judge")),
+    ("status", js("measured_live")),
+    ("judge_model", js(judge_model)),
+    ("judge_fingerprint", js("fp-rubric-v1")),
+    ("runs", jn(1L)),
+    ("page_count", jn(12L)),
+    ("aggregate_score", Json::number(rub_score)),
+    ("unscored_pages", jn(0L)),
+    ("passed", jb(false)),
+    ("judge_usage", jo([
+      ("input_tokens", jn(30_000L)),
+      ("output_tokens", jn(2_000L)),
+      ("estimated", jb(false)),
+    ])),
+  ])
+  let sup_lines : Array[Json] = []
+  for i in 0..<4 {
+    let pid = "pg" + (i + 1).to_string()
+    let unsupported = 18L - sup_supported
+    let rate = (sup_supported.to_double() + 1.0) / 20.0
+    sup_lines.push(jo([
+      ("kind", js("assertion_support")),
+      ("page_id", js(pid)),
+      ("status", js("measured_live")),
+      ("judge_model", js(judge_model)),
+      ("judge_fingerprint", js("fp-sup-v1")),
+      ("runs", jn(1L)),
+      ("judged", jn(20L)),
+      ("supported", jn(sup_supported)),
+      ("partial", jn(2L)),
+      ("unsupported", jn(unsupported)),
+      ("unscored", jn(0L)),
+      ("support_rate", Json::number(rate)),
+      ("passed", jb(false)),
+      ("judge_usage", jo([
+        ("input_tokens", jn(4_000L)),
+        ("output_tokens", jn(500L)),
+      ])),
+    ]))
+  }
+  jo([
+    ("report_present", jb(true)),
+    ("report_valid_json", jb(true)),
+    ("report_text_has_eligible_code", jb(false)),
+    ("report", report),
+    ("coverage_present", jb(true)),
+    ("coverage_valid_json", jb(true)),
+    ("coverage", coverage),
+    ("rubric_present", jb(true)),
+    ("rubric_valid_json", jb(true)),
+    ("rubric", rubric),
+    ("rubric_exit_present", jb(true)),
+    ("rubric_exit", jn(0L)),
+    ("support_present", jb(true)),
+    ("support_lines_valid", jb(true)),
+    ("support_reports", Json::array(sup_lines)),
+    ("support_exit_present", jb(true)),
+    ("support_exit", jn(0L)),
+  ])
+}
+
+fn st_happy_inputs(prereg : Json) -> (Array[Json], Map[String, Json]) {
+  let rows : Array[Json] = []
+  let arts : Map[String, Json] = Map([])
+  let jm = jstr_or(jsub(prereg, "judge"), "model", "deepseek-chat")
+  for r in jarr(prereg, "runs") {
+    rows.push(st_make_row(r))
+    let rub = if jstr(r, "arm") == Some("deepseek_baseline") { 80.0 } else { 78.5 }
+    arts[jstr_or(r, "run_id", "")] = st_make_artifacts(jm, rub, 16L)
+  }
+  (rows, arts)
+}
+
+fn summary_has_gate_status(res : SummaryResult, gate_key : String, status : String) -> Bool {
+  let v = @json.parse(res.json_text) catch { _ => return false }
+  for g in jarr(v, "hard_gates") {
+    if jstr(g, "key") == Some(gate_key) && jstr(g, "status") == Some(status) {
+      return true
+    }
+  }
+  false
+}
+
+fn st_reject(manifest : Json, mutated : Json, sub : String, name : String, count : Array[Int], failures : Array[String]) -> Unit {
+  let errs = validate_prereg(mutated, manifest)
+  st_check(errs.length() > 0 && has_err_sub(errs, sub), name, count, failures)
+}
+
+
+
+fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failures : Array[String]) -> Unit {
+  st_check(validate_prereg(prereg, manifest).length() == 0, "real pre-reg passes validate_prereg", count, failures)
+
+  // Budget arithmetic cross-check
+  let mut gen_sum = 0L
+  let mut judge_sum = 0L
+  for r in jarr(prereg, "runs") {
+    gen_sum = gen_sum + jint(r, "max_tokens").unwrap_or(0L)
+    judge_sum = judge_sum + jint(r, "rubric_max_tokens").unwrap_or(0L) + jint(r, "support_max_tokens").unwrap_or(0L)
+  }
+  st_check(gen_sum == 1_260_000L, "generation cap sum = 1,260,000", count, failures)
+  st_check(judge_sum == 700_000L, "judge cap sum = 700,000", count, failures)
+  st_check(gen_sum + judge_sum == 1_960_000L && jint(jsub(prereg, "session_budget"), "planned_process_cap_sum_tokens") == Some(1_960_000L), "planned process cap sum = 1,960,000", count, failures)
+
+  // Negative pre-reg mutations
+  st_reject(manifest, st_mut(prereg, ["session_budget", "planned_process_cap_sum_tokens"], jn(1_960_001L)), "planned_process_cap_sum_tokens must equal computed sum", "reject inconsistent planned cap sum", count, failures)
+
+  let mut over_cap = deep_copy_json(prereg)
+  for r in jarr(prereg, "runs") {
+    over_cap = st_mut_run_field(over_cap, jstr_or(r, "run_id", ""), "max_tokens", jn(1_000_000L))
+  }
+  over_cap = st_mut(over_cap, ["session_budget", "planned_process_cap_sum_tokens"], jn(4_700_000L))
+  st_reject(manifest, over_cap, "must be <= hard_cap_total_tokens", "reject process cap sum > 2M hard cap", count, failures)
+
+  st_reject(manifest, st_mut_repo_field(prereg, "S", "commit", "0000000000000000000000000000000000000000"), "repo pin/commit for S must equal L4 manifest", "reject S commit drift from L4 manifest", count, failures)
+  st_reject(manifest, st_mut(prereg, ["generation_common", "no_cache"], jb(false)), "generation_common must fix", "reject no_cache=false", count, failures)
+  st_reject(manifest, st_mut(prereg, ["generation_common", "cache"], js("enabled")), "generation_common must fix", "reject cache enabled", count, failures)
+  st_reject(manifest, st_mut(prereg, ["generation_common", "concurrency"], jn(2L)), "generation_common must fix", "reject concurrency=2", count, failures)
+  st_reject(manifest, st_mut(prereg, ["generation_common", "source_links"], js("relative")), "generation_common must fix", "reject source_links relative", count, failures)
+  st_reject(manifest, st_mut(prereg, ["generation_common", "min_source_citation_ratio_bps"], jn(5_999L)), "min_source_citation_ratio_bps must be >= 6000", "reject citation ratio threshold below 6000 bps", count, failures)
+  st_reject(manifest, st_mut(prereg, ["checkout_policy", "allow_implicit_clone"], jb(true)), "checkout_policy must forbid implicit clone", "reject implicit clone", count, failures)
+
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_s_deepseek_baseline", "rubric_max_tokens", jn(0L)), "must be positive (>0)", "reject rubric_max_tokens=0", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "support_max_tokens", jn(-1L)), "must be positive (>0)", "reject support_max_tokens=-1", count, failures)
+  st_reject(manifest, st_mut(prereg, ["authorization", "authorized_by_this_document"], jb(true)), "authorized_by_this_document must be false", "reject self-authorizing pre-reg flag", count, failures)
+  st_reject(manifest, st_mut(prereg, ["authorization", "status"], js("authorized")), "authorization.status must stay", "reject authorization.status=authorized", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_s_glm_low", "token_env", js("sk-abc")), "run arm model/base_url/token_env mismatch", "reject lowercase secret-like token_env value", count, failures)
+  st_reject(manifest, st_mut(prereg, ["judge", "token_env"], js("sk-secret")), "judge config must pin", "reject judge token_env holding secret value", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_s_deepseek_baseline", "base_url", js("https://user:pw@api.deepseek.com")), "run arm model/base_url/token_env mismatch", "reject base_url containing userinfo credentials", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "base_url", js("http://ark.cn-beijing.volces.com/api/coding/v3")), "run arm model/base_url/token_env mismatch", "reject non-https base_url", count, failures)
+
+  // Observational key overlapping hard gate key
+  let obs_overlap = deep_copy_json(prereg)
+  match obs_overlap {
+    Json::Object(m) => {
+      let arr = jarr(obs_overlap, "observational_or_stretch").copy()
+      arr.push(jo([("key", js("not_cost_capped")), ("description", js("overlap"))]))
+      m["observational_or_stretch"] = Json::array(arr)
+    }
+    _ => ()
+  }
+  st_reject(manifest, obs_overlap, "observational metric key overlaps", "reject observational key overlapping hard gate", count, failures)
+
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_s_glm_low", "label", js("retest021_s_deepseek_baseline")), "run_id and label must be equal non-empty unique strings", "reject duplicate label", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_s_glm_low", "label", js("different_label")), "run_id and label must be equal non-empty unique strings", "reject label != run_id", count, failures)
+  st_reject(manifest, st_mut_pair_field(prereg, "S", "baseline_label", js("retest021_s_glm_low")), "non-inferiority pair for S must map", "reject non-inferiority baseline pointing at GLM arm", count, failures)
+  st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "min_accepted_pages", jn(9L)), "run min_accepted_pages must equal L4 pages_min", "reject M min_accepted_pages != L4 pages_min", count, failures)
+  st_reject(manifest, st_mut(prereg, ["judge", "rubric_score_min"], Json::number(69.0)), "judge.rubric_score_min must equal L4", "reject rubric_score_min != L4 threshold", count, failures)
+
+  // Direct pure gate checks: attempt_monotonic_gate
+  st_check(attempt_monotonic_gate([]).status == "unverified", "empty attempts -> unverified", count, failures)
+  st_check(attempt_monotonic_gate([
+    jo([("page", js("a")), ("attempt", jn(2L)), ("cache", js("miss"))]),
+    jo([("page", js("a")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+    jo([("page", js("a")), ("attempt", jn(0L)), ("cache", js("hit"))]),
+  ]).status == "pass", "attempts 2,1 sorted + cache hit 0 -> pass", count, failures)
+  st_check(attempt_monotonic_gate([
+    jo([("page", js("a")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+    jo([("page", js("a")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+  ]).status == "fail", "Phase 2 repeated attempt=1 compact retry -> fail", count, failures)
+  st_check(attempt_monotonic_gate([
+    jo([("page", js("a")), ("attempt", jn(1L)), ("cache", js("hit"))]),
+  ]).status == "fail", "cache hit with attempt=1 -> fail", count, failures)
+  st_check(attempt_monotonic_gate([
+    jo([("page", js("a")), ("attempt", jn(0L)), ("cache", js("miss"))]),
+  ]).status == "fail", "non-cache attempt=0 -> fail", count, failures)
+
+  // Direct session budget gate checks
+  st_check(eval_session_budget_gate([Some(1_900_000L)], [Some(50_000L)], 2_000_000L).status == "pass", "session budget 1.95M <= 2M -> pass", count, failures)
+  st_check(eval_session_budget_gate([Some(1_990_000L)], [Some(50_000L)], 2_000_000L).status == "fail", "session budget 2.04M > 2M -> fail", count, failures)
+  st_check(eval_session_budget_gate([Some(1_900_000L), None], [Some(10_000L)], 2_000_000L).status == "unverified", "session budget missing stream <= cap -> unverified", count, failures)
+  st_check(eval_session_budget_gate([Some(2_100_000L), None], [], 2_000_000L).status == "fail", "session budget known partial already > cap -> fail", count, failures)
+
+  // Summary scenarios
+  let (rows0, arts0) = st_happy_inputs(prereg)
+  let happy = build_summary(prereg, rows0, arts0)
+  st_check(happy.all_passed && !happy.any_fail && !happy.any_unverified && happy.exit_code == 0, "happy path all hard gates pass exit 0 (with calibration passed=false)", count, failures)
+  let happy_j = @json.parse(happy.json_text) catch { _ => Json::null() }
+  let mut saw_false_obs = false
+  let mut cost_null = false
+  for o in jarr(happy_j, "observational_or_stretch") {
+    match jget(o, "met") {
+      Some(Json::False) => saw_false_obs = true
+      _ => ()
+    }
+    if jstr(o, "key").unwrap_or("").has_suffix(":cost_usd") && is_null_json(jget(o, "value")) {
+      cost_null = true
+    }
+  }
+  st_check(saw_false_obs && cost_null, "happy path observational met=false and cost_usd=null do not affect hard pass", count, failures)
+  let (rows_h2, arts_h2) = st_happy_inputs(prereg)
+  let happy2 = build_summary(prereg, rows_h2, arts_h2)
+  st_check(happy.json_text == happy2.json_text && happy.md_text == happy2.md_text, "summary byte-identical deterministic across runs", count, failures)
+
+  // Observational failures do not change exit code
+  let rows_obs : Array[Json] = []
+  for r in rows0 {
+    rows_obs.push(st_mut(st_mut(r, ["validation", "strict_validate_exit"], jn(6L)), ["performance", "total_elapsed_ms"], jn(9_999_999L)))
+  }
+  let obs_res = build_summary(prereg, rows_obs, arts0)
+  st_check(obs_res.all_passed && obs_res.exit_code == 0, "strict_validate_exit=6 and huge elapsed only observational", count, failures)
+
+  // Missing ledger row -> unverified (exit 4)
+  let label0 = jstr_or(jarr(prereg, "runs")[0], "label", "")
+  let rows_missing : Array[Json] = []
+  for r in rows0 {
+    if jstr(r, "label") != Some(label0) {
+      rows_missing.push(r)
+    }
+  }
+  let missing_res = build_summary(prereg, rows_missing, arts0)
+  let rid0 = jstr_or(jarr(prereg, "runs")[0], "run_id", "")
+  st_check(missing_res.exit_code == 4 && !missing_res.any_fail && !missing_res.all_passed && summary_has_gate_status(missing_res, rid0 + "/ledger_single_row_per_label", "unverified"), "missing ledger row -> unverified exit 4", count, failures)
+
+  // Duplicate ledger row -> fail (exit 3)
+  let rows_dup = rows0.copy()
+  rows_dup.push(rows0[0])
+  let dup_res = build_summary(prereg, rows_dup, arts0)
+  st_check(dup_res.exit_code == 3 && summary_has_gate_status(dup_res, rid0 + "/ledger_single_row_per_label", "fail"), "duplicate ledger label -> fail exit 3", count, failures)
+
+  // cost_capped=true -> fail
+  let rows_cc = rows0.copy()
+  rows_cc[1] = st_mut(rows_cc[1], ["run", "cost_capped"], jb(true))
+  let cc_res = build_summary(prereg, rows_cc, arts0)
+  st_check(cc_res.exit_code == 3 && summary_has_gate_status(cc_res, jstr_or(jarr(prereg, "runs")[1], "run_id", "") + "/not_cost_capped", "fail"), "cost_capped=true -> not_cost_capped fail", count, failures)
+
+  // Ledger config / token / citation failures
+  let rows_cfg = rows0.copy()
+  rows_cfg[0] = st_mut(rows_cfg[0], ["configuration", "cache"], js("enabled"))
+  st_check(build_summary(prereg, rows_cfg, arts0).exit_code == 3, "cache enabled in ledger row -> fail", count, failures)
+  let rows_tok = rows0.copy()
+  rows_tok[0] = st_mut(rows_tok[0], ["usage", "usage_accounting", "committed_tokens"], jn(300_001L))
+  st_check(build_summary(prereg, rows_tok, arts0).exit_code == 3, "committed_tokens > max_tokens -> fail", count, failures)
+  let rows_cit = rows0.copy()
+  rows_cit[0] = st_mut(rows_cit[0], ["quality", "citation_quality", "valid_citation_rate_bps"], jn(9_999L))
+  st_check(build_summary(prereg, rows_cit, arts0).exit_code == 3, "valid_citation_rate_bps < 10000 -> fail", count, failures)
+  let rows_pv = rows0.copy()
+  rows_pv[0] = st_mut(rows_pv[0], ["validation", "plain_validate_exit"], jn(1L))
+  st_check(build_summary(prereg, rows_pv, arts0).exit_code == 3, "plain_validate_exit != 0 -> fail", count, failures)
+  let rows_attempt = rows0.copy()
+  rows_attempt[0] = st_mut(rows_attempt[0], ["attempts"], Json::array([
+    jo([("page", js("x")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+    jo([("page", js("x")), ("attempt", jn(1L)), ("cache", js("miss"))]),
+  ]))
+  st_check(summary_has_gate_status(build_summary(prereg, rows_attempt, arts0), rid0 + "/attempt_monotonic_per_page", "fail"), "summary catches repeated attempt=1 per page", count, failures)
+}
+
+
+fn st_art(arts : Map[String, Json], rid : String) -> Json {
+  match arts.get(rid) {
+    Some(a) => a
+    None => empty_artifacts()
+  }
+}
+
+fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[String]) -> Unit {
+  let (rows, arts) = st_happy_inputs(prereg)
+  let runs = jarr(prereg, "runs")
+  let jm = jstr_or(jsub(prereg, "judge"), "model", "deepseek-chat")
+  let rid0 = jstr_or(runs[0], "run_id", "")
+  let rid_s_glm = jstr_or(runs[1], "run_id", "")
+  let rid_m_glm = jstr_or(runs[3], "run_id", "")
+
+  // Coverage / T4 denominators
+  let a1 = arts.copy()
+  a1[rid0] = st_mut(a1[rid0], ["coverage_present"], jb(false))
+  let r_cov_missing = build_summary(prereg, rows, a1)
+  st_check(r_cov_missing.exit_code == 4 && !r_cov_missing.any_fail && summary_has_gate_status(r_cov_missing, rid0 + "/t4_coverage_denominators", "unverified"), "missing coverage.json -> t4 gate unverified exit 4", count, failures)
+
+  let a2 = arts.copy()
+  a2[rid0] = st_mut(a2[rid0], ["coverage", "graph_analyzed_code_ratio_bps"], jn(9_999L))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a2), rid0 + "/t4_coverage_denominators", "fail"), "wrong graph_analyzed_code_ratio_bps -> fail", count, failures)
+
+  let a3 = arts.copy()
+  a3[rid0] = st_mut(st_art(a3, rid0), ["coverage", "eligible_supported_code"], jn(90L))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a3), rid0 + "/t4_coverage_denominators", "fail"), "eligible_supported_code > eligible_code -> fail", count, failures)
+
+  let a4 = arts.copy()
+  a4[rid0] = st_mut(a4[rid0], ["report_text_has_eligible_code"], jb(true))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a4), rid0 + "/t4_coverage_denominators", "fail"), "report.json containing eligible_code -> fail (hash boundary)", count, failures)
+
+  let a5 = arts.copy()
+  a5[rid0] = st_mut(a5[rid0], ["report", "coverage", "graph_analyzed"], jn(59L))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a5), rid0 + "/t4_coverage_denominators", "fail"), "report.coverage.graph_analyzed disagreeing with coverage.json -> fail", count, failures)
+
+  // Rubric judge gates
+  let a6 = arts.copy()
+  a6[rid0] = st_mut(a6[rid0], ["rubric_present"], jb(false))
+  let r_rub_missing = build_summary(prereg, rows, a6)
+  st_check(r_rub_missing.exit_code == 4 && summary_has_gate_status(r_rub_missing, rid0 + "/judge_rubric_measured", "unverified"), "missing rubric.json -> judge_rubric_measured unverified", count, failures)
+
+  let a7 = arts.copy()
+  a7[rid0] = st_mut(st_mut(a7[rid0], ["rubric", "status"], js("calibrated_offline")), ["rubric", "passed"], jb(true))
+  let r_cal = build_summary(prereg, rows, a7)
+  st_check(r_cal.exit_code == 3 && summary_has_gate_status(r_cal, rid0 + "/judge_rubric_measured", "fail"), "non measured_live status even with passed=true -> fail", count, failures)
+
+  let a8 = arts.copy()
+  a8[rid0] = st_mut(a8[rid0], ["rubric", "aggregate_score"], Json::null())
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a8), rid0 + "/judge_rubric_measured", "fail"), "aggregate_score null -> fail not unverified", count, failures)
+
+  let a9 = arts.copy()
+  a9[rid0] = st_mut(a9[rid0], ["rubric_exit"], jn(2L))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a9), rid0 + "/judge_rubric_measured", "fail"), "rubric.exit_code != 0 -> fail", count, failures)
+
+  let a10 = arts.copy()
+  a10[rid0] = st_mut(a10[rid0], ["rubric", "aggregate_score"], Json::number(65.0))
+  let r_floor = build_summary(prereg, rows, a10)
+  st_check(r_floor.exit_code == 3 && summary_has_gate_status(r_floor, rid0 + "/judge_rubric_measured", "pass") && summary_has_gate_status(r_floor, rid0 + "/judge_rubric_score_floor", "fail"), "score 65 measured pass but floor fail", count, failures)
+
+  let a11 = arts.copy()
+  a11[rid0] = st_mut(a11[rid0], ["rubric", "judge_usage"], jo([("input_tokens", jn(130_001L)), ("output_tokens", jn(0L))]))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, a11), rid0 + "/judge_rubric_measured", "fail"), "rubric judge tokens over rubric_max_tokens -> fail", count, failures)
+
+  // Support judge gates
+  let b1 = arts.copy()
+  b1[rid0] = st_mut(b1[rid0], ["support_present"], jb(false))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, b1), rid0 + "/judge_support_measured", "unverified"), "missing support.json -> judge_support_measured unverified", count, failures)
+
+  let b2 = arts.copy()
+  b2[rid0] = st_mut(b2[rid0], ["support_lines_valid"], jb(false))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, b2), rid0 + "/judge_support_measured", "fail"), "malformed support NDJSON line -> fail", count, failures)
+
+  let b3 = arts.copy()
+  b3[rid0] = st_mut(b3[rid0], ["support_exit"], jn(1L))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, b3), rid0 + "/judge_support_measured", "fail"), "support.exit_code != 0 -> fail", count, failures)
+
+  let b4 = arts.copy()
+  b4[rid0] = st_mut(b4[rid0], ["support_reports"], Json::array([jarr(st_art(a3, rid0), "support_reports")[0], jarr(st_art(a3, rid0), "support_reports")[1]]))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, b4), rid0 + "/judge_support_measured", "fail"), "support line count < min_judged_support_pages -> fail", count, failures)
+
+  // Fingerprint consistency
+  let f1 = arts.copy()
+  f1[rid_m_glm] = st_mut(f1[rid_m_glm], ["rubric", "judge_fingerprint"], js("fp-rubric-drift"))
+  let rf1 = build_summary(prereg, rows, f1)
+  st_check(rf1.exit_code == 3 && summary_has_gate_status(rf1, "session/rubric_fingerprints_consistent", "fail"), "rubric judge_fingerprint drift -> session gate fail", count, failures)
+
+  let f2 = arts.copy()
+  f2[rid0] = st_mut(st_art(f2, rid0), ["support", "nonexistent"], js("x"))
+  let mut f2s = jarr(st_art(f2, rid0), "support_reports")
+  f2s = f2s.copy()
+  f2s[0] = st_mut(f2s[0], ["judge_fingerprint"], js("fp-sup-drift"))
+  f2[rid0] = st_mut(st_art(f2, rid0), ["support_reports"], Json::array(f2s))
+  st_check(summary_has_gate_status(build_summary(prereg, rows, f2), "session/support_fingerprints_consistent", "fail"), "support judge_fingerprint drift -> session gate fail", count, failures)
+
+  // Non-inferiority pairs (margins independent of absolute 70 floor)
+  let n1 = arts.copy()
+  n1[rid_s_glm] = st_make_artifacts(jm, 74.0, 16L)
+  let rn1 = build_summary(prereg, rows, n1)
+  st_check(rn1.exit_code == 3 && summary_has_gate_status(rn1, "session/S_rubric_non_inferiority", "fail") && summary_has_gate_status(rn1, "session/M_rubric_non_inferiority", "pass") && summary_has_gate_status(rn1, rid_s_glm + "/judge_rubric_score_floor", "pass"), "GLM rubric drop > 5.0 triggers S non-inferiority fail only", count, failures)
+
+  let n2 = arts.copy()
+  n2[rid_m_glm] = st_make_artifacts(jm, 78.5, 8L)
+  let rn2 = build_summary(prereg, rows, n2)
+  st_check(rn2.exit_code == 3 && summary_has_gate_status(rn2, "session/M_support_non_inferiority", "fail") && summary_has_gate_status(rn2, "session/S_support_non_inferiority", "pass"), "GLM support rate drop > 0.05 triggers M support non-inferiority fail only", count, failures)
+
+  // Session budget over hard cap through synthetic totals
+  let over_rows = rows.copy()
+  for i in 0..<over_rows.length() {
+    over_rows[i] = st_mut(over_rows[i], ["usage", "usage_accounting", "committed_tokens"], jn(500_000L))
+  }
+  // Note: 4*500k = 2M generation tokens alone -> plus 200k judge tokens -> > 2M, though per-run cap 300k/330k fails too.
+  let ro = build_summary(prereg, over_rows, arts)
+  st_check(summary_has_gate_status(ro, "session/session_token_budget_within_hard_cap", "fail"), "session total > 2M fails session_token_budget_within_hard_cap", count, failures)
+}
+
+async fn st_disk_tests(tmp : String, prereg : Json, manifest : Json, count : Array[Int], failures : Array[String]) -> Unit {
+  let runs_root = tmp + "/runs"
+  let ledger_path = tmp + "/ledger.jsonl"
+  let (rows, arts) = st_happy_inputs(prereg)
+  let ledger_lines : Array[String] = []
+  for r in rows {
+    ledger_lines.push(r.stringify())
+  }
+  @fs.write_text(ledger_path, ledger_lines.join("\n") + "\n")
+
+  for r in jarr(prereg, "runs") {
+    let rid = jstr_or(r, "run_id", "")
+    let rdir = runs_root + "/" + rid
+    @fs.mkdir(rdir + "/wiki", recursive=true, allow_existing=true)
+    @fs.mkdir(rdir + "/judge", recursive=true, allow_existing=true)
+    let art = match arts.get(rid) {
+      Some(a) => a
+      None => empty_artifacts()
+    }
+    @fs.write_text(rdir + "/wiki/report.json", jsub(art, "report").stringify())
+    @fs.write_text(rdir + "/wiki/coverage.json", jsub(art, "coverage").stringify())
+    @fs.write_text(rdir + "/judge/rubric.json", jsub(art, "rubric").stringify())
+    @fs.write_text(rdir + "/judge/rubric.exit_code", "0\n")
+    let s_lines : Array[String] = []
+    for sl in jarr(art, "support_reports") {
+      s_lines.push(sl.stringify())
+    }
+    @fs.write_text(rdir + "/judge/support.json", s_lines.join("\n") + "\n")
+    @fs.write_text(rdir + "/judge/support.exit_code", "0\n")
+  }
+
+  let d1 = summarize_from_disk(prereg, runs_root, ledger_path)
+  let d2 = summarize_from_disk(prereg, runs_root, ledger_path)
+  match (d1, d2) {
+    (Ok(s1), Ok(s2)) => {
+      st_check(s1.all_passed && s1.exit_code == 0, "summarize_from_disk happy fixture passes all hard gates", count, failures)
+      st_check(s1.json_text == s2.json_text && s1.md_text == s2.md_text, "summarize_from_disk twice byte-identical", count, failures)
+    }
+    _ => st_check(false, "summarize_from_disk returned Err on happy fixture", count, failures)
+  }
+
+  // Empty run dir -> unverified exit 4, never fail or pass
+  let empty_root = tmp + "/empty_runs"
+  @fs.mkdir(empty_root, recursive=true, allow_existing=true)
+  match summarize_from_disk(prereg, empty_root, ledger_path) {
+    Ok(s) => st_check(!s.all_passed && s.exit_code == 4 && !s.any_fail, "summarize_from_disk empty artifacts -> unverified exit 4", count, failures)
+    Err(_) => st_check(false, "summarize_from_disk empty artifacts should not Err", count, failures)
+  }
+
+  // Corrupt ledger line -> Err (usage/data error path)
+  let bad_ledger = tmp + "/bad_ledger.jsonl"
+  @fs.write_text(bad_ledger, "{not-json}\n")
+  match summarize_from_disk(prereg, runs_root, bad_ledger) {
+    Err(_) => st_check(true, "corrupt ledger line returns Err", count, failures)
+    Ok(_) => st_check(false, "corrupt ledger line must not return Ok", count, failures)
+  }
+
+  // Plan manifest & operator script determinism and safety
+  let pm1 = build_plan_manifest(prereg, manifest, "$RUNS_ROOT", "mw", "$S_DIR", "$M_DIR", default_ledger_path)
+  let pm2 = build_plan_manifest(prereg, manifest, "$RUNS_ROOT", "mw", "$S_DIR", "$M_DIR", default_ledger_path)
+  st_check(pm1.stringify() == pm2.stringify() && jstr(pm1, "schema") == Some("moonwiki-retest-plan@1") && jarr(pm1, "steps").length() == 24, "plan manifest deterministic with 24 steps", count, failures)
+  let plan_dir = tmp + "/plan"
+  @fs.mkdir(plan_dir, recursive=true, allow_existing=true)
+  @fs.write_text(plan_dir + "/plan_manifest.json", pm1.stringify(indent=2) + "\n")
+  let script = build_operator_script(prereg, "", "mw", default_ledger_path, "", "")
+  @fs.write_text(plan_dir + "/operator_commands.sh", script)
+  let back_script = @fs.read_text(plan_dir + "/operator_commands.sh")
+  let back_pm = @fs.read_text(plan_dir + "/plan_manifest.json")
+  st_check(back_script == script && back_pm == pm1.stringify(indent=2) + "\n", "plan files written and read back identically", count, failures)
+  st_check(
+    script.contains("--no-cache") &&
+    script.contains("--concurrency 1") &&
+    script.contains("--max-tokens 300000") &&
+    script.contains("DEEPSEEK_API_KEY") &&
+    script.contains("judge/rubric.exit_code") &&
+    script.contains("record_model_run.mbtx") &&
+    script.contains("--reasoning-effort low") &&
+    script.contains("--max-tokens-cap 330000") &&
+    script.contains("--source-links none"),
+    "operator script template contains fixed flags, judge sidecars and ledger recorder",
+    count,
+    failures,
+  )
+  st_check(
+    !script.contains("DEEPSEEK_API_KEY=") &&
+    !script.contains("ARK_API_KEY=") &&
+    !script.contains("sk-") &&
+    !script.contains("Bearer "),
+    "operator script never embeds credential assignments or key literals",
+    count,
+    failures,
+  )
+
+  // run_preflight offline behavior: nonexistent checkouts -> ok=false, never spawns model commands
+  let (pf_json, pf_ok) = run_preflight(prereg, manifest, tmp + "/no_s", tmp + "/no_m", tmp + "/pf_runs", "mw", ledger_path)
+  st_check(!pf_ok && jbool(pf_json, "ok") == Some(false) && jbool(pf_json, "executes_model_or_network") == Some(false), "run_preflight missing checkouts fails closed offline", count, failures)
+}
+
+async fn run_self_test() -> Unit {
+  let count : Array[Int] = [0]
+  let failures : Array[String] = []
+  let (prereg, manifest) = load_spec_files(default_prereg_path, default_manifest_path)
+  run_self_test_pure(prereg, manifest, count, failures)
+  run_self_test_gates(prereg, count, failures)
+  let tmp = norm_path(@fs.tmpdir(prefix="mw-retest021-st"))
+  try {
+    st_disk_tests(tmp, prereg, manifest, count, failures)
+  } catch {
+    e => failures.push("disk self-test raised error: " + e.to_string())
+  }
+  @fs.remove(tmp, recursive=true, allow_missing=true) catch {
+    _ => failures.push("failed to clean temporary directory " + tmp)
+  }
+  if failures.length() > 0 {
+    for f in failures {
+      eprintln("[self-test FAIL] " + f)
+    }
+    eprintln("retest 0.2.1 self-test FAILED: " + failures.length().to_string() + " failed of " + count[0].to_string() + " checks")
+    @env.exit(1)
+  }
+  println("[PASS] retest 0.2.1 offline self-test (" + count[0].to_string() + " checks)")
+}
+
+async fn load_spec_files(prereg_path : String, manifest_path : String) -> (Json, Json) {
+  let ptext = match read_text_opt(prereg_path) {
+    Some(t) => t
+    None => {
+      eprintln("cannot read pre-reg file: " + prereg_path)
+      @env.exit(2)
+      ""
+    }
+  }
+  let mtext = match read_text_opt(manifest_path) {
+    Some(t) => t
+    None => {
+      eprintln("cannot read L4 manifest file: " + manifest_path)
+      @env.exit(2)
+      ""
+    }
+  }
+  let pj : Json = try {
+    @json.parse(ptext)
+  } catch {
+    _ => {
+      eprintln("pre-reg file is not valid JSON: " + prereg_path)
+      @env.exit(2)
+      Json::null()
+    }
+  }
+  let mj : Json = try {
+    @json.parse(mtext)
+  } catch {
+    _ => {
+      eprintln("L4 manifest file is not valid JSON: " + manifest_path)
+      @env.exit(2)
+      Json::null()
+    }
+  }
+  (pj, mj)
+}
+
+fn usage_text() -> String {
+  "usage: moon run scripts/retest_021.mbtx -- [--self-test | --plan | --preflight | --summarize] [--prereg PATH] [--manifest PATH] [--ledger PATH] [--runs-root DIR] [--s-dir DIR] [--m-dir DIR] [--mw PATH] [--out DIR]"
+}
+
+async fn main {
+  let raw = @env.args()
+  let args : Array[String] = []
+  let start = if raw.length() > 0 && !raw[0].has_prefix("--") { 1 } else { 0 }
+  for i in start..<raw.length() {
+    if raw[i] != "--" {
+      args.push(raw[i])
+    }
+  }
+
+  let mut mode = "plan"
+  let mut mode_explicit = false
+  let mut prereg_path = default_prereg_path
+  let mut manifest_path = default_manifest_path
+  let mut ledger_path = default_ledger_path
+  let mut out_dir = ""
+  let mut runs_root = ""
+  let mut s_dir = ""
+  let mut m_dir = ""
+  let mut mw_path = "mw"
+  let mut usage_err = ""
+
+  let mut i = 0
+  while i < args.length() && usage_err.length() == 0 {
+    let a = args[i]
+    if a == "--self-test" || a == "--plan" || a == "--dry-run" || a == "--preflight" || a == "--summarize" || a == "--help" || a == "-h" {
+      let m = if a == "--self-test" { "self-test" } else if a == "--plan" || a == "--dry-run" { "plan" } else if a == "--preflight" { "preflight" } else if a == "--summarize" { "summarize" } else { "help" }
+      if mode_explicit && mode != m {
+        usage_err = "conflicting mode flags: " + mode + " vs " + m
+      } else {
+        mode = m
+        mode_explicit = true
+      }
+      i = i + 1
+    } else if a == "--prereg" || a == "--manifest" || a == "--ledger" || a == "--out" || a == "--runs-root" || a == "--s-dir" || a == "--m-dir" || a == "--mw" {
+      if i + 1 >= args.length() {
+        usage_err = "missing value for " + a
+      } else {
+        let v = args[i + 1]
+        if a == "--prereg" {
+          prereg_path = v
+        } else if a == "--manifest" {
+          manifest_path = v
+        } else if a == "--ledger" {
+          ledger_path = v
+        } else if a == "--out" {
+          out_dir = v
+        } else if a == "--runs-root" {
+          runs_root = v
+        } else if a == "--s-dir" {
+          s_dir = v
+        } else if a == "--m-dir" {
+          m_dir = v
+        } else {
+          mw_path = v
+        }
+        i = i + 2
+      }
+    } else {
+      usage_err = "unknown argument: " + a
+    }
+  }
+
+  if usage_err.length() > 0 {
+    eprintln(usage_err)
+    eprintln(usage_text())
+    @env.exit(2)
+    return
+  }
+  if mode == "help" {
+    println(usage_text())
+    return
+  }
+  if mode == "self-test" {
+    run_self_test()
+    return
+  }
+
+  let (prereg, manifest) = load_spec_files(prereg_path, manifest_path)
+  let spec_errors = validate_prereg(prereg, manifest)
+  if spec_errors.length() > 0 {
+    for e in spec_errors {
+      eprintln("pre-reg validation error: " + e)
+    }
+    @env.exit(2)
+    return
+  }
+
+  if mode == "plan" {
+    let rr_in = if runs_root.length() == 0 { "$RUNS_ROOT" } else { runs_root }
+    let sd_in = if s_dir.length() == 0 { "$S_DIR" } else { s_dir }
+    let md_in = if m_dir.length() == 0 { "$M_DIR" } else { m_dir }
+    let pm = build_plan_manifest(prereg, manifest, rr_in, mw_path, sd_in, md_in, ledger_path)
+    let script = build_operator_script(prereg, runs_root, mw_path, ledger_path, s_dir, m_dir)
+    if out_dir.length() > 0 {
+      @fs.mkdir(out_dir, recursive=true, allow_existing=true)
+      @fs.write_text(out_dir + "/plan_manifest.json", pm.stringify(indent=2) + "\n")
+      @fs.write_text(out_dir + "/operator_commands.sh", script)
+      eprintln("wrote " + out_dir + "/plan_manifest.json and operator_commands.sh (TEMPLATE ONLY, not executed)")
+    }
+    println(pm.stringify(indent=2))
+    return
+  }
+
+  if mode == "preflight" {
+    if runs_root.length() == 0 {
+      eprintln("--preflight requires --runs-root <absolute-dir>")
+      @env.exit(2)
+      return
+    }
+    let (pf_json, ok) = run_preflight(prereg, manifest, s_dir, m_dir, runs_root, mw_path, ledger_path)
+    println(pf_json.stringify(indent=2))
+    if !ok {
+      @env.exit(2)
+    }
+    return
+  }
+
+  // summarize
+  if runs_root.length() == 0 {
+    eprintln("--summarize requires --runs-root <dir>")
+    @env.exit(2)
+    return
+  }
+  let sum_res = match summarize_from_disk(prereg, runs_root, ledger_path) {
+    Ok(s) => s
+    Err(e) => {
+      eprintln("summarize error: " + e)
+      @env.exit(2)
+      return
+    }
+  }
+  let target_dir = if out_dir.length() > 0 { out_dir } else { runs_root }
+  @fs.mkdir(target_dir, recursive=true, allow_existing=true)
+  @fs.write_text(target_dir + "/summary.json", sum_res.json_text)
+  @fs.write_text(target_dir + "/summary.md", sum_res.md_text)
+  println(
+    jo([
+      ("all_hard_gates_passed", jb(sum_res.all_passed)),
+      ("any_fail", jb(sum_res.any_fail)),
+      ("any_unverified", jb(sum_res.any_unverified)),
+      ("exit_code", jn(sum_res.exit_code.to_int64())),
+      ("prereg_fingerprint", js(fingerprint_text(prereg.stringify()))),
+    ]).stringify(),
+  )
+  @env.exit(sum_res.exit_code)
+}

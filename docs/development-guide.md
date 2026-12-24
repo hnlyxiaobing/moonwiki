@@ -11,7 +11,7 @@
   moon run scripts/gate.mbtx                  # 可加 --json；Windows 先设独立外部 TEMP
   moon run scripts/gate.mbtx --coverage-max N # 可选 uncovered 上限棘轮
   ```
-  门禁顺序：版本同步（`moon.mod.version`==`src/cli/commands.mbt` 的 `CLI_VERSION`）→ `moon fmt --check`（必须项目级、不带路径）→ `moon check --deny-warn` → `moon test` → `scripts/audit_deps.mbtx --root .` 与 `--self-test` → `moon run src/eval --mode bench` → 可选覆盖率。CI 只额外做 native build 验证。
+  门禁顺序：版本同步（`moon.mod.version`==`src/cli/commands.mbt` 的 `CLI_VERSION`）→ `moon fmt --check`（必须项目级、不带路径）→ `moon check --deny-warn` → `moon test` → `scripts/audit_deps.mbtx --root .` 与 `--self-test` → `scripts/retest_021.mbtx --self-test` → `moon run src/eval --mode bench` → 可选覆盖率。CI 只额外做 native build 验证。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放仓库 `_build`）：`$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"; $env:TMP = $env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null`。不要并发 `moon`（`_build` 锁）；`moon test --target native` 可复验 native。
 - 其他离线工具：`moon run scripts/audit_deps.mbtx --self-test`、`moon run src/eval --mode generator-ab`、`--mode deterministic-shadow --fixture <path>`、`--mode perf --fixture <path>`、`moon bench -p benchmarks --release`。
 

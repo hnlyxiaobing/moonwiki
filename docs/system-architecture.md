@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.22（受控基线，替代 v2.21） |
+| 文档版本 | v2.23（受控基线，替代 v2.22） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-25 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.22 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.23 |
 | 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v2.21；ADR-054 修复 support judge 证据窗口（v2 去重 + `excerpt_max_chars` 声明范围 [600,8000]）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据；ADR-059 记录 R3 真实复测 exit 3（58/59，唯一 fail 为 S GLM 1 页扣留）与自适应恢复改为每页 3 回合内最多两次定向修正，基线升至 v2.22） |
+| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v2.21；ADR-054 修复 support judge 证据窗口（v2 去重 + `excerpt_max_chars` 声明范围 [600,8000]）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据；ADR-059 记录 R3 真实复测 exit 3（58/59，唯一 fail 为 S GLM 1 页扣留）与自适应恢复改为每页 3 回合内最多两次定向修正，基线升至 v2.22；ADR-060 记录 R4 全过（59/59，1,085,525/2,000,000 tokens）与 0.2.1 发布，基线升至 v2.23） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -529,7 +529,7 @@ flowchart LR
 |---|---|---|---|
 | 质量 | CodeWikiBench 风格分 | 固定 rubric、judge、commit、配置；M 档 ≥70，报告中位数与方差 | 2026-12-23 真实 judge S/M/L 78.75/74.17/76.59（抽样 runs=3 方差 0）；人工抽样/repowiki 对比 `unverified` |
 | 引用 | 定位有效率 | 路径、行号、快照、证据 ID 均有效；目标 100% | 渲染引用审计已实现（4 类 `citation_*`） |
-| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；R2 S GLM support 0.9191 未过，离线定位为 600 字符截断（ADR-054），R3 `support-judge-v2` 复测非劣全过（S 0.9481 vs 0.9810、M 1.0 vs 0.9880，margin 0.05）；人工抽样未执行（`unverified`） |
+| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；R2 S GLM support 0.9191 未过，离线定位为 600 字符截断（ADR-054），R3 `support-judge-v2` 复测非劣全过（S 0.9481 vs 0.9810、M 1.0 vs 0.9880，margin 0.05）；R4 非劣全过（S 0.9516 vs 0.9882、M 0.9741 vs 0.9870）；人工抽样未执行（`unverified`） |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
 | 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed`、`graph_analyzed_ratio_bps` 以及 `coverage.json/md` 的 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 均已实现（ADR-048/051/053/057，Go/Python/Java/Vue SFC 符号解析子集已补，空源文件计入 graph；`eligible_code` 分母定义不变）；离线 deterministic 复验达标：pinia 98.85%、supabase-js 95.43%、typer 99.08%、etcd 94.13%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%；R3 真实模型 S 9885/M 9543 bps；L 真实模型与更多语言大仓仍 `unverified`（Phase 2 L 旧实测 9.34% 记录保留不改写） |
 | 覆盖 | 正文证据引用覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible；原定义不变） | 已输出（coverage.json + report.coverage）；按 ADR-042 不再承载 ≥90% 目标 |
@@ -556,7 +556,7 @@ flowchart LR
 
 - 变更 ≤5% 的 update ≤2 分钟；无变化按 §6.2 严格定义 0 次生成调用。
 - 每次发布候选执行：固定仓库/commit/干净或脏工作区/硬件/OS/网络/模型配置；与可运行基线使用同一代码快照和可比模型配置；冷/暖缓存分开，报告样本数/p50/p95/失败率/方差；核心链路相对门禁为“质量不下降前提下延迟和估算成本不劣于同口径基线中位数”；公开数据不足时结论为 `unverified`。
-- **当前状态**：2026-12-23 已完成授权 Phase 2 的 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL；严格目标多项未达（墙钟、M/L 页数、M strict validate、覆盖率、L exit 4），repowiki 同口径对比与人工抽样仍未执行，`project-status.md` §6 将其列为 `unverified`。2026-12-25 R3 S/M 四臂复测（ledger 80–83，1,052,091/2,000,000 tokens）`--summarize` exit 3、58/59 硬门过，唯一失败为 S GLM `packages/size-check` failed_pages=1（ADR-059 修复恢复策略，R4 待执行）；S/M rubric 与 support 非劣、源码占比、coverage（9885/9543 bps）与 `cost_capped=false` 均过，S GLM 墙钟 440.8s 超 120s 观察目标。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
+- **当前状态**：2026-12-23 已完成授权 Phase 2 的 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL；严格目标多项未达（墙钟、M/L 页数、M strict validate、覆盖率、L exit 4），repowiki 同口径对比与人工抽样仍未执行，`project-status.md` §6 将其列为 `unverified`。2026-12-25 R3 S/M 四臂复测（ledger 80–83，1,052,091/2,000,000 tokens）`--summarize` exit 3、58/59 硬门过，唯一失败为 S GLM `packages/size-check` failed_pages=1（ADR-059 修复恢复策略）；R4（ADR-059 后，ledger 84–87，1,085,525/2,000,000 tokens）`--summarize` exit 0、59/59 硬门全过并发布 0.2.1（ADR-060）；R3/R4 S/M rubric 与 support 非劣、源码占比、coverage（9885/9543 bps）与 `cost_capped=false` 均过，S GLM 墙钟 440.8/366.2s 超 120s 观察目标。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
 
 ### 8.4 分层测试
 

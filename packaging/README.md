@@ -1,6 +1,6 @@
 # 包管理与分发准备（Homebrew / Scoop / Winget / Marketplace / macOS 签名）
 
-本目录只做**仓库内准备与离线渲染**，不包含任何外部上架动作；发布、推 tag、向 tap/bucket/winget-pkgs/Marketplace 提交均需用户显式授权。
+本目录做**仓库内准备与离线渲染**；外部提交均需用户显式授权（2026-12-25 已获授权并完成 0.2.2 清单渲染与提交，结果见 §4；本机无 brew/scoop/winget 工具，实际安装验证未执行）。
 
 ## 1. 包管理器清单生成
 
@@ -56,7 +56,17 @@ python -I packaging/render_manifests.py \
 上架前必须完成的清单：
 
 1. **Publisher 与身份**：注册 VS Code Marketplace publisher（`package.json` 当前 `publisher: "moonwiki"` 为占位，若发布到个人或组织 publisher 需改为真实 publisher ID 并设置 `repository` 字段）；publisher 域名验证可消除扩展列表“未验证”警告；商标/名称 `MoonWiki` 需与既有扩展检索确认无冲突。
-2. **真实 Extension Host 验收**：当前只跑了离线 mock `vscode` 测试（22 项通过），尚未在真实 VS Code `Extension Development Host` 中运行（`unverified`）。上架前至少手工/自动化验证 5 命令、SecretStorage 持久化、`mw` 不在 PATH 时的报错提示、长任务取消与部分产物保留行为。
-3. **打包工具与打包审计**：安装官方 `@vscode/vsce` 后执行 `vsce ls`（确认不含测试/无关文件）、`vsce package --no-dependencies` 生成 `.vsix`；`package.json` 需补 `repository`、`icon`（PNG，≥128px，非 SVG）与 `CHANGELOG.md` 才能过 Marketplace 上架质量提示；建议同时补充 MIT `LICENSE` 文件。
+2. **真实 Extension Host 验收**：已在官方 VS Code 1.151.1 真实 Extension Host 中通过（2026-12-25，五命令、SecretStorage 跨重启持久化、`mw` 不在 PATH 报错、真实 `mw` 生成/更新、长任务取消与已有产物保留、NDJSON 逐行刷新；离线 mock 22/22 通过；见 `editors/vscode/README.md` 与 project-status §4）。上架前仍需完成 Marketplace 侧身份/打包审计。
+3. **打包工具与打包审计**：安装官方 `@vscode/vsce` 后执行 `vsce ls`（确认不含测试/无关文件）、`vsce package --no-dependencies` 生成 `.vsix`；`package.json` 需补 `repository`、`icon`（PNG，≥128px，非 SVG）与 `CHANGELOG.md` 才能过 Marketplace 上架质量提示；许可与仓库一致为 Apache-2.0（若单独声明 MIT 需同步补 LICENSE）。
 4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险；扩展随仓库 Apache-2.0 许可（若单独声明 MIT 需同步补 LICENSE 并避免与仓库/清单不一致）。
 5. **Open VSX 备选**：如面向 VSCodium/Cursor 用户，可同步评估 Open VSX Registry（Eclipse 账号 + 签署 Publisher Agreement）；同样需用户显式授权后才可发布。
+
+## 4. 0.2.2 实际分发记录（2026-12-25，ADR-062）
+
+- 输入：GitHub Release `v0.2.2`（run 51765277889）的 `SHA256SUMS`：macOS `32051f610404ff30d69d7e86d6d2beb0ef8266ee68ddf0677bc541736d1f26df`、Windows `d3cd4a9e81779dc9f8400c5803f3d17eb469309681ebed0c624f5fb6041dee0d`、Linux `49576376dcdaabacd81002916d574f9b76e7870866c273199ff110707d87306d`。
+- 离线渲染：`python -I packaging/render_manifests.py --version 0.2.2 --sha256sums ./SHA256SUMS --out-dir ./dist` 生成 5 清单（self-test OK，许可统一 `Apache-2.0`）。
+- 已提交（使用本机已有 GitHub 账号 `hnlyxiaobing`）：
+  - Homebrew tap：`https://github.com/hnlyxiaobing/homebrew-tap` commit `d78dbe57`（`Formula/moonwiki.rb`，0.2.2）。
+  - Scoop bucket：`https://github.com/hnlyxiaobing/scoop-bucket` commit `64dd60c3`（`bucket/moonwiki.json`，0.2.2）。
+  - Winget：PR `https://github.com/microsoft/winget-pkgs/pull/517036`（fork commit `13d9b790`，3 清单 `manifests/m/MoonWiki/MoonWiki/0.2.2/`）；**CLA 待用户签署**，验证流水线运行中。
+- 未验证/blocked：本机无 `brew`/`scoop`/`winget` CLI，三渠道实际安装与 `brew audit`/`scoop checkver`/`winget validate` 未执行；Winget 合入需用户签 CLA；macOS 签名/公证本机无 Apple Developer 凭据与证书，blocked（方案见 §2）；Marketplace 只评估不上架（§3）。

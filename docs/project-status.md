@@ -1,17 +1,17 @@
-# MoonWiki 项目状态（2026-12-24）
+# MoonWiki 项目状态（2026-12-25）
 
 ## 1. 快照
 
 - 版本 `0.2.0` 于 2026-12-23 发布 mooncakes（`moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 已验证）与 GitHub Release（tag `v0.2.0`，release.yml run 51482126419，三平台归档 SHA256 见该 Release `checksums.txt`）；上一版 `0.1.9`（2026-12-21，run 50858414020）。
-- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.21`/`system-architecture v2.21`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复与 R3 预注册草稿）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`origin/main` 已至 `6ccd0de`（前序已推送）；本轮新增改动只本地提交未推送（D7-A）。
-- 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2249 passed/0 failed**。
+- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.21`/`system-architecture v2.21`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复与 R3 预注册草稿）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`origin/main` 已至 `0302506`；2026-12-25 工作树新增 ADR-055 确定性检索加权与大 Go 仓 etcd 离线覆盖率证据（见 §4），未发布。
+- 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2253 passed/0 failed**（含 2026-12-25 ADR-055）。
 
 ## 2. 已实现
 
 - **协议/引用**：唯一 PageJson（`page-json@1+citation-render@1+structure@2`，markdown exit 2），严格解析+字段表单一真源，渲染审计 4 code 接入生成/validate，源码占比 60%，硬门禁/完整性分级（ADR-022），compact 下限统一（ADR-027），旧协议 state 自动重生成或人工 `--force` 门。
 - **页面/规划**：13 DocKind；C1+C2 系统图（Architecture 缺图硬阻断）；厚包拆页；`index/other-modules`+`listed`；`--scope changed`；非 Git 快照；结构化摘要；`--planning llm`+plan.json 复用；`--generator llm|hybrid|deterministic`（槽位/回退/自动降级，deterministic 零模型）。
 - **校验/安全/状态**：证据白名单+写前校验+审计、`citation_policy`+`--source-base`、人工修改保留/`--force`、清单 caps（`.qoder` 跳过+根 exclude）、模型缓存+确定性缓存（OS 目录、owner-only、损坏 miss、`--no-cache`）、逐次 reserve/settle 与 unknown、ledger v1/v2/v3。
-- **性能/检索/发布**：G-BULK（400 混合文件 index rebuild 79–81s→0.9–1.1s）、G-HANDOFF/Q1；预构建 BM25+CJK 与 `hit_details`；符号图（MoonBit/JS/TS/Go/Python/Java/Vue SFC）进 report；状态行/NDJSON；`pages.manual_edit_preserved`；release build/verify/checksums/all。
+- **性能/检索/发布**：G-BULK（400 混合文件 index rebuild 79–81s→0.9–1.1s）、G-HANDOFF/Q1；预构建 BM25+CJK 与 `hit_details`，`mw search` 采用 ADR-055 查询时路径 BM25 字段与测试/fixture 路径先验（索引不变，见 §4）；符号图（MoonBit/JS/TS/Go/Python/Java/Vue SFC）进 report；状态行/NDJSON；`pages.manual_edit_preserved`；release build/verify/checksums/all。
 - **可靠性与预算（ADR-037）**：HTTP 连接/TLS 15s 与响应 300s 分层 deadline、可信 `model.response_timeout_ms`、模型画像与超时告警、本地 deadline 超时不原样重试、连续 3 次同类失败运行级熔断、attempt 请求级 prompt 预留与 output 超发 warning（实现细节见 `wiki-generation-design.md`）。
 - **模型页并发（ADR-029/038/039）**：`--concurrency` 默认 1 串行，`2..4`（夹到 4、仅 llm）走 `mw __worker` 原生多进程，父进程掌计划/DAG/预算/事件/state/发布权威并确定性归并，失败/取消/缺响应记 `unknown_*`；离线等价/失败记账测试、Windows mock 回归与单样本真实对照已过，默认不切并发。
 - **0.2.1 T1–T5（ADR-047/048）**：T1 `estimate_bounded_page_tokens`；T2 `--reasoning-effort`（仅 OpenAI 兼容）/GLM 默认 `low`、`reasoning_tokens` 非哈希诊断与缓存键 `@2`；T3 裸引用归一化+源码多样性；T4 `.go`→`go`/Go 符号子集/三代码分母；T5 worker `elapsed_ms` 与 `local_acceptance_check.mbtx`；参数见 `wiki-generation-design.md`。
@@ -40,12 +40,13 @@
 - **价格表与成本口径（2026-12-24，D5 用户授权联网查官方价）**：用户级与仓库本地 `.moonwiki/pricing.toml`（均不入 git）已配 `deepseek-flash` 与 `deepseek-chat`（官方名已退役，按映射 Flash 高峰价 input 0.3/output 1.2 USD/M）、`glm-5.3-flash`（0.80/2.80 CNY 按央行 2026-12-24 中间价 6.7040 折 0.119332/0.417661 USD/M；GLM 实际走 Coding Plan 订阅非按量计费）。真实账单与订阅摊销成本仍 `unverified`；R2 生成 ledger `estimated_cost_micros` 合计 690,000（0.21/0.10/0.27/0.11 USD，`cost_status=estimated`，逐 attempt 美分向上取整累计），judge 按刊例线性估算约 0.107 USD；verifier 固定契约仍输出 observational `cost_usd` 为 null（ADR-054 未改成本口径）。
 - **R2 唯一失败 S_support_non_inferiority 离线定位与判别器修复（2026-12-24，零模型，ADR-054）**：S GLM `low` overview 20 条中 10 个 `partial`、packages/playground 11 条中 1 个（合计 62.5/68=0.9191）：2 个为 IR `kind=inference`（a6/a18，judge 不区分 kind）；≥6 个 `fact`（a3/a4/a5/a15/a16/a17）的引用行范围在 `excerpt_max_chars=600` 下被截断（`module.ts#L1-L95` 全文 2837 字符仅见前 ~21 行、`vitest.config.ts` 仅前 ~23 行、`release.ts#L401-L600` 仅前 ~22 行、`nuxt.spec.ts` 仅前 ~20 行，而生成证据块上限 8000 字节）；a2/a20 为引用文件未覆盖跨文件/`size-check` 断言。修复：`support-judge-v2` 按证据 id 去重只列一次、`scripts/retest_021.mbtx` 允许预注册 `excerpt_max_chars∈[600,8000]`（self-test 覆盖边界）；阈值/margin/R2 记录不改。R3 预注册草稿 `benchmarks/retest_021_r3_prereg.json`（新 label、excerpt 8000、support cap 105000、rubric cap 70000、hard cap 仍 2,000,000/planned 1,960,000）`--preflight` ok 且保持 `unauthorized`，未执行真实调用；需新显式授权。
 - **Vue SFC `<script>` 符号子集离线实证（2026-12-24，零模型，ADR-053）**：S `pinia@f2077c7` / M `supabase-js@a8c8d66` deterministic generate（`--generator deterministic --planning deterministic --lang zh --source-links none --no-cache --json`，输出在会话 scratch，不写真实 ledger）：S `files_parsed` 131→**171**、`symbols` 426→545、`reference_edges` 110→139，40 个 `.vue` 全部解析（9 个纯模板 0 符号）；`graph_analyzed/eligible_code` **171/174=9827 bps**（98.27%，此前 7528）、`eligible_supported_code` 172/174（余 2 个 `.sh` + 1 个 0 字节 `.js` 空文本跳过）；M 不变 `376/394=9543 bps`。真实模型复测仍待新授权。
+- **大 Go 仓覆盖率与确定性检索加权（2026-12-25，零模型/离线）**：本地 etcd@f85a0b35（223,524 行 Go）deterministic generate（`--generator deterministic --planning deterministic --lang zh --source-links none --no-cache --json`）：eligible=1466、eligible_code=1160、eligible_supported_code=1103、graph_analyzed=1092 → `graph_analyzed/eligible_code` **1092/1160=9413 bps（94.13%）**，达到 ≥90% 目标；11 个 `read-failed` 是 git 符号链接 `.go`（设计跳过），其余受支持代码均被分析。该轮确定性生成同时 `pages_accepted=16`、`pages_failed=2`（api/testing `unsupported-doc-kind`）、`scope_contracted=true`（page-count budget），不把这一轮当作全量生成成功证据，也不替代真实模型/全部大仓结论。另 ADR-055 确定性检索加权同 60 查询 qrels 复评（in-sample）：overall R@1/5/10 **31.67/58.33/65.00→60.00/78.33/83.33%**、MRR@10 **43.03→67.87%**、SpanHit@5/10 **46.67/56.67→71.67/80.00%**；`path` R@1/R@10 **0/20→60/100%**，zh NL 仍 0%；索引字节/`content_digest`/`search_allowed` 证据选择不变，无新 holdout/纯释义子集。
 
 ## 5. 已知限制（对外不得越过）
 
 - 厚包阈值未配置化/按一级子目录非符号簇；根清单仓库无独立 Architecture 页；other-modules 超页数会省略告警；符号图为 MoonBit/JS/TS/Go/Python/Java/Vue SFC 子集（Python/Java/Vue SFC 为行级子集，复杂语法与模板表达式/style 未全解析；`.vue` 仅 `<script>`/`<script setup>` 块，纯模板 0 符号）且只进 report/facts/覆盖统计，不进规划。
 - 审计校验 id/路径/内容指纹/label/anchor，不逐字复核行区间；不单独强制页首/节末来源；remote 需显式 base；旧扁平布局只告警不迁移；非 Git 无 revision；本地 Git 忽略 revision 选择器。
-- 源码占比/完整性默认 advisory；≥90% 目标分母为 `graph_analyzed/eligible_code`（`graph_analyzed_ratio_bps` 分母仍全 `eligible`，`report.json` 与 `report_hash` 不含新分母）；首轮 S 74.40%/M 91.44%、R2 S 75.28%/M 95.43%；ADR-053 后 S deterministic 离线 98.27%（171/174）/M 95.43%，真实模型复测与大 Go 仓未测。
+- 源码占比/完整性默认 advisory；≥90% 目标分母为 `graph_analyzed/eligible_code`（`graph_analyzed_ratio_bps` 分母仍全 `eligible`，`report.json` 与 `report_hash` 不含新分母）；首轮 S 74.40%/M 91.44%、R2 S 75.28%/M 95.43%；ADR-053 后 S deterministic 离线 98.27%（171/174）/M 95.43%；大 Go 仓 etcd deterministic **94.13%（1092/1160）** 已离线达标（§4）；真实模型复测未测。
 - G-MODEL 默认仍 `--concurrency 1`（多模型/多仓/外网故障等见 §6）：R2 实测 `cost_capped` 误标消除、源码占比 4/4 过 60%（仅 n=1 非统计），attempt 预留仍请求级；per-run ledger 不跨 update 累计；`reasoning_effort` 仅 OpenAI 兼容发送；两轮均零 Length 截断，ADR-050 Length 分流收益 `unverified`；GLM `low` 单样本墙钟更慢且 R2 的 S support 非劣未过（离线定位为 judge 证据窗口截断，ADR-054；R3 草稿待授权）。
 - `report.generated_at` 占位/phases=0 为契约保留（ledger `elapsed_ms` 已修并串行验证）；`scope.json.scores` 已写六因子分（ADR-052，默认管线 churn=0 未接 git 历史，真实 token/成本收益 `unverified`）；`vectors.bin`/向量缓存/mkdocs.yml/槽位缓存/跨 update 预算/逐页发布/`--improve`/v0.3 MCP 未实现；`--embed` ADR-049 No-Go，Bedrock 暂缓；VS Code 扩展与包管理清单仅仓库内离线交付（未上架/未真实 Extension Host 验收）。
 
@@ -53,13 +54,13 @@
 
 - 真实模型多仓/重复样本统计、真实账单与订阅摊销成本、人工抽样/盲评与人工一致性；ADR-022 恢复率/compact 分布/额外成本/上游 400；repowiki 同口径对比、逐槽位真实 ROI、真实计费与 unknown；Phase 2 结果见 §4，未达项保持失败记录。
 - remote 链接端到端+validate 复跑；旧 token 真实升级；3000+ 索引重建/预构建单次已由离线脚本覆盖，Q1 收益与大页审计内存未测。
-- G-MODEL 多模型/多仓/更高并发与真实外网故障/发布收敛/吞吐、CI 三平台实机外部故障、跨 update 预算/真实 unknown 账单、缓存命中率/ACL/损坏恢复、kill/断电/磁盘满、企业代理+CA、macOS arm64 人工复核、复杂符号语法与大型 JS/TS/Vue SFC 覆盖、CJK 相关性（zh R@10=0%，未分离跨语种语义与中文文档词元竞争）、ADR-037 真实超时/熔断与 `deepseek-v4.1-flash-1214` 表现；GLM `low` 的 S support 非劣多轮稳定性、大 Go 仓 `graph_analyzed/eligible_code` ≥90%、真实并发/故障下 `elapsed_ms`/`reasoning_tokens` 表现。
+- G-MODEL 多模型/多仓/更高并发与真实外网故障/发布收敛/吞吐、CI 三平台实机外部故障、跨 update 预算/真实 unknown 账单、缓存命中率/ACL/损坏恢复、kill/断电/磁盘满、企业代理+CA、macOS arm64 人工复核、复杂符号语法与大型 JS/TS/Vue SFC 覆盖、CJK 词元竞争（ADR-055 后 zh NL R@10 仍 0%，未建纯释义子集/新 holdout）、ADR-037 真实超时/熔断与 `deepseek-v4.1-flash-1214` 表现；GLM `low` 的 S support 非劣多轮稳定性、真实并发/故障下 `elapsed_ms`/`reasoning_tokens` 表现。
 - ADR-023 编辑规划质量/成本/默认价值；ADR-033 混合/确定性真实收益与自动降级阈值；ADR-035 人工盲评/语义断言/ROI/价格/墙钟。
 
 ## 7. 下一步
 
 1. **`0.2.1` 生成质量收敛（ADR-041～050，离线已齐未发布）**：T1–T5、ADR-050 与测试接缝/`JudgeBudget` 硬顶已落地，默认 `llm`/协议/state/SPI/串行不变；首轮与第二轮真实复测均未全过（§4）。
 2. **分步真实模型复测（ADR-046）**：①≤200k 探针完成（91,157/200,000）。②首轮与第二轮 ≤2M **均已授权执行**（实耗 **900,878** 与 **920,578 tokens**，均在各自 2M 硬顶内），`--summarize` 均 **exit 3**（53/59 与 58/59；见 §4）。R2 确认 `cost_capped` 误标消除、4/4 源码占比过 60%，但新出现 S GLM `low` support 非劣未过（0.9191 vs 1.0，n=1）；离线定位为 judge `excerpt_max_chars=600` 证据截断（ADR-054），已生成 R3 预注册草稿并通过 `--preflight`（unauthorized，待**新显式授权**），阈值不变；L 级约 5M 阶段未授权未测。真实账单与 judge `--runs 1` 方差 `unverified`。
-3. **`--embed` 基线（ADR-044/049）**：60 查询 qrels 基线已交付（§4），**裁决 No-Go**：zh R@10=0% 与 path R@1=0% 主因 CJK 词元竞争/无路径加权而非普遍语义短板；不加 `embedding.*` 可信键、不发真实 embedding，先做确定性路径/代码域加权与纯释义子集复评，再证短板才另立 ADR+授权。
+3. **`--embed` 基线（ADR-044/049/055）**：60 查询 qrels 基线已交付（§4），**裁决 No-Go**：zh R@10=0% 与 path R@1=0% 主因 CJK 词元竞争/无路径加权而非普遍语义短板；不加 `embedding.*` 可信键、不发真实 embedding。ADR-055 已落地确定性路径 BM25+测试/fixture 先验并同集复评（§4）；纯释义子集/新 holdout 尚未建立，需先复评后再判 embedding 是否触发。
 4. **下一 0.2.x 功能包（ADR-045/051/052/053）**：0.2.2 仓库内 VS Code 薄插件、包管理清单与签名/市场评估、Python/Java 符号子集、六因子与微美元成本收缩已离线交付（未上架/未真实 Extension Host 验收）；Vue SFC `<script>` 符号子集已按 ADR-053 离线落地（S deterministic 9827 bps，真实模型/大型 Vue 仓 `unverified`）；Bedrock 暂缓、企业协议仅 spike；G-MODEL 默认保持 `--concurrency 1`，多模型/多仓/更高并发与外部故障矩阵另需授权，默认切换需独立 ADR。
 5. **分层发布验收（ADR-046）**：硬门=本机+CI 三平台离线 gate、预算内预注册真实目标、本机/loopback 闭环项；AC-2/AC-10/人工盲评/macOS arm64/repowiki 对比保持 `unverified` 挂账不阻塞 `0.2.1`。混合默认切换须另预注册+新 ADR；tag/mooncakes/Release/外部上架均需单独授权。

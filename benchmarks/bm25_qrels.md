@@ -1,6 +1,7 @@
 # BM25 qrels 相关性基线（ADR-044）
 
 - 检索器：BM25（`core/retrieval` 预建索引，`search` 取全量候选排序，文件级指标在去重路径全序上计算，SpanHit 在原始 top-K 块上判定）
+- 排序配置：baseline (text-only BM25; ADR-044)
 - 指标：`core/retrieval/qrels_metrics.mbt` 文件级 Recall@1/5/10（路径去重后计算）与 MRR@10（首个相关文件倒数排名，cutoff 10）、span hit rate@5/10（原始 top-K 块中命中任一目标行区间的查询比例）
 - 索引块数：1710
 - 索引 `content_digest`：`fnv1a32:5ed9cf6e`

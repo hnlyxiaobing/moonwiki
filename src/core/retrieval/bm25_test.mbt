@@ -502,3 +502,111 @@ test "search_allowed equals search restricted to the allow-list" {
   let again = @retrieval.search_allowed(index, tokens, allowed, 10)
   assert_true(again == scoped, msg="deterministic")
 }
+
+///|
+test "search_weighted path profile matches a chunk path absent from its text" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("src/core/parser.mbt", "alpha beta"),
+      fixture_chunk("src/core/render.mbt", "delta gamma"),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let tokens = fixture_tokens("parser")
+  // Plain text-only BM25 cannot see the path.
+  assert_eq(@retrieval.search(index, tokens, 10).length(), 0)
+  let weighted = @retrieval.search_weighted(
+    index,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::path_code(),
+  )
+  assert_eq(weighted.length(), 1)
+  assert_eq(weighted[0].chunk().path(), "src/core/parser.mbt")
+  assert_true(weighted[0].score() > 0.0, msg="path-only hit has positive score")
+  // The baseline weights reproduce plain search exactly.
+  let baseline = @retrieval.search_weighted(
+    index,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::baseline(),
+  )
+  assert_eq(baseline.length(), 0)
+  assert_eq(@retrieval.Bm25SearchWeights::baseline().path_weight(), 0.0)
+  assert_eq(@retrieval.Bm25SearchWeights::path_code().path_weight(), 1.0)
+  assert_eq(@retrieval.Bm25SearchWeights::path_code().test_penalty(), 0.5)
+}
+
+///|
+test "search_weighted discounts test paths unless the query asks for tests" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("src/core/widget.mbt", "needle once"),
+      fixture_chunk("src/core/widget_test.mbt", "needle needle needle needle"),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let plain = @retrieval.search(index, fixture_tokens("needle"), 10)
+  assert_eq(plain[0].chunk().path(), "src/core/widget_test.mbt")
+  let weighted = @retrieval.search_weighted(
+    index,
+    fixture_tokens("needle"),
+    10,
+    @retrieval.Bm25SearchWeights::path_code(),
+  )
+  assert_eq(weighted.length(), 2)
+  assert_eq(weighted[0].chunk().path(), "src/core/widget.mbt")
+  // Explicit test intent disables the prior; the test chunk's term frequency
+  // then wins again.
+  let test_intent = @retrieval.search_weighted(
+    index,
+    fixture_tokens("needle test"),
+    10,
+    @retrieval.Bm25SearchWeights::path_code(),
+  )
+  assert_eq(test_intent[0].chunk().path(), "src/core/widget_test.mbt")
+}
+
+///|
+test "search_weighted baseline profile equals historical search scores" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("src/core/parser.mbt", "shared alpha beta shared"),
+      fixture_chunk("src/core/parser_test.mbt", "shared alpha shared alpha"),
+      fixture_chunk("src/core/render.mbt", "beta only"),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let tokens = fixture_tokens("shared alpha")
+  let plain = @retrieval.search(index, tokens, 10)
+  let baseline = @retrieval.search_weighted(
+    index,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::baseline(),
+  )
+  assert_eq(plain.length(), baseline.length())
+  let mut i = 0
+  while i < plain.length() {
+    assert_eq(plain[i].chunk().id(), baseline[i].chunk().id())
+    assert_eq(plain[i].score(), baseline[i].score())
+    i = i + 1
+  }
+  // The empty/limit contract is shared with plain search.
+  let path_code = @retrieval.Bm25SearchWeights::path_code()
+  assert_eq(@retrieval.search_weighted(index, [], 10, path_code).length(), 0)
+  assert_eq(@retrieval.search_weighted(index, tokens, 0, path_code).length(), 0)
+  assert_eq(
+    @retrieval.search_weighted(index, tokens, -1, path_code).length(),
+    0,
+  )
+  assert_eq(
+    @retrieval.search_weighted(
+      @retrieval.build_index([], @retrieval.Bm25Params::default()),
+      tokens,
+      10,
+      path_code,
+    ).length(),
+    0,
+  )
+}

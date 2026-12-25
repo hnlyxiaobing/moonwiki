@@ -28,6 +28,7 @@ struct Args {
   index_dir : String
   qrels_file : String
   markdown : Bool
+  bm25_profile : String
 }
 
 ///|
@@ -111,6 +112,9 @@ fn print_usage() -> Unit {
   eprintln(
     "  --qrels-file PATH   qrels JSON for --mode bm25-qrels (default: benchmarks/bm25_qrels.json)",
   )
+  eprintln(
+    "  --bm25-profile baseline|path-code  BM25 ranking profile for --mode bm25-qrels (default: baseline)",
+  )
   eprintln("  --markdown          emit Markdown summary for --mode bm25-qrels")
   eprintln(
     "  --json              emit machine-parseable output (always on for reports)",
@@ -152,6 +156,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut index_dir = ".moonwiki/index/bm25"
   let mut qrels_file = "benchmarks/bm25_qrels.json"
   let mut markdown = false
+  let mut bm25_profile = "baseline"
   let n = argv.length()
   let mut i : Int32 = 1 // skip argv[0] (program path)
   while i < n {
@@ -256,6 +261,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       }
       qrels_file = argv[i + 1]
       i = i + 1
+    } else if a == "--bm25-profile" {
+      if i + 1 >= n {
+        return Err("--bm25-profile requires a value")
+      }
+      bm25_profile = argv[i + 1]
+      i = i + 1
     } else if a == "--markdown" {
       markdown = true
     } else {
@@ -278,6 +289,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   }
   if markdown && mode != "bm25-qrels" {
     return Err("--markdown is only supported with --mode bm25-qrels")
+  }
+  if bm25_profile != "baseline" && bm25_profile != "path-code" {
+    return Err("--bm25-profile must be baseline or path-code")
+  }
+  if mode != "bm25-qrels" && bm25_profile != "baseline" {
+    return Err("--bm25-profile is only supported with --mode bm25-qrels")
   }
   if mode == "replay" {
     match replay_file {
@@ -337,6 +354,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     index_dir,
     qrels_file,
     markdown,
+    bm25_profile,
   })
 }
 
@@ -581,7 +599,8 @@ fn main {
         }
       }
     }
-    match run_bm25_qrels_files(files, qrels_text) {
+    match
+      run_bm25_qrels_files_with_profile(files, qrels_text, args.bm25_profile) {
       Ok(report) =>
         if args.markdown {
           println(report.to_markdown())

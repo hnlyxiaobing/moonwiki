@@ -54,10 +54,23 @@ struct Bm25QrelsReport {
   index_chunk_count : Int32
   index_content_digest : String
   expected_content_digest : String
+  /// `baseline` (historical text-only BM25) or `path-code` (ADR-055
+  /// deterministic path field + test/fixture prior).
+  profile : String
   query_count : Int32
   overall : Bm25QrelsMetrics
   by_type : Array[Bm25QrelsGroupScore]
   scores : Array[Bm25QrelsQueryScore]
+}
+
+///|
+/// Render the deterministic search profile label used in reports.
+fn bm25_qrels_profile_label(profile : String) -> String {
+  if profile == "path-code" {
+    "path-code (path BM25 weight 1.0 + test/fixture prior 0.5; ADR-055)"
+  } else {
+    "baseline (text-only BM25; ADR-044)"
+  }
 }
 
 ///|
@@ -278,6 +291,10 @@ fn Bm25QrelsReport::to_markdown(self : Bm25QrelsReport) -> String {
   out = out +
     "- 检索器：BM25（`core/retrieval` 预建索引，`search` 取全量候选排序，文件级指标在去重路径全序上计算，SpanHit 在原始 top-K 块上判定）\n"
   out = out +
+    "- 排序配置：" +
+    bm25_qrels_profile_label(self.profile) +
+    "\n"
+  out = out +
     "- 指标：`core/retrieval/qrels_metrics.mbt` 文件级 Recall@1/5/10（路径去重后计算）与 MRR@10（首个相关文件倒数排名，cutoff 10）、span hit rate@5/10（原始 top-K 块中命中任一目标行区间的查询比例）\n"
   out = out + "- 索引块数：" + self.index_chunk_count.to_string() + "\n"
   out = out +
@@ -406,6 +423,8 @@ fn Bm25QrelsReport::to_json(self : Bm25QrelsReport) -> String {
   }
   scores_json = scores_json + "]"
   "{\"schema_version\":1,\"kind\":\"bm25-qrels-baseline\",\"retriever\":\"bm25\"" +
+  ",\"search_profile\":" +
+  json_str(self.profile) +
   ",\"index_chunk_count\":" +
   self.index_chunk_count.to_string() +
   ",\"index_content_digest\":" +
@@ -426,11 +445,12 @@ fn Bm25QrelsReport::to_json(self : Bm25QrelsReport) -> String {
 }
 
 ///|
-fn evaluate_bm25_qrels(
+fn evaluate_bm25_qrels_with_profile(
   index : @retrieval.Bm25Index,
   manifest_text : String,
   expected_digest : String,
   queries : Array[Bm25QrelsQuery],
+  profile : String,
 ) -> Result[Bm25QrelsReport, String] {
   let manifest = @json.parse(manifest_text) catch {
     _ => return Err("invalid manifest.json")
@@ -446,7 +466,16 @@ fn evaluate_bm25_qrels(
   let scores : Array[Bm25QrelsQueryScore] = []
   for q in queries {
     let tokens = @retrieval.tokenize(q.query, index.token_policy())
-    let scored = @retrieval.search(index, tokens, index.length())
+    let scored = if profile == "path-code" {
+      @retrieval.search_weighted(
+        index,
+        tokens,
+        index.length(),
+        @retrieval.Bm25SearchWeights::path_code(),
+      )
+    } else {
+      @retrieval.search(index, tokens, index.length())
+    }
     let raw_chunks : Array[@retrieval.Chunk] = scored.map(fn(s) { s.chunk() })
     let ranked_paths = @retrieval.ranked_paths_of_chunks(raw_chunks)
     let relevant_paths : Array[String] = []
@@ -524,6 +553,7 @@ fn evaluate_bm25_qrels(
     index_chunk_count: index.length(),
     index_content_digest: index_digest,
     expected_content_digest: expected_digest,
+    profile,
     query_count: scores.length(),
     overall: bq_average_metrics(all_metrics),
     by_type,
@@ -532,10 +562,14 @@ fn evaluate_bm25_qrels(
 }
 
 ///|
-fn run_bm25_qrels_files(
+fn run_bm25_qrels_files_with_profile(
   files : Array[(String, String)],
   qrels_text : String,
+  profile : String,
 ) -> Result[Bm25QrelsReport, String] {
+  if profile != "baseline" && profile != "path-code" {
+    return Err("unknown bm25 search profile: " + profile)
+  }
   let (digest, queries) = match parse_bm25_qrels(qrels_text) {
     Ok(parsed) => parsed
     Err(e) => return Err(e)
@@ -550,5 +584,5 @@ fn run_bm25_qrels_files(
       manifest = pair.1
     }
   }
-  evaluate_bm25_qrels(index, manifest, digest, queries)
+  evaluate_bm25_qrels_with_profile(index, manifest, digest, queries, profile)
 }

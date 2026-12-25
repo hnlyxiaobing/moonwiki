@@ -84,10 +84,11 @@ test "bm25-qrels runner computes file metrics and span hits deterministically" {
     "{\"id\":\"q-budget\",\"query_type\":\"symbol\",\"query\":\"BudgetLedger reserve settle\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\",\"start_line\":1,\"end_line\":20}]}," +
     "{\"id\":\"q-cite\",\"query_type\":\"concept\",\"query\":\"markdown citation render\",\"relevant\":[{\"path\":\"src/wiki/render.mbt\",\"start_line\":1,\"end_line\":15}]}" +
     "]}"
-  match run_bm25_qrels_files(files, qrels) {
+  match run_bm25_qrels_files_with_profile(files, qrels, "baseline") {
     Ok(report) => {
       assert_eq(report.query_count, 2)
       assert_eq(report.index_chunk_count, 3)
+      assert_eq(report.profile, "baseline")
       assert_true(report.index_content_digest != report.expected_content_digest)
       assert_true(report.overall.recall_at_1 > 0.99)
       assert_true(report.overall.mrr_at_10 > 0.99)
@@ -115,5 +116,43 @@ test "bm25-qrels runner computes file metrics and span hits deterministically" {
       assert_true(!md.contains("1970-"))
     }
     Err(e) => abort("run_bm25_qrels_files failed: " + e)
+  }
+}
+
+///|
+test "bm25-qrels path-code profile is additive, selectable and deterministic" {
+  let chunks = [
+    bq_test_chunk("src/auth/budget.mbt", 1, 20, "ledger tokens only"),
+    bq_test_chunk("src/wiki/render.mbt", 1, 15, "markdown render only"),
+  ]
+  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
+  let files = @retrieval.serialize_bm25_index(index)
+  let qrels = "{\"schema_version\":1,\"content_digest\":\"expected-digest\",\"queries\":[" +
+    "{\"id\":\"q-auth-path\",\"query_type\":\"path\",\"query\":\"src/auth\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\"}]}" +
+    "]}"
+  match run_bm25_qrels_files_with_profile(files, qrels, "baseline") {
+    Ok(report) => {
+      assert_eq(report.profile, "baseline")
+      // The query term only exists in the path, so text-only BM25 misses it.
+      assert_eq(report.overall.recall_at_1, 0.0)
+    }
+    Err(e) => abort("baseline profile failed: " + e)
+  }
+  match run_bm25_qrels_files_with_profile(files, qrels, "path-code") {
+    Ok(report) => {
+      assert_eq(report.profile, "path-code")
+      assert_true(report.overall.recall_at_1 > 0.99, msg="path field matched")
+      let json = report.to_json()
+      assert_true(json.contains("\"search_profile\":\"path-code\""))
+      assert_eq(json, report.to_json())
+      let md = report.to_markdown()
+      assert_true(md.contains("path-code"))
+      assert_eq(md, report.to_markdown())
+    }
+    Err(e) => abort("path-code profile failed: " + e)
+  }
+  match run_bm25_qrels_files_with_profile(files, qrels, "unknown") {
+    Err(message) => assert_true(message.contains("unknown bm25 search profile"))
+    Ok(_) => abort("unknown profile must be rejected")
   }
 }

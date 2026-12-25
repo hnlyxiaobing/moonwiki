@@ -75,6 +75,8 @@ pub fn search(Bm25Index, Array[Token], Int32) -> Array[ScoredChunk]
 
 pub fn search_allowed(Bm25Index, Array[Token], Array[String], Int32) -> Array[ScoredChunk]
 
+pub fn search_weighted(Bm25Index, Array[Token], Int32, Bm25SearchWeights) -> Array[ScoredChunk]
+
 pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
 
 pub fn span_hit_at_k(Array[Chunk], RelevantSpan, Int32) -> Bool
@@ -115,6 +117,16 @@ pub fn Bm25Params::b(Self) -> Double
 pub fn Bm25Params::default() -> Self
 pub fn Bm25Params::k1(Self) -> Double
 pub fn Bm25Params::make(Double, Double) -> Result[Self, RetrievalError]
+
+#derive(Eq, @debug.Debug)
+pub struct Bm25SearchWeights {
+  path_weight : Double
+  test_penalty : Double
+}
+pub fn Bm25SearchWeights::baseline() -> Self
+pub fn Bm25SearchWeights::path_code() -> Self
+pub fn Bm25SearchWeights::path_weight(Self) -> Double
+pub fn Bm25SearchWeights::test_penalty(Self) -> Double
 
 #derive(Eq, @debug.Debug)
 pub struct Chunk {

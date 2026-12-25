@@ -74,6 +74,49 @@ pub fn Bm25Params::b(self : Bm25Params) -> Double {
 }
 
 ///|
+/// Deterministic, non-learned ranking adjustments for BM25 search (ADR-055).
+///
+/// `path_weight` adds an independent BM25 field built from the chunk path
+/// (tokenised with the index's own token policy), so path and module-name
+/// queries can match files whose text never repeats the path. `test_penalty`
+/// discounts chunks whose path looks like a test or fixture file; the prior is
+/// disabled for queries that explicitly ask for tests/specs/fixtures.
+///
+/// K1/B and the persisted index bytes are unchanged: both signals are computed
+/// at query time from the existing chunks. `baseline()` keeps the historical
+/// text-only ranking, and `path_code()` is the production `mw search` profile.
+#derive(Eq, Debug)
+pub struct Bm25SearchWeights {
+  path_weight : Double
+  test_penalty : Double
+}
+
+///|
+/// The historical text-only profile: no path field, no test prior.
+pub fn Bm25SearchWeights::baseline() -> Bm25SearchWeights {
+  Bm25SearchWeights::{ path_weight: 0.0, test_penalty: 1.0, }
+}
+
+///|
+/// The deterministic path/code-domain profile: path BM25 weight `1.0` and a
+/// `0.5` prior against test/fixture paths when the query does not ask for them.
+pub fn Bm25SearchWeights::path_code() -> Bm25SearchWeights {
+  Bm25SearchWeights::{ path_weight: 1.0, test_penalty: 0.5, }
+}
+
+///|
+/// Weight of the query-time path field (`0.0` disables the path field).
+pub fn Bm25SearchWeights::path_weight(self : Bm25SearchWeights) -> Double {
+  self.path_weight
+}
+
+///|
+/// Multiplier applied to chunks that look like test/fixture paths.
+pub fn Bm25SearchWeights::test_penalty(self : Bm25SearchWeights) -> Double {
+  self.test_penalty
+}
+
+///|
 /// One term and its count, used for both document term frequencies and global
 /// document frequencies.
 ///
@@ -431,6 +474,202 @@ pub fn search(
         chunk: index.entries[j].chunk(),
         score: scores[j],
       })
+    }
+    j = j + 1
+  }
+  out.sort_by(fn(a, b) {
+    if a.score() > b.score() {
+      -1
+    } else if a.score() < b.score() {
+      1
+    } else {
+      a.chunk().id().lexical_compare(b.chunk().id())
+    }
+  })
+  if out.length() > limit {
+    out.truncate(limit)
+  }
+  out
+}
+
+///|
+/// Whether a query explicitly asks for tests, specs, fixtures, examples or
+/// benchmarks; the test-path prior is disabled in that case.
+fn bm25_query_mentions_test_intent(query_tokens : Array[Token]) -> Bool {
+  let intents : Array[String] = [
+    "test", "tests", "testing", "spec", "specs", "fixture", "fixtures", "example",
+    "examples", "benchmark", "benchmarks", "测试", "用例",
+  ]
+  for token in query_tokens {
+    if intents.contains(token.text()) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Deterministic test/fixture path prior used by `search_weighted` (ADR-055).
+fn bm25_is_test_like_path(path : String) -> Bool {
+  let lower = path.to_lower()
+  lower.has_prefix("test/") ||
+  lower.has_prefix("tests/") ||
+  lower.has_prefix("testing/") ||
+  lower.has_prefix("testdata/") ||
+  lower.contains("/test/") ||
+  lower.contains("/tests/") ||
+  lower.contains("/testing/") ||
+  lower.contains("/testdata/") ||
+  lower.contains("/__tests__/") ||
+  lower.contains("_test.") ||
+  lower.contains("_wbtest.") ||
+  lower.contains(".test.") ||
+  lower.contains(".spec.")
+}
+
+///|
+/// Rank chunks with BM25 plus the deterministic path/code-domain adjustments
+/// from `Bm25SearchWeights` (ADR-055).
+///
+/// The base score is exactly [`search`]'s Okapi BM25 score. On top of it:
+/// - `weights.path_weight()` times an independent BM25 field over the chunk
+///   path (same k1/b, own path document frequencies and average length, the
+///   index token policy) is added;
+/// - when the query does not itself contain test/spec/fixture/example/
+///   benchmark intent, chunks whose path looks like a test/fixture file are
+///   multiplied by `weights.test_penalty()`.
+///
+/// `Bm25SearchWeights::baseline()` reproduces [`search`] exactly; the CLI uses
+/// `Bm25SearchWeights::path_code()`. The index is never mutated and its
+/// serialized bytes/content digest are unchanged. Results keep the same
+/// deterministic ordering contract as [`search`] (score descending, chunk id
+/// ascending); an empty index, empty query, all-miss query or non-positive
+/// limit yields an empty array.
+pub fn search_weighted(
+  index : Bm25Index,
+  query_tokens : Array[Token],
+  limit : Int32,
+  weights : Bm25SearchWeights,
+) -> Array[ScoredChunk] {
+  let out : Array[ScoredChunk] = []
+  if limit <= 0 || query_tokens.length() == 0 || index.entries.length() == 0 {
+    return out
+  }
+  let entry_count = index.entries.length()
+  let scores : Array[Double] = []
+  let mut i = 0
+  while i < entry_count {
+    scores.push(0.0)
+    i = i + 1
+  }
+  let chunk_count = index.entries.length().to_double()
+  let average_length = index.average_token_count()
+  for token in query_tokens {
+    let term = token.text()
+    let document_frequency = index.document_frequency(term)
+    if document_frequency == 0 {
+      continue
+    }
+    let idf = @math.ln(
+      1.0 +
+      (chunk_count - document_frequency.to_double() + 0.5) /
+      (document_frequency.to_double() + 0.5),
+    )
+    let mut position = 0
+    while position < entry_count {
+      let entry = index.entries[position]
+      let term_frequency = entry.term_frequency(term)
+      if term_frequency > 0 {
+        let frequency = term_frequency.to_double()
+        let length = entry.token_count().to_double()
+        let denominator = frequency +
+          index.params.k1() *
+          (1.0 - index.params.b() + index.params.b() * length / average_length)
+        scores[position] = scores[position] +
+          idf * frequency * (index.params.k1() + 1.0) / denominator
+      }
+      position = position + 1
+    }
+  }
+  // A second BM25 field over the chunk path. Statistics are query-time only:
+  // the persisted index format and content digest do not change.
+  if weights.path_weight() > 0.0 {
+    let path_frequencies : Array[Array[TermFrequency]] = []
+    let path_lengths : Array[Int32] = []
+    let path_df : @hashmap.HashMap[String, Int32] = @hashmap.HashMap([])
+    let mut total_path_tokens = 0
+    for entry in index.entries {
+      let path_tokens = tokenize(entry.chunk().path(), index.token_policy())
+      let frequencies = collect_term_frequencies(path_tokens)
+      for frequency in frequencies {
+        let term = frequency.term()
+        match path_df.get(term) {
+          Some(count) => path_df.set(term, count + 1)
+          None => path_df.set(term, 1)
+        }
+      }
+      path_frequencies.push(frequencies)
+      path_lengths.push(path_tokens.length())
+      total_path_tokens = total_path_tokens + path_tokens.length()
+    }
+    if total_path_tokens > 0 {
+      let average_path_length = total_path_tokens.to_double() / chunk_count
+      for token in query_tokens {
+        let term = token.text()
+        let path_document_frequency = match path_df.get(term) {
+          Some(count) => count
+          None => 0
+        }
+        if path_document_frequency == 0 {
+          continue
+        }
+        let idf = @math.ln(
+          1.0 +
+          (chunk_count - path_document_frequency.to_double() + 0.5) /
+          (path_document_frequency.to_double() + 0.5),
+        )
+        let mut position = 0
+        while position < entry_count {
+          let term_frequency = lookup_frequency(
+            path_frequencies[position],
+            term,
+          )
+          if term_frequency > 0 {
+            let frequency = term_frequency.to_double()
+            let length = path_lengths[position].to_double()
+            let denominator = frequency +
+              index.params.k1() *
+              (
+                1.0 -
+                index.params.b() +
+                index.params.b() * length / average_path_length
+              )
+            scores[position] = scores[position] +
+              weights.path_weight() *
+              idf *
+              frequency *
+              (index.params.k1() + 1.0) /
+              denominator
+          }
+          position = position + 1
+        }
+      }
+    }
+  }
+  let penalise_tests = !bm25_query_mentions_test_intent(query_tokens) &&
+    weights.test_penalty() != 1.0
+  let mut j = 0
+  while j < entry_count {
+    if scores[j] > 0.0 {
+      let chunk = index.entries[j].chunk()
+      let score = if penalise_tests && bm25_is_test_like_path(chunk.path()) {
+        scores[j] * weights.test_penalty()
+      } else {
+        scores[j]
+      }
+      if score > 0.0 {
+        out.push(ScoredChunk::{ chunk, score, })
+      }
     }
     j = j + 1
   }

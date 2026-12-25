@@ -59,7 +59,12 @@ pub fn[
       match @retrieval.parse_bm25_index(files) {
         Ok(index) => {
           let tokens = @retrieval.tokenize(options.query, index.token_policy())
-          let scored = @retrieval.search(index, tokens, limit)
+          let scored = @retrieval.search_weighted(
+            index,
+            tokens,
+            limit,
+            @retrieval.Bm25SearchWeights::path_code(),
+          )
           let hits = search_hits_from_scored(scored)
           emit_progress(
             services.progress,
@@ -119,7 +124,12 @@ pub fn[
   //    build the index (required for BM25 term matching); ADR-020 keeps the
   //    query and index policies identical.
   let tokens = @retrieval.tokenize(options.query, index.token_policy())
-  let scored = @retrieval.search(index, tokens, limit)
+  let scored = @retrieval.search_weighted(
+    index,
+    tokens,
+    limit,
+    @retrieval.Bm25SearchWeights::path_code(),
+  )
   let hits = search_hits_from_scored(scored)
   let warnings : Array[String] = []
   match fallback_warning {

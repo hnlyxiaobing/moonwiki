@@ -2,7 +2,7 @@
 
 ## 1. 快照
 
-- 当前版本 `0.2.1`（2026-12-25 发布；mooncakes + GitHub Release 三平台归档；checksum 与 release.yml run 见发布后记录）；上一版 `0.2.0`（2026-12-23，tag `v0.2.0`，release.yml run 51482126419，三平台归档 SHA256 见该 Release `checksums.txt`）；再上一版 `0.1.9`（2026-12-21，run 50858414020）。
+- 当前版本 `0.2.1`（2026-12-25 发布）：mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.2.1` 已验证（`mw --version` → `moonwiki 0.2.1`）；GitHub Release tag `v0.2.1`（release.yml run **51756953852**，macOS 因 hosted runner 容量两次未获取、第三次重试成功；三平台归档 `mw-0.2.1-{macos-arm64.tar.gz,linux-x86_64.tar.gz,windows-x86_64.zip}` + `SHA256SUMS`：macOS `06996755...aa7ab35`、Windows `271a65b4...f7f79b4`、Linux `95b7f2f3...afd74b7`）。上一版 `0.2.0`（2026-12-23，tag `v0.2.0`，release.yml run 51482126419）；再上一版 `0.1.9`（2026-12-21，run 50858414020）。
 - 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.23`/`system-architecture v2.23`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复、ADR-055～058 确定性检索/覆盖率、ADR-059 R3 结果与 3 回合内最多两次定向修正、ADR-060 R4 全过与 0.2.1 发布）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`0.2.1` 发布前 R4 四臂 `--summarize` exit 0（59/59 硬门过，ledger 84–87）；0.2.2 候选修复（NDJSON 逐行刷新）已合入 main（`3f32b17`），main 开发版推进 `0.2.2`（未发布，`moon.mod`/`CLI_VERSION` 已同步）。
 - 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2258 passed/0 failed**（含 2026-12-25 ADR-055/056/057/059；`repair_budget_test.mbt` 新增 2 项）。
 

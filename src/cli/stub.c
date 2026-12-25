@@ -542,3 +542,15 @@ int64_t moonwiki_cli_now_ms(void) {
   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
 #endif
 }
+
+/* ---------------------------------------------------------------------------
+ * Flush the C stdio stdout buffer after each CLI output line.
+ *
+ * Native `println` writes through libc stdio, which is block-buffered when
+ * stdout is a pipe or file. `--json` NDJSON progress events and the VS Code
+ * client rely on each event line arriving as soon as it is emitted, so the
+ * CLI entry layer flushes stdout after every line. Content is unchanged.
+ * ------------------------------------------------------------------------- */
+void moonwiki_cli_flush_stdout(void) {
+  fflush(stdout);
+}

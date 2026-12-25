@@ -34,12 +34,39 @@ fn Stdio::status(self : Stdio, s : String) -> Unit {
 }
 
 ///|
-pub fn real_stdio() -> Stdio {
+/// Flush libc stdout (native stub). `println` is block-buffered when stdout is
+/// a pipe or file; flushing after each line keeps `--json` NDJSON progress
+/// events streaming to consumers such as the VS Code client.
+extern "c" fn mw_cli_flush_stdout() -> Unit = "moonwiki_cli_flush_stdout"
+
+///|
+/// Build a `Stdio` whose `out` writer flushes after every line. Tests inject a
+/// recording flush so the per-line flush wiring is covered without touching the
+/// process stdout.
+pub fn stdio_with_flush(
+  out : (String) -> Unit,
+  err : (String) -> Unit,
+  status : (String) -> Unit,
+  flush : () -> Unit,
+) -> Stdio {
   Stdio::{
-    out: fn(s : String) { println(s) },
-    err: fn(s : String) { eprintln(s) },
-    status: fn(s : String) { eprintln(s) },
+    out: fn(s : String) {
+      out(s)
+      flush()
+    },
+    err,
+    status,
   }
+}
+
+///|
+pub fn real_stdio() -> Stdio {
+  stdio_with_flush(
+    fn(s : String) { println(s) },
+    fn(s : String) { eprintln(s) },
+    fn(s : String) { eprintln(s) },
+    mw_cli_flush_stdout,
+  )
 }
 
 ///|

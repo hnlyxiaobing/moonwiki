@@ -156,3 +156,38 @@ test "bm25-qrels path-code profile is additive, selectable and deterministic" {
     Ok(_) => abort("unknown profile must be rejected")
   }
 }
+
+///|
+test "bm25-qrels paraphrase subset selects only zero-lexical-overlap NL queries" {
+  let chunks = [
+    bq_test_chunk("src/auth/budget.mbt", 1, 20, "ledger tokens only"),
+    bq_test_chunk("src/wiki/render.mbt", 1, 15, "markdown render only"),
+  ]
+  let index = @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
+  let files = @retrieval.serialize_bm25_index(index)
+  let qrels = "{\"schema_version\":1,\"content_digest\":\"expected-digest\",\"queries\":[" +
+    "{\"id\":\"q-pure\",\"query_type\":\"natural-language-zh\",\"query\":\"完全无关的词语\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\"}]}," +
+    "{\"id\":\"q-overlap\",\"query_type\":\"natural-language-en\",\"query\":\"budget ledger\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\"}]}," +
+    "{\"id\":\"q-symbol-pure\",\"query_type\":\"symbol\",\"query\":\"zzz\",\"relevant\":[{\"path\":\"src/wiki/render.mbt\"}]}" +
+    "]}"
+  for profile in ["baseline", "path-code"] {
+    match run_bm25_qrels_files_with_profile(files, qrels, profile) {
+      Ok(report) => {
+        assert_eq(report.paraphrase_query_count, 1)
+        assert_eq(report.paraphrase_query_ids[0], "q-pure")
+        assert_eq(report.paraphrase_overall.recall_at_10, 0.0)
+        let json = report.to_json()
+        assert_true(
+          json.contains(
+            "\"paraphrase_subset\":{\"query_count\":1,\"query_ids\":[\"q-pure\"]",
+          ),
+          msg=json,
+        )
+        let md = report.to_markdown()
+        assert_true(md.contains("纯释义子集"))
+        assert_true(md.contains("q-pure"))
+      }
+      Err(e) => abort("paraphrase report failed: " + e)
+    }
+  }
+}

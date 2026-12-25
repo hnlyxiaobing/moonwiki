@@ -59,6 +59,12 @@ struct Bm25QrelsReport {
   profile : String
   query_count : Int32
   overall : Bm25QrelsMetrics
+  /// Zero-lexical-overlap natural-language subset (ADR-049/056): query tokens
+  /// have no intersection with any target path token or any indexed chunk
+  /// token of the target files. Diagnostic only; not an independent holdout.
+  paraphrase_query_count : Int32
+  paraphrase_query_ids : Array[String]
+  paraphrase_overall : Bm25QrelsMetrics
   by_type : Array[Bm25QrelsGroupScore]
   scores : Array[Bm25QrelsQueryScore]
 }
@@ -321,6 +327,29 @@ fn Bm25QrelsReport::to_markdown(self : Bm25QrelsReport) -> String {
       self.overall,
     ) +
     "\n\n"
+  out = out + "## 纯释义子集（零词面重叠 NL 查询）\n\n"
+  out = out +
+    "- 定义：`natural-language-*` 查询的 token 与全部 target 路径 token、target 文件所有索引块 token 均无交集；仅作诊断，不是独立 holdout。\n"
+  out = out +
+    "- 查询数：" +
+    self.paraphrase_query_count.to_string() +
+    "；id："
+  for i in 0..<self.paraphrase_query_ids.length() {
+    if i > 0 {
+      out = out + ", "
+    }
+    out = out + "`" + self.paraphrase_query_ids[i] + "`"
+  }
+  out = out + "\n\n"
+  out = out +
+    "| 范围 | Recall@1 | Recall@5 | Recall@10 | MRR@10 | SpanHit@5 | SpanHit@10 |\n"
+  out = out + "|---|---|---|---|---|---|---|\n"
+  out = out +
+    bm25_qrels_md_row(
+      "paraphrase (n=" + self.paraphrase_query_count.to_string() + ")",
+      self.paraphrase_overall,
+    ) +
+    "\n\n"
   out = out + "## 按查询类型\n\n"
   out = out +
     "| query_type | Recall@1 | Recall@5 | Recall@10 | MRR@10 | SpanHit@5 | SpanHit@10 |\n"
@@ -437,11 +466,58 @@ fn Bm25QrelsReport::to_json(self : Bm25QrelsReport) -> String {
   self.query_count.to_string() +
   ",\"overall\":" +
   bm25_qrels_metrics_json(self.overall) +
+  ",\"paraphrase_subset\":{\"query_count\":" +
+  self.paraphrase_query_count.to_string() +
+  ",\"query_ids\":" +
+  json_str_list(self.paraphrase_query_ids) +
+  ",\"overall\":" +
+  bm25_qrels_metrics_json(self.paraphrase_overall) +
+  "}" +
   ",\"by_query_type\":" +
   by_type_json +
   ",\"queries\":" +
   scores_json +
   "}"
+}
+
+///|
+/// Operational pure-paraphrase subset (ADR-049/056): a natural-language query
+/// whose tokenized terms have zero overlap with every target path token and
+/// every indexed chunk token of the target files. This is a diagnostic proxy
+/// for lexical-only failure, not an independently collected holdout.
+fn bm25_qrels_is_pure_paraphrase(
+  index : @retrieval.Bm25Index,
+  q : Bm25QrelsQuery,
+) -> Bool {
+  if q.query_type != "natural-language-en" &&
+    q.query_type != "natural-language-zh" {
+    return false
+  }
+  let query_tokens = @retrieval.tokenize(q.query, index.token_policy())
+  if query_tokens.length() == 0 {
+    return false
+  }
+  let entries = index.entries()
+  for target in q.targets {
+    let path_tokens = @retrieval.tokenize(target.path(), index.token_policy())
+    for qt in query_tokens {
+      for pt in path_tokens {
+        if qt.text() == pt.text() {
+          return false
+        }
+      }
+    }
+    for entry in entries {
+      if entry.chunk().path() == target.path() {
+        for qt in query_tokens {
+          if entry.term_frequency(qt.text()) > 0 {
+            return false
+          }
+        }
+      }
+    }
+  }
+  true
 }
 
 ///|
@@ -464,6 +540,8 @@ fn evaluate_bm25_qrels_with_profile(
     _ => ""
   }
   let scores : Array[Bm25QrelsQueryScore] = []
+  let paraphrase_ids : Array[String] = []
+  let paraphrase_metrics : Array[Bm25QrelsMetrics] = []
   for q in queries {
     let tokens = @retrieval.tokenize(q.query, index.token_policy())
     let scored = if profile == "path-code" {
@@ -515,6 +593,18 @@ fn evaluate_bm25_qrels_with_profile(
       span_hit_at_10: span10,
       top_paths,
     })
+    if bm25_qrels_is_pure_paraphrase(index, q) {
+      paraphrase_ids.push(q.id)
+      let row = scores[scores.length() - 1]
+      paraphrase_metrics.push({
+        recall_at_1: row.recall_at_1,
+        recall_at_5: row.recall_at_5,
+        recall_at_10: row.recall_at_10,
+        mrr_at_10: row.rr_at_10,
+        span_hit_at_5: row.span_hit_at_5,
+        span_hit_at_10: row.span_hit_at_10,
+      })
+    }
   }
   let all_metrics = scores.map(fn(s) {
     {
@@ -556,6 +646,9 @@ fn evaluate_bm25_qrels_with_profile(
     profile,
     query_count: scores.length(),
     overall: bq_average_metrics(all_metrics),
+    paraphrase_query_count: paraphrase_ids.length(),
+    paraphrase_query_ids: paraphrase_ids,
+    paraphrase_overall: bq_average_metrics(paraphrase_metrics),
     by_type,
     scores,
   })

@@ -15,6 +15,15 @@
 |---|---|---|---|---|---|---|
 | overall (n=60) | 60.00% | 78.33% | 83.33% | 67.87% | 71.67% | 80.00% |
 
+## 纯释义子集（零词面重叠 NL 查询）
+
+- 定义：`natural-language-*` 查询的 token 与全部 target 路径 token、target 文件所有索引块 token 均无交集；仅作诊断，不是独立 holdout。
+- 查询数：4；id：`nl-zh-manual_edit`, `nl-zh-model_cache`, `nl-zh-retry`, `nl-zh-symbol_graph`
+
+| 范围 | Recall@1 | Recall@5 | Recall@10 | MRR@10 | SpanHit@5 | SpanHit@10 |
+|---|---|---|---|---|---|---|
+| paraphrase (n=4) | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% |
+
 ## 按查询类型
 
 | query_type | Recall@1 | Recall@5 | Recall@10 | MRR@10 | SpanHit@5 | SpanHit@10 |

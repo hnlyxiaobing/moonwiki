@@ -1,6 +1,6 @@
 # 包管理与分发准备（Homebrew / Scoop / Winget / Marketplace / macOS 签名）
 
-本目录做**仓库内准备与离线渲染**；外部提交均需用户显式授权（2026-12-25 已获授权并完成 0.2.2 清单渲染与提交，结果见 §4；本机无 brew/scoop/winget 工具，实际安装验证未执行）。
+本目录做**仓库内准备与离线渲染**；外部提交均需用户显式授权。2026-12-25 已完成 0.2.2 清单渲染并提交自有 Homebrew tap / Scoop bucket；Winget 外部 PR 已按用户要求关闭撤回（ADR-063），后续不再向外部仓库提交；本机无 brew/scoop/winget 工具，实际安装验证未执行（结果见 §4）。
 
 ## 1. 包管理器清单生成
 
@@ -35,7 +35,7 @@ python -I packaging/render_manifests.py \
 
 - Homebrew：`brew style Formula/moonwiki.rb`、`brew audit --strict Formula/moonwiki.rb`、`brew install --build-from-source ./Formula/moonwiki.rb`（需要真实 macOS/Linux 环境；arm64 与 Intel Mac 的差异：Intel Mac 无预编译资产，模板刻意不提供 `on_intel` macOS 块，避免误指向不存在的 Intel 归档）。
 - Scoop：在 bucket 目录执行 `scoop checkver moonwiki -p`、`scoop install -a .\bucket\moonwiki.json`（安装后 `mw --version`）。
-- Winget：先安装 `winget-create` 或使用 `winget validate --manifest manifests/m/MoonWiki/MoonWiki/<ver>`，再用 `wingetcreate submit` 提交 PR；首次提交 `MoonWiki.MoonWiki` 需要发布者 GitHub 账号签 CLA。Winget 的 `InstallerSha256` 规范为大写十六进制（渲染器已输出大写 `_UPPER`）。
+- Winget：先安装 `winget-create` 或使用 `winget validate --manifest manifests/m/MoonWiki/MoonWiki/<ver>`，再用 `wingetcreate submit` 提交 PR；首次提交 `MoonWiki.MoonWiki` 需要发布者 GitHub 账号签 CLA。Winget 的 `InstallerSha256` 规范为大写十六进制（渲染器已输出大写 `_UPPER`）。本项目 0.2.2 的 Winget 外部 PR 已按用户要求关闭撤回（ADR-063），后续不再向外部仓库提交。
 
 ## 2. macOS 签名与 Notarization 方案（未实施，仅方案）
 
@@ -61,12 +61,12 @@ python -I packaging/render_manifests.py \
 4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险；扩展随仓库 Apache-2.0 许可（若单独声明 MIT 需同步补 LICENSE 并避免与仓库/清单不一致）。
 5. **Open VSX 备选**：如面向 VSCodium/Cursor 用户，可同步评估 Open VSX Registry（Eclipse 账号 + 签署 Publisher Agreement）；同样需用户显式授权后才可发布。
 
-## 4. 0.2.2 实际分发记录（2026-12-25，ADR-062）
+## 4. 0.2.2 实际分发记录（2026-12-25，ADR-062/063）
 
 - 输入：GitHub Release `v0.2.2`（run 51765277889）的 `SHA256SUMS`：macOS `32051f610404ff30d69d7e86d6d2beb0ef8266ee68ddf0677bc541736d1f26df`、Windows `d3cd4a9e81779dc9f8400c5803f3d17eb469309681ebed0c624f5fb6041dee0d`、Linux `49576376dcdaabacd81002916d574f9b76e7870866c273199ff110707d87306d`。
 - 离线渲染：`python -I packaging/render_manifests.py --version 0.2.2 --sha256sums ./SHA256SUMS --out-dir ./dist` 生成 5 清单（self-test OK，许可统一 `Apache-2.0`）。
 - 已提交（使用本机已有 GitHub 账号 `hnlyxiaobing`）：
   - Homebrew tap：`https://github.com/hnlyxiaobing/homebrew-tap` commit `d78dbe57`（`Formula/moonwiki.rb`，0.2.2）。
   - Scoop bucket：`https://github.com/hnlyxiaobing/scoop-bucket` commit `64dd60c3`（`bucket/moonwiki.json`，0.2.2）。
-  - Winget：PR `https://github.com/microsoft/winget-pkgs/pull/517036`（fork commit `13d9b790`，3 清单 `manifests/m/MoonWiki/MoonWiki/0.2.2/`）；**CLA 待用户签署**，验证流水线运行中。
-- 未验证/blocked：本机无 `brew`/`scoop`/`winget` CLI，三渠道实际安装与 `brew audit`/`scoop checkver`/`winget validate` 未执行；Winget 合入需用户签 CLA；macOS 签名/公证本机无 Apple Developer 凭据与证书，blocked（方案见 §2）；Marketplace 只评估不上架（§3）。
+  - Winget：PR `https://github.com/microsoft/winget-pkgs/pull/517036`（fork commit `13d9b790`，3 清单 `manifests/m/MoonWiki/MoonWiki/0.2.2/`）已于 2026-12-25T10:16:09Z **关闭撤回**（用户未签署 Microsoft CLA，且明确不向其他项目提 PR；fork 分支 `moonwiki-0.2.2` 已删除，fork 仓库保留）；Winget 渠道分发记为 withdrawn/unverified（ADR-063）。
+- 未验证/blocked：本机无 `brew`/`scoop`/`winget` CLI，三渠道实际安装与 `brew audit`/`scoop checkver`/`winget validate` 未执行；Winget 外部提交已撤回；macOS 签名/公证本机无 Apple Developer 凭据与证书，blocked（方案见 §2）；Marketplace 只评估不上架（§3）。

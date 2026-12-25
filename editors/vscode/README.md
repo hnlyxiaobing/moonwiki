@@ -42,5 +42,6 @@ npm test
 
 ## 打包与上架边界（当前状态）
 
-- 未在本环境执行 `npm install` 或 `vsce package`（开发期禁网，且零依赖源码本身不依赖 npm 包）；如需本地生成 `.vsix`，可在有 `@vscode/vsce` 的环境中离线执行 `vsce package --no-dependencies`。
-- VS Code Marketplace 上架、真实账号发布与 Marketplace 策略评估属于外部动作，本轮只评估不上架（详见计划结论文档）；扩展尚未在真实 VS Code Extension Host 中运行验收，记为 `unverified`（离线 mock 测试已通过）。
+- 未在本环境执行 `npm install` 或 `vsce package`（零依赖源码本身不依赖 npm 包）；如需本地生成 `.vsix`，可在有 `@vscode/vsce` 的环境中执行 `vsce package --no-dependencies`。
+- **真实 VS Code Extension Host 验收（2026-12-25，官方 VS Code 1.151.1）已通过**（证据 `D:/MoonBit/vscode-acceptance/results-*.json`，仓库外运行）：五命令注册；`openWiki`/`showCoverageReport` 缺失与存在两路；`setModelApiKey` 写入真实 SecretStorage 并跨重启持久化（普通窗口驱动扩展，SHA-256 哈希一致，测试后清理）；真实 `mw` 生成/更新并打开 `SUMMARY.md`/`coverage.md`；`mw` 不在 PATH 时 `spawn mw ENOENT` 错误提示；长任务 5s 取消后无残留 `mw.exe`、已有 `wiki/SUMMARY.md` 哨兵原样保留、仅留空 `workspace.lock`（不阻塞后续运行）。验收同时发现并修复 `--json` NDJSON 在管道下被 libc 全缓冲的问题（`mw` 每行 `out` 后 `fflush(stdout)`，修复后 6s 内首事件 224ms 到达、取消前收到 5 条进度；`stdio_flush_wbtest.mbt` 覆盖）；离线 mock 测试 22/22 通过。
+- VS Code Marketplace 上架、真实账号发布与 Marketplace 策略评估属于外部动作，只评估不上架（详见 `packaging/README.md` §3）；当前未上架，Marketplace 打包/发布 `unverified`。

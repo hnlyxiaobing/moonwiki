@@ -259,7 +259,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
 }
 
 ///|
-const CLI_VERSION : String = "0.2.1"
+const CLI_VERSION : String = "0.2.2"
 
 ///|
 /// Deterministic `generated_at` placeholder for every artifact this build

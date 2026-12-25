@@ -58,5 +58,5 @@ python -I packaging/render_manifests.py \
 1. **Publisher 与身份**：注册 VS Code Marketplace publisher（`package.json` 当前 `publisher: "moonwiki"` 为占位，若发布到个人或组织 publisher 需改为真实 publisher ID 并设置 `repository` 字段）；publisher 域名验证可消除扩展列表“未验证”警告；商标/名称 `MoonWiki` 需与既有扩展检索确认无冲突。
 2. **真实 Extension Host 验收**：当前只跑了离线 mock `vscode` 测试（22 项通过），尚未在真实 VS Code `Extension Development Host` 中运行（`unverified`）。上架前至少手工/自动化验证 5 命令、SecretStorage 持久化、`mw` 不在 PATH 时的报错提示、长任务取消与部分产物保留行为。
 3. **打包工具与打包审计**：安装官方 `@vscode/vsce` 后执行 `vsce ls`（确认不含测试/无关文件）、`vsce package --no-dependencies` 生成 `.vsix`；`package.json` 需补 `repository`、`icon`（PNG，≥128px，非 SVG）与 `CHANGELOG.md` 才能过 Marketplace 上架质量提示；建议同时补充 MIT `LICENSE` 文件。
-4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险。
+4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险；扩展随仓库 Apache-2.0 许可（若单独声明 MIT 需同步补 LICENSE 并避免与仓库/清单不一致）。
 5. **Open VSX 备选**：如面向 VSCodium/Cursor 用户，可同步评估 Open VSX Registry（Eclipse 账号 + 签署 Publisher Agreement）；同样需用户显式授权后才可发布。

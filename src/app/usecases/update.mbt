@@ -208,7 +208,8 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+  let (symbol_summary, graph_analyzed_paths) = match
+    symbol_summary_of(chunks, snapshot, skipped_chunks) {
     Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }
@@ -2404,7 +2405,8 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+  let (symbol_summary, graph_analyzed_paths) = match
+    symbol_summary_of(chunks, snapshot, skipped_chunks) {
     Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }

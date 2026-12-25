@@ -483,3 +483,20 @@ test "symbol graph resolves hundreds of files with shared path index" {
   assert_eq(graph.reference_edge_count(), n)
   assert_eq(graph.unresolved_import_count(), 0)
 }
+
+///|
+test "extra empty supported files are parsed as empty symbol sets" {
+  let chunks : Array[@retrieval.Chunk] = []
+  let extras = [
+    @retrieval.SymbolFile::make("pkg/empty.py", "python", ""),
+    @retrieval.SymbolFile::make("pkg/empty.vue", "vue", ""),
+  ]
+  let graph = @retrieval.build_symbol_graph_from_chunks_with_extra_files(
+    chunks, extras,
+  )
+  assert_eq(graph.files_total(), 2)
+  assert_eq(graph.files_parsed(), 2)
+  assert_eq(graph.symbol_count(), 0)
+  assert_eq(graph.reference_edge_count(), 0)
+  assert_eq(graph.parsed_paths(), ["pkg/empty.py", "pkg/empty.vue"])
+}

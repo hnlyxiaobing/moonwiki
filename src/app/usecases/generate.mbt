@@ -281,7 +281,8 @@ pub fn[
     ),
   )
   seq[0] = seq[0] + 1
-  let (symbol_summary, graph_analyzed_paths) = match symbol_summary_of(chunks) {
+  let (symbol_summary, graph_analyzed_paths) = match
+    symbol_summary_of(chunks, snapshot, skipped_chunks) {
     Ok((value, paths)) => (Some(value), paths)
     Err(e) => return Err(e)
   }

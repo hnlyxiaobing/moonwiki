@@ -49,6 +49,8 @@ pub fn build_symbol_graph(Array[SymbolFile]) -> SymbolGraph
 
 pub fn build_symbol_graph_from_chunks(Array[Chunk]) -> SymbolGraph
 
+pub fn build_symbol_graph_from_chunks_with_extra_files(Array[Chunk], Array[SymbolFile]) -> SymbolGraph
+
 pub fn chunk_file(ChunkInput, ChunkPolicy) -> Result[Array[Chunk], RetrievalError]
 
 pub fn chunk_matches_span(String, Int32, Int32, RelevantSpan) -> Bool

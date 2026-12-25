@@ -752,11 +752,37 @@ fn build_bm25_index(chunks : Array[@retrieval.Chunk]) -> @retrieval.Bm25Index {
 
 ///|
 /// Extract symbols and reference edges from the already-materialized chunks
-/// and map the deterministic graph counts into the report summary (ADR-014).
+/// and from eligible empty source files whose language has a supported
+/// extractor (ADR-057: empty text is a valid, trivially analyzed graph input),
+/// then map the deterministic graph counts into the report summary (ADR-014).
 fn symbol_summary_of(
   chunks : Array[@retrieval.Chunk],
+  snapshot : @model.Snapshot,
+  skipped : Array[@reporting.CoverageSkip],
 ) -> Result[(@reporting.SymbolSummary, Array[@model.RepoPath]), UseCaseError] {
-  let graph = @retrieval.build_symbol_graph_from_chunks(chunks)
+  let empty_paths : Array[String] = []
+  for skip in skipped {
+    if skip.reason() == "empty-text" {
+      empty_paths.push(skip.path().to_string())
+    }
+  }
+  let extra_files : Array[@retrieval.SymbolFile] = []
+  for entry in snapshot.entries() {
+    if entry.eligible() &&
+      empty_paths.contains(entry.path().to_string()) &&
+      @retrieval.symbol_graph_language_supported(entry.language()) {
+      extra_files.push(
+        @retrieval.SymbolFile::make(
+          entry.path().to_string(),
+          entry.language(),
+          "",
+        ),
+      )
+    }
+  }
+  let graph = @retrieval.build_symbol_graph_from_chunks_with_extra_files(
+    chunks, extra_files,
+  )
   let graph_paths : Array[@model.RepoPath] = []
   for raw in graph.parsed_paths() {
     match @model.RepoPath::parse(raw) {

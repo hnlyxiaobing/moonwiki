@@ -494,6 +494,21 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
 /// path in deterministic (path, start line) order. Callers with chunks already
 /// available (generate/update) reuse this instead of re-reading files.
 pub fn build_symbol_graph_from_chunks(chunks : Array[Chunk]) -> SymbolGraph {
+  let no_extra : Array[SymbolFile] = []
+  build_symbol_graph_from_chunks_with_extra_files(chunks, no_extra)
+}
+
+///|
+/// Build a symbol graph from chunks plus explicit extra files (ADR-057).
+///
+/// Empty eligible source files produce no chunks, so chunk-only callers cannot
+/// represent them. Callers may pass supported-language files with empty text
+/// here; they are parsed as a trivially empty symbol set and therefore count
+/// as graph-analyzed instead of silently lowering the coverage ratio.
+pub fn build_symbol_graph_from_chunks_with_extra_files(
+  chunks : Array[Chunk],
+  extra_files : Array[SymbolFile],
+) -> SymbolGraph {
   let sorted = chunks.copy()
   sorted.sort_by(fn(a, b) {
     let by_path = a.path.lexical_compare(b.path)
@@ -525,6 +540,9 @@ pub fn build_symbol_graph_from_chunks(chunks : Array[Chunk]) -> SymbolGraph {
       i = i + 1
     }
     files.push(SymbolFile::make(path, language, buf.to_string()))
+  }
+  for file in extra_files {
+    files.push(file)
   }
   build_symbol_graph(files)
 }

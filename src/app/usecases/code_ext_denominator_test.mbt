@@ -52,3 +52,54 @@ test "ESM/CJS module extensions count in code denominators and symbol graph" {
   assert_true(!graph_paths.contains("README.md"))
   assert_eq(coverage.graph_analyzed_code_ratio_bps(), Some(10_000))
 }
+
+///|
+test "empty supported source files count as graph-analyzed while staying empty-text skips" {
+  let files : Array[@spi.FakeFile] = [
+    gen_file("README.md", "# Demo\n\nProject overview.\n"),
+    gen_file("pkg/mod.py", "def alpha():\n    return 1\n"),
+    gen_file("pkg/empty_mod.py", ""),
+    gen_file("pkg/empty.sh", ""),
+  ]
+  let model = LegacyBlocksModel::make(model_caps(), [])
+  let services = @usecases.Services::make(
+    gen_git(files),
+    model,
+    gen_embedding(),
+    @spi.RecordingProgressSink::make(),
+  )
+  let report = must(
+    @usecases.generate(
+      services,
+      base_options(),
+      @spi.FakeCancellationToken::make(),
+    ),
+    "generate for empty supported source files",
+  )
+  let coverage = report.coverage
+  assert_eq(coverage.eligible(), 4)
+  assert_eq(coverage.eligible_code(), Some(3))
+  assert_eq(coverage.eligible_supported_code(), Some(2))
+  // The empty Python file has a trivially empty symbol set, so it counts as
+  // graph-analyzed; the empty .sh has no supported extractor and does not.
+  assert_eq(coverage.graph_analyzed(), 2)
+  assert_eq(coverage.graph_analyzed_code_ratio_bps(), Some(6666))
+  let graph_paths : Array[String] = []
+  for p in coverage.graph_analyzed_paths() {
+    graph_paths.push(p.to_string())
+  }
+  assert_true(graph_paths.contains("pkg/mod.py"))
+  assert_true(graph_paths.contains("pkg/empty_mod.py"))
+  assert_true(!graph_paths.contains("pkg/empty.sh"))
+  let mut saw_empty_skip = false
+  for skip in coverage.skipped_entries() {
+    if skip.path().to_string() == "pkg/empty_mod.py" &&
+      skip.reason() == "empty-text" {
+      saw_empty_skip = true
+    }
+  }
+  assert_true(
+    saw_empty_skip,
+    msg="empty file remains an explicit empty-text skip",
+  )
+}

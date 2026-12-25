@@ -3,7 +3,7 @@
 ## 1. 快照
 
 - 版本 `0.2.0` 于 2026-12-23 发布 mooncakes（`moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 已验证）与 GitHub Release（tag `v0.2.0`，release.yml run 51482126419，三平台归档 SHA256 见该 Release `checksums.txt`）；上一版 `0.1.9`（2026-12-21，run 50858414020）。
-- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.21`/`system-architecture v2.21`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复与 R3 预注册草稿）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`origin/main` 已至 `0302506`；2026-12-25 工作树新增 ADR-055 确定性检索加权与大 Go 仓 etcd 离线覆盖率证据（见 §4），未发布。
+- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.21`/`system-architecture v2.21`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复与 R3 预注册草稿）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`origin/main` 已至 `0302506`；2026-12-25 本地新增 ADR-055 确定性检索加权与大 Go 仓 etcd 离线覆盖率证据（见 §4），未推送、未发布。
 - 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2253 passed/0 failed**（含 2026-12-25 ADR-055）。
 
 ## 2. 已实现

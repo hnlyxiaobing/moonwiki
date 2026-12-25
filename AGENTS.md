@@ -34,19 +34,19 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 - `.qoder/**` 是其他工具生成的 Wiki 产物，已由根 `.moonwiki.toml` exclude；不要阅读、修改或提交它。
 - 更多工程坑位（中文字符串处理、POSIX 归档 chmod、CI 安装）见 `docs/development-guide.md`。
 
-## 当前快照（2026-12-24）
+## 当前快照（2026-12-25）
 
-最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.21`/`system-architecture v2.21`（ADR-041～054）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java/Vue SFC/六因子/包管理的仓库内部分均已离线交付（ADR-051/052/053，Vue SFC 仅 `<script>` 符号且 S deterministic 离线 9827 bps，六因子默认 churn=0、真实收益 `unverified`；Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048）与 ADR-050 compact 盲重试/`attempt` 单调已离线落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。两轮 ≤2M 真实复测均已执行（耗 900,878 与 920,578 tokens，`--summarize` 均 exit 3：53/59 与 58/59 硬门过；R2 确认 `cost_capped` 误标与源码占比 60% 修复生效，唯一未过为 S GLM `low` support 非劣 0.9191 vs 1.0（离线定位为 judge excerpt 600 截断，ADR-054 support-judge-v2 修复；R3 草稿已 `--preflight`，unauthorized 待新授权））；本地价格表已配（`cost_status=estimated`），真实账单/订阅摊销与缺环境/人工项仍 `unverified` 挂账不阻塞 `0.2.1`。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
+最新已发布 `0.2.0`（2026-12-23，含 ADR-032～040）；main 开发版 `0.2.1`（未发布，`moon.mod`/`CLI_VERSION` 已同步，`0.2.x` 补丁号可含 additive）。受控基线 `product-spec v1.22`/`system-architecture v2.22`（ADR-041～059）：≥90% 覆盖率挂 `graph_analyzed/eligible_code`；`0.2.2` 候选 VS Code/Python/Java/Vue SFC/六因子/包管理的仓库内部分均已离线交付（ADR-051/052/053，Vue SFC 仅 `<script>` 符号；大仓 deterministic 复验 dubbo 99.90%/vite 99.43%/solid 96.96%/trpc 98.90%/moby 98.38%/etcd 94.13%/typer 99.08%/pinia 98.85%，六因子默认 churn=0、真实收益 `unverified`；Bedrock 暂缓、企业协议仅 spike、`doctor` 纯离线）。T1–T5（ADR-047/048）与 ADR-050 compact 盲重试/`attempt` 单调已离线落地（Length 分流收益 `unverified`）；BM25 qrels 已建且 ADR-049 `--embed` No-Go，`user_config` 仍六 `model.*` 键。三轮 ≤2M 真实复测均已执行（耗 900,878、920,578、1,052,091 tokens，`--summarize` 均 exit 3：53/59、58/59、58/59；R3 中 S/M support 与 rubric 非劣全过、support-judge-v2 修复生效，唯一失败为 S GLM `packages/size-check` failed_pages=1，离线定位为 3 回合内仅一次定向修正，ADR-059 改为最多两次并新增回归，R4 新预注册 `benchmarks/retest_021_r4_prereg.json` 待从后续 5M 授权执行）；本地价格表已配（`cost_status=estimated`），真实账单/订阅摊销与缺环境/人工项仍 `unverified` 挂账不阻塞 `0.2.1`。VS Code 真实 Extension Host 验收（官方 1.151.1）与 NDJSON 逐行刷新修复已在分支 `fix/ndjson-flush` 完成待合入。默认 `llm`/协议 token/state v1/串行/G-MODEL=1 不变；细节见 `docs/project-status.md`。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.21：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.21：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.22：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.22：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～054，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～059，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

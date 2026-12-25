@@ -919,11 +919,12 @@ test "publish gate: Markdown model output is withheld as malformed-json" {
     ),
     "Markdown output under PageJson yields a partial report",
   )
-  // ADR-022: the malformed page gets one adaptive correction retry; the
-  // clean sibling is called once (2 calls for packages/a + 1 for the sibling).
+  // ADR-022/059: the malformed page gets up to two adaptive correction
+  // retries within the three-round budget; the clean sibling is called once
+  // (3 calls for packages/a + 1 for the sibling).
   assert_true(
-    model.recorded.length() == 3,
-    msg="bad page attempted twice plus one clean sibling call",
+    model.recorded.length() == 4,
+    msg="bad page attempted three times plus one clean sibling call",
   )
   assert_true(
     report.partial,
@@ -1293,10 +1294,11 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
     !pg_contains(report.manual_preserved, "overview"),
     msg="the old Markdown page is not silently kept as a manual edit",
   )
-  // ADR-022: one initial request plus one adaptive correction retry.
+  // ADR-022/059: one initial request plus up to two adaptive correction
+  // retries within the three-round budget.
   assert_true(
-    @spi.RecordingModelProvider::recorded_count(model) == 2,
-    msg="the stale page was attempted twice (initial + correction)",
+    @spi.RecordingModelProvider::recorded_count(model) == 3,
+    msg="the stale page was attempted three times (initial + two corrections)",
   )
   assert_true(
     report.regenerated.length() == 1,
@@ -1365,10 +1367,11 @@ test "publish gate: incremental update records audit-withheld pages as failed ou
     ),
     "audit-withheld incremental update",
   )
-  // ADR-022: initial request + adaptive correction retry for the leaky page.
+  // ADR-022/059: initial request + up to two adaptive correction retries for
+  // the leaky page within the three-round budget.
   assert_true(
-    model.recorded.length() == 2,
-    msg="two model calls: initial + correction",
+    model.recorded.length() == 3,
+    msg="three model calls: initial + two corrections",
   )
   assert_true(!report.no_change, msg="the audit-withheld run is not a no-op")
   assert_true(report.partial, msg="a withheld page makes the run partial")

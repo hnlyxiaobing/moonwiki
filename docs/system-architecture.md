@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.21（受控基线，替代 v2.20） |
+| 文档版本 | v2.22（受控基线，替代 v2.21） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
-| 日期 | 2026-12-24 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.21 |
+| 日期 | 2026-12-25 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.22 |
 | 适用版本 | v0.2 当前基线，兼顾 v0.3–v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v2.21；ADR-054 修复 support judge 证据窗口（v2 去重 + `excerpt_max_chars` 声明范围 [600,8000]）） |
+| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时/新可信键 `model.response_timeout_ms`/本地 deadline 超时不重试与运行级熔断/请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发 worker（默认串行 `--concurrency 1`、上限 4、父进程预算/事件/发布权威、零信任 IPC），默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归通过、修复 run_process_batch 等待缺陷与授权真实模型单样本对照结果，默认仍串行，多模型/多仓统计未验证；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态，基线升至 v2.15；ADR-041～046 同步 v0.2.x 系列版本约定、`analyzed` 与代码图分析覆盖口径分离、SPI 冻结下推理参数/诊断侧通道路线、`--embed` qrels 触发与 `vectors.bin`/`embedding.*` 条件设计、功能包范围裁剪与分层验收门槛，未实现目标均标明；ADR-047～049 落地推理参数 builder/`glm-5.3-flash` low 校准与模型缓存键 `@2`、0.2.1 T1–T5 离线实现及受控基线升至 v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v2.21；ADR-054 修复 support judge 证据窗口（v2 去重 + `excerpt_max_chars` 声明范围 [600,8000]）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据；ADR-059 记录 R3 真实复测 exit 3（58/59，唯一 fail 为 S GLM 1 页扣留）与自适应恢复改为每页 3 回合内最多两次定向修正，基线升至 v2.22） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -390,7 +390,7 @@ flowchart LR
 ```
 
 - 模块、流程和 API 页优先生成；架构/概览只等待其真实依赖；完成顺序不影响最终导航顺序。
-- 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试（Length 下同预算盲 compact 受 ADR-050 分流限制，推理指导重试不切 compact 下限；页级真实调用 `attempt` 跨回合单调递增、缓存命中 `attempt=0`）；非法/引用失败/硬校验失败做一次只含固定诊断的定向修正（`malformed-json` 携带 ADR-024 内容无关字段级诊断，如 `unknown-field:evidence_ids` 时定向说明 paragraph/claim 形状）；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
+- 每页最多 3 个自适应回合（ADR-022）：截断可在已声明 provider 上限更高且无显式覆盖时升级一次，否则/升级后做一次 compact 重试（Length 下同预算盲 compact 受 ADR-050 分流限制，推理指导重试不切 compact 下限；页级真实调用 `attempt` 跨回合单调递增、缓存命中 `attempt=0`）；非法/引用失败/硬校验失败做只含固定诊断的定向修正（每页 3 回合内最多两次，ADR-059；`malformed-json` 携带 ADR-024 内容无关字段级诊断，如 `unknown-field:evidence_ids` 时定向说明 paragraph/claim 形状，`invalid-references` 修正指令同时要求严格单 JSON 对象；最终 `malformed-json` 扣留也记录内容无关诊断）；网络重试另有统一上限；所有尝试都先预留预算并独立结算。
 - 规划阶段（ADR-023）：`--planning llm` 最多 1 次规划调用（候选≤60、按上下文窗口裁剪、输出≤2048、响应≤64KiB/决策≤128），严格 JSON 校验后只保留候选 id 的闭集动作，合并环/非法目标确定性归并；任何失败回退确定性计划并告警（仅取消中止），不阻断生成；模型原文不进入报告。
 - 信任硬门禁（引用/证据审计、链接、Mermaid、frontmatter、页面结构与占位空壳）失败才扣留为占位（只写占位 Markdown、不写 IR 侧车）；完整性软质量（字数/逐章/来源数/图表数）默认记录警告并发布可信页面，`--strict-quality` 才阻断；坏引用不得夹带发布。
 - 失败页可使用明确占位；SUMMARY 不链接不存在的页面，部分集合内跨页链接必须可解析。
@@ -515,7 +515,7 @@ flowchart LR
 | 超时 | 连接/TLS 默认 15000 ms；响应/头/生成默认 300000 ms；`--timeout-ms` > 用户配置 `model.response_timeout_ms` > 默认；启动行输出 effective timeout/模型画像，短于推荐时预检告警 | 已实现（ADR-037，platform/local 两阶段 deadline + 纯模型画像；真实网络/模型表现 unverified） |
 | 预算 | 每次模型/embedding 尝试先 `reserve(worst_case)`，结束后 `settle(actual)`；取消/异常释放未用预留；模型 attempt 预留按实际 prompt chars/4+64+请求输出上限，不直接取 planner 整包字节估算（ADR-037） | 已实现；失败/取消无 usage 走 `release_unknown` 记入 `unknown_*`，不静默当 0；并发在途预留之和受 `--max-tokens/--max-cost` 约束，worker 崩溃/超时/取消同样记 unknown（ADR-038） |
 | 重试 | 仅 429、可重试 5xx、provider 408 等按分类重试；本地 response/connect deadline 超时不原样重试；尊重 Retry-After；指数退避 + 有界抖动；鉴权/配置/协议错误不重试 | 已实现（`app/runner/retry`）；连续 3 次同类本地超时/上游协议/传输基础设施失败且尚无成功模型页时运行级熔断并跳过剩余模型页面（ADR-037，聚合告警含超时/模型/建议） |
-| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或按 ADR-050 分流的推理指导/定向 compact 重试（禁无裕度满预算盲同预算 compact）；非法/引用/硬校验一次定向修正（带 ADR-024 内容无关诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/024/027/050，generate/update/增量共用）；真实 provider 恢复率 `unverified` |
+| 输出恢复 | 每页最多 3 个自适应回合：截断升级（仅已声明上限且无显式覆盖）或按 ADR-050 分流的推理指导/定向 compact 重试（禁无裕度满预算盲同预算 compact）；非法/引用/硬校验最多两次定向修正（每页 3 回合内，ADR-059；带 ADR-024 内容无关诊断，最终 `malformed-json` 扣留也记录诊断；恢复入口仅做 Mermaid 降级与精确 `paragraph.evidence_ids`→`claim(fact)` 规范化并记 warning）；compact 时有效完整性下限按 ADR-027 与生成门禁/`validate --strict` 同口径；恢复错误保留原始扣留原因 | 已实现（ADR-022/024/027/050/059，generate/update/增量共用）；真实 provider 恢复率 `unverified`（R3 单页双次可修复失败场景由 ADR-059 离线回归覆盖） |
 | 编辑规划 | `--planning llm`：1 次有界调用（候选 unit_id 选择）、严格校验/规范化/确定性展开、失败回退；规划用量 reserve/settle 并计入预算与报告；持久计划结构键匹配复用 | 已实现（ADR-023，generate/update/增量共用）；真实模型规划质量/服从性/成本 `unverified` |
 | 生成器模式 | `--generator llm|hybrid|deterministic`：hybrid 每页一次多槽位调用、逐槽位解析/回退、失败隔离、最多 1 次削减槽位重试、≥4 页且回退率 ≥5000 bps 自动降级确定性并写 warning；deterministic 零模型零预算零网络；`--generator llm` kill switch；三模式共享 PageIr/模板/渲染/审计/契约/发布 | 已离线实现（ADR-033 Phase 0–5，默认仍 `llm`）；ADR-035 预注册真实评测已执行（关键门槛失败/未验证），默认切换未批准（详见 project-status §4/§6） |
 | 费用 | `--max-cost` 是依据用户价格表与本地 usage 的估算硬限制，不是账单保证；未知 revision/价格显式标记 | 已实现；真实 provider 账单与 unknown 占比未验证 |
@@ -529,9 +529,9 @@ flowchart LR
 |---|---|---|---|
 | 质量 | CodeWikiBench 风格分 | 固定 rubric、judge、commit、配置；M 档 ≥70，报告中位数与方差 | 2026-12-23 真实 judge S/M/L 78.75/74.17/76.59（抽样 runs=3 方差 0）；人工抽样/repowiki 对比 `unverified` |
 | 引用 | 定位有效率 | 路径、行号、快照、证据 ID 均有效；目标 100% | 渲染引用审计已实现（4 类 `citation_*`） |
-| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；R2 S GLM support 0.9191 未过，离线定位为 600 字符截断（ADR-054），support-judge-v2 待新授权复测；人工抽样未执行（`unverified`） |
+| 引用 | 断言支持度 | 独立 judge + 人工抽样判断证据是否支持文字；单独报告 | 2026-12-23 真实 judge S/M/L 抽样 0.971–1.0；R2 S GLM support 0.9191 未过，离线定位为 600 字符截断（ADR-054），R3 `support-judge-v2` 复测非劣全过（S 0.9481 vs 0.9810、M 1.0 vs 0.9880，margin 0.05）；人工抽样未执行（`unverified`） |
 | 图 | 发出图校验率 | 发出的图通过安全子集校验，目标 100%；另报官方 parse 对拍与文字回退率 | 内部安全子集校验已实现；真实误报/漏报未验证 |
-| 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed`、`graph_analyzed_ratio_bps` 以及 `coverage.json/md` 的 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 均已实现（ADR-048/051/053，Go/Python/Java/Vue SFC 符号解析子集已补；`eligible_supported_code` 随之纳入，`eligible_code` 分母定义不变；S pinia 离线 deterministic 实测 9827 bps）；但 `eligible_code` 目标口径在真实仓库 ≥90% 达成率仍 `unverified`（Phase 2 L 旧实测 9.34% 记录保留不改写） |
+| 覆盖 | 图分析覆盖率 | 已输出 `graph_analyzed_ratio_bps` = `graph_analyzed / eligible`（分母含非代码 eligible 文件）；≥90% 目标承载口径为 `graph_analyzed / eligible_code`（ADR-042），同时另报 `eligible_code`/`eligible_supported_code` 分母计数 | `graph_analyzed`、`graph_analyzed_ratio_bps` 以及 `coverage.json/md` 的 `eligible_code`/`eligible_supported_code`/`graph_analyzed_code_ratio_bps` 均已实现（ADR-048/051/053/057，Go/Python/Java/Vue SFC 符号解析子集已补，空源文件计入 graph；`eligible_code` 分母定义不变）；离线 deterministic 复验达标：pinia 98.85%、supabase-js 95.43%、typer 99.08%、etcd 94.13%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%；R3 真实模型 S 9885/M 9543 bps；L 真实模型与更多语言大仓仍 `unverified`（Phase 2 L 旧实测 9.34% 记录保留不改写） |
 | 覆盖 | 正文证据引用覆盖率 | `analyzed / eligible`（ADR-028 显式 `analyzed_ratio_bps`，分母 eligible；原定义不变） | 已输出（coverage.json + report.coverage）；按 ADR-042 不再承载 ≥90% 目标 |
 | 覆盖 | 索引率 | `indexed / eligible`（`indexed_ratio_bps`，分母 eligible） | 已输出（coverage.json + report.coverage） |
 | 覆盖 | 文档证据覆盖率 | 被接受页面事实证据实际引用的 eligible 文件比例（`documented / eligible`，`documented_ratio_bps`）；与 analyzed 分母同为 eligible 但不得混用 | 已输出 additive 比例；与 `quality.coverage_warn_below` 告警口径一致；真实质量分布未验证 |
@@ -556,7 +556,7 @@ flowchart LR
 
 - 变更 ≤5% 的 update ≤2 分钟；无变化按 §6.2 严格定义 0 次生成调用。
 - 每次发布候选执行：固定仓库/commit/干净或脏工作区/硬件/OS/网络/模型配置；与可运行基线使用同一代码快照和可比模型配置；冷/暖缓存分开，报告样本数/p50/p95/失败率/方差；核心链路相对门禁为“质量不下降前提下延迟和估算成本不劣于同口径基线中位数”；公开数据不足时结论为 `unverified`。
-- **当前状态**：2026-12-23 已完成授权 Phase 2 的 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL；严格目标多项未达（墙钟、M/L 页数、M strict validate、覆盖率、L exit 4），repowiki 同口径对比与人工抽样仍未执行，`project-status.md` §6 将其列为 `unverified`。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
+- **当前状态**：2026-12-23 已完成授权 Phase 2 的 S/M/L 单样本、L3 judge、AC-1/4 与最小 G-MODEL；严格目标多项未达（墙钟、M/L 页数、M strict validate、覆盖率、L exit 4），repowiki 同口径对比与人工抽样仍未执行，`project-status.md` §6 将其列为 `unverified`。2026-12-25 R3 S/M 四臂复测（ledger 80–83，1,052,091/2,000,000 tokens）`--summarize` exit 3、58/59 硬门过，唯一失败为 S GLM `packages/size-check` failed_pages=1（ADR-059 修复恢复策略，R4 待执行）；S/M rubric 与 support 非劣、源码占比、coverage（9885/9543 bps）与 `cost_capped=false` 均过，S GLM 墙钟 440.8s 超 120s 观察目标。离线 L4 基准只证明离线契约与确定性阈值，不能替代真实性能/质量证据。
 
 ### 8.4 分层测试
 

@@ -4,15 +4,16 @@
 // decides whether a bounded second/third request can recover a truncation or
 // an invalid/blocked output.
 //
-// Bounded policy: at most 3 adaptive rounds per page.
+// Bounded policy: at most 3 adaptive rounds per page (ADR-022/059).
 //   1. initial request (contract-driven budget; compact prompt when the
 //      available output room is below the contract target);
 //   2. on FinishReason::Length: escalate once only when a declared provider
 //      limit is higher than the current request and no explicit override is
 //      active; otherwise compact retry; on malformed/invalid/blocked output:
-//      one targeted correction retry (fixed instructions/codes only);
-//   3. one final fallback (compact retry after an escalated truncation, or
-//      correction retry if not yet used) before withholding the page.
+//      a targeted correction retry (fixed instructions/codes only);
+//   3. remaining adaptive round: compact retry after an escalated truncation,
+//      or a second targeted correction retry (at most two repairs within the
+//      three-round budget) before withholding the page.
 // All returned response usage is accumulated so the caller's totals include
 // every adaptive attempt; unknown-usage attempts still flow through the ledger.
 
@@ -106,9 +107,10 @@ fn[P : @spi.ProgressSink] emit_adaptive_retry_event(
 }
 
 ///|
-/// Targeted correction instruction for one adaptive repair retry (ADR-022).
-/// `diagnostic` is the content-free parse diagnostic code from ADR-024; it
-/// never contains model text.
+/// Targeted correction instruction for an adaptive repair retry (ADR-022; at
+/// most two repairs within the three-round budget, ADR-059). `diagnostic` is
+/// the content-free parse diagnostic code from ADR-024; it never contains
+/// model text.
 fn repair_instruction_for(reason : String, diagnostic : String?) -> String {
   if reason == "malformed-json" {
     match diagnostic {
@@ -124,7 +126,7 @@ fn repair_instruction_for(reason : String, diagnostic : String?) -> String {
         "The previous reply was not valid strict PageIr JSON. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
     }
   } else if reason == "invalid-references" {
-    "The previous reply referenced evidence that is not in this page's evidence pool. Use only evidence_id values listed in the evidence block and keep each fact evidence-backed."
+    "The previous reply referenced evidence that is not in this page's evidence pool. Use only evidence_id values listed in the evidence block and keep each fact evidence-backed. Return exactly one JSON object matching the schema with no Markdown fences or extra text."
   } else {
     "Return a strict PageIr JSON page that satisfies the page contract."
   }
@@ -189,13 +191,14 @@ fn[
     provider_max,
   )
   let max_rounds = 3
+  let max_repair_retries : Int32 = 2
   let mut round = 0
   let attempt_counter = [0]
   let mut output_tokens = budget_plan.request_tokens()
   let mut compact = budget_plan.compact()
   let mut escalated = false
   let mut compact_retried = false
-  let mut repair_retried = false
+  let mut repair_retries = 0
   let mut correction : String? = None
   let mut fallback_reason : String? = None
   let mut fallback_processed : ProcessedPage? = None
@@ -508,9 +511,14 @@ fn[
         match withhold.reason {
           Some(reason) =>
             if (reason == "malformed-json" || reason == "invalid-references") &&
-              !repair_retried &&
+              repair_retries < max_repair_retries &&
               round < max_rounds {
-              repair_retried = true
+              repair_retries = repair_retries + 1
+              let retry_phrase = if repair_retries == 1 {
+                "retrying once with a correction instruction"
+              } else {
+                "retrying again with a correction instruction"
+              }
               correction = Some(
                 repair_instruction_for(reason, withhold.diagnostic),
               )
@@ -519,7 +527,8 @@ fn[
                 label +
                 ": model output withheld (" +
                 reason +
-                "); retrying once with a correction instruction",
+                "); " +
+                retry_phrase,
               )
               match withhold.diagnostic {
                 Some(code) =>
@@ -536,6 +545,11 @@ fn[
               )
               continue
             } else {
+              match withhold.diagnostic {
+                Some(code) =>
+                  warnings.push(label + ": malformed-json diagnostic " + code)
+                None => ()
+              }
               return PageRunResult::make(
                 PageWithheld(reason, None),
                 total_input,
@@ -577,8 +591,13 @@ fn[
             )
         }
         if !processed.validation_ok {
-          if !repair_retried && round < max_rounds {
-            repair_retried = true
+          if repair_retries < max_repair_retries && round < max_rounds {
+            repair_retries = repair_retries + 1
+            let retry_phrase = if repair_retries == 1 {
+              "retrying once with a correction instruction"
+            } else {
+              "retrying again with a correction instruction"
+            }
             correction = Some(
               validation_repair_instruction(processed.validation_items),
             )
@@ -588,7 +607,8 @@ fn[
               label +
               ": model output withheld (validation-failed)" +
               blocking_validation_diagnostic(processed.validation_items) +
-              "; retrying once with a correction instruction",
+              "; " +
+              retry_phrase,
             )
             emit_adaptive_retry_event(
               services.progress,

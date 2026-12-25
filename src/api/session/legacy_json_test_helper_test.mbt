@@ -115,8 +115,34 @@ fn lj_page_kind_label(user : String) -> String {
 }
 
 ///|
-/// Required H2 sections for the page kind (mirrors `DocKind::required_sections`).
+/// Required H2 sections for the page kind: parse the prompt's system-enforced
+/// structure contract line (`- Use exactly these H2 sections in this order:
+/// A、B、C。`) so every DocKind (Overview/Module/Testing/Config/... signal
+/// pages) matches the actual contract; fall back to the historical root /
+/// Architecture / Module shapes when the line is absent.
 fn lj_required_sections(user : String) -> Array[String] {
+  let marker = "- Use exactly these H2 sections in this order: "
+  for raw in user.split("\n") {
+    let line = raw.trim().to_owned()
+    if line.has_prefix(marker) {
+      let list = line[marker.length():line.length()].trim().to_owned()
+      let stripped = if list.has_suffix("。") {
+        list[:list.length() - 1].to_owned()
+      } else {
+        list
+      }
+      let out : Array[String] = []
+      for part in stripped.split("、") {
+        let section = part.trim().to_owned()
+        if section.length() > 0 {
+          out.push(section)
+        }
+      }
+      if out.length() > 0 {
+        return out
+      }
+    }
+  }
   if lj_page_root(user).length() == 0 {
     ["项目概览", "核心组件", "快速开始"]
   } else if lj_page_kind_label(user) == "Architecture" {

@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.23（受控基线，替代 v1.22） |
+| 文档版本 | v1.24（受控基线，替代 v1.23） |
 | 更新日期 | 2026-12-25 |
-| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v1.21/v2.21；ADR-054 修复 support judge 证据窗口（v2 证据去重 + `excerpt_max_chars` 声明范围 [600,8000]）并生成 R3 预注册草稿（未授权未执行，阈值不变）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go，六 `model.*` 键不变）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据（etcd 94.13%、typer 99.08%、pinia 98.85%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%）；ADR-059 记录 R3 真实复测（ledger 80–83，1,052,091/2,000,000 tokens，`--summarize` exit 3、58/59 硬门过，唯一 fail 为 S GLM 1 页扣留），离线定位为单次定向修正上限并改为每页 3 回合内最多两次定向修正，受控基线升至 v1.22/v2.22；ADR-060 记录 R4 全过（ledger 84–87，1,085,525/2,000,000 tokens，`--summarize` exit 0、59/59 硬门过）并发布 0.2.1，受控基线升至 v1.23/v2.23） |
+| 变更依据 | ADR-001～ADR-054（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v1.21/v2.21；ADR-054 修复 support judge 证据窗口（v2 证据去重 + `excerpt_max_chars` 声明范围 [600,8000]）并生成 R3 预注册草稿（未授权未执行，阈值不变）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go，六 `model.*` 键不变）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据（etcd 94.13%、typer 99.08%、pinia 98.85%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%）；ADR-059 记录 R3 真实复测（ledger 80–83，1,052,091/2,000,000 tokens，`--summarize` exit 3、58/59 硬门过，唯一 fail 为 S GLM 1 页扣留），离线定位为单次定向修正上限并改为每页 3 回合内最多两次定向修正，受控基线升至 v1.22/v2.22；ADR-060 记录 R4 全过（ledger 84–87，1,085,525/2,000,000 tokens，`--summarize` exit 0、59/59 硬门过）并发布 0.2.1，受控基线升至 v1.23/v2.23；ADR-061 记录 0.2.2 发布、官方 VS Code 1.151.1 真实 Extension Host 验收与 NDJSON 逐行刷新修复，受控基线升至 v1.24/v2.24） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.23；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.24；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -118,7 +118,7 @@
 | US-4 | 增量更新 | 无代码变化 0 次模型调用；只重算受影响页面；人工修改默认保留并标记需复核 | 离线实现；真实模型下更新耗时 ≤2 分钟 `unverified` |
 | US-5 | 生成前预估成本 | `--dry-run` 输出页面计划与估算；`--max-tokens`/`--max-cost` 触发时优雅停止并保留已完成页面（exit 5） | 已实现；`--max-cost` 需用户价格表 |
 | US-6 | 导出检索索引 | 索引包含 chunk 内容、路径、起止行、标题路径、内容哈希；`mw search` 可自检，优先使用预构建 BM25 | 已实现（离线验证） |
-| US-7 | VS Code 内生成与更新 | 插件只 spawn 本地 `mw`，支持选择仓库/语言/输出目录，展示进度与可读错误 | **v0.2，未实现** |
+| US-7 | VS Code 内生成与更新 | 插件只 spawn 本地 `mw`，支持选择仓库/语言/输出目录，展示进度与可读错误 | 已实现（0.2.2 仓库内薄插件；官方 VS Code 1.151.1 真实 Extension Host 验收通过，Marketplace 未上架） |
 
 ---
 
@@ -752,10 +752,10 @@ output_usd_per_million = 0.0
 
 - `0.2.0`（已发布 2026-12-23）：基线先行版本（含 ADR-032～040）；Phase 2 严格目标多项未达（见 §9.1 验证状态与 §14 v0.1 未闭环项）。
 - `0.2.1`（**已发布 2026-12-25**，质量收敛，ADR-041～060）：已离线落地 planner 有界页 token 收缩代理治理、推理参数 builder 与 `--reasoning-effort`/`glm-5.3-flash` 校准 `low`、`reasoning_tokens` 非 SPI 观测与 `reasoning_diagnostics`、模型缓存键 `@2`、白名单裸引用归一化与证据源码多样性、Go 符号解析子集与 `eligible_code` 分母字段、worker `elapsed_ms` 遥测与 loopback 等效验收工具（`scripts/local_acceptance_check.mbtx`）及 BM25 qrels 基线（`--embed` 暂不触发，ADR-049；ADR-055～058 补确定性路径/测试先验加权、纯释义诊断子集与独立 holdout、空源文件计入 `graph_analyzed`）；compact 同预算盲重试治理与 attempt 单调编号已离线补齐（ADR-050）；三轮 ≤2M 真实复测均已执行且均未全过（ADR-046/D1-A，见 project-status §4）：R2 唯一未过 S support 非劣已离线定位为 judge 证据窗口截断（ADR-054），R3 按预注册执行（`--summarize` exit 3、58/59 硬门过，唯一 fail 为 S GLM 1 页扣留；S support 非劣 0.9481 vs 0.9810 已过），离线定位为单次修复上限（ADR-059 改为 3 回合内最多两次定向修正）；R4 新预注册执行后 `--summarize` exit 0、59/59 硬门全过（ADR-060），0.2.1 于 2026-12-25 发布（tag/Release/mooncakes 验证见 project-status）；Length 分流真实收益仍 `unverified`。
-- 后续 `0.2.x` 功能包（候选 `0.2.2`，分项状态见下，ADR-045/051/052/053）：
-  - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）：仓库内代码与离线 mock 测试已交付，真实 Extension Host 验收与上架 `unverified`。
-  - 更强语言解析与模块图（Go 在 `0.2.1` 先行；Python/Java 纯 MoonBit 符号/import 子集按 ADR-051 离线落地；Vue SFC `<script>` 子集按 ADR-053 离线落地）：六因子选包评分与 planner 微美元成本预算收缩已按 ADR-052 离线落地（默认管线 churn=0，真实 token/成本收益 `unverified`）。
-  - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策：仓库内模板与离线渲染自测已交付；实际外部推送、签名证书与上架均需单独授权。
+- `0.2.2`（**已发布 2026-12-25**，功能包，ADR-045/051/052/053/061）：
+  - VS Code 插件（US-7 / AC-9；薄封装 spawn CLI + NDJSON，Marketplace 只评估不上架）：官方 VS Code 1.151.1 真实 Extension Host 验收通过（五命令、SecretStorage 跨重启持久化、`mw` 缺失报错、取消与已有产物保留、NDJSON 逐行刷新修复；离线 mock 22/22）；Marketplace 未上架、打包发布 `unverified`。
+  - 更强语言解析与模块图（Go 在 `0.2.1` 先行；Python/Java 纯 MoonBit 符号/import 子集按 ADR-051 离线落地；Vue SFC `<script>` 子集按 ADR-053 离线落地）：六因子选包评分与 planner 微美元成本预算收缩已按 ADR-052 离线落地（默认管线 churn=0，真实 token/成本收益 `unverified`）；大仓 deterministic 覆盖率复验达标（dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%、etcd 94.13%、typer 99.08%、pinia 98.85%）。
+  - Homebrew / Scoop / Winget 仓库内清单与哈希更新脚本准备、插件市场评估结论、macOS 签名/notarization 方案决策：仓库内模板与离线渲染自测已交付（许可统一 Apache-2.0）；实际分发/签名结果见 project-status 与 ADR-062；macOS 签名/公证因本机无 Apple 凭据 blocked/unverified。
 - `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044/049）：BM25 检索相关性 qrels 基线已离线建立（`benchmarks/bm25_qrels.json` 60 查询/6 类型，`src/eval --mode bm25-qrels` 输出 `benchmarks/bm25_qrels_results.json` 与 `benchmarks/bm25_qrels.md`）；基线裁决（ADR-049）为 **`--embed` 暂不触发向量实现**（英文自然语言 R@10=90%、concept/symbol R@10=100%，zh 自然语言 0% 与 path R@1=0% 主因为中文文档词元竞争与无路径字段加权等非语义瓶颈），`vectors.bin`、精确余弦+RRF、OS `moonwiki/embedding-cache` 与 `embedding.*` 四键仍仅为条件预案，当前可信配置仍为六个 `model.*` 键；预案细节为纯 MoonBit 二进制 `vectors.bin` + 精确余弦检索 + RRF、embedding 结果缓存入 OS 缓存目录、用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
 - 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
 

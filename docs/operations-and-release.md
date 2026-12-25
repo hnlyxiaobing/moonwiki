@@ -29,6 +29,6 @@
 
 ## 6. 发布流程（维护者）
 
-- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；最新已发布 `v0.2.1`（2026-12-25，质量收敛版，含 ADR-041～060；GitHub Release run 51756953852 三平台归档+SHA256SUMS，mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.2.1` 已验证），上一版 `v0.2.0`（2026-12-23，release.yml run 51482126419，`moon install hnlyxiaobing/moonwiki/src/mw@0.2.0` 已验证；再上一版 v0.1.9）；`0.2.1` 发布后 main 开发版本推进 `0.2.2`（未发布，候选功能包）。版本系列口径按 ADR-041 保留 0.2.x 承载规格 v0.2 目标。
+- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；最新已发布 `v0.2.2`（2026-12-25，功能包，含 ADR-041～061；tag/Release/mooncakes 与包管理分发验证见 project-status 发布后记录），上一版 `v0.2.1`（2026-12-25，质量收敛版，GitHub Release run 51756953852 三平台归档+SHA256SUMS，mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.2.1` 已验证），`v0.2.0`（2026-12-23，run 51482126419），`v0.1.9`（2026-12-21）。版本系列口径按 ADR-041 保留 0.2.x 承载规格 v0.2 目标。
 - 步骤：门禁全绿+工作树干净 → 更新版本 → `moon run scripts/release.mbtx -- all`（本地构建/归档/校验，产物 `_build/release/dist/mw-<ver>-<os>-<arch>.zip|tar.gz`+`SHA256SUMS`）→ 推 tag `v<version>`（release.yml 三平台 build+verify、合并 SHA256SUMS `--expect 3` 并自动 `gh release create/upload --clobber`；手动 workflow_dispatch 只上传 artifact）→ mooncakes：`moon publish --dry-run` 后 `moon publish`（需用户授权，当前最新 0.2.0）。
 - 约束：POSIX 归档 `chmod +x`；Windows runner 已装 MoonBit 时跳过安装；不做签名/notarization、不声明 bit-for-bit 可复现；macOS Intel 不提供；release.mbtx 子命令 build/verify/checksums/all/version/self-test。未验证边界见 project-status.md。

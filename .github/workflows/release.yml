@@ -46,7 +46,10 @@ jobs:
           - os: windows-latest
             artifact_os: windows
             arch: x86_64
-          - os: macos-latest
+          # Pin the established macOS 15 arm64 image instead of macos-latest
+          # (which resolves to the new macos-26-arm64 pool with intermittent
+          # ~15m runner-acquisition timeouts; see docs/operations-and-release.md).
+          - os: macos-15
             artifact_os: macos
             arch: arm64
     runs-on: ${{ matrix.os }}

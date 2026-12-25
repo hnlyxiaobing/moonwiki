@@ -1,0 +1,781 @@
+----
+import {
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/async" @async,
+  "moonbitlang/core/async/process" @process,
+  "moonbitlang/core/json" @json,
+}
+----
+
+// Watch a GitHub Actions run and optionally retry only runner-acquisition
+// failures (the hosted macOS arm64 queue occasionally cancels a job after
+// ~15 minutes with "The job was not acquired by Runner").
+//
+// Usage (run from the module root, preferably in the background):
+//   moon run scripts/watch_run.mbtx -- <run-id|tag|latest>
+//       [--repo owner/name] [--workflow release.yml]
+//       [--poll-seconds 20] [--max-retries 3] [--no-retry]
+//       [--max-wait-minutes 0] [--self-test]
+//
+// `tag` looks up the latest run of `--workflow` (default `release.yml`) on
+// that branch; `latest` uses the latest run of `--workflow` (or all workflows
+// when omitted). Retries use `gh run rerun <id> --failed` so successful jobs
+// (for example Linux/Windows release builds) are reused. Ordinary test/build
+// failures are never retried.
+
+///|
+fn parse_uint(s : String) -> Int {
+  if s.length() == 0 {
+    return -1
+  }
+  let mut acc = 0
+  for c in s {
+    let d = c.to_int() - '0'.to_int()
+    if d < 0 || d > 9 {
+      return -1
+    }
+    acc = acc * 10 + d
+  }
+  acc
+}
+
+///|
+fn jget(v : Json, key : String) -> Json? {
+  match v {
+    Json::Object(m) => m.get(key)
+    _ => None
+  }
+}
+
+///|
+fn jstr(v : Json, key : String) -> String? {
+  match jget(v, key) {
+    Some(Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn jstr_or(v : Json, key : String, fallback : String) -> String {
+  match jstr(v, key) {
+    Some(s) => s
+    None => fallback
+  }
+}
+
+///|
+fn jint(v : Json, key : String) -> Int? {
+  match jget(v, key) {
+    Some(Json::Number(d, ..)) =>
+      if d == d.to_int().to_double() {
+        Some(d.to_int())
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+fn jint_or(v : Json, key : String, fallback : Int) -> Int {
+  match jint(v, key) {
+    Some(n) => n
+    None => fallback
+  }
+}
+
+///|
+fn jint64(v : Json, key : String) -> Int64? {
+  match jget(v, key) {
+    Some(Json::Number(d, ..)) =>
+      if d == d.to_int64().to_double() {
+        Some(d.to_int64())
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+fn jarr(v : Json, key : String) -> Array[Json] {
+  match jget(v, key) {
+    Some(Json::Array(a)) => a
+    _ => []
+  }
+}
+
+///|
+fn first_line(s : String) -> String {
+  for line in s.split("\n") {
+    let t = line.trim().to_owned()
+    if t.length() > 0 {
+      return t
+    }
+  }
+  ""
+}
+
+///|
+fn pad2(n : Int) -> String {
+  if n < 10 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn format_duration(ms : Int64) -> String {
+  if ms < 0 {
+    return "0s"
+  }
+  let total_sec = ms / 1000
+  if total_sec < 60 {
+    return total_sec.to_string() + "s"
+  }
+  let min = total_sec / 60
+  let sec = (total_sec % 60).to_int()
+  if min < 60 {
+    min.to_string() + "m" + pad2(sec) + "s"
+  } else {
+    let h = min / 60
+    let m = (min % 60).to_int()
+    h.to_string() + "h" + pad2(m) + "m"
+  }
+}
+
+///|
+struct JobInfo {
+  id : String
+  name : String
+  status : String
+  conclusion : String
+  started_at : String
+  completed_at : String
+  steps : Int
+}
+
+///|
+struct RunInfo {
+  attempt : Int
+  status : String
+  conclusion : String
+  jobs : Array[JobInfo]
+}
+
+///|
+struct JobDetail {
+  runner_name : String
+  steps : Int
+  conclusion : String
+  labels : String
+}
+
+///|
+struct NamedDetail {
+  name : String
+  detail : JobDetail
+}
+
+///|
+fn parse_run(text : String) -> Result[RunInfo, String] {
+  let parsed = try {
+    @json.parse(text)
+  } catch {
+    _ => return Err("gh run view returned invalid JSON")
+  }
+  let jobs : Array[JobInfo] = []
+  for j in jarr(parsed, "jobs") {
+    let id = match jint64(j, "databaseId") {
+      Some(n) => n.to_string()
+      None => ""
+    }
+    jobs.push(
+      JobInfo::{
+        id: id,
+        name: jstr_or(j, "name", ""),
+        status: jstr_or(j, "status", ""),
+        conclusion: jstr_or(j, "conclusion", ""),
+        started_at: jstr_or(j, "startedAt", ""),
+        completed_at: jstr_or(j, "completedAt", ""),
+        steps: jarr(j, "steps").length(),
+      },
+    )
+  }
+  Ok(
+    RunInfo::{
+      attempt: jint_or(parsed, "attempt", 0),
+      status: jstr_or(parsed, "status", ""),
+      conclusion: jstr_or(parsed, "conclusion", ""),
+      jobs: jobs,
+    },
+  )
+}
+
+///|
+fn parse_job_detail(text : String) -> Result[JobDetail, String] {
+  let parsed = try {
+    @json.parse(text)
+  } catch {
+    _ => return Err("gh api job returned invalid JSON")
+  }
+  let labels : Array[String] = []
+  for l in jarr(parsed, "labels") {
+    match l {
+      Json::String(s) => labels.push(s)
+      _ => ()
+    }
+  }
+  Ok(
+    JobDetail::{
+      runner_name: jstr_or(parsed, "runner_name", ""),
+      steps: jarr(parsed, "steps").length(),
+      conclusion: jstr_or(parsed, "conclusion", ""),
+      labels: labels.join(","),
+    },
+  )
+}
+
+///|
+/// Return job names whose cancellation was caused by a hosted runner never
+/// being acquired. Requires both the job-level evidence (no runner assigned,
+/// zero steps executed) and GitHub's runner-acquisition annotation so a
+/// manually cancelled or ordinary failed job is never auto-retried.
+fn retryable_jobs(
+  details : Array[NamedDetail],
+  annotations_text : String,
+) -> Array[String] {
+  let out : Array[String] = []
+  if !annotations_text.contains("not acquired by Runner") {
+    return out
+  }
+  for d in details {
+    if d.detail.runner_name == "" &&
+      d.detail.steps == 0 &&
+      (d.detail.conclusion == "cancelled" || d.detail.conclusion == "failure") {
+      if !out.contains(d.name) {
+        out.push(d.name)
+      }
+    }
+  }
+  out
+}
+
+///|
+fn run_signature(run : RunInfo) -> String {
+  let mut s = "attempt=" +
+    run.attempt.to_string() +
+    " status=" +
+    run.status +
+    " conclusion=" +
+    run.conclusion
+  for j in run.jobs {
+    s = s + " | " + j.name + ":" + j.status + ":" + j.conclusion
+  }
+  s
+}
+
+///|
+fn print_jobs(run : RunInfo) -> Unit {
+  for j in run.jobs {
+    let timing = if j.started_at.length() > 0 && j.completed_at.length() > 0 {
+      j.started_at + " -> " + j.completed_at
+    } else if j.started_at.length() > 0 {
+      "started " + j.started_at
+    } else {
+      "not started"
+    }
+    println("  " + j.name + ": " + j.conclusion + " (" + timing + ")")
+  }
+}
+
+///|
+async fn run_gh(
+  root : String,
+  args : Array[String],
+) -> Result[(Int, String, String), String] {
+  let result = try {
+    @process.run("gh", args, stdout=Collect, stderr=Collect, cwd=root)
+  } catch {
+    err => return Err("cannot spawn gh: " + err.to_string())
+  }
+  let out = try {
+    result.stdout_text()
+  } catch {
+    _ => ""
+  }
+  let err = try {
+    result.stderr_text()
+  } catch {
+    _ => ""
+  }
+  Ok((result.exit_code, out, err))
+}
+
+///|
+async fn resolve_repo(root : String, explicit : String) -> Result[String, String] {
+  if explicit.length() > 0 {
+    return Ok(explicit)
+  }
+  match run_gh(
+    root,
+    ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+  ) {
+    Ok((0, out, _)) => {
+      let name = out.trim().to_owned()
+      if name.length() > 0 {
+        Ok(name)
+      } else {
+        Err("cannot infer repository; pass --repo owner/name")
+      }
+    }
+    Ok((code, _, err)) =>
+      Err(
+        "gh repo view exited " +
+        code.to_string() +
+        ": " +
+        first_line(err),
+      )
+    Err(e) => Err(e)
+  }
+}
+
+///|
+fn parse_first_run_id(text : String) -> Result[String, String] {
+  let parsed = try {
+    @json.parse(text)
+  } catch {
+    _ => return Err("gh run list returned invalid JSON")
+  }
+  match parsed {
+    Json::Array(a) =>
+      if a.length() == 0 {
+        Err("no matching workflow run found")
+      } else {
+        match jint64(a[0], "databaseId") {
+          Some(n) => Ok(n.to_string())
+          None => Err("gh run list response is missing databaseId")
+        }
+      }
+    _ => Err("gh run list returned an unexpected JSON shape")
+  }
+}
+
+///|
+async fn resolve_run_id(
+  root : String,
+  repo : String,
+  target : String,
+  workflow : String,
+) -> Result[String, String] {
+  if target.length() == 0 || target == "latest" {
+    let args : Array[String] = [
+      "run", "list", "--repo", repo, "--limit", "1", "--json", "databaseId",
+    ]
+    if workflow.length() > 0 {
+      args.push("--workflow")
+      args.push(workflow)
+    }
+    match run_gh(root, args) {
+      Ok((0, out, _)) => parse_first_run_id(out)
+      Ok((code, _, err)) =>
+        Err(
+          "gh run list exited " +
+          code.to_string() +
+          ": " +
+          first_line(err),
+        )
+      Err(e) => Err(e)
+    }
+  } else if target.has_prefix("v") {
+    let wf = if workflow.length() > 0 {
+      workflow
+    } else {
+      "release.yml"
+    }
+    let args : Array[String] = [
+      "run", "list", "--repo", repo, "--workflow", wf, "--branch", target,
+      "--limit", "1", "--json", "databaseId",
+    ]
+    match run_gh(root, args) {
+      Ok((0, out, _)) => parse_first_run_id(out)
+      Ok((code, _, err)) =>
+        Err(
+          "gh run list exited " +
+          code.to_string() +
+          ": " +
+          first_line(err),
+        )
+      Err(e) => Err(e)
+    }
+  } else {
+    Ok(target)
+  }
+}
+
+///|
+async fn fetch_run(
+  root : String,
+  repo : String,
+  run_id : String,
+) -> Result[RunInfo, String] {
+  match run_gh(
+    root,
+    [
+      "run", "view", run_id, "--repo", repo, "--json",
+      "status,conclusion,attempt,jobs",
+    ],
+  ) {
+    Ok((0, out, _)) => parse_run(out)
+    Ok((code, _, err)) =>
+      Err(
+        "gh run view exited " +
+        code.to_string() +
+        ": " +
+        first_line(err),
+      )
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn fetch_job_detail(
+  root : String,
+  repo : String,
+  job_id : String,
+) -> Result[JobDetail, String] {
+  match run_gh(root, ["api", "repos/" + repo + "/actions/jobs/" + job_id]) {
+    Ok((0, out, _)) => parse_job_detail(out)
+    Ok((code, _, err)) =>
+      Err(
+        "gh api job exited " +
+        code.to_string() +
+        ": " +
+        first_line(err),
+      )
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn fetch_run_human(root : String, repo : String, run_id : String) -> String {
+  match run_gh(root, ["run", "view", run_id, "--repo", repo]) {
+    Ok((_, out, _)) => out
+    _ => ""
+  }
+}
+
+///|
+async fn watch(
+  root : String,
+  target : String,
+  repo_explicit : String,
+  workflow : String,
+  poll_seconds : Int,
+  max_retries : Int,
+  max_wait_minutes : Int,
+) -> Int {
+  let repo = match resolve_repo(root, repo_explicit) {
+    Ok(r) => r
+    Err(e) => {
+      println("[ERROR] " + e)
+      return 2
+    }
+  }
+  let run_id = match resolve_run_id(root, repo, target, workflow) {
+    Ok(id) => id
+    Err(e) => {
+      println("[ERROR] " + e)
+      return 2
+    }
+  }
+  let started_ms = @async.now()
+  let mut retries = 0
+  let mut last_signature = ""
+  let mut awaiting_new_attempt = false
+  let mut stale_attempt = 0
+  while true {
+    let run = match fetch_run(root, repo, run_id) {
+      Ok(r) => r
+      Err(e) => {
+        println("[ERROR] " + e)
+        return 2
+      }
+    }
+    let elapsed_ms = @async.now() - started_ms
+    let signature = run_signature(run)
+    if signature != last_signature {
+      println(
+        "[WATCH] run " +
+        run_id +
+        " attempt=" +
+        run.attempt.to_string() +
+        " status=" +
+        run.status +
+        " conclusion=" +
+        run.conclusion +
+        " elapsed=" +
+        format_duration(elapsed_ms),
+      )
+      last_signature = signature
+    }
+    if awaiting_new_attempt &&
+      (run.attempt > stale_attempt || run.status != "completed") {
+      awaiting_new_attempt = false
+    }
+    if run.status == "completed" && !awaiting_new_attempt {
+      if run.conclusion == "success" {
+        println(
+          "[DONE] run " +
+          run_id +
+          " success attempt=" +
+          run.attempt.to_string() +
+          " elapsed=" +
+          format_duration(elapsed_ms),
+        )
+        print_jobs(run)
+        return 0
+      }
+      let details : Array[NamedDetail] = []
+      for j in run.jobs {
+        if j.conclusion != "success" && j.id.length() > 0 {
+          match fetch_job_detail(root, repo, j.id) {
+            Ok(d) => details.push(NamedDetail::{ name: j.name, detail: d })
+            Err(_) => ()
+          }
+        }
+      }
+      let human = fetch_run_human(root, repo, run_id)
+      let retry_names = retryable_jobs(details, human)
+      if retry_names.length() > 0 && retries < max_retries {
+        retries = retries + 1
+        println(
+          "[RETRY " +
+          retries.to_string() +
+          "/" +
+          max_retries.to_string() +
+          "] runner not acquired for " +
+          retry_names.join(", ") +
+          "; rerunning failed jobs",
+        )
+        match run_gh(root, ["run", "rerun", run_id, "--repo", repo, "--failed"]) {
+          Ok((0, _, _)) => {
+            awaiting_new_attempt = true
+            stale_attempt = run.attempt
+            last_signature = ""
+            @async.sleep(poll_seconds * 1000)
+            continue
+          }
+          Ok((code, _, err)) => {
+            println(
+              "[ERROR] gh run rerun exited " +
+              code.to_string() +
+              ": " +
+              first_line(err),
+            )
+            return 1
+          }
+          Err(e) => {
+            println("[ERROR] " + e)
+            return 1
+          }
+        }
+      }
+      println(
+        "[FAIL] run " +
+        run_id +
+        " conclusion=" +
+        run.conclusion +
+        " attempt=" +
+        run.attempt.to_string() +
+        " elapsed=" +
+        format_duration(elapsed_ms),
+      )
+      print_jobs(run)
+      if retry_names.length() > 0 && retries >= max_retries {
+        if max_retries == 0 {
+          println("[FAIL] runner-acquisition timeout; auto-retry disabled")
+        } else {
+          println(
+            "[FAIL] runner acquisition retry limit reached (" +
+            max_retries.to_string() +
+            ")",
+          )
+        }
+      } else {
+        println("[FAIL] not a runner-acquisition timeout; not retrying")
+      }
+      return 1
+    }
+    if max_wait_minutes > 0 &&
+      elapsed_ms >= max_wait_minutes.to_int64() * 60000L {
+      println(
+        "[TIMEOUT] run " +
+        run_id +
+        " still " +
+        run.status +
+        " after " +
+        format_duration(elapsed_ms),
+      )
+      return 3
+    }
+    @async.sleep(poll_seconds * 1000)
+  }
+  0
+}
+
+///|
+fn watch_self_test() -> Bool {
+  let mut ok = true
+  if format_duration(0) != "0s" ||
+    format_duration(61000) != "1m01s" ||
+    format_duration(3665000) != "1h01m" {
+    println("[FAIL] watch_run self-test: format_duration")
+    ok = false
+  }
+  let run_json = "{\"attempt\":3,\"status\":\"completed\",\"conclusion\":\"failure\",\"jobs\":[{\"databaseId\":160015987965,\"name\":\"build-macos-arm64\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"startedAt\":\"2026-12-25T09:12:41Z\",\"completedAt\":\"2026-12-25T09:27:42Z\",\"steps\":[]},{\"databaseId\":160015990150,\"name\":\"build-linux-x86_64\",\"status\":\"completed\",\"conclusion\":\"success\",\"startedAt\":\"2026-12-25T08:41:02Z\",\"completedAt\":\"2026-12-25T08:43:33Z\",\"steps\":[{},{}]}]}"
+  let run = match parse_run(run_json) {
+    Ok(r) => r
+    Err(e) => {
+      println("[FAIL] watch_run self-test: parse_run: " + e)
+      return false
+    }
+  }
+  if run.attempt != 3 || run.status != "completed" || run.jobs.length() != 2 ||
+    run.jobs[0].id != "160015987965" || run.jobs[0].steps != 0 ||
+    run.jobs[1].steps != 2 {
+    println("[FAIL] watch_run self-test: parse_run fields")
+    ok = false
+  }
+  let detail = match parse_job_detail(
+    "{\"runner_name\":\"\",\"conclusion\":\"cancelled\",\"steps\":[],\"labels\":[\"macos-latest\"]}",
+  ) {
+    Ok(d) => d
+    Err(e) => {
+      println("[FAIL] watch_run self-test: parse_job_detail: " + e)
+      return false
+    }
+  }
+  let details = [
+    NamedDetail::{ name: "build-macos-arm64", detail: detail },
+  ]
+  if detail.labels != "macos-latest" {
+    println("[FAIL] watch_run self-test: parse_job_detail labels")
+    ok = false
+  }
+  let annotation = "X The job was not acquired by Runner of type hosted even after multiple attempts\nbuild-macos-arm64: .github#1"
+  let retry = retryable_jobs(details, annotation)
+  if retry.length() != 1 || retry[0] != "build-macos-arm64" {
+    println("[FAIL] watch_run self-test: retryable with annotation")
+    ok = false
+  }
+  let no_annotation = retryable_jobs(details, "ordinary failure without annotation")
+  if no_annotation.length() != 0 {
+    println("[FAIL] watch_run self-test: retryable without annotation")
+    ok = false
+  }
+  let acquired = match parse_job_detail(
+    "{\"runner_name\":\"GitHub Actions 1000001605\",\"conclusion\":\"cancelled\",\"steps\":[],\"labels\":[\"macos-latest\"]}",
+  ) {
+    Ok(d) => d
+    Err(_) => detail
+  }
+  let acquired_details = [
+    NamedDetail::{ name: "build-macos-arm64", detail: acquired },
+  ]
+  let not_retry = retryable_jobs(acquired_details, annotation)
+  if not_retry.length() != 0 {
+    println("[FAIL] watch_run self-test: retryable with runner assigned")
+    ok = false
+  }
+  if ok {
+    println("[PASS] watch_run self-test")
+  }
+  ok
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  let mut target = ""
+  let mut repo = ""
+  let mut workflow = ""
+  let mut poll_seconds = 20
+  let mut max_retries = 3
+  let mut max_wait_minutes = 0
+  let mut self_test = false
+  let mut i = 1
+  while i < args.length() {
+    let a = args[i]
+    if a == "--repo" && i + 1 < args.length() {
+      repo = args[i + 1]
+      i = i + 2
+    } else if a == "--workflow" && i + 1 < args.length() {
+      workflow = args[i + 1]
+      i = i + 2
+    } else if a == "--poll-seconds" && i + 1 < args.length() {
+      poll_seconds = parse_uint(args[i + 1])
+      if poll_seconds < 1 {
+        println("--poll-seconds expects a positive integer")
+        @env.exit(2)
+      }
+      i = i + 2
+    } else if a == "--max-retries" && i + 1 < args.length() {
+      max_retries = parse_uint(args[i + 1])
+      if max_retries < 0 {
+        println("--max-retries expects a non-negative integer")
+        @env.exit(2)
+      }
+      i = i + 2
+    } else if a == "--no-retry" {
+      max_retries = 0
+      i = i + 1
+    } else if a == "--max-wait-minutes" && i + 1 < args.length() {
+      max_wait_minutes = parse_uint(args[i + 1])
+      if max_wait_minutes < 0 {
+        println("--max-wait-minutes expects a non-negative integer")
+        @env.exit(2)
+      }
+      i = i + 2
+    } else if a == "--self-test" {
+      self_test = true
+      i = i + 1
+    } else if a.has_prefix("--") {
+      println("unknown or incomplete argument: " + a)
+      @env.exit(2)
+    } else if target.length() == 0 {
+      target = a
+      i = i + 1
+    } else {
+      println("unexpected argument: " + a)
+      @env.exit(2)
+    }
+  }
+  if self_test {
+    let ok = watch_self_test()
+    if ok {
+      @env.exit(0)
+    } else {
+      @env.exit(1)
+    }
+    return
+  }
+  if target.length() == 0 {
+    target = "latest"
+  }
+  let root = match @env.current_dir() {
+    Some(d) => d
+    None => "."
+  }
+  let code = watch(
+    root,
+    target,
+    repo,
+    workflow,
+    poll_seconds,
+    max_retries,
+    max_wait_minutes,
+  )
+  @env.exit(code)
+}

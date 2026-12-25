@@ -16,7 +16,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
 2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
-3. 快速迭代用 `moon check --deny-warn` 与按包 `moon test -p <pkg>`；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
+3. 快速迭代用 `moon check --deny-warn`、按包 `moon test -p <pkg>`，或 `moon run scripts/gate.mbtx --quick`（受影响包及其反向依赖闭包测试 + 全部门禁步骤除可选覆盖率；非发布门禁）；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
 4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`/`docs/system-architecture.md` 为受控基线（文首版本为准），规范级变更按 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
 6. 行为变化按需更新：用户可见 → `README.md`/`operations-and-release.md`；实现契约 → `wiki-generation-design.md`；状态/限制 → `project-status.md`（一次只改相关处；规范级条款变化另按受控基线规则）。

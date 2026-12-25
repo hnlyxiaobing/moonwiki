@@ -6,14 +6,15 @@
 
 - MoonBit `0.1.20261207+`；`preferred_target = native`；产品入口仅 `src/mw`（`src/cli` 是库包）。
 - Windows worker/同步 HTTP 桥本机回归（仅 127.0.0.1 mock，无外网）：先 `moon build --target native src/mw`，再 `moon run scripts/worker_windows_regression.mbtx -- <mw.exe 绝对路径> <全新 work-root>`；验证真实 `mw` 父进程 + 多 `mw __worker` 子进程并发、继承凭据、report/state/wiki 与串行一致。
-- 快速迭代：`moon check --deny-warn`、`moon test -p <pkg>`。交付前唯一完整门禁：
+- 快速迭代：`moon check --deny-warn`、`moon test -p <pkg>`；需要一次跑完“版本/格式/警告/受影响测试/依赖审计/L4”时用 `moon run scripts/gate.mbtx --quick`（只跳过可选覆盖率；测试按变更的 `src/**` 包及其反向依赖闭包裁剪，闭包来自 `moon tree`；契约/工具/夹具变更自动回退全量测试；输出 `[QUICK]`，**不是发布门禁**）。交付前唯一完整门禁：
   ```bash
   moon run scripts/gate.mbtx                  # 可加 --json；Windows 先设独立外部 TEMP
   moon run scripts/gate.mbtx --coverage-max N # 可选 uncovered 上限棘轮
   ```
-  门禁顺序：版本同步（`moon.mod.version`==`src/cli/commands.mbt` 的 `CLI_VERSION`）→ `moon fmt --check`（必须项目级、不带路径）→ `moon check --deny-warn` → `moon test` → `scripts/audit_deps.mbtx --root .` 与 `--self-test` → `scripts/retest_021.mbtx --self-test` → `moon run src/eval --mode bench` → 可选覆盖率。CI 只额外做 native build 验证。
+  门禁顺序：版本同步（`moon.mod.version`==`src/cli/commands.mbt` 的 `CLI_VERSION`）→ gate 自测（纯函数）→ `moon fmt --check`（必须项目级、不带路径）→ `moon check --deny-warn` → `moon test` → `scripts/audit_deps.mbtx --root .` 与 `--self-test` → `scripts/retest_021.mbtx --self-test` → `scripts/watch_run.mbtx --self-test` → `moon run src/eval --mode bench` → 可选覆盖率。CI 只额外做 native build 验证。每次运行会打印 `[SUMMARY]` 分步耗时，`--json` 的每个 step 也带 `duration_ms`，便于定位慢步骤。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放仓库 `_build`）：`$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"; $env:TMP = $env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null`。不要并发 `moon`（`_build` 锁）；`moon test --target native` 可复验 native。
-- 其他离线工具：`moon run scripts/audit_deps.mbtx --self-test`、`moon run src/eval --mode generator-ab`、`--mode deterministic-shadow --fixture <path>`、`--mode perf --fixture <path>`、`moon bench -p benchmarks --release`。
+- 长等待要并行：真实模型复测/CI 轮询尽量放后台或改用一次长等待（如 `gh run watch` 或 `moon run scripts/watch_run.mbtx -- <run-id|tag|latest> --repo hnlyxiaobing/moonwiki`，后者只在 hosted runner 未分配导致取消时自动 `gh run rerun --failed`），前台同时做离线改造；不要用多段 `Start-Sleep` 反复阻塞会话。长命令前先预检参数、JSON 形状与夹具路径；独立的读/搜/查合并成批处理，减少工具往返。真实模型多臂是否并行仍受授权、预算与 G-MODEL 约束，不得为提速绕过 reserve/settle。
+- 其他离线工具：`moon run scripts/audit_deps.mbtx --self-test`、`moon run scripts/gate.mbtx --self-test`、`moon run scripts/watch_run.mbtx --self-test`、`moon run src/eval --mode generator-ab`、`--mode deterministic-shadow --fixture <path>`、`--mode perf --fixture <path>`、`moon bench -p benchmarks --release`。
 
 ## 测试规范
 

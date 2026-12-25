@@ -2,8 +2,10 @@
 import {
   "moonbitlang/core/env" @env,
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/async" @async,
   "moonbitlang/core/async/fs" @fs,
   "moonbitlang/core/async/process" @process,
+  "moonbitlang/core/json" @json,
 }
 ----
 
@@ -18,18 +20,29 @@ import {
 //   moon run scripts/gate.mbtx
 //   moon run scripts/gate.mbtx --coverage-max 1050
 //   moon run scripts/gate.mbtx --json
+//   moon run scripts/gate.mbtx --quick   (inner loop; never a release gate)
+//   moon run scripts/gate.mbtx --self-test (pure scope/closure checks)
 //
 // Steps, in order:
 //   1. version sync (moon.mod version == CLI_VERSION in src/cli/commands.mbt)
-//   2. moon fmt --check
-//   3. moon check --deny-warn    (warnings are errors)
-//   4. moon test
-//   5. moon run scripts/audit_deps.mbtx --root .
-//   6. moon run scripts/audit_deps.mbtx --self-test
-//   7. retest 0.2.1 offline self-test (scripts/retest_021.mbtx --self-test)
-//   8. L4 benchmark thresholds (moon run src/eval --mode bench)
-//   9. coverage ratchet (--coverage-max N, optional): fail when uncovered
+//   2. gate self-test (pure porcelain path + dependency closure checks)
+//   3. moon fmt --check
+//   4. moon check --deny-warn    (warnings are errors)
+//   5. moon test
+//   6. moon run scripts/audit_deps.mbtx --root .
+//   7. moon run scripts/audit_deps.mbtx --self-test
+//   8. retest 0.2.1 offline self-test (scripts/retest_021.mbtx --self-test)
+//   9. watch_run self-test (scripts/watch_run.mbtx --self-test)
+//  10. L4 benchmark thresholds (moon run src/eval --mode bench)
+//  11. coverage ratchet (--coverage-max N, optional): fail when uncovered
 //      lines exceed N
+//
+// `--quick` keeps version/fmt/check, runs tests for changed `src/` packages
+// plus their reverse dependency closure (from `moon tree`), keeps the
+// dependency audit, retest self-test and L4 benchmark, and skips only the
+// optional coverage ratchet. It prints `[QUICK]` instead of `[GATE]`; CI and
+// release still use the full default. Each step's wall time is printed in a
+// `[SUMMARY]` line and included in `--json` as `duration_ms`.
 //
 // Expected failures print a diagnostic and exit non-zero; never panic.
 
@@ -64,22 +77,50 @@ fn print_tail(label : String, text : String) -> Unit {
 }
 
 ///|
+fn format_ms(ms : Int64) -> String {
+  if ms < 0 {
+    return "0.0s"
+  }
+  let sec = ms / 1000
+  let tenth = (ms % 1000) / 100
+  sec.to_string() + "." + tenth.to_string() + "s"
+}
+
+///|
 async fn run_step(
   root : String,
   name : String,
   program : String,
   cmd_args : Array[String],
-) -> Bool {
+) -> (Bool, Int64) {
+  let started_ms = @async.now()
   let result = try {
     @process.run(program, cmd_args, stdout=Collect, stderr=Collect, cwd=root)
   } catch {
     _ => {
-      println("[FAIL] " + name + " (cannot spawn " + program + ")")
-      return false
+      println(
+        "[FAIL] " +
+        name +
+        " (cannot spawn " +
+        program +
+        ", " +
+        format_ms(@async.now() - started_ms) +
+        ")",
+      )
+      return (false, @async.now() - started_ms)
     }
   }
+  let elapsed_ms = @async.now() - started_ms
   if result.exit_code != 0 {
-    println("[FAIL] " + name + " (exit " + result.exit_code.to_string() + ")")
+    println(
+      "[FAIL] " +
+      name +
+      " (exit " +
+      result.exit_code.to_string() +
+      ", " +
+      format_ms(elapsed_ms) +
+      ")",
+    )
     let out = try {
       result.stdout_text()
     } catch {
@@ -92,10 +133,10 @@ async fn run_step(
       _ => ""
     }
     print_tail("stderr", err)
-    return false
+    return (false, elapsed_ms)
   }
-  println("[PASS] " + name)
-  true
+  println("[PASS] " + name + " (" + format_ms(elapsed_ms) + ")")
+  (true, elapsed_ms)
 }
 
 ///|
@@ -247,6 +288,23 @@ async fn note_dirty_tree(root : String) -> Unit {
 struct StepResult {
   name : String
   ok : Bool
+  duration_ms : Int64
+}
+
+///|
+fn print_summary(steps : Array[StepResult]) -> Unit {
+  let mut line = "[SUMMARY]"
+  for s in steps {
+    let status = if s.ok { "" } else { " (failed)" }
+    line = line +
+      " " +
+      s.name +
+      "=" +
+      format_ms(s.duration_ms) +
+      status +
+      " |"
+  }
+  println(line)
 }
 
 ///|
@@ -273,7 +331,12 @@ fn json_escape(s : String) -> String {
 ///|
 /// Emit a single-line machine-readable summary for CI. Human output above is
 /// unchanged; this is additive so existing parsers keep working.
-fn print_json_report(steps : Array[StepResult], code : Int) -> Unit {
+fn print_json_report(
+  steps : Array[StepResult],
+  code : Int,
+  mode : String,
+  total_ms : Int64,
+) -> Unit {
   let mut items = ""
   let mut first = true
   for s in steps {
@@ -287,16 +350,368 @@ fn print_json_report(steps : Array[StepResult], code : Int) -> Unit {
       json_escape(s.name) +
       "\",\"status\":\"" +
       status +
-      "\"}"
+      "\",\"duration_ms\":" +
+      s.duration_ms.to_string() +
+      "}"
   }
   let gate = if code == 0 { "PASS" } else { "FAIL" }
   println(
     "{\"tool\":\"gate\",\"gate\":\"" +
     gate +
-    "\",\"steps\":[" +
+    "\",\"mode\":\"" +
+    mode +
+    "\",\"duration_ms\":" +
+    total_ms.to_string() +
+    ",\"steps\":[" +
     items +
     "]}",
   )
+}
+
+///|
+/// Changed-file scope used by `--quick`. `force_full` is set when a change
+/// touches contracts, tooling or fixtures where package-local tests are not a
+/// safe signal; `packages` holds the nearest `src/**` package roots.
+struct QuickScope {
+  mut src_changed : Bool
+  mut force_full : Bool
+  packages : Array[String]
+}
+
+///|
+/// Parse `git status --porcelain` v1 output into worktree paths. Renames use
+/// the destination path; leading `./` and quotes are stripped.
+fn parse_porcelain_paths(out : String) -> Array[String] {
+  let paths : Array[String] = []
+  for line in out.split("\n") {
+    let mut l = line.to_owned()
+    if l.has_suffix("\r") {
+      l = l[:l.length() - 1].to_owned()
+    }
+    if l.length() < 4 {
+      continue
+    }
+    // Porcelain v1 is "XY path"; keep the leading space of " M path".
+    let mut path = l[3:].to_owned().trim().to_owned()
+    // Renames are reported as "old -> new"; test the new path.
+    match path.find(" -> ") {
+      Some(i) => path = path[i + 4:].to_owned()
+      None => ()
+    }
+    if path.has_prefix("\"") && path.has_suffix("\"") && path.length() >= 2 {
+      path = path[1:path.length() - 1].to_owned()
+    }
+    while path.has_prefix("./") {
+      path = path[2:].to_owned()
+    }
+    if path.length() > 0 {
+      paths.push(path)
+    }
+  }
+  paths
+}
+
+///|
+fn norm_rel(p : String) -> String {
+  let mut s = p.replace_all(old="\\", new="/")
+  while s.has_prefix("./") {
+    s = s[2:].to_owned()
+  }
+  while s.has_prefix("/") {
+    s = s[1:].to_owned()
+  }
+  while s.has_suffix("/") && s.length() > 1 {
+    s = s[:s.length() - 1].to_owned()
+  }
+  s
+}
+
+///|
+fn sort_strings(xs : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for x in xs {
+    out.push(x)
+  }
+  let mut i = 1
+  while i < out.length() {
+    let key = out[i]
+    let mut j = i - 1
+    while j >= 0 && out[j].compare(key) > 0 {
+      out[j + 1] = out[j]
+      j = j - 1
+    }
+    out[j + 1] = key
+    i = i + 1
+  }
+  out
+}
+
+///|
+#derive(@json.FromJson)
+struct TreePkgNode {
+  rel : String
+}
+
+///|
+#derive(@json.FromJson)
+struct TreePkgEdge {
+  from : Int
+  to : Int
+}
+
+///|
+#derive(@json.FromJson)
+struct TreePkgOutput {
+  status : String
+  nodes : Array[TreePkgNode]
+  edges : Array[TreePkgEdge]
+}
+
+///|
+/// Reverse dependency closure over `moon tree` edges: if package A imports B,
+/// a change in B selects A's tests too. Only `src/**` packages are returned.
+fn dependency_closure(
+  tree : TreePkgOutput,
+  changed : Array[String],
+) -> Array[String] {
+  let rels : Array[String] = []
+  for n in tree.nodes {
+    rels.push(norm_rel(n.rel))
+  }
+  let visited : Array[String] = []
+  let queue : Array[String] = []
+  for c in changed {
+    let n = norm_rel(c)
+    if n.has_prefix("src/") && !visited.contains(n) {
+      visited.push(n)
+      queue.push(n)
+    }
+  }
+  let mut qi = 0
+  while qi < queue.length() {
+    let cur = queue[qi]
+    qi = qi + 1
+    for e in tree.edges {
+      if e.from >= 0 &&
+        e.from < rels.length() &&
+        e.to >= 0 &&
+        e.to < rels.length() {
+        let dep = rels[e.to]
+        let user = rels[e.from]
+        if dep == cur && user.has_prefix("src/") && !visited.contains(user) {
+          visited.push(user)
+          queue.push(user)
+        }
+      }
+    }
+  }
+  sort_strings(visited)
+}
+
+///|
+async fn nearest_pkg_dir(root : String, path : String) -> String {
+  let mut dir = match path.rev_find("/") {
+    Some(i) => path[:i].to_owned()
+    None => return ""
+  }
+  while dir.has_prefix("src/") && dir.length() > 4 {
+    if @fs.exists(root + "/" + dir + "/moon.pkg") {
+      return dir
+    }
+    match dir.rev_find("/") {
+      Some(i) => dir = dir[:i].to_owned()
+      None => break
+    }
+  }
+  ""
+}
+
+///|
+async fn expand_quick_packages(
+  root : String,
+  changed : Array[String],
+) -> Array[String]? {
+  let result = try {
+    @process.run(
+      "moon",
+      ["tree", "--package", "--target", "native", "--json"],
+      stdout=Collect,
+      stderr=Collect,
+      cwd=root,
+    )
+  } catch {
+    _ => return None
+  }
+  if result.exit_code != 0 {
+    return None
+  }
+  let stdout = try {
+    result.stdout_text()
+  } catch {
+    _ => return None
+  }
+  let parsed = try {
+    @json.parse(stdout)
+  } catch {
+    _ => return None
+  }
+  let tree : TreePkgOutput = try {
+    @json.from_json(parsed)
+  } catch {
+    _ => return None
+  }
+  if tree.status != "success" {
+    return None
+  }
+  Some(dependency_closure(tree, changed))
+}
+
+///|
+async fn changed_quick_scope(root : String) -> QuickScope {
+  let scope = QuickScope::{
+    src_changed: false,
+    force_full: false,
+    packages: [],
+  }
+  let result = try {
+    @process.run(
+      "git",
+      ["status", "--porcelain"],
+      stdout=Collect,
+      stderr=Collect,
+      cwd=root,
+    )
+  } catch {
+    _ => {
+      scope.force_full = true
+      return scope
+    }
+  }
+  if result.exit_code != 0 {
+    scope.force_full = true
+    return scope
+  }
+  let out = try {
+    result.stdout_text()
+  } catch {
+    _ => {
+      scope.force_full = true
+      return scope
+    }
+  }
+  for path in parse_porcelain_paths(out) {
+    if path == "moon.mod" ||
+      path == ".moonwiki.toml" ||
+      path.has_prefix("scripts/") {
+      scope.force_full = true
+    }
+    if path.has_prefix("src/") {
+      scope.src_changed = true
+      // SPI/session are frozen contracts: a local package test is not enough.
+      if path.has_prefix("src/api/") {
+        scope.force_full = true
+      }
+      let pkg = nearest_pkg_dir(root, path)
+      if pkg == "" {
+        scope.force_full = true
+      } else if !scope.packages.contains(pkg) {
+        scope.packages.push(pkg)
+      }
+    }
+  }
+  scope
+}
+
+///|
+async fn run_quick_tests(root : String, scope : QuickScope) -> (Bool, Int64) {
+  if scope.force_full {
+    println("[QUICK] full test (contract/tooling change)")
+    return run_step(root, "test", "moon", ["test"])
+  }
+  if !scope.src_changed {
+    println("[SKIP] test (no src/ changes)")
+    return (true, 0L)
+  }
+  if scope.packages.length() == 0 {
+    println("[QUICK] full test (cannot map changed files to packages)")
+    return run_step(root, "test", "moon", ["test"])
+  }
+  let expanded = match expand_quick_packages(root, scope.packages) {
+    Some(xs) => xs
+    None => {
+      println("[QUICK] full test (moon tree unavailable; cannot expand dependents)")
+      return run_step(root, "test", "moon", ["test"])
+    }
+  }
+  if expanded.length() == 0 {
+    println("[QUICK] full test (empty dependency closure)")
+    return run_step(root, "test", "moon", ["test"])
+  }
+  let cmd_args : Array[String] = ["test"]
+  for j in 0..<expanded.length() {
+    cmd_args.push(expanded[j])
+  }
+  println(
+    "[QUICK] targeted test: " +
+    expanded.length().to_string() +
+    " package(s) (changed + reverse dependents: " +
+    expanded.join(", ") +
+    ")",
+  )
+  run_step(root, "test", "moon", cmd_args)
+}
+
+///|
+fn gate_self_test() -> Bool {
+  let mut ok = true
+  let paths = parse_porcelain_paths(
+    " M src/core/model/a.mbt\r\n?? src/cli/b_test.mbt\nR  old/a.mbt -> src/app/runner/c.mbt\n",
+  )
+  if paths.length() != 3 || !paths.contains("src/core/model/a.mbt") ||
+    !paths.contains("src/cli/b_test.mbt") ||
+    !paths.contains("src/app/runner/c.mbt") {
+    println("[FAIL] gate self-test: porcelain path parsing")
+    ok = false
+  }
+  let fixture = "{\"status\":\"success\",\"nodes\":[{\"rel\":\"src/core/model\"},{\"rel\":\"src/core/document\"},{\"rel\":\"src/app/usecases\"},{\"rel\":\"src/cli\"},{\"rel\":\"src/mw\"},{\"rel\":\"src/platform/model_openai\"},{\"rel\":\"benchmarks\"}],\"edges\":[{\"from\":1,\"to\":0},{\"from\":2,\"to\":1},{\"from\":3,\"to\":2},{\"from\":4,\"to\":3},{\"from\":5,\"to\":0},{\"from\":6,\"to\":0}]}"
+  let tree : TreePkgOutput = try {
+    @json.from_json(@json.parse(fixture))
+  } catch {
+    _ => {
+      println("[FAIL] gate self-test: closure fixture parse")
+      return false
+    }
+  }
+  let core_closure = dependency_closure(tree, ["src/core/model"])
+  let expected_core = [
+    "src/app/usecases", "src/cli", "src/core/document", "src/core/model", "src/mw",
+    "src/platform/model_openai",
+  ]
+  if core_closure.length() != expected_core.length() {
+    println(
+      "[FAIL] gate self-test: core closure size=" +
+      core_closure.length().to_string(),
+    )
+    ok = false
+  } else {
+    for p in expected_core {
+      if !core_closure.contains(p) {
+        println("[FAIL] gate self-test: core closure missing " + p)
+        ok = false
+      }
+    }
+  }
+  let cli_closure = dependency_closure(tree, ["src/cli"])
+  if cli_closure.length() != 2 || !cli_closure.contains("src/cli") ||
+    !cli_closure.contains("src/mw") {
+    println("[FAIL] gate self-test: cli closure")
+    ok = false
+  }
+  if format_ms(1500) != "1.5s" {
+    println("[FAIL] gate self-test: format_ms")
+    ok = false
+  }
+  ok
 }
 
 ///|
@@ -305,6 +720,8 @@ async fn main {
   let mut root = "."
   let mut coverage_max = 0
   let mut json = false
+  let mut quick = false
+  let mut self_test = false
   let mut i = 1
   while i < args.length() {
     let a = args[i]
@@ -321,91 +738,213 @@ async fn main {
     } else if a == "--json" {
       json = true
       i = i + 1
+    } else if a == "--quick" {
+      quick = true
+      i = i + 1
+    } else if a == "--self-test" {
+      self_test = true
+      i = i + 1
     } else {
       println("unknown or incomplete argument: " + a)
       @env.exit(2)
     }
   }
+  if self_test {
+    let ok = gate_self_test()
+    if ok {
+      println("[PASS] gate self-test")
+      @env.exit(0)
+    } else {
+      println("[FAIL] gate self-test")
+      @env.exit(1)
+    }
+    return
+  }
+  if quick && coverage_max > 0 {
+    println("--quick cannot be combined with --coverage-max")
+    @env.exit(2)
+  }
+  let run_started_ms = @async.now()
   note_dirty_tree(root) |> ignore
   let steps : Array[StepResult] = []
   let mut failed = false
   if !failed {
+    let started_ms = @async.now()
     let ok = check_version_sync(root)
-    steps.push(StepResult::{ name: "version sync", ok: ok })
+    steps.push(
+      StepResult::{
+        name: "version sync",
+        ok: ok,
+        duration_ms: @async.now() - started_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(root, "fmt --check", "moon", ["fmt", "--check"])
-    steps.push(StepResult::{ name: "fmt --check", ok: ok })
+    let started_ms = @async.now()
+    let ok = gate_self_test()
+    let elapsed_ms = @async.now() - started_ms
+    if ok {
+      println("[PASS] gate self-test (" + format_ms(elapsed_ms) + ")")
+    } else {
+      println("[FAIL] gate self-test (" + format_ms(elapsed_ms) + ")")
+    }
+    steps.push(
+      StepResult::{
+        name: "gate self-test",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(root, "check --deny-warn", "moon", ["check", "--deny-warn"])
-    steps.push(StepResult::{ name: "check --deny-warn", ok: ok })
+    let (ok, elapsed_ms) = run_step(root, "fmt --check", "moon", ["fmt", "--check"])
+    steps.push(StepResult::{ name: "fmt --check", ok: ok, duration_ms: elapsed_ms })
     failed = !ok
   }
   if !failed {
-    let ok = run_step(root, "test", "moon", ["test"])
-    steps.push(StepResult::{ name: "test", ok: ok })
+    let (ok, elapsed_ms) = run_step(
+      root,
+      "check --deny-warn",
+      "moon",
+      ["check", "--deny-warn"],
+    )
+    steps.push(
+      StepResult::{
+        name: "check --deny-warn",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(
+    let (ok, elapsed_ms) = if quick {
+      let scope = changed_quick_scope(root)
+      run_quick_tests(root, scope)
+    } else {
+      run_step(root, "test", "moon", ["test"])
+    }
+    steps.push(StepResult::{ name: "test", ok: ok, duration_ms: elapsed_ms })
+    failed = !ok
+  }
+  if !failed {
+    let (ok, elapsed_ms) = run_step(
       root,
       "dependency audit",
       "moon",
       ["run", "scripts/audit_deps.mbtx", "--root", "."],
     )
-    steps.push(StepResult::{ name: "dependency audit", ok: ok })
+    steps.push(
+      StepResult::{
+        name: "dependency audit",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(
+    let (ok, elapsed_ms) = run_step(
       root,
       "dependency audit self-test",
       "moon",
       ["run", "scripts/audit_deps.mbtx", "--self-test"],
     )
-    steps.push(StepResult::{ name: "dependency audit self-test", ok: ok })
+    steps.push(
+      StepResult::{
+        name: "dependency audit self-test",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(
+    let (ok, elapsed_ms) = run_step(
       root,
       "retest 0.2.1 self-test",
       "moon",
       ["run", "scripts/retest_021.mbtx", "--self-test"],
     )
-    steps.push(StepResult::{ name: "retest 0.2.1 self-test", ok: ok })
+    steps.push(
+      StepResult::{
+        name: "retest 0.2.1 self-test",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    let ok = run_step(
+    let (ok, elapsed_ms) = run_step(
+      root,
+      "watch_run self-test",
+      "moon",
+      ["run", "scripts/watch_run.mbtx", "--self-test"],
+    )
+    steps.push(
+      StepResult::{
+        name: "watch_run self-test",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
+    failed = !ok
+  }
+  if !failed {
+    let (ok, elapsed_ms) = run_step(
       root,
       "L4 benchmark thresholds",
       "moon",
       ["run", "src/eval", "--mode", "bench"],
     )
-    steps.push(StepResult::{ name: "L4 benchmark thresholds", ok: ok })
+    steps.push(
+      StepResult::{
+        name: "L4 benchmark thresholds",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
     failed = !ok
   }
   if !failed {
-    if coverage_max > 0 {
+    if quick {
+      println("[SKIP] coverage ratchet (quick mode)")
+    } else if coverage_max > 0 {
+      let started_ms = @async.now()
       let ok = check_coverage(root, coverage_max)
-      steps.push(StepResult::{ name: "coverage ratchet", ok: ok })
+      steps.push(
+        StepResult::{
+          name: "coverage ratchet",
+          ok: ok,
+          duration_ms: @async.now() - started_ms,
+        },
+      )
       failed = !ok
     } else {
       println("[SKIP] coverage ratchet (no --coverage-max given)")
     }
   }
   let code = if failed { 1 } else { 0 }
+  let mode = if quick { "quick" } else { "full" }
+  print_summary(steps)
   if code == 0 {
-    println("[GATE] PASS")
+    if quick {
+      println("[QUICK] PASS (not the full gate; run moon run scripts/gate.mbtx before delivery)")
+    } else {
+      println("[GATE] PASS")
+    }
   } else {
-    println("[GATE] FAIL")
+    if quick {
+      println("[QUICK] FAIL")
+    } else {
+      println("[GATE] FAIL")
+    }
   }
   if json {
-    print_json_report(steps, code)
+    print_json_report(steps, code, mode, @async.now() - run_started_ms)
   }
   if code != 0 {
     @env.exit(code)

@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# Cancel superseded runs on the same ref so stale commits do not keep queued
+# macOS arm64 runners busy (the hosted arm64 pool is capacity-constrained).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # L0/L1 offline baseline. No real model/embedding API calls, no credentials and
 # no provider network access are exercised here. Network access is confined to
 # the toolchain install step (and the local `moon tree` call inside the
@@ -18,7 +24,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Pin an explicit arm64 image instead of macos-latest: the alias moved
+        # to the new macos-26-arm64 pool, which repeatedly hit ~15m
+        # runner-acquisition timeouts on 2026-12-25. macos-15 is the
+        # established macOS arm64 image and keeps the AC-8 macOS baseline.
+        os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout

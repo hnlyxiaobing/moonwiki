@@ -24,10 +24,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin an explicit arm64 image instead of macos-latest: the alias moved
-        # to the new macos-26-arm64 pool, which repeatedly hit ~15m
-        # runner-acquisition timeouts on 2026-12-25. macos-15 is the
-        # established macOS arm64 image and keeps the AC-8 macOS baseline.
+        # Pin an explicit arm64 image instead of the moving macos-latest alias.
+        # GitHub-hosted macOS arm64 runners have been capacity-constrained since
+        # November 2026: macos-latest/macos-26/macos-15 can all wait ~15m and be
+        # cancelled before a runner is acquired (see ci-retry.yml). macos-15
+        # keeps the AC-8 macOS arm64 baseline.
         os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:

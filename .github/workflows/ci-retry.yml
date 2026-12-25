@@ -1,0 +1,63 @@
+name: CI retry
+
+# GitHub-hosted macOS arm64 runners have been capacity-constrained since
+# November 2026: a queued macOS job can be cancelled after ~15 minutes with
+# "The job was not acquired by Runner of type hosted even after multiple
+# attempts". This workflow retries only that infrastructure failure, and only
+# when every failed job is an unacquired runner with zero executed steps. Real
+# test/build failures are never retried. The retry re-runs failed jobs, so
+# successful Linux/Windows jobs are reused.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-unacquired-runner:
+    if: >
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retry only hosted-runner acquisition failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100")"
+          failed="$(jq -c '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")]' <<<"$jobs")"
+          count="$(jq 'length' <<<"$failed")"
+          if [ "$count" -eq 0 ]; then
+            echo "no failed jobs; nothing to retry"
+            exit 0
+          fi
+          # Every non-success job must be a cancelled job that never ran a step
+          # and never had a runner assigned. Any other failure is a real failure.
+          real="$(jq '[.[] | select(.conclusion != "cancelled" or (.runner_name // "") != "" or ((.steps // []) | length) != 0)] | length' <<<"$failed")"
+          if [ "$real" -ne 0 ]; then
+            echo "real failure present; refusing to auto-retry"
+            exit 0
+          fi
+          notes="$(gh run view "$RUN_ID" --repo "$GH_REPO" 2>&1 || true)"
+          if ! grep -q "not acquired by Runner" <<<"$notes"; then
+            echo "no runner-acquisition annotation; refusing to auto-retry"
+            exit 0
+          fi
+          latest="$(gh run list --repo "$GH_REPO" --workflow CI --branch main --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ "$latest" != "$RUN_ID" ]; then
+            echo "a newer CI run exists; not retrying older run"
+            exit 0
+          fi
+          echo "retrying runner-acquisition failure on run $RUN_ID (attempt $RUN_ATTEMPT)"
+          gh run rerun "$RUN_ID" --repo "$GH_REPO" --failed

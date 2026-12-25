@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "kind": "bm25-qrels-paraphrase-holdout",
+  "content_digest": "fnv1a32:5ed9cf6e",
+  "query_types": [
+    "natural-language-zh"
+  ],
+  "ground_truth_note": "Holdout authored 2026-12-25 before running retrieval for these queries. Targets chosen from source semantics (path-only relevance, no line spans); every query has zero token overlap with its target path and every indexed chunk of its target file under the index token policy. This is an independent query holdout, not a new repository or independently blind annotation.",
+  "queries": [
+    {
+      "id": "holdout-coverage",
+      "query_type": "natural-language-zh",
+      "query": "怎么看哪些文件和代码已经被文档引用以及还差多少",
+      "relevant": [
+        {
+          "path": "src/core/reporting/coverage.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-facts",
+      "query_type": "natural-language-zh",
+      "query": "如何从证据中整理出结构化条目",
+      "relevant": [
+        {
+          "path": "src/core/facts/build.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-prompt",
+      "query_type": "natural-language-zh",
+      "query": "怎样把选好的材料拼成给模型的请求",
+      "relevant": [
+        {
+          "path": "src/core/context/prompt.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-page_concurrency",
+      "query_type": "natural-language-zh",
+      "query": "多个页面同时生成时如何汇总结果",
+      "relevant": [
+        {
+          "path": "src/app/usecases/page_concurrency.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-planning",
+      "query_type": "natural-language-zh",
+      "query": "怎样先让模型安排要写哪些页面",
+      "relevant": [
+        {
+          "path": "src/app/usecases/planning.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-wire",
+      "query_type": "natural-language-zh",
+      "query": "请求体里字段怎么编码成网络转发格式",
+      "relevant": [
+        {
+          "path": "src/platform/model_openai/wire.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-chunk_split",
+      "query_type": "natural-language-zh",
+      "query": "长内容怎样切成小块",
+      "relevant": [
+        {
+          "path": "src/core/retrieval/chunk_split.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-report",
+      "query_type": "natural-language-zh",
+      "query": "最终汇总文件里记录了什么",
+      "relevant": [
+        {
+          "path": "src/core/reporting/report.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-model_profile",
+      "query_type": "natural-language-zh",
+      "query": "不同模型有哪些默认设置",
+      "relevant": [
+        {
+          "path": "src/core/model/model_profile.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-page_template",
+      "query_type": "natural-language-zh",
+      "query": "页面开头的元信息怎么写出",
+      "relevant": [
+        {
+          "path": "src/core/document/page_template.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-mermaid",
+      "query_type": "natural-language-zh",
+      "query": "流程图的文本如何校验是否合法",
+      "relevant": [
+        {
+          "path": "src/core/document/mermaid.mbt"
+        }
+      ]
+    },
+    {
+      "id": "holdout-pricing",
+      "query_type": "natural-language-zh",
+      "query": "调用模型的费用怎样估算",
+      "relevant": [
+        {
+          "path": "src/app/usecases/pricing.mbt"
+        }
+      ]
+    }
+  ]
+}

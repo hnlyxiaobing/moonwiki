@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-25）**：最新发布 **v0.2.2**（mooncakes + GitHub Releases 三平台归档；含 ADR-041～061：0.2.1 质量收敛/R4 真实复测 59/59 全过 + 0.2.2 VS Code 薄插件真实 Extension Host 验收（官方 1.151.1）、NDJSON 逐行刷新、Python/Java/Vue SFC 符号子集、六因子与微美元成本收缩、包管理模板）；上一版 `0.2.1`（R1–R3 记录保留、R4 exit 0）。裁决 `--embed` 暂不启动（ADR-049）；大仓离线覆盖率复验 dubbo 99.90%/vite 99.43%/etcd 94.13% 等；包管理实际分发与签名结果见 project-status（macOS 签名无 Apple 凭据 blocked）。默认 `--generator llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1 与默认串行不变；`hybrid`/`deterministic` 默认切换未批准（ADR-035）。Phase 2 严格目标多项未达，成本/人工抽样/企业网络/外网故障等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-26）**：最新发布 **v0.2.2**（mooncakes + GitHub Releases 三平台；R4 59/59 全过、VS Code 薄插件真实 Extension Host 验收（1.151.1）、NDJSON 逐行刷新、语言子集、六因子/成本收缩、包管理模板）。`--embed` 暂不启动（ADR-049）；默认 `--generator llm`、协议 token、state v1 与串行不变。v0.3：`mw mcp` 只读 MCP stdio Server 已实现（ADR-065）；CI 模板/多仓库工作区未实现。真实账单/人工/企业网络等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
 
 ## 安装
 
@@ -25,11 +25,11 @@ mw validate --strict                          # 默认与 strict 均含渲染引
 mw search "parse toml" --json                 # 优先预构建 BM25 索引
 mw generate . --scope changed                 # 真实增量（需可信旧 state；输出固定 wiki/）
 mw generate . --dry-run                       # 只预览计划与估算，不调用模型
+mw mcp                                        # 只读 MCP stdio Server（search/read/coverage；零模型零网络零写文件）
 ```
 
-- `--out` 默认 `wiki`（支持仓库内嵌套相对路径）；绝对/仓库外路径需 `--source-links none`；`remote` 需显式可信 `--source-base`+已解析 commit。
-- 本地 Git 取当前 HEAD；非 Git 本地目录为无 commit 的确定性快照（`local-directory-no-commit`）；本地路径忽略 revision 选择器。
-- 旧协议 state 无人工修改自动重生成+告警，有人工修改需 `--force` 否则 exit 2；`--output-format markdown` 已退役 exit 2。`--generator llm|hybrid|deterministic` 默认 `llm`；`--planning llm` 为 opt-in 受限编辑规划。
+- `--out` 默认 `wiki`（支持嵌套相对路径）；绝对/仓库外路径需 `--source-links none`；`remote` 需显式 `--source-base`+commit；本地 Git 取当前 HEAD，非 Git 本地目录为无 commit 确定性快照（`local-directory-no-commit`），本地路径忽略 revision 选择器。
+- 旧协议 state 无人工修改自动重生成+告警，有人工修改需 `--force` 否则 exit 2；`--output-format markdown` 已退役 exit 2。`--generator llm|hybrid|deterministic` 默认 `llm`；`--planning llm` opt-in。
 - 缓存默认开启（OS 缓存目录 `moonwiki/model-cache`；hybrid/deterministic 另有 `moonwiki/deterministic-cache`），`--no-cache` 同时关闭，dry-run 不挂载。
 
 ## 范围、输出与限制
@@ -37,15 +37,15 @@ mw generate . --dry-run                       # 只预览计划与估算，不�
 - 输入：Git URL（`--branch/--tag/--commit` 仅 remote）/本地 Git 仓库/非 Git 本地目录；`--subdir`；monorepo 范围收缩（auto/package/exclude-package/changed/packages）。
 - 上限：50,000 文件 / 1 GiB；单文件读取 2 MiB 仅约束 eligible；跳过二进制/构建/依赖/锁/归档/媒体与 `.github/.dsh/.trae/.qoder`；不跟随 symlink；`--allow-large-repo` 只放宽仓库级上限。
 - 输出：`wiki/`（SUMMARY、overview/architecture/layers/flows/api/modules（厚包拆 `modules/<pkg>/<seg>/`）、`index/other-modules/`、信号页、coverage.md/json、report.json、`--single-file` 的 wiki.md）+ `.moonwiki/`（state.json、scope.json、ir/、index/chunks.jsonl+manifest.json+bm25/、可选 plan.json、txn/）。建议提交 `wiki/`、`state.json`、`ir/`（可选 `plan.json`/`index/`）。
-- 页面：13 DocKind；C2 系统图绑定真实证据；唯一 PageJson（严格 JSON、evidence_id 白名单、渲染审计 `citation_missing/line_missing/mismatch/id_leaked`）；源码占比默认 60%（聚合包身份页，默认 advisory，strict 阻断）；硬门禁扣留坏页，完整性默认警告发布。
-- 报告/诊断：`report.json` 确定性（`generated_at` 占位、`phases` 0），真实计时在终端/NDJSON；完整参数/退出码见 [docs/operations-and-release.md](docs/operations-and-release.md)。
+- 页面/报告：13 DocKind、C2 系统图绑定真实证据、唯一 PageJson（严格 JSON、evidence_id 白名单、渲染审计 4 code）、源码占比 60%（默认 advisory、strict 阻断）、硬门禁扣留坏页；`report.json` 确定性（`generated_at` 占位、`phases` 0），完整参数/退出码见 [docs/operations-and-release.md](docs/operations-and-release.md)。
+- MCP（v0.3 已实现，ADR-065）：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]` 暴露只读 `search`/`read`/`coverage`（stdio JSON-RPC 2.0、零模型零网络零写文件；`read` 仅索引源码路径或 `<out>/` 下 `.md`/`.json`，拒绝 `..`/绝对路径/`.moonwiki/**`/`.git/**`）；CI 模板/多仓库工作区未实现。
 
 ## 配置与安全
 
-- 用户级可信配置 `~/.moonwiki/config.toml` 为六个 `model.*` 键 `model.{provider,model,base_url,token_env,max_output_tokens,response_timeout_ms}`（只存变量名；`response_timeout_ms` 1..600000，默认 300000；`--timeout-ms` 优先）；CLI > 用户级 > 默认，无隐式默认模型。
-- 仓库 `.moonwiki.toml` 不可信：仅 `project/repository/monorepo/quality/filters/planner` 安全白名单，只能收窄或提高门槛；provider/网络/凭据/价格键被忽略并告警。
-- 凭据：`--source-token-env` 只给远程 git，`--token-env` 只给模型；仅命令行显式 `--token-env` 可在省略 source 变量时回退 git 凭据；凭据不进 URL/argv/日志/缓存/报告。
-- 预算：`--max-tokens` / `--max-cost`（需 `.moonwiki/pricing.toml`）硬上限，80% 告警、100% 停止保留部分（exit 5）；无 usage 的失败/取消记 unknown；per-run ledger。
+- 用户级可信配置 `~/.moonwiki/config.toml` 仅六个 `model.*` 键 `model.{provider,model,base_url,token_env,max_output_tokens,response_timeout_ms}`（只存变量名；`--timeout-ms` 优先）；CLI > 用户级 > 默认，无隐式默认模型。
+- 仓库 `.moonwiki.toml` 不可信：仅 `project/repository/monorepo/quality/filters/planner` 白名单，只能收窄/提高门槛；provider/网络/凭据/价格键被忽略并告警。
+- 凭据：`--source-token-env` 只给远程 git，`--token-env` 只给模型；仅显式 `--token-env` 可在省略 source 变量时回退 git；凭据不进 URL/argv/日志/缓存/报告。
+- 预算：`--max-tokens`/`--max-cost`（需 `.moonwiki/pricing.toml`）硬上限，80% 告警、100% 停止保留部分（exit 5）；无 usage 失败/取消记 unknown；per-run ledger。
 
 ## 开发
 

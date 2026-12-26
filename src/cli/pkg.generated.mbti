@@ -16,6 +16,8 @@ pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824
 
 pub const DEFAULT_MAX_FILES : Int32 = 50000
 
+pub const MCP_MAX_LINE_BYTES : Int32 = 1_048_576
+
 pub const PRICING_CONFIG_PATH : String = ".moonwiki/pricing.toml"
 
 pub const PROJECT_CONFIG_PATH : String = ".moonwiki.toml"
@@ -56,6 +58,8 @@ pub fn classify_warning(String) -> WarningClass
 
 pub fn default_control() -> @session.RunControl[@spi.RecordingProgressSink, @spi.FakeCancellationToken]
 
+pub fn default_mcp_config() -> McpConfig
+
 pub fn dry_generate_flags(String) -> GenerateFlags
 
 pub fn dry_update_flags(String) -> UpdateFlags
@@ -81,6 +85,8 @@ pub fn exit_code_of_session_error(@session.SessionError) -> Int32
 pub fn fake_clock(Int64) -> (RunClock, (Int64) -> Unit)
 
 pub fn fake_file_system() -> (FakeFileSystem, Array[(String, String)], Array[String])
+
+pub fn fake_line_reader(Array[McpLine]) -> FakeLineReader
 
 pub fn generate_finished_json(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String]) -> String
 
@@ -113,6 +119,8 @@ pub fn[FS : FileSystem] load_user_config(FS) -> UserConfig
 pub fn load_user_config_fake(FakeFileSystem) -> UserConfig
 
 pub fn make_human_control((String) -> Unit, RunClock) -> @session.RunControl[HumanProgressSink, @spi.FakeCancellationToken]
+
+pub fn mcp_config(String, String, String, String) -> McpConfig
 
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
 
@@ -147,6 +155,8 @@ pub fn real_fs_mkdir_p(RealFileSystem, String) -> Bool
 pub fn real_fs_read(RealFileSystem, String) -> String?
 
 pub fn real_fs_write(RealFileSystem, String, String) -> Bool
+
+pub fn real_line_reader() -> RealLineReader
 
 pub fn real_stdio() -> Stdio
 
@@ -215,6 +225,12 @@ pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 pub fn run_init_fake(FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn run_main() -> Unit
+
+pub fn[G : @spi.GitAccess, M, E, FS : FileSystem, LR : LineReader] run_mcp(McpConfig, FS, LR, @session.Session[G, M, E], Stdio) -> CliOutcome
+
+pub fn run_mcp_defaulted(McpFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E] run_mcp_fake(McpConfig, Array[McpLine], FakeFileSystem, @session.Session[G, M, E], Stdio) -> CliOutcome
 
 pub fn[G : @spi.GitAccess, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] run_rebuild_index(IndexFlags, @session.Session[G, M, E], Stdio, @session.RunControl[P, C]) -> CliOutcome
 
@@ -310,6 +326,7 @@ pub enum Command {
   Index(IndexFlags)
   Config(ConfigFlags)
   Doctor(DoctorFlags)
+  Mcp(McpFlags)
 }
 
 pub struct ConfigFlags {
@@ -334,6 +351,11 @@ pub struct DoctorFlags {
 pub struct FakeFileSystem {
   files : Array[(String, String)]
   dirs : Array[String]
+}
+
+pub struct FakeLineReader {
+  lines : Array[McpLine]
+  mut index : Int32
 }
 
 pub enum FsError {
@@ -446,6 +468,28 @@ pub struct JsonProgressSink {
 pub fn JsonProgressSink::make((String) -> Unit) -> Self
 pub fn JsonProgressSink::make_clocked((String) -> Unit, () -> Int64) -> Self
 
+pub struct McpConfig {
+  source : String
+  subdir : String
+  out : String
+  index_dir : String
+}
+
+pub struct McpFlags {
+  source : String?
+  subdir : String
+  out : String
+  index_dir : String
+}
+
+pub(all) enum McpLine {
+  Line(String)
+  Eof
+  TooLong
+  InvalidUtf8
+  IoError
+}
+
 pub(all) struct OutputTarget {
   workspace_root : String
   out : String
@@ -466,6 +510,9 @@ pub(all) struct PublishRecoveryView {
 }
 
 pub struct RealFileSystem {
+}
+
+pub struct RealLineReader {
 }
 
 pub(all) struct RepoConfig {
@@ -622,4 +669,8 @@ pub trait FileSystem {
   fn recover_publish(Self, String) -> Result[PublishRecoveryView, @session.SessionError]
   fn publish_artifacts(Self, String, String, Array[@session.PublishArtifact], String) -> Result[PublishReceipt, @session.SessionError]
   fn read_workspace_state(Self, String) -> Result[@session.WorkspaceState?, @session.SessionError]
+}
+
+pub trait LineReader {
+  fn next_line(Self) -> McpLine
 }

@@ -1726,6 +1726,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  init                    scaffold a .moonwiki.toml project config")
   io.err("  config <action>         list | get | set project config")
   io.err("  doctor                  offline environment checks")
+  io.err(
+    "  mcp [source]            read-only MCP stdio server (search/read/coverage; zero model, zero network)",
+  )
   io.err("  version                 print version and exit")
   io.err("  help                    show this help and exit")
   io.err("")
@@ -2296,6 +2299,34 @@ fn search_finished_json_with_details(
 }
 
 ///|
+/// Serialize the stable-ordered `hit_details` array shared by `mw search
+/// --json` and the MCP `search` tool (ADR-065), so both surfaces emit
+/// byte-identical hit objects.
+fn search_hit_details_json(report : @session.SearchReport) -> String {
+  let mut hits_json = "["
+  let mut first = true
+  for h in report.hits {
+    if !first {
+      hits_json = hits_json + ","
+    }
+    first = false
+    hits_json = hits_json +
+      json_object([
+        ("id", json_string(h.id)),
+        ("path", json_string(h.path)),
+        ("start_line", h.start_line.to_string()),
+        ("end_line", h.end_line.to_string()),
+        ("score", h.score.to_string()),
+        ("heading_path", search_json_string_array(h.heading_path)),
+        ("snippet", json_string(h.snippet)),
+        ("text", json_string(h.text)),
+        ("content_hash", json_string(h.content_hash)),
+      ])
+  }
+  hits_json + "]"
+}
+
+///|
 /// Drive `search` against an injected session + file system + control. BM25
 /// over the snapshot's chunk index or the prebuilt store under
 /// `<index_dir>/bm25/`; zero model, zero network.
@@ -2339,32 +2370,11 @@ pub fn[
   match session.search(opts, rc) {
     Ok(report) => {
       if f.json {
-        let mut hits_json = "["
-        let mut first = true
-        for h in report.hits {
-          if !first {
-            hits_json = hits_json + ","
-          }
-          first = false
-          hits_json = hits_json +
-            json_object([
-              ("id", json_string(h.id)),
-              ("path", json_string(h.path)),
-              ("start_line", h.start_line.to_string()),
-              ("end_line", h.end_line.to_string()),
-              ("score", h.score.to_string()),
-              ("heading_path", search_json_string_array(h.heading_path)),
-              ("snippet", json_string(h.snippet)),
-              ("text", json_string(h.text)),
-              ("content_hash", json_string(h.content_hash)),
-            ])
-        }
-        hits_json = hits_json + "]"
         io.out(
           search_finished_json_with_details(
             report.run_id,
             report.query,
-            hits_json,
+            search_hit_details_json(report),
             report.hits.length(),
             report.index_chunk_count,
             report.partial,

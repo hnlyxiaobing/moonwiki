@@ -15,6 +15,7 @@ pub enum Command {
   Index(IndexFlags)
   Config(ConfigFlags)
   Doctor(DoctorFlags)
+  Mcp(McpFlags)
 }
 
 ///|
@@ -340,6 +341,17 @@ pub struct DoctorFlags {
 }
 
 ///|
+/// Flags for `mcp [source]` (ADR-065): a read-only stdio MCP server.
+/// `source` defaults to `.`, `out` to `wiki`, `index_dir` to
+/// `.moonwiki/index`. No model/provider/credential/network flags exist.
+pub struct McpFlags {
+  source : String?
+  subdir : String
+  out : String
+  index_dir : String
+}
+
+///|
 fn is_flag(a : String) -> Bool {
   a.has_prefix("-")
 }
@@ -422,6 +434,8 @@ pub fn parse_args(argv : Array[String]) -> Result[Command, String] {
     parse_config(argv, i, json, verbose)
   } else if sub == "doctor" {
     parse_doctor(argv, i, json, verbose)
+  } else if sub == "mcp" {
+    parse_mcp(argv, i, json, verbose)
   } else {
     Err("unknown command: " + sub)
   }
@@ -1586,6 +1600,58 @@ fn parse_config_pricing(
       user: false,
     }),
   )
+}
+
+///|
+/// Parse `mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]`.
+/// Only these read-only flags exist; model/provider/credential/proxy flags and
+/// every other unknown flag are argument errors (exit 2).
+fn parse_mcp(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  // Global --json/--verbose before the subcommand are accepted lexically like
+  // every other command but have no effect on the protocol channel.
+  let _ = (json_in, verbose_in)
+  let mut source : String? = None
+  let mut subdir = ""
+  let mut out = "wiki"
+  let mut index_dir = ".moonwiki/index"
+  let n = argv.length()
+  let mut i = start
+  while i < n {
+    let a = argv[i]
+    if !is_flag(a) {
+      match source {
+        None => source = Some(a)
+        Some(_) => return Err("unexpected positional argument: " + a)
+      }
+    } else if a == "--subdir" {
+      match take_value(argv, i, "--subdir") {
+        Ok(v) => subdir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--out" {
+      match take_value(argv, i, "--out") {
+        Ok(v) => out = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--index" {
+      match take_value(argv, i, "--index") {
+        Ok(v) => index_dir = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else {
+      return Err("unknown flag for mcp: " + a)
+    }
+    i = i + 1
+  }
+  Ok(Mcp(McpFlags::{ source, subdir, out, index_dir, }))
 }
 
 ///|

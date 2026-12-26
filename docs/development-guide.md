@@ -15,6 +15,7 @@
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放仓库 `_build`）：`$env:TEMP = Join-Path $env:LOCALAPPDATA "Temp/mw-gate"; $env:TMP = $env:TEMP; New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null`。不要并发 `moon`（`_build` 锁）；`moon test --target native` 可复验 native。
 - 长等待要并行：真实模型复测/CI 轮询尽量放后台或改用一次长等待（如 `gh run watch` 或 `moon run scripts/watch_run.mbtx -- <run-id|tag|latest> --repo hnlyxiaobing/moonwiki`，后者只在 hosted runner 未分配导致取消时自动 `gh run rerun --failed`），前台同时做离线改造；不要用多段 `Start-Sleep` 反复阻塞会话。长命令前先预检参数、JSON 形状与夹具路径；独立的读/搜/查合并成批处理，减少工具往返。真实模型多臂是否并行仍受授权、预算与 G-MODEL 约束，不得为提速绕过 reserve/settle。
 - 其他离线工具：`moon run scripts/audit_deps.mbtx --self-test`、`moon run scripts/gate.mbtx --self-test`、`moon run scripts/watch_run.mbtx --self-test`、`moon run src/eval --mode generator-ab`、`--mode deterministic-shadow --fixture <path>`、`--mode perf --fixture <path>`、`moon bench -p benchmarks --release`。
+- MCP 真实 stdio 冒烟（离线、零模型，ADR-065）：`moon build --target native src/mw`；外部临时工作区 `mw generate repo --generator deterministic --planning deterministic --lang en --source-links none --out wiki --no-cache` 造夹具；CRLF 多行 JSON-RPC（initialize→notifications/initialized→ping/tools/list/tools/call search/read/coverage→EOF 无换行）管道写入 `mw mcp repo`，断言 stdout 每行合法 JSON、exit 0、stderr 空；回归见 `src/cli/mcp_wbtest.mbt`/`mcp_test.mbt`。
 
 ## 测试规范
 

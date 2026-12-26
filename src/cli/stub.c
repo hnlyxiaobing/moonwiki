@@ -27,6 +27,11 @@
 #include <string.h>
 #include "moonbit.h"
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #define MW_PATH_INVALID 3
 #define MW_PATH_NOT_FOUND 1
 #define MW_PATH_IO 2
@@ -553,4 +558,82 @@ int64_t moonwiki_cli_now_ms(void) {
  * ------------------------------------------------------------------------- */
 void moonwiki_cli_flush_stdout(void) {
   fflush(stdout);
+}
+
+/* ---------------------------------------------------------------------------
+ * Read one newline-delimited line from stdin for `mw mcp` (ADR-065).
+ *
+ * Frame protocol: [i32 status][i32 len][uint8 payload[len]]
+ *   status 0 = ok (payload excludes the trailing LF, and a trailing CR of
+ *              CRLF is stripped; an empty line has len 0)
+ *   status 1 = EOF (no payload)
+ *   status 2 = line exceeded max_len bytes; the rest of the line was drained
+ *   status 3 = I/O error
+ *
+ * The read is byte-oriented and works on both Windows (stdin switched to
+ * binary mode once so CRLF handling is explicit) and POSIX. `max_len` bounds
+ * the payload bytes excluding the line terminator; an internal one-byte
+ * allowance lets a CRLF-terminated line of exactly max_len bytes pass before
+ * the CR is stripped. Memory is bounded by max_len + 1 regardless of input
+ * length, so an unterminated oversized line cannot exhaust memory.
+ * ------------------------------------------------------------------------- */
+moonbit_bytes_t moonwiki_cli_read_line(int32_t max_len) {
+  if (max_len < 0) {
+    return mw_empty_frame(3);
+  }
+#ifdef _WIN32
+  static int mw_stdin_binary_set = 0;
+  if (!mw_stdin_binary_set) {
+    _setmode(_fileno(stdin), _O_BINARY);
+    mw_stdin_binary_set = 1;
+  }
+#endif
+  int32_t cap = max_len + 1;
+  uint8_t *buf = (uint8_t *)malloc(cap > 0 ? (size_t)cap : 1);
+  if (buf == NULL) {
+    return mw_empty_frame(3);
+  }
+  int32_t n = 0;
+  int too_long = 0;
+  int got_any = 0;
+  for (;;) {
+    int c = fgetc(stdin);
+    if (c == EOF) {
+      if (ferror(stdin)) {
+        free(buf);
+        return mw_empty_frame(3);
+      }
+      break;
+    }
+    got_any = 1;
+    if (c == '\n') {
+      break;
+    }
+    if (too_long) {
+      /* Drain the remainder of the oversized line. */
+      continue;
+    }
+    if (n >= cap) {
+      too_long = 1;
+      continue;
+    }
+    buf[n++] = (uint8_t)c;
+  }
+  if (!got_any && n == 0 && !too_long) {
+    free(buf);
+    return mw_empty_frame(1);
+  }
+  if (!too_long && n > 0 && buf[n - 1] == '\r') {
+    n--;
+  }
+  if (!too_long && n > max_len) {
+    too_long = 1;
+  }
+  if (too_long) {
+    free(buf);
+    return mw_empty_frame(2);
+  }
+  moonbit_bytes_t r = mw_frame(0, buf, n);
+  free(buf);
+  return r;
 }

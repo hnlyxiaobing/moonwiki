@@ -1,6 +1,3 @@
-// L1 tests for ADR-027: the compact output-budget contract is stated in the
-// prompt and enforced by the same effective floor during generation.
-
 ///|
 fn compact_arch_json_page(user : String, per_section : Int32) -> String {
   let bindings = protocol_evidence_bindings(user)
@@ -369,8 +366,6 @@ test "ADR-027 en architecture at 8192 keeps the full 8000-char contract" {
 }
 
 ///|
-/// Model returns a fabricated `page_id`; the system must normalize the IR to
-/// the planned page identity so state/compact lookup and strict validate work.
 struct WrongIdArchModel {
   caps : @spi.ModelCapabilities
 }

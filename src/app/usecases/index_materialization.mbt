@@ -1,18 +1,4 @@
-// Bounded prebuilt index materialization (ADR-033 Phase 0/1 P0).
-//
-// `generate` and `update` already build the canonical chunks and BM25 index
-// for the run. The CLI publish path may pass this materialization to the
-// additive session export entry so it can serialize the same four index files
-// without re-preparing the snapshot and re-reading/re-chunking every file.
-// The payload is bounded (chunk count + total chunk text characters); when the
-// bound is exceeded the materialization is `None` and callers fall back to the
-// existing step path. The source/policy identity key prevents reusing a
-// materialization across a different request.
-
 ///|
-/// Bounded prebuilt retrieval index materialization for the additive shared
-/// export entry. Holds the exact chunks/BM25 built by the run plus the
-/// manifest inputs that would otherwise be recomputed from a fresh snapshot.
 pub(all) struct IndexMaterialization {
   source_key : String
   snapshot_id : String
@@ -28,17 +14,12 @@ pub(all) struct IndexMaterialization {
 }
 
 ///|
-/// Maximum total chunk text characters (UTF-16 code units) retained in one
-/// materialization. Larger repositories fall back to the step export path.
 pub const INDEX_MATERIALIZATION_MAX_CHUNK_CHARS : Int64 = 16_777_216L
 
 ///|
-/// Maximum number of chunks retained in one materialization.
 pub const INDEX_MATERIALIZATION_MAX_CHUNKS : Int32 = 100_000
 
 ///|
-/// Credential-free identity key binding a materialization to one source and
-/// inventory policy request.
 pub fn index_materialization_source_key(
   source : @spi.Source,
   policy : @spi.InventoryPolicy,
@@ -80,8 +61,6 @@ pub fn index_materialization_source_key(
 }
 
 ///|
-/// Build the bounded materialization from the run's already-built chunks and
-/// BM25 index. Returns `None` when the deterministic memory bound is exceeded.
 pub fn build_index_materialization(
   snapshot : @model.Snapshot,
   source : @spi.Source,

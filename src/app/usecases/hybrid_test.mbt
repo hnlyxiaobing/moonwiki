@@ -1,6 +1,3 @@
-// Blackbox L0 tests for hybrid multi-slot generation, failure isolation,
-// deterministic mode and additive report fields (ADR-033 Phase 3).
-
 ///|
 struct HybridModel {
   caps : @spi.ModelCapabilities
@@ -26,7 +23,6 @@ impl @spi.ModelProvider for HybridModel with fn capabilities(self : HybridModel)
 }
 
 ///|
-/// Extract the first evidence id shown in one request user text.
 fn hm_first_evidence_id(user : String) -> String {
   for line in user.split("\n") {
     let text = line.to_owned()
@@ -44,7 +40,6 @@ fn hm_first_evidence_id(user : String) -> String {
 }
 
 ///|
-/// Extract requested slot ids from one hybrid user text.
 fn hm_slot_ids(user : String) -> Array[String] {
   let out : Array[String] = []
   for line in user.split("\n") {
@@ -62,7 +57,6 @@ fn hm_slot_ids(user : String) -> Array[String] {
 }
 
 ///|
-/// Build a slot JSON response for the requested slot ids in one mode.
 fn hm_response(mode : String, user : String) -> String {
   let id = hm_first_evidence_id(user)
   let slots = hm_slot_ids(user)
@@ -149,7 +143,6 @@ impl @spi.ModelProvider for HybridModel with fn[T : @spi.CancellationToken] comp
 }
 
 ///|
-/// Run generate with one hybrid model fixture.
 fn hm_run(
   files : Array[@spi.FakeFile],
   options : @usecases.GenerateOptions,
@@ -169,7 +162,6 @@ fn hm_run(
 }
 
 ///|
-/// Copy options with a selected generator mode.
 fn hm_options(
   o : @usecases.GenerateOptions,
   generator : @document.GeneratorMode,
@@ -178,7 +170,6 @@ fn hm_options(
 }
 
 ///|
-/// Whether any warning contains `needle`.
 fn hm_warning_has(report : @usecases.GenerateReport, needle : String) -> Bool {
   for w in report.warnings {
     if w.contains(needle) {
@@ -189,7 +180,6 @@ fn hm_warning_has(report : @usecases.GenerateReport, needle : String) -> Bool {
 }
 
 ///|
-/// Whether any event of kind `kind` has text containing `needle`.
 fn hm_event_has(
   progress : @spi.RecordingProgressSink,
   kind : String,
@@ -306,7 +296,6 @@ test "hybrid partial invalid slots fall back per page without rerunning the page
     json.contains("\"slot_fallback\":3"),
     msg="three converged pages fell back",
   )
-  // Accepted first slot still merged on each converged page.
   let mut accepted_slot_seen = false
   for page in report.pages {
     if page.success && page.page_id != "index/other-modules" {
@@ -473,9 +462,6 @@ test "hybrid model failure publishes deterministic base with slot_fallback warni
 test "hybrid budget exhaustion falls back to publishable deterministic base" {
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
   let base = om_options(4)
-  // Dry-run to learn the planner's token estimate, then cap the budget exactly
-  // at that level while the fake model settles a much larger usage so later
-  // page reserves hit BudgetExhausted.
   let dry_options = @usecases.GenerateOptions::{ ..base, dry_run: true, }
   let dry_git = gen_git(files)
   let dry_model = @spi.RecordingModelProvider::make(model_caps(), [])
@@ -495,9 +481,6 @@ test "hybrid budget exhaustion falls back to publishable deterministic base" {
     Err(e) => abort("dry run failed: " + e.message())
   }
   let planned_tokens = dry_report.plan.total_tokens()
-  // ADR-037: attempt reserve is prompt-level (~thousands of tokens), so the
-  // cap must cover the first request's reserve; the fake model then settles a
-  // much larger usage so later page reserves still hit BudgetExhausted.
   let request_level_headroom = 50_000L
   let cap = if planned_tokens > request_level_headroom {
     planned_tokens
@@ -649,9 +632,6 @@ test "hybrid auto-degrades to deterministic when slot fallback ratio crosses thr
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
   let options = hm_options(om_options(30), @document.GeneratorMode::Hybrid)
   let (report, model, _) = hm_run(files, options, "forbidden")
-  // Five supported pages: the first four take the hybrid slot path and fall
-  // back; the pre-registered threshold (>=4 pages, >=5000 bps) then degrades
-  // the remaining pages to deterministic generation with zero model calls.
   assert_true(
     model.requests.length() == 4,
     msg="only threshold pages call the model, got " +
@@ -757,11 +737,9 @@ test "hybrid under tight token budget publishes deterministic base with zero mod
 test "offline A/B/C generator matrix and slot ablation run on the same fixture" {
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
   let base = om_options(4)
-  // A: default llm baseline (ThickModel).
   let (llm_report, llm_model) = om_app_generate(files, base)
   assert_true(llm_report.accepted_count() == 4, msg="A llm pages accepted")
   assert_true(llm_model.requests.length() == 3, msg="A one call per page")
-  // B: hybrid multi-slot.
   let (hybrid_report, hybrid_model, _) = hm_run(
     files,
     hm_options(base, @document.GeneratorMode::Hybrid),
@@ -776,7 +754,6 @@ test "offline A/B/C generator matrix and slot ablation run on the same fixture" 
     msg="B one multi-slot call per page",
   )
   assert_true(hybrid_report.committed_tokens > 0L, msg="B settled tokens")
-  // C: deterministic zero-model.
   let (det_report, det_model, _) = hm_run(
     files,
     hm_options(base, @document.GeneratorMode::Deterministic),
@@ -788,8 +765,6 @@ test "offline A/B/C generator matrix and slot ablation run on the same fixture" 
   )
   assert_true(det_model.requests.length() == 0, msg="C zero model calls")
   assert_true(det_report.committed_tokens == 0L, msg="C zero tokens")
-  // Ablation: only the first registered slot is returned; the rest fall back
-  // per page while the accepted slot still renders.
   let (abl_report, abl_model, _) = hm_run(
     files,
     hm_options(base, @document.GeneratorMode::Hybrid),
@@ -809,7 +784,6 @@ test "offline A/B/C generator matrix and slot ablation run on the same fixture" 
     abl_json.contains("\"slot_fallback\":3"),
     msg="ablation counts fallback pages",
   )
-  // Hard gates pass in all arms: every published page is validation_ok.
   for report in [llm_report, hybrid_report, det_report, abl_report] {
     for page in report.pages {
       if page.success {

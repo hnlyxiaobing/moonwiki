@@ -1,7 +1,3 @@
-// Blackbox L0 tests for ADR-033 Phase 4: deterministic compile cache,
-// hybrid model-cache reuse, compact hybrid prompt evidence, and the additive
-// report generation deterministic-fact ratio.
-
 ///|
 struct P4DetCache {
   keys : Array[String]
@@ -141,8 +137,6 @@ test "deterministic compile cache reuses strict IR payload across runs" {
     !hm_warning_has(report1, "deterministic cache:"),
     msg="clean first run has no cache warnings",
   )
-  // Second run with a fresh model and a different run id: the deterministic
-  // base comes from the cache; the model response is identical.
   let options2 = @usecases.GenerateOptions::{ ..options1, run_id: "p4-run-2", }
   let before_saves = cache.saves[0]
   let (report2, _model2, _) = p4_generate(
@@ -194,8 +188,6 @@ test "deterministic cache invalidates on language change and warns on corrupt en
       " keys=" +
       cache.keys.length().to_string(),
   )
-  // A corrupt cached payload is a fixed warning miss, never a failed run:
-  // the deterministic base is recompiled and the page still publishes.
   cache.corrupt_first()
   let (report_corrupt, _, _) = p4_generate(
     files,
@@ -272,8 +264,6 @@ test "hybrid model cache hit reuses the whole response with zero provider calls 
 ///|
 test "hybrid prompt compresses fenced evidence to bounded compact subset" {
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
-  // Add many large source files to p1 so the selector's raw pack exceeds the
-  // hybrid prompt guard (12 items / 16k chars).
   for pkg in ["p1", "p2", "p3"] {
     let mut i = 0
     while i < 16 {
@@ -341,8 +331,6 @@ test "hybrid prompt compresses fenced evidence to bounded compact subset" {
 ///|
 test "report generation records deterministic fact ratio from base/slot blocks" {
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
-  // Hybrid success: deterministic base blocks + model slot blocks -> ratio in
-  // (0, 10000).
   let (hybrid_report, _, _) = p4_generate(
     files,
     hm_options(om_options(4), @document.GeneratorMode::Hybrid),
@@ -366,7 +354,6 @@ test "report generation records deterministic fact ratio from base/slot blocks" 
       }
     None => abort("hybrid report missing")
   }
-  // Deterministic mode: every block is deterministic -> 10000 bps.
   let (det_report, _, _) = p4_generate(
     files,
     hm_options(om_options(4), @document.GeneratorMode::Deterministic),
@@ -386,7 +373,6 @@ test "report generation records deterministic fact ratio from base/slot blocks" 
       }
     None => abort("deterministic report missing")
   }
-  // Hybrid all-slots-forbidden falls back to the deterministic base -> 10000.
   let (fallback_report, _, _) = p4_generate(
     files,
     hm_options(om_options(4), @document.GeneratorMode::Hybrid),

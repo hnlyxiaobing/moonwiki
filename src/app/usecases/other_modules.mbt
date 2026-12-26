@@ -1,15 +1,7 @@
-// Deterministic "other modules index" content and evidence (ADR-015).
-//
-// The synthetic Index page is never sent to a model: its evidence pool, PageIr
-// JSON, render validation and hashes are all deterministic functions of the
-// plan, snapshot, chunks and the sanitized evidence text.
-
 ///|
-/// Maximum number of distinct evidence paths listed in the index page pool.
 const OTHER_MODULES_MAX_EVIDENCE_PATHS : Int32 = 12
 
 ///|
-/// Deterministic manifest filename preference order (lower-case match).
 fn om_manifest_rank(path : String) -> Int32 {
   let base = path_base_name(path).to_lower()
   match base {
@@ -32,7 +24,6 @@ fn om_manifest_rank(path : String) -> Int32 {
 }
 
 ///|
-/// Whether `path` has a recognised manifest file name.
 fn om_is_manifest_path(path : String) -> Bool {
   match @graph.ManifestKind::from_file_name(path_base_name(path)) {
     Some(_) => true
@@ -41,7 +32,6 @@ fn om_is_manifest_path(path : String) -> Bool {
 }
 
 ///|
-/// Whether `path` has a README-style file name.
 fn om_is_readme_path(path : String) -> Bool {
   let base = path_base_name(path).to_lower()
   base == "readme" ||
@@ -53,7 +43,6 @@ fn om_is_readme_path(path : String) -> Bool {
 }
 
 ///|
-/// Map each listed package root to its index in `listed` for O(1) lookup.
 fn om_listed_root_index(
   listed : Array[String],
 ) -> @hashmap.HashMap[String, Int32] {
@@ -67,9 +56,6 @@ fn om_listed_root_index(
 }
 
 ///|
-/// The deepest listed package root that owns `path`, using a prebuilt root
-/// index (same semantics as the historical linear scan, without O(listed) work
-/// per path).
 fn om_owner_with_index(
   root_index : @hashmap.HashMap[String, Int32],
   path : String,
@@ -100,7 +86,6 @@ fn om_owner_with_index(
 }
 
 ///|
-/// Append `path` to `picked` when not already present and under the cap.
 fn om_push_picked(picked : Array[String], path : String) -> Unit {
   if picked.length() >= OTHER_MODULES_MAX_EVIDENCE_PATHS {
     return
@@ -114,9 +99,6 @@ fn om_push_picked(picked : Array[String], path : String) -> Unit {
 }
 
 ///|
-/// Deterministically select the evidence/summary source paths for the listed
-/// product packages: manifests (preference order) and README files, up to
-/// 12 distinct paths, sorted by repository path at the end (ADR-015).
 fn other_modules_evidence_paths(
   snapshot : @model.Snapshot,
   plan : @plan.PlanResult,
@@ -156,8 +138,6 @@ fn other_modules_evidence_paths(
         }
     }
   }
-  // Deterministic ordering inside each package: manifest rank then path,
-  // README path only.
   let mut idx = 0
   while idx < listed.length() {
     let manifests = manifest_paths[idx]
@@ -176,8 +156,6 @@ fn other_modules_evidence_paths(
     idx = idx + 1
   }
   let picked : Array[String] = []
-  // Round 0: one manifest per package; round 1: one README per package;
-  // later rounds: additional manifests/READMEs, deterministic package order.
   let mut round = 0
   while round < 6 && picked.length() < OTHER_MODULES_MAX_EVIDENCE_PATHS {
     let mut p = 0
@@ -212,8 +190,6 @@ fn other_modules_evidence_paths(
 }
 
 ///|
-/// Dependency files of the synthetic other-modules index page (its evidence /
-/// summary source files in canonical snapshot order, with content hashes).
 fn other_modules_dependency_files(
   snapshot : @model.Snapshot,
   plan : @plan.PlanResult,
@@ -237,8 +213,6 @@ fn other_modules_dependency_files(
 }
 
 ///|
-/// Build the deterministic evidence context of the synthetic other-modules
-/// index page: one sanitized first chunk per selected manifest/README path.
 fn build_other_modules_context(
   page_plan : @plan.PagePlan,
   chunks : Array[@retrieval.Chunk],
@@ -327,12 +301,7 @@ fn build_other_modules_context(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic PageIr JSON content
-// ---------------------------------------------------------------------------
-
 ///|
-/// Escape one string for a JSON double-quoted value.
 fn om_json_string(text : String) -> String {
   let buf = StringBuilder()
   buf.write_char('"')
@@ -373,9 +342,6 @@ fn om_json_string(text : String) -> String {
 }
 
 ///|
-/// Flatten one text to a single printable line: control/line separators become
-/// spaces, whitespace runs collapse, and `#`/`:` become full-width so no
-/// `#L<digit>` or `path:Lx-Ly` citation-leak shape can survive.
 fn om_flatten_summary(raw : String, evidence_ids : Array[String]) -> String {
   let mut text = raw
   for id in evidence_ids {
@@ -415,7 +381,6 @@ fn om_flatten_summary(raw : String, evidence_ids : Array[String]) -> String {
 }
 
 ///|
-/// Truncate `text` to at most `max_chars` Unicode scalar values.
 fn om_truncate_chars(text : String, max_chars : Int32) -> String {
   let buf = StringBuilder()
   let mut count = 0
@@ -430,7 +395,6 @@ fn om_truncate_chars(text : String, max_chars : Int32) -> String {
 }
 
 ///|
-/// Sanitize and truncate one summary text for the deterministic index page.
 fn om_sanitize_summary(
   raw : String,
   evidence_ids : Array[String],
@@ -440,9 +404,6 @@ fn om_sanitize_summary(
 }
 
 ///|
-/// Extract a deterministic short description from manifest text: the value of
-/// a `description` key when present, otherwise the first non-empty non-comment
-/// line. Returns the empty string when the text carries no such line.
 fn om_manifest_description(text : String) -> String {
   let mut fallback = ""
   for raw in text.split("\n") {
@@ -498,8 +459,6 @@ fn om_manifest_description(text : String) -> String {
 }
 
 ///|
-/// Extract a deterministic short README summary: the first non-empty line
-/// with leading Markdown heading markers removed.
 fn om_readme_summary(text : String) -> String {
   for raw in text.split("\n") {
     let line = raw.trim().to_owned()
@@ -519,8 +478,6 @@ fn om_readme_summary(text : String) -> String {
 }
 
 ///|
-/// Collect the first manifest/README evidence text per listed package root in
-/// one pass over the page evidence pack (deepest listed root owns each path).
 fn om_package_summary_sources(
   listed : Array[String],
   pack : @context.ContextPack,
@@ -550,10 +507,6 @@ fn om_package_summary_sources(
 }
 
 ///|
-/// Build the deterministic strict PageIr JSON body for the synthetic
-/// other-modules index page (ADR-015): title, TOC, required `目录` section with
-/// an overview sentence, one paragraph + exact inclusion command block per
-/// listed package, and one citation block carrying the page evidence ids.
 fn other_modules_page_ir_json(
   plan_result : @plan.PlanResult,
   page_plan : @plan.PagePlan,
@@ -665,10 +618,6 @@ fn other_modules_page_ir_json(
 }
 
 ///|
-/// Process the synthetic other-modules index page through the same template /
-/// render / validation / audit gate as model pages, with zero model calls and
-/// zero budget reservations. Returns the page-scoped evidence and processed
-/// output, or the stable withhold reason on malformed/failed rendering.
 fn process_other_modules_page(
   page_plan : @plan.PagePlan,
   page_ctx : PageContext,
@@ -696,7 +645,6 @@ fn process_other_modules_page(
 }
 
 ///|
-/// Canonical scope/report package name for a raw package root (`""` -> ".").
 fn scope_package_name(root : String) -> String {
   if root.length() == 0 {
     "."
@@ -706,8 +654,6 @@ fn scope_package_name(root : String) -> String {
 }
 
 ///|
-/// Normalize raw package-root lists for report/coverage artifacts (root `""`
-/// becomes ".", sorted and de-duplicated).
 fn scope_package_names(roots : Array[String]) -> Array[String] {
   let out : Array[String] = []
   for root in roots {

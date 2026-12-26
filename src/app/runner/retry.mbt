@@ -1,36 +1,4 @@
 ///|
-/// Pure provider-retry strategy (architecture §8.1).
-///
-/// Platform adapters never retry: they encode a failed exchange into
-/// `@spi.SpiError::Provider("<class>|<http_status>|<retry_after_ms>|<detail>")`
-/// (frozen by task-1 in `platform/local`). The app layer owns the decision and
-/// the backoff. Because `app/runner` must not import `platform/**`, the
-/// classifier is re-implemented here against the frozen *wire* syntax, with
-/// literal tests locking the tokens against the adapter output.
-///
-/// Redlines honored here:
-///   * pure: no clock, no RNG, no network, no global state;
-///   * expected failure is `RetryClass::FatalUnknown` (never `panic`);
-///   * jitter is a deterministic hash of `request_id` + attempt, so tests are
-///     reproducible and two runs of the same fixture sleep identically.
-///
-/// A `RetryPolicy` decides *whether* and *how long* to wait; the caller
-/// (app/usecases) still performs one independent `reserve -> complete ->
-/// settle/cancel` cycle per attempt (§8.1: retries are charged to the same
-/// repository budget, which is why a retry must never reuse a reservation).
-
-// ---------------------------------------------------------------------------
-// RetryClass
-// ---------------------------------------------------------------------------
-
-///|
-/// Retry classification of a failed provider exchange.
-///
-/// Mirrors the frozen `platform/local` tokens one-to-one (the runner cannot
-/// depend on that package, so the wire tokens are the shared contract):
-/// `retryable_rate_limit`, `retryable_server`, `retryable_timeout`,
-/// `fatal_auth`, `fatal_request`, `fatal_config`, `fatal_protocol`,
-/// `fatal_transport`, `fatal_unknown`.
 #derive(Eq, Debug)
 pub(all) enum RetryClass {
   RetryableRateLimit
@@ -45,9 +13,6 @@ pub(all) enum RetryClass {
 }
 
 ///|
-/// Whether this class may be retried. Only `retryable_*` classes may be
-/// retried (architecture §8.1): auth, request, config, protocol, transport and
-/// unknown failures are terminal for the page.
 pub fn RetryClass::is_retryable(self : RetryClass) -> Bool {
   match self {
     RetryableRateLimit | RetryableServer | RetryableTimeout => true
@@ -61,8 +26,6 @@ pub fn RetryClass::is_retryable(self : RetryClass) -> Bool {
 }
 
 ///|
-/// The frozen wire token for this class (the first segment of the provider
-/// failure encoding).
 pub fn RetryClass::token(self : RetryClass) -> String {
   match self {
     RetryableRateLimit => "retryable_rate_limit"
@@ -78,8 +41,6 @@ pub fn RetryClass::token(self : RetryClass) -> String {
 }
 
 ///|
-/// Parse a wire token back into a `RetryClass`. Unknown / empty tokens map to
-/// `FatalUnknown` (never retried).
 pub fn RetryClass::from_token(token : String) -> RetryClass {
   if token == "retryable_rate_limit" {
     RetryableRateLimit
@@ -102,13 +63,7 @@ pub fn RetryClass::from_token(token : String) -> RetryClass {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Provider failure parsing (frozen wire syntax)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Parse one non-negative decimal integer segment. Returns `None` for empty,
-/// non-digit, or absurdly long (>18 digits, overflow-safe) segments.
 fn parse_non_negative_i64(view : StringView) -> Int64? {
   let text = view.to_owned()
   if text.length() == 0 {
@@ -131,20 +86,6 @@ fn parse_non_negative_i64(view : StringView) -> Int64? {
 }
 
 ///|
-/// Parse a provider failure message into its retry class.
-///
-/// The frozen encoding is exactly one line
-/// `<class>|<http_status>|<retry_after_ms>|<redacted_detail>`; the detail
-/// segment (everything after the third `|`) is not inspected. The first three
-/// segments are validated strictly:
-///   * unknown class token, missing segments, non-numeric status or
-///     non-numeric Retry-After, or any other malformed input
-///     -> `RetryClass::FatalUnknown` (terminal, never retried, never panics);
-///   * a syntactically valid `retryable_*` / `fatal_*` encoding -> its class.
-///
-/// A plain (unencoded) provider message is malformed by definition and is
-/// treated as `FatalUnknown`: silently retrying an unknown failure could
-/// violate the "auth/config failures are never retried" redline.
 pub fn parse_provider_failure(message : String) -> RetryClass {
   let parts : Array[StringView] = message.split("|").collect()
   if parts.length() < 3 {
@@ -165,9 +106,6 @@ pub fn parse_provider_failure(message : String) -> RetryClass {
 }
 
 ///|
-/// Extract the `retry_after_ms` hint (third segment) from a provider failure
-/// message. Returns `0` when the message is missing or malformed (the caller
-/// then falls back to pure exponential backoff). Never panics.
 pub fn parse_provider_retry_after_ms(message : String) -> Int64 {
   let parts : Array[StringView] = message.split("|").collect()
   if parts.length() < 3 {
@@ -179,23 +117,7 @@ pub fn parse_provider_retry_after_ms(message : String) -> Int64 {
   }
 }
 
-// ---------------------------------------------------------------------------
-// RetryPolicy
-// ---------------------------------------------------------------------------
-
 ///|
-/// Detect a *local deadline* timeout in a frozen provider failure encoding.
-///
-/// The platform HTTP client encodes a client-side deadline failure as
-/// `retryable_timeout|0|0|request timed out after <ms> ms` (response deadline)
-/// or `retryable_timeout|0|0|connection timed out after <ms> ms` (connect/TLS
-/// deadline). Those local deadlines are not transient provider faults: retrying
-/// the same request with the same timeout cannot succeed, so the app layer
-/// treats them as terminal for the page and lets the run-level circuit breaker
-/// stop a systemic outage.
-///
-/// Provider-side HTTP 408 / gateway timeouts keep their non-zero status (or a
-/// different detail) and remain retryable through the existing policy.
 pub fn provider_failure_local_timeout_kind(message : String) -> String? {
   let parts : Array[StringView] = message.split("|").collect()
   if parts.length() < 4 {
@@ -220,18 +142,11 @@ pub fn provider_failure_local_timeout_kind(message : String) -> String? {
 }
 
 ///|
-/// Whether this frozen provider failure encoding is a local deadline timeout
-/// that must not be retried with the same timeout.
 pub fn provider_failure_is_local_timeout(message : String) -> Bool {
   provider_failure_local_timeout_kind(message) is Some(_)
 }
 
 ///|
-/// Retry budget and backoff shape for one provider attempt sequence.
-///
-/// Defaults follow architecture §8.1: at most 3 attempts (1 initial + 2
-/// retries), 500 ms base exponential backoff, 30 s cap and at most 100 ms of
-/// deterministic jitter. `max_attempts` counts the initial attempt too.
 pub struct RetryPolicy {
   max_attempts : Int32
   base_delay_ms : Int64
@@ -240,8 +155,6 @@ pub struct RetryPolicy {
 }
 
 ///|
-/// The default policy: `max_attempts = 3`, `base_delay_ms = 500`,
-/// `max_delay_ms = 30000`, `jitter_bound_ms = 100`.
 pub fn RetryPolicy::default() -> RetryPolicy {
   RetryPolicy::{
     max_attempts: 3,
@@ -252,11 +165,6 @@ pub fn RetryPolicy::default() -> RetryPolicy {
 }
 
 ///|
-/// Configured policy. Expected failures are returned as `Result` (architecture
-/// redline: no panic / abort on invalid input):
-///   * `max_attempts >= 1`;
-///   * `0 <= base_delay_ms <= max_delay_ms`;
-///   * `jitter_bound_ms >= 0`.
 pub fn RetryPolicy::make(
   max_attempts : Int32,
   base_delay_ms : Int64,
@@ -307,9 +215,6 @@ pub fn RetryPolicy::jitter_bound_ms(self : RetryPolicy) -> Int64 {
 }
 
 ///|
-/// Whether a failed attempt of the given class should be retried at all. The
-/// attempt-count limit is enforced by the caller's loop (`max_attempts`), so
-/// this only answers "is this class retryable for this policy".
 pub fn RetryPolicy::should_retry(
   self : RetryPolicy,
   class : RetryClass,
@@ -318,12 +223,9 @@ pub fn RetryPolicy::should_retry(
 }
 
 ///|
-/// Exponential part of the backoff: `base_delay_ms * 2^(attempt-1)`, capped at
-/// `max_delay_ms` with overflow-safe doubling.
 fn RetryPolicy::backoff_ms(self : RetryPolicy, attempt : Int32) -> Int64 {
   let max = self.max_delay_ms
   let mut delay = self.base_delay_ms
-  // `attempt` is 1-based; clamp the exponent so a huge value cannot spin.
   let limit = if attempt > 63 { 63 } else { attempt }
   let mut k : Int32 = 1
   while k < limit && delay < max {
@@ -342,9 +244,6 @@ fn RetryPolicy::backoff_ms(self : RetryPolicy, attempt : Int32) -> Int64 {
 }
 
 ///|
-/// Deterministic bounded jitter in `[0, jitter_bound_ms]`, derived from
-/// FNV-1a over `request_id` folded with the attempt number. No RNG, no clock:
-/// identical inputs always produce the identical jitter.
 fn RetryPolicy::jitter_ms(
   self : RetryPolicy,
   request_id : String,
@@ -364,18 +263,6 @@ fn RetryPolicy::jitter_ms(
 }
 
 ///|
-/// Delay before the next attempt, in milliseconds:
-///
-/// ```text
-/// base = min(max(base_delay_ms * 2^(attempt-1), retry_after_ms), max_delay_ms)
-/// delay = min(base + deterministic_jitter(request_id, attempt), max_delay_ms)
-/// ```
-///
-/// `attempt` is the 1-based number of the attempt that just failed (values
-/// `< 1` are treated as `1`). `retry_after_ms` is the provider hint parsed out
-/// of the failure encoding; it is a floor, so a `Retry-After: 2000` never
-/// backs off faster than 2 s. The jitter keeps thundering herds apart while
-/// staying inside the `max_delay_ms` hard cap.
 pub fn RetryPolicy::delay_ms(
   self : RetryPolicy,
   attempt : Int32,

@@ -1,26 +1,4 @@
-// app/runner blackbox tests: the recovery and publish-transaction decision
-// matrices (architecture sections 7.2 / 8.4 L4).
-//
-// These are pure, deterministic matrix tests over the policy vocabulary the
-// platform layer shares with the assembly root:
-//   * the journal-milestone x evidence-count recovery decision matrix;
-//   * the publish three-phase transition matrix (state last, no exit from a
-//     terminal phase);
-//   * the generation-completeness truth table.
-//
-// The filesystem-level behaviour behind every matrix row is exercised against
-// the real durable transaction in platform:local / api:session (deterministic
-// crash and write-failure injection). This file pins the pure decision layer so
-// a platform change cannot silently widen what the policy accepts.
-
-// ---------------------------------------------------------------------------
-// Recovery decision matrix
-// ---------------------------------------------------------------------------
-
 ///|
-/// Whether an action is one of the two "this row is a consistent publish"
-/// outcomes; used to state the invariant that only a committed/done row may
-/// claim completion.
 fn matrix_claims_published(action : @runner.RecoveryAction) -> Bool {
   match action {
     @runner.CompleteCommit => true
@@ -29,18 +7,6 @@ fn matrix_claims_published(action : @runner.RecoveryAction) -> Bool {
 }
 
 ///|
-/// Exhaustive milestone x evidence recovery matrix.
-///
-/// Every consistent row (expected targets 0..4, every legal applied /
-/// completable / restorable / unknown combination) must map to exactly one
-/// action and the mapping must preserve the safety invariants:
-///   * before `committed` the only legal action is to discard;
-///   * `done` only needs the cleanup completion;
-///   * a committed row may claim completion only when nothing is unknown and
-///     every target is applied or still completable from staging;
-///   * a committed row may restore only when every applied target still has its
-///     recovery backup and the set is not completable (never a half state);
-///   * every other predicate is a full rebuild with an actionable reason.
 test "recovery decision matrix: every consistent evidence row maps to one safe action" {
   let milestones : Array[@runner.JournalMilestone] = [
     @runner.NoJournal,
@@ -143,8 +109,6 @@ test "recovery decision matrix: every consistent evidence row maps to one safe a
                         )
                     }
                 }
-                // The decision table is pure: the same row always yields the
-                // same action (no clock, randomness or IO in the policy).
                 assert_true(
                   @runner.plan_recovery(row) == action,
                   msg="decision must be deterministic: " + row_label,
@@ -172,8 +136,6 @@ test "recovery decision matrix: every consistent evidence row maps to one safe a
   assert_true(seen_complete, msg="matrix covers CompleteCommit")
   assert_true(seen_restore, msg="matrix covers RestorePrevious")
   assert_true(seen_rebuild, msg="matrix covers FullRebuild")
-  // Only a committed-row policy can ever claim a publish completion: no
-  // pre-committed milestone is allowed to.
   for milestone in [@runner.NoJournal, @runner.Prepared] {
     let row = evidence(milestone, 3, 0, 3, 0, 0)
     assert_false(
@@ -186,14 +148,10 @@ test "recovery decision matrix: every consistent evidence row maps to one safe a
 ///|
 test "recovery decision matrix: inconsistent evidence always demands a full rebuild" {
   let rows : Array[@runner.RecoveryEvidence] = [
-    // Negative counts.
     evidence(@runner.NoJournal, -1, 0, 0, 0, 0),
     evidence(@runner.Prepared, 0, -1, 0, 0, 0),
-    // More applied + completable evidence than recorded targets.
     evidence(@runner.Committed, 2, 2, 1, 0, 0),
-    // More restorable targets than applied targets.
     evidence(@runner.Committed, 2, 0, 0, 1, 0),
-    // More unknown targets than recorded targets.
     evidence(@runner.Committed, 2, 0, 0, 0, 9),
     evidence(@runner.Done, -3, 0, 0, 0, 0),
   ]
@@ -214,7 +172,6 @@ test "recovery decision matrix: inconsistent evidence always demands a full rebu
 }
 
 ///|
-/// Stable label for one journal milestone (test diagnostics only).
 fn milestone_label(milestone : @runner.JournalMilestone) -> String {
   match milestone {
     @runner.NoJournal => "NoJournal"
@@ -224,23 +181,13 @@ fn milestone_label(milestone : @runner.JournalMilestone) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Publish three-phase transition matrix
-// ---------------------------------------------------------------------------
-
 ///|
-/// A fresh transaction with an idle ledger.
 fn matrix_transaction() -> @runner.PublishTransaction {
   let ledger = @runner.BudgetLedger::make(@runner.BudgetCaps::unlimited())
   @runner.PublishTransaction::start("run-matrix", ledger)
 }
 
 ///|
-/// Build one transaction already at the given phase index:
-/// 0 Idle, 1 ArtifactsWritten, 2 ManifestCommitted, 3 StateCommitted,
-/// 4 PartialPublished. The Idle builder still registers one artifact (adding an
-/// artifact is an Idle transition that does not advance the phase), so the
-/// `emit_artifacts` row of the matrix is meaningful from Idle.
 fn matrix_tx_at(phase_index : Int32) -> @runner.PublishTransaction {
   let tx = matrix_transaction()
   let _ = tx.add_artifact("page:a.md")
@@ -264,8 +211,6 @@ fn matrix_tx_at(phase_index : Int32) -> @runner.PublishTransaction {
 }
 
 ///|
-/// Run the operation selected by `op`: 0 add artifact, 1 emit artifacts,
-/// 2 bind manifest/report, 3 commit state, 4 partial publish.
 fn matrix_run_op(
   tx : @runner.PublishTransaction,
   op : Int32,
@@ -285,8 +230,6 @@ fn matrix_run_op(
 
 ///|
 test "publish phase matrix: state commits last and every illegal transition is rejected" {
-  // Rows: Idle / ArtifactsWritten / ManifestCommitted / StateCommitted /
-  // PartialPublished. Columns: add / emit / bind / commit / partial.
   let legal : Array[Array[Bool]] = [
     [true, true, false, false, true],
     [true, false, true, false, true],
@@ -294,7 +237,6 @@ test "publish phase matrix: state commits last and every illegal transition is r
     [false, false, false, false, false],
     [false, false, false, false, false],
   ]
-  // Resulting phase index for every legal entry (ignored for illegal ones).
   let resulting : Array[Array[Int32]] = [
     [0, 1, 0, 0, 4],
     [1, 0, 2, 0, 4],
@@ -330,8 +272,6 @@ test "publish phase matrix: state commits last and every illegal transition is r
               msg=label + " error kind " + e.kind(),
             )
         }
-        // A rejected transition never moves the phase: the state cannot be
-        // partially advanced.
         assert_true(
           tx.phase().label() == phase_names[start],
           msg=label + " phase must not move on rejection",
@@ -356,16 +296,11 @@ test "publish phase matrix: the happy path transitions are strictly ordered, sta
   inspect(log[1], content="artifacts_written count=1")
   inspect(log[2], content="manifest_committed")
   inspect(log[3], content="state_committed")
-  // The state event is the final transition in the log.
   assert_true(
     log[log.length() - 1] == "state_committed",
     msg="state commit is the last recorded transition",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Generation completeness truth table
-// ---------------------------------------------------------------------------
 
 ///|
 test "generation completeness matrix: partial/shrunk/uncommitted/empty runs are never complete" {
@@ -395,8 +330,6 @@ test "generation completeness matrix: partial/shrunk/uncommitted/empty runs are 
               " state_committed=" +
               state_committed.to_string()
             assert_true(got == expected, msg="completeness matrix: " + label)
-            // Characterization invariant: a complete workspace never carries a
-            // failed page, a shrunk plan or an uncommitted publish.
             if got {
               assert_false(partial, msg="complete cannot be partial: " + label)
               assert_true(plan_full, msg="complete needs a full plan: " + label)

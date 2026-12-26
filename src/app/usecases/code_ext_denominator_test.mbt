@@ -1,7 +1,3 @@
-// L1 offline regression: ESM/CJS TypeScript/JavaScript module extensions
-// (.mjs/.cjs/.mts/.cts) are source code and belong to the JavaScript/TypeScript
-// symbol-graph language family (not "text").
-
 ///|
 test "ESM/CJS module extensions count in code denominators and symbol graph" {
   let files : Array[@spi.FakeFile] = [
@@ -80,8 +76,6 @@ test "empty supported source files count as graph-analyzed while staying empty-t
   assert_eq(coverage.eligible(), 4)
   assert_eq(coverage.eligible_code(), Some(3))
   assert_eq(coverage.eligible_supported_code(), Some(2))
-  // The empty Python file has a trivially empty symbol set, so it counts as
-  // graph-analyzed; the empty .sh has no supported extractor and does not.
   assert_eq(coverage.graph_analyzed(), 2)
   assert_eq(coverage.graph_analyzed_code_ratio_bps(), Some(6666))
   let graph_paths : Array[String] = []

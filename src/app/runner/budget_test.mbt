@@ -1,5 +1,3 @@
-// app/runner blackbox tests: BudgetLedger.
-
 ///|
 test "BudgetLedger starts idle with no caps" {
   let caps = @runner.BudgetCaps::unlimited()
@@ -93,8 +91,6 @@ test "BudgetLedger settle commits actuals and drops reserve" {
   assert_true(ledger.pending_count() == 0, msg="reserve gone")
   assert_true(ledger.committed_tokens() == 80, msg="actual tokens committed")
   assert_true(ledger.committed_cost_cents() == 40, msg="actual cost committed")
-  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决：is_idle 只表示
-  // 「无 pending 预留」，已结算花费不使其非空闲（否则真实结算后 publish 失败）。
   assert_true(ledger.is_idle(), msg="committed spend does not keep ledger busy")
 }
 
@@ -179,7 +175,6 @@ test "BudgetLedger multiple reserves count correctly" {
   assert_true(ledger.pending_count() == 3, msg="three reserves")
   assert_true(ledger.pending_tokens() == 350, msg="sum of pending tokens")
   assert_true(ledger.pending_cost_cents() == 150, msg="sum of pending cost")
-  // Settle middle one first.
   let _ = ledger.settle("b", 180, 75)
   assert_true(ledger.pending_count() == 2, msg="two reserves after settle")
   assert_true(ledger.committed_tokens() == 180, msg="b tokens committed")
@@ -188,10 +183,6 @@ test "BudgetLedger multiple reserves count correctly" {
 
 ///|
 test "BudgetLedger is_idle only tracks pending reserves (ICR fix)" {
-  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决：旧实现要求
-  // committed_tokens/committed_cost_cents 都为 0，与契约文档「无 pending
-  // 预留」不符，导致结算过真实花费的运行 publish 失败。修复后：committed
-  // 花费不是「在途预算」，只有 pending 预留使账本非空闲。
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
   let _ = ledger.reserve("a", 10, 0)
@@ -202,16 +193,11 @@ test "BudgetLedger is_idle only tracks pending reserves (ICR fix)" {
     ledger.is_idle(),
     msg="settled spend is idle: no pending reserves",
   )
-  // A new in-flight reserve makes the ledger busy again even though committed
-  // totals are non-zero: the guard still protects the state-last commit.
   let _ = ledger.reserve("b", 5, 0)
   assert_true(!ledger.is_idle(), msg="pending reserve after settle is busy")
 }
 
 ///|
-/// ADR-019 budget/cost accuracy: a failed attempt whose usage is unknown is
-/// released from pending (so is_idle / caps stay unchanged) but recorded in the
-/// unknown counters instead of silently becoming zero.
 test "BudgetLedger release_unknown records unknown usage and still releases pending" {
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
@@ -232,15 +218,12 @@ test "BudgetLedger release_unknown records unknown usage and still releases pend
     ledger.unknown_reserved_cost_cents() == 25L,
     msg="reserved cost recorded as unknown",
   )
-  // A successful attempt after an unknown one still commits normally; the
-  // unknown counters are independent of committed totals.
   let _ = ledger.settle("attempt-2", 30, 8)
   assert_true(ledger.committed_tokens() == 30L, msg="success committed")
   assert_true(ledger.committed_cost_cents() == 8L, msg="success cost committed")
   assert_true(ledger.unknown_attempts() == 1L, msg="unknown unchanged")
   assert_true(ledger.is_idle(), msg="no pending reserves leaked")
   assert_true(ledger.pending_tokens() == 0L, msg="pending tokens released")
-  // Releasing an absent id is an explicit error, not a panic.
   match ledger.release_unknown("ghost") {
     Err(_) => ()
     Ok(_) => abort("unknown id must be rejected")
@@ -252,8 +235,6 @@ test "BudgetLedger release_unknown records unknown usage and still releases pend
 }
 
 ///|
-/// ADR-019: expected failure path must stay under the existing cap口径; a
-/// released unknown reserve no longer blocks new reserves.
 test "BudgetLedger unknown reserve release does not alter cap checks" {
   let caps = @runner.BudgetCaps::make(100L, 0L)
   let ledger = @runner.BudgetLedger::make(caps)
@@ -264,7 +245,6 @@ test "BudgetLedger unknown reserve release does not alter cap checks" {
   }
   assert_true(ledger.is_idle(), msg="released")
   assert_true(ledger.unknown_reserved_tokens() == 100L, msg="recorded unknown")
-  // cap still applies to committed+pending: a 100-token reserve fits again.
   let _ = must_reserve(ledger, "b", 100, 0)
   match ledger.reserve("c", 1, 0) {
     Err(_) => ()

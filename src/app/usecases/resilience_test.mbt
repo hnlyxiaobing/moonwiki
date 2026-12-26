@@ -1,10 +1,3 @@
-// L0 regression tests for ADR-037 resilience and bounded attempt budgeting:
-//   * local deadline timeouts are not retried identically;
-//   * the run-level circuit breaker stops after 3 consecutive infrastructure
-//     failures before any successful model page;
-//   * attempt reservations use the actual prompt + output budget instead of
-//     the planner's package-byte proxy.
-
 ///|
 fn res_big_content(lines : Int32) -> String {
   let sb = StringBuilder()
@@ -55,8 +48,6 @@ fn res_many_package_files() -> Array[@spi.FakeFile] {
 
 ///|
 fn res_big_package_files() -> Array[@spi.FakeFile] {
-  // ~300k bytes in one package: the planner proxy estimate is > 75k tokens
-  // while the actual prompt is bounded by the evidence selector.
   [
     gen_file("README.md", "# Big Repo\n\nProject documentation seed.\n"),
     gen_file("bigpkg/package.json", "{\"name\":\"bigpkg\"}\n"),
@@ -105,7 +96,6 @@ test "ADR-037 local deadline timeout is not retried identically" {
     ),
     "local timeout generate",
   )
-  // One failed page (single attempt, no retry) + one successful page.
   assert_eq(model.requests.length(), 2)
   assert_eq(delays.length(), 0)
   assert_eq(event_count_of_kind(progress, "model.retry"), 0)
@@ -128,7 +118,6 @@ test "ADR-037 local deadline timeout is not retried identically" {
     msg="unknown reserve is request-bounded, got " +
       accounting.unknown_reserved_tokens().to_string(),
   )
-  // Exact request-level reserve: prompt chars/4 + 64 safety + requested output.
   let failed_request = model.requests[0]
   let mut prompt_chars : Int64 = 0L
   for message in failed_request.messages() {
@@ -148,7 +137,6 @@ test "ADR-037 local deadline timeout is not retried identically" {
 ///|
 test "ADR-037 circuit breaker stops after 3 consecutive local timeouts with no success" {
   let files = res_many_package_files()
-  // Confirm the fixture plans more than 3 model pages.
   let dry_git = gen_git(files)
   let dry_model = @spi.RecordingModelProvider::make(model_caps(), [])
   let dry_embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
@@ -186,8 +174,6 @@ test "ADR-037 circuit breaker stops after 3 consecutive local timeouts with no s
     base_options(),
     @spi.FakeCancellationToken::make(),
   )
-  // No page succeeded: the app reports the unretryable provider failure whose
-  // message is the aggregated circuit-breaker warning.
   match outcome {
     Ok(_) => abort("expected all-failed provider error")
     Err(e) => {
@@ -202,7 +188,6 @@ test "ADR-037 circuit breaker stops after 3 consecutive local timeouts with no s
       assert_true(message.contains("local-timeout"), msg=message)
     }
   }
-  // Exactly 3 model calls (each page single-attempt) then remaining skipped.
   assert_eq(model.requests.length(), 3)
   assert_eq(event_count_of_kind(progress, "model.retry"), 0)
 }
@@ -311,8 +296,6 @@ test "ADR-037 big package attempt reserve fits --max-tokens 50000" {
 ///|
 test "ADR-037 unknown reserve for a big-package failure stays bounded" {
   let files = res_big_package_files()
-  // First page (large package module) fails with a local timeout; a later
-  // page succeeds so the report exposes usage_accounting.
   let git = gen_git(files)
   let model = scripted_model([
     provider_fail(

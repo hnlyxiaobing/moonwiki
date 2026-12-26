@@ -1,6 +1,3 @@
-// Blackbox L1 tests for ADR-024: block field guide, paragraph evidence_ids
-// normalization and targeted malformed-json repair diagnostics.
-
 ///|
 struct SchemaAlignmentModel {
   caps : @spi.ModelCapabilities

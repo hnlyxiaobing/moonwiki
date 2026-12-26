@@ -1,32 +1,9 @@
-// Regression tests for root-package page-id canonicalization (task-15).
-//
-// A repository whose manifest sits at the repository root is one graph package
-// with the empty package path (`@graph.PackagePath` root). The use-case layer
-// used to emit that empty string as the outward page id, so
-// `core:reporting PageReport::make` rejected the run (`field must not be
-// empty: pages.planned`) before any artifact was written — `mw generate`
-// exited 8 for the common root-manifest layout.
-//
-// Offline only: the same spi Recording/Replay fakes as the other usecases L0
-// tests, no network, no real model, no clock.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// UTF-8 bytes for a `FakeFile` payload. The usecases package imports
-/// `moonbitlang/core/encoding/utf8`, so the blackbox test target can encode
-/// fixture text without pulling in another dependency.
 fn page_id_utf8(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
 }
 
 ///|
-/// A repository whose only manifest (`moon.mod.json`) sits at the repository
-/// root, plus a README and one source file. `core:graph` recognizes exactly one
-/// package with the empty root path, which is the layout almost every real
-/// repository has.
 fn page_id_root_manifest_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
@@ -46,8 +23,6 @@ fn page_id_root_manifest_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Services for the root-manifest fixture, with a one-response model script
-/// (the fixture plans exactly one root page).
 fn page_id_root_manifest_services() -> (
   @spi.FakeGitAccess,
   CompatModel,
@@ -63,10 +38,6 @@ fn page_id_root_manifest_services() -> (
   (git, model, embedding, progress)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 ///|
 test "generate root-manifest repository uses canonical overview page id" {
   let (git, model, embedding, progress) = page_id_root_manifest_services()
@@ -76,8 +47,6 @@ test "generate root-manifest repository uses canonical overview page id" {
     @usecases.generate(services, base_options(), cancel),
     "root-manifest generate must succeed",
   )
-  // The graph must yield exactly the single root package (""), otherwise this
-  // fixture would no longer exercise the defect.
   assert_true(report.plan.pages().length() == 1, msg="one root plan page")
   assert_true(
     report.plan.pages()[0].package_root().to_string() == "",
@@ -177,8 +146,6 @@ test "generate non-root pages keep their raw package path as page id" {
     msg="non-root fixture generated pages",
   )
   for page in report.pages {
-    // Canonicalization is the identity for every non-root package: the fix
-    // must not rewrite existing page ids.
     assert_true(
       page.page_id == page.package_root,
       msg="non-root page id equals its package path",

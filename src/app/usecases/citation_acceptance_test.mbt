@@ -1,35 +1,3 @@
-// WP4 citation acceptance (ADR-010) — offline end-to-end fixture tests.
-//
-// Fixture repository: scripts/testdata/citation_acceptance/repo (README.md,
-// moon.mod and six src/*.mbt files). The files are fixed: no clock, network or
-// randomness. src/ledger.mbt is byte-budgeted so its public functions on lines
-// 12-18 form their own chunk (#L12-L18); the generated overview page must show
-// [src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18) and the other
-// evidence-bearing blocks must show their visible source lines without leaking
-// a bare evidence id.
-//
-// Determinism: fixed run_id / model / provider / language / generated_at, an
-// in-memory FakeGitAccess and fake/replay PageJson models. A successful page
-// must report references/frontmatter/contract as executed (no not_run), and an
-// old-protocol generation fingerprint must never be carried forward silently.
-//
-// Wave 1 covers the fixture mirror and chunk invariants, default PageJson
-// generation, visible line-range citations, no bare evidence id, report not_run,
-// replay byte determinism, legacy Markdown output being withheld as
-// malformed-json, stale-protocol regeneration, manual edit preservation/--force
-// and the validate use case.
-// Wave 2a (WP1 merged) adds code/list source lines (ADR-010 C) and direct
-// @document.validate_rendered_citations positive + negative cases: label line
-// mismatch, label without a range, anchor mismatch, removed claim citation, bare
-// evidence id/anchor leak, and forged (pool-only / fake-path) citations.
-// Wave 2b (WP2/WP3 merged) lives in src/cli/citation_acceptance_test.mbt: CLI
-// audit-specific tamper cases, --output-format markdown refusal and the retired
-// workspace-state protocol gate (including --force).
-
-// ---------------------------------------------------------------------------
-// Fixed acceptance identity and expected citation links
-// ---------------------------------------------------------------------------
-
 ///|
 const CA_RUN_ID : String = "acc-run-001"
 
@@ -70,10 +38,6 @@ const CA_REPORT_ID : String = "src/report.mbt#L1-L18"
 const CA_ENTRY_ID : String = "src/entry.mbt#L1-L12"
 
 ///|
-/// ADR-014: README.md is documentation split on its ATX heading boundaries
-/// (L1-L6 "# Ledger Demo", L7-L16 "## Files", L17-L20 "## Expected output").
-/// The acceptance fixture cites the first section; the later sections are
-/// still offered by the page evidence scope.
 const CA_README_ID : String = "README.md#L1-L6"
 
 ///|
@@ -99,8 +63,6 @@ const CA_ENTRY_LINK : String = "[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L1
 
 ///|
 const CA_README_LINK : String = "[README.md:L1-L6](../../README.md#L1-L6)"
-
-// Fixed PageJson body prose (shared by the builder and the rendered assertions).
 
 ///|
 const CA_TITLE : String = "Ledger Demo：离线引用验收示例"
@@ -135,20 +97,7 @@ const CA_MERMAID : String = "flowchart TD\nEntry --> Ledger\nLedger --> Money\nL
 ///|
 const CA_CODE : String = "fn main {\n  let ledger = Ledger::make()\n  ledger.put(\"coffee\", cents(350))\n  let total = add(cents(350), double(cents(50)))\n  println(format_cents(total))\n}"
 
-// ---------------------------------------------------------------------------
-// Embedded fixture mirror: scripts/testdata/citation_acceptance/repo
-//
-// The blackbox test target of this package cannot import a filesystem API, so
-// the fixed repository bytes live here as a line-per-line mirror. The manifest
-// test below pins each file line count, UTF-8 byte length and checksum;
-// src/cli/citation_acceptance_test.mbt pins the same constants against the
-// on-disk repository and compares the generated page with the checked-in
-// expected/overview.md, so the mirror and the fixture cannot drift silently.
-// ---------------------------------------------------------------------------
-
 ///|
-/// Join fixture lines with LF and a trailing newline, mirroring the files in
-/// scripts/testdata/citation_acceptance/repo.
 fn ca_join(lines : Array[String]) -> String {
   let buf = StringBuilder()
   for line in lines {
@@ -262,11 +211,6 @@ fn ca_entry_text() -> String {
   ])
 }
 
-// ---------------------------------------------------------------------------
-// Generic test helpers (all prefixed ca_ so they stay unique in the blackbox
-// test target shared with generate_test.mbt / update_test.mbt / facades_test.mbt).
-// ---------------------------------------------------------------------------
-
 ///|
 fn[T] ca_must_uc(r : Result[T, @usecases.UseCaseError], ctx : String) -> T {
   match r {
@@ -311,8 +255,6 @@ fn ca_utf8_len(text : String) -> Int32 {
 }
 
 ///|
-/// Deterministic content checksum shared with src/cli/citation_acceptance_test.mbt
-/// (polynomial rolling hash over Unicode scalar values, mod 1_000_000_007).
 fn ca_checksum(text : String) -> String {
   let mut h : Int64 = 0L
   for c in text {
@@ -446,9 +388,6 @@ fn ca_evidence_for(
 }
 
 ///|
-/// The fixed evidence pool of the acceptance fixture (the same chunks the
-/// pipeline builds from the fixture files). Content hashes come from the
-/// canonical snapshot so Snapshot::check_evidence accepts every item.
 fn ca_evidence_pool(snapshot : @model.Snapshot) -> Array[@model.Evidence] {
   [
     ca_evidence_for(snapshot, CA_LEDGER_HEADER_ID, "src/ledger.mbt", 1, 11),
@@ -558,10 +497,6 @@ fn ca_any_warning(warnings : Array[String], needle : String) -> Bool {
   false
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic PageJson payload and fake / replay model providers
-// ---------------------------------------------------------------------------
-
 ///|
 fn ca_json_escape(text : String) -> String {
   let mut out = ""
@@ -615,8 +550,6 @@ fn ca_evidence_json(ids : Array[String]) -> String {
 }
 
 ///|
-/// Parse the fenced evidence headers of a rendered user prompt into
-/// (evidence_id, path, lines) triples.
 fn ca_evidence_bindings(user : String) -> Array[(String, String, String)] {
   let out : Array[(String, String, String)] = []
   for raw in user.split("\n") {
@@ -678,9 +611,6 @@ fn ca_binding_id(
 }
 
 ///|
-/// The fixed evidence bindings of the acceptance fixture. Only the seven cited
-/// sources are needed; the L1-L11 header chunk of src/ledger.mbt is deliberately
-/// not cited, so the page proves citations can select the exact L12-L18 chunk.
 fn ca_fixed_bindings() -> Array[(String, String, String)] {
   [
     (CA_LEDGER_HEADER_ID, "src/ledger.mbt", "1-11"),
@@ -695,9 +625,6 @@ fn ca_fixed_bindings() -> Array[(String, String, String)] {
 }
 
 ///|
-/// Build the acceptance overview PageJson from the evidence bindings offered in
-/// one model request. Every evidence-bearing block kind carries at least one
-/// evidence id; the model never writes paths, line numbers, links or HTML.
 fn ca_acceptance_page_json(
   bindings : Array[(String, String, String)],
 ) -> String {
@@ -782,17 +709,11 @@ fn ca_acceptance_page_json(
 }
 
 ///|
-/// The fixed PageJson response used by the fake and replay models. It depends
-/// only on the fixed fixture ids, never on the request text, so the replay model
-/// can be preloaded and the generated page is byte-stable.
 fn ca_fixed_response() -> String {
   ca_acceptance_page_json(ca_fixed_bindings())
 }
 
 ///|
-/// Fake PageJson model: parses the evidence ids actually offered in the request
-/// and returns a contract-compliant PageJson citing them (proves the request
-/// binds every cited chunk). Records requests for assertions.
 struct CaAcceptanceModel {
   caps : @spi.ModelCapabilities
   recorded : Array[@spi.ModelRequest]
@@ -831,8 +752,6 @@ impl @spi.ModelProvider for CaAcceptanceModel with fn[
 }
 
 ///|
-/// Legacy model that returns raw Markdown. Under the default PageJson protocol
-/// that response must be withheld as malformed-json and never published.
 struct CaLegacyMarkdownModel {
   caps : @spi.ModelCapabilities
 }
@@ -866,10 +785,6 @@ impl @spi.ModelProvider for CaLegacyMarkdownModel with fn[
     "# Legacy Markdown\n\nRaw model Markdown must not be published by default.\n",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Incremental / validate helpers
-// ---------------------------------------------------------------------------
 
 ///|
 fn ca_run_live(
@@ -967,10 +882,6 @@ fn ca_outcome_for(
   None
 }
 
-// ---------------------------------------------------------------------------
-// Wave 1 tests
-// ---------------------------------------------------------------------------
-
 ///|
 test "citation acceptance: fixture mirror and chunk ranges are fixed" {
   let manifest : Array[(String, String, Int32, Int32, String)] = [
@@ -1005,8 +916,6 @@ test "citation acceptance: fixture mirror and chunk ranges are fixed" {
       msg=name + " checksum " + ca_checksum(text) + " != " + checksum,
     )
   }
-  // src/ledger.mbt is byte-budgeted: lines 1-11 fill 7,980 bytes, so line 12
-  // starts a second chunk and the exported functions are pinned to L12-L18.
   let ledger_chunks = ca_chunks(
     "src/ledger.mbt",
     ca_ledger_text(),
@@ -1043,8 +952,6 @@ test "citation acceptance: fixture mirror and chunk ranges are fixed" {
     .has_suffix("pub fn double(n : Int) -> Int {\n  n + n\n}"),
     msg="L12-L18 ends at the double closing brace",
   )
-  // ADR-014: documentation inputs split on ATX heading boundaries, so the
-  // three-heading README fixture yields three contiguous section chunks.
   let readme_chunks = ca_chunks(
     "README.md",
     ca_readme_text(),
@@ -1143,7 +1050,6 @@ test "citation acceptance: default PageJson generate renders verified line-range
     Ok(_) => ()
     Err(e) => abort("acceptance IR sidecar must parse strictly: " + e.message())
   }
-  // Model request: one page, strict schema, fixed request identity and evidence.
   assert_true(
     model.recorded.length() == 1,
     msg="one model request, got " + model.recorded.length().to_string(),
@@ -1157,8 +1063,6 @@ test "citation acceptance: default PageJson generate renders verified line-range
     request.schema() == Some(@document.PAGE_IR_SCHEMA),
     msg="request carries PAGE_IR_SCHEMA",
   )
-  // ADR-018: the root overview synthesis request appends the fixed
-  // untrusted-synthesis-data declaration to the strict PageIr system prompt.
   assert_true(
     request.messages()[0].content() ==
     @context.PAGE_JSON_SYSTEM_PROMPT +
@@ -1186,8 +1090,6 @@ test "citation acceptance: default PageJson generate renders verified line-range
     ca_acceptance_page_json(bindings) == ca_fixed_response(),
     msg="live request bindings match the fixed replay response",
   )
-  // Rendered citations: every evidence-bearing block has a visible source with
-  // a path:Lstart-Lend label and a relative #Lstart-Lend anchor.
   let markdown = page.markdown
   assert_true(
     markdown.contains(CA_LEDGER_LINK),
@@ -1255,7 +1157,6 @@ test "citation acceptance: default PageJson generate renders verified line-range
     ),
     msg="citation block renders **来源** with both citations",
   )
-  // Page header (deduped by path), TOC and per-section source summaries.
   let header_line = "> **本文引用的文件**：" +
     CA_LEDGER_LINK +
     "、" +
@@ -1316,22 +1217,16 @@ test "citation acceptance: default PageJson generate renders verified line-range
     ca_count_occurrences(markdown, CA_LEDGER_LINK) >= 4,
     msg="the L12-L18 citation repeats legally in header, claim, figure source and section summaries",
   )
-  // ADR-014: README.md is now chunked on ATX headings, so the cited section is
-  // README.md#L1-L6. The checksum pins the rendered body under that section
-  // chunking (the pre-ADR-014 checksum was 245299594).
   assert_true(
     ca_checksum(ca_strip_frontmatter(markdown)) == "716832083",
     msg="rendered body matches the ADR-014 section-chunked acceptance fixture",
   )
-  // No bare evidence id (or anchor-shaped text) outside link targets, code fences
-  // and frontmatter.
   let leaks = ca_bare_findings(markdown, ca_all_ids())
   assert_true(
     leaks.length() == 0,
     msg="no bare evidence id or #L anchor outside legal link targets: " +
       ca_join_sep(leaks, "; "),
   )
-  // System-injected frontmatter: fixed metadata and canonical sources.
   assert_true(
     markdown.has_prefix(
       "---\ntitle: \"Ledger Demo：离线引用验收示例\"\nslug: \"overview\"\n",
@@ -1353,7 +1248,6 @@ test "citation acceptance: default PageJson generate renders verified line-range
     markdown.contains(sources_block),
     msg="frontmatter sources are the canonical accepted evidence paths",
   )
-  // Report: no references/frontmatter/contract not_run on the successful page.
   let rendered = match report.report {
     Some(r) => r
     None => abort("acceptance generate must produce a report")
@@ -1407,9 +1301,6 @@ fn ca_strip_frontmatter(markdown : String) -> String {
 }
 
 ///|
-/// Blank frontmatter, fenced code blocks and legal link targets so the
-/// remainder is the rendered body surface that must never carry a bare evidence
-/// id or an anchor-shaped `#Lx-Ly` token.
 fn ca_scan_surface(markdown : String) -> String {
   let body = ca_strip_frontmatter(markdown)
   let out : Array[String] = []
@@ -1469,7 +1360,6 @@ fn ca_scan_surface(markdown : String) -> String {
 }
 
 ///|
-/// Every leaked evidence id / anchor-shaped token found on the scan surface.
 fn ca_bare_findings(markdown : String, ids : Array[String]) -> Array[String] {
   let surface = ca_scan_surface(markdown)
   let hits : Array[String] = []
@@ -1483,10 +1373,6 @@ fn ca_bare_findings(markdown : String, ids : Array[String]) -> Array[String] {
   }
   hits
 }
-
-// ---------------------------------------------------------------------------
-// Wave 1 tests: replay determinism, withholding, protocol state, validate
-// ---------------------------------------------------------------------------
 
 ///|
 test "citation acceptance: replay model reproduces the fixed page bytes" {
@@ -1542,9 +1428,6 @@ test "citation acceptance: legacy Markdown output is withheld under PageJson" {
     @spi.RecordingEmbeddingProvider::make(ca_emb_caps(), []),
     @spi.RecordingProgressSink::make(),
   )
-  // The fixture plans exactly one page. Under the default PageJson protocol the
-  // legacy Markdown body is withheld as malformed-json; with no surviving page
-  // generate fails closed instead of publishing unverified content.
   match
     @usecases.generate(
       services,
@@ -1638,16 +1521,10 @@ test "citation acceptance: stale-protocol provenance is regenerated, not carried
 }
 
 ///|
-/// App-level semantics for an old-protocol page with a manual edit: the
-/// incremental engine preserves the user's edit (pending regeneration + warning)
-/// unless --force is passed. The CLI persistence layer additionally refuses to
-/// carry an old-protocol manual edit forward without --force (exit 2); that gate
-/// is covered in src/cli/citation_acceptance_test.mbt (Wave 2b).
 test "citation acceptance: a manual edit on stale provenance is preserved unless --force" {
   let (baseline, _) = ca_run_live("acc-baseline-manual")
   let stale = "page-json@1:legacy-fingerprint"
   let plan_hash = Some(@usecases.plan_structural_hash(baseline.plan))
-  // Without --force: the user edit survives and is reported for review.
   let manual_model = CaAcceptanceModel::make()
   let manual_services = @usecases.Services::make(
     ca_fixture_git(),
@@ -1688,7 +1565,6 @@ test "citation acceptance: a manual edit on stale provenance is preserved unless
     ca_any_warning(manual_report.warnings, "manual edit preserved"),
     msg="the review requirement is a visible warning",
   )
-  // With --force: the stale-protocol page is regenerated with citations.
   let forced_model = CaAcceptanceModel::make()
   let forced_services = @usecases.Services::make(
     ca_fixture_git(),
@@ -1787,8 +1663,6 @@ test "citation acceptance: validate use case accepts the page and rejects a tamp
     good_report.page_results[0].error_count == 0,
     msg="clean page has zero errors",
   )
-  // Tamper the anchor of every L12-L18 citation: the resolver allowlist no
-  // longer contains the target, so validation blocks the page.
   let tampered = page.markdown.replace_all(old="#L12-L18)", new="#L12-L19)")
   assert_true(
     tampered != page.markdown,
@@ -1819,15 +1693,6 @@ test "citation acceptance: validate use case accepts the page and rejects a tamp
   )
 }
 
-// ---------------------------------------------------------------------------
-// Wave 2: rendered-citation audit (ADR-010 §D) against the acceptance page
-//
-// The audit is a pure function of the templated PageIr, the actual rendered
-// Markdown, the page evidence pool and the resolver. Every tamper below is
-// applied to ONE claim citation so the page keeps legal links, valid IR
-// references and a full contract; only the audit can reject it.
-// ---------------------------------------------------------------------------
-
 ///|
 fn ca_audit(
   ir : @document.PageIr,
@@ -1853,8 +1718,6 @@ fn ca_audit_count(
 }
 
 ///|
-/// Load the generated acceptance page's templated IR, markdown, evidence pool
-/// and relative resolver for direct audit tests.
 fn ca_audit_base() -> (
   @document.PageIr,
   String,
@@ -1893,7 +1756,6 @@ test "citation acceptance: rendered-citation audit accepts the generated page" {
     audit.warnings().length() == 0,
     msg="the audit emits no warnings: " + audit.render(),
   )
-  // Deterministic: the same inputs yield the same report.
   let again = ca_audit(ir, markdown, pool, resolver)
   assert_true(again == audit, msg="audit is deterministic for the same inputs")
 }
@@ -1903,7 +1765,6 @@ test "citation acceptance: rendered-citation audit rejects label and anchor tamp
   let (ir, markdown, pool, resolver) = ca_audit_base()
   let claim = CA_C1 + CA_LEDGER_LINK
   assert_true(markdown.contains(claim), msg="fixture claim citation is present")
-  // (1) Label line numbers changed while the href stays the legal L12-L18 anchor.
   let wrong_label = markdown.replace_all(
     old=claim,
     new=CA_C1 + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L12-L18)",
@@ -1942,7 +1803,6 @@ test "citation acceptance: rendered-citation audit rejects label and anchor tamp
     "markdown:citation[src/ledger.mbt:L1-L11]",
     msg=wrong_label_report.errors()[0].location(),
   )
-  // (2) Label loses its line range while the href keeps #L12-L18.
   let no_range = markdown.replace_all(
     old=claim,
     new=CA_C1 + "[src/ledger.mbt](../../src/ledger.mbt#L12-L18)",
@@ -1980,7 +1840,6 @@ test "citation acceptance: rendered-citation audit rejects label and anchor tamp
     "markdown:citation[src/ledger.mbt]",
     msg=no_range_report.errors()[0].location(),
   )
-  // (3) Anchor line numbers changed while the label stays L12-L18.
   let wrong_anchor = markdown.replace_all(
     old=claim,
     new=CA_C1 + "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L19)",
@@ -2009,7 +1868,6 @@ test "citation acceptance: rendered-citation audit rejects label and anchor tamp
 ///|
 test "citation acceptance: rendered-citation audit rejects removed and forged citations" {
   let (ir, markdown, pool, resolver) = ca_audit_base()
-  // (4) Delete the claim's inline citation; header/section sources still cite it.
   let removed = markdown.replace_all(old=CA_C1 + CA_LEDGER_LINK, new=CA_C1)
   assert_true(removed != markdown, msg="claim-citation removal applied")
   let removed_report = ca_audit(ir, removed, pool, resolver)
@@ -2037,7 +1895,6 @@ test "citation acceptance: rendered-citation audit rejects removed and forged ci
     markdown.contains(anchor_text),
     msg="forgery insertion anchor present",
   )
-  // (5a) Forged citation: pool evidence (L1-L11) that the page IR never cites.
   let forged_pool = markdown.replace_all(
     old=anchor_text,
     new=anchor_text + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L1-L11)",
@@ -2062,9 +1919,6 @@ test "citation acceptance: rendered-citation audit rejects removed and forged ci
     msg="exactly one audit error for the forged pool citation: " +
       forged_pool_report.render(),
   )
-  // L1-L11 is offered to the model (it is in the evidence pool) but the page IR
-  // only cites L12-L18, so the valid-looking pool link is a mismatch for the
-  // same path; the link is not treated as a missing citation.
   assert_true(
     forged_pool_report.errors()[0]
     .detail()
@@ -2074,7 +1928,6 @@ test "citation acceptance: rendered-citation audit rejects removed and forged ci
     .contains("expected src/ledger.mbt:L12-L18"),
     msg=forged_pool_report.errors()[0].detail(),
   )
-  // (5b) Forged citation to a path that is not in the evidence pool at all.
   let forged_fake = markdown.replace_all(
     old=anchor_text,
     new=anchor_text + "[src/fake.mbt:L1-L2](../../src/fake.mbt#L1-L2)",
@@ -2107,7 +1960,6 @@ test "citation acceptance: rendered-citation audit rejects removed and forged ci
 test "citation acceptance: rendered-citation audit rejects leaked evidence ids" {
   let (ir, markdown, pool, resolver) = ca_audit_base()
   let anchor_text = "并重新运行完整门禁。"
-  // (6) A bare evidence id in the body (not a fence, not a link target, not frontmatter).
   let leaked_id = markdown.replace_all(
     old=anchor_text,
     new=anchor_text + "裸 src/ledger.mbt#L12-L18。",
@@ -2133,7 +1985,6 @@ test "citation acceptance: rendered-citation audit rejects leaked evidence ids" 
     "markdown:leak[src/ledger.mbt#L12-L18]",
     msg=leaked_id_report.errors()[0].location(),
   )
-  // (7) A bare anchor-shaped fragment in body text is also a leak.
   let leaked_anchor = markdown.replace_all(
     old=anchor_text,
     new=anchor_text + "裸 #L12-L18 同样不应出现。",
@@ -2158,18 +2009,3 @@ test "citation acceptance: rendered-citation audit rejects leaked evidence ids" 
     msg=leaked_anchor_report.errors()[0].location(),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Wave 2b (implemented in src/cli/citation_acceptance_test.mbt; WP1+WP2+WP3):
-//   * CLI audit-only tamper cases keep links/references/contract passing and
-//     assert strict + plain validate exit 6 with error: citation: diagnostics;
-//   * --output-format markdown is refused by the persist runners with exit 2
-//     before any model call or artifact write (parse stays lexical);
-//   * retired workspace-state protocol gate: update/generate auto-regenerate
-//     without manual edits (warning names old + new tokens, state rewritten);
-//     a manual edit is refused with exit 2 requiring --force; --force
-//     regenerates and upgrades the state token.
-// App-level stale-protocol/manual-edit tests above keep the update_incremental
-// semantics (manual edit preserved + warning); the CLI --force gate lives in
-// src/cli/citation_acceptance_test.mbt.
-// ---------------------------------------------------------------------------

@@ -1,34 +1,15 @@
-// Deterministic base shadow runner (ADR-033 Phase 2).
-//
-// Runs the real source -> snapshot -> graph -> plan -> context phases with zero
-// model calls and compiles the converged DocKinds (`module/architecture/
-// overview/flow/config/ops/index`) through the deterministic PageFacts +
-// block compiler. Every compiled page is fed through the SAME existing
-// template -> render -> validation -> citation-audit -> contract gate as model
-// pages. The runner is a pure shadow: it never publishes artifacts, never
-// touches workspace state, never reserves budget and never changes the default
-// `llm` generate path. The existing synthetic other-modules index page reuses
-// `process_other_modules_page` unchanged.
-
 ///|
-/// Result of compiling one planned page in the deterministic shadow run.
 pub(all) struct DeterministicShadowPage {
   page_id : String
   package_root : String
   doc_kind : String
-  /// Whether deterministic content was produced (false for DocKinds that stay
-  /// on the existing `llm` path).
   compiled : Bool
-  /// `deterministic`, `other-modules-reuse` or `skipped-unsupported-doc-kind`.
   source : String
-  /// Fixed reason when the page was not compiled (never repository text).
   reason : String?
   markdown : String
   ir_json : String?
   validation_ok : Bool
-  /// Additive contract completeness advisory codes (non-strict acceptance).
   advisory_codes : Array[String]
-  /// Blocking validation error codes as `category:code` (empty when valid).
   error_codes : Array[String]
   output_warnings : Array[String]
   facts_files : Int32
@@ -42,7 +23,6 @@ pub(all) struct DeterministicShadowPage {
 }
 
 ///|
-/// Result of one deterministic shadow run.
 pub(all) struct DeterministicShadowReport {
   run_id : String
   pages : Array[DeterministicShadowPage]
@@ -53,8 +33,6 @@ pub(all) struct DeterministicShadowReport {
 }
 
 ///|
-/// Extract contract advisory codes (warning-severity contract items) from one
-/// processed page.
 fn shadow_advisory_codes(processed : ProcessedPage) -> Array[String] {
   let out : Array[String] = []
   for item in processed.validation_items {
@@ -77,8 +55,6 @@ fn shadow_advisory_codes(processed : ProcessedPage) -> Array[String] {
 }
 
 ///|
-/// Extract blocking validation error codes (`category:code`) from one
-/// processed page.
 fn shadow_error_codes(processed : ProcessedPage) -> Array[String] {
   let out : Array[String] = []
   for item in processed.validation_items {
@@ -100,7 +76,6 @@ fn shadow_error_codes(processed : ProcessedPage) -> Array[String] {
 }
 
 ///|
-/// Build one shadow page record from processed output.
 fn shadow_page_of_processed(
   page_plan : @plan.PagePlan,
   source : String,
@@ -155,7 +130,6 @@ fn shadow_page_of_processed(
 }
 
 ///|
-/// Build a skipped shadow page record for a DocKind kept on the `llm` path.
 fn shadow_page_skipped(page_plan : @plan.PagePlan) -> DeterministicShadowPage {
   DeterministicShadowPage::{
     page_id: page_plan.page_identity(),
@@ -182,8 +156,6 @@ fn shadow_page_skipped(page_plan : @plan.PagePlan) -> DeterministicShadowPage {
 }
 
 ///|
-/// A processed page produced after a compiler/pipeline error: kept in the
-/// report with the fixed failure reason and no markdown.
 fn shadow_page_failed_reason(
   page_plan : @plan.PagePlan,
   source : String,
@@ -236,9 +208,6 @@ fn shadow_page_failed_reason(
 }
 
 ///|
-/// Run the zero-model deterministic shadow pipeline. Emits no model calls, no
-/// budget reservations, no publish artifacts and no state changes; returns the
-/// per-page compiled markdown/validation results for inspection and tests.
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -256,7 +225,6 @@ pub fn[
   if options.output_format is @document.OutputFormat::Markdown {
     return Err(InvalidInput(markdown_output_format_rejection()))
   }
-  // 1. Source -> snapshot -> graph -> plan, reusing the exact generate helpers.
   let handle = match
     services.git.prepare(options.source, options.inventory_policy, cancel) {
     Ok(h) => h
@@ -294,8 +262,6 @@ pub fn[
   let retry_policy = @runner.RetryPolicy::default()
   let seq : Array[Int32] = [0]
   let warnings : Array[String] = []
-  // allow_model_call=false guarantees a deterministic plan and zero model calls
-  // even when the caller passed `--planning llm` (the helper records a warning).
   let planned = match
     plan_for_run(
       services,
@@ -314,8 +280,6 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
-  // 2. Context: same chunking, evidence selection, sanitization and ordering as
-  // generate. No BM25/model request is sent.
   let chunk_r = read_chunks_tracked(services.git, handle, snapshot, cancel)
   let (chunks, _skipped) = match chunk_r {
     Ok(v) => v
@@ -340,7 +304,6 @@ pub fn[
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  // 3. Compile every included page in plan order and run the existing gate.
   let pages : Array[DeterministicShadowPage] = []
   let mut compiled_count = 0
   let mut passed_count = 0
@@ -359,7 +322,6 @@ pub fn[
       warnings.push(page_label(page_plan) + ": " + note)
     }
     let record = if page_plan.is_other_modules_index() {
-      // Reuse the existing deterministic synthetic index page unchanged.
       match
         process_other_modules_page(
           page_plan, page_ctx, plan_result, snapshot, evidence, options,

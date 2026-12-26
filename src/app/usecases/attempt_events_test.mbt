@@ -1,5 +1,3 @@
-// L1 tests for ADR-028 model-attempt attribution events.
-
 ///|
 test "ADR-028 model attempt events attribute per-call tokens" {
   let model = CompactArchModel::make(caps_with_output_tokens(0), 1500)

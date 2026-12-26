@@ -1,6 +1,3 @@
-// Whitebox L0 tests for model_attempt ledger accounting and ReasoningTracker
-// callback-slot hygiene (ADR-043). No I/O, no network.
-
 ///|
 priv struct WbCallbackModel {
   tracker : ReasoningTracker
@@ -81,7 +78,6 @@ fn wb_rt_request() -> @spi.ModelRequest {
 test "model_attempt settles usage tokens only and clears stale callback slots before each attempt" {
   let ledger = @runner.BudgetLedger::make(@runner.BudgetCaps::unlimited())
   let tracker = ReasoningTracker::make()
-  // Pre-seed a stale callback value: model_attempt must clear it before calling model.
   tracker.note_callback(999)
   let reporting = WbCallbackModel::{
     tracker,
@@ -104,12 +100,10 @@ test "model_attempt settles usage tokens only and clears stale callback slots be
     Err(e) => abort("expected Ok: " + e.message())
   }
   assert_eq(r1.1, Some(300))
-  // usage output_tokens=350 already includes rt=300; ledger settles total=450.
   assert_eq(ledger.committed_tokens(), 450L)
   assert_true(ledger.is_idle())
   assert_eq(tracker.take_callback(), None)
 
-  // Non-reporting second call: stale slot cleared, returns None.
   let silent = WbCallbackModel::{ tracker, callback_rt: None, fail: false, }
   tracker.note_callback(777)
   let r2 = model_attempt(
@@ -127,7 +121,6 @@ test "model_attempt settles usage tokens only and clears stale callback slots be
   assert_eq(r2.1, None)
   assert_eq(ledger.committed_tokens(), 900L)
 
-  // Failed attempt: callback value discarded, reservation release_unknown'd.
   let failing = WbCallbackModel::{
     tracker,
     callback_rt: Some(222),

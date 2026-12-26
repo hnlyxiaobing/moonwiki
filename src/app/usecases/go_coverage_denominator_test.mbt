@@ -1,12 +1,3 @@
-// L1 offline regression for T4/ADR-042/048 Go symbol graph and code
-// denominators (ADR-051 updated: Python/Java also count in supported_code):
-// Go and Python files count in eligible_code, eligible_supported_code and
-// graph_analyzed; C code counts in eligible_code only; docs count in
-// neither code denominator; graph_analyzed_code_ratio_bps uses eligible_code
-// (denominator definition unchanged by ADR-051) while
-// graph_analyzed_ratio_bps keeps the legacy all-eligible denominator.
-// Offline fake git and model only; no network or clock.
-
 ///|
 test "T4 Go denominator: eligible_code vs eligible_supported_code vs graph_analyzed" {
   let files : Array[@spi.FakeFile] = [

@@ -1,5 +1,3 @@
-// ADR-031: canonical snapshot commit propagation for local Git repositories.
-
 ///|
 test "ADR-031 canonical snapshot keeps resolved commit for a local source" {
   let source = must_spi(@spi.Source::make_local("repo", ""), "local source")

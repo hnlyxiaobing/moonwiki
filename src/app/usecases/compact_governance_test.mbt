@@ -1,7 +1,3 @@
-// L1 offline regression tests for ADR-050 compact same-budget blind retry
-// governance and monotonic per-page `attempt` numbering across adaptive rounds.
-// All models are scripted fakes; no network or clock access.
-
 ///|
 priv enum CgAction {
   CgLengthUnknown

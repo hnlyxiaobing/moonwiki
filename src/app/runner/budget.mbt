@@ -1,37 +1,4 @@
 ///|
-/// Budget ledger — per-run, non-singleton token / cost accounting.
-///
-/// Design rules (architecture redlines §Budget与状态):
-///   * Every model / embedding attempt must call `reserve(worst_case)`
-///     before invocation and `settle(actual)` or `cancel(reserve_id)`
-///     afterwards. Cancellation and exceptions must release the reserved
-///     amount; settling by accident counts as over-reservation but the
-///     ledger will never report a negative committed total.
-///   * The ledger has no global state and no clock — each `Session`
-///     owns exactly one `BudgetLedger`.
-///   * Reserves are identified by caller-supplied `String` ids so retries
-///     can reuse or extend the same reservation; duplicate ids are rejected.
-///
-/// The ledger tracks these quantities:
-///   * `committed_tokens` — settled (actual) tokens across all reserves.
-///   * `committed_cost_cents` — settled (actual) cost cents.
-///   * `pending_tokens` — reserved-but-not-yet-settled tokens.
-///   * `unknown_attempts` / `unknown_reserved_tokens` /
-///     `unknown_reserved_cost_cents` — attempts whose provider call failed or
-///     was cancelled after the reserve was taken, so no usage could be
-///     observed (ADR-019). `release_unknown(id)` still releases the pending
-///     reserve (so `is_idle` and the cap check are unchanged) but records the
-///     reserved amount as unknown spend instead of silently treating it as 0.
-/// A reserve is accepted only when the new `committed + pending + reserve`
-/// stays within both `max_tokens` and `max_cost_cents` (if the cap is > 0).
-
-// ---------------------------------------------------------------------------
-// Caps
-// ---------------------------------------------------------------------------
-
-///|
-/// Hard caps for one ledger. A value of `0` means "no cap" for that
-/// dimension.
 #derive(Eq, Debug)
 pub(all) struct BudgetCaps {
   max_tokens : Int64
@@ -47,8 +14,6 @@ pub fn BudgetCaps::make(
 }
 
 ///|
-/// A ledger with no caps (only reserves of 0 tokens / 0 cents are still
-/// accepted; negative values are always rejected).
 pub fn BudgetCaps::unlimited() -> BudgetCaps {
   BudgetCaps::{ max_tokens: 0, max_cost_cents: 0, }
 }
@@ -63,13 +28,7 @@ pub fn BudgetCaps::max_cost_cents(self : BudgetCaps) -> Int64 {
   self.max_cost_cents
 }
 
-// ---------------------------------------------------------------------------
-// Reserve
-// ---------------------------------------------------------------------------
-
 ///|
-/// A single outstanding (not-yet-settled-or-cancelled) reserve. An idempotent
-/// handle; the caller must keep the id to settle or cancel later.
 #derive(Eq, Debug)
 pub(all) struct Reserve {
   id : String
@@ -101,17 +60,7 @@ pub fn Reserve::cost_cents(self : Reserve) -> Int64 {
   self.cost_cents
 }
 
-// ---------------------------------------------------------------------------
-// Ledger
-// ---------------------------------------------------------------------------
-
 ///|
-/// Per-run token / cost ledger. All mutation goes through the Result-returning
-/// methods so a caller can detect budget exhaustion or a missing reserve.
-///
-/// MoonBit record fields are immutable by default; mutable state lives in
-/// `Array[...]` wrappers so `reserve` / `settle` / `cancel` can update
-/// totals in place.
 pub struct BudgetLedger {
   caps : BudgetCaps
   reserves : Array[Reserve]
@@ -123,8 +72,6 @@ pub struct BudgetLedger {
 }
 
 ///|
-/// Build a new ledger with the supplied hard caps and zero committed /
-/// pending / unknown state.
 pub fn BudgetLedger::make(caps : BudgetCaps) -> BudgetLedger {
   BudgetLedger::{
     caps,
@@ -138,45 +85,36 @@ pub fn BudgetLedger::make(caps : BudgetCaps) -> BudgetLedger {
 }
 
 ///|
-/// Current caps (read-only).
 pub fn BudgetLedger::caps(self : BudgetLedger) -> BudgetCaps {
   self.caps
 }
 
 ///|
-/// Total tokens settled so far.
 pub fn BudgetLedger::committed_tokens(self : BudgetLedger) -> Int64 {
   self.committed_tokens[0]
 }
 
 ///|
-/// Total cost cents settled so far.
 pub fn BudgetLedger::committed_cost_cents(self : BudgetLedger) -> Int64 {
   self.committed_cost_cents[0]
 }
 
 ///|
-/// Number of attempts whose usage was unknown (failed/cancelled provider
-/// calls released through `release_unknown`; ADR-019).
 pub fn BudgetLedger::unknown_attempts(self : BudgetLedger) -> Int64 {
   self.unknown_attempts[0]
 }
 
 ///|
-/// Total reserved tokens of unknown-usage attempts (released, not committed).
 pub fn BudgetLedger::unknown_reserved_tokens(self : BudgetLedger) -> Int64 {
   self.unknown_reserved_tokens[0]
 }
 
 ///|
-/// Total reserved cost cents of unknown-usage attempts (released, not
-/// committed).
 pub fn BudgetLedger::unknown_reserved_cost_cents(self : BudgetLedger) -> Int64 {
   self.unknown_reserved_cost_cents[0]
 }
 
 ///|
-/// Pending (reserved but not yet settled / cancelled) token total.
 pub fn BudgetLedger::pending_tokens(self : BudgetLedger) -> Int64 {
   let mut total : Int64 = 0
   for r in self.reserves {
@@ -186,7 +124,6 @@ pub fn BudgetLedger::pending_tokens(self : BudgetLedger) -> Int64 {
 }
 
 ///|
-/// Pending (reserved but not yet settled / cancelled) cost-cent total.
 pub fn BudgetLedger::pending_cost_cents(self : BudgetLedger) -> Int64 {
   let mut total : Int64 = 0
   for r in self.reserves {
@@ -196,27 +133,16 @@ pub fn BudgetLedger::pending_cost_cents(self : BudgetLedger) -> Int64 {
 }
 
 ///|
-/// Number of live reserves.
 pub fn BudgetLedger::pending_count(self : BudgetLedger) -> Int32 {
   self.reserves.length()
 }
 
 ///|
-/// True when there are no live (pending) reserves.
-///
-/// [ICR] app:runner@v1 `BudgetLedger::is_idle` 契约过严裁决：旧实现额外要求
-/// `committed_tokens == 0 && committed_cost_cents == 0`，与契约文档「无 pending
-/// 预留」不符，导致任何真实结算过花费（committed > 0）的运行在 publish
-/// `commit_state` 被误判为「账本不空闲」而失败。裁决后的语义只检查
-/// `pending_count() == 0`：committed 花费是已结算的历史事实，不代表账本仍在
-/// 使用中。状态提交前「不得有在途预算」的守卫因此仍然成立。
 pub fn BudgetLedger::is_idle(self : BudgetLedger) -> Bool {
   self.reserves.length() == 0
 }
 
 ///|
-/// Remove the reserve at index `idx` using swap-and-pop (preserves
-/// everything except order, which we don't care about).
 fn remove_reserve_at(self : BudgetLedger, idx : Int32) -> Unit {
   let last = self.reserves.length() - 1
   if idx != last {
@@ -229,12 +155,6 @@ fn remove_reserve_at(self : BudgetLedger, idx : Int32) -> Unit {
 }
 
 ///|
-/// Reserves `tokens` / `cost_cents` under `id`.
-///
-/// `id` must be unique among live reserves; negative values are rejected;
-/// the new `committed + pending + reserve` must fit under both caps (a
-/// cap of 0 means "no cap"). On success returns the `Reserve` handle.
-/// On failure the ledger state is unchanged.
 pub fn BudgetLedger::reserve(
   self : BudgetLedger,
   id : String,
@@ -250,13 +170,11 @@ pub fn BudgetLedger::reserve(
   if cost_cents < 0 {
     return Err(BudgetExceeded("reserve cost_cents must be >= 0"))
   }
-  // Duplicate id check.
   for r in self.reserves {
     if r.id() == id {
       return Err(ReserveNotFound("duplicate reserve id: " + id))
     }
   }
-  // Compute new pending totals after adding this reserve.
   let new_pending_tok = self.pending_tokens() + tokens
   let new_pending_cost = self.pending_cost_cents() + cost_cents
   let total_tok = self.committed_tokens[0] + new_pending_tok
@@ -289,13 +207,6 @@ pub fn BudgetLedger::reserve(
 }
 
 ///|
-/// Settle a reserve by its id. The settled `actual_tokens` / `actual_cost`
-/// replace the reserved values in the ledger (committed totals increase
-/// by the actuals; pending totals drop by the reserved amounts).
-///
-/// `actual` values must be >= 0; they may be less than or greater than
-/// the reserved values (both are accounted for honestly). The reserve id
-/// must still be live.
 pub fn BudgetLedger::settle(
   self : BudgetLedger,
   id : String,
@@ -328,14 +239,6 @@ pub fn BudgetLedger::settle(
 }
 
 ///|
-/// Release a live reserve whose attempt started but produced no observable
-/// usage (provider error or cancellation; ADR-019).
-///
-/// The pending reserve is removed exactly like `cancel` (so `is_idle`, the
-/// pending counters and the cap口径 do not change), but the attempt is
-/// recorded instead of silently treated as zero: `unknown_attempts` increases
-/// by 1 and the reserve's tokens/cost are accumulated into
-/// `unknown_reserved_tokens` / `unknown_reserved_cost_cents`.
 pub fn BudgetLedger::release_unknown(
   self : BudgetLedger,
   id : String,
@@ -363,9 +266,6 @@ pub fn BudgetLedger::release_unknown(
 }
 
 ///|
-/// Cancel a live reserve by id. Releases the reserved tokens / cost from
-/// the pending totals without committing anything. Returns
-/// `ReserveNotFound` when the id is absent.
 pub fn BudgetLedger::cancel(
   self : BudgetLedger,
   id : String,

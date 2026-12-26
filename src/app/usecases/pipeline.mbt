@@ -1,19 +1,4 @@
-// Shared internal pipeline primitives reused by generate / update.
-//
-// These are package-private (`fn`, not `pub`) so the public surface stays
-// limited to the seven use-case functions. They encapsulate the two things
-// the use-case layer owns that core cannot:
-//   1. driving the injected SPI (git / model / progress) across the run-level
-//      cancellation token;
-//   2. budget discipline around every model attempt (reserve before, settle
-//      or cancel after — architecture §8.1).
-
-// ---------------------------------------------------------------------------
-// Cancellation + progress
-// ---------------------------------------------------------------------------
-
 ///|
-/// Check the run-level token; short-circuit to `Cancelled` if it fired.
 fn[C : @spi.CancellationToken] check_cancel(
   cancel : C,
 ) -> Result[Unit, UseCaseError] {
@@ -25,8 +10,6 @@ fn[C : @spi.CancellationToken] check_cancel(
 }
 
 ///|
-/// Emit a progress event if it could be constructed, degrading all errors to
-/// silent no-ops (a progress failure must never abort the pipeline — §6.1).
 fn[P : @spi.ProgressSink] emit_progress(
   sink : P,
   event : Result[@spi.RunEvent, UseCaseError],
@@ -40,8 +23,6 @@ fn[P : @spi.ProgressSink] emit_progress(
 }
 
 ///|
-/// Report one deterministic profiling stage mark to the optional injected hook
-/// (ADR-033 Phase 0). No-op when no hook is installed; never reads a clock.
 fn[G, M, E, P] profile_mark(
   services : Services[G, M, E, P],
   name : String,
@@ -52,17 +33,7 @@ fn[G, M, E, P] profile_mark(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Sensitive-scan aggregation (product-spec §10.3, G-REPORT ruling)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Package-private aggregate of one sensitive-scan pass: the total finding
-/// count plus per-kind counts (kind labels are the canonical
-/// `SensitiveKind::label()` strings). The pre-send scan behaviour is
-/// unchanged; only the record granularity moved from per-finding warning
-/// lines to this aggregate (the report stores counts, never evidence ids /
-/// paths / offsets).
 priv struct SensitiveFileStat {
   path_label : String
   count : Int32
@@ -74,14 +45,11 @@ priv struct SensitiveFileStat {
 priv struct SensitiveScanStats {
   total : Int32
   by_kind : Array[(String, Int32)]
-  /// Per-file aggregated, log-safe warning lines (L0-8).
   warnings : Array[String]
   files : Array[SensitiveFileStat]
 }
 
 ///|
-/// Merge per-kind count pairs into a deterministic buffer (first-seen order;
-/// the reporting constructor sorts canonically).
 fn merge_kind_counts(
   target : Array[(String, Int32)],
   incoming : Array[(String, Int32)],
@@ -109,8 +77,6 @@ fn merge_kind_counts(
 }
 
 ///|
-/// Aggregate findings into per-kind counts. Labels keep first-seen order;
-/// `core:reporting.SensitiveScanSummary::make` re-sorts them canonically.
 fn sensitive_stats_of(
   findings : Array[@context.SensitiveFinding],
 ) -> SensitiveScanStats {
@@ -159,8 +125,6 @@ fn sensitive_stats_of(
 }
 
 ///|
-/// Merge `other` into `self` (used to accumulate per-page scan aggregates on
-/// the incremental path).
 fn sensitive_stats_merge(
   self : SensitiveScanStats,
   other : SensitiveScanStats,
@@ -238,9 +202,6 @@ fn sensitive_stats_merge(
 }
 
 ///|
-/// Convert the aggregate into the reporting value (deterministic: the
-/// constructor sorts by label). The input is always consistent with itself,
-/// so an error here is a programming bug surfaced as an internal error.
 fn sensitive_summary_of(
   stats : SensitiveScanStats,
 ) -> Result[@reporting.SensitiveScanSummary, UseCaseError] {
@@ -269,10 +230,6 @@ fn sensitive_summary_of(
 }
 
 ///|
-/// Emit the sensitive-scan aggregate as numeric metric events (JSON machine
-/// channel / verbose summary only; no finding detail is ever carried). The
-/// event kind follows the emitting use case (`generate.metric` /
-/// `update.metric`) so JSON consumers group metrics per command.
 fn[P : @spi.ProgressSink] emit_sensitive_metrics(
   sink : P,
   kind : String,
@@ -306,14 +263,7 @@ fn[P : @spi.ProgressSink] emit_sensitive_metrics(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Progress event constructors (§6.2 event vocabulary)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Construct a stage-boundary progress event (`Stage` payload). `Ok` on
-/// success; callers wrap it with `emit_progress` so a construction failure
-/// degrades to a silent no-op like every other progress event.
 fn stage_event(
   kind : String,
   run_id : String,
@@ -334,9 +284,6 @@ fn stage_event(
 }
 
 ///|
-/// Construct a numeric metric progress event (`Metric` payload). Metrics
-/// carry counts only (files/chunks/pages/findings) — never finding detail or
-/// model output.
 fn metric_event(
   kind : String,
   run_id : String,
@@ -357,30 +304,12 @@ fn metric_event(
   }
 }
 
-// ---------------------------------------------------------------------------
-// UTF-8 decoding (shared by graph manifest reads + retrieval chunk reads)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Decode a byte view as UTF-8 text, lossy on invalid bytes. Lossy decoding
-/// is intentional: one malformed source file must never abort the whole run;
-/// retrieval chunking and graph parsing degrade gracefully on replacement
-/// characters instead of failing the pipeline.
 fn decode_text(view : ArrayView[Byte]) -> String {
-  // ReadOutput::content yields a generic ArrayView[Byte]; the utf8 decoder
-  // operates on the builtin BytesView, so lift the view through Bytes (Bytes
-  // coerces to BytesView). from_array is zero-copy when the view is uniquely
-  // owned and covers the whole buffer.
   @encoding/utf8.decode_lossy(Bytes::from_array(view))
 }
 
-// ---------------------------------------------------------------------------
-// Snapshot: git.prepare -> manifest stream -> inventory.build_manifest
-// ---------------------------------------------------------------------------
-
 ///|
-/// Drive `git.manifest` and collect the streamed metadata into raw file
-/// entries for `inventory.build_manifest`.
 fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_raw_files(
   git : G,
   handle : @spi.SnapshotHandle,
@@ -417,9 +346,6 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_raw_files(
 }
 
 ///|
-/// Convert a model FileEntry into an inventory RawFileEntry. Sensitivity is
-/// the only field not 1:1 (FileEntry::sensitivity is an enum, RawFileEntry
-/// wants a bool).
 fn raw_from_entry(e : @model.FileEntry) -> @inventory.RawFileEntry {
   let sensitive = match e.sensitivity() {
     @model.Sensitivity::Sensitive => true
@@ -437,17 +363,6 @@ fn raw_from_entry(e : @model.FileEntry) -> @inventory.RawFileEntry {
 }
 
 ///|
-/// Build the canonical `@model.Snapshot` via `inventory.build_manifest` from
-/// the upstream-provided `SnapshotHandle` + raw files. This is the authority
-/// used by every downstream stage (graph / plan / retrieval / change), per
-/// architecture §6.1 — the git snapshot is opaque input, not the truth.
-///
-/// The caller-supplied SPI policy (limits + include/exclude narrowing, already
-/// trust-domain checked at the assembly boundary) is translated into the core
-/// inventory policy; the safe defaults supply the per-file cap, skip
-/// categories and sensitive-path rules. Before this translation existed the
-/// user policy was silently replaced by the defaults, so repository limits and
-/// include/exclude never reached the inventory stage.
 pub fn build_canonical_snapshot(
   handle : @spi.SnapshotHandle,
   source : @spi.Source,
@@ -458,16 +373,6 @@ pub fn build_canonical_snapshot(
 }
 
 ///|
-/// Build the canonical snapshot with an optional resolved commit from the
-/// concrete git adapter (ADR-031).
-///
-/// The frozen `api:spi@v2` `GitAccess` trait only exposes an opaque
-/// `SnapshotHandle`; without this resolved commit a local Git repository path
-/// is indistinguishable from a non-Git local directory and is recorded as
-/// `local-directory-no-commit`. When `resolved_commit` is present the snapshot
-/// is `SourceKind::Git` with that commit; otherwise the source-based fallback
-/// keeps the existing behavior (non-git local paths stay `LocalDirectory`,
-/// remote/fake sources use `Source.commit()`).
 pub fn build_canonical_snapshot_with_commit(
   handle : @spi.SnapshotHandle,
   source : @spi.Source,
@@ -514,9 +419,6 @@ pub fn build_canonical_snapshot_with_commit(
     Ok(p) => p
     Err(e) => return Err(from_inventory(e))
   }
-  // M1: manifest_hash is a deterministic identity placeholder; a real
-  // content hash is wired when the persistent manifest layer lands. It must
-  // be non-empty (model.Snapshot invariant) and stable across reruns.
   let manifest_hash = "m-" + handle.snapshot_id()
   let input = @inventory.InventoryInput::make(
     handle.snapshot_id(),
@@ -534,8 +436,6 @@ pub fn build_canonical_snapshot_with_commit(
 }
 
 ///|
-/// Canonical snapshot helper for use cases that hold a `Services` bundle:
-/// consult the optional resolved-commit hook (ADR-031) before falling back.
 fn[G, M, E, P] canonical_snapshot_for_services(
   services : Services[G, M, E, P],
   handle : @spi.SnapshotHandle,
@@ -547,14 +447,7 @@ fn[G, M, E, P] canonical_snapshot_for_services(
   build_canonical_snapshot_with_commit(handle, source, policy, raw, resolved)
 }
 
-// ---------------------------------------------------------------------------
-// Graph: read manifest texts -> graph.analyze
-// ---------------------------------------------------------------------------
-
 ///|
-/// Read every recognized manifest file in the snapshot and assemble
-/// `ManifestText` values for `graph.analyze`. Read failures are skipped so
-/// one bad manifest never blocks the graph (§6.1 degrade).
 fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_manifest_texts(
   git : G,
   handle : @spi.SnapshotHandle,
@@ -588,33 +481,17 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_manifest_texts(
 }
 
 ///|
-/// Run `graph.analyze` and map its error.
 fn build_graph(
   snapshot : @model.Snapshot,
   manifests : Array[@graph.ManifestText],
 ) -> Result[@graph.PackageGraph, UseCaseError] {
-  // GraphInput::make validates the snapshot/manifest pairing (returns Result);
-  // graph.analyze is total once given a valid input (returns PackageGraph).
   match @graph.GraphInput::make(snapshot, manifests) {
     Err(e) => Err(from_graph(e))
     Ok(input) => Ok(@graph.analyze(input))
   }
 }
 
-// ---------------------------------------------------------------------------
-// Retrieval: chunk eligible files; the in-memory BM25 index is built on demand
-// ---------------------------------------------------------------------------
-
 ///|
-/// Chunk every eligible source file in the snapshot. Files that fail to read
-/// or chunk are counted as skipped and do not abort the run (retrieval must
-/// not abort generation).
-///
-/// The in-memory BM25 index is deliberately *not* built here: it is a search
-/// side product with no consumer on the generate / update / index-rebuild
-/// paths (the persisted artifacts are `chunks.jsonl` + `manifest.json`, and
-/// `search` rebuilds BM25 from chunks in memory). Those callers used to build
-/// the index and drop it. `search` calls [`build_bm25_index`] explicitly.
 fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
   git : G,
   handle : @spi.SnapshotHandle,
@@ -643,22 +520,13 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
         }
       Ok(view) => {
         let text = decode_text(view.content())
-        // ADR-019 C0: an eligible empty file cannot be chunked; record the
-        // stable `empty-text` category explicitly instead of counting it as an
-        // unbounded/unknown skip.
         if text.length() == 0 {
           match record_chunk_skip(skipped, entry.path(), "empty-text") {
             Err(e) => return Err(e)
             Ok(_) => continue
           }
         }
-        // ADR-019 C0: normalise an empty/unknown language deterministically to
-        // `text` (the index export uses the same helper, so index/generate/
-        // search produce identical chunks for the same file).
         let language = @retrieval.normalize_chunk_language(entry.language())
-        // ChunkInput::make takes a RepoPath (first arg) and returns Result
-        // because it validates the line range / text invariants; chunk_file is
-        // total on a valid input.
         match
           @retrieval.ChunkInput::make(
             entry.path(),
@@ -692,7 +560,6 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] read_chunks_tracked(
 }
 
 ///|
-/// Record one skipped eligible path with a stable reason.
 fn record_chunk_skip(
   out : Array[@reporting.CoverageSkip],
   path : @model.RepoPath,
@@ -708,9 +575,6 @@ fn record_chunk_skip(
 }
 
 ///|
-/// Aggregate skipped eligible paths into deterministic `(reason, count)` pairs
-/// sorted by reason (ADR-019 C0). Every skipped file is represented so no skip
-/// category is hidden.
 fn skipped_reason_counts(
   skipped : Array[@reporting.CoverageSkip],
 ) -> Array[(String, Int32)] {
@@ -742,19 +606,11 @@ fn skipped_reason_counts(
 }
 
 ///|
-/// Build the in-memory BM25 index over already-materialized chunks.
-///
-/// Only `search` needs it; the index is deterministic (chunks are de-duplicated
-/// by id and sorted) and never persisted.
 fn build_bm25_index(chunks : Array[@retrieval.Chunk]) -> @retrieval.Bm25Index {
   @retrieval.build_index(chunks, @retrieval.Bm25Params::default())
 }
 
 ///|
-/// Extract symbols and reference edges from the already-materialized chunks
-/// and from eligible empty source files whose language has a supported
-/// extractor (ADR-057: empty text is a valid, trivially analyzed graph input),
-/// then map the deterministic graph counts into the report summary (ADR-014).
 fn symbol_summary_of(
   chunks : Array[@retrieval.Chunk],
   snapshot : @model.Snapshot,
@@ -803,12 +659,7 @@ fn symbol_summary_of(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Model attempt with budget discipline (the critical §8.1 boundary)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Character count of all message contents in one constructed model request.
 fn model_request_prompt_chars(request : @spi.ModelRequest) -> Int64 {
   let mut chars : Int64 = 0L
   for message in request.messages() {
@@ -818,10 +669,6 @@ fn model_request_prompt_chars(request : @spi.ModelRequest) -> Int64 {
 }
 
 ///|
-/// Request-level attempt token reserve: actual prompt estimate (chars/4 +
-/// safety) + requested output-token ceiling. Separated from the planner's
-/// package-byte proxy estimate so a large package no longer inflates every
-/// attempt reservation (ADR-037).
 fn model_request_reserve_tokens(request : @spi.ModelRequest) -> Int64 {
   let output_tokens = match request.max_output_tokens() {
     Some(value) => value.to_int64()
@@ -834,28 +681,11 @@ fn model_request_reserve_tokens(request : @spi.ModelRequest) -> Int64 {
 }
 
 ///|
-/// Request-level attempt cost reserve derived from the same bounded token
-/// estimate and the configured price per 1k tokens.
 fn model_request_reserve_cost(tokens : Int64, price_per_1k : Double) -> Int64 {
   @plan.estimate_cost_cents(tokens, price_per_1k)
 }
 
 ///|
-/// A single model attempt: reserve worst-case tokens/cost on the ledger,
-/// invoke the provider, then settle with actuals. On provider error or
-/// cancellation the reserve is cancelled so the ledger never leaks.
-///
-/// Returns the model response on success. Retry orchestration lives in
-/// `retry.mbt` (`model_attempt_with_retry`), which calls this function once per
-/// attempt with a unique reserve id: every attempt is a fresh
-/// reserve/settle cycle and is charged to the same repository budget (§8.1).
-///
-/// Embedding/SPEC-6 note: M2 ships BM25 only. This layer adds no embedding call
-/// path (the `E` type parameter on `Services` stays unconstrained and
-/// `rebuild_index` never calls a model). Any future embedding attempt wired by
-/// v0.2 must follow the same reserve -> settle/cancel rule, and an embedding
-/// failure must degrade to `index_mode=bm25` with a non-zero warning - the
-/// hybrid mode must never be claimed without vectors.
 fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
   model : M,
   request : @spi.ModelRequest,
@@ -880,28 +710,17 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
     None => ()
   }
   let outcome = model.complete(request, cancel)
-  // Read the adapter callback slot immediately after synchronous complete
-  // returns, before any other provider work or suspension.
   let reasoning = match reasoning_tracker {
     Some(t) => t.take_callback()
     None => None
   }
   match outcome {
     Err(e) => {
-      // Release the reservation before surfacing the error. ADR-019: a failed
-      // or cancelled attempt has no observable usage, so record it as unknown
-      // (attempt count + reserved tokens/cost) instead of silently treating the
-      // attempt as zero-cost. The pending reserve is still released, keeping
-      // `is_idle` and the budget cap semantics unchanged.
       let _ = ledger.release_unknown(reserve_id)
       (Err(from_spi(e)), None)
     }
     Ok(resp) => {
       let usage = resp.usage()
-      // spi Usage carries token counts but not a billed cost; actual cost is
-      // estimated from settled tokens so the ledger's cost accounting stays
-      // meaningful (0 at price 0, deterministic in L0). settle failure must
-      // not lose the response: commit_state still guards a non-idle ledger.
       let tokens = usage.total_tokens().to_int64()
       let cost = @plan.estimate_cost_cents(tokens, price_per_1k)
       let _ = ledger.settle(reserve_id, tokens, cost)
@@ -911,10 +730,6 @@ fn[M : @spi.ModelProvider, C : @spi.CancellationToken] model_attempt(
 }
 
 ///|
-/// Build the additive ADR-019 cost/usage accounting breakdown from the per-run
-/// ledger. Never converts unknown-usage attempts into a silent zero: the
-/// unknown counters are propagated verbatim and flip `complete` to false /
-/// `cost_status` to `"unknown"`.
 fn usage_accounting_of(
   options : GenerateOptions,
   ledger : @runner.BudgetLedger,
@@ -939,33 +754,12 @@ fn usage_accounting_of(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Path containment (shared by page-scoped evidence and page dependencies)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Whether a repository-relative path belongs to one package root.
-///
-/// The repository root (`""`) contains every file; otherwise a path belongs to
-/// the root when it is the root itself or sits below `root + "/"`. This is the
-/// same containment rule core:plan uses for token estimates and core:change uses
-/// for package mapping, so the page-scoped evidence, the recorded page
-/// dependencies and the plan estimates all agree.
 fn path_under_root(path : String, root : String) -> Bool {
   root.length() == 0 || path == root || path.has_prefix(root + "/")
 }
 
 ///|
-/// Whether a repository-relative path is inside the page's evidence scope
-/// (ADR-013):
-///   * regular pages keep the historical package-root containment;
-///   * a thick-package split parent keeps files under the package root except
-///     the split-out subdirectories (direct files, manifests, README/AGENTS and
-///     every non-split subdirectory remain);
-///   * a split child keeps only its own subdirectory (recursive) plus the
-///     package-root direct (shared) files.
-///
-/// `path_under_root` covers signal pages and normal package pages unchanged.
 fn path_in_page_scope(
   plan : @plan.PlanResult,
   page : @plan.PagePlan,
@@ -980,7 +774,6 @@ fn path_in_page_scope(
           return true
         }
         if root.length() > 0 && path.has_prefix(root + "/") {
-          // Direct file under the package root: shared context.
           let rest = path[root.length() + 1:].to_owned()
           match rest.find("/") {
             None => return true
@@ -1013,18 +806,11 @@ fn path_in_page_scope(
 }
 
 ///|
-/// The eligible snapshot files a page depends on (ADR-013 scoped variant of
-/// `page_dependency_files`), in the same canonical string order. Split
-/// children only depend on their subdirectory plus shared package-root files;
-/// split parents exclude the split-out subdirectories.
 pub fn page_scoped_dependency_files(
   snapshot : @model.Snapshot,
   plan : @plan.PlanResult,
   page : @plan.PagePlan,
 ) -> Array[(@model.RepoPath, String)] {
-  // ADR-015: the synthetic other-modules index depends on the manifest/README
-  // files of the listed packages (its evidence and summary sources), not on a
-  // real package-root containment (its synthetic root owns no files).
   if page.is_other_modules_index() {
     return other_modules_dependency_files(snapshot, plan)
   }

@@ -1,14 +1,3 @@
-// Blackbox L0 tests for P1-6 non-G-BULK items (ADR-019):
-//   * C0: unknown-extension / empty-language files are chunked as `text` and
-//     skipped eligible files are reported explicitly;
-//   * budget/cost accuracy: unknown-usage attempts are accounted for in the
-//     additive report `usage_accounting` (never shown as a 0-cost success);
-//   * update / incremental update report paths carry the same accounting.
-
-// ---------------------------------------------------------------------------
-// C0: language normalisation + explicit skip accounting
-// ---------------------------------------------------------------------------
-
 ///|
 fn c0_git(files : Array[@spi.FakeFile]) -> @spi.FakeGitAccess {
   match @spi.FakeGitAccess::make(files, None, None) {
@@ -60,7 +49,6 @@ test "C0 rebuild_index normalizes FakeGit empty language and reports skips" {
   assert_eq(report.skipped_reasons.length(), 1)
   assert_eq(report.skipped_reasons[0].0, "empty-text")
   assert_eq(report.skipped_reasons[0].1, 1)
-  // The `.txt` file's chunk is present in the evidence pool with a chunk id.
   let mut txt_found = false
   for ev in report.evidence {
     if ev.path().to_string() == "notes/alpha.txt" {
@@ -109,8 +97,6 @@ test "C0 rebuild_index over only .txt files is complete (partial=false)" {
 }
 
 ///|
-/// Generation must see the same `.txt` chunks in its page context/evidence as
-/// the index path (no silent drop for unknown extensions).
 test "C0 generate page context includes .txt chunks and evidence is usable" {
   let files : Array[@spi.FakeFile] = [
     c0_file("README.md", "# readme\n\nzebraalpha project notes"),
@@ -158,10 +144,6 @@ test "C0 generate page context includes .txt chunks and evidence is usable" {
   }
   assert_true(saw_txt_evidence, msg=".txt chunk id selected as page evidence")
 }
-
-// ---------------------------------------------------------------------------
-// Budget/cost accuracy (ADR-019)
-// ---------------------------------------------------------------------------
 
 ///|
 fn accounting_of(report : @reporting.Report?) -> @reporting.UsageAccounting {
@@ -254,8 +236,6 @@ test "usage accounting: retried provider failures record unknown attempts" {
     accounting.committed_tokens() == 150L,
     msg="the successful page still settles actual usage",
   )
-  // The unknown attempts do not leak pending reserves: the successful page
-  // still commits state.
   assert_true(
     report.publish_phase == @runner.PublishPhase::StateCommitted,
     msg="no pending reserve leaked",
@@ -276,8 +256,6 @@ test "usage accounting: retried provider failures record unknown attempts" {
 }
 
 ///|
-/// A provider that cancels the run token during its completion call and then
-/// returns the cancellation error (usage is unobservable).
 struct CancelDuringModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]

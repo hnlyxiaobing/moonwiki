@@ -1,7 +1,4 @@
-// Blackbox L0 tests for the deterministic shadow runner (ADR-033 Phase 2).
-
 ///|
-/// Run the deterministic shadow with a fresh recording provider/sink.
 fn ds_run(
   files : Array[@spi.FakeFile],
   options : @usecases.GenerateOptions,
@@ -28,7 +25,6 @@ fn ds_run(
 }
 
 ///|
-/// Compact debug summary of shadow pages for assertion messages.
 fn ds_summary(report : @usecases.DeterministicShadowReport) -> String {
   let mut out = ""
   let mut i = 0
@@ -65,8 +61,6 @@ test "deterministic shadow reuses other-modules index and compiles module pages 
     progress.event_count() == 0,
     msg="shadow emits no publish/progress events",
   )
-  // 3 deep package pages (1 architecture + 2 modules) + 1 reused synthetic
-  // other-modules index.
   let mut module_count = 0
   let mut architecture_count = 0
   let mut index_seen = false
@@ -122,7 +116,6 @@ test "deterministic shadow reuses other-modules index and compiles module pages 
     msg="other-modules index reused: " + ds_summary(report),
   )
   assert_true(report.pages_compiled == 4, msg="four compiled pages")
-  // Repeat run yields byte-identical markdown for every page.
   let (report2, model2, _) = ds_run(files, options)
   assert_true(model2.recorded_count() == 0, msg="repeat zero model calls")
   assert_true(
@@ -181,8 +174,6 @@ test "deterministic shadow strict quality blocks advisory-grade pages honestly" 
 
 ///|
 test "deterministic shadow degrades non-parser languages without fabricating symbols" {
-  // Non-parser fixture uses rust/c: Go/Python/Java are parser-supported (T4
-  // ADR-042/048 and ADR-051) and covered positively in the parser shadow tests.
   let files : Array[@spi.FakeFile] = [
     gen_file("tools/tool.rs", "fn run_tool() -> i32 {\n    return 1;\n}\n"),
     gen_file("tools/native.c", "int native_entry(void) { return 0; }\n"),
@@ -272,9 +263,6 @@ test "deterministic shadow extracts Go symbols as positive parser facts (T4)" {
 
 ///|
 test "deterministic shadow skips DocKinds that stay on the llm path" {
-  // A coverage DocKind page is not part of the converged deterministic set;
-  // the compiler helper reports it explicitly (the page-level skip path is
-  // exercised through the shared predicate).
   assert_true(
     !@facts.deterministic_compiler_supports(@document.DocKind::Coverage),
     msg="coverage stays on existing path",

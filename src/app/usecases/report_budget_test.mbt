@@ -1,19 +1,3 @@
-// Blackbox L0 tests for the task-14 report / budget completeness additions.
-//
-// Scope: the additive user price-table provenance in `report.json`
-// (product-spec §10.2: "报告中会注明价格表来源与更新时间") and the deterministic
-// 80%-of-cap budget warning on BOTH the generate and the incremental-update
-// report paths (product-spec §10.2: "达到上限的 80% 告警，100% 停止").
-//
-// Offline only: every dependency is an spi Recording/Replay fake; no network,
-// no real model, no clock. The shared harness fixtures (`base_options`,
-// `make_services`, `must`, `with_budget`, `with_dry_run`) live next to this
-// file in the same blackbox test package.
-
-// ---------------------------------------------------------------------------
-// Task-14 fixture helpers
-// ---------------------------------------------------------------------------
-
 ///|
 fn rb_with_price(
   o : @usecases.GenerateOptions,
@@ -74,9 +58,6 @@ fn rb_generate(options : @usecases.GenerateOptions) -> @usecases.GenerateReport 
 }
 
 ///|
-/// High-usage fake model matching the ADR-037 request-level reserve (about
-/// 3161 tokens) while settling 3000 actual tokens: a 3300 cap allows the first
-/// page and crosses the 80% warning threshold after settlement.
 fn rb_high_usage_model() -> CompatModel {
   let usage = must_spi(@spi.Usage::make(2000, 1000, 3000), "high usage")
   let responses : Array[@spi.ModelResponse] = []
@@ -144,8 +125,6 @@ fn rb_incremental_update(
 ) -> @usecases.IncrementalUpdateReport {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
-  // No persisted state: a full rebuild, which is exactly the path that spends
-  // budget and therefore can cross the 80% threshold.
   let options = @usecases.IncrementalUpdateOptions::make(
     base,
     [],
@@ -162,10 +141,6 @@ fn rb_incremental_update(
     "incremental update ok",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Price-table provenance in report.json
-// ---------------------------------------------------------------------------
 
 ///|
 test "generate report carries the user price-table provenance additively" {
@@ -213,18 +188,11 @@ test "price-table provenance is configuration, not report identity" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic 80%-of-cap warning (generate)
-// ---------------------------------------------------------------------------
-
 ///|
 test "generate warns deterministically at 80% of the token cap" {
   let options = with_budget(base_options(), @runner.BudgetCaps::make(3300L, 0L))
   let first = rb_generate_high_usage(options)
   let second = rb_generate_high_usage(options)
-  // Same fixture invariant as the existing budget tests: settled tokens are
-  // exact, so the warning text is derived from observable usage, not an
-  // estimate.
   assert_true(
     first.committed_tokens >= 2640L,
     msg="fixture usage reached 80% of the 3300-token cap: " +
@@ -242,14 +210,11 @@ test "generate warns deterministically at 80% of the token cap" {
     json.contains(expected),
     msg="report.json carries the token-cap warning",
   )
-  // Deterministic: identical inputs produce byte-equal reports, so the warning
-  // cannot depend on timestamps, run ids or event order.
   assert_eq(
     rb_render_generate(first).to_json(),
     rb_render_generate(second).to_json(),
     msg="identical runs serialize byte-equal reports",
   )
-  // No cost cap is configured, so there must be no cost warning.
   assert_true(
     !rb_has_warning(first.warnings, "of --max-cost"),
     msg="a token-only cap never emits the cost warning",
@@ -258,10 +223,6 @@ test "generate warns deterministically at 80% of the token cap" {
 
 ///|
 test "generate warns deterministically at 80% of the cost cap" {
-  // 10 USD per 1k tokens prices one 150-token page at 150 cents; a 150-cent
-  // cap is therefore reached (and exceeded) by the first settled page, while
-  // the planner's worst-case estimates (token estimates in cents) keep the page
-  // in the plan.
   let options = rb_with_price(
     with_budget(base_options(), @runner.BudgetCaps::make(0L, 3300L)),
     10.0,
@@ -299,10 +260,6 @@ test "generate does not warn below the 80% threshold" {
     msg="report.json has no threshold warning below 80%",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Deterministic 80%-of-cap warning + provenance (update paths)
-// ---------------------------------------------------------------------------
 
 ///|
 test "incremental update report carries provenance and the 80% warning" {
@@ -344,9 +301,6 @@ test "incremental update report carries provenance and the 80% warning" {
 }
 
 ///|
-/// A page state invalidated solely by a fingerprint change, so the legacy
-/// update path regenerates exactly one page and renders a report (a no-change
-/// run short-circuits with `report = None`, exactly like a dry run).
 fn rb_fingerprint_changed_page(page_id : String) -> @change.PageState {
   match
     @change.PageState::make(
@@ -369,8 +323,6 @@ fn rb_fingerprint_changed_page(page_id : String) -> @change.PageState {
 test "legacy update report also carries the price-table provenance" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
-  // A dry-run generate is the frozen way to obtain the canonical previous
-  // snapshot without spending budget.
   let dry = must(
     @usecases.generate(
       services,

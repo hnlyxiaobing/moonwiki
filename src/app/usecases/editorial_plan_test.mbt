@@ -1,6 +1,3 @@
-// ADR-023 L1 tests: editorial planner integration in generate (accepted,
-// fallback, reuse, dry-run, determinism) with offline scripted models only.
-
 ///|
 fn ed_list_has(items : Array[String], value : String) -> Bool {
   for item in items {
@@ -261,7 +258,6 @@ test "ADR-023 generate accepts an editorial plan and attaches the summary" {
     report_obj.to_json().contains("\"editorial_planning\":{\"mode\":\"llm\""),
     msg="report JSON carries editorial_planning",
   )
-  // Planner request carries the fenced untrusted candidate metadata only.
   assert_true(model.plan_requests.length() == 1, msg="recorded plan request")
   let req = model.plan_requests[0]
   assert_true(req.messages().length() == 2, msg="system + user messages")
@@ -316,7 +312,6 @@ test "ADR-023 invalid or truncated proposal falls back deterministically" {
     summary.fallback_reason() == Some("malformed-json"),
     msg="reason token",
   )
-  // Truncated response also falls back with a stable reason.
   let model2 = EditorialTestModel::make(model_caps(), "").with_truncated_plan()
   let git2 = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git2")
   let services2 = @usecases.Services::make(
@@ -397,7 +392,6 @@ test "ADR-023 matching persisted plan is reused without a model call" {
     Some(plan) => plan
     None => abort("expected accepted plan")
   }
-  // Second run: model would return malformed data if called; reuse must win.
   let model2 = EditorialTestModel::make(model_caps(), "not json")
   let git2 = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git2")
   let services2 = @usecases.Services::make(
@@ -430,7 +424,6 @@ test "ADR-023 matching persisted plan is reused without a model call" {
   }
   assert_true(summary.outcome() == "reused", msg="outcome reused")
   assert_true(summary.selected_count() == 1, msg="reused selected count")
-  // Structure change (new package p4) invalidates reuse and calls the planner.
   let files2 = ed_app_files(["p1", "p2", "p3", "p4"])
   let git3 = must_spi(@spi.FakeGitAccess::make(files2, None, None), "fake git3")
   let model3 = EditorialTestModel::make(model_caps(), "not json")
@@ -489,7 +482,6 @@ test "ADR-023 accepted planning is deterministic across identical runs" {
       assert_true(pa.to_json() == pb.to_json(), msg="same plan json")
     _ => assert_true(false, msg="both runs accepted")
   }
-  // Deterministic mode keeps the report byte-identical without the summary key.
   let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
   let model = EditorialTestModel::make(model_caps(), response)
   let services = @usecases.Services::make(

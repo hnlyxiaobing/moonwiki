@@ -1,21 +1,9 @@
-// `validate_config` use case: trust-domain validation of configuration
-// (architecture redlines §"信任域与安全").
-//
-// The repository's `.moonwiki.toml` must never carry connection / credential /
-// pricing fields (`base_url`, `api_key_env`, `proxy`, `pricing`) — those may
-// only originate from a user-level trusted config or explicit CLI arguments.
-// The use-case layer does not parse TOML or read files: the caller injects a
-// parsed key view. Zero model, zero network, zero clock.
-
 ///|
-/// Top-level config keys forbidden in the repository `.moonwiki.toml`.
 let forbidden_repo_keys : Array[String] = [
   "base_url", "api_key_env", "proxy", "pricing",
 ]
 
 ///|
-/// Validate the trust-domain rules for the supplied config views. Returns a
-/// report listing every forbidden key found in the repository config.
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_config(
   services : Services[G, M, E, P],
   options : ConfigOptions,
@@ -42,8 +30,6 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_conf
       })
     }
   }
-  // The user-level config is allowed to carry these keys (that is the trusted
-  // origin); it is accepted for completeness but does not produce violations.
   let repo_ok = violations.length() == 0
   Ok(ConfigReport::{
     run_id: options.run_id,
@@ -53,19 +39,7 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate_conf
   })
 }
 
-// ===========================================================================
-// task-7: repository-config trust-domain scan + safe-value domain checks
-//
-// The repository \`.moonwiki.toml\` is untrusted input (architecture §9.1): the
-// cli parses it, this module classifies every key, and only the whitelisted
-// safe preferences are honoured. Forbidden keys (provider / credential /
-// network / pricing) are never read into trusted settings -- the cli reports
-// them as warnings and drops them. The classification is pure and unit-tested.
-// ===========================================================================
-
 ///|
-/// The fixed safe-key whitelist honoured from a repository config. The spelling
-/// is the full dotted TOML key.
 let safe_config_keys : Array[String] = [
   "project.language", "project.output", "project.max_pages", "monorepo.scope", "monorepo.allow_partial",
   "monorepo.max_deep_packages", "quality.require_citations", "quality.require_mermaid_check",
@@ -75,11 +49,6 @@ let safe_config_keys : Array[String] = [
 ]
 
 ///|
-/// Parse a citation ratio in `[0, 1]` into integer basis points (0..10000).
-///
-/// Accepts decimal strings such as `0.6`, `1`, `1.0` or `.5`; rejects empty
-/// strings, signs, non-digits, a second dot and values above 1. Fractional
-/// digits beyond the fourth are truncated deterministically. Pure: no float.
 pub fn parse_citation_ratio_bps(text : String) -> Int32? {
   let s = text.trim()
   if s.length() == 0 {
@@ -130,13 +99,11 @@ pub fn parse_citation_ratio_bps(text : String) -> Int32? {
 }
 
 ///|
-/// Keys honoured only when they narrow the built-in safety envelope.
 let narrowing_config_keys : Array[String] = [
   "repository.include", "repository.exclude", "repository.max_files", "repository.max_size_mib",
 ]
 
 ///|
-/// Key names that are always forbidden in a repository config, in any section.
 let forbidden_config_key_names : Array[String] = [
   "base_url", "api_key_env", "api_key", "token_env", "proxy", "no_proxy", "ca_bundle",
   "auth", "pricing", "model", "models", "provider", "endpoint", "headers", "timeout_ms",
@@ -144,9 +111,6 @@ let forbidden_config_key_names : Array[String] = [
 ]
 
 ///|
-/// Sections that are always forbidden in a repository config (entire section
-/// ignored: connection / credential / price data may only originate from the
-/// user-level trusted configuration or explicit CLI flags).
 let forbidden_config_sections : Array[String] = [
   "model", "network", "pricing", "providers",
 ]
@@ -162,7 +126,6 @@ fn config_key_in(list : Array[String], key : String) -> Bool {
 }
 
 ///|
-/// The last dot-separated segment of a key (\`a.b.c\` -> \`c\`).
 fn config_last_segment(key : String) -> String {
   let mut out = ""
   let mut current = ""
@@ -181,7 +144,6 @@ fn config_last_segment(key : String) -> String {
 }
 
 ///|
-/// The first dot-separated segment of a key (\`a.b.c\` -> \`a\`).
 fn config_first_segment(key : String) -> String {
   let mut out = ""
   for c in key {
@@ -194,7 +156,6 @@ fn config_first_segment(key : String) -> String {
 }
 
 ///|
-/// Classify one repository-config key under the trust-domain rules.
 pub fn classify_config_key(key : String) -> ConfigKeyFinding {
   let section = config_first_segment(key)
   if config_key_in(forbidden_config_sections, section) {
@@ -238,9 +199,6 @@ pub fn classify_config_key(key : String) -> ConfigKeyFinding {
 }
 
 ///|
-/// Scan the parsed keys of a repository config. The result is deterministic in
-/// the input order; \`ignored\` covers both forbidden and unknown keys so the cli
-/// can report every dropped line.
 pub fn scan_repo_config_keys(keys : Array[String]) -> ConfigScan {
   let findings : Array[ConfigKeyFinding] = []
   let applied : Array[String] = []
@@ -304,8 +262,6 @@ fn config_has_dotdot(path : String) -> Bool {
 }
 
 ///|
-/// True when \`path\` is a portable workspace-relative output path: non-empty,
-/// forward slashes only, no absolute/drive prefix and no \`..\` segment.
 fn config_portable_relative_path(path : String) -> Bool {
   if path.length() == 0 {
     return false
@@ -331,12 +287,6 @@ fn config_safe_array_entry(entry : String) -> Bool {
 }
 
 ///|
-/// Validate the value domain of one whitelisted repository-config key.
-///
-/// The cli parser hands over the raw TOML scalar/array as a string (array items
-/// comma-joined); only values that pass this domain check reach the trusted
-/// settings. Every rejection is a \`Result\` (never a panic), and the message is
-/// actionable.
 pub fn validate_config_value(
   key : String,
   value : String,
@@ -459,8 +409,6 @@ pub fn validate_config_value(
 }
 
 ///|
-/// Parse a non-empty decimal digit string into an Int64 (None on overflow or
-/// any non-digit character). Deterministic, pure.
 fn config_parse_int64(text : String) -> Int64? {
   if text.length() == 0 {
     return None
@@ -480,9 +428,6 @@ fn config_parse_int64(text : String) -> Int64? {
 }
 
 ///|
-/// Clamp the repository-supplied inventory limits to the built-in safety
-/// envelope (architecture §9.1: a repository may narrow limits, never widen
-/// them). Returns the effective limits plus one warning per clamped value.
 pub fn narrow_inventory_limits(
   requested_files : Int32,
   requested_bytes : Int64,

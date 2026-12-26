@@ -1,7 +1,3 @@
-// L1 offline regressions: report `cost_capped` must mean token/cost budget
-// cap pressure (planning token/cost shrink or runtime budget exhaustion), not
-// mere page-count budget contraction. `partial` keeps its historical meaning.
-
 ///|
 test "page-count cap shrink stays partial without setting cost_capped" {
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])

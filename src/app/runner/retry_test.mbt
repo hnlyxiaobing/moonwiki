@@ -1,9 +1,3 @@
-// app/runner blackbox tests: RetryClass / parse_provider_failure / RetryPolicy.
-//
-// The literal provider-failure strings below are the frozen wire format emitted
-// by `platform/local`'s `encode_provider_failure` (task-1). `app/runner` cannot
-// import `platform/**`, so these literals are the cross-package contract lock.
-
 ///|
 test "parse_provider_failure recognizes every frozen retryable class" {
   assert_true(
@@ -71,8 +65,6 @@ test "parse_provider_failure treats malformed encodings as fatal_unknown" {
       msg="malformed must not be retried: " + m,
     )
   }
-  // The detail segment is opaque: only the first three segments are parsed, so
-  // a missing / extra detail does not change the class.
   assert_true(
     @runner.parse_provider_failure("retryable_server|503|0") ==
     @runner.RetryClass::RetryableServer,
@@ -203,7 +195,6 @@ test "RetryPolicy exact exponential backoff without jitter" {
   assert_true(p.delay_ms(2, 0L, "r") == 1000L, msg="attempt 2")
   assert_true(p.delay_ms(3, 0L, "r") == 2000L, msg="attempt 3")
   assert_true(p.delay_ms(4, 0L, "r") == 4000L, msg="attempt 4")
-  // Values <= 0 are treated as the first attempt.
   assert_true(p.delay_ms(0, 0L, "r") == 500L, msg="attempt 0 clamps to 1")
   assert_true(p.delay_ms(-3, 0L, "r") == 500L, msg="negative attempt clamps")
 }
@@ -214,16 +205,12 @@ test "RetryPolicy delay respects Retry-After as a floor and max_delay cap" {
     Ok(p) => p
     Err(e) => abort("policy: " + e.message())
   }
-  // Retry-After larger than the exponential backoff wins.
   assert_true(p.delay_ms(1, 2000L, "r") == 2000L, msg="Retry-After floor")
   assert_true(p.delay_ms(2, 2000L, "r") == 2000L, msg="exp(2)=1000 < hint")
   assert_true(p.delay_ms(4, 0L, "r") == 4000L, msg="exp(4)=4000")
-  // Never backs off faster than the provider hint.
   assert_true(p.delay_ms(1, 4321L, "r") == 4321L, msg="custom Retry-After")
-  // Truncated at max_delay_ms.
   assert_true(p.delay_ms(20, 0L, "r") == 30000L, msg="exponential capped")
   assert_true(p.delay_ms(1, 40000L, "r") == 30000L, msg="Retry-After capped")
-  // Negative hint is ignored.
   assert_true(p.delay_ms(1, -5L, "r") == 500L, msg="negative hint ignored")
 }
 
@@ -238,7 +225,6 @@ test "RetryPolicy jitter is deterministic and bounded" {
   assert_true(a <= 600L, msg="jitter bounded by jitter_bound_ms")
   let c = p.delay_ms(2, 0L, id)
   assert_true(c >= 1000L && c <= 1100L, msg="attempt 2 jitter bounds")
-  // The hard cap is never exceeded, even with jitter added.
   assert_true(p.delay_ms(20, 0L, id) <= 30000L, msg="cap not exceeded")
   assert_true(
     p.delay_ms(20, 0L, "another-request") <= 30000L,

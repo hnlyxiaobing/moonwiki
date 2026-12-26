@@ -1,13 +1,3 @@
-// Context-build index (ADR-033 Phase 1 P0).
-//
-// `build_page_context` used to re-scan every chunk per page, re-tokenize chunk
-// paths/headings per page, re-run `has_public_symbol` per page and call
-// `PagePlan::has_split_children` (which scans the whole plan) for every chunk.
-// This cache precomputes all page-independent work once per run and provides
-// the exact same page-scope predicates as `path_in_page_scope` without the
-// quadratic plan scan. Output order, scores, selected evidence ids and scan
-// statistics are preserved byte-for-byte.
-
 ///|
 priv struct PreparedChunk {
   chunk : @retrieval.Chunk
@@ -57,8 +47,6 @@ fn build_context_cache(
       eligible.set(path, ())
     }
   }
-  // Pre-index included split children by package root so the parent scope
-  // predicate never scans the whole plan per chunk.
   let split_children_by_root : @hashmap.HashMap[String, Array[String]] = @hashmap.HashMap([],
   )
   for page in plan_result.pages() {
@@ -148,8 +136,6 @@ fn build_context_cache(
 }
 
 ///|
-/// Cached equivalent of `path_in_page_scope` (ADR-013). Uses the pre-indexed
-/// split children map instead of scanning `PlanResult::pages()`.
 fn path_in_page_scope_cached(
   cache : ContextCache,
   plan : @plan.PlanResult,
@@ -191,8 +177,6 @@ fn path_in_page_scope_cached(
 }
 
 ///|
-/// Eligible snapshot paths in `page`'s scope, in snapshot order, plus the
-/// cached membership set. Built once per page.
 fn ensure_scope_entries(
   cache : ContextCache,
   plan : @plan.PlanResult,

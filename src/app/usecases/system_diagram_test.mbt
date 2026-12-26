@@ -1,11 +1,3 @@
-// ADR-008 C2 / ADR-014 system-diagram regression tests for app:usecases.
-//
-// The system dependency/file diagram is constructed deterministically from the
-// package graph and repository chunks, its real evidence anchors enter the page
-// evidence pool, and the template injects it into the anchored required
-// section. Model diagrams remain supplementary; every rendered citation is
-// audited by ADR-010 like any other evidence-bearing block.
-
 ///|
 fn sd_has_id(ids : Array[String], prefix : String) -> Bool {
   for id in ids {
@@ -30,17 +22,11 @@ fn sd_find_page(
 }
 
 ///|
-/// Two-package fixture with a real manifest dependency `packages/a -> packages/b`
-/// (ADR-014 C2 edge anchoring).
 fn sd_dep_git() -> @spi.FakeGitAccess {
   gen_git([
     gen_file(
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
-    // The source chunk references package b. ADR-019 C0: empty-language
-    // FakeGit entries are now chunked (as `text`) instead of being dropped, so
-    // the manifest `package.json` is also a real evidence anchor; the
-    // architecture edge anchors on the manifest chunk when available.
     gen_file(
       "packages/a/src/a.mbt", "import { \"b\" @b }\nexport const a = 1;\n",
     ),
@@ -51,10 +37,6 @@ fn sd_dep_git() -> @spi.FakeGitAccess {
 
 ///|
 test "generate injects evidence-backed architecture and module system diagrams" {
-  // ADR-014 C2: Architecture renders only the dependency edge anchored by a
-  // real manifest/source-file chunk (`packages/a/src/a.mbt`); Module renders
-  // its file diagram grounded in first-line chunks. Both diagrams land in their
-  // anchored required section and their evidence ids enter the page pool.
   let model = CompatModel::make(model_caps(), [
     model_resp("# Module B\n\nProvides beta.\n"),
     model_resp("# Architecture A\n\nDepends on beta.\n"),
@@ -99,9 +81,6 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     msg="architecture system diagram is the first block of 架构概览: " +
       arch.markdown,
   )
-  // ADR-019 C0 fixture migration: `package.json` chunks are no longer
-  // dropped, and ADR-014 anchors the dependency edge on the manifest chunk's
-  // import line range (a real snapshot coordinate).
   assert_true(
     arch.markdown.contains("**图表来源**：[packages/a/package.json:L1-"),
     msg="architecture edge cites the real manifest chunk: " + arch.markdown,
@@ -137,7 +116,6 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     rendered.to_json().contains("\"not_run\":[]"),
     msg="all validation families ran on the rendered pages",
   )
-  // Prompt declaration (ADR-014).
   let mut arch_prompt = ""
   for request in model.recorded_requests() {
     let user = request.messages()[1].content()
@@ -149,9 +127,6 @@ test "generate injects evidence-backed architecture and module system diagrams" 
     arch_prompt.contains("The system injects the main system diagram"),
     msg="prompt declares the system-injected main diagram",
   )
-  // ADR-024: the prompt now localizes section names for the page language;
-  // this fixture uses `lang="en"`, so the anchored-section list is English
-  // (validation still accepts both languages' canonical titles).
   let arch_title = @document.DocKind::Architecture.required_sections_for_language(
       "en",
     )[0]
@@ -196,7 +171,6 @@ test "generate injects evidence-backed architecture and module system diagrams" 
 ///|
 test "update and incremental update inject the system diagram the same way" {
   let cancel = @spi.FakeCancellationToken::make()
-  // Full update: invalidate only the architecture page.
   let model = CompatModel::make(model_caps(), [
     model_resp("# Architecture A\n\nUpdated.\n"),
   ])
@@ -225,7 +199,6 @@ test "update and incremental update inject the system diagram the same way" {
     arch.markdown.contains("## 架构概览\n\n```mermaid\nflowchart TD\n"),
     msg="full update injects the system diagram: " + arch.markdown,
   )
-  // Incremental update: stale provenance regenerates both pages.
   let baseline_model = CompatModel::make(model_caps(), [
     model_resp("# Module B\n\nProvides beta.\n"),
     model_resp("# Architecture A\n\nDepends on beta.\n"),
@@ -277,10 +250,6 @@ test "update and incremental update inject the system diagram the same way" {
 
 ///|
 test "architecture without an injectable system diagram is withheld with the contract diagnostic" {
-  // ADR-014 C2: when the anchored system diagram cannot be injected (its
-  // first-line anchor chunk is a skipped private-key block), the template adds
-  // no system diagram; the Architecture page is withheld as validation-failed
-  // with the stable `contract_missing_system_diagram` diagnostic.
   let git = gen_git([
     gen_file(
       "packages/a/aaa_secret.mbt", "// -----BEGIN PRIVATE KEY-----\n// MIIB\n// -----END PRIVATE KEY-----\npub fn secret_placeholder() -> Int { 0 }\n",
@@ -291,8 +260,6 @@ test "architecture without an injectable system diagram is withheld with the con
     gen_file("packages/a/src/a3.mbt", "export const a3 = 3;\n"),
     gen_file("packages/a/src/a4.mbt", "export const a4 = 4;\n"),
     gen_file("packages/a/src/a5.mbt", "export const a5 = 5;\n"),
-    // A clean sibling package keeps the run from being an all-failed batch, so
-    // the per-page validation-failed warning/report stays observable.
     gen_file("packages/b/package.json", "{\n  \"name\": \"b\"\n}\n"),
     gen_file("packages/b/src/b1.mbt", "export const b1 = 1;\n"),
     gen_file("packages/b/src/b2.mbt", "export const b2 = 2;\n"),

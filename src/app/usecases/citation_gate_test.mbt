@@ -1,18 +1,3 @@
-// ADR-017 source-citation-ratio gate tests for app:usecases.
-//
-// Pure helper tests plus end-to-end generate / update / update_incremental
-// coverage over a dedicated deterministic fixture.
-//
-// ADR-014 C2: the Module page now receives the system-injected file diagram
-// whose evidence ids are real first-line chunks of the page scope, so those
-// citations also count in the ADR-017 source-ratio metrics. The fixture is
-// 6 source files under `pkg/src/` and 4 documentation files under `pkg/docs/`:
-// all 10 chunkable files are cited once by claims and the system diagram
-// repeats the same 10 files (6 source + 4 non-source), so the aggregate gate
-// still sees exactly 12/20 = 6000 bps (denominator 20 >= 10, not waived).
-// Claimed page text never contains paths or line numbers; the renderer injects
-// citations.
-
 ///|
 fn cg_file(path : String, content : String) -> @spi.FakeFile {
   @spi.FakeFile::{ path, content: @encoding/utf8.encode(content).to_array(), }
@@ -20,13 +5,7 @@ fn cg_file(path : String, content : String) -> @spi.FakeFile {
 
 ///|
 fn cg_fixture_files() -> Array[@spi.FakeFile] {
-  let files : Array[@spi.FakeFile] = [
-    // ADR-019 C0 fixture migration: FakeGitAccess entries with an empty
-    // language are no longer dropped, so an empty manifest file keeps it
-    // unchunked (explicit `empty-text` skip) and preserves the fixture's exact
-    // 12/20 = 6000 bps ratio designed to test the threshold boundary.
-    cg_file("pkg/moon.mod", ""),
-  ]
+  let files : Array[@spi.FakeFile] = [cg_file("pkg/moon.mod", "")]
   let mut i = 1
   while i <= 6 {
     let n = i.to_string()
@@ -97,8 +76,6 @@ fn cg_options(run_id : String) -> @usecases.GenerateOptions {
 }
 
 ///|
-/// Collect distinct evidence ids offered for every `pkg/` path in the rendered
-/// user prompt, in first-seen order (manifest included; ADR-014 C2 fixture).
 fn cg_claim_ids(user : String) -> Array[String] {
   let out : Array[String] = []
   for raw in user.split("\n") {
@@ -148,9 +125,6 @@ fn cg_pad() -> String {
 }
 
 ///|
-/// Every required section of every DocKind (the planner may classify the
-/// fixture package as Module, Architecture, etc.), so the contract passes for
-/// whichever kind is chosen.
 fn cg_all_sections() -> Array[String] {
   [
     "项目概览", "核心组件", "快速开始", "架构概览", "组件边界",
@@ -471,7 +445,6 @@ test "ADR-017 generate gate: exact threshold passes and records gate in report" 
     ),
     msg=rendered.to_json(),
   )
-  // Deterministic: a second identical run produces byte-equal report JSON.
   let report2 = match
     @usecases.generate(
       cg_services(CgJsonModel::make()),
@@ -508,7 +481,6 @@ test "ADR-017 generate gate: below threshold blocks with aggregate-only error" {
       assert_true(msg.contains("numerator=12"), msg~)
       assert_true(msg.contains("denominator=20"), msg~)
       assert_true(msg.contains("ratio_bps=6000"), msg~)
-      // Aggregate-only error: no page prose, paths or titles.
       assert_true(!msg.contains("src/"), msg="no paths: " + msg)
       assert_true(!msg.contains("docs/"), msg="no paths: " + msg)
       assert_true(!msg.contains("Overview"), msg="no page content: " + msg)
@@ -528,7 +500,6 @@ test "ADR-017 update and incremental update apply the same gate" {
     Ok(r) => r
     Err(e) => abort("baseline generate failed: " + e.message())
   }
-  // Full update path: invalidate the overview page by fingerprint.
   let base = {
     ..cg_options("gate-update"),
     min_source_citation_ratio_bps: 6_500,
@@ -553,7 +524,6 @@ test "ADR-017 update and incremental update apply the same gate" {
     Err(other) => abort("expected ValidationFailed, got " + other.kind())
   }
 
-  // Incremental update path: stale provenance forces regeneration of overview.
   let stale = "page-json@1:legacy-fingerprint"
   let provenance = ca_provenance(baseline, "h-same", "h-same", stale)
   let inc_options = @usecases.IncrementalUpdateOptions::make(

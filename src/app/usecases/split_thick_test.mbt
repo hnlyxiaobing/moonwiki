@@ -1,7 +1,3 @@
-// L0 end-to-end tests for thick-package splitting (ADR-013): deterministic
-// plan children, page-scoped evidence, two-phase synthesis summaries and
-// incremental regeneration of only the affected child page.
-
 ///|
 fn ts_body_text(tag : String) -> String {
   let mut out = "// " + tag + "\n"
@@ -26,9 +22,6 @@ fn ts_files(alpha_a1 : String, thick_readme : String) -> Array[@spi.FakeFile] {
     gen_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     gen_file("a-arch/README.md", "# Arch\n\nArchitecture seed package.\n"),
     gen_file("a-arch/a.mbt", ts_body_text("arch")),
-    // ADR-019 C0 fixture migration: empty-language `.json` chunks are now kept
-    // as text, so extra source files keep the ADR-017 source-citation ratio
-    // above 60% without weakening the gate.
     gen_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
     gen_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
     gen_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
@@ -139,7 +132,6 @@ fn ts_required_sections(user : String) -> Array[String] {
 ///|
 fn ts_page_identity(user : String) -> String {
   let package_root = ts_line_value(user, "Generate the wiki page for package: ")
-  // Split child scope line: `Subpage scope: <seg> (child page <section_path> of package <root>)`.
   match user.find("(child page ") {
     Some(pos) => {
       let rest = user[pos + "(child page ".length():]
@@ -373,7 +365,6 @@ test "thick split generate: plan identity, evidence scope and synthesis order" {
       warn_text,
   )
   assert_true(report.failed_count() == 0, msg="no failed pages")
-  // Plan identity invariants.
   let identities : Array[String] = []
   let child_ids : Array[String] = []
   assert_true(report.plan.included_count() == 6, msg="six included pages")
@@ -399,8 +390,6 @@ test "thick split generate: plan identity, evidence scope and synthesis order" {
   }
   assert_true(child_ids.length() == 4, msg="four split child pages")
 
-  // Evidence scope: each child sees only its subdirectory + shared direct
-  // package files; the parent excludes all split-out subdirectories.
   for generated in report.pages {
     assert_true(generated.success, msg="generated page succeeds")
     if generated.page_id.has_prefix("modules/packages/thick/") {
@@ -413,8 +402,6 @@ test "thick split generate: plan identity, evidence scope and synthesis order" {
           path == "packages/thick/README.md" ||
           path == "packages/thick/AGENTS.md" ||
           path == "packages/thick/shared.mbt" ||
-          // ADR-019 C0 fixture migration: extra package-root source files are
-          // shared context and therefore inside a split child's scope.
           path == "packages/thick/core1.mbt" ||
           path == "packages/thick/core2.mbt" ||
           path == "packages/thick/core3.mbt" ||
@@ -440,8 +427,6 @@ test "thick split generate: plan identity, evidence scope and synthesis order" {
       }
     }
   }
-  // Two-phase synthesis: the architecture page prompt carries summaries keyed
-  // by page identity, fenced, with the parent summary before its children.
   let mut arch_prompt = ""
   for request in model.requests {
     let user = if request.messages().length() >= 2 {
@@ -498,7 +483,6 @@ test "thick split incremental: only changed child regenerates and no-change is z
   let provenance = ts_provenance(baseline, options)
   assert_true(provenance.length() == 6, msg="provenance covers six pages")
 
-  // No change -> zero model calls and a strict no_change run.
   let git_same = gen_git(baseline_files)
   let model_same = ThickModel::make(model_caps())
   let embedding_same = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
@@ -529,7 +513,6 @@ test "thick split incremental: only changed child regenerates and no-change is z
     msg="zero model calls when nothing changed",
   )
 
-  // Change alpha/a1.mbt only: only the alpha child page regenerates.
   let changed_files = ts_files(
     ts_body_text("alpha1_changed"),
     "# Thick\n\nShared summary.\n",
@@ -573,7 +556,6 @@ test "thick split incremental: only changed child regenerates and no-change is z
     msg="five unaffected pages preserved",
   )
 
-  // Change a shared package-root file: parent and every child regenerate.
   let shared_files = ts_files(
     ts_body_text("alpha1"),
     "# Thick\n\nShared summary changed.\n",
@@ -619,8 +601,6 @@ test "thick split incremental: old state without split children upgrades and reg
   let options = base_options()
   let (baseline, _model) = ts_generate(files, options)
   let provenance = ts_provenance(baseline, options)
-  // Simulate an old state (pre-split plan): the parent page recorded every
-  // eligible file under its root and no child pages existed.
   let mut parent_kind_token = ""
   for plan_page in baseline.plan.pages() {
     if plan_page.page_identity() == "packages/thick" {

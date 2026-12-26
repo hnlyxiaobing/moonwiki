@@ -1,16 +1,4 @@
-// `validate` use case: validate generated wiki pages (architecture §6.3).
-//
-// Always runs markdown link/structure validation, Mermaid fence validation and
-// (when present) rendered frontmatter shape validation. Reference validation
-// (document.validate_references) runs only when a snapshot, a non-empty
-// evidence list AND a parseable PageIr JSON are all supplied. When those
-// preconditions are missing for a page that page is marked `unverified` (and
-// the report carries `unverified = true`), so the use case never claims a full
-// pass it did not perform (architecture §6.3). Zero model, zero network.
-
 ///|
-/// Package root scope of a canonical page id: `overview` is the repository root
-/// page, every other page id is its package root (module page).
 fn page_scope_root(page_id : String) -> String {
   if page_id.length() == 0 || page_id == "overview" {
     ""
@@ -20,7 +8,6 @@ fn page_scope_root(page_id : String) -> String {
 }
 
 ///|
-/// Directory part of a repository-relative page path (`a/b/c.md` -> `a/b`).
 fn validate_page_dir(path : String) -> String {
   let normalized = path.replace_all(old="\\", new="/")
   let mut last_slash = -1
@@ -39,21 +26,17 @@ fn validate_page_dir(path : String) -> String {
 }
 
 ///|
-/// Whether a validated page is a thick-package split child (ADR-013): its IR
-/// page identity equals the output tree directory and starts with `modules/`.
 fn validate_is_split_child(page_path : String, ir_page_id : String) -> Bool {
   ir_page_id.has_prefix("modules/") &&
   validate_page_dir(page_path) == ir_page_id
 }
 
 ///|
-/// Whether `path` is under `root` (or anything for the empty root).
 fn validate_path_under(path : String, root : String) -> Bool {
   root.length() == 0 || path == root || path.has_prefix(root + "/")
 }
 
 ///|
-/// Strip a trailing `-<digits>` uniquifying suffix (`alpha-2` -> `alpha`).
 fn validate_strip_numeric_suffix(segment : String) -> String? {
   let n = segment.length()
   let mut i = n - 1
@@ -71,9 +54,6 @@ fn validate_strip_numeric_suffix(segment : String) -> String? {
 }
 
 ///|
-/// Resolve the real split subdirectory segment for a tree-path candidate in the
-/// snapshot (handles a uniquified `-2`/`-3` section path whose directory does
-/// not exist under the package root).
 fn validate_resolve_split_segment(
   snapshot : @model.Snapshot,
   parent_root : String,
@@ -108,12 +88,6 @@ fn validate_resolve_split_segment(
 }
 
 ///|
-/// Count eligible snapshot entries in a page's evidence scope (ADR-013):
-///   * split child: its real subdirectory (recursive) plus direct package-root
-///     shared files;
-///   * split parent: files under the package root except split-out child
-///     directories;
-///   * every other page: the historical package-root containment.
 fn validate_split_child_key(
   snapshot : @model.Snapshot,
   page_path : String,
@@ -213,9 +187,6 @@ fn validate_page_available_sources(
 }
 
 ///|
-/// Validate a batch of pages. Reference validation is `unverified` whenever it
-/// cannot run: `options.snapshot = None`, an empty `options.evidence`, or a page
-/// without parseable `ir_json` all leave that page (and the report) unverified.
 pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
   services : Services[G, M, E, P],
   options : ValidateOptions,
@@ -232,10 +203,6 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
     services.progress,
     run_event("validate.start", options.run_id, 0, "validate"),
   )
-  // Reference validation can only run when a snapshot AND a non-empty
-  // evidence pool are supplied. When either is missing every page is
-  // `unverified`, so validate never claims a pass it did not perform
-  // (architecture §6.3).
   let refs_possible = match options.snapshot {
     None => false
     Some(_) => options.evidence.length() > 0
@@ -243,8 +210,6 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
   let mut any_unverified = false
   let page_results : Array[PageValidationResult] = []
   let mut merged = @document.ValidationReport::empty()
-  // ADR-013: split-child scopes derived from every page's IR identity so parent
-  // pages exclude split-out subdirectories from their available-source count.
   let split_children : Array[(String, String)] = []
   match options.snapshot {
     Some(snap) =>
@@ -280,8 +245,6 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
       Err(e) => return Err(e)
       _ => ()
     }
-    // Link + structure + Mermaid validation always runs; rendered frontmatter
-    // is validated by shape whenever the page carries a leading block.
     let link_report = @document.validate_markdown_links(
       page.markdown,
       options.allowed_paths,
@@ -290,9 +253,6 @@ pub fn[G, M, E, P : @spi.ProgressSink, C : @spi.CancellationToken] validate(
     let frontmatter_report = @document.validate_rendered_frontmatter_if_present_shape(
       page.markdown,
     )
-    // Reference validation runs only with a snapshot + evidence + parseable
-    // IR. `verified` records whether it actually ran for this page; when it
-    // could not run the page is reported `unverified`.
     let (ref_report, verified) = match options.snapshot {
       None => (@document.ValidationReport::empty(), false)
       Some(snap) =>

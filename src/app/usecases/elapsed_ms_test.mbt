@@ -1,8 +1,3 @@
-// Offline L0 regression for prefetched attempt `elapsed_ms` telemetry:
-// worker-measured durations ride the diagnostic slot into `model.attempt`
-// payloads as `elapsed_ms=<n>` even though the batch finished before
-// `model.attempt.start` was emitted, and slots never leak across batches.
-
 ///|
 test "prefetched worker elapsed_ms lands on model.attempt once and slot drains across batches" {
   let slot : Ref[Array[Int64?]] = Ref([])
@@ -43,8 +38,6 @@ test "prefetched worker elapsed_ms lands on model.attempt once and slot drains a
           elapseds.push(None)
         }
       }
-      // Only batch 0 populates the slot; batch 1 leaves it untouched to prove
-      // prefetch consumed batch 0's slot on read (no stale carry-over).
       if b == 0 {
         slot.val = elapseds
       }

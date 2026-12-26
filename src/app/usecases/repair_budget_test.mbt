@@ -1,13 +1,6 @@
-// L1 regression tests for the ADR-059 adaptive repair budget: a page has at
-// most three adaptive rounds, so a second targeted repair (e.g. an
-// invalid-references reply followed by a malformed-json repair reply) may use
-// the remaining round instead of withholding the page early. Offline fake
-// model only; no network or real provider.
-
 ///|
 struct RepairSequenceModel {
   caps : @spi.ModelCapabilities
-  /// 0 = invalid-references then malformed-json then valid; 1 = always forged.
   mode : Int32
   calls : Array[Int32]
   first_page_calls : Array[Int32]

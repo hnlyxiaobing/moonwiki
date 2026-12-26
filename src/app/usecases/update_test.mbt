@@ -1,9 +1,3 @@
-// Blackbox L0 tests for the `update` use case (app:usecases@v1).
-//
-// Offline only: previous snapshots are obtained via a dry-run `generate` (which
-// builds the same canonical snapshot the update uses), and invalidation is
-// driven by `core:change` page states. No network, no real model, no clock.
-
 ///|
 fn[T] must_change(r : Result[T, @change.ChangeError], ctx : String) -> T {
   match r {
@@ -13,8 +7,6 @@ fn[T] must_change(r : Result[T, @change.ChangeError], ctx : String) -> T {
 }
 
 ///|
-/// Build a page state invalidated solely by a fingerprint change (no file /
-/// package dependency), so invalidation is isolated to exactly one page.
 fn fingerprint_changed_page(page_id : String) -> @change.PageState {
   must_change(
     @change.PageState::make(
@@ -33,8 +25,6 @@ fn fingerprint_changed_page(page_id : String) -> @change.PageState {
 }
 
 ///|
-/// Obtain the canonical previous snapshot + planned roots via a dry-run
-/// generate (zero model calls). Returns (snapshot, roots).
 fn prev_via_dry_run(
   services : @usecases.Services[
     @spi.FakeGitAccess,
@@ -54,10 +44,6 @@ fn prev_via_dry_run(
   }
   (prev.snapshot, roots)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 ///|
 test "update no-change skips the model and stays Idle" {
@@ -160,8 +146,6 @@ test "update queries GitAccess compare when a previous handle is supplied" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
   let (prev_snapshot, roots) = prev_via_dry_run(services)
-  // Prepare a second snapshot so the fake has a findable previous handle; the
-  // default fake returns non-None compare candidates for two prepared handles.
   let cancel = @spi.FakeCancellationToken::make()
   let prev_handle = must_spi(
     git.prepare(base_options().source, base_options().inventory_policy, cancel),
@@ -172,8 +156,6 @@ test "update queries GitAccess compare when a previous handle is supplied" {
     fingerprint_changed_page(target),
   ]).with_previous_handle(prev_handle)
   let report = must(@usecases.update(services, opts, cancel), "update ok")
-  // The compare hint must not alter the authoritative result: still exactly
-  // one invalidated page regenerated, no error from the compare call.
   assert_true(
     model.recorded_count() == 1,
     msg="compare hint does not change the authority result",
@@ -184,18 +166,7 @@ test "update queries GitAccess compare when a previous handle is supplied" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Task-5: incremental update driven by persisted workspace-state provenance
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build a provenance record for every included page of one planned report.
-///
-/// `generated_hash` is the recorded generated-content hash; `disk_hash` is the
-/// hash observed on the published artifact (equal unless the test simulates a
-/// manual edit). The dependencies and the generation fingerprint are computed by
-/// the exact public functions the state builder and the update driver share, so
-/// the fixture uses the real contract instead of a hand-written hash.
 fn provenance_from_plan(
   report : @usecases.GenerateReport,
   generated_hash : String,
@@ -239,7 +210,6 @@ fn provenance_from_plan(
 }
 
 ///|
-/// An offline two-package repository: exactly two planned pages.
 fn inc_git(a_content : String) -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
@@ -266,7 +236,6 @@ fn inc_git(a_content : String) -> @spi.FakeGitAccess {
 }
 
 ///|
-/// One offline service bundle with a scripted model.
 fn inc_services(
   git : @spi.FakeGitAccess,
   script : Array[@spi.ModelResponse],
@@ -325,8 +294,6 @@ test "incremental update regenerates only the affected page after one file chang
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // Same file set, one byte changed in package a (same size: the plan estimate
-  // does not move, so this isolates the manifest/fingerprint authority).
   let script : Array[@spi.ModelResponse] = [model_resp("# A\n\nnew body")]
   let services = inc_services(inc_git("export const a = 2;\n"), script)
   let options = @usecases.IncrementalUpdateOptions::make(
@@ -410,7 +377,6 @@ test "incremental update preserves a manual edit and --force overwrites it" {
     pending_seen,
     msg="a preserved manual edit is pending regeneration",
   )
-  // --force overwrites the manual edit.
   let forced_services = inc_services(inc_git("export const a = 1;\n"), [
     model_resp("# A\n\nforced"),
     model_resp("# B\n\nforced"),
@@ -449,9 +415,6 @@ test "incremental update regenerates a missing page artifact and a pending page"
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // Mark package a's artifact as missing (None) and package b as pending from a
-  // previous cancelled run: both must be regenerated even though nothing in the
-  // manifest changed.
   let adjusted : Array[@usecases.IncrementalPageProvenance] = []
   for prov in provenance {
     if prov.page_id == "packages/a" {
@@ -511,7 +474,6 @@ test "incremental update regenerates a newly planned page and carries the rest" 
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // A new package appears: a new file plus a new manifest, so the plan grows.
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "packages/a/package.json",
@@ -588,9 +550,6 @@ test "incremental update withholds a page whose rendered citation audit fails (t
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // ADR-010 §E: the incremental path runs the exact same post-render citation
-  // audit as generate/update. A bare #L1 anchor in model prose yields
-  // citation_id_leaked and withholds the page as the placeholder.
   let leak_blocks : Array[String] = [
     legacy_block_paragraph(
       "本页正文包含裸锚点 #L1，增量门禁必须扣留。",
@@ -666,7 +625,6 @@ test "incremental update detects an added file as added and invalidates its page
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // A file appears in package a without changing any recorded dependency.
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "packages/a/package.json",
@@ -721,8 +679,6 @@ test "incremental update detects an added file as added and invalidates its page
 
 ///|
 test "incremental update aggregates sensitive-scan findings in its report" {
-  // A .mbt evidence file is used because the offline fake populates a language
-  // only for .mbt/.md files; the scan itself is content based.
   let files_v1 : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "packages/a/package.json",
@@ -752,8 +708,6 @@ test "incremental update aggregates sensitive-scan findings in its report" {
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // The packages/a page gains a secret-bearing evidence file, so it is
-  // invalidated and its page-scoped pre-send scan must report the finding.
   let files_v2 : Array[@spi.FakeFile] = []
   for file in files_v1 {
     files_v2.push(file)
@@ -780,9 +734,6 @@ test "incremental update aggregates sensitive-scan findings in its report" {
     @usecases.update_incremental(services, options, cancel),
     "sensitive update",
   )
-  // G-REPORT ruling (plan SF-05/§7.6): the page-scoped scans aggregate into
-  // the report's `sensitive_scan` counts; per-finding lines never enter the
-  // update warnings.
   let mut found = false
   for warning in report.warnings {
     assert_true(
@@ -810,7 +761,6 @@ test "incremental update aggregates sensitive-scan findings in its report" {
         }
       }
   }
-  // The secret must also never reach the model request.
   for request in services.model.recorded_requests() {
     for message in request.messages() {
       assert_true(
@@ -830,7 +780,6 @@ test "incremental update reports an orphan and drops it from the new state" {
     "prev dry-run",
   )
   let provenance = provenance_from_plan(prev, "h-generated", "h-generated")
-  // packages/b disappears: its page is no longer planned.
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "packages/a/package.json",
@@ -877,36 +826,18 @@ test "incremental update reports an orphan and drops it from the new state" {
     msg="an orphan is not recorded in the next state's page map",
   )
 }
-// ---------------------------------------------------------------------------
-// Task-6: change matrix (0% / 1% / 5% / 20%), rename/delete, non-ancestor history
-// ---------------------------------------------------------------------------
-//
-// The matrix fixture is a deterministic 5-package / 100-file repository (one
-// package.json plus 19 .mbt sources per package) so 1 file = 1%, 5 files = 5%
-// and 20 files = 20% of the tree. Every change keeps the byte length identical
-// (variant 1 -> 2), so the plan token estimates and the plan structural hash do
-// not move: the only variable is the manifest / per-page generation fingerprint
-// authority (architecture section 6.2 rule 1). A change is always made in the
-// recorded dependency set of exactly the owning package page, so "only affected
-// pages are recomputed" is directly observable through the model call count.
 
 ///|
-/// The five package roots of the change-matrix fixture.
 fn matrix_packages() -> Array[String] {
   ["packages/a", "packages/b", "packages/c", "packages/d", "packages/e"]
 }
 
 ///|
-/// One source file body. `variant` 1 and 2 produce the same byte length, so a
-/// change moves the content hash without moving the plan estimate.
 fn matrix_source(index : Int32, variant : Int32) -> String {
   "pub fn f" + index.to_string() + "() -> Int { " + variant.to_string() + " }\n"
 }
 
 ///|
-/// Build the change-matrix repository: 5 packages x 20 files = 100 eligible
-/// files. `changed` lists `(package_root, source_index)` pairs at generation 2;
-/// every other source file stays at generation 1.
 fn matrix_git(
   changed : Array[(String, Int32)],
   compare~ : @spi.ChangeCandidates? = None,
@@ -939,8 +870,6 @@ fn matrix_git(
 }
 
 ///|
-/// One change per package (all five packages change): used by the 20% case and
-/// by the replaced-repository case.
 fn matrix_spread_changes(per_package : Int32) -> Array[(String, Int32)] {
   let out : Array[(String, Int32)] = []
   for package_root in matrix_packages() {
@@ -954,8 +883,6 @@ fn matrix_spread_changes(per_package : Int32) -> Array[(String, Int32)] {
 }
 
 ///|
-/// A dry-run baseline generate of one fixture: the canonical previous snapshot /
-/// plan used to build the recorded provenance (zero model calls).
 fn matrix_baseline(git : @spi.FakeGitAccess) -> @usecases.GenerateReport {
   let services = inc_services(git, [])
   let cancel = @spi.FakeCancellationToken::make()
@@ -966,9 +893,6 @@ fn matrix_baseline(git : @spi.FakeGitAccess) -> @usecases.GenerateReport {
 }
 
 ///|
-/// Run one incremental update with an explicit fixture git and provenance. The
-/// script has one response per planned page (the maximum the matrix can
-/// regenerate); a run that needs fewer calls simply leaves responses unused.
 fn matrix_run_with(
   git : @spi.FakeGitAccess,
   provenance : Array[@usecases.IncrementalPageProvenance],
@@ -998,7 +922,6 @@ fn matrix_run_with(
 }
 
 ///|
-/// Run one incremental matrix step from a baseline and the changed-file set.
 fn matrix_run(
   baseline : @usecases.GenerateReport,
   changed : Array[(String, Int32)],
@@ -1014,7 +937,6 @@ fn matrix_run(
 }
 
 ///|
-/// The page ids that were regenerated successfully, in run order.
 fn regenerated_ids(report : @usecases.IncrementalUpdateReport) -> Array[String] {
   let out : Array[String] = []
   for page in report.regenerated {
@@ -1026,7 +948,6 @@ fn regenerated_ids(report : @usecases.IncrementalUpdateReport) -> Array[String] 
 }
 
 ///|
-/// Assert an id set (order-insensitive, duplicates rejected by the count check).
 fn assert_page_set(
   actual : Array[String],
   expected : Array[String],
@@ -1052,7 +973,6 @@ fn assert_page_set(
 }
 
 ///|
-/// Find the recorded outcome for one page id.
 fn matrix_outcome(
   report : @usecases.IncrementalUpdateReport,
   page_id : String,
@@ -1066,11 +986,6 @@ fn matrix_outcome(
 }
 
 ///|
-/// Assert the recorded outcomes are a complete, current projection of the plan:
-/// one outcome per included page, every one recording the current generation
-/// fingerprint and dependency hashes. These are exactly the fields
-/// `workspace_state_from_update` copies into `.moonwiki/state.json`, so this
-/// pins the state the next update will read back.
 fn assert_outcomes_match_plan(
   report : @usecases.IncrementalUpdateReport,
   expected_pages : Int32,
@@ -1288,8 +1203,6 @@ test "rename: a moved file invalidates exactly the owning page (add + remove)" {
 
 ///|
 test "delete: removing a recorded file invalidates the owning page only" {
-  // The baseline keeps two chunkable sources in packages/a (a.mbt + README.md)
-  // so removing one still leaves a citable evidence pool for the PageJson page.
   let baseline_files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "packages/a/package.json",
@@ -1364,9 +1277,6 @@ test "delete: removing a recorded file invalidates the owning page only" {
 
 ///|
 test "non-ancestor history: an empty compare hint cannot skip a real change" {
-  // A force-push / replaced object store makes the git diff hint unusable: here
-  // it claims nothing changed. The manifest / per-page fingerprint authority
-  // (architecture section 6.2 rule 1) must still see the changed file.
   let baseline = matrix_baseline(matrix_git([]))
   let empty = @spi.ChangeCandidates::{ added: [], removed: [], modified: [], }
   let (model, report) = matrix_run(
@@ -1406,9 +1316,6 @@ test "non-ancestor history: a stale compare hint cannot cause spurious regenerat
 ///|
 test "replaced history: when every recorded dependency changed all pages are re-analysed" {
   let baseline = matrix_baseline(matrix_git([]))
-  // 19 of the 20 recorded files per package change (95 of 100 files): every
-  // page's dependency set moved, so no page may be carried forward. This is the
-  // safe "full analysis" behaviour for a repository that was replaced.
   let changed = matrix_spread_changes(19)
   assert_true(changed.length() == 95, msg="95 changed files")
   let (model, report) = matrix_run(baseline, changed)
@@ -1427,10 +1334,6 @@ test "replaced history: when every recorded dependency changed all pages are re-
 
 ///|
 test "recorded source commit is provenance, not an ancestry gate" {
-  // A state written from a force-pushed / replaced history may name a commit
-  // that no longer exists or is not an ancestor. The update decides from the
-  // manifest and fingerprints, so the recorded commit identity must not block
-  // (or wrongly force) a regeneration.
   let baseline = matrix_baseline(matrix_git([]))
   let provenance : Array[@usecases.IncrementalPageProvenance] = []
   for prov in provenance_from_plan(baseline, "h-generated", "h-generated") {
@@ -1458,20 +1361,8 @@ test "recorded source commit is provenance, not an ancestry gate" {
   assert_page_set(regenerated_ids(report), ["packages/a"], "commit-agnostic")
   assert_outcomes_match_plan(report, 5)
 }
-// ---------------------------------------------------------------------------
-// Task-6: manual-edit preserve / pending matrix (architecture section 6.2 rule 5/6)
-// ---------------------------------------------------------------------------
-//
-// A page whose on-disk content differs from its last generated hash is a manual
-// edit: it is preserved, recorded as pending_regeneration and reported for
-// review unless --force is given. The protection must win even when the same
-// page also becomes dependency-invalidated by a code change, and a pending
-// preserved page must be re-evaluated on every following run instead of being
-// skipped because the global commit advanced.
 
 ///|
-/// Provenance from a baseline dry-run where exactly one page was manually
-/// edited (its observed on-disk hash differs from the generated hash).
 fn provenance_with_manual_edit(
   report : @usecases.GenerateReport,
   page_id : String,
@@ -1498,8 +1389,6 @@ fn provenance_with_manual_edit(
 }
 
 ///|
-/// Provenance from a finished incremental report (the same projection the api
-/// state bridge records): used to run the "next update" against that state.
 fn provenance_from_outcomes(
   report : @usecases.IncrementalUpdateReport,
 ) -> Array[@usecases.IncrementalPageProvenance] {
@@ -1521,9 +1410,6 @@ fn provenance_from_outcomes(
 }
 
 ///|
-/// The two-package fixture with both source bodies parameterized: the manual-edit
-/// matrix keeps the edited page unchanged while a `packages/b` change gives the
-/// run real work to do.
 fn inc_git_ab(a_content : String, b_content : String) -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
@@ -1571,7 +1457,6 @@ test "manual-edit matrix: preserve wins over a same-page code change and --force
     "manual-edit baseline",
   )
   let provenance = provenance_with_manual_edit(prev, "packages/a")
-  // The same page's dependency also changed: the protection must still win.
   let edited_services = inc_services(inc_git("export const a = 9;\n"), [])
   let options = @usecases.IncrementalUpdateOptions::make(
     base_options(),
@@ -1611,9 +1496,7 @@ test "manual-edit matrix: preserve wins over a same-page code change and --force
     manual.status_token == "pending",
     msg="a preserved manual edit is recorded as pending_regeneration",
   )
-  // The unrelated page is untouched.
   assert_page_set(report.preserved, ["packages/b"], "unrelated page preserved")
-  // --force overwrites the manual edit on the same changed dependency.
   let forced_services = inc_services(inc_git("export const a = 9;\n"), [
     model_resp("# A\n\nforced body"),
   ])
@@ -1651,7 +1534,6 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     "pending baseline",
   )
   let provenance = provenance_with_manual_edit(prev, "packages/a")
-  // Run 1: a manual edit on package a plus a real change on package b.
   let services1 = inc_services(
     inc_git_ab("export const a = 1;\n", "export const b = 3;\n"),
     [model_resp("# B\n\nnew body")],
@@ -1676,8 +1558,6 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     ["packages/a"],
     "first manual preserved",
   )
-  // Run 2: nothing changed on disk, but the preserved page is still pending; it
-  // must be re-evaluated (and still preserved) rather than skipped.
   let services2 = inc_services(
     inc_git_ab("export const a = 1;\n", "export const b = 3;\n"),
     [],
@@ -1710,7 +1590,6 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
     !second.no_change,
     msg="an unresolved pending page is not no_change",
   )
-  // Run 3: --force resolves it.
   let services3 = inc_services(
     inc_git_ab("export const a = 1;\n", "export const b = 3;\n"),
     [model_resp("# A\n\nresolved")],
@@ -1744,13 +1623,7 @@ test "manual-edit matrix: a pending preserved page is re-evaluated on the next r
   )
 }
 
-// ---------------------------------------------------------------------------
-// M4-13: a failing compare hint degrades to a warning, never a fatal error
-// ---------------------------------------------------------------------------
-
 ///|
-/// A GitAccess wrapper whose `compare` always fails, delegating every other
-/// method to the inner fake. Models a broken optional hint provider.
 struct CompareFailingGit {
   inner : @spi.FakeGitAccess
 }

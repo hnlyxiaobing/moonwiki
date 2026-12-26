@@ -1,28 +1,3 @@
-// Test-only PageJson adapter for the app legacy fixtures (ADR-010 §B test
-// migration). This file lives ONLY in the blackbox test target (suffix
-// `_test.mbt`): it never compiles into product code and never changes the
-// production protocol.
-//
-// Purpose:
-//   * The retired Markdown fixture protocol is gone: generate/update only
-//     publish strict PageIr JSON rendered by the system template, then audited
-//     by `validate_rendered_citations`.
-//   * `CompatModel` wraps a scripted response queue and converts plain
-//     Markdown script bodies into contract-compliant PageIr JSON grounded in
-//     the evidence ids actually offered by that request prompt. Script bodies
-//     that already start with `{` (JSON fixtures, forged/malformed JSON cases)
-//     pass through untouched, so gate/withhold tests keep their exact shape.
-//   * `LegacyBlocksModel` / `LegacyMermaidModel` build PageJson pages with
-//     explicit model-supplied blocks so the security/audit tests can inject
-//     unsafe text, raw anchors or Mermaid sources while still satisfying the
-//     page contract.
-//
-// The adapter is deterministic and offline: no clock, RNG, network or file IO.
-
-// ---------------------------------------------------------------------------
-// JSON string escaping
-// ---------------------------------------------------------------------------
-
 ///|
 fn legacy_hex2(code : Int32) -> String {
   let digits : Array[String] = [
@@ -32,9 +7,6 @@ fn legacy_hex2(code : Int32) -> String {
 }
 
 ///|
-/// Escape one string for a JSON string literal. Control characters below 0x20
-/// are emitted as `\u00XX` (NUL stays `\u0000`) so the strict PageIr parser
-/// still sees and rejects them instead of silently laundering control text.
 fn legacy_json_escape(s : String) -> String {
   let mut out = ""
   for c in s {
@@ -58,12 +30,7 @@ fn legacy_json_escape(s : String) -> String {
   out
 }
 
-// ---------------------------------------------------------------------------
-// Request prompt inspection
-// ---------------------------------------------------------------------------
-
 ///|
-/// The user message of a request (empty when the request has no user message).
 fn legacy_prompt_user(request : @spi.ModelRequest) -> String {
   if request.messages().length() >= 2 {
     request.messages()[1].content()
@@ -73,8 +40,6 @@ fn legacy_prompt_user(request : @spi.ModelRequest) -> String {
 }
 
 ///|
-/// Extract distinct `(path, first evidence id)` bindings from the fenced
-/// evidence headers in a rendered user prompt, preserving prompt order.
 fn legacy_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -110,7 +75,6 @@ fn legacy_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// The package root named by the request prompt ("" for the repository root).
 fn legacy_prompt_package_root(user : String) -> String {
   let prefix = "Generate the wiki page for package: "
   if !user.has_prefix(prefix) {
@@ -125,8 +89,6 @@ fn legacy_prompt_package_root(user : String) -> String {
 }
 
 ///|
-/// Document kind for one request: repository root -> Overview, an Architecture
-/// page kind -> Architecture, everything else -> Module (mirrors core:plan).
 fn legacy_prompt_doc_kind(user : String) -> String {
   let root = legacy_prompt_package_root(user)
   if root.length() == 0 {
@@ -153,9 +115,6 @@ fn legacy_required_sections(doc_kind : String) -> Array[String] {
 }
 
 ///|
-/// Padding beyond the DocKind minimum (Overview 1500 / Architecture 8000 /
-/// Module 4000) so a converted page clears the contract length check with
-/// margin even after placeholders/citation text are accounted for.
 fn legacy_padding_chars(doc_kind : String) -> Int32 {
   if doc_kind == "overview" {
     1700
@@ -177,10 +136,6 @@ fn legacy_default_title(user : String) -> String {
     root
   }
 }
-
-// ---------------------------------------------------------------------------
-// PageIr JSON block builders
-// ---------------------------------------------------------------------------
 
 ///|
 fn legacy_block_heading(level : Int32, text : String) -> String {
@@ -238,15 +193,7 @@ fn legacy_block_code(
   "]}"
 }
 
-// ---------------------------------------------------------------------------
-// Contract-compliant PageJson builder
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build a strict PageIr JSON page for `user` with `intro_blocks` placed at
-/// the start of the first required section, fact claims citing every distinct
-/// evidence binding, a short paragraph per remaining required section and
-/// contract padding in the last required section. The H1 is `title`.
 fn legacy_json_page_build(
   user : String,
   title : String,
@@ -290,8 +237,6 @@ fn legacy_json_page_build(
     } else {
       blocks.push(legacy_block_paragraph(section + "相关说明。"))
     }
-    // ADR-012 §D: every required section needs real content, so the padding
-    // is spread across all sections instead of concentrating in the last one.
     if per_section_pad > 0 {
       blocks.push(legacy_block_paragraph("x".repeat(per_section_pad)))
     }
@@ -321,8 +266,6 @@ fn legacy_json_page_build(
 }
 
 ///|
-/// Build a contract-compliant PageJson page with explicit model blocks in the
-/// first required section (and claims citing every available evidence binding).
 fn legacy_json_page_with_blocks(
   user : String,
   blocks : Array[String],
@@ -331,15 +274,6 @@ fn legacy_json_page_with_blocks(
 }
 
 ///|
-/// Convert a legacy Markdown script body into a contract-compliant PageJson
-/// page for `user`. JSON bodies (trimmed prefix `{`) are returned untouched
-/// so malformed/forged JSON fixture cases keep their exact payload.
-///
-/// The first `# ` heading becomes the H1; every non-heading non-empty line is
-/// preserved as a paragraph at the start of the first required section (so
-/// security/audit fixtures can inject model prose, which ADR-018 synthesis
-/// summaries never read); evidence bindings become fact claims; the rest of
-/// the skeleton is filled deterministically.
 fn legacy_json_page_from_markdown(user : String, markdown : String) -> String {
   let trimmed = markdown.trim().to_owned()
   if trimmed.has_prefix("{") {
@@ -373,14 +307,7 @@ fn legacy_json_page_from_markdown(user : String, markdown : String) -> String {
   legacy_json_page_build(user, title, intro)
 }
 
-// ---------------------------------------------------------------------------
-// CompatModel: legacy Markdown script queue converted to PageJson
-// ---------------------------------------------------------------------------
-
 ///|
-/// Offline provider mirroring `RecordingModelProvider` semantics (script queue,
-/// recorded requests, explicit script-exhausted failure) while converting
-/// non-JSON scripted bodies into contract-compliant PageJson for the request.
 struct CompatModel {
   caps : @spi.ModelCapabilities
   scripted : Array[@spi.ModelResponse]
@@ -461,10 +388,6 @@ impl @spi.ModelProvider for CompatModel with fn[T : @spi.CancellationToken] comp
   )
 }
 
-// ---------------------------------------------------------------------------
-// Explicit-block providers for security / audit / Mermaid migrations
-// ---------------------------------------------------------------------------
-
 ///|
 fn legacy_model_response(body : String) -> @spi.ModelResponse {
   let usage = match @spi.Usage::make(100, 50, 150) {
@@ -475,9 +398,6 @@ fn legacy_model_response(body : String) -> @spi.ModelResponse {
 }
 
 ///|
-/// Provider returning a PageJson page whose first required section carries the
-/// supplied explicit blocks. With `first_only`, later calls receive a clean
-/// contract-compliant page (used to leave a clean sibling for partial reports).
 struct LegacyBlocksModel {
   caps : @spi.ModelCapabilities
   blocks : Array[String]
@@ -543,8 +463,6 @@ impl @spi.ModelProvider for LegacyBlocksModel with fn[
   }
   let user = legacy_prompt_user(request)
   self.recorded.push(request)
-  // ADR-022: first_only keeps the supplied blocks for the first page across
-  // adaptive correction retries; later pages stay clean.
   let key = test_page_key(user)
   if self.first_key[0].length() == 0 {
     self.first_key[0] = key
@@ -560,10 +478,6 @@ impl @spi.ModelProvider for LegacyBlocksModel with fn[
 }
 
 ///|
-/// Provider returning a PageJson page whose first required section carries one
-/// Mermaid block built from `source` and the first evidence binding of the
-/// request. Covers both recovery/degradation of invalid sources and
-/// deterministic rendering of valid sources.
 struct LegacyMermaidModel {
   caps : @spi.ModelCapabilities
   source : String

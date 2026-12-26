@@ -1,34 +1,10 @@
-// ADR-022 adaptive per-page generation recovery shared by generate, update and
-// incremental update. Each adaptive round still goes through the existing
-// provider-retry helper (fresh reserve/settle per attempt); this layer only
-// decides whether a bounded second/third request can recover a truncation or
-// an invalid/blocked output.
-//
-// Bounded policy: at most 3 adaptive rounds per page (ADR-022/059).
-//   1. initial request (contract-driven budget; compact prompt when the
-//      available output room is below the contract target);
-//   2. on FinishReason::Length: escalate once only when a declared provider
-//      limit is higher than the current request and no explicit override is
-//      active; otherwise compact retry; on malformed/invalid/blocked output:
-//      a targeted correction retry (fixed instructions/codes only);
-//   3. remaining adaptive round: compact retry after an escalated truncation,
-//      or a second targeted correction retry (at most two repairs within the
-//      three-round budget) before withholding the page.
-// All returned response usage is accumulated so the caller's totals include
-// every adaptive attempt; unknown-usage attempts still flow through the ledger.
-
 ///|
 priv enum PageRunOutcome {
   PageAccepted(ProcessedPage)
-  /// Hybrid page published from deterministic base + accepted slots while one
-  /// or more slots fell back to deterministic content (fallback slot ids, fixed
-  /// reason tag).
   PageSlotFallback(ProcessedPage, Array[String], String)
   PageWithheld(String, ProcessedPage?)
   PageCancelled
   PageBudgetExhausted(String)
-  /// Model failure message + coarse infrastructure failure category (used by
-  /// the run-level circuit breaker; "other" for non-infrastructure failures).
   PageModelFailed(String, String)
 }
 
@@ -37,12 +13,7 @@ priv struct PageRunResult {
   outcome : PageRunOutcome
   input_tokens : Int64
   output_tokens : Int64
-  /// Number of deterministic-compiler blocks contained in the accepted page
-  /// (0 for pure model pages). Used only for the additive report generation
-  /// ratio (ADR-033 Phase 4).
   deterministic_blocks : Int32
-  /// Number of model-authored (hybrid slot) blocks contained in the accepted
-  /// page (0 for deterministic/fallback pages).
   model_blocks : Int32
 }
 
@@ -62,8 +33,6 @@ fn PageRunResult::make(
 }
 
 ///|
-/// Build a result that records the deterministic/model block counts of the
-/// accepted page (hybrid/deterministic paths).
 fn PageRunResult::make_with_blocks(
   outcome : PageRunOutcome,
   input_tokens : Int64,
@@ -107,10 +76,6 @@ fn[P : @spi.ProgressSink] emit_adaptive_retry_event(
 }
 
 ///|
-/// Targeted correction instruction for an adaptive repair retry (ADR-022; at
-/// most two repairs within the three-round budget, ADR-059). `diagnostic` is
-/// the content-free parse diagnostic code from ADR-024; it never contains
-/// model text.
 fn repair_instruction_for(reason : String, diagnostic : String?) -> String {
   if reason == "malformed-json" {
     match diagnostic {
@@ -318,11 +283,6 @@ fn[
             None => false
           }
           if reasoning_dominated {
-            // ADR-043/050: reasoning budget exhaustion (reasoning_tokens >= 50%
-            // of output budget with finish=length), NOT visible-body
-            // overlength. Escalate headroom once, else at most one
-            // reasoning-budget guidance retry that never switches a full
-            // budget into compact mode or emits blind "shorten prose".
             let cap = if provider_max > 0 &&
               provider_max < @document.PAGE_OUTPUT_TOKENS_MAX {
               provider_max
@@ -450,9 +410,6 @@ fn[
               output_tokens < budget_plan.required_tokens() ||
               body_overlength_confirmed
             ) {
-            // Compact retry at unchanged budget only when the budget itself
-            // is compact or visible-body overlength is positively measured
-            // (low reasoning share). Never blind on a full budget (ADR-050).
             compact_retried = true
             compact = true
             fallback_reason = Some("truncated-output")

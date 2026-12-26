@@ -1,9 +1,4 @@
-// ADR-023 planning orchestration shared by generate / update / incremental
-// update. It is the only place that calls the editorial planner model; every
-// structural decision, validation and expansion stays in core:plan.
-
 ///|
-/// Result of the planning phase for one use-case run.
 priv struct PlanningOutcome {
   plan_result : @plan.PlanResult
   editorial_plan : @plan.EditorialPlan?
@@ -13,7 +8,6 @@ priv struct PlanningOutcome {
 }
 
 ///|
-/// Emit one deterministic `plan.decision` progress event (editorial mode only).
 fn[P : @spi.ProgressSink] emit_planning_decision(
   progress : P,
   run_id : String,
@@ -52,7 +46,6 @@ fn[P : @spi.ProgressSink] emit_planning_decision(
 }
 
 ///|
-/// Count decisions of one editorial plan relative to the full candidate set.
 fn plan_counts_of(
   plan : @plan.EditorialPlan,
   candidate_count : Int32,
@@ -72,8 +65,6 @@ fn plan_counts_of(
 }
 
 ///|
-/// Build one validated reporting summary. Returns `None` only if the summary
-/// itself violates the reporting contract (defensive; never expected).
 fn planning_summary_of(
   outcome : String,
   prompt_version : String,
@@ -102,7 +93,6 @@ fn planning_summary_of(
 }
 
 ///|
-/// Construct the single strict-JSON planning request.
 fn build_editorial_request(
   options : GenerateOptions,
   visible_units : Array[@plan.EditorialUnit],
@@ -144,17 +134,6 @@ fn build_editorial_request(
 }
 
 ///|
-/// Shared planning entry point (ADR-023).
-///
-/// * `deterministic`: historical `core:plan::plan` behaviour, zero extra model
-///   calls and no editorial summary (existing report bytes unchanged).
-/// * `llm`: reuse a matching persisted plan when offered; otherwise call the
-///   planner once (when `allow_model_call` is true), validate/normalise the
-///   response in core and expand it with `plan_with_editorial`. Any failure
-///   falls back to the deterministic plan with an explicit warning; only
-///   cancellation aborts the run. The planning call is budget-reserved and
-///   settled like every other model attempt and its token usage is returned
-///   for the run's totals/report.
 fn[
   G,
   M : @spi.ModelProvider,
@@ -216,7 +195,6 @@ fn[
         options.price_per_1k,
       )
       let structure_key = @plan.editorial_structure_key(plan_input)
-      // Reuse a matching persisted plan before considering any model call.
       let reusable : @plan.EditorialPlan? = match
         options.previous_editorial_plan {
         Some(previous) =>
@@ -283,8 +261,6 @@ fn[
           })
         }
         None => {
-          // No model call allowed (dry-run / no-change) or nothing to select:
-          // deterministic expansion without spending budget.
           if !allow_model_call || units.length() == 0 {
             let reason = if units.length() == 0 {
               "no-candidate-units"
@@ -341,7 +317,6 @@ fn[
               output_tokens: 0L,
             })
           }
-          // Bounded model call with deterministic fallback.
           let caps = services.model.capabilities()
           let output_tokens = @plan.editorial_plan_output_tokens(
             caps.max_output_tokens,
@@ -378,7 +353,6 @@ fn[
                     _ => fallback_reason = Some("request-error")
                   }
                 Ok(request) => {
-                  // Conservative worst-case reservation for the planning call.
                   let mut prompt_chars = 0
                   for message in request.messages() {
                     prompt_chars = prompt_chars + message.content().length()

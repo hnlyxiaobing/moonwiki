@@ -1,21 +1,4 @@
-// Blackbox L0 tests for provider retry / budget-per-attempt / cancellation
-// between retries (task-9). Offline only: a scripted `ModelProvider` plays a
-// fixed sequence of successes / frozen provider-failure encodings, and the
-// injected sleeper records every backoff delay instead of sleeping.
-//
-// The failure literals below are the frozen task-1 wire syntax
-// `"<class>|<http_status>|<retry_after_ms>|<detail>"`; `app` never imports
-// `platform`, so these literals are the cross-package contract lock.
-
-// ---------------------------------------------------------------------------
-// Scripted provider + fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// A `ModelProvider` that plays a fixed script of `Result`s (one per attempt)
-/// and records every request it receives. A script exhaustion maps to the
-/// non-retryable `SpiError::ScriptExhausted` so a test cannot silently retry
-/// into a missing script entry.
 struct ScriptedModelProvider {
   caps : @spi.ModelCapabilities
   script : Array[Result[@spi.ModelResponse, @spi.SpiError]]
@@ -58,10 +41,6 @@ impl @spi.ModelProvider for ScriptedModelProvider with fn[
   if i >= self.script.length() {
     return Err(@spi.SpiError::ScriptExhausted("scripted provider exhausted"))
   }
-  // ADR-010 §B: fixture bodies are written as legacy Markdown; convert them
-  // into contract-compliant PageJson for the request (JSON bodies pass
-  // through untouched). Usage/finish metadata stays byte-identical so the
-  // retry/budget accounting assertions remain exact.
   match self.script[i] {
     Ok(resp) => {
       let raw = resp.text()
@@ -89,7 +68,6 @@ impl @spi.ModelProvider for ScriptedModelProvider with fn[
 }
 
 ///|
-/// A frozen provider failure wrapped in the expected `Result` shape.
 fn provider_fail(
   class_token : String,
   status : Int32,
@@ -110,13 +88,11 @@ fn provider_fail(
 }
 
 ///|
-/// A successful scripted completion (deterministic 150 total tokens).
 fn provider_ok(text : String) -> Result[@spi.ModelResponse, @spi.SpiError] {
   Ok(model_resp(text))
 }
 
 ///|
-/// Count the recorded progress events with the given kind.
 fn event_count_of_kind(
   sink : @spi.RecordingProgressSink,
   kind : String,
@@ -131,7 +107,6 @@ fn event_count_of_kind(
 }
 
 ///|
-/// Concatenate the `Text` payloads of every event with `kind` (diagnostics).
 fn event_text_of_kind(
   sink : @spi.RecordingProgressSink,
   kind : String,
@@ -149,7 +124,6 @@ fn event_text_of_kind(
 }
 
 ///|
-/// True when any warning starts with `prefix` (budget warnings etc.).
 fn has_warning_like(warnings : Array[String], prefix : String) -> Bool {
   for w in warnings {
     if w.has_prefix(prefix) {
@@ -158,10 +132,6 @@ fn has_warning_like(warnings : Array[String], prefix : String) -> Bool {
   }
   false
 }
-
-// ---------------------------------------------------------------------------
-// Retry classification end-to-end
-// ---------------------------------------------------------------------------
 
 ///|
 test "429 retries once then succeeds with a fresh reserve per attempt" {
@@ -188,11 +158,8 @@ test "429 retries once then succeeds with a fresh reserve per attempt" {
     ),
     "retry-then-success",
   )
-  // One failed attempt + one retried success + one clean second page.
   assert_true(model.requests.length() == 3, msg="attempt count includes retry")
   assert_true(report.accepted_count() == 2, msg="both pages produced")
-  // Every attempt settles/cancels its own reserve: only the two successes
-  // commit tokens (the failed attempt released its reservation).
   assert_true(
     report.committed_tokens == 300L,
     msg="retry attempt must not leak or double-count tokens: " +
@@ -210,7 +177,6 @@ test "429 retries once then succeeds with a fresh reserve per attempt" {
     retry_text.has_suffix("class=retryable_rate_limit;"),
     msg="retry event carries the frozen class token: " + retry_text,
   )
-  // Settled spend no longer blocks the state commit (ICR app:runner@v1 fix).
   assert_true(
     report.publish_phase == @runner.PublishPhase::StateCommitted,
     msg="retried clean run reaches StateCommitted",
@@ -288,9 +254,6 @@ test "Retry-After is honoured precisely through the injected sleeper" {
     model.requests.length() >= 1,
     msg="the first attempt request is recorded",
   )
-  // The delay is deterministic: recompute the policy value from the recorded
-  // request id + attempt and compare exactly, so the sleeper contract is
-  // pinned (no wall clock, no RNG).
   let policy = @runner.RetryPolicy::default()
   let expected = policy.delay_ms(1, 2000L, model.requests[0].request_id())
   assert_true(
@@ -328,8 +291,6 @@ test "401 fatal_auth is never retried (zero retries)" {
     ),
     "fatal auth",
   )
-  // The fatal page fails without a retry; the independent second page still
-  // succeeds, so the run is partial but can still publish its artifact.
   assert_true(
     model.requests.length() == 2,
     msg="fatal_auth must not be retried, calls=" +
@@ -357,10 +318,6 @@ test "401 fatal_auth is never retried (zero retries)" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Attempt limits, cancellation between retries, budget exhaustion
-// ---------------------------------------------------------------------------
-
 ///|
 test "retryable failures stop at max_attempts and report the failure" {
   let git = must_spi(@spi.FakeGitAccess::default(), "git")
@@ -387,8 +344,6 @@ test "retryable failures stop at max_attempts and report the failure" {
     ),
     "max attempts",
   )
-  // Default policy = 3 attempts: 3 failed calls for page 1, then the
-  // independent page 2 still runs (1 call).
   assert_true(
     model.requests.length() == 4,
     msg="attempts stop at max_attempts, calls=" +
@@ -408,8 +363,6 @@ test "retryable failures stop at max_attempts and report the failure" {
     msg="the page degrades to a placeholder",
   )
   assert_true(report.accepted_count() == 1, msg="the independent page succeeds")
-  // No reserve leak: the failed attempts settled nothing and page 2 settled its
-  // 150 tokens; a pending reserve would have blocked the state commit.
   assert_true(report.committed_tokens == 150L, msg="only the success settled")
   assert_true(
     report.publish_phase == @runner.PublishPhase::StateCommitted,
@@ -440,8 +393,6 @@ test "cancellation between retries stops the run and releases the reserve" {
     @usecases.generate(services, base_options(), token),
     "cancel between retries",
   )
-  // Page 1 succeeds; page 2's first attempt fails retryably, then the injected
-  // sleeper cancels the token, so the retry is never issued.
   assert_true(
     model.requests.length() == 2,
     msg="no attempt after cancellation, calls=" +
@@ -456,8 +407,6 @@ test "cancellation between retries stops the run and releases the reserve" {
   )
   assert_true(report.partial, msg="cancelled run is partial")
   assert_true(report.accepted_count() == 1, msg="page 1 was published")
-  // The cancelled page's reservation was released by model_attempt; page 1's
-  // settled spend does not block the commit (ICR fix), proving pending == 0.
   assert_true(
     report.publish_phase == @runner.PublishPhase::StateCommitted,
     msg="no pending reserve leaked by the cancelled retry",
@@ -481,10 +430,6 @@ test "budget exhaustion is not retried and fails gracefully" {
       delays.push(ms)
     },
   )
-  // Cap allows page 1's request-level reserve(s) (ADR-037: ~3161 tokens for
-  // the fixture prompt + 500 output + safety); after its 150-token settle the
-  // next page's reserve (150 + 3161 > 3300) no longer fits, so the runner
-  // fails that page WITHOUT asking the model and without any backoff retry.
   let opts = with_budget(base_options(), @runner.BudgetCaps::make(3300L, 0L))
   let report = must(
     @usecases.generate(services, opts, @spi.FakeCancellationToken::make()),
@@ -511,10 +456,6 @@ test "budget exhaustion is not retried and fails gracefully" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Embedding / SPEC-6 and Services sleeper seam
-// ---------------------------------------------------------------------------
-
 ///|
 test "Services::with_sleeper injects the delay and default is a no-op" {
   let git = must_spi(@spi.FakeGitAccess::default(), "git")
@@ -531,8 +472,6 @@ test "Services::with_sleeper injects the delay and default is a no-op" {
   services.sleep(1234L)
   assert_true(captured.length() == 1, msg="sleeper invoked once")
   assert_true(captured[0] == 1234L, msg="delay passed through unchanged")
-  // The 4-arg `Services::make` keeps the additive constructor contract and must
-  // provide a no-op sleeper (offline tests never block).
   let plain = @usecases.Services::make(git, model, embedding, progress)
   plain.sleep(999L)
   assert_true(
@@ -544,8 +483,6 @@ test "Services::with_sleeper injects the delay and default is a no-op" {
 
 ///|
 test "embedding stays off the model path (SPEC-6: BM25 only, no hybrid claim)" {
-  // This task deliberately adds no embedding call path: generate must issue
-  // zero embedding requests and the report must not claim a hybrid index.
   let git = must_spi(@spi.FakeGitAccess::default(), "git")
   let model = scripted_model([
     provider_ok("# Page A\n\nbody a"),
@@ -567,21 +504,13 @@ test "embedding stays off the model path (SPEC-6: BM25 only, no hybrid claim)" {
     msg="generate issues no embedding request in M2 (BM25 only)",
   )
   assert_true(report.chunks_built > 0, msg="BM25 index built from chunks")
-  // No warning / report text may advertise hybrid retrieval without vectors.
   assert_true(
     !has_warning_like(report.warnings, "hybrid"),
     msg="report warns nothing about hybrid (no vectors exist)",
   )
 }
 
-// ---------------------------------------------------------------------------
-// Progress-sink failure semantics
-// ---------------------------------------------------------------------------
-
 ///|
-/// A test sink that records every event and fails exactly one emit: the
-/// `model.retry` event (located by kind, robust against the event vocabulary
-/// growing). Exercises the §6.1 degradation contract end to end.
 struct FailOnRetrySink {
   events : Array[@spi.RunEvent]
   mut fail_seen : Bool
@@ -607,10 +536,6 @@ impl @spi.ProgressSink for FailOnRetrySink with fn emit(
 
 ///|
 test "retry event sink failure is observable and does not corrupt accounting" {
-  // Existing use-case semantics (§6.1): a progress sink failure is degraded
-  // (never aborts the pipeline). The failure is still observable at the sink
-  // (the sink records the event that failed), and the retry budget
-  // accounting stays exact.
   let git = must_spi(@spi.FakeGitAccess::default(), "git")
   let model = scripted_model([
     provider_fail("retryable_rate_limit", 429, 0, "rate limited"),

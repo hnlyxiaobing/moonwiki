@@ -1,6 +1,3 @@
-// app/runner blackbox tests: pure crash-recovery policy for the durable publish
-// journal (decision table + wire-token contract with the platform layer).
-
 ///|
 fn action_label(action : @runner.RecoveryAction) -> String {
   match action {
@@ -78,8 +75,6 @@ test "unknown journal record kinds are rejected instead of guessed" {
 
 ///|
 test "uncommitted journal milestones always discard the staged work" {
-  // Even with partially applied/verifiable targets, nothing before `committed`
-  // may be rolled forward: the previous version is still the only complete one.
   let cases : Array[@runner.RecoveryEvidence] = [
     evidence(@runner.NoJournal, 4, 0, 0, 0, 0),
     evidence(@runner.NoJournal, 0, 0, 0, 0, 0),
@@ -111,11 +106,8 @@ test "done journal milestone only needs cleanup" {
 ///|
 test "committed journal milestone completes when every target can be applied" {
   let cases : Array[@runner.RecoveryEvidence] = [
-    // Nothing applied yet, all staged content still verifies.
     evidence(@runner.Committed, 4, 0, 4, 0, 0),
-    // Partially applied; the remainder is completable from staging.
     evidence(@runner.Committed, 4, 2, 2, 2, 0),
-    // Everything already applied (crash right before the done record).
     evidence(@runner.Committed, 4, 4, 0, 4, 0),
   ]
   for case in cases {
@@ -155,8 +147,6 @@ test "unknown target content forces a full rebuild" {
 
 ///|
 test "committed transaction without backups or staging forces a full rebuild" {
-  // Two targets were applied but no recovery backup exists; the other two are
-  // neither applied nor staged, so neither roll-forward nor rollback works.
   let case = evidence(@runner.Committed, 4, 2, 0, 0, 0)
   match @runner.plan_recovery(case) {
     @runner.FullRebuild(_) => ()
@@ -167,14 +157,10 @@ test "committed transaction without backups or staging forces a full rebuild" {
 ///|
 test "inconsistent recovery evidence demands a full rebuild" {
   let cases : Array[@runner.RecoveryEvidence] = [
-    // Negative counts.
     evidence(@runner.Committed, -1, 0, 0, 0, 0),
     evidence(@runner.Committed, 4, -1, 0, 0, 0),
-    // More evidence than targets.
     evidence(@runner.Committed, 4, 3, 3, 0, 0),
-    // More restorable targets than applied targets.
     evidence(@runner.Committed, 4, 1, 3, 2, 0),
-    // More unknown targets than targets.
     evidence(@runner.Committed, 4, 0, 0, 0, 9),
   ]
   for case in cases {
@@ -201,10 +187,6 @@ test "recovery decision table is deterministic" {
   assert_true(first == second, msg="same evidence must yield the same action")
 }
 
-// ---------------------------------------------------------------------------
-// Full-rebuild guidance (architecture sections 7.1 / 7.2)
-// ---------------------------------------------------------------------------
-
 ///|
 test "full-rebuild advice carries the reason and the explicit rebuild path" {
   let advice = @runner.full_rebuild_state_advice("targets match neither digest")
@@ -222,9 +204,6 @@ test "full-rebuild advice carries the reason and the explicit rebuild path" {
 
 ///|
 test "full-rebuild advice is only produced for the full-rebuild action" {
-  // The advice complements the pure decision table: recovery only demands a
-  // full rebuild when the evidence is inconsistent or cannot be completed or
-  // restored, so that branch is the only one that needs the state guidance.
   let rebuild = @runner.plan_recovery(
     evidence(@runner.Committed, 4, 2, 0, 0, 0),
   )

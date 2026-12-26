@@ -1,7 +1,3 @@
-// Blackbox L0 tests for model-response cache behavior at the app boundary:
-// hits bypass provider calls and budget billing; warning misses and store
-// conflicts stay warnings without failing the run (architecture §7.3).
-
 ///|
 struct McMemoryCache {
   keys : Array[String]
@@ -93,8 +89,6 @@ test "model cache hit skips provider calls and never bills cached responses twic
       first.committed_tokens.to_string(),
   )
   assert_true(cache.saves[0] == 2, msg="both responses were stored")
-  // Second identical run: the cache is populated, so the provider must not be
-  // called and no tokens may be settled/counted again.
   let model2 = CompatModel::make(model_caps(), [])
   let second = mc_run_generate_with_model(model2, hooks)
   assert_true(

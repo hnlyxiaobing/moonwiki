@@ -1,25 +1,6 @@
-// ADR-029 parent-side opt-in page concurrency.
-//
-// The parent process pre-builds the first adaptive-round request for each
-// eligible `llm` page in a ready chunk, performs cache lookup and budget
-// reservation, then submits the requests as one worker batch. Results are
-// settled/released immediately by the parent (never in the worker) and later
-// consumed in deterministic Plan order by `generate_page_adaptive`. Cache
-// misses/hits and adaptive retry rounds keep the exact serial semantics; the
-// serial path never calls this module.
-
 ///|
-/// First-round outcome pre-fetched by the parent for one Llm page. Ledger
-/// reserve/settle/release_unknown has already been performed by the parent.
 priv enum PrefetchedAttempt {
-  /// Cache hit (zero usage, no provider call, no budget reservation).
   CacheHit(@spi.ModelResponse)
-  /// Provider result (already settled on success or release_unknown on error),
-  /// an optional cache warning-miss diagnostic to surface in page order, and
-  /// the worker-reported `reasoning_tokens` diagnostic for this attempt
-  /// (ADR-043; `None` on error/absent, never reused across indices), plus the
-  /// worker-measured `elapsed_ms` of `provider_complete` (prefetch runs before
-  /// `model.attempt.start` is emitted, so `ts` diff alone would read ~0 ms).
   FirstAttempt(
     Result[@spi.ModelResponse, UseCaseError],
     String?,
@@ -46,9 +27,6 @@ priv struct PendingLlmAttempt {
 }
 
 ///|
-/// Effective ADR-029 worker page concurrency: the CLI clamps explicit values
-/// above 4 to 4; clamping here as well keeps library callers within the same
-/// documented ceiling.
 fn effective_page_concurrency(options : GenerateOptions) -> Int32 {
   let raw = options.concurrency
   if raw < 1 {
@@ -74,10 +52,6 @@ fn[G, M, E, P] page_concurrency_enabled(
 }
 
 ///|
-/// Prefetch one bounded batch of eligible Llm pages. The caller passes at most
-/// `concurrency` candidates belonging to the same deterministic ready chunk;
-/// all reservations are settled/released before returning so cancellation and
-/// errors never leave pending budget behind.
 fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_batch(
   services : Services[G, M, E, P],
   options : GenerateOptions,
@@ -117,8 +91,6 @@ fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_bat
         None,
       ) {
       Ok(value) => value
-      // Build failures are reproduced by the serial adaptive path (no model
-      // call, no reservation) when the page is processed.
       Err(_) => continue
     }
     let mut cache_warning : String? = None
@@ -202,8 +174,6 @@ fn[G, M : @spi.ModelProvider, E, P, C : @spi.CancellationToken] prefetch_llm_bat
     } else if cancel.is_cancelled() {
       Err(@spi.SpiError::Cancelled)
     } else {
-      // No worker result without cancellation: record as an unknown-usage
-      // infrastructure failure, never as a silent zero.
       Err(@spi.SpiError::Provider("fatal_transport|0|0|worker-missing-result"))
     }
     match result {

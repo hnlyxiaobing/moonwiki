@@ -1,7 +1,3 @@
-// L0 tests for ADR-015: deterministic other-modules index generation,
-// zero model calls for the synthetic page, report fields and incremental
-// rebuild behaviour.
-
 ///|
 fn om_options(max_pages : Int32) -> @usecases.GenerateOptions {
   let o = base_options()
@@ -60,8 +56,6 @@ fn om_app_package_files(name : String, readme : String) -> Array[@spi.FakeFile] 
       "packages/" + name + "/src/" + name + "_b.mbt",
       "pub fn " + name + "_b() -> Int { 2 }\n",
     ),
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so two
-    // more source files keep the ADR-017 source-citation ratio above 60%.
     gen_file(
       "packages/" + name + "/src/" + name + "_c.mbt",
       "pub fn " + name + "_c() -> Int { 3 }\n",
@@ -124,8 +118,6 @@ test "ADR-015: generate builds deterministic other-modules index without a model
   let files = om_app_files("Module p5 README summary.\n\nBody for p5.\n", [])
   let options = om_options(4)
   let (report, model) = om_app_generate(files, options)
-  // 3 deep package pages + 1 synthetic index; the model only serves the deep
-  // pages (the synthetic index makes zero model calls).
   assert_true(
     model.requests.length() == 3,
     msg="model calls exclude the other-modules index, got " +
@@ -200,13 +192,10 @@ test "ADR-015: generate builds deterministic other-modules index without a model
     index.evidence_ids.length() >= 2,
     msg="index evidence pool contains the listed package sources",
   )
-  // The rendered audit (already enforced by validation_ok above) rejects bare
-  // evidence ids; rendered citation labels carry the path:line shape instead.
   assert_true(
     index.markdown.contains("packages/p4/README.md:L"),
     msg="index citations resolve to path:line labels",
   )
-  // Report additive fields.
   let mut contraction_warning = false
   for w in report.warnings {
     if w.contains("scope contracted: 2 package(s)") &&
@@ -240,8 +229,6 @@ test "ADR-015: generate builds deterministic other-modules index without a model
     report_json.contains("\"listed\":2"),
     msg="report package_visibility listed count: " + report_json,
   )
-  // Determinism: a second identical run produces the same index bytes and
-  // the same report hash.
   let (again, _model2) = om_app_generate(files, options)
   let mut again_index = ""
   for page in again.pages {
@@ -452,8 +439,6 @@ test "ADR-015: incremental rebuilds the index deterministically when listed inpu
   let provenance = om_incremental_provenance(baseline, options)
   let plan_hash = @usecases.plan_structural_hash(baseline.plan)
 
-  // (1) A listed package's README changed: only the synthetic index depends on
-  // it, so the rebuild is deterministic with zero model calls.
   let changed_readme = "Updated module five README summary.\n\nNew body.\n"
   let changed_files = om_app_files(changed_readme, [])
   let (report1, model1) = om_app_incremental(
@@ -476,9 +461,6 @@ test "ADR-015: incremental rebuilds the index deterministically when listed inpu
     msg="rebuilt index carries the new README summary",
   )
 
-  // (2) The listed set changes (a new package is added): the index is
-  // regenerated deterministically with the new path/command, again with zero
-  // model calls for the index page.
   let extra : Array[@spi.FakeFile] = []
   for
     file in om_app_package_files(

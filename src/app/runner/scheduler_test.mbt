@@ -1,10 +1,3 @@
-// app/runner blackbox tests: Scheduler + SchedulerEventFeed +
-// WorkspaceWriteLock.
-
-// ---------------------------------------------------------------------------
-// Fixtures (mirror core/plan/test_support_test.mbt patterns)
-// ---------------------------------------------------------------------------
-
 ///|
 fn test_entry_for_sched(path : String, size : Int32) -> @model.FileEntry {
   let rp = match @model.RepoPath::parse(path) {
@@ -57,9 +50,6 @@ fn test_graph_for_sched(paths : Array[String]) -> @graph.PackageGraph {
     let file_name = if i == 0 { "main.mbt" } else { "mod.mbt" }
     let file = if p.length() == 0 { "README.md" } else { p + "/" + file_name }
     pairs.push((file, 5000))
-    // A moon.mod manifest at every root produces a manifest-backed node,
-    // including the repository root (""), so the plan carries a root page
-    // and the root-last scheduling rule is actually exercised.
     let manifest = if p.length() == 0 { "moon.mod" } else { p + "/moon.mod" }
     pairs.push((manifest, 100))
     i = i + 1
@@ -94,8 +84,6 @@ fn test_plan_for_sched(package_paths : Array[String]) -> @plan.PlanResult {
 }
 
 ///|
-/// A thick-package plan fixture for the multi-page-per-package scheduler test
-/// (ADR-013): root overview + one split package with four child pages.
 fn test_split_plan_for_sched() -> @plan.PlanResult {
   let entries : Array[(String, Int32)] = [
     ("moon.mod", 30),
@@ -195,7 +183,6 @@ test "Scheduler gives multiple pages of one package unique node ids (ADR-013)" {
     Err(e) => abort("build: " + e.message())
   }
   let steps = sched.steps()
-  // Root + split parent + 4 split children.
   assert_true(plan.included_count() == 6, msg="fixture plans 6 pages")
   assert_true(steps.length() == 6, msg="one step per included page")
   let ids : Array[String] = []
@@ -221,7 +208,6 @@ test "Scheduler gives multiple pages of one package unique node ids (ADR-013)" {
   assert_true(parent_steps == 5, msg="parent + 4 children share package root")
   assert_true(saw_root_id, msg="root page keeps old page: node id")
   assert_true(saw_parent_id, msg="main package page keeps old page:<root> id")
-  // Split children are all ready in parallel; the root waits for all.
   let ready = sched.refresh()
   let mut root_ready = false
   for r in ready {
@@ -260,10 +246,6 @@ test "WorkspaceWriteLock double-acquire is rejected" {
     Err(e) => assert_true(e.kind() == "SchedulerError", msg="error kind")
   }
 }
-
-// ---------------------------------------------------------------------------
-// SchedulerEventFeed
-// ---------------------------------------------------------------------------
 
 ///|
 test "SchedulerEventFeed rejects non-positive capacity" {
@@ -306,10 +288,6 @@ test "SchedulerEventFeed drops oldest on overflow" {
   assert_true(view[0] == "b", msg="b is now oldest (a dropped)")
   assert_true(view[1] == "c", msg="c added")
 }
-
-// ---------------------------------------------------------------------------
-// Scheduler
-// ---------------------------------------------------------------------------
 
 ///|
 test "Scheduler rejects empty run_id" {
@@ -361,8 +339,6 @@ test "Scheduler root page runs last (fan-in from non-root)" {
   assert_true(sched.steps().length() == 2, msg="root + non-root steps")
   let ready = sched.refresh()
   assert_true(ready.length() >= 1, msg="at least one ready")
-  // Root-last: the non-root page is ready first; the root page must wait
-  // until every non-root predecessor is settled.
   let first = ready[0].id()
   assert_true(first != "page:", msg="non-root is first ready, not root")
   for rid in ready {
@@ -382,7 +358,6 @@ test "Scheduler refresh after root predecessors settled unlocks root" {
   let _ = sched.lock().acquire()
   let plan = test_plan_for_sched(["", "pkg/a"])
   let _ = sched.build_from_plan(plan)
-  // Find the non-root step (whose package_root is not empty).
   let mut non_root_id : @runner.NodeId? = None
   for s in sched.steps() {
     if s.package_root().length() > 0 {

@@ -1,14 +1,3 @@
-// Blackbox L0 tests for the M2 facades: validate / search / rebuild_index /
-// validate_config / doctor (app:usecases@v1). All zero-model, zero-network,
-// using the spi Recording/Replay fakes. Shared helpers (must, must_spi,
-// make_services, base_options, must_change, fingerprint_changed_page,
-// prev_via_dry_run) live in generate_test.mbt / update_test.mbt in the same
-// blackbox test package.
-
-// ---------------------------------------------------------------------------
-// validate
-// ---------------------------------------------------------------------------
-
 ///|
 test "validate flags unsafe markdown and degrades without a snapshot" {
   let (git, model, embedding, progress) = make_services()
@@ -48,7 +37,6 @@ test "validate flags unsafe markdown and degrades without a snapshot" {
 }
 
 ///|
-/// One eligible source file for the validate reference fixtures.
 fn val_entry(name : String) -> @model.FileEntry {
   let path = match @model.RepoPath::parse("src/" + name) {
     Ok(p) => p
@@ -71,7 +59,6 @@ fn val_entry(name : String) -> @model.FileEntry {
 }
 
 ///|
-/// A Git snapshot with one eligible file per supplied name.
 fn val_snapshot(names : Array[String]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   for name in names {
@@ -93,7 +80,6 @@ fn val_snapshot(names : Array[String]) -> @model.Snapshot {
 }
 
 ///|
-/// Evidence anchored on `src/<name>` with the matching content hash.
 fn val_evidence(id : String, name : String) -> @model.Evidence {
   let path = match @model.RepoPath::parse("src/" + name) {
     Ok(p) => p
@@ -106,7 +92,6 @@ fn val_evidence(id : String, name : String) -> @model.Evidence {
 }
 
 ///|
-/// PageIr JSON whose single fact claim carries the supplied evidence id.
 fn val_ir_json(evidence_id : String) -> String {
   "{\"schema_version\":1,\"page_id\":\"p1\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"fact text\",\"evidence_ids\":[\"" +
   evidence_id +
@@ -114,8 +99,6 @@ fn val_ir_json(evidence_id : String) -> String {
 }
 
 ///|
-/// P0-2: a snapshot without an evidence pool cannot run reference checks, so
-/// every page must be reported `unverified` instead of silently passing.
 test "validate marks pages unverified when the evidence pool is empty" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
@@ -145,9 +128,6 @@ test "validate marks pages unverified when the evidence pool is empty" {
 }
 
 ///|
-/// P0-2: with a snapshot + evidence + parseable IR, reference validation runs
-/// for real: a fact citing an unknown id is caught, and the result is NOT
-/// unverified.
 test "validate actually runs reference checks with snapshot + evidence + IR" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
@@ -285,10 +265,6 @@ test "validate checks Mermaid blocks and rendered frontmatter shape" {
   assert_true(saw_frontmatter, msg="FrontmatterMissingField merged into report")
 }
 
-// ---------------------------------------------------------------------------
-// search
-// ---------------------------------------------------------------------------
-
 ///|
 test "search builds an index and returns matching hits" {
   let (git, model, embedding, progress) = make_services()
@@ -318,7 +294,6 @@ test "search rejects an empty query and propagates cancellation" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
   let base = base_options()
-  // Empty query -> InvalidInput (before any snapshot work).
   let empty = @usecases.SearchOptions::{
     run_id: "run-search-e",
     source: base.source,
@@ -332,7 +307,6 @@ test "search rejects an empty query and propagates cancellation" {
     Ok(_) => abort("expected InvalidInput for empty query")
     Err(other) => abort("expected InvalidInput, got " + other.kind())
   }
-  // Pre-cancelled token -> Cancelled (fake prepare honors the token).
   let token = @spi.FakeCancellationToken::make()
   token.cancel()
   let ok = @usecases.SearchOptions::{
@@ -352,9 +326,6 @@ test "search rejects an empty query and propagates cancellation" {
 }
 
 ///|
-/// Re-chunk all eligible fixture files through the same public retrieval input
-/// used by the search pipeline and serialize them as a prebuilt BM25 store
-/// (`manifest.json`/`docs.jsonl`/`postings.jsonl`, ADR-020).
 fn search_prebuilt_files_for(
   git : @spi.FakeGitAccess,
   source : @spi.Source,
@@ -414,8 +385,6 @@ fn search_prebuilt_files_for(
 }
 
 ///|
-/// Replace the first occurrence of `needle` in `text` with `replacement`; used
-/// only to corrupt a prebuilt store fixture deterministically.
 fn search_replace_once(
   text : String,
   needle : String,
@@ -492,7 +461,6 @@ test "search with prebuilt index matches memory rebuild without source reads" {
     assert_eq(p.snippet, m.snippet)
     i = i + 1
   }
-  // Additive hit fields are populated and the snippet is single-line bounded.
   let hit = memory.hits[0]
   assert_true(hit.id.length() > 0, msg="hit id present")
   assert_true(hit.content_hash.length() > 0, msg="hit content_hash present")
@@ -553,7 +521,6 @@ test "search falls back to memory with a fixed warning on corrupt or missing pre
     "prebuilt index unavailable or incompatible; rebuilt from source",
   )
   assert_eq(report.hits.length(), memory.hits.length())
-  // Missing files (empty list) take the same fallback path with a warning.
   let missing_opts = @usecases.SearchOptions::{
     run_id: "run-search-missing",
     source: base.source,
@@ -605,7 +572,6 @@ test "search matches CJK queries with the default token policy (ADR-020)" {
   assert_eq(report.index_source, "memory")
   assert_true(report.hits.length() >= 1, msg="CJK query hits the Chinese doc")
   assert_eq(report.hits[0].path, "docs/zh.md")
-  // The same query against the prebuilt store yields the same top hit.
   let prebuilt_files = search_prebuilt_files_for(
     git,
     base.source,
@@ -637,7 +603,6 @@ test "search hit snippet is deterministically truncated without splitting surrog
     long_line = long_line + "alpha "
     i = i + 1
   }
-  // Emoji (non-BMP surrogate pairs) straddle the 157-code-point cut point.
   let mut j = 0
   while j < 12 {
     long_line = long_line + "😀"
@@ -675,10 +640,6 @@ test "search hit snippet is deterministically truncated without splitting surrog
   assert_true(first.hits[0].text.length() > 160, msg="raw text stays complete")
 }
 
-// ---------------------------------------------------------------------------
-// rebuild_index
-// ---------------------------------------------------------------------------
-
 ///|
 test "rebuild_index chunks the snapshot and surfaces completeness" {
   let (git, model, embedding, progress) = make_services()
@@ -707,17 +668,12 @@ test "rebuild_index chunks the snapshot and surfaces completeness" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// validate_config
-// ---------------------------------------------------------------------------
-
 ///|
 test "validate_config rejects forbidden keys in repo config and allows user" {
   let (git, model, embedding, progress) = make_services()
   let services = @usecases.Services::make(git, model, embedding, progress)
   let token = @spi.FakeCancellationToken::make()
 
-  // Clean repo -> ok.
   let clean_repo = @usecases.RepoConfigView::{
     source: "repo",
     present_keys: ["model", "language"],
@@ -737,7 +693,6 @@ test "validate_config rejects forbidden keys in repo config and allows user" {
     msg="no violations for clean repo",
   )
 
-  // Repo with base_url -> violation; user may carry it.
   let bad_repo = @usecases.RepoConfigView::{
     source: "repo",
     present_keys: ["model", "base_url"],
@@ -765,10 +720,6 @@ test "validate_config rejects forbidden keys in repo config and allows user" {
     msg="violation names base_url",
   )
 }
-
-// ---------------------------------------------------------------------------
-// doctor
-// ---------------------------------------------------------------------------
 
 ///|
 test "doctor reports consistent when previous matches current" {
@@ -808,8 +759,6 @@ test "doctor surfaces drift and missing pages" {
   let target = roots[0]
   let base = base_options()
   let token = @spi.FakeCancellationToken::make()
-  // One drifted page (fingerprint changed) + one missing page (package not in
-  // the current graph).
   let previous_pages = [
     fingerprint_changed_page(target),
     fingerprint_changed_page("definitely-missing-package"),
@@ -847,10 +796,6 @@ test "doctor surfaces drift and missing pages" {
   assert_true(found_missing, msg="missing list contains the unknown package")
 }
 
-// ---------------------------------------------------------------------------
-// task-7: repository config trust-domain scan / value domain / narrowing
-// ---------------------------------------------------------------------------
-
 ///|
 fn config_has(items : Array[String], value : String) -> Bool {
   for item in items {
@@ -863,10 +808,6 @@ fn config_has(items : Array[String], value : String) -> Bool {
 
 ///|
 test "scan_repo_config_keys honours safe keys and drops 5 trust-domain classes" {
-  // The five malicious classes from architecture §9.1 / §9.3:
-  //   1. base_url redirect   2. api_key_env (credential)   3. proxy
-  //   4. pricing     5. hiding a model/provider in a forbidden section; plus an
-  //   unknown key that a repository might try to smuggle in.
   let keys : Array[String] = [
     "project.language", "model.base_url", "model.api_key_env", "network.proxy", "project.pricing",
     "model.provider", "index.mode", "repository.include", "repository.exclude",
@@ -927,7 +868,6 @@ test "classify_config_key separates safe / narrow / forbidden / unknown" {
 
 ///|
 test "validate_config_value enforces safe value domains" {
-  // Accepted values.
   let accepted : Array[(String, String)] = [
     ("project.language", "en"),
     ("project.output", "docs/wiki"),
@@ -951,7 +891,6 @@ test "validate_config_value enforces safe value domains" {
       Err(e) => abort("valid value rejected: " + key + "=" + value + ": " + e)
     }
   }
-  // Rejected values (untrusted repository could otherwise escape the envelope).
   let rejected : Array[(String, String)] = [
     ("project.language", ""),
     ("project.output", "/absolute"),
@@ -976,9 +915,6 @@ test "validate_config_value enforces safe value domains" {
 
 ///|
 test "ADR-014 P-27 safe whitelist admits the three filter switches only" {
-  // The fixed safe whitelist is 13 keys: the 10 pre-existing safe keys plus
-  // the three P-27 filter switches. Every one classifies as "safe" and is
-  // applied by the trust-domain scan; forbidden keys are unchanged.
   let safe : Array[String] = [
     "project.language", "project.output", "project.max_pages", "monorepo.scope",
     "monorepo.allow_partial", "monorepo.max_deep_packages", "quality.require_citations",
@@ -996,8 +932,6 @@ test "ADR-014 P-27 safe whitelist admits the three filter switches only" {
   assert_true(scan.applied.length() == 13, msg="all 13 safe keys applied")
   assert_true(scan.ignored.length() == 0, msg="no safe key ignored")
   assert_true(scan.warnings.length() == 0, msg="no warnings for safe keys")
-  // Forbidden key rules are unchanged, including credential/network/pricing
-  // names under the new filters section.
   let forbidden : Array[String] = [
     "model.base_url", "model.api_key_env", "network.proxy", "project.pricing", "pricing.models",
     "filters.base_url", "filters.api_key_env", "filters.token_env", "filters.proxy",
@@ -1058,10 +992,6 @@ test "narrow_inventory_limits may narrow but never widen the envelope" {
   assert_true(def_files == 50_000, msg="zero = default files")
   assert_true(def_bytes == 1_073_741_824L, msg="zero = default bytes")
 }
-
-// ---------------------------------------------------------------------------
-// task-7: environment diagnosis (mw doctor)
-// ---------------------------------------------------------------------------
 
 ///|
 fn diagnostic_input_ok() -> @usecases.DiagnosticInput {
@@ -1125,7 +1055,6 @@ test "diagnose_environment fails without git or a writable workspace" {
         msg="trust warning names the ignored keys",
       )
     }
-    // Credential checks carry the variable NAME only, never a value.
     if check.name == "credentials" {
       assert_true(
         check.message.contains("OPENAI_API_KEY") ||

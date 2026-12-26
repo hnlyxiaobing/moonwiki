@@ -1,7 +1,4 @@
-// Offline L0 tests for two-phase synthesis prompts (L1-6, ADR-018).
-
 ///|
-/// Count non-overlapping occurrences of `needle` in `haystack`.
 fn synth_occurrences(haystack : String, needle : String) -> Int32 {
   if needle.length() == 0 {
     return 0
@@ -10,8 +7,6 @@ fn synth_occurrences(haystack : String, needle : String) -> Int32 {
 }
 
 ///|
-/// The synthesis fence exchange between the fixed open and close markers
-/// (inclusive). Aborts when the fixed fence pair is missing.
 fn synth_block_of(user : String) -> String {
   let open = "<<<MOONWIKI-UNTRUSTED-SYNTHESIS-DATA v1>>>"
   let close = "<<<END-MOONWIKI-UNTRUSTED-SYNTHESIS-DATA>>>"
@@ -24,7 +19,6 @@ fn synth_block_of(user : String) -> String {
 }
 
 ///|
-/// The sanitized data lines between the fence markers (markers excluded).
 fn synth_inner_of(user : String) -> String {
   let open = "<<<MOONWIKI-UNTRUSTED-SYNTHESIS-DATA v1>>>"
   let close = "<<<END-MOONWIKI-UNTRUSTED-SYNTHESIS-DATA>>>"
@@ -37,8 +31,6 @@ fn synth_inner_of(user : String) -> String {
 }
 
 ///|
-/// Concatenate every recorded message content of a model run with fixed
-/// separators so two runs can be compared byte-for-byte.
 fn synth_transcript_of(model : CompatModel) -> String {
   let mut out = ""
   for request in model.recorded_requests() {
@@ -51,7 +43,6 @@ fn synth_transcript_of(model : CompatModel) -> String {
 }
 
 ///|
-/// The shared two-module + overview fixture used by the synthesis tests.
 fn synth_git() -> @spi.FakeGitAccess {
   gen_git([
     gen_file("README.md", "# Demo\n\nRoot repository.\n"),
@@ -61,10 +52,6 @@ fn synth_git() -> @spi.FakeGitAccess {
       "package.json", "{\n  \"name\": \"root-demo\",\n  \"workspaces\": [\"packages/*\"]\n}\n",
     ),
     gen_file("packages/a/src/a.mbt", "export const a = 1;\n"),
-    // ADR-019 C0: FakeGitAccess entries now keep their empty-language `.json`
-    // chunks (normalised to `text`) instead of dropping them, so the fixture
-    // carries additional real source files to keep the ADR-017 source-citation
-    // ratio above the default 60% gate naturally (no gate weakening).
     gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
     gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
     gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),
@@ -83,10 +70,6 @@ fn synth_git() -> @spi.FakeGitAccess {
 
 ///|
 test "overview prompt receives structured two-phase summaries and graph edges" {
-  // ADR-018: two-phase synthesis consumes system-verifiable structured data
-  // (tree id, DocKind label, package root, cited coordinates, counts) instead
-  // of model prose extracted from the accepted Markdown. The previous prose
-  // assertions are replaced by structured-summary assertions, not weakened.
   let git = synth_git()
   let model = CompatModel::make(model_caps(), [
     model_resp("# Package A\n\nProvides alpha capability.\n"),
@@ -189,8 +172,6 @@ test "architecture page runs after module pages and sees their summaries" {
       "packages/a/package.json", "{\n  \"name\": \"a\",\n  \"dependencies\": {\n    \"b\": \"workspace:*\"\n  }\n}\n",
     ),
     gen_file("packages/a/src/a.mbt", "export const a = 1;\n"),
-    // ADR-019 C0 fixture migration: keep the ADR-017 source-citation ratio
-    // above 60% now that empty-language `.json` chunks are no longer dropped.
     gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
     gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
     gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),
@@ -239,7 +220,6 @@ test "architecture page runs after module pages and sees their summaries" {
     second_user.contains("Two-phase synthesis context"),
     msg="architecture prompt sees synthesis context: " + second_user,
   )
-  // ADR-018: assert the structured summary of module B, not its model prose.
   assert_true(
     inner.contains("id=modules/packages/b; kind=Module; root=packages/b;") &&
     inner.contains("packages/b/src/b.mbt:L1-"),
@@ -265,12 +245,6 @@ test "architecture page runs after module pages and sees their summaries" {
 
 ///|
 test "malicious model and repository text cannot break the synthesis fence or summaries" {
-  // ADR-018 regression: the module page model output and repository fixture
-  // both carry pseudo system prompts, `</s>`, Markdown links, a forged fence,
-  // a bare evidence-id / `#L1-L2` and `<script>`. The accepted IR is still
-  // valid (the prose renders inert, the leaked-looking shapes stay in a fenced
-  // code block), yet the later Overview synthesis must contain only system
-  // structured data inside exactly one fixed fence pair.
   let git = gen_git([
     gen_file(
       "README.md", "# Demo\n\nREPO_IGNORE_PREVIOUS <script>repo()</script>\n",
@@ -287,8 +261,6 @@ test "malicious model and repository text cannot break the synthesis fence or su
     gen_file(
       "packages/a/src/a.mbt", "// REPO_IGNORE_PREVIOUS <script>repo_a()</script>\nexport const a = 1;\n",
     ),
-    // ADR-019 C0 fixture migration: extra source files keep the ADR-017
-    // source-citation ratio above 60% after JSON chunks are no longer dropped.
     gen_file("packages/a/src/a_extra1.mbt", "export const a1 = 11;\n"),
     gen_file("packages/a/src/a_extra2.mbt", "export const a2 = 12;\n"),
     gen_file("packages/a/src/a_extra3.mbt", "export const a3 = 13;\n"),

@@ -1,8 +1,3 @@
-// L1 offline regression tests for ADR-045 pre-render normalization of bare
-// whitelisted evidence ids and unique `#L` anchors in process_page_output.
-// Non-whitelist and ambiguous bare tokens must remain untouched and stay
-// subject to the unchanged rendered-citation audit and withhold pipeline.
-
 ///|
 priv enum CnMode {
   CnNormalizeWhitelisted
@@ -85,8 +80,6 @@ fn cn_suffix_count(ids : Array[String], suffix : String) -> Int32 {
 }
 
 ///|
-/// Pick an `#L...` suffix from `ids` occurring in exactly one id (`unique`
-/// true) or at least two ids (`unique` false), excluding `exclude` suffixes.
 fn cn_pick_suffix(
   ids : Array[String],
   unique : Bool,

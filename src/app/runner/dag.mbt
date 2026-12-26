@@ -1,25 +1,4 @@
 ///|
-/// Deterministic DAG scheduler core.
-///
-/// Design constraints (architecture redlines §并发契约):
-///   * No filesystem, network, clock or randomness. Every DAG with identical
-///     input produces identical node order and identical cancellation state.
-///   * Cancellation is a first-class side input: when a node is cancelled
-///     every descendant is automatically marked cancelled (no waiting for
-///     a downstream task to observe the parent).
-///   * Edges only point from dependency -> dependent (a node may start when
-///     all its dependencies have been *settled* or *cancelled*).
-///   * Kahn's algorithm produces a stable topological order (ties broken by
-///     node id ascending).
-
-// ---------------------------------------------------------------------------
-// NodeId
-// ---------------------------------------------------------------------------
-
-///|
-/// Stable opaque node identifier inside a DAG. Currently just a wrapped
-/// string; the wrapper keeps the type distinct from free-form package paths
-/// or plan step ids.
 #derive(Eq, Debug)
 pub(all) struct NodeId {
   id : String
@@ -43,17 +22,7 @@ pub fn NodeId::id(self : NodeId) -> String {
   self.id
 }
 
-// ---------------------------------------------------------------------------
-// Node
-// ---------------------------------------------------------------------------
-
 ///|
-/// A single DAG node. `id` is unique within one DAG; `payload` is opaque
-/// runtime data (the scheduler will attach a plan step / page spec here).
-/// `cancelled` starts `false`; setting it cancels every descendant.
-///
-/// MoonBit record fields are immutable by default; mutable state lives in
-/// an `Array[Bool]` wrapper so `cancel_node` can flip the flag in place.
 pub struct DAGNode {
   id : NodeId
   payload : String
@@ -86,20 +55,7 @@ pub fn DAGNode::mark_cancelled(self : DAGNode) -> Unit {
   ()
 }
 
-// ---------------------------------------------------------------------------
-// DAG
-// ---------------------------------------------------------------------------
-
 ///|
-/// A deterministic directed-acyclic graph of `DAGNode`s. The scheduler
-/// adds / removes nodes, records edges, and queries ready nodes for
-/// execution.
-///
-/// `nodes` owns every node exactly once; edges are represented as two
-/// maps (predecessors of id, successors of id). The topological order
-/// is recomputed after every structural change.
-///
-/// Mutable state lives in `Array[...]` wrappers.
 pub struct DAG {
   nodes : Array[DAGNode]
   predecessors : Array[Array[NodeId]]
@@ -108,25 +64,21 @@ pub struct DAG {
 }
 
 ///|
-/// Build an empty DAG.
 pub fn DAG::make() -> DAG {
   DAG::{ nodes: [], predecessors: [], successors: [], order: [[]], }
 }
 
 ///|
-/// Number of nodes currently in the graph.
 pub fn DAG::node_count(self : DAG) -> Int32 {
   self.nodes.length()
 }
 
 ///|
-/// Read-only view over all nodes (in add order).
 pub fn DAG::nodes(self : DAG) -> ArrayView[DAGNode] {
   self.nodes.clamped_view()
 }
 
 ///|
-/// Topological order (indices into `nodes`). Exposed for debugging / tests.
 pub fn DAG::topological_order(self : DAG) -> ArrayView[Int32] {
   self.order[0].clamped_view()
 }
@@ -160,8 +112,6 @@ fn successors_of(self : DAG, idx : Int32) -> Array[NodeId] {
 }
 
 ///|
-/// Add a node to the graph. Returns an error if the id already exists.
-/// After every structural change the topological order is re-computed.
 pub fn DAG::add_node(self : DAG, node : DAGNode) -> Result[Unit, RunnerError] {
   match index_of(self, node.id()) {
     Some(_) => return Err(DAGError("duplicate node id: " + node.id().id()))
@@ -175,9 +125,6 @@ pub fn DAG::add_node(self : DAG, node : DAGNode) -> Result[Unit, RunnerError] {
 }
 
 ///|
-/// Add a directed edge `from -> to` (`from` depends on `to`, i.e. `to`
-/// must finish before `from` can start). Both ids must already exist
-/// in the graph, and adding the edge must not create a cycle.
 pub fn DAG::add_edge(
   self : DAG,
   from : NodeId,
@@ -191,11 +138,9 @@ pub fn DAG::add_edge(
     Some(i) => i
     None => return Err(DAGError("unknown edge target id: " + to.id()))
   }
-  // Self-loop = cycle.
   if from_idx == to_idx {
     return Err(DAGError("self-loop edge on node: " + from.id()))
   }
-  // Check duplicate edge.
   let preds = self.predecessors[from_idx]
   for p in preds {
     if p == to {
@@ -207,8 +152,6 @@ pub fn DAG::add_edge(
   match recompute_topological(self) {
     Ok(_) => Ok(())
     Err(e) => {
-      // Roll back the edge we just added (preserve existing state if the
-      // new edge would create a cycle).
       let _ = self.predecessors[from_idx].pop()
       let _ = self.successors[to_idx].pop()
       Err(e)
@@ -217,13 +160,11 @@ pub fn DAG::add_edge(
 }
 
 ///|
-/// Mark a node and every descendant as cancelled. Idempotent.
 pub fn DAG::cancel_node(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
   let idx = match index_of(self, id) {
     Some(i) => i
     None => return Err(DAGError("unknown node id: " + id.id()))
   }
-  // Work stack — we only push/pop from the end so no front-pop needed.
   let stack : Array[Int32] = [idx]
   while stack.length() > 0 {
     let top = stack[stack.length() - 1]
@@ -243,8 +184,6 @@ pub fn DAG::cancel_node(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
 }
 
 ///|
-/// Cancel every node in the DAG (shortcut used when the run-level
-/// `CancellationToken` fires).
 pub fn DAG::cancel_all(self : DAG) -> Unit {
   let mut i = 0
   while i < self.nodes.length() {
@@ -255,14 +194,6 @@ pub fn DAG::cancel_all(self : DAG) -> Unit {
 }
 
 ///|
-/// Return the set of ready node ids. A node is ready when:
-///   * every one of its predecessors is either cancelled or settled
-///     (settled nodes are tracked by marking them cancelled too — both
-///     states mean "this predecessor is no longer blocking"); and
-///   * the node itself is not cancelled.
-///
-/// The returned array is stable: nodes appear in the topological order
-/// that the last `recompute_topological` produced.
 pub fn DAG::ready_nodes(self : DAG) -> Array[NodeId] {
   let result : Array[NodeId] = []
   let mut i = 0
@@ -294,7 +225,6 @@ pub fn DAG::ready_nodes(self : DAG) -> Array[NodeId] {
 }
 
 ///|
-/// True when every node has either finished or been cancelled.
 pub fn DAG::is_complete(self : DAG) -> Bool {
   let mut i = 0
   while i < self.nodes.length() {
@@ -307,8 +237,6 @@ pub fn DAG::is_complete(self : DAG) -> Bool {
 }
 
 ///|
-/// Mark `id` as settled (same representation as cancelled — both mean
-/// "predecessor no longer blocks its descendants").
 pub fn DAG::mark_settled(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
   let idx = match index_of(self, id) {
     Some(i) => i
@@ -317,10 +245,6 @@ pub fn DAG::mark_settled(self : DAG, id : NodeId) -> Result[Unit, RunnerError] {
   self.nodes[idx].mark_cancelled()
   Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Topological sort (Kahn's algorithm, stable by node id)
-// ---------------------------------------------------------------------------
 
 ///|
 fn sort_by_id(self : DAG, ready : Array[Int32]) -> Unit {
@@ -340,7 +264,6 @@ fn sort_by_id(self : DAG, ready : Array[Int32]) -> Unit {
 
 ///|
 fn pop_front(arr : Array[Int32]) -> Int32 {
-  // Shift every element left; O(n) — acceptable for runner sizes (<500).
   let first = arr[0]
   let n = arr.length()
   let mut i = 0
@@ -353,11 +276,6 @@ fn pop_front(arr : Array[Int32]) -> Int32 {
 }
 
 ///|
-/// Recompute the topological order using Kahn's algorithm. Edges are
-/// interpreted as "from depends on to" -> `to` must come before `from`.
-///
-/// Returns `Err(DAGError)` when the graph contains a cycle; in that case
-/// the previous `order` is preserved (the graph is still queryable).
 fn recompute_topological(self : DAG) -> Result[Unit, RunnerError] {
   let n = self.nodes.length()
   let indeg : Array[Int32] = []
@@ -366,7 +284,6 @@ fn recompute_topological(self : DAG) -> Result[Unit, RunnerError] {
     indeg.push(self.predecessors[i].length())
     i = i + 1
   }
-  // Ready pool: indices with indeg 0.
   let ready : Array[Int32] = []
   let mut j = 0
   while j < n {
@@ -380,7 +297,6 @@ fn recompute_topological(self : DAG) -> Result[Unit, RunnerError] {
   while ready.length() > 0 {
     let cur = pop_front(ready)
     out.push(cur)
-    // For each successor of cur, decrement indeg.
     for succ_id in self.successors[cur] {
       match index_of(self, succ_id) {
         Some(si) => {

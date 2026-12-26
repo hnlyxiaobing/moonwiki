@@ -1,23 +1,3 @@
-// Blackbox L0 tests for the app publish gate (WP2, ADR-010 §A/§B/§E/§G).
-//
-// They cover the single publish protocol:
-//   * default PageJson generation renders resolver citations, runs the
-//     rendered-citation audit and reports every validation family as checked;
-//   * an audit failure withholds the page as the placeholder and preserves the
-//     `citation_*` finding under the `references` report category;
-//   * raw Markdown provider output is withheld as `malformed-json`;
-//   * `OutputFormat::Markdown` is rejected at generate / update /
-//     update_incremental entry points before any snapshot or model call;
-//   * the protocol token / fingerprints carry `citation-render@1`, so stale
-//     `page-json@1` and `markdown-fallback@1` state can never be preserved;
-//   * old Markdown output is withheld rather than silently carried forward.
-//
-// Offline only: spi fakes, no network, no real model, no clock.
-
-// ---------------------------------------------------------------------------
-// Fixture helpers (pg_ prefix avoids collisions with other test files)
-// ---------------------------------------------------------------------------
-
 ///|
 fn[T] pg_must(r : Result[T, @usecases.UseCaseError], ctx : String) -> T {
   match r {
@@ -70,9 +50,6 @@ fn pg_repo_files() -> Array[@spi.FakeFile] {
 }
 
 ///|
-/// Two-package repository (no root manifest): two planned pages, each backed
-/// by one `.mbt` evidence chunk. The first package is planned as the
-/// Architecture page (root include reason), the second as a Module page.
 fn pg_two_package_files() -> Array[@spi.FakeFile] {
   [
     pg_file("packages/a/package.json", "{\"name\":\"a\"}\n"),
@@ -184,8 +161,6 @@ fn pg_contract_padding() -> String {
 }
 
 ///|
-/// Extract distinct `(path, first evidence id)` pairs from the fenced evidence
-/// headers in a rendered user prompt, preserving prompt order.
 fn pg_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -270,11 +245,6 @@ fn pg_prompt_package_root(user : String) -> String {
 }
 
 ///|
-/// A complete, contract-clean Overview PageIr in strict JSON. It cites five
-/// distinct sources found in the request prompt (claims for id0/id4/id3, a
-/// code block for id1 and a list block for id2). `leak` inserts a bare
-/// `#L1` anchor into a required-section paragraph so the rendered-citation
-/// audit blocks the page while every other validator passes.
 fn pg_overview_page_json(user : String, leak : Bool) -> String {
   let ids = pg_binding_ids(user)
   let id0 = pg_id_at(ids, 0)
@@ -318,10 +288,6 @@ fn pg_overview_page_json(user : String, leak : Bool) -> String {
 }
 
 ///|
-/// A complete, contract-clean Module PageIr in strict JSON: all six required
-/// sections in template order, a sourced Mermaid diagram, a code block and a
-/// list block. It cites the distinct sources available in the package scope
-/// (two for the two-package fixture, which lowers the source target).
 fn pg_module_page_json(user : String, leak : Bool) -> String {
   let ids = pg_binding_ids(user)
   let id0 = pg_id_at(ids, 0)
@@ -377,10 +343,6 @@ fn pg_module_page_json(user : String, leak : Bool) -> String {
 }
 
 ///|
-/// A complete, contract-clean Architecture PageIr in strict JSON: the four
-/// required sections in template order, a sourced Mermaid diagram, a code
-/// block and a list block. Its 8400+ character overview clears the 8000-char
-/// Architecture minimum.
 fn pg_architecture_page_json(user : String, leak : Bool) -> String {
   let ids = pg_binding_ids(user)
   let id0 = pg_id_at(ids, 0)
@@ -426,10 +388,6 @@ fn pg_architecture_page_json(user : String, leak : Bool) -> String {
 }
 
 ///|
-/// PageJson fixture model. It builds the strict IR from the evidence ids that
-/// actually appear in each request prompt. `leak_root` injects a bare `#L1`
-/// anchor into one package page; `markdown_root` makes one package page answer
-/// with the retired plain-Markdown protocol.
 struct PgPageModel {
   caps : @spi.ModelCapabilities
   recorded : Array[@spi.ModelRequest]
@@ -456,7 +414,6 @@ fn PgPageModel::make_leaky_package(
 }
 
 ///|
-/// Leaky model for the single-page root fixture (its package root is "").
 fn PgPageModel::make_leaky_overview(
   caps : @spi.ModelCapabilities,
 ) -> PgPageModel {
@@ -646,9 +603,6 @@ fn pg_is_digit_code(code : Int32) -> Bool {
 }
 
 ///|
-/// Count `#L<digit>` anchors that appear outside fenced code, frontmatter and
-/// Markdown link targets -- the shapes the rendered-citation audit treats as
-/// leaked evidence anchors. A clean PageJson page must score 0.
 fn pg_unlinked_anchor_count(markdown : String) -> Int32 {
   let mut count = 0
   let mut in_fence = false
@@ -699,10 +653,6 @@ fn pg_unlinked_anchor_count(markdown : String) -> Int32 {
   count
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 ///|
 test "publish gate: default PageJson generate passes citation audit and reports all families checked" {
   let model = PgPageModel::make(pg_model_caps())
@@ -751,7 +701,6 @@ test "publish gate: default PageJson generate passes citation audit and reports 
     page.validation_items.length() == 0,
     msg="clean page has no validation findings",
   )
-  // Claim inline citations, code/list source lines.
   let user = model.recorded[0].messages()[1].content()
   let bindings = pg_evidence_bindings(user)
   assert_true(
@@ -780,7 +729,6 @@ test "publish gate: default PageJson generate passes citation audit and reports 
     pg_unlinked_anchor_count(page.markdown) == 0,
     msg="no bare evidence anchor leaks outside link targets",
   )
-  // Report: no not_run, zero findings for references/frontmatter/contract.
   let rendered = match report.report {
     Some(r) => r
     None => abort("clean generate must produce a report")
@@ -919,9 +867,6 @@ test "publish gate: Markdown model output is withheld as malformed-json" {
     ),
     "Markdown output under PageJson yields a partial report",
   )
-  // ADR-022/059: the malformed page gets up to two adaptive correction
-  // retries within the three-round budget; the clean sibling is called once
-  // (3 calls for packages/a + 1 for the sibling).
   assert_true(
     model.recorded.length() == 4,
     msg="bad page attempted three times plus one clean sibling call",
@@ -1042,8 +987,6 @@ test "publish gate: Markdown output format is rejected before snapshot or model 
 
 ///|
 test "publish gate: protocol and fingerprint identity carries citation-render@1 and structure@2" {
-  // ADR-013/ADR-014: the protocol token also carries structure@2 (C2 system
-  // diagram); the previous page-json@1+citation-render@1 token is historical.
   let json = @document.OutputFormat::PageJson
   let markdown = @document.OutputFormat::Markdown
   assert_true(
@@ -1089,8 +1032,6 @@ test "publish gate: protocol and fingerprint identity carries citation-render@1 
     opts.tool_version == "moonwiki 0.1.7",
     msg="default tool_version is bumped to 0.1.7",
   )
-  // Policy hash identity: the new token is part of the payload, so the old
-  // page-json@1 policy hash cannot collide with it.
   assert_true(
     @usecases.generation_policy_hash("m", "p", "en") ==
     @usecases.generation_policy_hash_for(json, "m", "p", "en"),
@@ -1119,7 +1060,6 @@ test "publish gate: protocol and fingerprint identity carries citation-render@1 
     @context.stable_hash(new_policy_payload),
     msg="policy hash payload carries the combined protocol token",
   )
-  // Per-page fingerprint identity.
   let deps = [("src/a.mbt", "h1")]
   let new_fp = @usecases.page_generation_fingerprint(
     "m", "p", "en", "overview", "Overview", "root", deps,
@@ -1294,8 +1234,6 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
     !pg_contains(report.manual_preserved, "overview"),
     msg="the old Markdown page is not silently kept as a manual edit",
   )
-  // ADR-022/059: one initial request plus up to two adaptive correction
-  // retries within the three-round budget.
   assert_true(
     @spi.RecordingModelProvider::recorded_count(model) == 3,
     msg="the stale page was attempted three times (initial + two corrections)",
@@ -1341,9 +1279,6 @@ test "publish gate: old markdown-fallback state and Markdown output are withheld
 ///|
 test "publish gate: incremental update records audit-withheld pages as failed outcomes" {
   let baseline = pg_dry_run_report()
-  // Stale protocol fingerprint forces the incremental path to regenerate the
-  // root page; the model then returns a leaky PageIr whose rendered-citation
-  // audit fails, so the page must be withheld as a failed outcome.
   let provenance = pg_provenance_from_plan(baseline, Some("page-json@1:old"))
   let model = PgPageModel::make_leaky_overview(pg_model_caps())
   let services = @usecases.Services::make(
@@ -1367,8 +1302,6 @@ test "publish gate: incremental update records audit-withheld pages as failed ou
     ),
     "audit-withheld incremental update",
   )
-  // ADR-022/059: initial request + up to two adaptive correction retries for
-  // the leaky page within the three-round budget.
   assert_true(
     model.recorded.length() == 3,
     msg="three model calls: initial + two corrections",
@@ -1423,8 +1356,6 @@ test "publish gate: incremental update records audit-withheld pages as failed ou
     saw_audit_error,
     msg="citation_id_leaked is preserved in validation_items",
   )
-  // The outcome is recorded once as failed by the withholding branch; the
-  // trailing fallback loop must not append a second pending outcome.
   let mut overview_outcomes = 0
   let mut outcome_status = ""
   for outcome in report.page_outcomes {

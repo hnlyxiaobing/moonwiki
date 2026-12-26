@@ -1,11 +1,3 @@
-// Offline L0 tests for ADR-029 opt-in native worker concurrency.
-//
-// The fake worker runner replaces only the process transport; every
-// scheduling/budget/merge decision still runs through the real use-case code.
-// Serial (concurrency 1 / no runner) and concurrent runs must produce the same
-// deterministic pages/report/budget, and worker failures/cancellation must
-// settle or release every reservation as unknown (never a silent zero).
-
 ///|
 fn[T] conc_must(r : Result[T, @usecases.UseCaseError], ctx : String) -> T {
   match r {
@@ -75,9 +67,6 @@ fn conc_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Request-dependent deterministic model: the response depends only on the
-/// request (not call order), so a worker runner may complete out of order while
-/// still producing the same per-page payload as the serial parent path.
 struct ConcPageModel {
   calls : Array[Int32]
 }

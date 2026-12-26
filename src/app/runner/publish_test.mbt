@@ -1,5 +1,3 @@
-// app/runner blackbox tests: PublishTransaction + PublishPhase.
-
 ///|
 test "PublishPhase labels are stable" {
   assert_true(@runner.Idle.label() == "Idle", msg="Idle")
@@ -161,8 +159,6 @@ test "PublishTransaction commit_state rejects when budget not idle" {
 
 ///|
 test "PublishTransaction commit_state allows settled spend (ICR fix)" {
-  // [ICR] app:runner@v1 BudgetLedger::is_idle 契约过严裁决的回归：一次真实
-  // 结算（committed > 0）后账本没有 pending 预留，state 必须能提交。
   let caps = @runner.BudgetCaps::unlimited()
   let ledger = @runner.BudgetLedger::make(caps)
   let _ = ledger.reserve("spent", 100, 10)
@@ -233,17 +229,12 @@ test "PublishTransaction full happy path log is ordered" {
   let _ = tx.emit_artifacts()
   let _ = tx.bind_manifest_and_report("manifest-h", "report-h")
   let _ = tx.commit_state()
-  // Log: start, artifacts_written, manifest_committed, state_committed = 4 events.
   assert_true(tx.log().length() >= 4, msg="start + emit + bind + state logged")
   assert_true(
     tx.phase() == @runner.StateCommitted,
     msg="happy path ends at StateCommitted",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Workspace state policy (architecture section 7.1)
-// ---------------------------------------------------------------------------
 
 ///|
 test "workspace state constants and page-status tokens are stable" {
@@ -297,27 +288,22 @@ test "generation_is_complete requires every included page and a state commit" {
     @runner.generation_is_complete(3, 3, false, true, true),
     msg="all pages generated, full plan, not partial, state committed",
   )
-  // Any failed page (partial) keeps the state incomplete.
   assert_false(
     @runner.generation_is_complete(3, 2, true, true, true),
     msg="a partial run is never complete",
   )
-  // A budget-shrunk plan is never a complete workspace.
   assert_false(
     @runner.generation_is_complete(2, 2, false, false, true),
     msg="a shrunk plan is never complete",
   )
-  // A run that never reached the state commit is never complete.
   assert_false(
     @runner.generation_is_complete(3, 3, false, true, false),
     msg="an uncommitted publish is never complete",
   )
-  // Nothing planned is never "complete".
   assert_false(
     @runner.generation_is_complete(0, 0, false, true, true),
     msg="an empty plan is never complete",
   )
-  // Accepted pages beyond the plan are a caller bug: still not complete.
   assert_false(
     @runner.generation_is_complete(2, 3, false, true, true),
     msg="counting mismatch is not complete",
@@ -370,7 +356,6 @@ test "state rebuild guidance names the file and the explicit rebuild step" {
     advice.contains("left untouched"),
     msg="the corrupt file is preserved for diagnosis: " + advice,
   )
-  // The policy is deterministic: the same observation yields the same wording.
   assert_true(
     @runner.state_rebuild_guidance("not valid JSON") == advice,
     msg="guidance is deterministic",

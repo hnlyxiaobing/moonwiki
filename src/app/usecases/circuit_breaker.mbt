@@ -1,11 +1,3 @@
-// Run-level infrastructure circuit breaker (ADR-037).
-//
-// When N consecutive same-category infrastructure failures happen before any
-// successful model page, continuing through the remaining planned pages only
-// multiplies wall-clock time and unknown reservations. The breaker marks the
-// run open so callers skip further model calls and emit one aggregate root
-// cause warning. Pure state machine: no clock, no I/O, no global singleton.
-
 ///|
 const CIRCUIT_BREAKER_THRESHOLD : Int32 = 3
 
@@ -86,8 +78,6 @@ fn ModelCircuitBreaker::on_skipped_page(self : ModelCircuitBreaker) -> Unit {
 }
 
 ///|
-/// Resolve the effective response/connect timeouts displayed in diagnostics
-/// from the run options (both default cleanly when unset).
 fn circuit_breaker_display_timeouts(
   options : GenerateOptions,
 ) -> (Int32, Int32) {

@@ -1,12 +1,3 @@
-// app/runner blackbox tests: DAG.
-//
-// Edge direction convention in DAG::add_edge(from, to):
-//   predecessors[from].push(to)  =>  from depends on to
-//   successors[to].push(from)     =>  from is a successor of to
-// So add_edge(X, Y) means "X depends on Y; Y must finish before X runs".
-// Ready nodes = nodes with no unsettled predecessors (their dependencies are
-// all settled or they have none).
-
 ///|
 test "NodeId rejects empty string" {
   match @runner.NodeId::make("") {
@@ -86,7 +77,6 @@ test "DAG add_edge creates dependency" {
     Ok(_) => ()
     Err(e) => abort("add b: " + e.message())
   }
-  // b depends on a (a must finish before b).
   match g.add_edge(b, a) {
     Ok(_) => ()
     Err(e) => abort("add_edge failed: " + e.message())
@@ -111,7 +101,6 @@ test "DAG add_edge rejects cycle" {
     Ok(_) => ()
     Err(e) => abort("add c: " + e.message())
   }
-  // b depends on a, c depends on b, then a depends on c => cycle.
   match g.add_edge(b, a) {
     Ok(_) => ()
     Err(e) => abort("edge b<-a: " + e.message())
@@ -144,7 +133,6 @@ test "DAG ready_nodes returns nodes with no unsettled predecessors" {
     Ok(_) => ()
     Err(e) => abort("add c: " + e.message())
   }
-  // a and b are both predecessors of c (c depends on both).
   match g.add_edge(c, a) {
     Ok(_) => ()
     Err(e) => abort("edge c<-a: " + e.message())
@@ -153,7 +141,6 @@ test "DAG ready_nodes returns nodes with no unsettled predecessors" {
     Ok(_) => ()
     Err(e) => abort("edge c<-b: " + e.message())
   }
-  // a and b should be ready (no predecessors); c waits for both.
   let ready = g.ready_nodes()
   assert_true(ready.length() == 2, msg="two ready nodes")
 }
@@ -171,7 +158,6 @@ test "DAG settle predecessor unblocks successor" {
     Ok(_) => ()
     Err(e) => abort("add b: " + e.message())
   }
-  // b depends on a.
   match g.add_edge(b, a) {
     Ok(_) => ()
     Err(e) => abort("edge b<-a: " + e.message())
@@ -205,8 +191,6 @@ test "DAG cancel_node propagates to descendants" {
     Ok(_) => ()
     Err(e) => abort("add c: " + e.message())
   }
-  // b depends on a, c depends on b. a is root predecessor; cancel a should
-  // propagate down to b (successor of a) and then c (successor of b).
   match g.add_edge(b, a) {
     Ok(_) => ()
     Err(e) => abort("edge b<-a: " + e.message())
@@ -244,7 +228,6 @@ test "DAG topo_order returns valid topological sequence" {
     Ok(_) => ()
     Err(e) => abort("add c: " + e.message())
   }
-  // Order: a before b before c. c depends on b, b depends on a.
   match g.add_edge(b, a) {
     Ok(_) => ()
     Err(e) => abort("edge b<-a: " + e.message())
@@ -275,7 +258,6 @@ test "DAG is_complete with three-level fan-in" {
     Ok(_) => ()
     Err(e) => abort("add c: " + e.message())
   }
-  // c depends on both a and b (fan-in).
   match g.add_edge(c, a) {
     Ok(_) => ()
     Err(e) => abort("edge c<-a: " + e.message())

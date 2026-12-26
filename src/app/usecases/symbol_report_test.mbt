@@ -1,6 +1,3 @@
-// Blackbox L0 tests for the ADR-014 symbol graph consumption in generate and
-// update reports. Offline only: spi fakes, no network, no clock.
-
 ///|
 fn sr_run_generate(files : Array[@spi.FakeFile]) -> @usecases.GenerateReport {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")

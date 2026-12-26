@@ -1,5 +1,3 @@
-// Whitebox unit test for `attempt_event_text` optional `elapsed_ms` suffix.
-
 ///|
 test "attempt_event_text emits elapsed_ms only for non-negative Some values" {
   let plain = attempt_event_text(

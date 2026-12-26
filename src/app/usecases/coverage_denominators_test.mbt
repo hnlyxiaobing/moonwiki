@@ -1,6 +1,3 @@
-// L1 offline regression for ADR-042 code denominator attachment in product
-// coverage summaries and separation from report.json / report_hash.
-
 ///|
 test "ADR-042 generate coverage carries eligible_code and eligible_supported_code while report.json omits them" {
   let model = LegacyBlocksModel::make(model_caps(), [])

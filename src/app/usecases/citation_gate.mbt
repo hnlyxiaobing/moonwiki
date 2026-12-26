@@ -1,13 +1,4 @@
-// Aggregate source-citation-ratio gate (ADR-017).
-//
-// Pure helpers shared by generate/update (pre-publish gate), `mw validate
-// --strict` (IR sidecar re-check) and the config/CLI plumbing. The gate only
-// aggregates numbers: failure diagnostics and report records never carry page
-// prose, paths or credentials.
-
 ///|
-/// Whether a repository path is source code for the source-citation ratio
-/// (ADR-017): `src/**` or a product-code extension.
 pub fn is_source_code_path(path : String) -> Bool {
   if path.has_prefix("src/") {
     return true
@@ -28,8 +19,6 @@ pub fn is_source_code_path(path : String) -> Bool {
 }
 
 ///|
-/// Whether the page evidence pool contains at least one source-code path. A
-/// page whose pool has none is exempt from the gate as a whole (ADR-017).
 pub fn evidence_has_source_path(evidence : Array[@model.Evidence]) -> Bool {
   for item in evidence {
     if is_source_code_path(item.path().to_string()) {
@@ -40,10 +29,6 @@ pub fn evidence_has_source_path(evidence : Array[@model.Evidence]) -> Bool {
 }
 
 ///|
-/// Build one gate page input from an accepted page's document kind, page
-/// evidence pool and citation metrics. Only package-identity DocKinds count
-/// toward the numerator/denominator; documentation-signal pages are ignored by
-/// the gate.
 pub fn citation_gate_page_of(
   page_id : String,
   doc_kind : @document.DocKind,
@@ -64,9 +49,6 @@ pub fn citation_gate_page_of(
 }
 
 ///|
-/// Evaluate the aggregate source-citation-ratio gate (ADR-017). Threshold 0
-/// explicitly disables the gate; a denominator below 10 waives it as
-/// insufficient sample.
 pub fn evaluate_citation_gate(
   threshold_bps : Int32,
   pages : Array[@reporting.CitationGatePage],
@@ -78,8 +60,6 @@ pub fn evaluate_citation_gate(
 }
 
 ///|
-/// The stable blocking use-case error of a failed gate: code
-/// `citation_source_ratio_low` plus aggregate numbers only.
 pub fn citation_gate_failure_error(
   gate : @reporting.CitationSourceGate,
 ) -> UseCaseError {

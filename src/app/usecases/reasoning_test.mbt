@@ -1,7 +1,3 @@
-// L1 offline regression tests for ADR-043 reasoning_tokens side channel and
-// reasoning-dominated truncation governance. All models are scripted fakes;
-// no network or clock access.
-
 ///|
 priv enum RtStep {
   ExhaustReasoning
@@ -86,8 +82,6 @@ impl @spi.ModelProvider for RtScriptedModel with fn[T : @spi.CancellationToken] 
       )
     }
     StopClean => {
-      // Deliberately does NOT call note_callback: proves attempt 2 never
-      // inherits attempt 1's reasoning_tokens value.
       let user = if request.messages().length() >= 2 {
         request.messages()[1].content()
       } else {
@@ -166,9 +160,6 @@ test "ADR-043 model.attempt KV reports reasoning_tokens without leaking or touch
     if text.contains("reasoning_tokens=") {
       miss_with_rt = miss_with_rt + 1
     } else if text.contains("cache=miss") {
-      // ADR-050: adaptive attempts number monotonically per page (the retried
-      // attempt is attempt=2, not attempt=1); every non-reporting cache-miss
-      // attempt must omit reasoning_tokens.
       miss_without_rt = miss_without_rt + 1
     }
   }
@@ -194,11 +185,8 @@ test "ADR-043 model.attempt KV reports reasoning_tokens without leaking or touch
       )
     None => abort("expected committed report for accepted run")
   }
-  // Ledger settled tokens never include reasoning_tokens on top of usage.
-  // ExhaustReasoning used total = 100 + budget (budget includes rt already).
   assert_true(report.partial || report.pages.length() >= 1)
 
-  // Cache hit path: run once to populate cache, then re-run with a fresh tracker.
   let cache = McMemoryCache::make()
   let hooks = cache.hooks()
   let tracker1 = @usecases.ReasoningTracker::make()
@@ -366,7 +354,6 @@ test "ADR-043 reasoning-dominated Length at explicit max cap uses reasoning corr
 
 ///|
 test "ADR-043 non-reasoning Length keeps legacy compact path byte-compatible" {
-  // Tracker installed, but model never reports reasoning_tokens (rt=None).
   let tracker = @usecases.ReasoningTracker::make()
   let model = TruncatingFirstModel::make(model_caps())
   let progress = @spi.RecordingProgressSink::make()
@@ -450,8 +437,6 @@ test "ADR-043 worker batch reasoning slot pairs by index and never reuses stale 
           reasons.push(None)
         }
       }
-      // Only batch 0 populates slot; later batches intentionally leave the
-      // slot untouched to prove take_batch_reasoning cleared it on read.
       if b == 0 {
         slot.val = reasons
       }

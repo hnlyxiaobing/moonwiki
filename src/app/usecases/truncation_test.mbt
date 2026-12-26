@@ -1,9 +1,3 @@
-// L1 regression tests for ADR-012 §A (truncation diagnosis + per-page output
-// budget) and §B (citation prompt hard constraint).
-//
-// Offline only: the model is a scripted fake that reports
-// `FinishReason::Length` for the first call. No network, no real provider.
-
 ///|
 struct TruncatingFirstModel {
   caps : @spi.ModelCapabilities
@@ -64,8 +58,6 @@ impl @spi.ModelProvider for TruncatingFirstModel with fn[
     Err(e) => return Err(e)
   }
   if first {
-    // A half-written PageJson prefix, reported as a length stop. It must be
-    // withheld as `truncated-output`, never parsed into a page.
     Ok(
       @spi.ModelResponse::make(
         "{\"schema_version\":1,\"page_id\":\"overview\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"Half",
@@ -212,8 +204,6 @@ test "ADR-022 first truncation recovers with one compact retry" {
 
 ///|
 test "ADR-022 persistent truncation is withheld after bounded retries" {
-  // Provider cap is 500: no escalation is possible, so the first page gets
-  // the initial request plus one compact retry before being withheld.
   let model = TruncatingFirstModel::failing_first(model_caps(), 2)
   let services = @usecases.Services::make(
     protocol_multi_git(),
@@ -486,9 +476,6 @@ test "ADR-022 completeness advisory still publishes a short trust-verified page"
 }
 
 ///|
-/// First reply leaks seven bare #Lx-Ly anchors; the correction retry returns a
-/// clean PageJson page. Exercises the targeted citation repair and aggregated
-/// blocking diagnostic (ADR-026).
 struct RepairingCitationLeakModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]

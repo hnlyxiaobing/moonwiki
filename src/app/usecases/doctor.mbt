@@ -1,15 +1,4 @@
-// `doctor` use case: consistency diagnostics (architecture §6.3).
-//
-// Builds the current canonical snapshot + graph and runs
-// `core:change.compute_changes` against the previously generated snapshot +
-// page states to surface drift (invalidated pages) and missing pages (previous
-// page whose package no longer exists in the current graph). The manifest /
-// fingerprint comparison is the authority — git diff is never used as a
-// substitute (§6.2 rule 1). Zero model, zero network.
-
 ///|
-/// Run a consistency diagnostic comparing the previous generation against the
-/// current snapshot.
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -32,7 +21,6 @@ pub fn[
     services.progress,
     run_event("doctor.start", options.run_id, 0, "snapshot"),
   )
-  // 1. Current snapshot.
   let handle = match
     services.git.prepare(options.source, options.inventory_policy, cancel) {
     Ok(h) => h
@@ -53,7 +41,6 @@ pub fn[
     Ok(s) => s
     Err(e) => return Err(e)
   }
-  // 2. Graph from the current snapshot.
   let manifests = match
     collect_manifest_texts(services.git, handle, snapshot, cancel) {
     Ok(v) => v
@@ -63,7 +50,6 @@ pub fn[
     Ok(g) => g
     Err(e) => return Err(e)
   }
-  // 3. compute_changes is the incremental authority.
   let change_report = match
     @change.compute_changes(
       options.previous_snapshot,
@@ -74,14 +60,10 @@ pub fn[
     Ok(r) => r
     Err(e) => return Err(from_change(e))
   }
-  // 4. Drifted = invalidated page ids.
   let drifted : Array[String] = []
   for inv in change_report.invalidations() {
     drifted.push(inv.page_id())
   }
-  // 5. Missing = a previously generated page whose package root is no longer in
-  //    the current graph (removed), or whose page id is not a parseable package
-  //    path (unknown).
   let missing : Array[String] = []
   for ps in options.previous_pages {
     let page_id = ps.page_id()
@@ -122,17 +104,6 @@ pub fn[
   })
 }
 
-// ===========================================================================
-// task-7: environment diagnosis for \`mw doctor\` (product-spec §6.1)
-//
-// The entry layer collects primitive facts (git worktree presence, parsed
-// project config scan, price-table summary, named credential env-var presence,
-// workspace writability probe, platform/cwd) and this pure function turns them
-// into ordered checks with actionable messages and a deterministic failure
-// count. No I/O, no environment read, no clock and no credential VALUE ever
-// enters this layer: token checks carry only the variable NAME.
-// ===========================================================================
-
 ///|
 fn diagnostic_check(
   name : String,
@@ -157,15 +128,6 @@ fn diagnostic_join_comma(items : Array[String]) -> String {
 }
 
 ///|
-/// Evaluate the environment diagnosis from primitive facts. Check order is fixed
-/// (git -> project config -> config trust -> pricing -> credentials -> workspace
-/// -> platform -> model config) so the output is deterministic for a given
-/// machine state.
-///
-/// Status semantics:
-///   * \`fail\` -> the environment cannot run a real generation (cli exit 2);
-///   * \`warn\` -> usable but incomplete (optional config / pricing / token absent);
-///   * \`ok\`   -> the check passed.
 pub fn diagnose_environment(input : DiagnosticInput) -> DiagnosticReport {
   let checks : Array[DiagnosticCheck] = []
   if input.git_repository {

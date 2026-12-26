@@ -1,8 +1,3 @@
-// Blackbox L0 tests for the task-7 price-table domain (app:usecases@v1).
-// Pure: no I/O, no model, no network. Prices are integer micro-USD per million
-// tokens so every assertion is exact; the only Double is the per-1k projection
-// the frozen GenerateOptions DTO requires (checked with a tolerance).
-
 ///|
 fn pricing_micros(text : String) -> Int64 {
   match @usecases.parse_usd_micros(text) {
@@ -19,7 +14,6 @@ test "parse_usd_micros is exact and rejects malformed amounts" {
   assert_true(pricing_micros("1.25") == 1_250_000L, msg="mixed decimals")
   assert_true(pricing_micros("0.000001") == 1L, msg="micro precision")
   assert_true(pricing_micros(".5") == 500_000L, msg="leading dot accepted")
-  // More than 6 decimal places is rejected (no silent truncation).
   match @usecases.parse_usd_micros("1.2345678") {
     Err(_) => ()
     Ok(_) => abort("7 decimal places must be rejected")
@@ -45,7 +39,6 @@ test "format_micro_usd round-trips the documented decimal spelling" {
   assert_true(@usecases.format_micro_usd(1_250_000L) == "1.25", msg="1.25")
   assert_true(@usecases.format_micro_usd(1L) == "0.000001", msg="one micro")
   assert_true(@usecases.format_micro_usd(1_000_000L) == "1", msg="one dollar")
-  // Round-trip through the parser for a few values.
   let values : Array[Int64] = [0L, 1L, 150_000L, 1_250_000L, 9_990_000L]
   for value in values {
     let text = @usecases.format_micro_usd(value)
@@ -103,7 +96,6 @@ test "pricing lookup uses the conservative ceiling and refuses ambiguity" {
       pricing_row("in-only", 30_000_000L, 0L),
     ],
   )
-  // Ceiling = max(input, output): safe upper bound for a single-price DTO.
   let cheap = @usecases.pricing_find(table, "cheap")
   match cheap {
     Some(row) =>
@@ -134,13 +126,11 @@ test "pricing lookup uses the conservative ceiling and refuses ambiguity" {
       )
     None => abort("in-only price missing")
   }
-  // No implicit default model; absent model is None.
   assert_true(@usecases.pricing_find(table, "") == None, msg="empty model")
   assert_true(
     @usecases.pricing_price_per_1k(table, "nope") == None,
     msg="absent model",
   )
-  // Duplicate rows make the lookup ambiguous -> None (never a guessed price).
   let dup = @usecases.make_pricing_table("p", "", [
     pricing_row("m", 1L, 1L),
     pricing_row("m", 2L, 2L),
@@ -172,7 +162,6 @@ test "pricing_provenance names the source, update time and models" {
   assert_true(provenance.contains("m2"), msg="provenance lists models")
   let names = @usecases.pricing_model_names(table)
   assert_true(names.length() == 2, msg="two model names")
-  // Unspecified update time is reported as such, never dropped.
   let no_time = @usecases.make_pricing_table("p", "", [])
   assert_true(
     @usecases.pricing_provenance(no_time).contains("unspecified"),

@@ -1,6 +1,3 @@
-// Whitebox L0 tests for ADR-045 / T3 source-code evidence pool balance and
-// page contract prompt source-citation guidance. Pure, offline, deterministic.
-
 ///|
 fn wb_mix_item(
   path : String,
@@ -48,7 +45,6 @@ test "ensure_source_code_diversity displaces low-value doc padding within item a
   assert_eq(count_path_in(out, "pkg/c.go"), 1)
   assert_eq(count_path_in(out, "README.md"), 1)
   assert_eq(count_path_in(out, "AGENTS.md"), 0)
-  // Input arrays are never mutated.
   assert_eq(selected.length(), 4)
   assert_eq(selected_copy.length(), 4)
 }
@@ -64,7 +60,6 @@ test "ensure_source_code_diversity never exceeds char budget or evicts existing 
   assert_true(evidence_text_total(out) <= 25)
   assert_eq(count_path_in(out, "src/a.mbt"), 1)
   assert_eq(count_path_in(out, "src/b.mbt"), 1)
-  // target <= 0 is a no-op returning an independent copy.
   let noop = ensure_source_code_diversity(selected, [big], 0, 10, 25)
   assert_eq(noop.length(), 2)
   noop.clear()
@@ -114,9 +109,6 @@ test "target_code_source_count scales with pool top_k and caps by available code
 
 ///|
 test "pool code-mix target lifts source paths and item majority from doc-heavy initial selection" {
-  // Mimic production skew: 20 high-score non-code items (README/AGENTS/docs)
-  // outscore 30 distinct source-code files so plain top_k selects only 4 code
-  // files out of 24 items (well under the 60% citation-share requirement).
   let candidates : Array[@context.EvidenceItem] = []
   for i in 0..<20 {
     let path = if i == 0 {
@@ -159,7 +151,6 @@ test "pool code-mix target lifts source paths and item majority from doc-heavy i
     }
   }
   assert_true(code_items * 10 >= out.length() * 6)
-  // Deterministic: running again on the same input yields the same selection.
   let out2 = ensure_source_code_diversity(
     initial, candidates, target, 24, 14400,
   )

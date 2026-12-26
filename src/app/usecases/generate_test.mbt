@@ -1,13 +1,3 @@
-// Blackbox L0 tests for the `generate` use case (app:usecases@v1).
-//
-// Offline only: every dependency is an spi Recording/Replay fake. No network,
-// no real model, no clock. Deterministic fixtures assert orchestration, budget
-// reserve/settle discipline, cancellation propagation and the dry-run branch.
-
-// ---------------------------------------------------------------------------
-// Fixture helpers (unreachable-error abort is allowed in test fixtures)
-// ---------------------------------------------------------------------------
-
 ///|
 fn[T] must(r : Result[T, @usecases.UseCaseError], ctx : String) -> T {
   match r {
@@ -45,7 +35,6 @@ fn emb_caps() -> @spi.EmbeddingCapabilities {
 }
 
 ///|
-/// A model response with deterministic usage: 100 input / 50 output / 150 total.
 fn model_resp(text : String) -> @spi.ModelResponse {
   let usage = must_spi(@spi.Usage::make(100, 50, 150), "usage")
   @spi.ModelResponse::make(text, @spi.FinishReason::Stop, usage, false)
@@ -58,16 +47,12 @@ fn base_options() -> @usecases.GenerateOptions {
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
     "policy",
   )
-  // ADR-010 §B: PageJson is the sole publish protocol. Legacy Markdown scripts
-  // handed to `CompatModel` are converted into contract-compliant PageJson by
-  // the test-only adapter in legacy_json_test_helper_test.mbt.
   @usecases.GenerateOptions::default(
     "run-gen", source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
   )
 }
 
 ///|
-/// Default protocol options (strict PageIr JSON), same fixture identity.
 fn json_options() -> @usecases.GenerateOptions {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
   let policy = must_spi(
@@ -80,8 +65,6 @@ fn json_options() -> @usecases.GenerateOptions {
 }
 
 ///|
-/// Rebuild a GenerateOptions with `dry_run` flipped on (MoonBit has no record
-/// update sugar in this toolchain, so copy every field explicitly).
 fn with_dry_run(o : @usecases.GenerateOptions) -> @usecases.GenerateOptions {
   @usecases.GenerateOptions::{
     run_id: o.run_id,
@@ -190,10 +173,6 @@ fn make_services() -> (
   (git, model, embedding, progress)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 ///|
 test "generate full pipeline commits state and settles actual usage" {
   let (git, model, embedding, progress) = make_services()
@@ -204,7 +183,6 @@ test "generate full pipeline commits state and settles actual usage" {
     "generate ok",
   )
   let calls = model.recorded_count()
-  // Diagnostic: surface the actual values if the structural assertions fail.
   if calls < 1 {
     abort(
       "expected at least one model call, got 0; pages=" +
@@ -214,8 +192,6 @@ test "generate full pipeline commits state and settles actual usage" {
   if report.report == None {
     abort("expected a rendered report")
   }
-  // Audit P0-4: the rendered report carries structured per-page dispositions
-  // that cover every page produced by this run.
   match report.report {
     Some(rep) => {
       let outcomes = rep.pages().page_outcomes()
@@ -253,8 +229,6 @@ test "generate full pipeline commits state and settles actual usage" {
   if report.chunks_built < 1 {
     abort("expected chunks built, got " + report.chunks_built.to_string())
   }
-  // Publish phase: a clean run with all reserves settled must reach the final
-  // committed phase. Surface the actual label if it does not.
   match report.publish_phase {
     @runner.PublishPhase::StateCommitted => ()
     other =>
@@ -302,7 +276,6 @@ test "generate dry-run never calls the model and stays Idle" {
 
 ///|
 test "budget cap only reduces calls and keeps settlement exact" {
-  // Unlimited baseline: every planned page reaches the model.
   let (g1, m1, e1, p1) = make_services()
   let s1 = @usecases.Services::make(g1, m1, e1, p1)
   let r1 = must(
@@ -311,8 +284,6 @@ test "budget cap only reduces calls and keeps settlement exact" {
   )
   let calls_u = m1.recorded_count()
 
-  // Tight cap: a page whose worst-case reserve exceeds the remaining budget is
-  // skipped (no model call) and recorded as a budget failure.
   let (g2, m2, e2, p2) = make_services()
   let s2 = @usecases.Services::make(g2, m2, e2, p2)
   let opts = with_budget(base_options(), @runner.BudgetCaps::make(1L, 0L))
@@ -322,20 +293,14 @@ test "budget cap only reduces calls and keeps settlement exact" {
   )
   let calls_c = m2.recorded_count()
 
-  // Core budget invariant: settled tokens always equal actual recorded usage —
-  // no speculative or leaked reservation is ever committed.
   assert_true(
     r2.committed_tokens == calls_c.to_int64() * 150L,
     msg="settlement exact under budget pressure",
   )
-  // Budget can only reduce, never expand, the model call count; when it does,
-  // the run is flagged partial (the plan goes Partial under a tight cap, which
-  // sets cost_capped -> partial).
   assert_true(calls_c <= calls_u, msg="budget does not increase calls")
   if calls_c < calls_u {
     assert_true(r2.partial, msg="budget pressure marks the run partial")
   }
-  // The baseline (unlimited) run is a clean commit for comparison.
   assert_true(
     r1.publish_phase == @runner.PublishPhase::StateCommitted,
     msg="baseline run commits",
@@ -360,12 +325,6 @@ test "generate propagates cancellation before any model call" {
   }
   assert_true(model.recorded_count() == 0, msg="no model call when cancelled")
 }
-
-// ---------------------------------------------------------------------------
-// Mid-run cancellation: a custom ModelProvider flips the (shared) cancel token
-// after the first successful completion, proving the token propagates into the
-// DAG drive loop and stops further model calls gracefully.
-// ---------------------------------------------------------------------------
 
 ///|
 struct CancelAfterFirst {
@@ -393,8 +352,6 @@ impl @spi.ModelProvider for CancelAfterFirst with fn[T : @spi.CancellationToken]
     let n = self.count[0]
     self.count[0] = n + 1
     if n == 0 {
-      // Flip the shared token after the first successful completion; the drive
-      // loop must observe it on the next iteration / next node and stop.
       self.token.cancel()
     }
     Ok(model_resp("# Page " + n.to_string()))
@@ -419,25 +376,10 @@ test "cancellation mid-run stops the DAG drive gracefully" {
     Ok(report) => {
       assert_true(report.partial, msg="cancelled run is flagged partial")
       assert_true(counter[0] >= 1, msg="at least one page ran before cancel")
-      // The default fixture plans 2 pages; cancel after page 1 must prevent
-      // the second model call, so exactly one completion is recorded.
       assert_true(counter[0] == 1, msg="cancel stopped the run after page 1")
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Output-side security gate + pre-send sensitive scan (task-1, L4 fixtures)
-//
-// These fixtures drive the offline fakes only (CompatModel converts legacy
-// Markdown scripts to PageJson; explicit Legacy* models inject raw blocks):
-// no network, no real model, no clock. They assert the wiring in generate.mbt:
-//   * sensitive evidence is scrubbed before the model request;
-//   * unsafe/malformed provider output is withheld (placeholder, no artifact);
-//   * repository prompt-injection text is fenced and cannot change the target;
-//   * PageJson text is rendered inert and clean PageJson traffic is unchanged
-//     (AC-1/AC-2 regression guard).
-// ---------------------------------------------------------------------------
 
 ///|
 fn gen_file(path : String, content : String) -> @spi.FakeFile {
@@ -479,8 +421,6 @@ fn gen_contains(lines : Array[String], needle : String) -> Bool {
 }
 
 ///|
-/// Deterministic filler long enough for every DocKind minimum body length.
-/// Test fixtures use it so contract-compliant pages can pass the real gate.
 fn gen_contract_padding() -> String {
   let mut out = ""
   let mut i = 0
@@ -542,8 +482,6 @@ fn gen_view_contains(view : ArrayView[String], needle : String) -> Bool {
 }
 
 ///|
-/// Run generate over a two-file widget package and return the user prompt for
-/// its single page. Used twice to assert deterministic evidence ordering.
 fn gen_ranking_user() -> String {
   let git = gen_git([
     gen_file(
@@ -604,8 +542,6 @@ test "generate scrubs sensitive evidence before the model request" {
       msg="evidence was redacted before sending",
     )
   }
-  // G-REPORT ruling (plan SF-05): per-finding lines never enter warnings;
-  // the report records the scan as a deterministic aggregate (counts only).
   assert_true(
     !gen_contains(report.warnings, "sensitive kind="),
     msg="warnings stay free of per-finding sensitive lines",
@@ -642,9 +578,6 @@ test "generate scrubs sensitive evidence before the model request" {
 test "generate withholds unsafe or malformed provider output" {
   let forged = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"x\",\"evidence_ids\":[\"ev-forged\"]}]}"
   let cases : Array[(String, String)] = [
-    // ADR-010 §A/§B: an old-protocol HTML/Markdown body is not repaired or
-    // published; it is malformed under the sole PageJson protocol. Inert
-    // escaping of PageJson text is covered by the unsafe-markup test below.
     ("<html><body><script>alert(1)</script></body></html>", "malformed-json"),
     (
       "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":", "malformed-json",
@@ -652,8 +585,6 @@ test "generate withholds unsafe or malformed provider output" {
     (forged, "invalid-references"),
   ]
   for case in cases {
-    // The first page receives the malicious body; later pages answer with a
-    // clean grounded PageJson page so the run still has an artifact group.
     let model = WithholdFirstModel::make(model_caps(), case.0)
     let services = @usecases.Services::make(
       protocol_multi_git(),
@@ -704,9 +635,6 @@ test "generate withholds unsafe or malformed provider output" {
 
 ///|
 test "generate degrades invalid PageJson Mermaid sources with warnings" {
-  // ADR-009 §2 / ADR-010 §C: a single invalid PageJson Mermaid source is
-  // degraded once (warning callout + literal text fence), never withheld for
-  // the whole page, and the DocKind skeleton still supplies a valid diagram.
   let cases : Array[(String, String)] = [
     ("pie\n  \"a\": 1", "unsupported diagram kind"),
     ("flowchart TD\nclick A href", "restricted diagram syntax"),
@@ -790,9 +718,6 @@ test "generate degrades invalid PageJson Mermaid sources with warnings" {
 
 ///|
 test "generate normalizes a valid PageJson Mermaid diagram deterministically" {
-  // The Markdown fence-repair path is retired with the Markdown protocol; the
-  // strict PageJson parser normalizes whitespace/blank lines deterministically
-  // and never degrades a legal diagram.
   let raw_source = "flowchart TD\n\n  A --> B  \n"
   let run_once = fn() -> @usecases.GenerateReport {
     let git = protocol_git()
@@ -851,10 +776,6 @@ test "generate normalizes a valid PageJson Mermaid diagram deterministically" {
 
 ///|
 test "generate escapes incidental unsafe markup as inert PageJson text" {
-  // ADR-010 §C: the Markdown sanitize/repair path is retired. Model text in
-  // PageJson is escaped by the renderer into inert literal text: generics,
-  // autolink-shaped placeholders, images and model-authored links never reach
-  // the artifact as HTML or Markdown syntax, while fenced code stays verbatim.
   let blocks : Array[String] = [
     legacy_block_paragraph(
       "本页描述架构概览与 Vec<T> 以及 HashMap<K, V> 的泛型用法，见 <https://example.com>。",
@@ -977,9 +898,6 @@ test "generate still withholds a markup-dominated (HTML-shaped) response" {
 
 ///|
 test "generate renders a PageIr JSON body into Markdown with frontmatter" {
-  // Contract-compliant fixture: five distinct sources plus enough body text
-  // for the Overview minimum; the earlier single-file variant could never
-  // satisfy the now-blocking page contract.
   let git = protocol_git()
   let model = ProtocolModel::make(model_caps())
   let services = @usecases.Services::make(
@@ -1002,7 +920,6 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
       match page.ir_json {
         Some(_) => {
           found = true
-          // Audit P0-3: a valid IR body is rendered, never published as raw JSON.
           assert_true(
             page.markdown.has_prefix("---\n"),
             msg="frontmatter first: " + page.markdown,
@@ -1052,8 +969,6 @@ test "generate renders a PageIr JSON body into Markdown with frontmatter" {
     !validation.is_not_run(@reporting.ValidationCategory::Contract),
     msg="page contract validation was run",
   )
-  // ADR-012 §D: the fixture now fills every required section, so no
-  // placeholder warning is expected and the page stays error-free.
   let mut placeholder_items = 0
   for item in validation.items() {
     assert_true(
@@ -1100,14 +1015,10 @@ test "repository prompt injection is fenced and cannot change the target" {
   let request = model.recorded_requests()[0]
   let messages = request.messages()
   assert_true(messages.length() == 2, msg="system + user message")
-  // Trusted system prompt and the model target are untouched by the payload.
   assert_true(
     messages[0].role() == @spi.MessageRole::System,
     msg="first message is the system prompt",
   )
-  // ADR-018: the repository-root overview is a two-phase synthesis page, so
-  // the fixed PageJson system prompt is followed by the fixed untrusted
-  // synthesis-data declaration; the payload still cannot reach either part.
   assert_true(
     messages[0].content() ==
     @context.PAGE_JSON_SYSTEM_PROMPT +
@@ -1196,8 +1107,6 @@ test "output gate leaves clean PageJson traffic unchanged (AC-1 regression)" {
 
 ///|
 test "generate emits the §6.2 event vocabulary with monotonic sequences" {
-  // A dirty fixture so the sensitive-scan aggregate metrics are exercised;
-  // the scan behaviour itself is covered by the scrub test above.
   let git = gen_git([
     gen_file("README.md", "# Demo\n\nA demo repository.\n"),
     gen_file("src/config.mbt", "// deployment\nDB_PASSWORD=abcd1234efgh5678\n"),
@@ -1214,7 +1123,6 @@ test "generate emits the §6.2 event vocabulary with monotonic sequences" {
     ),
     "generate ok",
   )
-  // Every planned page has a terminal event; every accepted page has a start.
   let mut page_start = 0
   let mut page_done = 0
   let mut page_failed = 0
@@ -1276,8 +1184,6 @@ test "generate emits the §6.2 event vocabulary with monotonic sequences" {
     page_failed == report.failed_count(),
     msg="failed event per failed page",
   )
-  // Every stage opened exactly once (pages may open per wave; the generate
-  // phase opens once per run in this fixture).
   for phase in ["source", "snapshot", "graph", "plan", "context", "generate"] {
     let mut opened = false
     for p in phases_open {
@@ -1302,8 +1208,6 @@ test "generate emits the §6.2 event vocabulary with monotonic sequences" {
     !gen_contains(report.warnings, "sensitive kind="),
     msg="per-finding lines never enter warnings",
   )
-  // page.start precedes any page terminal (the human channel must show the
-  // page before the blocking model call).
   let mut first_start = -1
   let mut first_terminal = -1
   let mut j = 0
@@ -1434,22 +1338,11 @@ test "generate ranks relevant evidence first with deterministic fenced headers" 
 
 ///|
 test "generate prompt declares the page contract the gate enforces" {
-  // Regression guard for the all-withheld real-model run: the DocKind skeleton
-  // (H1/TOC, required H2 sections and order, appendix container, minimum body
-  // length, diagram evidence) is system-enforced. A prompt that stays silent
-  // about it makes the model invent its own headings, the template moves that
-  // content into the appendix and the required sections keep placeholders, so
-  // the counted body is ~0 and every page is withheld by `contract_too_short`.
-  // The fixture repository root is planned as the Architecture page.
   let user = gen_ranking_user()
   assert_true(
     user.contains("Page structure contract"),
     msg="prompt declares the page structure contract",
   )
-  // ADR-024: the prompt now honors the page output language, so this English
-  // fixture receives the canonical English section titles accepted by the
-  // validator aliases (previously it received Chinese titles regardless of
-  // `--lang`).
   for
     section in @document.DocKind::Architecture.required_sections_for_language(
       "en",
@@ -1505,9 +1398,6 @@ test "generate coverage distinguishes indexed files from cited files" {
     ),
     gen_file("README.md", "# Coverage demo\n\nBody.\n"),
     gen_file("src/main.mbt", "fn main {\n  ()\n}\n"),
-    // Three more chunkable sources so the root page can cite the required five
-    // distinct sources under the PageJson contract (the testdata/.dsh files are
-    // indexed but excluded from evidence scopes).
     gen_file("src/extra_one.mbt", "pub fn extra_one() -> Int { 1 }\n"),
     gen_file("src/extra_two.mbt", "pub fn extra_two() -> Int { 2 }\n"),
     gen_file("src/extra_three.mbt", "pub fn extra_three() -> Int { 3 }\n"),
@@ -1606,14 +1496,7 @@ test "generate dry-run coverage exposes eligible files as uncovered" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// L2-1: default strict PageIr JSON protocol (the legacy Markdown scripts are
-// converted to contract-compliant PageJson by the test-only CompatModel)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Extract distinct `(path, first evidence id)` pairs from the fenced evidence
-/// headers in a rendered user prompt, preserving prompt order.
 fn protocol_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -1649,8 +1532,6 @@ fn protocol_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// Build a strict PageIr JSON response citing up to five distinct evidence
-/// sources found in the request prompt.
 fn protocol_json_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let module_pad = gen_contract_padding()
@@ -1710,8 +1591,6 @@ fn protocol_json_page(user : String) -> String {
 }
 
 ///|
-/// Build a strict PageIr Overview page whose final required section is only
-/// the renderer placeholder (ADR-012 §D fixture).
 fn protocol_json_placeholder_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"},{\"type\":\"toc\"}," +
@@ -1746,8 +1625,6 @@ fn protocol_json_placeholder_page(user : String) -> String {
 }
 
 ///|
-/// Provider returning the placeholder-only Overview page on the first call and
-/// a clean page afterwards, so the run stays a partial report.
 struct PlaceholderPageModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]
@@ -1795,9 +1672,6 @@ impl @spi.ModelProvider for PlaceholderPageModel with fn[
 }
 
 ///|
-/// ADR-022 fixture: all required section headings carry real (but short) prose
-/// and five grounded sources, so only completeness advisories trigger and no
-/// renderer placeholder shell is present.
 fn protocol_json_advisory_short_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
@@ -1838,9 +1712,6 @@ fn protocol_json_advisory_short_page(user : String) -> String {
 }
 
 ///|
-/// Build a strict PageIr JSON page that cites five sources (references
-/// pass) but is far below the Overview character minimum, so only the page
-/// contract blocks it.
 fn protocol_json_short_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
@@ -1864,8 +1735,6 @@ fn protocol_json_short_page(user : String) -> String {
 }
 
 ///|
-/// Build a strict PageIr JSON page exercising every extended block, grounded
-/// in the first five distinct evidence bindings of the request.
 fn protocol_json_extended_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let ids : Array[String] = []
@@ -1926,8 +1795,6 @@ fn protocol_json_extended_page(user : String) -> String {
 }
 
 ///|
-/// Offline provider that answers strict PageIr JSON grounded in the fenced
-/// evidence ids actually present in each request.
 struct ProtocolModel {
   caps : @spi.ModelCapabilities
   recorded : Array[@spi.ModelRequest]
@@ -1992,7 +1859,6 @@ fn protocol_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Multi-package fixture so one withheld page still leaves a partial report.
 fn protocol_multi_git() -> @spi.FakeGitAccess {
   gen_git([
     gen_file("README.md", "# Demo\n\nRoot repository.\n"),
@@ -2007,9 +1873,6 @@ fn protocol_multi_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Strict PageIr page carrying one Mermaid source the restricted parser rejects
-/// (unsupported kind). `forged` replaces the first cited id so reference
-/// validation still fails on top of the degradation.
 fn protocol_json_invalid_mermaid_page(user : String, forged : Bool) -> String {
   let bindings = protocol_evidence_bindings(user)
   let id0 = if bindings.length() > 0 { bindings[0].1 } else { "ev-missing" }
@@ -2073,10 +1936,6 @@ fn protocol_json_invalid_mermaid_page(user : String, forged : Bool) -> String {
 }
 
 ///|
-/// Provider that always answers with a PageIr page containing an invalid
-/// Mermaid diagram; `forged` makes the referenced evidence id unusable too.
-/// `first_call_only` scopes forged output to the first page so a multi-package
-/// run still reaches a partial report.
 struct InvalidMermaidModel {
   caps : @spi.ModelCapabilities
   forged : Bool
@@ -2122,8 +1981,6 @@ impl @spi.ModelProvider for InvalidMermaidModel with fn[
   } else {
     ""
   }
-  // ADR-022: adaptive correction retries repeat the first page's fault so
-  // tests cover the persistent-withhold path; later pages stay clean.
   let key = test_page_key(user)
   if self.first_key[0].length() == 0 {
     self.first_key[0] = key
@@ -2146,8 +2003,6 @@ impl @spi.ModelProvider for InvalidMermaidModel with fn[
 }
 
 ///|
-/// Stable page identity for test fixtures: the prompt header up to the
-/// "Include reason" line (keeps include scope, drops correction notes).
 fn test_page_key(user : String) -> String {
   match user.find("\nInclude reason:") {
     Some(pos) => user[:pos].to_owned()
@@ -2156,8 +2011,6 @@ fn test_page_key(user : String) -> String {
 }
 
 ///|
-/// Provider whose first page receives a fixed bad body (across adaptive
-/// retries) and whose later pages receive grounded PageIr JSON.
 struct WithholdFirstModel {
   caps : @spi.ModelCapabilities
   bad_body : String
@@ -2294,8 +2147,6 @@ test "generate default PageJson sends schema and cites five page-scoped sources"
     msg="JSON request carries the PageIr schema",
   )
   let system = request.messages()[0].content()
-  // ADR-018: the root overview synthesis request appends the fixed
-  // untrusted-synthesis-data declaration to the strict PageIr system prompt.
   assert_true(
     system ==
     @context.PAGE_JSON_SYSTEM_PROMPT +
@@ -2463,10 +2314,6 @@ test "generate withholds a PageJson page that fails the page contract" {
 
 ///|
 test "withheld page warning names the blocking validation code" {
-  // The bare `validation-failed` label is undiagnosable: the all-failed run
-  // surfaces only the LAST warning as its provider-error detail, so the
-  // blocking code must travel with the warning itself. Codes only -- never
-  // model prose, paths or line numbers.
   let model = WithholdFirstModel::make_short_contract_first(model_caps())
   let services = @usecases.Services::make(
     protocol_multi_git(),
@@ -2495,9 +2342,6 @@ test "withheld page warning names the blocking validation code" {
 
 ///|
 test "generate withholds a placeholder page and keeps the legacy warning" {
-  // ADR-012 §D: a page whose required section body is only the renderer
-  // placeholder is no longer published; the old advisory warning is still
-  // recorded on the withheld page (no rename, no weakening).
   let model = PlaceholderPageModel::{
     caps: model_caps(),
     calls: [0],
@@ -2509,8 +2353,6 @@ test "generate withholds a placeholder page and keeps the legacy warning" {
     gen_embedding(),
     @spi.RecordingProgressSink::make(),
   )
-  // ADR-022: strict quality keeps per-section length as a blocking finding;
-  // the placeholder-ratio shell guard also blocks under the default policy.
   let strict_options = { ..json_options(), strict_quality: true, }
   let report = must(
     @usecases.generate(
@@ -2712,8 +2554,6 @@ test "generate keeps a valid PageJson Mermaid diagram untouched" {
 
 ///|
 test "generate rejects explicit Markdown and withholds old Markdown model output" {
-  // ADR-010 §B: explicit OutputFormat::Markdown is rejected fail-closed before
-  // any snapshot or model call; it is no longer a protocol or escape hatch.
   let reject_git = protocol_git()
   let reject_model = CompatModel::make(
     model_caps(),
@@ -2753,9 +2593,6 @@ test "generate rejects explicit Markdown and withholds old Markdown model output
     reject_git.entry_count() == 0,
     msg="no snapshot prepared before Markdown rejection",
   )
-  // Old Markdown model output under the sole PageJson protocol is withheld as
-  // malformed-json; clean siblings still publish and report every family that
-  // ran (no not_run, no legacy fallback warning).
   let model = WithholdFirstModel::make(
     model_caps(),
     "# Overview\n\nPlain Markdown body.\n",
@@ -2826,7 +2663,6 @@ test "generate rejects explicit Markdown and withholds old Markdown model output
 test "output format is part of protocol and fingerprint identity" {
   let json = @document.OutputFormat::PageJson
   let markdown = @document.OutputFormat::Markdown
-  // ADR-013/ADR-014: PageJson protocol token includes structure@2.
   assert_true(
     @usecases.page_protocol_version ==
     "page-json@1+citation-render@1+structure@2",
@@ -2879,10 +2715,6 @@ test "output format is part of protocol and fingerprint identity" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// L2-2/L2-3: extended blocks render and resolver-generated citations land
-// ---------------------------------------------------------------------------
-
 ///|
 test "generate renders extended blocks with resolver-generated citations" {
   let git = protocol_git()
@@ -2910,8 +2742,6 @@ test "generate renders extended blocks with resolver-generated citations" {
   assert_true(page.success, msg="page succeeded")
   assert_true(page.validation_ok, msg="page validated: " + page.markdown)
   assert_true(page.references_checked, msg="references checked")
-  // ADR-012 §D: the extended fixture now fills every required section, so no
-  // placeholder warning is expected.
   let mut placeholder_warnings = 0
   for item in page.validation_items {
     assert_true(
@@ -2927,7 +2757,6 @@ test "generate renders extended blocks with resolver-generated citations" {
     msg="a fully filled extended page has no placeholder sections",
   )
   let markdown = page.markdown
-  // Header cited-files block (path-deduped) and both section source lines.
   assert_true(markdown.contains("> **本文引用的文件**："), msg=markdown)
   assert_true(markdown.contains("**本节来源**："), msg=markdown)
   for i in 0..<5 {
@@ -2941,7 +2770,6 @@ test "generate renders extended blocks with resolver-generated citations" {
         markdown,
     )
   }
-  // Extended blocks render with their source lines.
   assert_true(
     markdown.contains("```mermaid\nflowchart TD\nA --> B\n```"),
     msg=markdown,
@@ -2958,7 +2786,6 @@ test "generate renders extended blocks with resolver-generated citations" {
   assert_true(markdown.contains("**代码来源**："), msg=markdown)
   assert_true(markdown.contains("**列表来源**："), msg=markdown)
   assert_true(markdown.contains("**目录**"), msg=markdown)
-  // Model-added H2 sections are appendix subsections (H3) after normalization.
   assert_true(markdown.contains("    - 架构\n    - 实现"), msg=markdown)
   assert_true(
     markdown.contains("````moonbit\n```\nfn a() -> Int {\n  1\n}\n````"),
@@ -2970,7 +2797,6 @@ test "generate renders extended blocks with resolver-generated citations" {
     markdown.contains("关键事实。[") && markdown.contains(":" + "L"),
     msg="claim carries an inline citation link: " + markdown,
   )
-  // Frontmatter sources are collected from every evidence-carrying block.
   for i in 0..<5 {
     assert_true(
       markdown.contains("\"" + bindings[i].0 + "\""),
@@ -2980,9 +2806,6 @@ test "generate renders extended blocks with resolver-generated citations" {
 }
 
 ///|
-/// Strict PageIr page whose required sections are shuffled and which carries an
-/// extra H2; the renderer must normalize it to the canonical order plus a final
-/// appendix.
 fn protocol_json_shuffled_page(user : String) -> String {
   let bindings = protocol_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
@@ -3234,9 +3057,6 @@ test "generate rejects an unusable remote source-link policy before model calls"
 
 ///|
 test "generate withholds a PageJson page whose rendered citation audit fails" {
-  // ADR-010 §D/§E: a bare #Lx-Ly anchor in model prose survives rendering as
-  // text, the post-render citation audit flags citation_id_leaked, and the
-  // page is withheld as validation-failed (placeholder, no IR sidecar).
   let blocks : Array[String] = [
     legacy_block_paragraph(
       "本页正文包含裸锚点 #L1，审计必须扣留该页。",

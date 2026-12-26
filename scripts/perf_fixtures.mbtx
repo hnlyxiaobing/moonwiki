@@ -5,27 +5,10 @@ import {
 }
 ---
 
-// Deterministic offline performance fixtures (ADR-033 Phase 0).
-//
-// Usage:
-//   moon run scripts/perf_fixtures.mbtx -- <out-root>
-//
-// Creates:
-//   <out-root>/three_pkg   three MoonBit packages (alpha/beta/gamma)
-//   <out-root>/synth_1k    1,000 eligible files across 250 packages
-//   <out-root>/synth_2k    2,000 eligible files across 500 packages
-//   <out-root>/synth_4k    4,000 eligible files across 1,000 packages
-//
-// All repositories are plain local directories (no Git history needed), fixed
-// deterministic content, and far below the default repository caps
-// (max_files=50000, max_total_bytes=1GiB). No network, no model calls.
-
-///|
 async fn write_file(path : String, content : String) -> Unit raise {
   @fs.write_text(path, content)
 }
 
-///|
 async fn write_synth_package(
   root : String,
   pkg : String,
@@ -60,7 +43,6 @@ async fn write_synth_package(
   )
 }
 
-///|
 async fn write_synth_repo(
   root : String,
   name : String,
@@ -84,7 +66,6 @@ async fn write_synth_repo(
   }
 }
 
-///|
 fn pad4(n : Int32) -> String {
   let s = n.to_string()
   let mut out = ""
@@ -96,7 +77,6 @@ fn pad4(n : Int32) -> String {
   out + s
 }
 
-///|
 async fn write_three_pkg(root : String) -> Unit raise {
   @fs.mkdir(root, recursive=true)
   write_file(
@@ -136,7 +116,6 @@ async fn write_three_pkg(root : String) -> Unit raise {
   }
 }
 
-///|
 async fn main {
   let root = match @env.args()[1:] {
     [dir, ..] => dir

@@ -7,23 +7,6 @@ import {
 }
 ----
 
-// Dependency-direction audit for the MoonWiki module.
-//
-// Evidence source preference:
-//   1. `moon tree --package --target native --json` (toolchain-backed, gives
-//      package nodes with rel paths and import edges).
-//   2. Deterministic scan of each `moon.pkg` import block when `moon tree`
-//      cannot run (malformed manifest, missing toolchain). This is a manifest
-//      scan, NOT a loose regex over source files.
-//
-// The script never initiates network access; it only reads local files and may
-// spawn the local `moon` toolchain. Expected failures are reported as
-// diagnostic messages and a non-zero exit code, never via panic/abort.
-
-// ---------------------------------------------------------------------------
-// Zone model
-// ---------------------------------------------------------------------------
-
 #derive(Eq)
 enum Zone {
   Core
@@ -49,8 +32,6 @@ fn zone_name(z : Zone) -> String {
   }
 }
 
-// Normalize a path to forward slashes without leading "./", leading "/" or
-// trailing "/".
 fn norm(p : String) -> String {
   let s = p.replace_all(old="\\", new="/")
   let mut t = s
@@ -66,8 +47,6 @@ fn norm(p : String) -> String {
   t
 }
 
-// Like `norm`, but keeps a leading POSIX "/" so the result can still be used as
-// an absolute filesystem path (Windows drive paths are unaffected).
 fn abs_norm(p : String) -> String {
   let normalized = norm(p)
   if p.has_prefix("/") {
@@ -77,8 +56,6 @@ fn abs_norm(p : String) -> String {
   }
 }
 
-// Strip a leading "src/" segment (the module source root). Returns the logical
-// package path used for zone classification, e.g. "src/core/model" -> "core/model".
 fn strip_src(rel : String) -> String {  if rel.has_prefix("src/") {
     rel[4:].to_owned()
   } else if rel == "src" {
@@ -100,7 +77,6 @@ fn classify(rel0 : String) -> Zone {
   } else if r == "cli" || r.has_prefix("cli/") {
     Cli
   } else if r == "mw" || r.has_prefix("mw/") {
-    // Thin product-name entry (`src/mw`) delegating to cli: same entry zone.
     Cli
   } else if r == "eval" || r.has_prefix("eval/") {
     Eval
@@ -121,10 +97,6 @@ fn is_core_model(rel : String) -> Bool {
   let r = strip_src(norm(rel))
   r == "core/model" || r.has_prefix("core/model/")
 }
-
-// ---------------------------------------------------------------------------
-// Graph model
-// ---------------------------------------------------------------------------
 
 struct Pkg {
   rel : String
@@ -147,14 +119,6 @@ struct Violation {
   reason : String
 }
 
-// ---------------------------------------------------------------------------
-// moon.pkg import-block parser (deterministic manifest scan)
-// ---------------------------------------------------------------------------
-
-// Extract every quoted package path that appears inside an `import { ... }`
-// block. Comments (// and /* */) and braces outside import blocks are ignored.
-// Returns Err with a diagnostic on malformed input (unbalanced braces,
-// unterminated string).
 fn parse_imports(text : String) -> Result[Array[String], String] {
   let imports : Array[String] = []
   let mut in_string = false
@@ -201,7 +165,6 @@ fn parse_imports(text : String) -> Result[Array[String], String] {
       prev = ch
       continue
     }
-    // not in string / comment
     if prev == '/' && ch == '/' {
       line_comment = true
       prev = ch
@@ -225,7 +188,6 @@ fn parse_imports(text : String) -> Result[Array[String], String] {
       prev = ch
       continue
     }
-    // non-identifier char: finalize the current word
     if word.length() > 0 {
       last_word = word
       word = ""
@@ -258,10 +220,6 @@ fn parse_imports(text : String) -> Result[Array[String], String] {
   }
   Ok(imports)
 }
-
-// ---------------------------------------------------------------------------
-// Filesystem collection (fallback evidence source)
-// ---------------------------------------------------------------------------
 
 fn skip_dir(dir : String) -> Bool {
   let d = norm(dir)
@@ -304,9 +262,6 @@ struct Resolved {
   zone : Zone
 }
 
-// Resolve an import string to a local package (rel, zone). Returns None for
-// standard-library (`moonbitlang/...`) or external/unmatched imports, which are
-// not subject to the internal zone rules.
 fn resolve_local(imp : String, known : Array[KnownPkg]) -> Resolved? {
   if imp.has_prefix("moonbitlang/") {
     return None
@@ -387,10 +342,6 @@ async fn load_via_scan(root : String) -> Result[Array[Node], String] {
   Ok(nodes)
 }
 
-// ---------------------------------------------------------------------------
-// moon tree loader (preferred evidence source)
-// ---------------------------------------------------------------------------
-
 #derive(@json.FromJson)
 struct TreeNode {
   rel : String
@@ -441,7 +392,6 @@ async fn load_via_tree(root : String) -> Result[Array[Node], String] {
   if tree.status != "success" {
     return Err("moon tree status: " + tree.status)
   }
-  // Build a zone table indexed like tree.nodes.
   let zones : Array[Zone] = []
   let rels : Array[String] = []
   for n in tree.nodes {
@@ -471,12 +421,7 @@ async fn load_via_tree(root : String) -> Result[Array[Node], String] {
   Ok(nodes)
 }
 
-// ---------------------------------------------------------------------------
-// Rule engine
-// ---------------------------------------------------------------------------
-
 fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
-  // Unknown import target is always undecidable.
   if imp_zone == Unknown {
     return Some("imports package with undecidable zone: " + imp_rel)
   }
@@ -489,7 +434,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     ApiSpi => {
-      // api/spi only depends on core/model and the standard library.
       if imp_zone == Core {
         if is_core_model(imp_rel) {
           None
@@ -501,7 +445,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     App => {
-      // app only depends on core, other app packages and the api/spi boundary.
       if imp_zone == Core || imp_zone == App || imp_zone == ApiSpi {
         None
       } else {
@@ -510,7 +453,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     Cli => {
-      // cli only goes through api (root assembly or spi).
       if imp_zone == ApiRoot || imp_zone == ApiSpi || imp_zone == Cli {
         None
       } else {
@@ -518,7 +460,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     ApiRoot => {
-      // api is the assembly root; it must not pull in cli or eval.
       if imp_zone == Core || imp_zone == App || imp_zone == ApiRoot ||
         imp_zone == ApiSpi || imp_zone == Platform {
         None
@@ -527,7 +468,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     Platform => {
-      // platform adapters implement spi; they must not depend on app/cli/root-api.
       if imp_zone == Core || imp_zone == ApiSpi || imp_zone == Platform {
         None
       } else {
@@ -535,8 +475,6 @@ fn reason_for(pkg_zone : Zone, imp_zone : Zone, imp_rel : String) -> String? {
       }
     }
     Eval => {
-      // eval is an independent dev tool; its own dependencies are not gated by
-      // the product closure rules (the rule is that product must not depend on eval).
       None
     }
     Unknown => {
@@ -567,10 +505,6 @@ fn check(nodes : Array[Node]) -> Array[Violation] {
   }
   violations
 }
-
-// ---------------------------------------------------------------------------
-// Audit entry points
-// ---------------------------------------------------------------------------
 
 async fn audit_root(root : String) -> Int {
   let nodes = match load_via_tree(root) {
@@ -608,10 +542,6 @@ async fn audit_root(root : String) -> Int {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Self-test
-// ---------------------------------------------------------------------------
-
 struct Fixture {
   name : String
   expect_zero : Bool
@@ -622,9 +552,6 @@ fn testdata_base() -> String {
     Some(d) => d
     None => "."
   }
-  // `norm` strips leading separators because it classifies repo-relative
-  // package paths; use `abs_norm` here so an absolute POSIX cwd keeps its
-  // leading "/" and the fixtures are actually found.
   abs_norm(cwd) + "/scripts/testdata/audit_deps"
 }
 
@@ -661,10 +588,6 @@ async fn self_test() -> Int {
     1
   }
 }
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
 
 async fn main {
   let args = @env.args()

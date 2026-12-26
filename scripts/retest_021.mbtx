@@ -8,10 +8,6 @@ import {
 }
 ----
 
-// Offline pre-registration, preflight and summarizer for the 0.2.1 S/M bounded
-// real-model retest (ADR-046 first <=2M stage). Never runs mw generate, src/eval
-// or any model/network command in any mode, and never modifies the ledger.
-
 let default_prereg_path : String = "benchmarks/retest_021_prereg.json"
 let default_manifest_path : String = "scripts/testdata/l4_benchmark/manifest.json"
 let default_ledger_path : String = "benchmarks/real_model_runs.jsonl"
@@ -359,7 +355,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     "checkout_policy must forbid implicit clone and require clean exact-commit checkout",
   )
 
-  // generation_common fixed contract
   let gc = jsub(prereg, "generation_common")
   err_add(
     errors,
@@ -384,7 +379,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     "generation_common.min_source_citation_ratio_bps must be >= 6000",
   )
 
-  // repos cross-checked against L4 manifest
   let repos = jarr(prereg, "repos")
   err_add(errors, repos.length() == 2, "repos must list exactly S and M")
   let mut tier_s_seen = 0
@@ -473,13 +467,8 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
   }
   err_add(errors, tier_s_seen == 1 && tier_m_seen == 1, "tiers S and M must each appear once")
 
-  // judge block
   let judge = jsub(prereg, "judge")
   let j_token_env = jstr_or(judge, "token_env", "")
-  // ADR-054: the judge evidence excerpt cap is pre-registered per round. The
-  // historical 600-char cap truncated cited line ranges for the support judge;
-  // allow a declared cap in [600, 8000] (8000 = default chunk byte window) while
-  // thresholds/margins stay unchanged.
   let excerpt_ok = match jint(judge, "excerpt_max_chars") {
     Some(n) => n >= 600L && n <= 8000L
     None => false
@@ -520,7 +509,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     "judge.rubric_score_min must equal L4 rubric_score_bps_min / 100",
   )
 
-  // runs checks + budget sum
   let runs = jarr(prereg, "runs")
   err_add(errors, runs.length() == 4, "runs must contain exactly 4 runs")
   let seen_ids : Array[String] = []
@@ -589,7 +577,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
       "run max_output_tokens must be 16384 for " + rid,
     )
   }
-  // fairness: same tier arms share generation and judge caps
   for r1 in runs {
     for r2 in runs {
       if jstr(r1, "arm") == Some("deepseek_baseline") && jstr(r2, "arm") == Some("glm_low") && jstr(r1, "repo_tier") == jstr(r2, "repo_tier") {
@@ -619,7 +606,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     "sum of all process hard caps (" + total_sum.to_string() + ") must be <= hard_cap_total_tokens",
   )
 
-  // non-inferiority pairs refer to correct labels/arms
   let pairs = jarr(judge, "non_inferiority_pairs")
   err_add(errors, pairs.length() == 2, "non_inferiority_pairs must contain S and M")
   for p in pairs {
@@ -642,7 +628,6 @@ fn validate_prereg(prereg : Json, manifest : Json) -> Array[String] {
     )
   }
 
-  // hard vs observational key disjointness
   let hard_names = hard_gate_metric_names()
   let obs_names : Array[String] = []
   for o in jarr(prereg, "observational_or_stretch") {
@@ -1049,7 +1034,6 @@ fn eval_run_gates(prereg : Json, run_spec : Json, rows : Array[Json], art : Json
   )
   let row : Json? = if rows.length() == 1 { Some(rows[0]) } else { None }
 
-  // Ledger-backed gates
   match row {
     None => {
       for k in [
@@ -1095,7 +1079,6 @@ fn eval_run_gates(prereg : Json, run_spec : Json, rows : Array[Json], art : Json
         _ => gates_ref.push(mk_gate("run_token_cap_respected", "unverified", "max_tokens_cap or usage_accounting missing"))
       }
 
-      // Config match (missing key -> unverified, wrong value -> fail)
       let cfg_missing : Array[String] = []
       let cfg_bad : Array[String] = []
       if jstr(cfg, "cache") is None { cfg_missing.push("cache") } else if jstr(cfg, "cache") != Some("disabled") { cfg_bad.push("cache!=disabled") }
@@ -1159,7 +1142,6 @@ fn eval_run_gates(prereg : Json, run_spec : Json, rows : Array[Json], art : Json
         _ => gates_ref.push(mk_gate("attempt_monotonic_per_page", "unverified", "ledger attempts array missing"))
       }
 
-      // Observational metrics from ledger
       let perf = jsub(rj, "performance")
       let elapsed = jint(perf, "total_elapsed_ms")
       let wall_target = jint(repo, "observational_max_wall_time_ms")
@@ -1261,7 +1243,6 @@ fn eval_run_gates(prereg : Json, run_spec : Json, rows : Array[Json], art : Json
   }
 }
 
-
 fn eval_session_budget_gate(gen_vals : Array[Int64?], judge_vals : Array[Int64?], hard_cap : Int64) -> Gate {
   let key = "session_token_budget_within_hard_cap"
   let mut total = 0L
@@ -1333,7 +1314,6 @@ fn build_summary(prereg : Json, ledger_rows : Array[Json], artifacts_by_run : Ma
     run_evals.push(ev)
   }
 
-  // Session gates
   let gen_vals : Array[Int64?] = []
   let judge_vals : Array[Int64?] = []
   let rub_fps : Array[String] = []
@@ -1427,7 +1407,6 @@ fn build_summary(prereg : Json, ledger_rows : Array[Json], artifacts_by_run : Ma
   let all_passed = !any_fail && !any_unverified
   let exit_code = if all_passed { 0 } else if any_fail { 3 } else { 4 }
 
-  // JSON document (deterministic key insertion order, no timestamps/run ids)
   let gate_jsons : Array[Json] = []
   for g in all_gates {
     gate_jsons.push(jo([("key", js(g.key)), ("status", js(g.status)), ("detail", js(g.detail))]))
@@ -1456,7 +1435,6 @@ fn build_summary(prereg : Json, ledger_rows : Array[Json], artifacts_by_run : Ma
     ("unverified", Json::array(unver_jsons)),
   ])
 
-  // Markdown document
   let lines : Array[String] = []
   lines.push("# 0.2.1 S/M 复测离线汇总（ADR-046 ≤2M）")
   lines.push("")
@@ -2067,7 +2045,6 @@ async fn run_preflight(prereg : Json, manifest : Json, s_dir : String, m_dir : S
     env_names.push(je)
   }
   for e in env_names {
-    // Presence boolean only; value is never read into output, logged or printed.
     let present = env_present_nonempty(e)
     pf_add(checks, "env_present:" + e, present, if present { e + " is set (value not read/printed)" } else { e + " is NOT set or empty" })
   }
@@ -2370,12 +2347,9 @@ fn st_reject(manifest : Json, mutated : Json, sub : String, name : String, count
   st_check(errs.length() > 0 && has_err_sub(errs, sub), name, count, failures)
 }
 
-
-
 fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failures : Array[String]) -> Unit {
   st_check(validate_prereg(prereg, manifest).length() == 0, "real pre-reg passes validate_prereg", count, failures)
 
-  // Budget arithmetic cross-check
   let mut gen_sum = 0L
   let mut judge_sum = 0L
   for r in jarr(prereg, "runs") {
@@ -2386,7 +2360,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   st_check(judge_sum == 700_000L, "judge cap sum = 700,000", count, failures)
   st_check(gen_sum + judge_sum == 1_960_000L && jint(jsub(prereg, "session_budget"), "planned_process_cap_sum_tokens") == Some(1_960_000L), "planned process cap sum = 1,960,000", count, failures)
 
-  // Negative pre-reg mutations
   st_reject(manifest, st_mut(prereg, ["session_budget", "planned_process_cap_sum_tokens"], jn(1_960_001L)), "planned_process_cap_sum_tokens must equal computed sum", "reject inconsistent planned cap sum", count, failures)
 
   let mut over_cap = deep_copy_json(prereg)
@@ -2417,7 +2390,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   st_reject(manifest, st_mut_run_field(prereg, "retest021_s_deepseek_baseline", "base_url", js("https://user:pw@api.deepseek.com")), "run arm model/base_url/token_env mismatch", "reject base_url containing userinfo credentials", count, failures)
   st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "base_url", js("http://ark.cn-beijing.volces.com/api/coding/v3")), "run arm model/base_url/token_env mismatch", "reject non-https base_url", count, failures)
 
-  // Observational key overlapping hard gate key
   let obs_overlap = deep_copy_json(prereg)
   match obs_overlap {
     Json::Object(m) => {
@@ -2435,7 +2407,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   st_reject(manifest, st_mut_run_field(prereg, "retest021_m_glm_low", "min_accepted_pages", jn(9L)), "run min_accepted_pages must equal L4 pages_min", "reject M min_accepted_pages != L4 pages_min", count, failures)
   st_reject(manifest, st_mut(prereg, ["judge", "rubric_score_min"], Json::number(69.0)), "judge.rubric_score_min must equal L4", "reject rubric_score_min != L4 threshold", count, failures)
 
-  // Direct pure gate checks: attempt_monotonic_gate
   st_check(attempt_monotonic_gate([]).status == "unverified", "empty attempts -> unverified", count, failures)
   st_check(attempt_monotonic_gate([
     jo([("page", js("a")), ("attempt", jn(2L)), ("cache", js("miss"))]),
@@ -2453,13 +2424,11 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
     jo([("page", js("a")), ("attempt", jn(0L)), ("cache", js("miss"))]),
   ]).status == "fail", "non-cache attempt=0 -> fail", count, failures)
 
-  // Direct session budget gate checks
   st_check(eval_session_budget_gate([Some(1_900_000L)], [Some(50_000L)], 2_000_000L).status == "pass", "session budget 1.95M <= 2M -> pass", count, failures)
   st_check(eval_session_budget_gate([Some(1_990_000L)], [Some(50_000L)], 2_000_000L).status == "fail", "session budget 2.04M > 2M -> fail", count, failures)
   st_check(eval_session_budget_gate([Some(1_900_000L), None], [Some(10_000L)], 2_000_000L).status == "unverified", "session budget missing stream <= cap -> unverified", count, failures)
   st_check(eval_session_budget_gate([Some(2_100_000L), None], [], 2_000_000L).status == "fail", "session budget known partial already > cap -> fail", count, failures)
 
-  // Summary scenarios
   let (rows0, arts0) = st_happy_inputs(prereg)
   let happy = build_summary(prereg, rows0, arts0)
   st_check(happy.all_passed && !happy.any_fail && !happy.any_unverified && happy.exit_code == 0, "happy path all hard gates pass exit 0 (with calibration passed=false)", count, failures)
@@ -2480,7 +2449,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   let happy2 = build_summary(prereg, rows_h2, arts_h2)
   st_check(happy.json_text == happy2.json_text && happy.md_text == happy2.md_text, "summary byte-identical deterministic across runs", count, failures)
 
-  // Observational failures do not change exit code
   let rows_obs : Array[Json] = []
   for r in rows0 {
     rows_obs.push(st_mut(st_mut(r, ["validation", "strict_validate_exit"], jn(6L)), ["performance", "total_elapsed_ms"], jn(9_999_999L)))
@@ -2488,7 +2456,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   let obs_res = build_summary(prereg, rows_obs, arts0)
   st_check(obs_res.all_passed && obs_res.exit_code == 0, "strict_validate_exit=6 and huge elapsed only observational", count, failures)
 
-  // Missing ledger row -> unverified (exit 4)
   let label0 = jstr_or(jarr(prereg, "runs")[0], "label", "")
   let rows_missing : Array[Json] = []
   for r in rows0 {
@@ -2500,19 +2467,16 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   let rid0 = jstr_or(jarr(prereg, "runs")[0], "run_id", "")
   st_check(missing_res.exit_code == 4 && !missing_res.any_fail && !missing_res.all_passed && summary_has_gate_status(missing_res, rid0 + "/ledger_single_row_per_label", "unverified"), "missing ledger row -> unverified exit 4", count, failures)
 
-  // Duplicate ledger row -> fail (exit 3)
   let rows_dup = rows0.copy()
   rows_dup.push(rows0[0])
   let dup_res = build_summary(prereg, rows_dup, arts0)
   st_check(dup_res.exit_code == 3 && summary_has_gate_status(dup_res, rid0 + "/ledger_single_row_per_label", "fail"), "duplicate ledger label -> fail exit 3", count, failures)
 
-  // cost_capped=true -> fail
   let rows_cc = rows0.copy()
   rows_cc[1] = st_mut(rows_cc[1], ["run", "cost_capped"], jb(true))
   let cc_res = build_summary(prereg, rows_cc, arts0)
   st_check(cc_res.exit_code == 3 && summary_has_gate_status(cc_res, jstr_or(jarr(prereg, "runs")[1], "run_id", "") + "/not_cost_capped", "fail"), "cost_capped=true -> not_cost_capped fail", count, failures)
 
-  // Ledger config / token / citation failures
   let rows_cfg = rows0.copy()
   rows_cfg[0] = st_mut(rows_cfg[0], ["configuration", "cache"], js("enabled"))
   st_check(build_summary(prereg, rows_cfg, arts0).exit_code == 3, "cache enabled in ledger row -> fail", count, failures)
@@ -2533,7 +2497,6 @@ fn run_self_test_pure(prereg : Json, manifest : Json, count : Array[Int], failur
   st_check(summary_has_gate_status(build_summary(prereg, rows_attempt, arts0), rid0 + "/attempt_monotonic_per_page", "fail"), "summary catches repeated attempt=1 per page", count, failures)
 }
 
-
 fn st_art(arts : Map[String, Json], rid : String) -> Json {
   match arts.get(rid) {
     Some(a) => a
@@ -2549,7 +2512,6 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   let rid_s_glm = jstr_or(runs[1], "run_id", "")
   let rid_m_glm = jstr_or(runs[3], "run_id", "")
 
-  // Coverage / T4 denominators
   let a1 = arts.copy()
   a1[rid0] = st_mut(a1[rid0], ["coverage_present"], jb(false))
   let r_cov_missing = build_summary(prereg, rows, a1)
@@ -2571,7 +2533,6 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   a5[rid0] = st_mut(a5[rid0], ["report", "coverage", "graph_analyzed"], jn(59L))
   st_check(summary_has_gate_status(build_summary(prereg, rows, a5), rid0 + "/t4_coverage_denominators", "fail"), "report.coverage.graph_analyzed disagreeing with coverage.json -> fail", count, failures)
 
-  // Rubric judge gates
   let a6 = arts.copy()
   a6[rid0] = st_mut(a6[rid0], ["rubric_present"], jb(false))
   let r_rub_missing = build_summary(prereg, rows, a6)
@@ -2599,7 +2560,6 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   a11[rid0] = st_mut(a11[rid0], ["rubric", "judge_usage"], jo([("input_tokens", jn(130_001L)), ("output_tokens", jn(0L))]))
   st_check(summary_has_gate_status(build_summary(prereg, rows, a11), rid0 + "/judge_rubric_measured", "fail"), "rubric judge tokens over rubric_max_tokens -> fail", count, failures)
 
-  // Support judge gates
   let b1 = arts.copy()
   b1[rid0] = st_mut(b1[rid0], ["support_present"], jb(false))
   st_check(summary_has_gate_status(build_summary(prereg, rows, b1), rid0 + "/judge_support_measured", "unverified"), "missing support.json -> judge_support_measured unverified", count, failures)
@@ -2616,7 +2576,6 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   b4[rid0] = st_mut(b4[rid0], ["support_reports"], Json::array([jarr(st_art(a3, rid0), "support_reports")[0], jarr(st_art(a3, rid0), "support_reports")[1]]))
   st_check(summary_has_gate_status(build_summary(prereg, rows, b4), rid0 + "/judge_support_measured", "fail"), "support line count < min_judged_support_pages -> fail", count, failures)
 
-  // Fingerprint consistency
   let f1 = arts.copy()
   f1[rid_m_glm] = st_mut(f1[rid_m_glm], ["rubric", "judge_fingerprint"], js("fp-rubric-drift"))
   let rf1 = build_summary(prereg, rows, f1)
@@ -2630,7 +2589,6 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   f2[rid0] = st_mut(st_art(f2, rid0), ["support_reports"], Json::array(f2s))
   st_check(summary_has_gate_status(build_summary(prereg, rows, f2), "session/support_fingerprints_consistent", "fail"), "support judge_fingerprint drift -> session gate fail", count, failures)
 
-  // Non-inferiority pairs (margins independent of absolute 70 floor)
   let n1 = arts.copy()
   n1[rid_s_glm] = st_make_artifacts(jm, 74.0, 16L)
   let rn1 = build_summary(prereg, rows, n1)
@@ -2641,12 +2599,10 @@ fn run_self_test_gates(prereg : Json, count : Array[Int], failures : Array[Strin
   let rn2 = build_summary(prereg, rows, n2)
   st_check(rn2.exit_code == 3 && summary_has_gate_status(rn2, "session/M_support_non_inferiority", "fail") && summary_has_gate_status(rn2, "session/S_support_non_inferiority", "pass"), "GLM support rate drop > 0.05 triggers M support non-inferiority fail only", count, failures)
 
-  // Session budget over hard cap through synthetic totals
   let over_rows = rows.copy()
   for i in 0..<over_rows.length() {
     over_rows[i] = st_mut(over_rows[i], ["usage", "usage_accounting", "committed_tokens"], jn(500_000L))
   }
-  // Note: 4*500k = 2M generation tokens alone -> plus 200k judge tokens -> > 2M, though per-run cap 300k/330k fails too.
   let ro = build_summary(prereg, over_rows, arts)
   st_check(summary_has_gate_status(ro, "session/session_token_budget_within_hard_cap", "fail"), "session total > 2M fails session_token_budget_within_hard_cap", count, failures)
 }
@@ -2692,7 +2648,6 @@ async fn st_disk_tests(tmp : String, prereg : Json, manifest : Json, count : Arr
     _ => st_check(false, "summarize_from_disk returned Err on happy fixture", count, failures)
   }
 
-  // Empty run dir -> unverified exit 4, never fail or pass
   let empty_root = tmp + "/empty_runs"
   @fs.mkdir(empty_root, recursive=true, allow_existing=true)
   match summarize_from_disk(prereg, empty_root, ledger_path) {
@@ -2700,7 +2655,6 @@ async fn st_disk_tests(tmp : String, prereg : Json, manifest : Json, count : Arr
     Err(_) => st_check(false, "summarize_from_disk empty artifacts should not Err", count, failures)
   }
 
-  // Corrupt ledger line -> Err (usage/data error path)
   let bad_ledger = tmp + "/bad_ledger.jsonl"
   @fs.write_text(bad_ledger, "{not-json}\n")
   match summarize_from_disk(prereg, runs_root, bad_ledger) {
@@ -2708,7 +2662,6 @@ async fn st_disk_tests(tmp : String, prereg : Json, manifest : Json, count : Arr
     Ok(_) => st_check(false, "corrupt ledger line must not return Ok", count, failures)
   }
 
-  // Plan manifest & operator script determinism and safety
   let pm1 = build_plan_manifest(prereg, manifest, "$RUNS_ROOT", "mw", "$S_DIR", "$M_DIR", default_ledger_path)
   let pm2 = build_plan_manifest(prereg, manifest, "$RUNS_ROOT", "mw", "$S_DIR", "$M_DIR", default_ledger_path)
   st_check(pm1.stringify() == pm2.stringify() && jstr(pm1, "schema") == Some("moonwiki-retest-plan@1") && jarr(pm1, "steps").length() == 24, "plan manifest deterministic with 24 steps", count, failures)
@@ -2744,7 +2697,6 @@ async fn st_disk_tests(tmp : String, prereg : Json, manifest : Json, count : Arr
     failures,
   )
 
-  // run_preflight offline behavior: nonexistent checkouts -> ok=false, never spawns model commands
   let (pf_json, pf_ok) = run_preflight(prereg, manifest, tmp + "/no_s", tmp + "/no_m", tmp + "/pf_runs", "mw", ledger_path)
   st_check(!pf_ok && jbool(pf_json, "ok") == Some(false) && jbool(pf_json, "executes_model_or_network") == Some(false), "run_preflight missing checkouts fails closed offline", count, failures)
 }
@@ -2934,7 +2886,6 @@ async fn main {
     return
   }
 
-  // summarize
   if runs_root.length() == 0 {
     eprintln("--summarize requires --runs-root <dir>")
     @env.exit(2)

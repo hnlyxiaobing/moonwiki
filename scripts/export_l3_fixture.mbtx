@@ -7,37 +7,16 @@ import {
 }
 ---
 
-// Export real MoonWiki run pages into L3 judge fixture JSON documents.
-//
-// Usage (run from the module root):
-//   moon run scripts/export_l3_fixture.mbtx -- \
-//     --run-dir <run-dir> --repo <repo-dir> --out <out-dir> --name <fixture-name> \
-//     [--rubric-pages page-a,page-b] [--support-pages page-a,page-b] \
-//     [--excerpt-max-chars N]
-//
-// Outputs:
-//   <out>/rubric_fixture.json   all accepted (generated) pages, page body only
-//   <out>/support_fixtures.json selected accepted pages with IR claims plus
-//                               evidence excerpts read from the repo checkout
-//
-// Only pages whose report.json outcome is "generated" are exported. Pages with
-// no IR claim that cites evidence are skipped for assertion support. The script
-// never calls a model; the fixture JSON is consumed later by
-// `moon run src/eval --mode rubric|support --live --fixture-file <json>`.
-
-///|
 fn[T] fail_export(message : String) -> T {
   eprintln("export_l3_fixture: " + message)
   @env.exit(2)
 }
 
-///|
 fn parse_int_arg(text : String) -> Int {
   let n : Int = @string.from_str(text) catch { _ => -1 }
   n
 }
 
-///|
 fn basename(path : String) -> String {
   let s = path
   let mut last = -1
@@ -55,7 +34,6 @@ fn basename(path : String) -> String {
   }
 }
 
-///|
 async fn collect_files(
   dir : String,
   suffix : String,
@@ -73,10 +51,6 @@ async fn collect_files(
   }
 }
 
-///|
-/// Split a markdown page with optional YAML frontmatter into
-/// (slug, body). `slug` is None when there is no frontmatter `slug` field
-/// (directory index stubs have no frontmatter at all).
 fn parse_page_frontmatter(text : String) -> (String?, String) {
   let lines = text.split("\n").collect()
   if lines.length() == 0 || lines[0].trim() != "---" {
@@ -117,8 +91,6 @@ fn parse_page_frontmatter(text : String) -> (String?, String) {
   (slug, body_lines.join("\n"))
 }
 
-///|
-/// Parse "Lstart-Lend" (1-based inclusive). Returns None on any other shape.
 fn parse_line_range(range : String) -> (Int, Int)? {
   let parts = range.split("-").collect()
   if parts.length() != 2 {
@@ -141,7 +113,6 @@ fn parse_line_range(range : String) -> (Int, Int)? {
   Some((start, end))
 }
 
-///|
 fn line_count_of(text : String) -> Int {
   if text.length() == 0 {
     return 0
@@ -154,9 +125,6 @@ fn line_count_of(text : String) -> Int {
   }
 }
 
-///|
-/// The repo checkout is read through this cache; missing files yield None so
-/// the exporter can report them instead of aborting the whole fixture.
 async fn load_file_lines(
   repo_dir : String,
   path : String,
@@ -183,7 +151,6 @@ async fn load_file_lines(
   }
 }
 
-///|
 fn evidence_excerpt(
   lines : Array[String],
   start_line : Int,
@@ -207,7 +174,6 @@ fn evidence_excerpt(
   builder.to_string()
 }
 
-///|
 fn truncate_excerpt(text : String, max_chars : Int) -> String {
   if max_chars <= 0 || text.length() <= max_chars {
     text
@@ -216,7 +182,6 @@ fn truncate_excerpt(text : String, max_chars : Int) -> String {
   }
 }
 
-///|
 async fn main {
   let args = @env.args()[1:]
   let mut run_dir = ""
@@ -280,7 +245,6 @@ async fn main {
     fail_export("--excerpt-max-chars must be >= 0")
   }
 
-  // 1) Accepted pages from report.json.
   let report_text = @fs.read_text(run_dir + "/wiki/report.json") catch {
     _ => fail_export("cannot read wiki/report.json under run dir")
   }
@@ -333,7 +297,6 @@ async fn main {
     fail_export("report.json has no accepted (generated) pages")
   }
 
-  // 2) Wiki markdown pages, mapped to page_id through frontmatter slug.
   let md_files : Array[String] = []
   collect_files(run_dir + "/wiki", ".md", md_files)
   let page_ids : Array[String] = []
@@ -353,7 +316,6 @@ async fn main {
   if page_ids.length() == 0 {
     fail_export("no wiki markdown page matched an accepted page_id")
   }
-  // Deterministic order by page_id.
   let order : Array[Int] = []
   let mut k = 0
   while k < page_ids.length() {
@@ -374,7 +336,6 @@ async fn main {
     _ => fail_export("cannot create output directory")
   }
 
-  // 3) Rubric fixture JSON: every accepted page.
   let rubric_pages : Array[Json] = []
   let rubric_selected_ids : Array[String] = []
   let mut p = 0
@@ -400,7 +361,6 @@ async fn main {
     _ => fail_export("cannot write rubric_fixture.json")
   }
 
-  // 4) IR claims per page_id.
   let ir_files : Array[String] = []
   collect_files(run_dir + "/.moonwiki/ir", ".json", ir_files)
   let ir_page_ids : Array[String] = []
@@ -449,7 +409,6 @@ async fn main {
     }
   }
 
-  // 5) Support fixtures for selected accepted pages with claims.
   let support_json_pages : Array[Json] = []
   let file_lines : Map[String, Array[String]?] = Map([])
   let mut skipped_no_claims = 0

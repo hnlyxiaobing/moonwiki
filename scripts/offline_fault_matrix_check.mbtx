@@ -6,17 +6,6 @@ import {
 }
 ---
 
-// Focused offline fault/cache/recovery/network matrix evidence run.
-//
-// Every case is already part of `moon test` (and therefore the three-platform
-// CI gate); this script runs the selected exact tests one by one and fails if
-// any case is missing (0 tests) or fails, so a local or CI log can be kept as
-// the Phase 1 offline evidence summary. No network, real model or credential.
-//
-// Usage:
-//   moon run scripts/offline_fault_matrix_check.mbtx
-
-///|
 async fn run_case(pkg : String, name : String) -> Unit raise {
   let result = @process.run(
     "moon",
@@ -45,7 +34,6 @@ async fn run_case(pkg : String, name : String) -> Unit raise {
   println("[PASS] " + pkg + " :: " + name)
 }
 
-///|
 async fn main {
   let cases : Array[(String, String)] = [
     (

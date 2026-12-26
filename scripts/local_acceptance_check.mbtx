@@ -10,39 +10,12 @@ import {
 }
 ---
 
-// Local / loopback-closable acceptance measurement tool (T5, ADR-041/045).
-//
-// Usage:
-//   moon run scripts/local_acceptance_check.mbtx -- <mw-exe> <work-root>
-//
-// Runs the real `mw` binary (serial default concurrency) against a loopback-only
-// (127.0.0.1) OpenAI-compatible mock server in this script process and measures:
-//   * AC-4 no-change update (0 model HTTP calls), manual edit preservation
-//     (marker kept, pending_regeneration=true, warning, 0 model HTTP calls),
-//     and 1% / 5% / 20% deterministic source-change incremental updates
-//     (wall seconds, HTTP model call count, <=120s target flag);
-//   * peak working set RSS of each `mw` child process (Windows kernel
-//     `PeakWorkingSet64` read via a local PowerShell Process object after exit;
-//     main `mw` process RSS, never claimed as whole process-tree RSS; null on
-//     platforms where the PowerShell runner is unavailable);
-//   * loopback fault injection on real child processes: HTTP 429 then success,
-//     persistent HTTP 500 (no clean full-success, no crash), and untrusted
-//     non-whitelist citation injection (page withheld, partial=true, leak
-//     label recorded, injected id never published in page markdown).
-//
-// Scope honesty: this is `loopback-mock` evidence (`real_model_evidence: false`).
-// It never contacts external networks, never uses real credentials, never
-// writes to `benchmarks/real_model_runs.jsonl`, and never emits timestamps.
-// Passing it closes the local/loopback tooling gap ONLY; real-model L4
-// acceptance items stay `unverified` until separately authorized runs.
-
 const MOCK_TOKEN : String = "local-acceptance-token"
 
 const AC4_LIMIT_MS : Int64 = 120000L
 
 const LEAK_EVIDENCE_ID : String = "src/evil_nonexistent_t5.mbt#L999-L1000"
 
-///|
 struct ChildRunResult {
   exit_code : Int32
   elapsed_ms : Int64
@@ -51,7 +24,6 @@ struct ChildRunResult {
   stderr_text : String
 }
 
-///|
 struct ChildRunner {
   mw_exe : String
   work_dir : String
@@ -60,22 +32,18 @@ struct ChildRunner {
   ps_ok : Array[Bool]
 }
 
-///|
 fn jnum(n : Int64) -> Json {
   Json::number(n.to_double())
 }
 
-///|
 fn jstr(s : String) -> Json {
   Json::string(s)
 }
 
-///|
 fn jobj(fields : Array[(String, Json)]) -> Json {
   Json::object(Map(fields))
 }
 
-///|
 fn jfield(value : Json, key : String) -> Json? {
   match value {
     Json::Object(map) => map.get(key)
@@ -83,7 +51,6 @@ fn jfield(value : Json, key : String) -> Json? {
   }
 }
 
-///|
 fn jstr_field(value : Json, key : String) -> String? {
   match jfield(value, key) {
     Some(Json::String(s)) => Some(s)
@@ -91,7 +58,6 @@ fn jstr_field(value : Json, key : String) -> String? {
   }
 }
 
-///|
 fn jint_field(value : Json, key : String) -> Int64? {
   match jfield(value, key) {
     Some(Json::Number(n, ..)) => Some(n.to_int64())
@@ -99,7 +65,6 @@ fn jint_field(value : Json, key : String) -> Int64? {
   }
 }
 
-///|
 fn jbool_field(value : Json, key : String) -> Bool? {
   match jfield(value, key) {
     Some(Json::True) => Some(true)
@@ -108,7 +73,6 @@ fn jbool_field(value : Json, key : String) -> Bool? {
   }
 }
 
-///|
 fn must_jint(value : Json, key : String) -> Int64 {
   match jint_field(value, key) {
     Some(n) => n
@@ -116,8 +80,6 @@ fn must_jint(value : Json, key : String) -> Int64 {
   }
 }
 
-///|
-///|
 fn hex2(code : Int32) -> String {
   let d : Array[Char] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
@@ -125,7 +87,6 @@ fn hex2(code : Int32) -> String {
   d[code / 16].to_string() + d[code % 16].to_string()
 }
 
-///|
 fn seq_label(n : Int32) -> String {
   if n < 10 {
     "00" + n.to_string()
@@ -136,7 +97,6 @@ fn seq_label(n : Int32) -> String {
   }
 }
 
-///|
 fn two_digits(n : Int32) -> String {
   if n < 10 {
     "0" + n.to_string()
@@ -145,7 +105,6 @@ fn two_digits(n : Int32) -> String {
   }
 }
 
-///|
 fn json_escape(s : String) -> String {
   let out = StringBuilder()
   for c in s {
@@ -168,7 +127,6 @@ fn json_escape(s : String) -> String {
   out.to_string()
 }
 
-///|
 fn repeat_str(s : String, n : Int32) -> String {
   let out = StringBuilder()
   let mut i = 0
@@ -179,7 +137,6 @@ fn repeat_str(s : String, n : Int32) -> String {
   out.to_string()
 }
 
-///|
 fn mock_prompt_user(body : String) -> String {
   let parsed = @json.parse(body) catch { _ => return "" }
   let messages = match jfield(parsed, "messages") {
@@ -197,7 +154,6 @@ fn mock_prompt_user(body : String) -> String {
   ""
 }
 
-///|
 fn mock_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -232,7 +188,6 @@ fn mock_evidence_bindings(user : String) -> Array[(String, String)] {
   out
 }
 
-///|
 fn mock_prompt_package_root(user : String) -> String {
   let prefix = "Generate the wiki page for package: "
   if !user.has_prefix(prefix) {
@@ -246,7 +201,6 @@ fn mock_prompt_package_root(user : String) -> String {
   rest[:i].to_owned()
 }
 
-///|
 fn mock_doc_kind(user : String) -> String {
   let root = mock_prompt_package_root(user)
   if root.length() == 0 {
@@ -258,7 +212,6 @@ fn mock_doc_kind(user : String) -> String {
   }
 }
 
-///|
 fn mock_required_sections(doc_kind : String) -> Array[String] {
   if doc_kind == "overview" {
     ["项目概览", "核心组件", "快速开始"]
@@ -269,7 +222,6 @@ fn mock_required_sections(doc_kind : String) -> Array[String] {
   }
 }
 
-///|
 fn mock_padding_chars(doc_kind : String) -> Int32 {
   if doc_kind == "overview" {
     1700
@@ -280,7 +232,6 @@ fn mock_padding_chars(doc_kind : String) -> Int32 {
   }
 }
 
-///|
 fn mock_default_title(user : String) -> String {
   let root = mock_prompt_package_root(user)
   if root.length() == 0 {
@@ -292,7 +243,6 @@ fn mock_default_title(user : String) -> String {
   }
 }
 
-///|
 fn mock_page_json(user : String, leak : Bool) -> String {
   let doc_kind = mock_doc_kind(user)
   let title = mock_default_title(user)
@@ -376,7 +326,6 @@ fn mock_page_json(user : String, leak : Bool) -> String {
   "]}"
 }
 
-///|
 fn mock_openai_response(content : String) -> String {
   jobj([
     ("id", jstr("mock-completion")),
@@ -405,7 +354,6 @@ fn mock_openai_response(content : String) -> String {
   ]).stringify()
 }
 
-///|
 async fn git_commit_all(root : String, message : String) -> Unit {
   let env : Map[String, String] = Map([
     ("GIT_AUTHOR_NAME", "Local Acceptance"),
@@ -441,7 +389,6 @@ async fn git_commit_all(root : String, message : String) -> Unit {
   }
 }
 
-///|
 async fn write_fixture(
   root : String,
   package_count : Int32,
@@ -500,7 +447,6 @@ async fn write_fixture(
   git_commit_all(root, "fixture baseline")
 }
 
-///|
 async fn copy_tree(src : String, dst : String) -> Unit {
   @fs.mkdir(dst, recursive=true)
   let names = @fs.readdir(src, sort=true)
@@ -516,7 +462,6 @@ async fn copy_tree(src : String, dst : String) -> Unit {
   }
 }
 
-///|
 async fn collect_files_with_suffix(
   root : String,
   rel : String,
@@ -542,7 +487,6 @@ async fn collect_files_with_suffix(
   }
 }
 
-///|
 async fn write_ps_runner(path : String) -> Unit {
   let lines = [
     "param([Parameter(Mandatory=$true)][string]$SpecPath)",
@@ -594,7 +538,6 @@ async fn write_ps_runner(path : String) -> Unit {
   @fs.write_text(path, lines.join("\n") + "\n")
 }
 
-///|
 fn absolute_path(path : String) -> String {
   if path.has_prefix("/") || (path.length() >= 2 && path.at(1) == ':') {
     return path
@@ -603,7 +546,6 @@ fn absolute_path(path : String) -> String {
   cwd + "/" + path
 }
 
-///|
 async fn ChildRunner::run(
   self : ChildRunner,
   tag : String,
@@ -692,20 +634,17 @@ async fn ChildRunner::run(
   }
 }
 
-///|
 fn check_no_crash(r : ChildRunResult, label : String) -> Unit {
   if r.exit_code < 0 || r.exit_code >= 100 {
     abort(label + ": abnormal child exit code " + r.exit_code.to_string())
   }
 }
 
-///|
 fn seconds_json(ms : Int64) -> Json {
   let centi = (ms + 5L) / 10L
   Json::number(centi.to_double() / 100.0)
 }
 
-///|
 fn rss_mib_json(r : ChildRunResult) -> Json {
   match r.peak_rss_bytes {
     Some(b) => jnum((b + 524288L) / 1048576L)
@@ -713,7 +652,6 @@ fn rss_mib_json(r : ChildRunResult) -> Json {
   }
 }
 
-///|
 fn common_model_flags(port : UInt16) -> Array[String] {
   [
     "--lang",
@@ -739,7 +677,6 @@ fn common_model_flags(port : UInt16) -> Array[String] {
   ]
 }
 
-///|
 fn combine_args(a : Array[String], b : Array[String]) -> Array[String] {
   let out = a.copy()
   for item in b {
@@ -748,7 +685,6 @@ fn combine_args(a : Array[String], b : Array[String]) -> Array[String] {
   out
 }
 
-///|
 async fn read_report_partial(ws : String) -> Bool? {
   let p = ws + "/wiki/report.json"
   if !(@fs.exists(p)) {
@@ -758,7 +694,6 @@ async fn read_report_partial(ws : String) -> Bool? {
   jbool_field(json, "partial")
 }
 
-///|
 fn pages_accepted_of(stdout_text : String) -> Int64? {
   let mut found : Int64? = None
   for raw in stdout_text.split("\n") {
@@ -775,7 +710,6 @@ fn pages_accepted_of(stdout_text : String) -> Int64? {
   found
 }
 
-///|
 async fn main {
   let cli_args = @env.args()[1:]
   let (mw_arg, work_root) = match cli_args {
@@ -886,7 +820,6 @@ async fn main {
 
     let base_flags = common_model_flags(port)
 
-    // 1. Baseline full generate.
     let ws_base = base_dir + "/ws_base"
     @fs.mkdir(ws_base, recursive=true)
     let before_gen = req_count[0]
@@ -919,7 +852,6 @@ async fn main {
       baseline_model_calls.to_string(),
     )
 
-    // 2. AC-4 no-change update.
     let before_nc = req_count[0]
     let r_nc = runner.run(
       "no-change-update",
@@ -937,7 +869,6 @@ async fn main {
       )
     }
 
-    // 3. AC-4 manual edit preserved (no source change).
     let ws_manual = base_dir + "/ws_manual"
     copy_tree(ws_base, ws_manual)
     let wiki_root = ws_manual + "/wiki"
@@ -987,7 +918,6 @@ async fn main {
     }
     eprintln("[ac4] manual edit preserved with 0 model calls")
 
-    // 4. AC-4 1% / 5% / 20% source change matrix on fresh source/workspace copies.
     let change_reports : Array[Json] = []
     for pct in [1, 5, 20] {
       let p_int : Int32 = pct
@@ -1069,7 +999,6 @@ async fn main {
       )
     }
 
-    // 5. Fault injection: 429 once (Retry-After: 0) then normal 200.
     fault_mode[0] = 1
     sent_429[0] = false
     let ws_429 = base_dir + "/ws_fault_429"
@@ -1100,7 +1029,6 @@ async fn main {
     }
     eprintln("[fault] 429-then-ok recovered with exit 0")
 
-    // 6. Fault injection: persistent HTTP 500 (bounded pages, no clean success).
     fault_mode[0] = 2
     let ws_500 = base_dir + "/ws_fault_500"
     @fs.mkdir(ws_500, recursive=true)
@@ -1135,8 +1063,6 @@ async fn main {
       ")",
     )
 
-    // 7. Fault injection: non-whitelist citation leak -> protocol rejects with
-    // invalid-references, page.failed, non-clean exit, nothing leaked on disk.
     fault_mode[0] = 3
     let ws_leak = base_dir + "/ws_fault_leak"
     @fs.mkdir(ws_leak, recursive=true)

@@ -7,31 +7,14 @@ import {
 }
 ---
 
-// Offline acceptance check for a non-Git local directory larger than 3,000
-// files: deterministic generate (zero model), strict validate, prebuilt BM25
-// index rebuild and search. No network, no model provider, no credentials.
-//
-// Usage:
-//   moon run scripts/offline_large_fixture_check.mbtx -- <work-root> <mw-binary>
-//
-// <work-root> is a scratch directory (created/replaced by this script); it is
-// safe to point it at a session scratch path, never at the repository root.
-// <mw-binary> is the native `mw` executable produced by
-// `moon build --target native src/mw` (for example
-// `_build/native/debug/build/src/mw/mw.exe` on Windows or
-// `_build/native/debug/build/src/mw/mw` elsewhere).
-
-///|
 fn el_now() -> Int64 {
   @async.now()
 }
 
-///|
 async fn write_file(path : String, content : String) -> Unit raise {
   @fs.write_text(path, content)
 }
 
-///|
 async fn run_check(
   label : String,
   program : String,
@@ -61,7 +44,6 @@ async fn run_check(
   println("[PASS] " + label + " (" + elapsed.to_string() + " ms)")
 }
 
-///|
 async fn main {
   let (root, mw) = match @env.args()[1:] {
     [r, m] => (r, m)

@@ -7,23 +7,6 @@ import {
 }
 ----
 
-// Watch a GitHub Actions run and optionally retry only runner-acquisition
-// failures (the hosted macOS arm64 queue occasionally cancels a job after
-// ~15 minutes with "The job was not acquired by Runner").
-//
-// Usage (run from the module root, preferably in the background):
-//   moon run scripts/watch_run.mbtx -- <run-id|tag|latest>
-//       [--repo owner/name] [--workflow release.yml]
-//       [--poll-seconds 20] [--max-retries 3] [--no-retry]
-//       [--max-wait-minutes 0] [--self-test]
-//
-// `tag` looks up the latest run of `--workflow` (default `release.yml`) on
-// that branch; `latest` uses the latest run of `--workflow` (or all workflows
-// when omitted). Retries use `gh run rerun <id> --failed` so successful jobs
-// (for example Linux/Windows release builds) are reused. Ordinary test/build
-// failures are never retried.
-
-///|
 fn parse_uint(s : String) -> Int {
   if s.length() == 0 {
     return -1
@@ -39,7 +22,6 @@ fn parse_uint(s : String) -> Int {
   acc
 }
 
-///|
 fn jget(v : Json, key : String) -> Json? {
   match v {
     Json::Object(m) => m.get(key)
@@ -47,7 +29,6 @@ fn jget(v : Json, key : String) -> Json? {
   }
 }
 
-///|
 fn jstr(v : Json, key : String) -> String? {
   match jget(v, key) {
     Some(Json::String(s)) => Some(s)
@@ -55,7 +36,6 @@ fn jstr(v : Json, key : String) -> String? {
   }
 }
 
-///|
 fn jstr_or(v : Json, key : String, fallback : String) -> String {
   match jstr(v, key) {
     Some(s) => s
@@ -63,7 +43,6 @@ fn jstr_or(v : Json, key : String, fallback : String) -> String {
   }
 }
 
-///|
 fn jint(v : Json, key : String) -> Int? {
   match jget(v, key) {
     Some(Json::Number(d, ..)) =>
@@ -76,7 +55,6 @@ fn jint(v : Json, key : String) -> Int? {
   }
 }
 
-///|
 fn jint_or(v : Json, key : String, fallback : Int) -> Int {
   match jint(v, key) {
     Some(n) => n
@@ -84,7 +62,6 @@ fn jint_or(v : Json, key : String, fallback : Int) -> Int {
   }
 }
 
-///|
 fn jint64(v : Json, key : String) -> Int64? {
   match jget(v, key) {
     Some(Json::Number(d, ..)) =>
@@ -97,7 +74,6 @@ fn jint64(v : Json, key : String) -> Int64? {
   }
 }
 
-///|
 fn jarr(v : Json, key : String) -> Array[Json] {
   match jget(v, key) {
     Some(Json::Array(a)) => a
@@ -105,7 +81,6 @@ fn jarr(v : Json, key : String) -> Array[Json] {
   }
 }
 
-///|
 fn first_line(s : String) -> String {
   for line in s.split("\n") {
     let t = line.trim().to_owned()
@@ -116,7 +91,6 @@ fn first_line(s : String) -> String {
   ""
 }
 
-///|
 fn pad2(n : Int) -> String {
   if n < 10 {
     "0" + n.to_string()
@@ -125,7 +99,6 @@ fn pad2(n : Int) -> String {
   }
 }
 
-///|
 fn format_duration(ms : Int64) -> String {
   if ms < 0 {
     return "0s"
@@ -145,7 +118,6 @@ fn format_duration(ms : Int64) -> String {
   }
 }
 
-///|
 struct JobInfo {
   id : String
   name : String
@@ -156,7 +128,6 @@ struct JobInfo {
   steps : Int
 }
 
-///|
 struct RunInfo {
   attempt : Int
   status : String
@@ -164,7 +135,6 @@ struct RunInfo {
   jobs : Array[JobInfo]
 }
 
-///|
 struct JobDetail {
   runner_name : String
   steps : Int
@@ -172,13 +142,11 @@ struct JobDetail {
   labels : String
 }
 
-///|
 struct NamedDetail {
   name : String
   detail : JobDetail
 }
 
-///|
 fn parse_run(text : String) -> Result[RunInfo, String] {
   let parsed = try {
     @json.parse(text)
@@ -213,7 +181,6 @@ fn parse_run(text : String) -> Result[RunInfo, String] {
   )
 }
 
-///|
 fn parse_job_detail(text : String) -> Result[JobDetail, String] {
   let parsed = try {
     @json.parse(text)
@@ -237,11 +204,6 @@ fn parse_job_detail(text : String) -> Result[JobDetail, String] {
   )
 }
 
-///|
-/// Return job names whose cancellation was caused by a hosted runner never
-/// being acquired. Requires both the job-level evidence (no runner assigned,
-/// zero steps executed) and GitHub's runner-acquisition annotation so a
-/// manually cancelled or ordinary failed job is never auto-retried.
 fn retryable_jobs(
   details : Array[NamedDetail],
   annotations_text : String,
@@ -262,7 +224,6 @@ fn retryable_jobs(
   out
 }
 
-///|
 fn run_signature(run : RunInfo) -> String {
   let mut s = "attempt=" +
     run.attempt.to_string() +
@@ -276,7 +237,6 @@ fn run_signature(run : RunInfo) -> String {
   s
 }
 
-///|
 fn print_jobs(run : RunInfo) -> Unit {
   for j in run.jobs {
     let timing = if j.started_at.length() > 0 && j.completed_at.length() > 0 {
@@ -290,7 +250,6 @@ fn print_jobs(run : RunInfo) -> Unit {
   }
 }
 
-///|
 async fn run_gh(
   root : String,
   args : Array[String],
@@ -313,7 +272,6 @@ async fn run_gh(
   Ok((result.exit_code, out, err))
 }
 
-///|
 async fn resolve_repo(root : String, explicit : String) -> Result[String, String] {
   if explicit.length() > 0 {
     return Ok(explicit)
@@ -341,7 +299,6 @@ async fn resolve_repo(root : String, explicit : String) -> Result[String, String
   }
 }
 
-///|
 fn parse_first_run_id(text : String) -> Result[String, String] {
   let parsed = try {
     @json.parse(text)
@@ -362,7 +319,6 @@ fn parse_first_run_id(text : String) -> Result[String, String] {
   }
 }
 
-///|
 async fn resolve_run_id(
   root : String,
   repo : String,
@@ -414,7 +370,6 @@ async fn resolve_run_id(
   }
 }
 
-///|
 async fn fetch_run(
   root : String,
   repo : String,
@@ -439,7 +394,6 @@ async fn fetch_run(
   }
 }
 
-///|
 async fn fetch_job_detail(
   root : String,
   repo : String,
@@ -458,7 +412,6 @@ async fn fetch_job_detail(
   }
 }
 
-///|
 async fn fetch_run_human(root : String, repo : String, run_id : String) -> String {
   match run_gh(root, ["run", "view", run_id, "--repo", repo]) {
     Ok((_, out, _)) => out
@@ -466,7 +419,6 @@ async fn fetch_run_human(root : String, repo : String, run_id : String) -> Strin
   }
 }
 
-///|
 async fn watch(
   root : String,
   target : String,
@@ -625,7 +577,6 @@ async fn watch(
   0
 }
 
-///|
 fn watch_self_test() -> Bool {
   let mut ok = true
   if format_duration(0) != "0s" ||
@@ -695,7 +646,6 @@ fn watch_self_test() -> Bool {
   ok
 }
 
-///|
 async fn main {
   let args = @env.args()
   let mut target = ""

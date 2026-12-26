@@ -9,44 +9,6 @@ import {
 }
 ----
 
-// Single-source quality gate for MoonWiki.
-//
-// Used by all three gate roles so nobody re-implements the checks:
-//   - G1 self-check (executor)
-//   - G3 cross review (a separate reviewer agent)
-//   - CI baseline (.github/workflows/ci.yml)
-//
-// Usage (run from the module root):
-//   moon run scripts/gate.mbtx
-//   moon run scripts/gate.mbtx --coverage-max 1050
-//   moon run scripts/gate.mbtx --json
-//   moon run scripts/gate.mbtx --quick   (inner loop; never a release gate)
-//   moon run scripts/gate.mbtx --self-test (pure scope/closure checks)
-//
-// Steps, in order:
-//   1. version sync (moon.mod version == CLI_VERSION in src/cli/commands.mbt)
-//   2. gate self-test (pure porcelain path + dependency closure checks)
-//   3. moon fmt --check
-//   4. moon check --deny-warn    (warnings are errors)
-//   5. moon test
-//   6. moon run scripts/audit_deps.mbtx --root .
-//   7. moon run scripts/audit_deps.mbtx --self-test
-//   8. retest 0.2.1 offline self-test (scripts/retest_021.mbtx --self-test)
-//   9. watch_run self-test (scripts/watch_run.mbtx --self-test)
-//  10. L4 benchmark thresholds (moon run src/eval --mode bench)
-//  11. coverage ratchet (--coverage-max N, optional): fail when uncovered
-//      lines exceed N
-//
-// `--quick` keeps version/fmt/check, runs tests for changed `src/` packages
-// plus their reverse dependency closure (from `moon tree`), keeps the
-// dependency audit, retest self-test and L4 benchmark, and skips only the
-// optional coverage ratchet. It prints `[QUICK]` instead of `[GATE]`; CI and
-// release still use the full default. Each step's wall time is printed in a
-// `[SUMMARY]` line and included in `--json` as `duration_ms`.
-//
-// Expected failures print a diagnostic and exit non-zero; never panic.
-
-///|
 fn parse_uint(s : String) -> Int {
   if s.length() == 0 {
     return -1
@@ -62,7 +24,6 @@ fn parse_uint(s : String) -> Int {
   acc
 }
 
-///|
 fn print_tail(label : String, text : String) -> Unit {
   let lines : Array[StringView] = text.split("\n").collect()
   let n = lines.length()
@@ -76,7 +37,6 @@ fn print_tail(label : String, text : String) -> Unit {
   }
 }
 
-///|
 fn format_ms(ms : Int64) -> String {
   if ms < 0 {
     return "0.0s"
@@ -86,7 +46,6 @@ fn format_ms(ms : Int64) -> String {
   sec.to_string() + "." + tenth.to_string() + "s"
 }
 
-///|
 async fn run_step(
   root : String,
   name : String,
@@ -139,8 +98,6 @@ async fn run_step(
   (true, elapsed_ms)
 }
 
-///|
-/// Extract the first quoted value after `prefix` from a text file.
 fn quoted_after(text : String, prefix : String) -> String? {
   for line in text.split("\n") {
     let l : String = line.trim().to_owned()
@@ -158,10 +115,6 @@ fn quoted_after(text : String, prefix : String) -> String? {
   None
 }
 
-///|
-/// Release-metadata guard: the package version in moon.mod must equal the
-/// version string compiled into the CLI. v0.1.2 shipped with moon.mod bumped
-/// but CLI_VERSION left at 0.1.1, so `mw version` reported the wrong number.
 async fn check_version_sync(root : String) -> Bool {
   let mod_raw = @fs.read_binary(root + "/moon.mod") catch {
     _ => {
@@ -196,9 +149,6 @@ async fn check_version_sync(root : String) -> Bool {
   }
 }
 
-///|
-/// Ratchet check for coverage: fail when uncovered lines exceed `max_uncovered`.
-/// Only used at wave exits (W0/W1/...), not on every commit.
 async fn check_coverage(root : String, max_uncovered : Int) -> Bool {
   let result = try {
     @process.run("moon", ["coverage", "analyze"], stdout=Collect, cwd=root)
@@ -264,9 +214,6 @@ async fn check_coverage(root : String, max_uncovered : Int) -> Bool {
   true
 }
 
-///|
-/// Warn (not gate) when the working tree is dirty. The full-repo gate does not
-/// enforce a clean tree; this is informational so uncommitted work is noticed.
 async fn note_dirty_tree(root : String) -> Unit {
   let result = try {
     @process.run("git", ["status", "--porcelain"], stdout=Collect, stderr=Collect, cwd=root)
@@ -284,14 +231,12 @@ async fn note_dirty_tree(root : String) -> Unit {
   }
 }
 
-///|
 struct StepResult {
   name : String
   ok : Bool
   duration_ms : Int64
 }
 
-///|
 fn print_summary(steps : Array[StepResult]) -> Unit {
   let mut line = "[SUMMARY]"
   for s in steps {
@@ -307,7 +252,6 @@ fn print_summary(steps : Array[StepResult]) -> Unit {
   println(line)
 }
 
-///|
 fn json_escape(s : String) -> String {
   let mut out = ""
   for c in s {
@@ -328,9 +272,6 @@ fn json_escape(s : String) -> String {
   out
 }
 
-///|
-/// Emit a single-line machine-readable summary for CI. Human output above is
-/// unchanged; this is additive so existing parsers keep working.
 fn print_json_report(
   steps : Array[StepResult],
   code : Int,
@@ -368,19 +309,12 @@ fn print_json_report(
   )
 }
 
-///|
-/// Changed-file scope used by `--quick`. `force_full` is set when a change
-/// touches contracts, tooling or fixtures where package-local tests are not a
-/// safe signal; `packages` holds the nearest `src/**` package roots.
 struct QuickScope {
   mut src_changed : Bool
   mut force_full : Bool
   packages : Array[String]
 }
 
-///|
-/// Parse `git status --porcelain` v1 output into worktree paths. Renames use
-/// the destination path; leading `./` and quotes are stripped.
 fn parse_porcelain_paths(out : String) -> Array[String] {
   let paths : Array[String] = []
   for line in out.split("\n") {
@@ -391,9 +325,7 @@ fn parse_porcelain_paths(out : String) -> Array[String] {
     if l.length() < 4 {
       continue
     }
-    // Porcelain v1 is "XY path"; keep the leading space of " M path".
     let mut path = l[3:].to_owned().trim().to_owned()
-    // Renames are reported as "old -> new"; test the new path.
     match path.find(" -> ") {
       Some(i) => path = path[i + 4:].to_owned()
       None => ()
@@ -411,7 +343,6 @@ fn parse_porcelain_paths(out : String) -> Array[String] {
   paths
 }
 
-///|
 fn norm_rel(p : String) -> String {
   let mut s = p.replace_all(old="\\", new="/")
   while s.has_prefix("./") {
@@ -426,7 +357,6 @@ fn norm_rel(p : String) -> String {
   s
 }
 
-///|
 fn sort_strings(xs : Array[String]) -> Array[String] {
   let out : Array[String] = []
   for x in xs {
@@ -446,20 +376,17 @@ fn sort_strings(xs : Array[String]) -> Array[String] {
   out
 }
 
-///|
 #derive(@json.FromJson)
 struct TreePkgNode {
   rel : String
 }
 
-///|
 #derive(@json.FromJson)
 struct TreePkgEdge {
   from : Int
   to : Int
 }
 
-///|
 #derive(@json.FromJson)
 struct TreePkgOutput {
   status : String
@@ -467,9 +394,6 @@ struct TreePkgOutput {
   edges : Array[TreePkgEdge]
 }
 
-///|
-/// Reverse dependency closure over `moon tree` edges: if package A imports B,
-/// a change in B selects A's tests too. Only `src/**` packages are returned.
 fn dependency_closure(
   tree : TreePkgOutput,
   changed : Array[String],
@@ -508,7 +432,6 @@ fn dependency_closure(
   sort_strings(visited)
 }
 
-///|
 async fn nearest_pkg_dir(root : String, path : String) -> String {
   let mut dir = match path.rev_find("/") {
     Some(i) => path[:i].to_owned()
@@ -526,7 +449,6 @@ async fn nearest_pkg_dir(root : String, path : String) -> String {
   ""
 }
 
-///|
 async fn expand_quick_packages(
   root : String,
   changed : Array[String],
@@ -566,7 +488,6 @@ async fn expand_quick_packages(
   Some(dependency_closure(tree, changed))
 }
 
-///|
 async fn changed_quick_scope(root : String) -> QuickScope {
   let scope = QuickScope::{
     src_changed: false,
@@ -607,7 +528,6 @@ async fn changed_quick_scope(root : String) -> QuickScope {
     }
     if path.has_prefix("src/") {
       scope.src_changed = true
-      // SPI/session are frozen contracts: a local package test is not enough.
       if path.has_prefix("src/api/") {
         scope.force_full = true
       }
@@ -622,7 +542,6 @@ async fn changed_quick_scope(root : String) -> QuickScope {
   scope
 }
 
-///|
 async fn run_quick_tests(root : String, scope : QuickScope) -> (Bool, Int64) {
   if scope.force_full {
     println("[QUICK] full test (contract/tooling change)")
@@ -661,7 +580,6 @@ async fn run_quick_tests(root : String, scope : QuickScope) -> (Bool, Int64) {
   run_step(root, "test", "moon", cmd_args)
 }
 
-///|
 fn gate_self_test() -> Bool {
   let mut ok = true
   let paths = parse_porcelain_paths(
@@ -714,7 +632,6 @@ fn gate_self_test() -> Bool {
   ok
 }
 
-///|
 async fn main {
   let args = @env.args()
   let mut root = "."

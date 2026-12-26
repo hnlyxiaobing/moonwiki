@@ -1,18 +1,4 @@
-// Whitebox L0 tests for the remote prepare flows driven by a scripted runner.
-//
-// These tests never touch the network and never spawn a real git child: the
-// command runner is scripted, but the cache filesystem effects are real (the
-// adapter creates/validates/quarantines directories under a fresh temp root),
-// so clone-vs-fetch sequencing, cancellation boundaries and failure isolation
-// are exercised end to end. Real-git transport evidence lives in
-// `remote_real_wbtest.mbt`.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// One scripted command response.
 struct WStep {
   expect : String
   stdout : String
@@ -75,7 +61,6 @@ fn wcancelling(
 }
 
 ///|
-/// A 40-hex commit id made of `digit`.
 fn wcommit(digit : String) -> String {
   digit +
   digit +
@@ -135,7 +120,6 @@ fn wcommit3() -> String {
 }
 
 ///|
-/// Join a command for substring assertions.
 fn wjoin(command : GitCommand) -> String {
   let mut out = command.program()
   for arg in command.args() {
@@ -145,7 +129,6 @@ fn wjoin(command : GitCommand) -> String {
 }
 
 ///|
-/// Scripted runner plus recorded command lines.
 fn wscripted(steps : Array[WStep]) -> (GitRunner, Array[String]) {
   let calls : Array[String] = []
   let cursor : Array[Int32] = [0]
@@ -184,8 +167,6 @@ fn wscripted(steps : Array[WStep]) -> (GitRunner, Array[String]) {
 }
 
 ///|
-/// Whether `path` is absolute on the current platform (POSIX `/...` or a
-/// Windows drive path such as `C:/...`).
 fn wtemp_is_absolute(path : String) -> Bool {
   if path.has_prefix("/") {
     true
@@ -197,8 +178,6 @@ fn wtemp_is_absolute(path : String) -> Bool {
 }
 
 ///|
-/// Deterministic platform temp directory used when the environment provides no
-/// usable `TEMP`/`TMPDIR`/`TMP`.
 #cfg(platform="windows")
 fn wtemp_platform_fallback() -> String {
   "C:/Windows/Temp"
@@ -211,12 +190,6 @@ fn wtemp_platform_fallback() -> String {
 }
 
 ///|
-/// Temp base directory from the environment (no clock, no randomness).
-///
-/// CI runners do not always export `TEMP`/`TMPDIR`/`TMP` (the GitHub ubuntu
-/// image only guarantees `/tmp`), and the remote cache root must be an absolute
-/// path, so a missing or relative environment value falls back to the
-/// deterministic platform temp directory instead of `"."`.
 fn wtemp_base() -> String {
   let candidates = ["TEMP", "TMPDIR", "TMP"]
   for name in candidates {
@@ -229,7 +202,6 @@ fn wtemp_base() -> String {
 }
 
 ///|
-/// A fresh, cleaned cache root for one test.
 fn wfresh_root(name : String) -> String {
   let root = wtemp_base() + "/moonwiki-git-wbtest-" + name
   fs_remove_tree(root)
@@ -307,10 +279,6 @@ fn wcache_repo(root : String, url : String) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Clone / fetch sequencing
-// ---------------------------------------------------------------------------
-
 ///|
 test "remote prepare clones into a bare cache and publishes a snapshot" {
   let root = wfresh_root("clone")
@@ -352,8 +320,6 @@ test "remote prepare clones into a bare cache and publishes a snapshot" {
   }
   assert_true(snapshot.entry_count() == 2, msg="two entries")
   assert_true(access.warnings().length() == 0, msg="no warnings for https")
-  // The bare cache is materialized under the cache root, and the private
-  // per-run directories are always cleaned up.
   let repo_dir = wcache_repo(root, url)
   assert_true(fs_exists(repo_dir), msg="cache directory exists")
   assert_true(!fs_exists(root + "/run-1"), msg="run dir removed")
@@ -551,10 +517,6 @@ test "a missing branch names the missing ref instead of guessing" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Failure classification / redaction
-// ---------------------------------------------------------------------------
-
 ///|
 test "authentication failure is classified and the token is scrubbed" {
   let root = wfresh_root("auth")
@@ -680,10 +642,6 @@ test "a wall-clock timeout is classified before the exit code is read" {
   assert_true(!fs_exists(wcache_repo(root, "https://example.com/org/repo.git")))
 }
 
-// ---------------------------------------------------------------------------
-// Protocol whitelist / plaintext HTTP
-// ---------------------------------------------------------------------------
-
 ///|
 test "unsupported schemes and unsafe urls are rejected without invocation" {
   let cases = [
@@ -783,10 +741,6 @@ test "file protocol is rejected unless explicitly enabled for tests" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation / limits / admissibility
-// ---------------------------------------------------------------------------
-
 ///|
 test "cancellation before a remote prepare runs no git command" {
   let root = wfresh_root("cancel-before")
@@ -855,10 +809,6 @@ test "remote inventory over-limit is classified as a limit failure" {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Credential / environment injection
-// ---------------------------------------------------------------------------
 
 ///|
 test "credentials and proxy passwords only enter the child environment" {

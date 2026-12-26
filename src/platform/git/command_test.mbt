@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the injected command runner and credential redaction.
-
 ///|
 test "GitCommand::make accepts a plain git command" {
   match @git.GitCommand::make("git", ["rev-parse", "HEAD"], ".") {
@@ -153,8 +151,6 @@ test "system adapter can be constructed without running git" {
 
 ///|
 test "system runner reports a missing program without panicking" {
-  // A program that cannot exist; this exercises the native capture path
-  // without depending on the developer's git state or any network access.
   let built = @git.GitCommand::make(
     "moonwiki-no-such-executable-xyz",
     ["--version"],

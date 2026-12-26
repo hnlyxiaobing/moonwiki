@@ -1,25 +1,7 @@
-// Whitebox L0 tests for the OpenAI-compatible embeddings adapter.
-//
-// Why whitebox and why no loopback server:
-//   * The frozen `EmbeddingProvider::embed` is synchronous and `platform/local`
-//     bridges it through `@async.run_async_main`, which owns one event loop per
-//     process. Running a loopback HTTP server *and* the synchronous bridge in
-//     the same process would nest event loops, so the real TCP path is covered
-//     once by `platform/local`'s own whitebox HTTP fixtures instead.
-//   * These tests therefore inject the private `transport` seam, which receives
-//     the fully built `HttpRequest` and returns a fixed
-//     `HttpResponse::make(...)` / `Err(HttpError::...)`. That exercises the
-//     complete wire mapping (URL, headers, JSON body, status classes, parsing,
-//     usage, dimensions, cancellation) offline and deterministically.
-//   * No external network, no DNS, no sockets. The configured base URL is
-//     127.0.0.1 with the discard port so a stray connection attempt could never
-//     reach a real service (and none is attempted here).
-
 ///|
 const API_KEY : String = "sk-live-secret-do-not-echo"
 
 ///|
-/// The trusted network configuration shared by most fixtures.
 fn trusted_network() -> @local.NetworkConfig {
   match @local.NetworkConfig::new("http://127.0.0.1:9/v1") {
     Ok(network) => network
@@ -48,8 +30,6 @@ fn test_capabilities(
 }
 
 ///|
-/// The full trusted configuration fixture: an in-memory API key, a default
-/// model, declared capabilities and dimensions support.
 fn trusted_config() -> EmbeddingConfig {
   EmbeddingConfig::new(trusted_network())
   .with_api_key(API_KEY)
@@ -107,8 +87,6 @@ fn failed_exchange(
 }
 
 ///|
-/// Build a provider whose transport records every request and always answers
-/// with `response`.
 fn fake_provider(
   config : EmbeddingConfig,
   response : Result[@local.HttpResponse, @local.HttpError],
@@ -286,10 +264,6 @@ fn optional_field(json : @json.Json, name : String) -> @json.Json? {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Request mapping
-// ---------------------------------------------------------------------------
-
 ///|
 test "request URL, method and headers match the OpenAI embeddings contract" {
   let (provider, requests) = fake_provider(
@@ -428,10 +402,6 @@ test "the request body never contains the api key" {
   assert_true(!body.contains(API_KEY), msg="secret must stay in the header")
 }
 
-// ---------------------------------------------------------------------------
-// Input validation
-// ---------------------------------------------------------------------------
-
 ///|
 test "an empty batch is EmptyBatch and performs no HTTP exchange" {
   let (provider, requests) = fake_provider(
@@ -489,10 +459,6 @@ test "max_dimensions is not applied to omitted dimensions" {
   )
   let _ = expect_success(run_embed(provider, make_batch(["a"], Some(3))))
 }
-
-// ---------------------------------------------------------------------------
-// Response mapping
-// ---------------------------------------------------------------------------
 
 ///|
 test "vectors are ordered by index, not by array position" {
@@ -651,10 +617,6 @@ test "a missing data array is a fatal_protocol provider failure" {
   assert_prefix(message, "fatal_protocol|200|0|")
 }
 
-// ---------------------------------------------------------------------------
-// Usage mapping
-// ---------------------------------------------------------------------------
-
 ///|
 test "usage tokens become a non-estimated Usage" {
   let (provider, _) = fake_provider(
@@ -706,10 +668,6 @@ test "an inconsistent usage total is estimated" {
     msg="total falls back to prompt tokens",
   )
 }
-
-// ---------------------------------------------------------------------------
-// HTTP failure classification (frozen `class|status|retry_after|detail` form)
-// ---------------------------------------------------------------------------
 
 ///|
 test "HTTP 429 is classified as retryable_rate_limit with Retry-After" {
@@ -809,10 +767,6 @@ test "provider failures never echo the api key" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation
-// ---------------------------------------------------------------------------
-
 ///|
 test "a pre-cancelled token returns Cancelled without an HTTP exchange" {
   let (provider, requests) = fake_provider(
@@ -840,14 +794,12 @@ test "the transport receives the network config and a live cancellation probe" {
       _request,
       is_cancelled,
     ) {
-      // The unified seam must receive the trusted network configuration.
       if network.base_url() != "http://127.0.0.1:9/v1" {
         abort("the transport must receive the configured NetworkConfig")
       }
       match is_cancelled {
         Some(predicate) => {
           probe_seen = true
-          // The probe is bound to the live token: cancelling now makes it true.
           token.cancel()
           if !predicate() {
             abort(
@@ -870,10 +822,6 @@ test "the transport receives the network config and a live cancellation probe" {
   expect_cancelled(result)
   assert_true(probe_seen, msg="the transport must receive a cancellation probe")
 }
-
-// ---------------------------------------------------------------------------
-// Configuration validation / capabilities
-// ---------------------------------------------------------------------------
 
 ///|
 test "declared capabilities are read from configuration" {

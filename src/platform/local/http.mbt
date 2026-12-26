@@ -1,44 +1,4 @@
-// platform/local: synchronous HTTP/TLS client with proxy/CA wiring, plus the
-// provider-failure classification hooks shared by the real model and embedding
-// adapters (M2 batch A, task-1).
-//
-// Why synchronous: `api:spi@v2` freezes `ModelProvider.complete` and
-// `EmbeddingProvider.embed` as synchronous methods, so the network client must
-// return from a plain synchronous function. Internally the client is
-// asynchronous (`moonbitlang/core/async/http`); `send_http` bridges the async
-// implementation into synchronous code with `@async.run_async_main` and a
-// `Ref` result slot. The bridge MUST only be entered from a synchronous
-// context: the bundled async runtime owns one event loop per process, so a
-// call from inside an existing async context is a programming error. All
-// production adapters call it from their synchronous SPI methods.
-//
-// Contract with the adapter tasks (task-2..7) and the runner (task-9):
-//   * `send_http` NEVER retries. It performs exactly one HTTP exchange. The
-//     retry decision belongs to `app/runner` (architecture 鎼?.1).
-//   * Failures are classified with `RetryClass`. Adapters put
-//     `HttpError::provider_message()` (or `encode_provider_failure(...)`) into
-//     `SpiError::Provider(String)`; the runner parses the first three
-//     `|`-separated segments.
-//   * Encoding: `<class>|<http_status>|<retry_after_ms>|<redacted_detail>`
-//     on a single line. `http_status` is `0` when no HTTP response exists;
-//     `retry_after_ms` is `0` when the server did not send a usable
-//     `Retry-After`.
-//   * Credentials (Authorization values, proxy passwords, API keys) never
-//     appear in a URL, an error string, `describe` output or derived `Debug`:
-//     this module never embeds request headers or response bodies in errors.
-//
-// Trust boundary (architecture 鎼?.1 / 鎼?.2): `base_url`, proxy, CA bundle and
-// timeouts come only from an already-validated `NetworkConfig` built from
-// user-level trusted configuration. A request may target the same origin as
-// the configured base URL only; user info in URLs is rejected; TLS always uses
-// the system root store or an explicit custom PEM bundle, never
-// `NoVerification`.
-
 ///|
-/// The HTTP methods supported by [`send_http`].
-///
-/// The model/embedding adapters only ever need `GET` and `POST`, so the
-/// surface is deliberately kept this small.
 #derive(Eq, Debug)
 pub(all) enum HttpMethod {
   Get
@@ -46,7 +6,6 @@ pub(all) enum HttpMethod {
 }
 
 ///|
-/// Map a [`HttpMethod`] to the client-library request method.
 fn HttpMethod::request_method(self : HttpMethod) -> @http.RequestMethod {
   match self {
     Get => @http.RequestMethod::Get
@@ -55,7 +14,6 @@ fn HttpMethod::request_method(self : HttpMethod) -> @http.RequestMethod {
 }
 
 ///|
-/// The lowercase name of a request method (for `describe`).
 fn HttpMethod::name(self : HttpMethod) -> String {
   match self {
     Get => "GET"
@@ -64,17 +22,6 @@ fn HttpMethod::name(self : HttpMethod) -> String {
 }
 
 ///|
-/// A single, fully specified HTTP request.
-///
-/// Construct with [`HttpRequest::make`], which validates the URL, headers and
-/// body up front and returns [`HttpError::InvalidConfig`] on any violation
-/// (expected failures use `Result`, never panic). The constructor rejects a
-/// URL that embeds user info (`user:password@host`); credentials must be
-/// supplied through in-memory headers instead.
-///
-/// This type intentionally does not derive `Debug`: its headers may carry
-/// `Authorization` / `x-api-key` values, which must never be printed. Use
-/// [`HttpRequest::describe`] for log-safe diagnostics.
 struct HttpRequest {
   http_method : HttpMethod
   url : String
@@ -83,14 +30,6 @@ struct HttpRequest {
 }
 
 ///|
-/// Build and validate a request.
-///
-/// `url` must be an absolute `http://` / `https://` URL with a host, no user
-/// info and no fragment. Header names must be valid HTTP field names and are
-/// matched case-insensitively; the client-owned hop-by-hop headers (`Host`,
-/// `Content-Length`, `Transfer-Encoding`, `Accept-Encoding`) are rejected so a
-/// caller can never desynchronise framing. `GET` requests must not carry a
-/// body.
 pub fn HttpRequest::make(
   http_method : HttpMethod,
   url : String,
@@ -109,9 +48,6 @@ pub fn HttpRequest::make(
   if http_method is Get && body is Some(_) {
     return Err(InvalidConfig("GET requests must not carry a request body"))
   }
-  // Re-create the method value so the request owns a normalised copy at the
-  // configuration trust boundary (this is also the only in-package
-  // construction site of both variants).
   let http_method = match http_method {
     Get => Get
     Post => Post
@@ -120,33 +56,26 @@ pub fn HttpRequest::make(
 }
 
 ///|
-/// The request method.
 pub fn HttpRequest::http_method(self : HttpRequest) -> HttpMethod {
   self.http_method
 }
 
 ///|
-/// The absolute request URL (never contains credentials: rejected at build).
 pub fn HttpRequest::url(self : HttpRequest) -> String {
   self.url
 }
 
 ///|
-/// The request headers, in insertion order.
 pub fn HttpRequest::headers(self : HttpRequest) -> ArrayView[(String, String)] {
   self.headers
 }
 
 ///|
-/// The request body, if any.
 pub fn HttpRequest::body(self : HttpRequest) -> String? {
   self.body
 }
 
 ///|
-/// A log-safe description: method, origin + path (the query string is dropped
-/// so a misplaced credential cannot be logged), header *names* only and the
-/// body length. Header values are never rendered.
 pub fn HttpRequest::describe(self : HttpRequest) -> String {
   let (origin, path) = match request_url_target(self.url) {
     Ok(target) => target
@@ -179,13 +108,6 @@ pub fn HttpRequest::describe(self : HttpRequest) -> String {
 }
 
 ///|
-/// A received HTTP response.
-///
-/// The response is returned for every status code, including `4xx`/`5xx`:
-/// classifying the status is the adapter's job (`classify_status`) so the
-/// retry class can carry the HTTP status and `Retry-After`. This type
-/// intentionally does not derive `Debug` (a body may echo server-side data);
-/// use [`HttpResponse::describe`] for log-safe diagnostics.
 struct HttpResponse {
   status : Int32
   headers : Array[(String, String)]
@@ -193,11 +115,6 @@ struct HttpResponse {
 }
 
 ///|
-/// Build a response value.
-///
-/// Primarily useful for L0 fixtures and for adapters that need to render a
-/// failure from an already-received response; the network path builds
-/// responses from the wire.
 pub fn HttpResponse::make(
   status : Int32,
   headers : Array[(String, String)],
@@ -207,14 +124,11 @@ pub fn HttpResponse::make(
 }
 
 ///|
-/// The numeric HTTP status code.
 pub fn HttpResponse::status(self : HttpResponse) -> Int32 {
   self.status
 }
 
 ///|
-/// The response headers, sorted by case-insensitive header name for
-/// deterministic output.
 pub fn HttpResponse::headers(
   self : HttpResponse,
 ) -> ArrayView[(String, String)] {
@@ -222,13 +136,11 @@ pub fn HttpResponse::headers(
 }
 
 ///|
-/// The response body decoded as UTF-8 (lossy on invalid sequences).
 pub fn HttpResponse::body(self : HttpResponse) -> String {
   self.body
 }
 
 ///|
-/// Case-insensitive header lookup.
 pub fn HttpResponse::header(self : HttpResponse, name : String) -> String? {
   for entry in self.headers {
     let (key, value) = entry
@@ -240,19 +152,11 @@ pub fn HttpResponse::header(self : HttpResponse, name : String) -> String? {
 }
 
 ///|
-/// Whether the status is a 2xx success.
 pub fn HttpResponse::is_success(self : HttpResponse) -> Bool {
   self.status >= 200 && self.status <= 299
 }
 
 ///|
-/// The server-requested retry delay in milliseconds, or `0`.
-///
-/// Only the delta-seconds form of `Retry-After` is honoured (rounded to whole
-/// seconds, multiplied by 1000 and capped at 60 000 ms). An HTTP-date value is
-/// reported as `0`, in which case the runner falls back to its exponential
-/// backoff. This honours architecture 鎼?.1 ("respect Retry-After") without
-/// trusting an unbounded server-supplied delay.
 pub fn HttpResponse::retry_after_ms(self : HttpResponse) -> Int32 {
   match self.header("retry-after") {
     Some(value) => parse_retry_after_ms(value)
@@ -261,8 +165,6 @@ pub fn HttpResponse::retry_after_ms(self : HttpResponse) -> Int32 {
 }
 
 ///|
-/// A log-safe description: status, header count and body length. Neither
-/// header values nor body content are rendered.
 pub fn HttpResponse::describe(self : HttpResponse) -> String {
   "HTTP " +
   self.status.to_string() +
@@ -273,33 +175,19 @@ pub fn HttpResponse::describe(self : HttpResponse) -> String {
 }
 
 ///|
-/// A single HTTP exchange error.
-///
-/// Every variant carries a deliberately redacted detail string: it never
-/// includes request headers, credentials, or full URLs. Expected failures use
-/// `Result`; nothing in this module panics or aborts.
 #derive(Eq, Debug)
 pub(all) enum HttpError {
-  /// The exchange exceeded `NetworkConfig::timeout_ms` (value in ms).
   Timeout(Int32)
-  /// The connect/TLS phase exceeded the shorter connect timeout (value in ms).
   ConnectTimeout(Int32)
-  /// A TCP/OS transport failure (connection refused, reset, DNS, ...).
   Transport(String)
-  /// A TLS trust/handshake/stream failure.
   Tls(String)
-  /// A malformed HTTP response (protocol violation).
   Protocol(String)
-  /// The request or configuration is invalid; no network I/O was attempted.
   InvalidConfig(String)
-  /// The exchange was cancelled through the caller's cancellation token.
   Cancelled
-  /// The response body could not be read completely.
   BodyRead(String)
 }
 
 ///|
-/// Human-readable, log-safe diagnostic for the error.
 pub fn HttpError::message(self : HttpError) -> String {
   match self {
     Timeout(ms) => "request timed out after " + ms.to_string() + " ms"
@@ -314,11 +202,6 @@ pub fn HttpError::message(self : HttpError) -> String {
 }
 
 ///|
-/// The retry classification of a failed exchange.
-///
-/// This enum is the cross-batch integration contract: adapters encode it into
-/// `SpiError::Provider` and the runner (task-9) maps it to a retry decision.
-/// Only `retryable_*` classes may be retried (architecture 鎼?.1).
 #derive(Eq, Debug)
 pub(all) enum RetryClass {
   RetryableRateLimit
@@ -333,7 +216,6 @@ pub(all) enum RetryClass {
 }
 
 ///|
-/// Whether the runner may retry this class.
 pub fn RetryClass::is_retryable(self : RetryClass) -> Bool {
   match self {
     RetryableRateLimit | RetryableServer | RetryableTimeout => true
@@ -347,11 +229,6 @@ pub fn RetryClass::is_retryable(self : RetryClass) -> Bool {
 }
 
 ///|
-/// The stable token used in the `SpiError::Provider` encoding.
-///
-/// Tokens are frozen: `retryable_rate_limit`, `retryable_server`,
-/// `retryable_timeout`, `fatal_auth`, `fatal_request`, `fatal_config`,
-/// `fatal_protocol`, `fatal_transport`, `fatal_unknown`.
 pub fn RetryClass::token(self : RetryClass) -> String {
   match self {
     RetryableRateLimit => "retryable_rate_limit"
@@ -367,17 +244,6 @@ pub fn RetryClass::token(self : RetryClass) -> String {
 }
 
 ///|
-/// Classify an HTTP status code for retry purposes.
-///
-/// Frozen mapping:
-/// * `401` / `403` 閳?[`RetryClass::FatalAuth`]
-/// * `408` 閳?[`RetryClass::RetryableTimeout`]
-/// * `429` 閳?[`RetryClass::RetryableRateLimit`]
-/// * any other `4xx` 閳?[`RetryClass::FatalRequest`]
-/// * `501` 閳?[`RetryClass::FatalProtocol`] (not implemented, retrying cannot help)
-/// * any other `5xx` 閳?[`RetryClass::RetryableServer`]
-/// * `1xx` / `2xx` / `3xx` and anything outside `100..=599` 閳?///   [`RetryClass::FatalUnknown`]: those are not failure statuses, so an
-///   adapter must not call `classify_status` on a success response.
 pub fn classify_status(status : Int32) -> RetryClass {
   if status == 401 || status == 403 {
     return FatalAuth
@@ -401,7 +267,6 @@ pub fn classify_status(status : Int32) -> RetryClass {
 }
 
 ///|
-/// Map a failed exchange onto its retry classification.
 pub fn HttpError::retry_class(self : HttpError) -> RetryClass {
   match self {
     Timeout(_) => RetryableTimeout
@@ -410,28 +275,12 @@ pub fn HttpError::retry_class(self : HttpError) -> RetryClass {
     Tls(_) => FatalTransport
     Protocol(_) => FatalProtocol
     InvalidConfig(_) => FatalConfig
-    // Cancellation is never retried. The adapter should map this case to
-    // `SpiError::Cancelled`; the encoded fallback is a non-retryable class.
     Cancelled => FatalUnknown
     BodyRead(_) => FatalTransport
   }
 }
 
 ///|
-/// Encode a provider failure for `SpiError::Provider(String)`.
-///
-/// The result is exactly one line:
-///
-/// ```text
-/// <class>|<http_status>|<retry_after_ms>|<redacted_detail>
-/// ```
-///
-/// `http_status` and `retry_after_ms` are clamped to `>= 0`. `detail` is
-/// sanitized defensively: control characters (including newlines) become
-/// spaces, `|` becomes `/` (so the first three segments always parse) and the
-/// text is truncated to 200 characters. The caller still owns secret
-/// redaction: never pass request headers, credentials or full URLs as
-/// `detail`.
 pub fn encode_provider_failure(
   class : RetryClass,
   http_status : Int32,
@@ -450,18 +299,11 @@ pub fn encode_provider_failure(
 }
 
 ///|
-/// The `SpiError::Provider` message for a failed exchange, using
-/// [`encode_provider_failure`] with no HTTP status and no `Retry-After`.
-///
-/// The detail text is built by this module from redacted fragments only.
 pub fn HttpError::provider_message(self : HttpError) -> String {
   encode_provider_failure(self.retry_class(), 0, 0, self.message())
 }
 
 ///|
-/// Preformatted sanitized detail for error messages and the provider-failure
-/// encoding: strips control characters, replaces `|` with `/` and truncates to
-/// 200 characters (so the value stays one printable line).
 fn sanitize_detail(detail : String) -> String {
   let builder = StringBuilder()
   let mut written = 0
@@ -488,30 +330,12 @@ fn sanitize_detail(detail : String) -> String {
 }
 
 ///|
-/// Sleep for `ms` milliseconds from a synchronous context.
-///
-/// Bridges `@async.sleep` through the same one-shot event loop as
-/// [`send_http`]; `app/runner` uses it as the injected retry backoff. Negative
-/// values sleep for 0 ms. Like `send_http`, it must only be called from a
-/// synchronous context.
 pub fn sleep_blocking(ms : Int32) -> Unit {
   let delay = if ms < 0 { 0 } else { ms }
   @async.run_async_main(async fn() { @async.sleep(delay) })
 }
 
 ///|
-/// Perform one synchronous HTTP exchange.
-///
-/// * `config` supplies the timeout, proxy and CA bundle. The request URL must
-///   share the configured base URL origin.
-/// * `is_cancelled` is polled roughly every 100 ms while the exchange is in
-///   flight; when it returns `true` the exchange is cancelled and
-///   [`HttpError::Cancelled`] is returned.
-/// * Exactly one attempt is made: this function NEVER retries.
-///
-/// The synchronous SPI methods (`complete` / `embed`) are the production
-/// callers. Do not call this from inside an async context (the bundled runtime
-/// allows one event loop per process; the bridge creates its own).
 pub fn send_http(
   config : NetworkConfig,
   request : HttpRequest,
@@ -528,12 +352,6 @@ pub fn send_http(
 }
 
 ///|
-/// The asynchronous core of [`send_http`] (one attempt, no retries).
-///
-/// `send_http` and the L0 loopback fixtures share this single code path;
-/// fixtures run it inside one event loop together with a loopback server,
-/// which is the only way to exercise a live HTTP exchange in-process because
-/// the runtime allows exactly one event loop per process.
 async fn send_http_async(
   config : NetworkConfig,
   request : HttpRequest,
@@ -554,13 +372,7 @@ async fn send_http_async(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Internal implementation
-// ---------------------------------------------------------------------------
-
 ///|
-/// A fully validated request plan: everything the async transport needs, with
-/// no credentials outside the in-memory `headers` map.
 priv struct RequestPlan {
   origin : String
   path : String
@@ -575,8 +387,6 @@ priv struct RequestPlan {
 }
 
 ///|
-/// Validate the request against the trusted configuration and build the
-/// transport plan. Pure and synchronous: no network I/O happens here.
 fn prepare_plan(
   config : NetworkConfig,
   request : HttpRequest,
@@ -608,9 +418,6 @@ fn prepare_plan(
     let (name, value) = entry
     headers[@http.CaseInsensitiveString(name)] = value
   }
-  // The HTTP client library owns `Host`, `Content-Length`,
-  // `Transfer-Encoding` and `Accept-Encoding`; they are rejected during
-  // validation so framing can never be desynchronised by a caller.
   let proxy = match config.proxy() {
     Some(url) =>
       Some(
@@ -624,7 +431,6 @@ fn prepare_plan(
   }
   let trust = match config.ca_bundle() {
     Some(path) => @tls.TrustedRoot::CustomPemFile(path)
-    // Production must verify certificates. `NoVerification` is never used.
     None => @tls.TrustedRoot::SystemRoot
   }
   Ok({
@@ -642,8 +448,6 @@ fn prepare_plan(
 }
 
 ///|
-/// Convert an optional in-memory proxy credential to the view type expected by
-/// the client library (never copied into a URL).
 fn proxy_username_view(value : String?) -> StringView? {
   match value {
     Some(value) => Some(value[:])
@@ -652,7 +456,6 @@ fn proxy_username_view(value : String?) -> StringView? {
 }
 
 ///|
-/// Run the plan with the configured timeout and the cancellation race.
 async fn execute_plan(
   plan : RequestPlan,
   is_cancelled : (() -> Bool)?,
@@ -680,12 +483,6 @@ async fn execute_plan(
 }
 
 ///|
-/// Perform exactly one exchange under two layered deadlines: a shorter
-/// connect/TLS phase (`connect_timeout_ms`, capped by the response timeout)
-/// followed by the response/header/body deadline (`timeout_ms`). Each timeout
-/// cancels the in-flight work and surfaces as [`HttpError::ConnectTimeout`] or
-/// [`HttpError::Timeout`] so the caller can tell an unreachable endpoint from a
-/// slow generation.
 async fn attempt_with_timeout(
   plan : RequestPlan,
 ) -> Result[HttpResponse, HttpError] {
@@ -725,8 +522,6 @@ async fn attempt_with_timeout(
 }
 
 ///|
-/// Connect (TCP + TLS handshake) under the connect deadline. Every failure is
-/// mapped onto a redacted [`HttpError`].
 async fn connect_client(
   plan : RequestPlan,
 ) -> Result[@http.ClientConnection, HttpError] {
@@ -743,8 +538,6 @@ async fn connect_client(
 }
 
 ///|
-/// Send headers/body and read the complete response under the response
-/// deadline. Every stage maps its failure onto a redacted [`HttpError`].
 async fn perform_exchange(
   plan : RequestPlan,
   client : @http.ClientConnection,
@@ -793,7 +586,6 @@ async fn perform_exchange(
 }
 
 ///|
-/// Human-readable, OS-independent reason for an OS-level transport failure.
 fn transport_reason(kind : @os_error.Kind) -> String {
   match kind {
     @os_error.NotFound => "address not found"
@@ -808,9 +600,6 @@ fn transport_reason(kind : @os_error.Kind) -> String {
 }
 
 ///|
-/// Classify a connection-phase failure. TLS handshakes report their own
-/// (non-OS) errors, so an HTTPS failure that is not an OS error is a TLS
-/// failure; plain HTTP failures are transport failures.
 fn connect_reason(is_https : Bool, err : Error) -> HttpError {
   if is_https {
     Tls("TLS handshake failed: " + sanitize_detail(err.to_string()))
@@ -820,11 +609,6 @@ fn connect_reason(is_https : Bool, err : Error) -> HttpError {
 }
 
 ///|
-/// Classify a header-read-phase failure: framing/EOF problems are protocol
-/// errors, transport errors stay transport errors and non-OS errors on HTTPS
-/// are TLS stream failures. (The client wraps socket-level failures inside a
-/// `ReaderError` transport variant, so the OS/TLS split is approximated from
-/// the URL scheme.)
 fn read_reason(is_https : Bool, phase : String, err : Error) -> HttpError {
   match err {
     @io.UnexpectedEof =>
@@ -852,7 +636,6 @@ fn read_reason(is_https : Bool, phase : String, err : Error) -> HttpError {
 }
 
 ///|
-/// Build a [`HttpError::BodyRead`] for a response-body read failure.
 fn body_read_error(is_https : Bool, err : Error) -> HttpError {
   match err {
     @io.UnexpectedEof =>
@@ -876,13 +659,6 @@ fn body_read_error(is_https : Bool, err : Error) -> HttpError {
 }
 
 ///|
-/// Split an absolute HTTP(S) URL into `(origin, path-with-query)`.
-///
-/// The origin is `scheme://authority` (what the connection is pinned to); the
-/// path always starts with `/` and keeps the query string. Credentials in the
-/// authority, fragments, control characters and whitespace are rejected. The
-/// rejected URL is never echoed in the error reason (a URL may carry a
-/// credential in its query).
 fn request_url_target(url : String) -> Result[(String, String), String] {
   if url.length() == 0 {
     return Err("request URL is empty")
@@ -908,7 +684,6 @@ fn request_url_target(url : String) -> Result[(String, String), String] {
   let mut end = 0
   while end < rest.length() {
     let c = rest.at(end)
-    // '/', '?' and '#' terminate the authority component.
     if c == '/' || c == '?' || c == '#' {
       break
     }
@@ -940,7 +715,6 @@ fn request_url_target(url : String) -> Result[(String, String), String] {
   } else if tail.has_prefix("/") {
     tail
   } else {
-    // A query-only tail (`?a=b`) still needs an explicit path.
     "/" + tail
   }
   let origin = url[:scheme_length].to_owned() + authority
@@ -948,13 +722,6 @@ fn request_url_target(url : String) -> Result[(String, String), String] {
 }
 
 ///|
-/// Validate request headers.
-///
-/// Names must be non-empty HTTP tokens; values must not contain control
-/// characters. Headers owned by the HTTP client (`Host`, `Content-Length`,
-/// `Transfer-Encoding`, `Accept-Encoding`) are rejected rather than silently
-/// dropped. Error messages name the offending header family but never its
-/// value.
 fn validate_headers(
   headers : ArrayView[(String, String)],
 ) -> Result[Unit, String] {
@@ -988,7 +755,6 @@ fn validate_headers(
 }
 
 ///|
-/// Whether `c` is an HTTP token character (RFC 9110 `tchar`).
 fn is_token_char(c : Char) -> Bool {
   let code = c.to_int()
   let is_alpha = (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
@@ -1017,8 +783,6 @@ fn is_token_char(c : Char) -> Bool {
 }
 
 ///|
-/// Parse a `Retry-After` delta-seconds value into milliseconds, capped at
-/// 60 000 ms. Non-numeric values (HTTP-date form) yield `0`.
 fn parse_retry_after_ms(value : String) -> Int32 {
   let text = value.trim()
   if text.length() == 0 {
@@ -1032,7 +796,6 @@ fn parse_retry_after_ms(value : String) -> Int32 {
     }
     seconds = seconds * 10 + (code - 48).to_int64()
     if seconds >= 60 {
-      // 60 seconds * 1000 ms already exceeds the 60 000 ms cap.
       return 60000
     }
   }

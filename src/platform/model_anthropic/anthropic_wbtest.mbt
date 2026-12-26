@@ -1,24 +1,3 @@
-// Whitebox L0 tests for the Anthropic Messages API adapter.
-//
-// Why whitebox: the adapter's transport seam is a private field (the frozen
-// public SPI is only `ModelProvider` + `AnthropicProvider::new`), so the fake
-// transport is injected through the private `AnthropicProvider::new_with_transport`.
-// No test opens a socket or calls a real provider: every "HTTP" exchange is a
-// canned `@local.HttpResponse` / `@local.HttpError`, and the synchronous
-// `send_http` is never reached (real TCP evidence lives in
-// `platform/local/http_wbtest.mbt`). The adapter runs from plain `test` blocks
-// only -- never from an `async test` context.
-//
-// Covered contract: request body mapping (system join, mandatory max_tokens,
-// message filtering, Tool -> user text, temperature), response parsing (text
-// block concatenation, full stop_reason table, usage/estimated), error
-// classification (429/5xx/401/403/400/422/408/501 plus transport errors),
-// cancellation, and credential redaction.
-
-// ---------------------------------------------------------------------------
-// Fixtures and helpers
-// ---------------------------------------------------------------------------
-
 ///|
 fn wbt_network(base_url? : String) -> @local.NetworkConfig raise {
   let url = base_url.unwrap_or("https://api.anthropic.com")
@@ -345,10 +324,6 @@ fn wbt_assert_provider_class(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Request mapping
-// ---------------------------------------------------------------------------
-
 ///|
 test "request maps system, messages and mandatory fields exactly" {
   let requests : Array[@local.HttpRequest] = []
@@ -425,14 +400,12 @@ test "request maps system, messages and mandatory fields exactly" {
   )
   wbt_assert_wire_message(wire_messages[0], "user", "Hello")
   wbt_assert_wire_message(wire_messages[1], "assistant", "Hi there")
-  // Tool-role messages are mapped to user text (documented mapping).
   wbt_assert_wire_message(wire_messages[2], "user", "tool output")
   wbt_assert_wire_message(wire_messages[3], "user", "Next")
   assert_true(
     wbt_number_field(fields, "temperature") == 0.7,
     msg="temperature is sent when present",
   )
-  // schema/revision/language are SPI metadata, never part of the wire body.
   assert_true(fields.get("schema") is None, msg="schema is not on the wire")
   assert_true(fields.get("revision") is None, msg="revision is not on the wire")
   assert_true(fields.get("language") is None, msg="language is not on the wire")
@@ -596,10 +569,6 @@ test "capabilities echo trusted limits but never claim unsupported features" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Response parsing
-// ---------------------------------------------------------------------------
-
 ///|
 test "response concatenates text blocks, ignores tool blocks and maps usage" {
   let requests : Array[@local.HttpRequest] = []
@@ -686,12 +655,10 @@ test "missing usage marks the response usage as estimated" {
 ///|
 test "partial or malformed usage marks the response usage as estimated" {
   let cases : Array[(String, Int32, Int32)] = [
-    // only input_tokens present
     (
       "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":7}}",
       7, 0,
     ),
-    // fractional counter is not a valid token count
     (
       "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":1.5,\"output_tokens\":2}}",
       0, 2,
@@ -739,27 +706,11 @@ test "missing stop_reason maps to Other without failing" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Malformed success responses -> fatal_protocol
-// ---------------------------------------------------------------------------
-
 ///|
 test "malformed success responses map to fatal_protocol" {
   let cases : Array[String] = [
-    // not JSON at all
-    "not json",
-    // JSON but not an object
-     "[]",
-    // object without content
-     "{}",
-    // content is not an array
-     "{\"content\":\"text\"}",
-    // content block is not an object
-     "{\"content\":[42]}",
-    // text block without a text string
-     "{\"content\":[{\"type\":\"text\"}]}",
-    // stop_reason is not a string
-     "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":7}",
+    "not json", "[]", "{}", "{\"content\":\"text\"}", "{\"content\":[42]}", "{\"content\":[{\"type\":\"text\"}]}",
+    "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"stop_reason\":7}",
   ]
   for body in cases {
     let requests : Array[@local.HttpRequest] = []
@@ -773,10 +724,6 @@ test "malformed success responses map to fatal_protocol" {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Error classification
-// ---------------------------------------------------------------------------
 
 ///|
 test "non 2xx statuses map to frozen retry classes with status and retry-after" {
@@ -890,8 +837,6 @@ test "cancelled token short-circuits before building or sending a request" {
 
 ///|
 test "in-flight cancellation is forwarded to the transport as a live predicate" {
-  // The seam receives the trusted network explicitly and a live cancellation
-  // predicate (not a snapshot), so `send_http` can abort a request in flight.
   let requests : Array[@local.HttpRequest] = []
   let networks : Array[String] = []
   let predicate_seen : Array[Bool] = []
@@ -904,7 +849,6 @@ test "in-flight cancellation is forwarded to the transport as a live predicate" 
     ) -> Result[@local.HttpResponse, @local.HttpError] {
       networks.push(network.base_url())
       requests.push(request)
-      // Simulate the caller cancelling while the exchange is in flight.
       token.cancel()
       match is_cancelled {
         Some(predicate) => {
@@ -937,14 +881,8 @@ test "in-flight cancellation is forwarded to the transport as a live predicate" 
   )
 }
 
-// ---------------------------------------------------------------------------
-// Configuration validation and credential redaction
-// ---------------------------------------------------------------------------
-
 ///|
 test "config exposes only api key presence, never the key value" {
-  // The public `.mbti` has no `api_key -> String?` getter (redline: a readable
-  // credential accessor). Presence is the only thing callers can observe.
   assert_true(!wbt_config().has_api_key(), msg="no key configured")
   assert_true(
     wbt_config(api_key="sk-ant-test").has_api_key(),
@@ -993,7 +931,6 @@ test "new rejects negative capability limits" {
 ///|
 test "credentials never appear in errors or request descriptions" {
   let secret = "sk-ant-secret-value-123"
-  // 401 path: the server echoes the key, the adapter must not.
   let requests : Array[@local.HttpRequest] = []
   let provider = wbt_provider(
     wbt_config(api_key=secret),
@@ -1035,7 +972,6 @@ test "credentials never appear in errors or request descriptions" {
       )
     None => fail("request has no body")
   }
-  // Malformed 2xx body: the body content must not be echoed into the error.
   let leak_requests : Array[@local.HttpRequest] = []
   let leak_provider = wbt_provider(
     wbt_config(api_key=secret),

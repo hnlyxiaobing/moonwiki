@@ -1,5 +1,3 @@
-// Blackbox L0 tests for platform:local user directory resolution.
-
 ///|
 fn lookup(pairs : Array[(String, String)]) -> (String) -> String? {
   let map : Map[String, String] = Map(pairs)

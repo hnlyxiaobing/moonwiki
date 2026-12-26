@@ -1,7 +1,3 @@
-// ADR-019 G-BULK blackbox L0 tests for batched `git cat-file --batch`
-// prefetch, the per-snapshot blob cache, fallbacks and byte-identical read
-// semantics. Everything is scripted; no real git process and no network.
-
 ///|
 const BULK_OID_A : String = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -192,7 +188,6 @@ fn bulk_raw_bytes(arr : Array[Int32]) -> Bytes {
 }
 
 ///|
-/// OIDs in manifest order: B (binary), D (unicode+CRLF), C (empty), A (text).
 fn bulk_multi_tree() -> String {
   tree_line("100644", BULK_OID_B, "4", "bin.dat") +
   tree_line("100644", BULK_OID_D, "8", "data/u.txt") +
@@ -240,7 +235,6 @@ test "bulk reads binary, CRLF, unicode and empty blobs from one batch and caches
     msg=calls[2].line,
   )
   assert_eq(calls[2].stdin, bulk_multi_stdin())
-  // Every remaining blob comes from the cache: no further git invocation.
   let unicode = match access.read(handle, "data/u.txt", 100) {
     Ok(o) => o
     Err(e) => abort("read u.txt: " + e.message())
@@ -275,7 +269,6 @@ test "bulk cache hit is byte-identical with truncation and byte_limit" {
   )
   let batch = bulk_batch_step(BULK_OID_A + "\n", response)
   let (access, handle, calls) = bulk_access(tree, [batch])
-  // First read warms the cache (with the full blob bytes).
   let full = match access.read(handle, "src/a.mbt", 100) {
     Ok(o) => o
     Err(e) => abort("full read: " + e.message())
@@ -286,7 +279,6 @@ test "bulk cache hit is byte-identical with truncation and byte_limit" {
   )
   assert_true(!full.truncated(), msg="not truncated")
   assert_eq(calls.length(), 3)
-  // Cached path must match the legacy per-file path for every limit.
   let limits = [0, 1, 4, 9, 10, 11, 100]
   for limit in limits {
     let cached = match access.read(handle, "src/a.mbt", limit) {
@@ -357,7 +349,6 @@ test "bulk excludes oversized blobs and falls back per file" {
     msg=calls[3].line,
   )
   assert_eq(calls[3].stdin, "")
-  // The per-file result is cached; a second read spawns no git process.
   let _ = match access.read(handle, "big.bin", 100) {
     Ok(o) => o
     Err(e) => abort("big cached read: " + e.message())
@@ -366,8 +357,6 @@ test "bulk excludes oversized blobs and falls back per file" {
 }
 
 ///|
-/// Assert a failed/malformed batch falls back to the per-file path, returns
-/// only the verified per-file bytes and remembers the fallback (no retry).
 fn bulk_assert_fallback(
   label : String,
   batch_step : BulkStep,
@@ -391,8 +380,6 @@ fn bulk_assert_fallback(
   )
   assert_eq(calls.length(), 4)
   assert_eq(calls[2].stdin, BULK_OID_A + "\n")
-  // Batch remains disabled for this snapshot and the per-file bytes are
-  // cached, so the next read performs no git call.
   let again = match access.read(handle, "a.txt", 100) {
     Ok(o) => o
     Err(e) => abort(label + " second read: " + e.message())
@@ -406,7 +393,6 @@ fn bulk_assert_fallback(
 
 ///|
 test "bulk malformed frame falls back safely" {
-  // Truncated frame (missing trailing newline after content).
   let truncated = @encoding/utf8.encode(BULK_OID_A + " blob 5\nhello")
   bulk_assert_fallback(
     "truncated",
@@ -414,7 +400,6 @@ test "bulk malformed frame falls back safely" {
     "right",
     "right",
   )
-  // Wrong oid in the response.
   let wrong_oid = bulk_frame_bytes(BULK_OID_B, @encoding/utf8.encode("hello"))
   bulk_assert_fallback(
     "wrong-oid",
@@ -422,7 +407,6 @@ test "bulk malformed frame falls back safely" {
     "right",
     "right",
   )
-  // Extra trailing bytes after all requested frames.
   let extra = bulk_bytes_concat([
     bulk_frame_bytes(BULK_OID_A, @encoding/utf8.encode("hello")),
     @encoding/utf8.encode("junk"),
@@ -531,7 +515,6 @@ test "bulk failure stderr with userinfo never leaks and per-file error stays red
     }
   }
   assert_eq(calls.length(), 4)
-  // No credential appears in argv or stdin of any recorded command.
   for call in calls {
     assert_true(!call.line.contains("pw@"), msg=call.line)
     assert_true(!call.stdin.contains("pw@"), msg=call.stdin)

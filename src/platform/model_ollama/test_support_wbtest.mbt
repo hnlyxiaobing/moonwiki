@@ -1,20 +1,4 @@
-// Offline L0 fixtures for the Ollama adapter (whitebox).
-//
-// Hard constraints honoured here:
-//   * A synchronous adapter must not be driven from inside an async context and
-//     must not start an in-process loopback HTTP server (the bundled runtime
-//     owns one event loop per process). Real TCP/TLS evidence lives in
-//     `platform/local`'s `http_wbtest.mbt`; here the closed, package-private
-//     transport seam replaces `@local.send_http` with a scripted fake, so the
-//     full adapter (request mapping, response parsing, classification,
-//     redaction, cancellation) runs synchronously and offline.
-//   * No external network and no DNS: the only hosts used are `127.0.0.1` and
-//     the reserved gateway host name, and no socket is ever opened.
-//   * Request/response bodies are parsed with the stdlib JSON decoder so the
-//     tests assert semantic mapping rather than incidental byte order.
-
 ///|
-/// A scripted, counting transport double.
 struct FakeTransport {
   scripted : Array[Result[@local.HttpResponse, @local.HttpError]]
   requests : Array[@local.HttpRequest]
@@ -30,23 +14,16 @@ fn FakeTransport::make(
 }
 
 ///|
-/// A transport that always answers with `response` (any number of calls).
 fn FakeTransport::responding(response : @local.HttpResponse) -> FakeTransport {
   FakeTransport::make([Ok(response)])
 }
 
 ///|
-/// A transport that always fails with `error` (any number of calls).
 fn FakeTransport::failing(error : @local.HttpError) -> FakeTransport {
   FakeTransport::make([Err(error)])
 }
 
 ///|
-/// The scripted transport as the adapter's private seam.
-///
-/// Each send records the network config and the request, then returns the next
-/// scripted result; an exhausted script fails loudly instead of fabricating a
-/// response.
 fn FakeTransport::transport(self : FakeTransport) -> OllamaTransport {
   OllamaTransport::{
     send: fn(
@@ -66,10 +43,6 @@ fn FakeTransport::transport(self : FakeTransport) -> OllamaTransport {
     },
   }
 }
-
-// ---------------------------------------------------------------------------
-// Configuration / request fixtures
-// ---------------------------------------------------------------------------
 
 ///|
 fn test_network(base_url : String) -> @local.NetworkConfig {
@@ -136,10 +109,6 @@ fn provider_with(config : OllamaConfig, fake : FakeTransport) -> OllamaProvider 
   }
 }
 
-// ---------------------------------------------------------------------------
-// Response / assertion helpers
-// ---------------------------------------------------------------------------
-
 ///|
 fn ok_response(body : String) -> @local.HttpResponse {
   @local.HttpResponse::make(200, [("content-type", "application/json")], body)
@@ -166,7 +135,6 @@ fn complete_or_abort(
 }
 
 ///|
-/// Extract the redacted provider-failure encoding from an expected failure.
 fn provider_failure(
   result : Result[@spi.ModelResponse, @spi.SpiError],
 ) -> String {
@@ -257,10 +225,6 @@ fn json_field_present(object : Map[String, @json.Json], key : String) -> Bool {
 }
 
 ///|
-/// Build a canonical `/api/chat` response body.
-///
-/// `None` for a field omits it entirely (so the "missing field" branches are
-/// exercised), and `done` defaults to `true` like a real `stream:false` reply.
 fn chat_body(
   content : String,
   done_reason? : String,

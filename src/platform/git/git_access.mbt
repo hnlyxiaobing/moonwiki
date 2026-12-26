@@ -1,58 +1,25 @@
 ///|
-/// `GitAccess` over the local `git` binary for local / bare repositories, with
-/// an opt-in remote path.
-///
-/// Local snapshot preparation is plumbing-only: `rev-parse` resolves the
-/// revision and `ls-tree` provides paths, sizes and git blob ids without a
-/// checkout, so no smudge filter, hook or repository script is ever executed.
-///
-/// A remote `Source` is handled only by an adapter built with
-/// [`GitCliAccess::with_remote`]: `clone --bare` / `fetch` materialize a
-/// per-repository bare cache under the *user* OS cache directory and the same
-/// plumbing then builds the snapshot. An adapter built with the classic
-/// [`GitCliAccess::make`] / [`GitCliAccess::system`] constructors stays
-/// offline and rejects remote sources explicitly.
-///
-/// Command execution is injected (`GitRunner`) so L0 tests are offline. The
-/// adapter never retries: any failure is returned once as `Err`.
-
-///|
-/// One prepared snapshot plus the data `read` needs.
 struct PreparedSnapshot {
   id : String
   repo_dir : String
-  /// `None` for a local-directory snapshot (never a fabricated commit).
   commit : String?
-  /// Set for a local-directory snapshot: the root `read` resolves files under
-  /// (validated relative paths only).
   local_root : String?
   snapshot : @model.Snapshot
   blobs : Array[BlobRecord]
-  /// ADR-019 G-BULK: per-snapshot blob content cache shared by every copy of
-  /// this prepared snapshot (so a cached prepare reuses warmed content).
   cache : BlobCache
 }
 
 ///|
-/// The concrete `GitAccess` adapter.
-///
-/// Mutable state lives in array cells: MoonBit passes `self` by value, so a
-/// scalar `mut` field would be mutated on the copy and lost, while array
-/// contents are shared references (same approach as the frozen fake).
 pub struct GitCliAccess {
   runner : GitRunner
   prepared : Array[PreparedSnapshot]
   counter : Array[Int32]
-  /// `None` keeps the adapter offline (remote sources are rejected).
   remote : RemoteGitConfig?
-  /// Accumulated remote warnings (e.g. plaintext-HTTP opt-in), for diagnostics.
   warnings : Array[String]
-  /// Monotonic per-instance counter for private cache/askpass run directories.
   remote_counter : Array[Int32]
 }
 
 ///|
-/// Build an offline adapter from an injected command runner (no network).
 pub fn GitCliAccess::make(runner : GitRunner) -> GitCliAccess {
   GitCliAccess::{
     runner,
@@ -65,16 +32,11 @@ pub fn GitCliAccess::make(runner : GitRunner) -> GitCliAccess {
 }
 
 ///|
-/// Build an offline adapter backed by the system `git` binary (no shell, no
-/// network).
 pub fn GitCliAccess::system() -> GitCliAccess {
   GitCliAccess::make(GitRunner::system())
 }
 
 ///|
-/// Build a remote-capable adapter from an injected command runner and trusted
-/// remote configuration (cache root, proxy, CA, credential, limits). Local
-/// sources still use the same plumbing path.
 pub fn GitCliAccess::with_remote(
   runner : GitRunner,
   config : RemoteGitConfig,
@@ -90,26 +52,21 @@ pub fn GitCliAccess::with_remote(
 }
 
 ///|
-/// Build a remote-capable adapter backed by the system `git` binary.
 pub fn GitCliAccess::system_remote(config : RemoteGitConfig) -> GitCliAccess {
   GitCliAccess::with_remote(GitRunner::system(), config)
 }
 
 ///|
-/// Remote warnings observed so far (plaintext-HTTP opt-in, ...). Diagnostic
-/// only; warnings never contain a credential or URL userinfo.
 pub fn GitCliAccess::warnings(self : GitCliAccess) -> ArrayView[String] {
   self.warnings.clamped_view()
 }
 
 ///|
-/// Number of snapshots prepared so far (test / diagnostic observability).
 pub fn GitCliAccess::prepared_count(self : GitCliAccess) -> Int32 {
   self.prepared.length().to_int()
 }
 
 ///|
-/// The validated snapshot behind a handle (observability for invariant tests).
 pub fn GitCliAccess::snapshot_of(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,
@@ -121,7 +78,6 @@ pub fn GitCliAccess::snapshot_of(
 }
 
 ///|
-/// The resolved commit id behind a handle (observability; never a credential).
 pub fn GitCliAccess::resolved_commit(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,
@@ -130,27 +86,13 @@ pub fn GitCliAccess::resolved_commit(
     Some(p) =>
       match p.commit {
         Some(commit) => Ok(commit)
-        // ADR-015: a local directory snapshot has no commit; never fabricate
-        // one for diagnostics either.
         None => Err(@spi.Provider("local directory snapshot has no commit"))
       }
     None => Err(@spi.SnapshotNotFound(snapshot.snapshot_id()))
   }
 }
 
-// ---------------------------------------------------------------------------
-// prepare
-// ---------------------------------------------------------------------------
-
 ///|
-/// Materialize a snapshot for a local / bare repository, or for a remote URL
-/// when this adapter was built with [`GitCliAccess::with_remote`].
-///
-/// Rejected explicitly when the adapter is offline: remote sources (never
-/// networked). Invalid revisions, non-repositories and inventory over-limit
-/// snapshots are explicit errors. Cancellation is checked before every git
-/// invocation and after each one, so a token cancelled during `rev-parse` /
-/// `ls-tree` / `clone` / `fetch` surfaces as `Cancelled` at the next boundary.
 pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   self : GitCliAccess,
   source : @spi.Source,
@@ -187,13 +129,6 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
       if cancel.is_cancelled() {
         return Err(@spi.Cancelled)
       }
-      // ADR-015: a non-git local directory degrades to a content-addressed
-      // local snapshot (no commit, SourceKind::LocalDirectory). A missing or
-      // non-directory path and a directory with revision selectors are explicit
-      // source errors, not misleading provider (exit 7) failures. A directory
-      // with a `.git` entry is treated as a (possibly damaged) git repository
-      // and keeps the original redacted git diagnostic; bare repositories
-      // succeed in `rev-parse` above.
       match local_dir_status(repo_dir) {
         Some(LocalFsMissing) =>
           return Err(@spi.PathNotFound(local_diagnostic_path(repo_dir)))
@@ -233,11 +168,6 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
   if cancel.is_cancelled() {
     return Err(@spi.Cancelled)
   }
-  // ADR-019 G-HANDOFF: reuse an already-prepared local Git snapshot with the
-  // same (repo_dir, resolved commit, subdir, policy_hash) key. This makes a
-  // `mw generate`/`update` followed by `export_index` in the same session reuse
-  // the snapshot instead of running `ls-tree` again, without adding a new
-  // prepared entry or changing snapshot_id determinism.
   match
     find_cached_local_snapshot(
       self,
@@ -257,9 +187,6 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
 }
 
 ///|
-/// Find a previously prepared local Git snapshot matching the full cache key
-/// (repository directory, resolved commit, subdir, inventory policy hash).
-/// Local-directory snapshots (`local_root != None`) are never matched.
 fn find_cached_local_snapshot(
   self : GitCliAccess,
   repo_dir : String,
@@ -288,9 +215,6 @@ fn find_cached_local_snapshot(
 }
 
 ///|
-/// `true` when `<root>/.git` exists (directory or worktree file). Used to keep
-/// a damaged git repository on the git error path instead of treating it as a
-/// plain local directory.
 fn local_git_marker_exists(root : String) -> Bool {
   let marker = if root.has_suffix("/") || root.has_suffix("\\") {
     root + ".git"
@@ -301,8 +225,6 @@ fn local_git_marker_exists(root : String) -> Bool {
 }
 
 ///|
-/// Build and publish a local-directory snapshot (ADR-015) with cancellation
-/// observed before and after the synchronous scan.
 fn[T : @spi.CancellationToken] prepare_local_directory(
   self : GitCliAccess,
   repo_dir : String,
@@ -345,8 +267,6 @@ fn[T : @spi.CancellationToken] prepare_local_directory(
 }
 
 ///|
-/// The offline-adapter error for a remote source. Kept as the exact legacy
-/// message so the existing L0 contract (no git invocation, no URL echo) holds.
 fn offline_remote_error() -> @spi.SpiError {
   @spi.InvalidSource(
     "remote sources are not supported by this adapter (network access is disabled)",
@@ -354,7 +274,6 @@ fn offline_remote_error() -> @spi.SpiError {
 }
 
 ///|
-/// `git rev-parse --verify <revision>^{commit}` against an explicit repository.
 fn resolve_commit_revision(
   runner : GitRunner,
   repo_dir : String,
@@ -385,11 +304,6 @@ fn resolve_commit_revision(
 }
 
 ///|
-/// Publish a snapshot for an already resolved commit via `ls-tree` plumbing.
-///
-/// Shared by the local and remote `prepare` paths, so a remote snapshot is
-/// exactly the same data structure as a local one (same ordering, eligibility
-/// and family of caps). Cancellation is observed after each git call.
 fn[T : @spi.CancellationToken] snapshot_from_commit(
   self : GitCliAccess,
   repo_dir : String,
@@ -456,7 +370,6 @@ fn[T : @spi.CancellationToken] snapshot_from_commit(
 }
 
 ///|
-/// Deterministic snapshot id: instance counter plus a path / policy fingerprint.
 fn snapshot_identity(
   counter : Int32,
   commit : String,
@@ -472,12 +385,7 @@ fn snapshot_identity(
   "git-" + counter.to_string() + "-" + h.to_string()
 }
 
-// ---------------------------------------------------------------------------
-// manifest
-// ---------------------------------------------------------------------------
-
 ///|
-/// Open a bounded pull stream over the snapshot manifest in sorted path order.
 pub fn GitCliAccess::manifest(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,
@@ -503,17 +411,7 @@ pub fn GitCliAccess::manifest(
   Ok(@spi.ManifestStream::make(next))
 }
 
-// ---------------------------------------------------------------------------
-// read
-// ---------------------------------------------------------------------------
-
 ///|
-/// Read at most `byte_limit` bytes of `path`.
-///
-/// Illegal paths (absolute, drive letter, UNC, backslash, `.` / `..` segments)
-/// are `InvalidArgument`; paths absent from the snapshot (including ineligible
-/// ones) are `PathNotFound`. The result never exceeds `byte_limit`, and
-/// `truncated` is true exactly when the snapshot entry is larger.
 pub fn GitCliAccess::read(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,
@@ -537,9 +435,6 @@ pub fn GitCliAccess::read(
   }
   match prepared.local_root {
     Some(root) => {
-      // ADR-015: local directory snapshots read from the scanned root with the
-      // same bounded/truncated semantics as the git cat-file path; truncation
-      // follows the snapshot entry size.
       let read = match local_read_bytes(root, path, byte_limit) {
         Ok(value) => value
         Err(failure) => return Err(local_read_error(path, failure))
@@ -554,10 +449,6 @@ pub fn GitCliAccess::read(
     }
     None => ()
   }
-  // ADR-019 G-BULK: serve a cached blob without spawning git; on a miss
-  // prefetch the snapshot's eligible blobs through one or more
-  // `git cat-file --batch` calls. Any batch anomaly disables batching for this
-  // snapshot and falls back to the legacy per-file `cat-file blob` path.
   match blob_cache_get(prepared.cache, blob.oid) {
     Some(cached) => return Ok(cached_read_output(blob, cached, byte_limit))
     None => ()
@@ -583,8 +474,6 @@ pub fn GitCliAccess::read(
   if content.stdout_truncated() && byte_limit >= CAPTURE_LIMIT {
     return Err(@spi.Provider("git cat-file output exceeded the capture limit"))
   }
-  // Only a complete, untruncated capture is cached; a capture-truncated read
-  // keeps the historical partial-output semantics and is never memoized.
   if !content.stdout_truncated() {
     let _ = blob_cache_store(prepared.cache, blob.oid, content.stdout())
   }
@@ -597,10 +486,6 @@ pub fn GitCliAccess::read(
   }
   Ok(@spi.ReadOutput::make(content_out, truncated))
 }
-
-// ---------------------------------------------------------------------------
-// shared helpers
-// ---------------------------------------------------------------------------
 
 ///|
 fn lookup(self : GitCliAccess, id : String) -> PreparedSnapshot? {
@@ -627,7 +512,6 @@ fn find_blob(blobs : Array[BlobRecord], path : String) -> BlobRecord? {
 }
 
 ///|
-/// Run one git plumbing command through the injected runner.
 fn run_git(
   runner : GitRunner,
   args : Array[String],
@@ -640,7 +524,6 @@ fn run_git(
 }
 
 ///|
-/// Invalidate output is decoded and trimmed; invalid UTF-8 is an explicit error.
 fn trim_text(output : GitCommandOutput) -> Result[String, @spi.SpiError] {
   match output.stdout_text() {
     Ok(text) => Ok(text.trim().to_owned())
@@ -649,8 +532,6 @@ fn trim_text(output : GitCommandOutput) -> Result[String, @spi.SpiError] {
 }
 
 ///|
-/// `ls-tree -z` output is NUL-terminated records, so trailing whitespace is
-/// meaningful and only invalid UTF-8 is rejected.
 fn trim_listing_text(
   output : GitCommandOutput,
 ) -> Result[String, @spi.SpiError] {
@@ -658,7 +539,6 @@ fn trim_listing_text(
 }
 
 ///|
-/// Map a failed git invocation to a provider error with redacted diagnostics.
 fn git_error(operation : String, output : GitCommandOutput) -> @spi.SpiError {
   let stderr = match output.stderr_text() {
     Ok(text) => sanitize_diagnostic(redact_userinfo(text))
@@ -673,14 +553,7 @@ fn git_error(operation : String, output : GitCommandOutput) -> @spi.SpiError {
   }
 }
 
-// ---------------------------------------------------------------------------
-// GitAccess impl
-// ---------------------------------------------------------------------------
-
 ///|
-/// Frozen SPI implementation (`api:spi@v2`, traits are `pub(open)`).
-/// Each method forwards to the inherent implementation; no behavior is added,
-/// no retry is performed, and all failures stay `Result` values.
 pub impl @spi.GitAccess for GitCliAccess with fn[T : @spi.CancellationToken] prepare(
   self : GitCliAccess,
   source : @spi.Source,

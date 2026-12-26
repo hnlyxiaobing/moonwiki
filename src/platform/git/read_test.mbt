@@ -1,5 +1,3 @@
-// Blackbox L0 tests for read bounds, truncation and path rejection.
-
 ///|
 fn read_handle(
   steps : Array[ScriptStep],

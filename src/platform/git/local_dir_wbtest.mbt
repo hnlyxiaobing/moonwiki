@@ -1,7 +1,3 @@
-// ADR-015: local-directory (non-git) snapshot support. These whitebox tests
-// use real temporary directories under the isolated test TEMP and clean them
-// up; no network, no real model and no credential is involved.
-
 ///|
 fn wlocal_policy(
   includes : Array[String],
@@ -154,7 +150,6 @@ test "wlocal scan: sorted paths, FNV digests, snapshot identity and read" {
   for i in 0..<expected_paths.length() {
     assert_true(paths[i] == expected_paths[i], msg=paths[i])
   }
-  // `.git` directories are never scanned.
   for path in paths {
     assert_true(!path.contains(".git"), msg=path)
   }
@@ -200,7 +195,6 @@ test "wlocal scan: sorted paths, FNV digests, snapshot identity and read" {
       assert_true(entry.kind() == @model.FileKind::Other, msg=path + " kind")
     }
   }
-  // P6 C0 wording: unknown extensions use deterministic `text`, never empty.
   for entry in snapshot.entries() {
     let path = entry.path().to_string()
     if path == "src/a.mbt" {
@@ -213,8 +207,6 @@ test "wlocal scan: sorted paths, FNV digests, snapshot identity and read" {
       assert_true(entry.language() == "text", msg=entry.language())
     }
   }
-  // Deterministic content identity: repeated prepare (even a fresh adapter)
-  // yields the same snapshot id, no counter/time/path in the id.
   let redo = wlocal_prepare_ok(
     GitCliAccess::system(),
     root,
@@ -243,7 +235,6 @@ test "wlocal scan: sorted paths, FNV digests, snapshot identity and read" {
   for i in 0..<paths.length() {
     assert_true(manifest_paths[i] == paths[i], msg=manifest_paths[i])
   }
-  // Read: full bytes (NUL-safe), byte_limit truncation and errors.
   let full = match access.read(handle, "bin.dat", 100) {
     Ok(o) => o
     Err(e) => abort("local read: " + e.message())
@@ -298,8 +289,6 @@ test "wlocal scan: subdir filter, include/exclude and caps" {
   assert_true(paths.length() == 2, msg=paths.length().to_string())
   assert_true(paths[0] == "src/a.mbt", msg=paths[0])
   assert_true(paths[1] == "src/b.txt", msg=paths[1])
-  // include narrows eligibility with an explicit reason; handles are
-  // adapter-local, so inspect through the adapter that prepared them.
   let inc_access = GitCliAccess::system()
   let inc_handle = wlocal_prepare_ok(
     inc_access,
@@ -315,7 +304,6 @@ test "wlocal scan: subdir filter, include/exclude and caps" {
     Some(reason) => assert_true(reason.contains("not matched"), msg=reason)
     None => abort("missing skip reason")
   }
-  // exclude makes the matching path ineligible and unreadable.
   let exc_handle = wlocal_prepare_ok(
     inc_access,
     root,
@@ -340,7 +328,6 @@ test "wlocal scan: subdir filter, include/exclude and caps" {
     Err(e) =>
       assert_true(e.message().contains("path not found"), msg=e.message())
   }
-  // Caps are explicit provider errors.
   match
     access.prepare(
       wlocal_source(root, ""),
@@ -378,7 +365,6 @@ test "wlocal errors: missing directory, non-directory, cancel and .git marker" {
       )
     }
   }
-  // A regular file is not a valid local directory source.
   let root = wfresh_root("local-notdir")
   defer fs_remove_tree(root)
   wlocal_write(root, "file.txt", "hello")
@@ -392,15 +378,12 @@ test "wlocal errors: missing directory, non-directory, cancel and .git marker" {
     Err(e) =>
       assert_true(e.message().contains("not a directory"), msg=e.message())
   }
-  // Cancellation is observed before scanning / git work.
   let cancel = wtoken()
   cancel.cancel()
   match access.prepare(wlocal_source(root, ""), wlocal_allow_all(), cancel) {
     Ok(_) => abort("cancelled prepare must fail")
     Err(e) => assert_true(e.message() == "cancelled", msg=e.message())
   }
-  // A directory with a `.git` entry stays on the git error path (redaction and
-  // diagnostic flattening preserved; never misclassified as a plain directory).
   let marker = wfresh_root("local-git-marker")
   defer fs_remove_tree(marker)
   match fs_ensure_dir(marker + "/.git") {
@@ -443,7 +426,6 @@ test "wlocal git repository path still uses git plumbing" {
   let root = wfresh_root("local-real-git")
   defer fs_remove_tree(root)
   wlocal_write(root, "README.md", "# hello\n")
-  // Initialise a real git repository so the adapter keeps the git path.
   let run = fn(args : Array[String]) -> Unit {
     let command = match GitCommand::make("git", args, "") {
       Ok(c) => c

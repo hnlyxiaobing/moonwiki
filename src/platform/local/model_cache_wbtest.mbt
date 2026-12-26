@@ -1,9 +1,3 @@
-// Whitebox L0 tests for platform:local model-response cache storage.
-//
-// The cache is an optimization only: put-if-absent semantics, owner-only
-// permissions, safe path traversal, and corrupt/missing entries returned as
-// non-fatal miss results (architecture §7.3).
-
 ///|
 async test "model cache store round-trip is put-if-absent and miss on absent" {
   let dir = @fs.tmpdir(prefix="moonwiki-model-cache-basic-") catch {
@@ -29,7 +23,6 @@ async test "model cache store round-trip is put-if-absent and miss on absent" {
       assert_true(text == "{\"value\":\"first\"}", msg="stored content")
     _ => fail("stored entry must be readable: ")
   }
-  // Put-if-absent: a second write must not overwrite the existing entry.
   match write_if_absent_async(root, key, "{\"value\":\"second\"}") {
     AlreadyExists => ()
     _ => fail("second write must conflict: ")
@@ -75,8 +68,6 @@ async test "model cache refuses to traverse a symlink/reparse point below root" 
     Ok(_) => ()
     Err(e) => fail("prepare root: " + e.message())
   }
-  // On Windows this creates an NTFS junction; if the platform refuses, the
-  // fixture cannot run here and is skipped (same convention as security tests).
   @fs.symlink(target=outside, root + "/entries") catch {
     _ => return
   }

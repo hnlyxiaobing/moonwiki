@@ -1,9 +1,4 @@
-// Whitebox L0 test: `@env.get_env_vars()` is a case-sensitive map even on
-// Windows, where the OS resolves environment variable names case-insensitively.
-// The user-directory resolver therefore adds a Windows-only fallback lookup.
-
 ///|
-/// Whether the platform treats environment variable names case-insensitively.
 #cfg(platform="windows")
 fn env_names_are_case_insensitive() -> Bool {
   true
@@ -16,7 +11,6 @@ fn env_names_are_case_insensitive() -> Bool {
 }
 
 ///|
-/// Build a case-sensitive environment snapshot with mixed-case keys.
 fn mixed_case_env() -> Map[String, String] {
   Map([
     ("userprofile", "C:/Users/example"),

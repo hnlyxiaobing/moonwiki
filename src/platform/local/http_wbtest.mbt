@@ -1,17 +1,3 @@
-// Whitebox L0 loopback fixtures for the synchronous HTTP client.
-//
-// Why whitebox: the bundled async runtime owns exactly one event loop per
-// process, so a live loopback responder and the synchronous bridge cannot run
-// concurrently. The only in-process way to exercise a real HTTP exchange is to
-// run a loopback server and the client's private async core inside ONE event
-// loop. These fixtures therefore call the private `send_http_async` (the same
-// single code path `send_http` wraps) from a plain `test` block whose body is
-// wrapped in one `@async.run_async_main`.
-//
-// Rules honoured here: only `127.0.0.1` loopback, ephemeral port 0 plus
-// `local_addr()`, no external network/DNS, no runtime-internal APIs, and the
-// synchronous `send_http` is never called from an async context.
-
 ///|
 fn run_fixture(f : async () -> Unit) -> Unit {
   @async.run_async_main(f)
@@ -58,10 +44,6 @@ async fn with_loopback_server(
     body(port)
   })
 }
-
-// ---------------------------------------------------------------------------
-// 200 + body + request/response header plumbing
-// ---------------------------------------------------------------------------
 
 ///|
 test "loopback GET returns status, headers and body" {
@@ -159,10 +141,6 @@ test "loopback POST body reaches the server" {
   inspect(seen_method.val, content="POST")
 }
 
-// ---------------------------------------------------------------------------
-// 429 / 503 -> retry classification with Retry-After
-// ---------------------------------------------------------------------------
-
 ///|
 test "loopback 429 is classified as a rate limit and honours Retry-After" {
   let status : Ref[Int32] = Ref(-1)
@@ -243,45 +221,37 @@ test "loopback 503 is classified as a retryable server failure" {
   inspect(retry_after.val, content="0")
 }
 
-// ---------------------------------------------------------------------------
-// Timeout and mid-flight cancellation
-// ---------------------------------------------------------------------------
-
 ///|
 test "loopback without a response times out as a retryable timeout" {
   let kind : Ref[String] = Ref("none")
   let retry_class : Ref[String] = Ref("")
   let timeout_ms : Ref[Int32] = Ref(-1)
   run_fixture(async fn() {
-    with_loopback_server(
-      async fn(_request, _conn) {
-        // Never respond: force the client-side timeout.
-        @async.sleep(5000)
-      },
-      async fn(port) {
-        let base = match loopback_config(port) {
-          Some(config) => config
-          None => return
+    with_loopback_server(async fn(_request, _conn) { @async.sleep(5000) }, async fn(
+      port,
+    ) {
+      let base = match loopback_config(port) {
+        Some(config) => config
+        None => return
+      }
+      let config = match base.with_timeout_ms(200) {
+        Ok(config) => config
+        Err(_) => return
+      }
+      let request = match loopback_request(loopback_url(port) + "/v1/chat") {
+        Some(request) => request
+        None => return
+      }
+      match send_http_async(config, request, None) {
+        Ok(response) => kind.val = "unexpected success " + response.describe()
+        Err(Timeout(ms)) => {
+          kind.val = "timeout"
+          timeout_ms.val = ms
+          retry_class.val = Timeout(ms).retry_class().token()
         }
-        let config = match base.with_timeout_ms(200) {
-          Ok(config) => config
-          Err(_) => return
-        }
-        let request = match loopback_request(loopback_url(port) + "/v1/chat") {
-          Some(request) => request
-          None => return
-        }
-        match send_http_async(config, request, None) {
-          Ok(response) => kind.val = "unexpected success " + response.describe()
-          Err(Timeout(ms)) => {
-            kind.val = "timeout"
-            timeout_ms.val = ms
-            retry_class.val = Timeout(ms).retry_class().token()
-          }
-          Err(error) => kind.val = "unexpected: " + error.message()
-        }
-      },
-    )
+        Err(error) => kind.val = "unexpected: " + error.message()
+      }
+    })
   })
   inspect(kind.val, content="timeout")
   inspect(timeout_ms.val, content="200")
@@ -292,40 +262,34 @@ test "loopback without a response times out as a retryable timeout" {
 test "connect timeout does not bound a response that arrives within the response timeout" {
   let kind : Ref[String] = Ref("none")
   run_fixture(async fn() {
-    with_loopback_server(
-      async fn(_request, _conn) {
-        @async.sleep(250)
-        // The server never gets to answer in this split-deadline probe.
-      },
-      async fn(port) {
-        let base = match loopback_config(port) {
-          Some(config) => config
-          None => return
-        }
-        let config = match base.with_timeout_ms(1000) {
-          Ok(config) => config
-          Err(_) => return
-        }
-        let config = match config.with_connect_timeout_ms(50) {
-          Ok(config) => config
-          Err(_) => return
-        }
-        let request = match loopback_request(loopback_url(port) + "/v1/chat") {
-          Some(request) => request
-          None => return
-        }
-        match send_http_async(config, request, None) {
-          Ok(_) => kind.val = "unexpected success"
-          Err(Timeout(ms)) => kind.val = "response-timeout:" + ms.to_string()
-          Err(ConnectTimeout(ms)) =>
-            kind.val = "connect-timeout:" + ms.to_string()
-          Err(error) => kind.val = "unexpected: " + error.message()
-        }
-      },
-    )
+    with_loopback_server(async fn(_request, _conn) { @async.sleep(250) }, async fn(
+      port,
+    ) {
+      let base = match loopback_config(port) {
+        Some(config) => config
+        None => return
+      }
+      let config = match base.with_timeout_ms(1000) {
+        Ok(config) => config
+        Err(_) => return
+      }
+      let config = match config.with_connect_timeout_ms(50) {
+        Ok(config) => config
+        Err(_) => return
+      }
+      let request = match loopback_request(loopback_url(port) + "/v1/chat") {
+        Some(request) => request
+        None => return
+      }
+      match send_http_async(config, request, None) {
+        Ok(_) => kind.val = "unexpected success"
+        Err(Timeout(ms)) => kind.val = "response-timeout:" + ms.to_string()
+        Err(ConnectTimeout(ms)) =>
+          kind.val = "connect-timeout:" + ms.to_string()
+        Err(error) => kind.val = "unexpected: " + error.message()
+      }
+    })
   })
-  // The quick connect succeeds; the long server delay hits the response
-  // timeout, not the shorter connect deadline.
   inspect(kind.val, content="response-timeout:1000")
 }
 
@@ -360,10 +324,6 @@ test "loopback request is cancelled when the token flips mid-flight" {
   })
   inspect(kind.val, content="cancelled")
 }
-
-// ---------------------------------------------------------------------------
-// Transport failure and TLS trust-root plumbing
-// ---------------------------------------------------------------------------
 
 ///|
 test "loopback closed port is a transport failure" {
@@ -412,7 +372,6 @@ test "loopback closed port over HTTPS is a transport failure" {
       Ok(_) => kind.val = "unexpected success"
       Err(error) =>
         match error {
-          // The TCP connection is refused before the TLS handshake begins.
           Transport(_) => kind.val = "transport"
           _ => kind.val = "unexpected: " + error.message()
         }
@@ -451,9 +410,6 @@ test "a custom CA bundle is wired into TLS trust and never disables verification
         Ok(_) => kind.val = "unexpected success"
         Err(error) =>
           match error {
-            // The unreadable custom trust root fails the TLS stage. What
-            // matters is that it fails closed instead of silently falling
-            // back to `NoVerification`.
             Tls(_) => kind.val = "tls"
             _ => kind.val = "unexpected: " + error.message()
           }

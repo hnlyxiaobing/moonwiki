@@ -1,8 +1,4 @@
-// Blackbox L0 tests for platform:local newline normalization (cross-platform).
-
 ///|
-/// The pre-optimization implementation, kept verbatim as the behavioural
-/// oracle: every input must normalize to exactly what it produced.
 fn reference_normalize_newlines(text : String) -> String {
   let mut out = ""
   let mut pending_cr = false
@@ -48,8 +44,6 @@ test "normalize_newlines never leaves a CR behind" {
 }
 
 ///|
-/// Boundary shapes the batch state machine has to get right: trailing CR,
-/// consecutive CR, CR at the very start/end, CRLF split across the scan end.
 test "normalize_newlines handles CR edge shapes" {
   let cases : Array[(String, String)] = [
     ("\r", "\n"),
@@ -75,8 +69,6 @@ test "normalize_newlines handles CR edge shapes" {
 }
 
 ///|
-/// Unicode must pass through untouched: BMP (CJK), non-BMP (surrogate pair),
-/// combining marks and C0 control characters around the rewritten CRs.
 test "normalize_newlines preserves Unicode and control code units" {
   let cases : Array[(String, String)] = [
     ("中文\r\n结束", "中文\n结束"),
@@ -97,14 +89,11 @@ test "normalize_newlines preserves Unicode and control code units" {
 }
 
 ///|
-/// Differential check against the old implementation over a generated matrix
-/// (ASCII, CJK, emoji, control characters, every CR/LF juxtaposition).
 test "normalize_newlines matches the reference implementation" {
   let alphabet : Array[String] = [
     "a", "b", " ", "\n", "\r", "\r\n", "中", "😀", "\u{0}", "\t",
   ]
   let inputs : Array[String] = ["", "\n", "\r"]
-  // Deterministic exhaustive matrix over all three-part combinations.
   for x in alphabet {
     for y in alphabet {
       inputs.push(x + y)
@@ -130,8 +119,6 @@ test "normalize_newlines matches the reference implementation" {
 }
 
 ///|
-/// A large CRLF document (the shape that used to be quadratic) still matches
-/// the reference byte for byte.
 test "normalize_newlines matches the reference on a large CRLF document" {
   let buf = StringBuilder()
   for i in 0..<2000 {
@@ -150,7 +137,6 @@ test "normalize_newlines matches the reference on a large CRLF document" {
 }
 
 ///|
-/// LF-only input is returned without a copy (the publish fast path).
 test "normalize_newlines returns LF-only input unchanged" {
   let input = "already\nlf\nonly"
   let normalized = @local.normalize_newlines(input)
@@ -174,7 +160,6 @@ async test "read_text_normalized normalizes a CRLF file on read" {
   let dir = temp_dir("moonwiki-text-crlf-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/crlf.md"
-  // A checkout/editor on Windows may have produced CRLF on disk.
   @fs.write_text(path, "line1\r\nline2\r\n", create_mode=@fs.CreateNew)
   match @local.read_text_normalized(path, 1024) {
     Ok(text) => {

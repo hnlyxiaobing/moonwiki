@@ -1,33 +1,4 @@
 ///|
-/// Remote `prepare` for the platform/git adapter (architecture §9.2).
-///
-/// The remote path is deliberately narrow:
-///
-/// 1. validate the `Source` selector and URL against the protocol whitelist;
-/// 2. derive a per-repository bare cache under the user OS cache directory
-///    (`platform/local`'s `UserDirs`), never inside the analyzed repository;
-/// 3. `git clone --bare` into a private temporary directory and atomically move
-///    it into place, or `git fetch` into an existing, re-validated cache;
-/// 4. enforce the cache caps, quarantine the cache on failure, and resolve the
-///    requested branch / tag / commit with plumbing;
-/// 5. publish the snapshot through the shared `ls-tree` path, so remote and
-///    local snapshots have the same shape.
-///
-/// Every git child gets a hardened environment (`git_remote_environment_policy`)
-/// plus explicit askpass/proxy/CA/protocol values, a wall-clock cap and
-/// process-tree termination. Credentials only travel in the child environment;
-/// child diagnostics are scrubbed of configured secrets before surfacing.
-///
-/// No retry happens here: a failed fetch/clone is returned once (an explicit
-/// commit resolution may issue one extra *distinct* fetch, which is a
-/// resolution step, not a retry of the failed operation).
-
-// ---------------------------------------------------------------------------
-// Revision selection
-// ---------------------------------------------------------------------------
-
-///|
-/// The revision a remote prepare targets.
 priv enum RemoteRevision {
   Default
   Branch(String)
@@ -36,8 +7,6 @@ priv enum RemoteRevision {
 }
 
 ///|
-/// Validate the `Source` selector: at most one of branch/tag/commit, each a
-/// bounded, control-free, option-injection-free git ref fragment.
 fn select_remote_revision(
   source : @spi.Source,
 ) -> Result[RemoteRevision, @spi.SpiError] {
@@ -95,10 +64,6 @@ fn select_remote_revision(
 }
 
 ///|
-/// Validate a branch / tag / commit selector. Rejects empty, over-long,
-/// whitespace / control-bearing values and the characters that give
-/// `rev-parse` a different meaning (`~ ^ : ? * [ \`), plus a leading `-` so the
-/// value can never be mistaken for an option.
 fn validate_revision_text(
   kind : String,
   value : String,
@@ -145,13 +110,7 @@ fn validate_revision_text(
   Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Command helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build one remote git command: explicit environment policy, explicit limits,
-/// no shell.
 fn remote_git_command(
   args : Array[String],
   env : GitEnvPolicy,
@@ -164,10 +123,6 @@ fn remote_git_command(
 }
 
 ///|
-/// Run one remote git command and normalize the two execution-level failures:
-/// a wall-clock timeout is a classified `TimedOut` (with the cap in the
-/// message), and a stderr truncation is a classified `LimitExceeded`. Exit-code
-/// interpretation is left to the caller.
 fn run_remote_git(
   self : GitCliAccess,
   args : Array[String],
@@ -204,7 +159,6 @@ fn run_remote_git(
 }
 
 ///|
-/// Classify a git child's stderr into a remote failure class.
 fn classify_git_stderr(stderr : String) -> RemoteFailure {
   let text = stderr.to_lower()
   if text.contains("timed out") || text.contains("timeout") {
@@ -245,9 +199,6 @@ fn classify_git_stderr(stderr : String) -> RemoteFailure {
 }
 
 ///|
-/// Build a classified failure for a failed git child, scrubbing every
-/// configured secret from the (bounded, flattened) stderr before it is stored
-/// in the error message.
 fn remote_command_failure(
   operation : String,
   output : GitCommandOutput,
@@ -269,13 +220,7 @@ fn remote_command_failure(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cache management
-// ---------------------------------------------------------------------------
-
 ///|
-/// Allocate a private per-invocation slot (run directory + clone temp path)
-/// avoiding collisions with leftovers from a crashed earlier run.
 fn allocate_remote_slot(
   self : GitCliAccess,
   cache_root : String,
@@ -294,16 +239,6 @@ fn allocate_remote_slot(
 }
 
 ///|
-/// Global `-c` hardening arguments shared by every remote clone/fetch:
-///
-/// - `core.hooksPath=` — no hook can run from the (fresh or cached) repository;
-/// - `credential.helper=` — no ambient credential helper is consulted (the
-///   askpass helper is the only credential source);
-/// - redirects: when a credential is configured they are **disabled**
-///   (`http.followRedirects=false`) so the credential can never be replayed to
-///   a cross-origin redirect target; otherwise the redirect chain is bounded
-///   (`http.maxRedirects=5`). No credential is ever pre-set as a header, so a
-///   redirect without a challenge cannot forward it either.
 fn remote_hardening_args(config : RemoteGitConfig) -> Array[String] {
   let args = ["-c", "core.hooksPath=", "-c", "credential.helper="]
   if config.credential is Some(_) {
@@ -317,12 +252,6 @@ fn remote_hardening_args(config : RemoteGitConfig) -> Array[String] {
 }
 
 ///|
-/// `true` when the existing cache directory is a usable bare repository.
-///
-/// A cache is never trusted just because it exists: it must answer
-/// `rev-parse --is-bare-repository` with `true`, otherwise it is quarantined
-/// (removed) and re-cloned. A spawn-level error is propagated; a git-level
-/// rejection simply means "not usable".
 fn probe_remote_cache(
   self : GitCliAccess,
   repo_dir : String,
@@ -349,15 +278,11 @@ fn probe_remote_cache(
 }
 
 ///|
-/// Ref-regexps fetched into the cache: every branch and every tag.
 fn remote_fetch_refspecs() -> Array[String] {
   ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
 }
 
 ///|
-/// `git clone --bare` into a private temp directory, then atomically move it
-/// to the final cache path. A failed clone removes its partial temp tree; a
-/// failed rename removes the temp tree and returns a classified cache error.
 fn clone_remote_cache(
   self : GitCliAccess,
   url : String,
@@ -406,11 +331,6 @@ fn clone_remote_cache(
 }
 
 ///|
-/// `git fetch` into an existing cache: updates every branch and tag ref.
-///
-/// A failed fetch leaves the existing (valid) cache in place — git ref updates
-/// are atomic per ref, and the cache was validated by `probe_remote_cache`
-/// first. Only over-limit content is quarantined.
 fn fetch_remote_cache(
   self : GitCliAccess,
   repo_dir : String,
@@ -451,9 +371,6 @@ fn fetch_remote_cache(
 }
 
 ///|
-/// Enforce the configured cache byte / file caps. Exceeding one quarantines the
-/// cache (removes it) and returns a classified `LimitExceeded`, so a "clone
-/// bomb" can never leave a half-trusted cache behind.
 fn check_remote_cache_limits(
   repo_dir : String,
   config : RemoteGitConfig,
@@ -488,12 +405,7 @@ fn check_remote_cache_limits(
   Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Revision resolution
-// ---------------------------------------------------------------------------
-
 ///|
-/// Resolve a ref to a commit id in the cache (`None` when the ref is absent).
 fn rev_parse_commit(
   self : GitCliAccess,
   repo_dir : String,
@@ -528,7 +440,6 @@ fn rev_parse_commit(
 }
 
 ///|
-/// `true` for a SHA-1 (40) or SHA-256 (64) lowercase/uppercase hex object id.
 fn is_commit_hex(text : String) -> Bool {
   if text.length() != 40 && text.length() != 64 {
     return false
@@ -548,14 +459,6 @@ fn is_commit_hex(text : String) -> Bool {
 }
 
 ///|
-/// Resolve the requested revision after the cache has been cloned/fetched.
-///
-/// - branch / tag / default: the ref must already be present after
-///   clone/fetch; its absence is `RepositoryNotFound`.
-/// - commit: if the object is not already in the cache, one **distinct**
-///   `git fetch origin <commit>` is attempted (an explicit object request, not
-///   a retry of a failed fetch); if it is still missing the failure is
-///   `RepositoryNotFound`.
 fn resolve_remote_commit(
   self : GitCliAccess,
   repo_dir : String,
@@ -619,12 +522,7 @@ fn resolve_remote_commit(
   }
 }
 
-// ---------------------------------------------------------------------------
-// prepare_remote
-// ---------------------------------------------------------------------------
-
 ///|
-/// Materialize a snapshot for a remote `Source`.
 fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
   self : GitCliAccess,
   source : @spi.Source,
@@ -681,8 +579,6 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
   }
   let secrets = secret_values(config)
   let (run_dir, tmp_dir) = allocate_remote_slot(self, cache_root)
-  // Private per-run dirs: the askpass helper and the empty git config live
-  // here and are removed on every exit path (success, failure, cancellation).
   match fs_ensure_dir(cache_root) {
     Ok(_) => ()
     Err(e) => return Err(e)
@@ -741,7 +637,6 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
     if usable {
       need_clone = false
     } else {
-      // Corrupt / partial cache: quarantine it before re-cloning.
       fs_remove_tree(repo_dir)
     }
   }
@@ -749,9 +644,6 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
     return Err(@spi.Cancelled)
   }
   if need_clone {
-    // Clone into an existing *empty* private directory so the atomic rename
-    // below has a well-defined source on every platform (and so a scripted
-    // runner without real filesystem effects behaves identically).
     match fs_ensure_dir(tmp_dir) {
       Ok(_) => ()
       Err(e) => return Err(e)
@@ -792,9 +684,6 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
 }
 
 ///|
-/// Re-classify inventory over-limit failures of the shared snapshot builder as
-/// `LimitExceeded` on the remote path (the local path keeps its historical
-/// `Provider` message).
 fn map_remote_snapshot_error(error : @spi.SpiError) -> @spi.SpiError {
   match error {
     @spi.Provider(message) =>

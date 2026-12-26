@@ -1,17 +1,4 @@
 ///|
-/// `compare` / `churn` parsing for the git adapter.
-///
-/// Both methods are candidate-only: the manifest / fingerprint remains the
-/// correctness authority (architecture redline). Outputs are parsed from
-/// NUL-separated plumbing (`-z`) so repository paths are never re-quoted.
-
-///|
-/// Candidate changes between two prepared snapshots via
-/// `git diff --name-status -z`.
-///
-/// Renames are reported as (removed old, added new); copies as added. Snapshots
-/// from different repositories are rejected: there is nothing meaningful to
-/// diff across repositories.
 pub fn GitCliAccess::compare(
   self : GitCliAccess,
   previous : @spi.SnapshotHandle,
@@ -69,10 +56,6 @@ pub fn GitCliAccess::compare(
 }
 
 ///|
-/// Parse `diff --name-status -z` output.
-///
-/// Tokens are NUL-separated: a status token followed by one path, or by two
-/// paths for renames. Unknown status letters are treated as modifications.
 fn parse_name_status(
   text : String,
 ) -> Result[@spi.ChangeCandidates, @spi.SpiError] {
@@ -90,7 +73,6 @@ fn parse_name_status(
     let letter = status.at(0)
     i = i + 1
     if letter == 82 {
-      // R: rename -> removed old, added new
       if i + 1 >= tokens.length() {
         return Err(
           @spi.Provider("malformed git diff output (rename without paths)"),
@@ -135,12 +117,6 @@ fn parse_name_status(
 }
 
 ///|
-/// Churn for a `--since` window counted from the snapshot commit via
-/// `git log --name-only -z`.
-///
-/// `change_count` counts every changed-path occurrence in the window (a path
-/// changed in three commits counts three times); `changed_paths` is the sorted
-/// unique set. The window must be a non-empty, whitespace-free git date string.
 pub fn GitCliAccess::churn(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,
@@ -210,9 +186,6 @@ pub fn GitCliAccess::churn(
 }
 
 ///|
-/// Windows are embedded in one `--since=<window>` argument; reject empty,
-/// whitespace-bearing or over-long values so a window can never smuggle flags
-/// or log lines.
 fn validate_window(window : String) -> Result[Unit, @spi.SpiError] {
   if window.length() == 0 {
     return Err(@spi.InvalidArgument("churn window is empty"))
@@ -255,8 +228,6 @@ fn sort_strings(items : Array[String]) -> Unit {
 }
 
 ///|
-/// Frozen SPI implementation (`api:spi@v2`) for candidate comparison; forwards
-/// to the inherent parser and never makes correctness decisions.
 pub impl @spi.GitAccess for GitCliAccess with fn compare(
   self : GitCliAccess,
   previous : @spi.SnapshotHandle,
@@ -266,8 +237,6 @@ pub impl @spi.GitAccess for GitCliAccess with fn compare(
 }
 
 ///|
-/// Frozen SPI implementation (`api:spi@v2`) for churn; forwards to the inherent
-/// parser and never makes correctness decisions.
 pub impl @spi.GitAccess for GitCliAccess with fn churn(
   self : GitCliAccess,
   snapshot : @spi.SnapshotHandle,

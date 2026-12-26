@@ -1,8 +1,3 @@
-// Blackbox L0 tests for platform:local bounded process execution.
-//
-// The commands below are platform shell built-ins only; no test starts a
-// network client and no test depends on an external binary.
-
 ///|
 #cfg(platform="windows")
 fn shell_program() -> String {

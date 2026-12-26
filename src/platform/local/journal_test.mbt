@@ -1,5 +1,3 @@
-// Blackbox L0 tests for platform:local journal persistence.
-
 ///|
 async fn open_journal_or_fail(
   path : String,
@@ -106,7 +104,6 @@ async test "journal recovers from a stale temporary file" {
     Ok(_) => ()
     Err(e) => fail("append failed: " + e.message())
   }
-  // Simulate a writer that crashed between temp write and rename.
   @fs.write_text(
     path + ".tmp",
     "half-written",
@@ -181,7 +178,6 @@ async test "journal rejects unescaped C0 payloads so every record round-trips" {
     Ok(_) => fail("VT control byte must be rejected")
     Err(e) => assert_true(e is @local.InvalidRecord(_), msg=e.message())
   }
-  // The previously acknowledged record is still readable.
   let reloaded = open_journal_or_fail(path)
   inspect(reloaded.length(), content="1")
   inspect(reloaded.entries()[0].payload, content="a.md")
@@ -205,7 +201,6 @@ async test "journal append enforces the open-time byte budget" {
     Ok(_) => fail("append above the byte budget must be rejected")
     Err(e) => assert_true(e is @local.TooLarge(40, _), msg=e.message())
   }
-  // The rejected record is not visible and the journal stays readable.
   let reloaded = open_journal_or_fail(path, max_bytes=40)
   inspect(reloaded.length(), content="1")
 }
@@ -245,8 +240,6 @@ async test "journal normalizes CRLF line endings on read" {
   let dir = temp_dir("moonwiki-journal-crlf-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/journal.log"
-  // A Windows checkout/editor may have converted the journal to CRLF; the
-  // records must still parse instead of being reported as corrupt.
   @fs.write_text(
     path,
     "0\twrite\ta.md\r\n1\tcommit\tstate.json\r\n",

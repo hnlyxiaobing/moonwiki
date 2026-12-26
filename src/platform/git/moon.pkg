@@ -1,14 +1,3 @@
-// platform/git: GitAccess adapter over the system `git` binary (platform:git@v1).
-//
-// Implements the frozen `api:spi` GitAccess boundary only; it does not import
-// app/cli/root-api/eval. Command execution is injected and synchronous; the
-// native `stub.c` runs a child process without a shell so repository paths can
-// never be reinterpreted as shell syntax.
-//
-// Local snapshots are plumbing-only. The opt-in remote path (`with_remote`
-// constructors) clones/fetches a per-repository bare cache under the user OS
-// cache directory, reusing `platform/local`'s user-directory resolution; it adds
-// no business rules, no retry policy and no exit-code mapping.
 import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
   "moonbitlang/core/hashmap",

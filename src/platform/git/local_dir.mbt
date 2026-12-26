@@ -1,26 +1,9 @@
 ///|
-/// Local-directory snapshot construction (ADR-015).
-///
-/// When a local source is not a git repository, the adapter scans the
-/// directory synchronously (native stub, no shell), hashes every regular file
-/// with the same FNV-1a 64-bit digest as `@local.content_digest_bytes`, and
-/// builds the same `@model.Snapshot` shape as the git plumbing path. The
-/// snapshot never carries a commit: `commit=None`, `SourceKind::LocalDirectory`
-/// and a deterministic content identity `local-<manifest_fingerprint>` (no
-/// counter, time or absolute path).
-
-///|
-/// Sanitized local path for diagnostics (redacts URL userinfo and control
-/// characters; never a credential).
 fn local_diagnostic_path(path : String) -> String {
   sanitize_diagnostic(redact_userinfo(path))
 }
 
 ///|
-/// Map a scan failure to an explicit SPI error. Missing directories are
-/// `PathNotFound`, non-directories / unreadable roots are `InvalidSource`
-/// (exit 3, not a misleading provider failure), and over-limit scans are
-/// explicit provider errors.
 fn local_scan_error(root : String, failure : LocalFsFailure) -> @spi.SpiError {
   let safe = local_diagnostic_path(root)
   match failure {
@@ -38,9 +21,6 @@ fn local_scan_error(root : String, failure : LocalFsFailure) -> @spi.SpiError {
 }
 
 ///|
-/// Deterministic language label for a local file: the same extension rules as
-/// the git manifest path (ADR-019 C0: [`language_of`] maps unknown extensions
-/// to `text`, so the label is never empty on either path).
 fn local_language_of(path : String) -> String {
   let language = language_of(path)
   if language.length() > 0 {
@@ -51,9 +31,6 @@ fn local_language_of(path : String) -> String {
 }
 
 ///|
-/// Inventory classification for a scanned local regular file. Symlinks and
-/// reparse points never enter the scan, so only the include/exclude policy can
-/// make an entry ineligible here.
 fn classify_local_path(path : String, policy : @spi.InventoryPolicy) -> String? {
   if !policy_includes(policy, path) {
     return Some("not matched by inventory policy")
@@ -65,8 +42,6 @@ fn classify_local_path(path : String, policy : @spi.InventoryPolicy) -> String? 
 }
 
 ///|
-/// Build the local-directory snapshot plus its blob records and the count of
-/// safely skipped unrepresentable names.
 fn build_local_snapshot(
   root : String,
   subdir : String,
@@ -158,7 +133,6 @@ fn build_local_snapshot(
 }
 
 ///|
-/// Map a local read failure to an explicit SPI error.
 fn local_read_error(path : String, failure : LocalFsFailure) -> @spi.SpiError {
   let safe = sanitize_diagnostic(path)
   match failure {

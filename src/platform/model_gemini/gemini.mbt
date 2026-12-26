@@ -1,47 +1,13 @@
-// platform/model_gemini: Google Gemini native `generateContent` adapter
-// (api:spi@v2 `ModelProvider`).
-//
-// The adapter performs exactly one HTTP attempt (no retries: retry policy is
-// owned by app/runner), keeps the API key in an in-memory `x-goog-api-key`
-// request header (never in the URL/query), and reports every expected failure
-// as a `Result`/`SpiError` value (no panic or abort). See `moon.pkg` for the
-// full mapping contract.
-
 ///|
-/// The API version + resource path segment prepended to the configured base
-/// URL. `base_url` is the Gemini service root (an optional path prefix is kept
-/// verbatim); one trailing `/` is tolerated and normalised away.
 const GEMINI_MODELS_PATH : String = "/v1beta/models/"
 
 ///|
-/// The method suffix appended after the model resource name.
 const GEMINI_GENERATE_SUFFIX : String = ":generateContent"
 
 ///|
-/// Upper bound for a normalised model name (a single URL path segment).
 const MAX_MODEL_NAME_LENGTH : Int32 = 200
 
 ///|
-/// Trusted, in-memory configuration for the Gemini adapter.
-///
-/// * `network` is an already-validated `@local.NetworkConfig` (base URL,
-///   timeout, proxy, CA bundle) that only comes from user-level trusted
-///   configuration.
-/// * `api_key` is an in-memory secret. It is sent only in the
-///   `x-goog-api-key` request header; it is never rendered by this package and
-///   is absent from every error string. A missing or unusable key is rejected
-///   by [`GeminiProvider::new`].
-/// * `default_model` is the fallback model name used when a caller leaves the
-///   SPI request model empty. The frozen `ModelRequest::make` rejects empty
-///   model names, so the assembly root normally resolves the default model
-///   before building a request; the fallback is retained as defence in depth.
-/// * `capabilities` is declared by trusted configuration. The adapter never
-///   infers or hard-codes model names, limits or prices.
-///
-/// Every field is private: there is no public accessor for the credential and
-/// the type intentionally does not derive `Debug`, so a key can never be read
-/// or rendered from outside this package. Inspect `capabilities` through
-/// [`GeminiProvider::capabilities`]; everything else is consumed internally.
 struct GeminiConfig {
   network : @local.NetworkConfig
   api_key : String?
@@ -50,12 +16,6 @@ struct GeminiConfig {
 }
 
 ///|
-/// Build a configuration from trusted values.
-///
-/// `api_key` is `None` when the caller wants no `x-goog-api-key` header, but
-/// [`GeminiProvider::new`] still rejects a missing/unusable key because the
-/// Gemini `generateContent` endpoint always needs one. There are no public
-/// accessors: the credential stays inside the package.
 pub fn GeminiConfig::make(
   network : @local.NetworkConfig,
   api_key : String?,
@@ -66,17 +26,6 @@ pub fn GeminiConfig::make(
 }
 
 ///|
-/// The Gemini `generateContent` `ModelProvider` implementation.
-///
-/// `transport` is the private, single-attempt HTTP seam. The production
-/// constructor wires it to [`@local.send_http`]; whitebox tests inject a fake
-/// transport so no socket or async event loop is ever involved. It is not part
-/// of the public API.
-///
-/// The seam signature is the shared provider transport shape
-/// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
-/// configuration is passed on every call and the cancellation probe is handed
-/// to `send_http` so an in-flight exchange can be cancelled.
 struct GeminiProvider {
   config : GeminiConfig
   transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
@@ -86,18 +35,9 @@ struct GeminiProvider {
 }
 
 ///|
-/// Build a provider from trusted configuration.
-///
-/// Returns [`@spi.InvalidArgument`] (never a panic) when the in-memory API key
-/// is missing/unusable or the configured default model is not a single safe URL
-/// path segment. The `base_url` itself was validated when the
-/// `@local.NetworkConfig` was created.
 pub fn GeminiProvider::new(
   config : GeminiConfig,
 ) -> Result[GeminiProvider, @spi.SpiError] {
-  // Exactly one exchange; `send_http` itself never retries. The cancellation
-  // probe is forwarded so a cancellation that lands while the exchange is in
-  // flight cancels it (and is also re-checked after the transport returns).
   GeminiProvider::new_with_transport(config, fn(
     network : @local.NetworkConfig,
     request : @local.HttpRequest,
@@ -108,9 +48,6 @@ pub fn GeminiProvider::new(
 }
 
 ///|
-/// Package-private constructor: same validation as [`GeminiProvider::new`] with
-/// an injected single-attempt transport. Whitebox tests use it to substitute a
-/// fake transport; it is not part of the public API.
 fn GeminiProvider::new_with_transport(
   config : GeminiConfig,
   transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
@@ -125,8 +62,6 @@ fn GeminiProvider::new_with_transport(
 }
 
 ///|
-/// Validate the trusted configuration. Error messages never echo the key, the
-/// base URL or the model name.
 fn validate_config(config : GeminiConfig) -> Result[Unit, @spi.SpiError] {
   match config.api_key {
     Some(key) =>
@@ -152,9 +87,6 @@ fn validate_config(config : GeminiConfig) -> Result[Unit, @spi.SpiError] {
 }
 
 ///|
-/// Whether the in-memory key can be placed in an HTTP header value at all: it
-/// must be non-empty and contain no whitespace or control characters. The value
-/// itself is never rendered.
 fn is_usable_api_key(key : String) -> Bool {
   if key.length() == 0 {
     return false
@@ -169,7 +101,6 @@ fn is_usable_api_key(key : String) -> Bool {
 }
 
 ///|
-/// The declared capabilities of the configured model.
 pub fn GeminiProvider::capabilities(
   self : GeminiProvider,
 ) -> @spi.ModelCapabilities {
@@ -177,8 +108,6 @@ pub fn GeminiProvider::capabilities(
 }
 
 ///|
-/// Frozen SPI implementation (`api:spi@v2`). Forwards to the inherent method
-/// below; adds no behaviour.
 pub impl @spi.ModelProvider for GeminiProvider with fn capabilities(
   self : GeminiProvider,
 ) -> @spi.ModelCapabilities {
@@ -186,19 +115,6 @@ pub impl @spi.ModelProvider for GeminiProvider with fn capabilities(
 }
 
 ///|
-/// Perform exactly one Gemini `generateContent` exchange.
-///
-/// Cancellation is observed before the attempt (no request is sent when the
-/// token is already cancelled), forwarded to the transport as a polled
-/// predicate (so the synchronous HTTP client can cancel the exchange in
-/// flight), and re-checked when the transport returns (an in-flight
-/// cancellation discards the response and reports [`@spi.Cancelled`]). Failures
-/// use the frozen encoding:
-///
-/// * a cancelled token / `HttpError::Cancelled` -> `SpiError::Cancelled`;
-/// * any other transport error -> `SpiError::Provider(provider_message)`;
-/// * a non-2xx HTTP status -> `SpiError::Provider(encode_provider_failure)`;
-/// * a malformed success body -> `SpiError::Provider(fatal_protocol encoding)`.
 pub fn[T : @spi.CancellationToken] GeminiProvider::complete(
   self : GeminiProvider,
   request : @spi.ModelRequest,
@@ -239,8 +155,6 @@ pub fn[T : @spi.CancellationToken] GeminiProvider::complete(
     Err(@local.Cancelled) => return Err(@spi.Cancelled)
     Err(error) => return Err(@spi.Provider(error.provider_message()))
   }
-  // Defence in depth: a fake transport (or a client that stops polling) may
-  // return a response for an already-cancelled token; never surface it.
   if cancel.is_cancelled() {
     return Err(@spi.Cancelled)
   }
@@ -251,8 +165,6 @@ pub fn[T : @spi.CancellationToken] GeminiProvider::complete(
 }
 
 ///|
-/// Frozen SPI implementation (`api:spi@v2`). Forwards to the inherent method
-/// above; adds no behaviour.
 pub impl @spi.ModelProvider for GeminiProvider with fn[
   T : @spi.CancellationToken,
 ] complete(self : GeminiProvider, request : @spi.ModelRequest, cancel : T) -> Result[
@@ -262,13 +174,7 @@ pub impl @spi.ModelProvider for GeminiProvider with fn[
   GeminiProvider::complete(self, request, cancel)
 }
 
-// ---------------------------------------------------------------------------
-// Request construction
-// ---------------------------------------------------------------------------
-
 ///|
-/// Resolve the effective model name: the SPI request model when present, else
-/// the configured `default_model`, then normalise it into one safe path segment.
 fn resolve_model_name(
   config : GeminiConfig,
   requested : String,
@@ -298,15 +204,6 @@ fn resolve_model_name(
 }
 
 ///|
-/// Normalise a Gemini model name into one URL path segment.
-///
-/// Deterministic rule: trim surrounding whitespace, strip a single leading
-/// `models/` resource prefix (Gemini accepts both `gemini-1.5-pro` and
-/// `models/gemini-1.5-pro`), then require the remainder to be non-empty and to
-/// consist only of ASCII letters, digits, `.`, `_` and `-`, at most
-/// [`MAX_MODEL_NAME_LENGTH`] characters and without a `..` sequence. Anything
-/// else (additional `/`, `:`, `?`, `#`, `%`, whitespace, non-ASCII) is rejected
-/// so the model name can never introduce a new path segment or query parameter.
 fn normalize_model_name(raw : String) -> Result[String, String] {
   let trimmed = raw.trim().to_owned()
   if trimmed.length() == 0 {
@@ -341,10 +238,6 @@ fn normalize_model_name(raw : String) -> Result[String, String] {
 }
 
 ///|
-/// Build the request URL. `base_url` is the trusted service root (a path prefix
-/// is preserved); trailing `/` characters are normalised so the result always
-/// contains exactly one separator. The model segment has already been validated
-/// by [`normalize_model_name`], so no unescaped injection surface remains.
 fn generate_content_url(base_url : String, model : String) -> String {
   let mut root = base_url
   while root.length() > 0 && root.has_suffix("/") {
@@ -354,20 +247,6 @@ fn generate_content_url(base_url : String, model : String) -> String {
 }
 
 ///|
-/// Build the `generateContent` request body.
-///
-/// * `contents` entries are `{role: "user" | "model", parts: [{text}]}`;
-///   assistant messages use Gemini's `"model"` role.
-/// * Every `System` message is moved to `systemInstruction.parts[0].text`
-///   (multiple system messages are joined with a blank line), because native
-///   `generateContent` has no system role inside `contents`.
-/// * `Tool` messages are rejected: this adapter does not declare tools, so
-///   mapping a tool result onto a user turn would silently change its meaning.
-/// * `generationConfig` carries `temperature` / `maxOutputTokens` only when the
-///   SPI request provides them, and `responseMimeType = "application/json"`
-///   when a schema is requested. The schema text itself is not forwarded.
-/// * `revision` and `language` are SPI bookkeeping and are never sent on the
-///   wire.
 fn build_request_body(
   request : @spi.ModelRequest,
 ) -> Result[String, @spi.SpiError] {
@@ -422,7 +301,6 @@ fn build_request_body(
 }
 
 ///|
-/// A Gemini `Content` object: a role plus one text part.
 fn gemini_content(role : String, text : String) -> @json.Json {
   let content : Map[String, @json.Json] = Map([])
   content["role"] = @json.Json::string(role)
@@ -431,7 +309,6 @@ fn gemini_content(role : String, text : String) -> @json.Json {
 }
 
 ///|
-/// A Gemini `Part` object carrying plain text.
 fn gemini_part(text : String) -> @json.Json {
   let part : Map[String, @json.Json] = Map([])
   part["text"] = @json.Json::string(text)
@@ -439,7 +316,6 @@ fn gemini_part(text : String) -> @json.Json {
 }
 
 ///|
-/// Join strings with a separator (the stdlib exposes no `join` helper).
 fn join_texts(texts : Array[String], separator : String) -> String {
   let builder = StringBuilder()
   for index, text in texts {

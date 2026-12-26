@@ -1,11 +1,3 @@
-// Offline loopback HTTP Git authentication test.
-//
-// A real system `git clone` runs against a loopback-only (`127.0.0.1`) dumb
-// HTTP server that requires HTTP Basic auth. The server serves the bare repo
-// created with `git update-server-info`; the client receives credentials only
-// through the generated askpass helper and inherited environment variables,
-// never through argv or output. No external network is used.
-
 ///|
 fn rl_unwrap_fs(result : Result[Unit, @spi.SpiError], label : String) -> Unit {
   match result {

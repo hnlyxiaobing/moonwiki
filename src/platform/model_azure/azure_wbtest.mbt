@@ -1,24 +1,4 @@
-// Whitebox L0 tests for the Azure OpenAI adapter.
-//
-// The adapter's real transport (`@local.send_http`, one attempt, no retry) is
-// exercised by task-1's loopback fixtures in `platform/local`. These fixtures
-// inject the private transport seam instead: no socket is opened, no DNS is
-// resolved and no async runtime is entered, so the synchronous `complete` is
-// safe to call from a plain `test` block.
-//
-// Coverage: config validation, endpoint construction (deployment precedence,
-// trailing-slash normalisation, gateway path prefix), request-body mapping,
-// credential placement and redaction, response parsing (content string/array,
-// finish reason, usage), frozen failure classification, cancellation and the
-// `ModelProvider` trait implementation.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// Unwrap a `Result` in a test fixture; aborting on an unexpected `Err` is
-/// allowed only in tests.
 fn[T] must(result : Result[T, @spi.SpiError]) -> T {
   match result {
     Ok(value) => value
@@ -27,14 +7,12 @@ fn[T] must(result : Result[T, @spi.SpiError]) -> T {
 }
 
 ///|
-/// One recorded fake-transport call.
 struct TransportCall {
   request : @local.HttpRequest
   is_cancelled : (() -> Bool)?
 }
 
 ///|
-/// Build a provider around an injected transport.
 fn provider_with_transport(
   config : AzureConfig,
   transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
@@ -55,8 +33,6 @@ fn provider_with_transport(
 }
 
 ///|
-/// Capability profile supplied by trusted configuration (never hardcoded by the
-/// adapter itself).
 fn capabilities_fixture() -> @spi.ModelCapabilities {
   @spi.ModelCapabilities::{
     max_input_tokens: 100000,
@@ -68,7 +44,6 @@ fn capabilities_fixture() -> @spi.ModelCapabilities {
 }
 
 ///|
-/// Build a trusted configuration fixture.
 fn config_fixture(
   base_url : String,
   api_key : String?,
@@ -91,7 +66,6 @@ fn config_fixture(
 }
 
 ///|
-/// The default valid configuration fixture.
 fn default_config_fixture() -> AzureConfig {
   config_fixture(
     "https://moonwiki-test.openai.azure.com",
@@ -103,7 +77,6 @@ fn default_config_fixture() -> AzureConfig {
 }
 
 ///|
-/// Build one chat message.
 fn message_fixture(
   role : @spi.MessageRole,
   content : String,
@@ -116,7 +89,6 @@ fn message_fixture(
 }
 
 ///|
-/// Build a model request fixture.
 fn request_fixture(
   model : String,
   revision : String?,
@@ -137,7 +109,6 @@ fn request_fixture(
 }
 
 ///|
-/// A representative request: two messages, temperature and max tokens.
 fn basic_request_fixture() -> @spi.ModelRequest {
   request_fixture("gpt-4o", None, None, None, Some(0.2), Some(256), [
     message_fixture(@spi.MessageRole::System, "be concise", None),
@@ -146,7 +117,6 @@ fn basic_request_fixture() -> @spi.ModelRequest {
 }
 
 ///|
-/// Build a provider around an injected transport.
 fn provider_responding(
   config : AzureConfig,
   status : Int32,
@@ -168,7 +138,6 @@ fn provider_responding(
 }
 
 ///|
-/// Build a provider whose fake transport fails with the given error.
 fn provider_failing(
   config : AzureConfig,
   error : @local.HttpError,
@@ -188,7 +157,6 @@ fn provider_failing(
 }
 
 ///|
-/// Run `complete` with a fresh (not cancelled) token and expect `Ok`.
 fn complete_ok(
   provider : AzureProvider,
   request : @spi.ModelRequest,
@@ -203,7 +171,6 @@ fn complete_ok(
 }
 
 ///|
-/// Run `complete` with a fresh token and expect `Err`.
 fn complete_error(
   provider : AzureProvider,
   request : @spi.ModelRequest,
@@ -220,7 +187,6 @@ fn complete_error(
 }
 
 ///|
-/// Extract the encoded provider-failure payload.
 fn expect_provider_encoded(error : @spi.SpiError) -> String {
   match error {
     @spi.Provider(encoded) => encoded
@@ -229,7 +195,6 @@ fn expect_provider_encoded(error : @spi.SpiError) -> String {
 }
 
 ///|
-/// Extract the `InvalidArgument` reason.
 fn expect_invalid_argument(error : @spi.SpiError) -> String {
   match error {
     @spi.InvalidArgument(reason) => reason
@@ -238,7 +203,6 @@ fn expect_invalid_argument(error : @spi.SpiError) -> String {
 }
 
 ///|
-/// Assert that a failure is a cancellation.
 fn expect_cancelled(error : @spi.SpiError) -> Unit {
   match error {
     @spi.Cancelled => ()
@@ -246,12 +210,7 @@ fn expect_cancelled(error : @spi.SpiError) -> Unit {
   }
 }
 
-// ---------------------------------------------------------------------------
-// JSON fixtures / assertions
-// ---------------------------------------------------------------------------
-
 ///|
-/// The parsed JSON request body of a recorded transport call.
 fn request_json(calls : Array[TransportCall]) -> @json.Json raise {
   assert_eq(calls.length(), 1)
   let body = match calls[0].request.body() {
@@ -264,7 +223,6 @@ fn request_json(calls : Array[TransportCall]) -> @json.Json raise {
 }
 
 ///|
-/// Look up a field of a JSON object.
 fn json_field(value : @json.Json, name : String) -> @json.Json? {
   match value {
     @json.Object(fields) => fields.get(name)
@@ -273,7 +231,6 @@ fn json_field(value : @json.Json, name : String) -> @json.Json? {
 }
 
 ///|
-/// Require a field of a JSON object.
 fn require_field(value : @json.Json, name : String) -> @json.Json {
   match json_field(value, name) {
     Some(field) => field
@@ -282,7 +239,6 @@ fn require_field(value : @json.Json, name : String) -> @json.Json {
 }
 
 ///|
-/// Require a JSON string.
 fn as_string(value : @json.Json) -> String {
   match value {
     @json.String(text) => text
@@ -291,7 +247,6 @@ fn as_string(value : @json.Json) -> String {
 }
 
 ///|
-/// Require a JSON number.
 fn as_number(value : @json.Json) -> Double {
   match value {
     @json.Number(number, ..) => number
@@ -300,7 +255,6 @@ fn as_number(value : @json.Json) -> Double {
 }
 
 ///|
-/// Require a JSON array.
 fn as_array(value : @json.Json) -> Array[@json.Json] {
   match value {
     @json.Array(items) => items
@@ -309,7 +263,6 @@ fn as_array(value : @json.Json) -> Array[@json.Json] {
 }
 
 ///|
-/// Compare two JSON documents structurally (object key order is irrelevant).
 fn assert_json_eq(actual : @json.Json, expected : @json.Json) -> Unit raise {
   assert_true(
     actual == expected,
@@ -317,12 +270,7 @@ fn assert_json_eq(actual : @json.Json, expected : @json.Json) -> Unit raise {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Response body fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// A complete Azure Chat Completions response body.
 fn response_body(text : String, finish_reason : String) -> String {
   @json.Json::object({
     "choices": @json.Json::array([
@@ -343,14 +291,9 @@ fn response_body(text : String, finish_reason : String) -> String {
 }
 
 ///|
-/// A minimal successful response body.
 fn plain_success_body() -> String {
   response_body("ok", "stop")
 }
-
-// ---------------------------------------------------------------------------
-// Configuration validation
-// ---------------------------------------------------------------------------
 
 ///|
 test "config rejects a missing in-memory api_key" {
@@ -457,12 +400,7 @@ test "valid config is accepted" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Endpoint construction
-// ---------------------------------------------------------------------------
-
 ///|
-/// Complete one call against a fake 200 response and return the request URL.
 fn request_url_for(
   config : AzureConfig,
   request : @spi.ModelRequest,
@@ -586,7 +524,6 @@ test "unsafe request model fails before any transport call" {
 }
 
 ///|
-/// A config without an explicit deployment, so the request model is used.
 fn default_config_fixture_without_deployment() -> AzureConfig {
   config_fixture(
     "https://moonwiki-test.openai.azure.com",
@@ -596,10 +533,6 @@ fn default_config_fixture_without_deployment() -> AzureConfig {
     None,
   )
 }
-
-// ---------------------------------------------------------------------------
-// Request body mapping
-// ---------------------------------------------------------------------------
 
 ///|
 test "request body maps roles, name, temperature, max_tokens and messages" {
@@ -629,10 +562,8 @@ test "request body maps roles, name, temperature, max_tokens and messages" {
     "max_tokens": @json.Json::number(256.0),
   })
   assert_json_eq(body, expected)
-  // The numeric fields parse back to the exact values sent on the wire.
   assert_eq(as_number(require_field(body, "temperature")), 0.2)
   assert_eq(as_number(require_field(body, "max_tokens")), 256.0)
-  // Azure routes by deployment; the model is not repeated in the body.
   assert_true(json_field(body, "model") is None)
 }
 
@@ -716,10 +647,6 @@ test "schema requests json_object and revision/language stay off the wire" {
   assert_true(json_field(body, "max_tokens") is None)
 }
 
-// ---------------------------------------------------------------------------
-// Headers and credential handling
-// ---------------------------------------------------------------------------
-
 ///|
 test "request carries the api-key header, content-type, and no bearer token" {
   let calls : Array[TransportCall] = []
@@ -766,8 +693,6 @@ test "failure errors never leak the api key or a hostile error message" {
   let error = complete_error(provider, basic_request_fixture())
   let encoded = expect_provider_encoded(error)
   assert_false(encoded.contains("test-api-key-do-not-leak"))
-  // A 400 body may echo request data; only the identifier-shaped error code is
-  // surfaced, never the human message.
   let calls2 : Array[TransportCall] = []
   let body = @json.Json::object({
     "error": @json.Json::object({
@@ -793,10 +718,6 @@ test "failure errors never leak the api key or a hostile error message" {
   assert_false(encoded2.contains("test-api-key-do-not-leak"), msg=encoded2)
   assert_false(encoded2.contains_char('\n'), msg=encoded2)
 }
-
-// ---------------------------------------------------------------------------
-// Response parsing
-// ---------------------------------------------------------------------------
 
 ///|
 test "successful response maps text, finish_reason and usage" {
@@ -1033,13 +954,7 @@ test "unsupported content shapes are fatal_protocol" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Failure classification
-// ---------------------------------------------------------------------------
-
 ///|
-/// Complete one call against a scripted failure status and return the encoded
-/// provider-failure payload.
 fn encoded_failure(
   status : Int32,
   headers : Array[(String, String)],
@@ -1134,10 +1049,6 @@ test "transport failures use the frozen HttpError classification" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation
-// ---------------------------------------------------------------------------
-
 ///|
 test "a pre-cancelled token returns Cancelled before any HTTP attempt" {
   let calls : Array[TransportCall] = []
@@ -1221,10 +1132,6 @@ test "the transport receives a cancellation probe bound to the caller's token" {
   assert_true(probe())
 }
 
-// ---------------------------------------------------------------------------
-// Capabilities and trait implementation
-// ---------------------------------------------------------------------------
-
 ///|
 test "capabilities come from trusted configuration" {
   let calls : Array[TransportCall] = []
@@ -1244,7 +1151,6 @@ test "capabilities come from trusted configuration" {
 }
 
 ///|
-/// Call the frozen trait method through a generic `ModelProvider` bound.
 fn[P : @spi.ModelProvider] trait_complete(
   provider : P,
   request : @spi.ModelRequest,
@@ -1254,7 +1160,6 @@ fn[P : @spi.ModelProvider] trait_complete(
 }
 
 ///|
-/// Call the frozen trait capabilities method through a generic bound.
 fn[P : @spi.ModelProvider] trait_capabilities(
   provider : P,
 ) -> @spi.ModelCapabilities {
@@ -1282,10 +1187,6 @@ test "adapter satisfies the frozen ModelProvider trait" {
   )
   assert_eq(response.text(), "ok")
 }
-
-// ---------------------------------------------------------------------------
-// Failure detail hygiene
-// ---------------------------------------------------------------------------
 
 ///|
 test "unsafe server error codes are not surfaced" {

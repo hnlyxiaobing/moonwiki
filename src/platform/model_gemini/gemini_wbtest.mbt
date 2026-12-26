@@ -1,20 +1,3 @@
-// Whitebox L0 tests for the Gemini `generateContent` adapter.
-//
-// Why whitebox: the private single-attempt transport seam is injected with a
-// fake that returns a canned `@local.HttpResponse` (or `@local.HttpError`), so
-// no socket, DNS or async event loop is ever involved. This keeps the
-// synchronous adapter callable from a plain `test` block: an in-process
-// loopback server plus a synchronous `send_http` bridge is not allowed in one
-// process (the bundled runtime owns one event loop), and real TCP evidence for
-// the shared client lives in `platform/local`'s `http_wbtest.mbt`.
-//
-// Every test is offline and deterministic: 127.0.0.1 / external network / DNS
-// are never touched, and request bodies are asserted through `@json.parse`.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 fn gemini_test_network(base_url : String) -> @local.NetworkConfig raise {
   match @local.NetworkConfig::new(base_url) {
@@ -155,7 +138,6 @@ fn gemini_provider_error_or_fail(
 }
 
 ///|
-/// Run one `complete` against a 2xx JSON body and return the parsed response.
 fn gemini_complete_body(
   status : Int32,
   body : String,
@@ -173,8 +155,6 @@ fn gemini_complete_body(
 }
 
 ///|
-/// Run one `complete` against a non-2xx JSON body and return the encoded
-/// `SpiError::Provider` message.
 fn gemini_complete_error_body(
   status : Int32,
   body : String,
@@ -219,10 +199,6 @@ fn gemini_provider_error_from_transport(
 fn gemini_success_body() -> String {
   "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"},{\"text\":\"lo\"},{\"functionCall\":{\"name\":\"ignored\"}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}"
 }
-
-// ---------------------------------------------------------------------------
-// JSON assertion helpers (they reuse the package's private wire helpers)
-// ---------------------------------------------------------------------------
 
 ///|
 fn gemini_json_field_or_fail(
@@ -277,8 +253,6 @@ fn gemini_header_value(request : @local.HttpRequest, name : String) -> String? {
 }
 
 ///|
-/// Split the frozen provider-failure encoding and rebuild the first three
-/// segments plus the trailing separator (`class|status|retry_after|`).
 fn gemini_class_prefix(message : String) -> String {
   let parts : Array[StringView] = message.split("|").collect()
   if parts.length() < 3 {
@@ -299,10 +273,6 @@ fn gemini_body_or_fail(request : @local.HttpRequest) -> String raise {
     None => fail("request has no body")
   }
 }
-
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
 
 ///|
 test "new rejects missing or unusable in-memory api keys" {
@@ -436,10 +406,6 @@ test "model name normalisation strips models/ and validates one path segment" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Request mapping
-// ---------------------------------------------------------------------------
-
 ///|
 test "request maps contents, systemInstruction, generationConfig and headers" {
   let requests : Array[@local.HttpRequest] = []
@@ -474,7 +440,6 @@ test "request maps contents, systemInstruction, generationConfig and headers" {
     http_request.url(),
     content="https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent",
   )
-  // Credential handling: header only, never a URL query parameter.
   match gemini_header_value(http_request, "x-goog-api-key") {
     Some(value) => inspect(value, content="test-api-key")
     None => fail("missing x-goog-api-key header")
@@ -495,7 +460,6 @@ test "request maps contents, systemInstruction, generationConfig and headers" {
     http_request.describe().contains("test-api-key"),
     msg="describe() must not echo the api key",
   )
-  // Body mapping.
   let body_text = gemini_body_or_fail(http_request)
   let body = @json.parse(body_text) catch {
     _ => fail("request body is not valid JSON")
@@ -523,8 +487,6 @@ test "request maps contents, systemInstruction, generationConfig and headers" {
     gemini_json_text_or_fail(generation, "responseMimeType"),
     content="application/json",
   )
-  // revision/language are SPI bookkeeping only; the model is a URL segment, not
-  // a body field.
   assert_false(body_text.contains("revision-xyz"), msg="revision is off-wire")
   assert_false(body_text.contains("language-xyz"), msg="language is off-wire")
   assert_true(json_field(body, "model") is None, msg="no model body field")
@@ -625,7 +587,6 @@ test "optional generationConfig fields are omitted when the request omits them" 
     json_field(body, "systemInstruction") is None,
     msg="systemInstruction must be omitted without system messages",
   )
-  // A schema alone adds only responseMimeType.
   let requests_with_schema : Array[@local.HttpRequest] = []
   let schema_provider = gemini_test_provider(
     gemini_fixed_transport(
@@ -698,10 +659,6 @@ test "tool messages and system-only requests are rejected explicitly" {
   inspect(requests.length(), content="0")
 }
 
-// ---------------------------------------------------------------------------
-// Response parsing
-// ---------------------------------------------------------------------------
-
 ///|
 test "successful response concatenates parts and maps finishReason and usage" {
   let response = gemini_complete_body(200, gemini_success_body())
@@ -734,7 +691,6 @@ test "finishReason maps onto the frozen enum" {
       msg=token + " mapped to " + response.finish_reason().to_string(),
     )
   }
-  // A missing finishReason maps to Other("").
   let missing = gemini_complete_body(
     200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"}]}}]}",
   )
@@ -803,10 +759,6 @@ test "malformed success bodies are classified as fatal_protocol" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Failure classification
-// ---------------------------------------------------------------------------
-
 ///|
 test "non-2xx responses use the frozen classification encoding" {
   let cases : Array[(Int32, Int32, String, String)] = [
@@ -868,8 +820,6 @@ test "transport errors map onto the frozen classes" {
       other => fail("unexpected error variant: " + other.message())
     }
   }
-  // `HttpError::Cancelled` is the one transport failure that is not a Provider
-  // error: it maps onto `SpiError::Cancelled`.
   match gemini_provider_error_from_transport(@local.Cancelled) {
     @spi.Cancelled => ()
     other => fail("expected Cancelled, got: " + other.message())
@@ -897,10 +847,6 @@ test "provider performs exactly one attempt per complete and never retries" {
   }
   inspect(requests.length(), content="3")
 }
-
-// ---------------------------------------------------------------------------
-// Cancellation
-// ---------------------------------------------------------------------------
 
 ///|
 test "cancellation is observed before the exchange" {
@@ -932,14 +878,12 @@ test "cancellation during the exchange discards the response" {
   let mut probe_seen = false
   let provider = gemini_test_provider(fn(network, request, is_cancelled) {
     requests.push(request)
-    // The unified seam must receive the trusted network configuration.
     if network.base_url() != "https://generativelanguage.googleapis.com" {
       abort("the transport must receive the configured NetworkConfig")
     }
     match is_cancelled {
       Some(predicate) => {
         probe_seen = true
-        // The probe is bound to the live token: cancelling now makes it true.
         token.cancel()
         if !predicate() {
           abort("the transport cancellation probe must observe the live token")
@@ -961,10 +905,6 @@ test "cancellation during the exchange discards the response" {
   inspect(requests.length(), content="1")
   inspect(probe_seen, content="true")
 }
-
-// ---------------------------------------------------------------------------
-// Redaction
-// ---------------------------------------------------------------------------
 
 ///|
 test "failure paths never echo the api key, headers or URLs" {
@@ -998,7 +938,6 @@ test "failure paths never echo the api key, headers or URLs" {
     assert_false(message.contains("x-goog-api-key"), msg=message)
     assert_false(message.contains("https://"), msg=message)
     assert_false(message.contains("?"), msg=message)
-    // The request itself must never put the key in the URL.
     assert_false(requests[0].url().contains(key), msg=requests[0].url())
     assert_false(
       requests[0].describe().contains(key),
@@ -1006,10 +945,6 @@ test "failure paths never echo the api key, headers or URLs" {
     )
   }
 }
-
-// ---------------------------------------------------------------------------
-// Trait surface
-// ---------------------------------------------------------------------------
 
 ///|
 fn[T : @spi.ModelProvider] gemini_capabilities_via_trait(

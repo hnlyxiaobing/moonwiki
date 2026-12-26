@@ -1,8 +1,3 @@
-// Blackbox L0 tests for platform:local HTTP/TLS configuration.
-//
-// No test opens a socket, performs a TLS handshake or reads a credential
-// value: this layer only validates and stores configuration.
-
 ///|
 fn config_or_fail(url : String) -> @local.NetworkConfig raise {
   match @local.NetworkConfig::new(url) {

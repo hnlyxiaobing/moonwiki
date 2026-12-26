@@ -1,9 +1,3 @@
-// ADR-019 G-BULK real-git integration fixture: 300 mixed text files plus a
-// binary/NUL file, an empty file and two >2 MiB blobs in a temporary local git
-// repository. Verifies byte-identical reads through the real native stdin
-// staging, batched call counts (2 batches + 2 per-file fallbacks), zero git
-// calls on a full second pass (pure cache) and the prepared-snapshot reuse.
-
 ///|
 fn wbulk_real_text(size_chars : Int32, unit : String) -> String {
   let sb = StringBuilder()
@@ -95,7 +89,6 @@ test "G-BULK real git: batched reads are byte-identical, bounded and cached" {
   expected.push(("big/big1.txt", @encoding/utf8.encode(big_one)))
   wwrite(work + "/big/big2.txt", big_two)
   expected.push(("big/big2.txt", @encoding/utf8.encode(big_two)))
-  // Keep CRLF bytes verbatim in the blob regardless of ambient git settings.
   wgit_ok(["-c", "core.autocrlf=false", "-C", work, "add", "-A"])
   wgit_ok([
     "-C", work, "-c", "user.name=mw", "-c", "user.email=mw@example.com", "commit",
@@ -127,8 +120,6 @@ test "G-BULK real git: batched reads are byte-identical, bounded and cached" {
   }
   let batch_calls = wbulk_real_count(calls, "cat-file --batch")
   let per_file_calls = wbulk_real_count(calls, "cat-file blob ")
-  // 300 small files need 2 batches (256 + 44); the two >2 MiB blobs use the
-  // per-file path. Both counts stay far below the file count.
   assert_eq(batch_calls, 2)
   assert_eq(per_file_calls, 2)
   assert_eq(calls.length(), 6)
@@ -139,7 +130,6 @@ test "G-BULK real git: batched reads are byte-identical, bounded and cached" {
       " vs files " +
       expected.length().to_string(),
   )
-  // A full second pass is served entirely from the in-memory cache.
   let before_second = calls.length()
   for pair in expected {
     let (path, want) = pair
@@ -153,7 +143,6 @@ test "G-BULK real git: batched reads are byte-identical, bounded and cached" {
     )
   }
   assert_eq(calls.length(), before_second)
-  // Prepared-snapshot reuse still works and adds only the rev-parse check.
   let again = wlocal_prepare_ok(access, work, "", policy)
   assert_eq(again.snapshot_id(), handle.snapshot_id())
   assert_eq(access.prepared_count(), 1)
@@ -163,9 +152,6 @@ test "G-BULK real git: batched reads are byte-identical, bounded and cached" {
     msg=calls[calls.length() - 1],
   )
   assert_eq(wbulk_real_count(calls, "ls-tree"), 1)
-  // The reused prepared snapshot carries the warmed cache: a full read pass
-  // after the cached prepare spawns no git process (same shape as
-  // generate/update followed by export_index in one session).
   let before_reuse_reads = calls.length()
   for pair in expected {
     let (path, want) = pair

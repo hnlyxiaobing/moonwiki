@@ -1,18 +1,4 @@
 ///|
-/// Credential hygiene helpers for the git adapter.
-///
-/// Git is never given a URL for local/bare snapshots, but error text or command
-/// output may still echo a URL a caller put into a message. Any diagnostics the
-/// adapter surfaces pass through `redact_userinfo` first so `user:secret@host`
-/// can never leak into logs, reports or error messages.
-
-///|
-/// Replace any URL userinfo (the `user[:password]` part before `@`) with
-/// `***`, leaving the scheme and host intact.
-///
-/// Only the authority of `scheme://...` URLs is rewritten; SCP-style references
-/// (`git@host:path`) are usernames, not secrets, and are left untouched.
-/// The function is pure: no I/O, no clock, no configuration.
 pub fn redact_userinfo(text : String) -> String {
   let n = text.length()
   let mut out = ""
@@ -55,7 +41,6 @@ pub fn redact_userinfo(text : String) -> String {
 }
 
 ///|
-/// Find `needle` in `text` at or after `from`; returns the start offset.
 fn find_from(text : String, from : Int32, needle : String) -> Int32? {
   let n = text.length()
   let m = needle.length()
@@ -73,10 +58,6 @@ fn find_from(text : String, from : Int32, needle : String) -> Int32? {
 }
 
 ///|
-/// Flatten repository-controlled diagnostics into one bounded line: control
-/// characters (including ANSI escapes and embedded newlines) become spaces and
-/// the result is capped at `MAX_DIAGNOSTIC` code units. This keeps error text
-/// from forging log / CLI lines; `redact_userinfo` must run first.
 pub const MAX_DIAGNOSTIC : Int32 = 512
 
 ///|

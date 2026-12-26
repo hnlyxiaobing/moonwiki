@@ -1,13 +1,3 @@
-// Blackbox L0 tests for the synchronous HTTP client and the provider-failure
-// classification hooks.
-//
-// No test opens a live loopback server here: the runtime owns one event loop
-// per process, so a live responder and the synchronous bridge cannot coexist
-// in one test. Live loopback exchanges are covered by the whitebox fixtures in
-// `http_wbtest.mbt` (server + async core inside a single event loop); this file
-// covers every pure classification/encoding/redaction branch plus the
-// synchronous bridge against real (failing) loopback connections.
-
 ///|
 fn http_config_or_fail(url : String) -> @local.NetworkConfig raise {
   match @local.NetworkConfig::new(url) {
@@ -49,10 +39,6 @@ fn is_http_transport_error(error : @local.HttpError) -> Bool {
   }
 }
 
-// ---------------------------------------------------------------------------
-// classify_status: full branch table
-// ---------------------------------------------------------------------------
-
 ///|
 test "classify_status maps every status branch" {
   let cases : Array[(Int32, @local.RetryClass)] = [
@@ -93,10 +79,6 @@ test "classify_status maps every status branch" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// RetryClass tokens and retryability
-// ---------------------------------------------------------------------------
-
 ///|
 test "retry class tokens are frozen and only retryable classes retry" {
   let cases : Array[(@local.RetryClass, String, Bool)] = [
@@ -115,10 +97,6 @@ test "retry class tokens are frozen and only retryable classes retry" {
     inspect(class.is_retryable(), content=retryable.to_string())
   }
 }
-
-// ---------------------------------------------------------------------------
-// HttpError -> RetryClass
-// ---------------------------------------------------------------------------
 
 ///|
 test "error variants map onto retry classes" {
@@ -140,10 +118,6 @@ test "error variants map onto retry classes" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// encode_provider_failure: exact wire format
-// ---------------------------------------------------------------------------
-
 ///|
 test "encode_provider_failure produces the frozen single-line format" {
   inspect(
@@ -163,13 +137,10 @@ test "encode_provider_failure produces the frozen single-line format" {
     @local.encode_provider_failure(@local.RetryableServer, 503, 0, ""),
     content="retryable_server|503|0|",
   )
-  // Negative numeric fields are clamped to zero.
   inspect(
     @local.encode_provider_failure(@local.FatalRequest, -10, -5, "bad request"),
     content="fatal_request|0|0|bad request",
   )
-  // Control characters become spaces, `|` becomes `/`, so the first three
-  // segments always parse and the value stays one line.
   inspect(
     @local.encode_provider_failure(
       @local.FatalProtocol,
@@ -179,7 +150,6 @@ test "encode_provider_failure produces the frozen single-line format" {
     ),
     content="fatal_protocol|502|0|line1 line2 tab/pipe",
   )
-  // Long details are truncated to 200 characters plus an ellipsis.
   let long_detail = StringBuilder()
   for _ in 0..<250 {
     long_detail.write_char('a')
@@ -197,10 +167,6 @@ test "encode_provider_failure produces the frozen single-line format" {
     msg=encoded,
   )
 }
-
-// ---------------------------------------------------------------------------
-// HttpError::provider_message
-// ---------------------------------------------------------------------------
 
 ///|
 test "provider_message encodes each error variant with a redacted detail" {
@@ -237,10 +203,6 @@ test "provider_message encodes each error variant with a redacted detail" {
     content="fatal_transport|0|0|response body read error: truncated",
   )
 }
-
-// ---------------------------------------------------------------------------
-// HttpResponse helpers and Retry-After parsing
-// ---------------------------------------------------------------------------
 
 ///|
 fn response_or_fail(
@@ -308,10 +270,6 @@ test "Retry-After delta-seconds parsing is capped and non-numeric is zero" {
   inspect(no_header.retry_after_ms(), content="0")
 }
 
-// ---------------------------------------------------------------------------
-// HttpRequest validation and redaction
-// ---------------------------------------------------------------------------
-
 ///|
 test "request construction keeps credentials out of the URL and describe" {
   let request = http_request_or_fail(
@@ -338,7 +296,6 @@ test "request construction keeps credentials out of the URL and describe" {
     msg=description,
   )
   assert_true(description.contains("authorization"), msg=description)
-  // Neither the header value nor the query string may leak into logs.
   assert_false(description.contains("sk-live-secret"), msg=description)
   assert_false(description.contains("topsecret"), msg=description)
   assert_false(description.contains("api_key"), msg=description)
@@ -382,7 +339,6 @@ test "credential-bearing and malformed request URLs are rejected without echo" {
   assert_http_invalid_config(
     @local.HttpRequest::make(@local.Get, "https://api.example.com/a b"),
   )
-  // The error must never echo the credential that was rejected.
   match
     @local.HttpRequest::make(
       @local.Get,
@@ -435,10 +391,6 @@ test "GET with a body and unsafe headers are rejected" {
     ]),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Synchronous bridge against real (closed) loopback endpoints
-// ---------------------------------------------------------------------------
 
 ///|
 test "sync bridge reports a transport failure for an unreachable endpoint" {

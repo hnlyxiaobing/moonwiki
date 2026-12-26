@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the frozen `api:spi@v2` GitAccess implementation.
-
 ///|
 fn[A : @spi.GitAccess] spi_prepare(
   access : A,

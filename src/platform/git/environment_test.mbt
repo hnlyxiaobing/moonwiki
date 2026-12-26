@@ -1,5 +1,3 @@
-// Blackbox L0 tests for child-environment sanitization.
-
 ///|
 test "git environment policy drops GIT_* and forces prompt=0" {
   let (prefixes, overrides) = @git.git_environment_policy()

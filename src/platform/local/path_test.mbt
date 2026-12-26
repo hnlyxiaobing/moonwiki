@@ -1,5 +1,3 @@
-// Blackbox L0 tests for platform:local path safety (no filesystem, no network).
-
 ///|
 test "normalize unifies separators and drops dot/empty segments" {
   match @local.normalize("src\\a//b/./c/") {

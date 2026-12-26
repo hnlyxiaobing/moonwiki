@@ -1,28 +1,12 @@
-// platform/local: bounded child-process execution.
-//
-// One command is one attempt: this module never retries, never interprets the
-// exit code as success/failure beyond passing it through, and never invokes a
-// shell implicitly (the caller passes the program and argv explicitly).
-//
-// Output is redirected to per-run files in a private temporary directory and
-// only the first `output_limit_bytes` of each stream is read back into memory,
-// so a runaway child cannot exhaust the process memory. Truncation is flagged
-// on the result instead of silently dropping output.
-
 ///|
-/// Errors returned by [`run_command`].
 #derive(Eq, Debug)
 pub enum ProcessError {
-  /// The child could not be spawned (missing program, permission, ...).
   Spawn(String)
-  /// Reading the captured output failed.
   Io(String)
-  /// The caller supplied a non-positive output budget.
   InvalidLimit(Int32)
 }
 
 ///|
-/// Render a stable, human-readable diagnostic for the error.
 pub fn ProcessError::message(self : ProcessError) -> String {
   match self {
     Spawn(detail) => "cannot spawn process: " + detail
@@ -33,51 +17,21 @@ pub fn ProcessError::message(self : ProcessError) -> String {
 }
 
 ///|
-/// Result of one bounded command execution.
-///
-/// `exit_code` is passed through unchanged (no retry, no reinterpretation).
-/// `stdout`/`stderr` contain at most `output_limit_bytes` each; the matching
-/// `*_truncated` flag is true when the child wrote more than that.
 #derive(Eq, Debug)
 pub struct CommandOutput {
-  /// Exit code reported by the child.
   exit_code : Int32
-  /// Captured standard output (bounded, UTF-8 lossy at the cut).
   stdout : String
-  /// Captured standard error (bounded, UTF-8 lossy at the cut).
   stderr : String
-  /// Whether standard output was cut at the limit.
   stdout_truncated : Bool
-  /// Whether standard error was cut at the limit.
   stderr_truncated : Bool
 }
 
 ///|
-/// Whether the child exited with code 0.
 pub fn CommandOutput::succeeded(self : CommandOutput) -> Bool {
   self.exit_code == 0
 }
 
 ///|
-/// Run one command and capture bounded `stdout`/`stderr`.
-///
-/// - `cwd` defaults to the inherited working directory;
-/// - `output_limit_bytes` (default 1 MiB) caps each captured stream **in
-///   memory and in the returned value**; excess output is not retained;
-/// - a non-zero exit code is a normal result, not an error: the caller decides
-///   what it means;
-/// - only spawn/IO failures are `Err`.
-///
-/// L0 resource-bound statement (`unverified` for L2): child output is spooled
-/// to per-run temporary files before the first N bytes are read back, so the
-/// byte limit protects process memory and returned data but **not** disk
-/// usage; a runaway child can still fill the temporary volume, and this layer
-/// implements no timeout/kill. Disk-exhaustion and kill semantics are tracked
-/// for L2 (report.md §5).
-///
-/// Every call uses its own temporary directory, removed before returning.
-/// This function never retries, never blocks on a shell prompt and never
-/// touches the network.
 pub async fn run_command(
   program : String,
   args : Array[String],
@@ -136,29 +90,17 @@ pub async fn run_command(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Bounded concurrent process batch (ADR-029 worker transport)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Failure of one native worker job. Carries no child stderr/prompt content so
-/// a crashed worker cannot leak repository text or credentials into warnings.
 #derive(Eq, Debug)
 pub(all) enum ProcessJobError {
-  /// The child could not be spawned or the parent pipe failed.
   WorkerSpawnFailed(String)
-  /// The child exited without producing a protocol response.
   WorkerCrashed(Int32)
-  /// The parent wall-clock supervision deadline expired.
   WorkerTimeout(Int32)
-  /// The caller cancelled before/during the job.
   WorkerCancelled
-  /// The child response exceeded the bounded capture limit.
   WorkerOutputTooLarge(Int32)
 }
 
 ///|
-/// Stable, content-free diagnostic for a failed worker process.
 pub fn ProcessJobError::message(self : ProcessJobError) -> String {
   match self {
     WorkerSpawnFailed(detail) => "worker spawn failed: " + detail
@@ -171,17 +113,9 @@ pub fn ProcessJobError::message(self : ProcessJobError) -> String {
 }
 
 ///|
-/// Maximum captured stdout for one worker response (8 MiB).
 const WORKER_STDOUT_LIMIT : Int32 = 8 * 1024 * 1024
 
 ///|
-/// Run up to `concurrency` independent child processes in parallel, each
-/// receiving one `stdin_jobs[i]` payload on stdin and returning its stdout.
-///
-/// This is the synchronous seam used by the assembly root for ADR-029 native
-/// worker processes. Parent state is never shared with children; only explicit
-/// argv/env/stdin are passed. Child stdout/stderr are captured and never
-/// inherited onto the parent's channels.
 pub fn run_process_batch(
   program : String,
   args : Array[String],
@@ -261,9 +195,6 @@ pub fn run_process_batch(
 }
 
 ///|
-/// One bounded worker exchange: feed stdin, run to completion under the
-/// supervision timeout, capture stdout, and map timeouts/cancellation/crashes
-/// onto content-free outcomes.
 async fn run_one_process_job(
   program : String,
   args : Array[String],
@@ -380,7 +311,6 @@ async fn run_one_process_job(
 }
 
 ///|
-/// Bounded, content-free sanitization for process error details.
 fn sanitize_process_detail(detail : String) -> String {
   let mut out = ""
   let mut count = 0
@@ -400,7 +330,6 @@ fn sanitize_process_detail(detail : String) -> String {
 }
 
 ///|
-/// Read a captured stream, treating a missing file as "no output".
 async fn capture_file(
   path : String,
   limit : Int32,

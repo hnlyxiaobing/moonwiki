@@ -1,60 +1,10 @@
-// platform/embedding: OpenAI-compatible `/embeddings` wire mapping over the
-// synchronous `platform/local` HTTP client (platform:embedding@v1).
-//
-// Integration contract (architecture §5.4 / §8.1):
-//   * One attempt per `embed` call: this package never retries. The single
-//     exchange goes through `@local.send_http` and its classification is put
-//     into `SpiError::Provider` so `app/runner` decides whether to retry.
-//   * No silent degradation: a failure is returned as `Err`, never masked as a
-//     BM25 fallback and never reported as a hybrid index. Degrading to BM25 is
-//     an app-layer decision (task-9), so every failure stays classifiable.
-//   * Secrets: the API key only ever lives in the in-memory `Authorization`
-//     header. Error strings, `describe()` output and this package's public
-//     types never render it.
-//   * Cancellation is checked before building and before sending the request,
-//     and the transport polls it while in flight; a cancelled token yields
-//     `SpiError::Cancelled`.
-//
-// Request mapping rules (tested in `embedding_wbtest.mbt`):
-//   * `POST {base_url}/embeddings` with surrounding slashes normalised.
-//   * `{ "model": batch.model(), "input": [item.content()...] }`; `input` is
-//     an array even for a single item, in batch order.
-//   * `"dimensions": batch.dimensions()` is sent only when the batch carries
-//     it AND `config.supports_dimensions` is true.
-//
-// Response mapping rules (frozen and tested):
-//   * `data` must be an array whose length equals the batch item count; any
-//     other length is a protocol violation → `fatal_protocol`.
-//   * Every element must carry an `embedding` number array and may carry an
-//     integer `index`; a missing `index` falls back to the array position.
-//   * The indices must be a permutation of `0..count-1`; elements are sorted
-//     by `index` before becoming vectors.
-//   * All vectors must have the same non-zero length and, when `dimensions`
-//     was sent, that length must equal the requested value; violations are
-//     `SpiError::DimensionMismatch` (count mismatches are `fatal_protocol`).
-//   * `usage.prompt_tokens` / `usage.total_tokens` become `Usage` with
-//     `output_tokens = total - prompt`; a missing/inconsistent usage yields
-//     `usage_estimated = true` with conservative counts.
-
 ///|
-/// A decoded response element: the provider-assigned index plus the raw values.
 priv struct RawVector {
   index : Int32
   values : Array[Double]
 }
 
 ///|
-/// The concrete OpenAI-compatible embeddings adapter.
-///
-/// `transport` is the private single-attempt seam. Production builds it from
-/// [`@local.send_http`] exactly once per call; whitebox tests inject a fake
-/// returning `HttpResponse::make(...)` / `Err(HttpError::...)`. The seam is
-/// deliberately private so it can never widen the public SPI surface.
-///
-/// The seam signature is the shared provider transport shape
-/// `(NetworkConfig, HttpRequest, cancellation probe) -> Result`; the network
-/// configuration is passed on every call and the cancellation probe reaches
-/// `send_http` so the exchange can be cancelled in flight.
 struct EmbeddingProviderImpl {
   config : EmbeddingConfig
   transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
@@ -64,11 +14,6 @@ struct EmbeddingProviderImpl {
 }
 
 ///|
-/// Build the production adapter: one synchronous exchange per `embed` through
-/// `@local.send_http` with the configured `NetworkConfig`.
-///
-/// The configuration is validated here; expected failures are `Result`, never a
-/// panic. No network I/O happens during construction.
 pub fn EmbeddingProviderImpl::new(
   config : EmbeddingConfig,
 ) -> Result[EmbeddingProviderImpl, @spi.SpiError] {
@@ -82,11 +27,6 @@ pub fn EmbeddingProviderImpl::new(
 }
 
 ///|
-/// Build an adapter with an injected transport.
-///
-/// Whitebox-test-only seam: it lets L0 tests exercise the full wire mapping
-/// offline (no socket, no event loop) without touching `send_http`. It is
-/// intentionally not public and does not appear in the generated `.mbti`.
 fn EmbeddingProviderImpl::new_with_transport(
   config : EmbeddingConfig,
   transport : (@local.NetworkConfig, @local.HttpRequest, (() -> Bool)?) -> Result[
@@ -102,7 +42,6 @@ fn EmbeddingProviderImpl::new_with_transport(
 }
 
 ///|
-/// The declared (trusted) capabilities of this provider/model.
 pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl with fn capabilities(
   self : EmbeddingProviderImpl,
 ) -> @spi.EmbeddingCapabilities {
@@ -110,11 +49,6 @@ pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl with fn capabilities(
 }
 
 ///|
-/// Embed one batch with exactly one HTTP attempt.
-///
-/// Validation order: cancellation, empty batch, batch-size limit, dimensions
-/// limit, request build, exchange, status/JSON mapping. Expected failures use
-/// `Result`; nothing here panics or aborts.
 pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl with fn[
   T : @spi.CancellationToken,
 ] embed(self : EmbeddingProviderImpl, batch : @spi.EmbeddingBatch, cancel : T) -> Result[
@@ -125,7 +59,6 @@ pub impl @spi.EmbeddingProvider for EmbeddingProviderImpl with fn[
 }
 
 ///|
-/// The shared implementation behind `EmbeddingProvider::embed`.
 fn[T : @spi.CancellationToken] embed_batch(
   provider : EmbeddingProviderImpl,
   batch : @spi.EmbeddingBatch,
@@ -138,12 +71,9 @@ fn[T : @spi.CancellationToken] embed_batch(
   let capabilities = config.capabilities()
   let item_count = batch.item_count()
   if item_count == 0 {
-    // The frozen SPI contract: an empty batch is an explicit failure, never an
-    // empty success.
     return Err(@spi.EmptyBatch)
   }
   if item_count > capabilities.max_batch_size {
-    // Explicit error: the adapter must never truncate a batch silently.
     return Err(
       @spi.InvalidArgument(
         "embedding batch has " +
@@ -221,11 +151,6 @@ fn[T : @spi.CancellationToken] embed_batch(
 }
 
 ///|
-/// Map a failed exchange onto the adapter error channel.
-///
-/// Cancellation is `SpiError::Cancelled`; everything else keeps the frozen
-/// `<class>|<status>|<retry_after_ms>|<detail>` encoding so `app/runner` can
-/// classify it (only `retryable_*` classes may be retried).
 fn map_http_error(error : @local.HttpError) -> @spi.SpiError {
   match error {
     @local.HttpError::Cancelled => @spi.Cancelled
@@ -234,11 +159,6 @@ fn map_http_error(error : @local.HttpError) -> @spi.SpiError {
 }
 
 ///|
-/// Build the `/embeddings` URL from a validated base URL.
-///
-/// Trailing slashes are normalised so a base URL with a path prefix
-/// (`https://gateway.test/v1`) maps to `https://gateway.test/v1/embeddings` and
-/// `https://gateway.test/` maps to `https://gateway.test/embeddings`.
 fn embeddings_url(base_url : String) -> String {
   let mut base = base_url
   while base.has_suffix("/") {
@@ -248,10 +168,6 @@ fn embeddings_url(base_url : String) -> String {
 }
 
 ///|
-/// Build the request headers.
-///
-/// The API key is only inserted into the in-memory `Authorization` header;
-/// header values are never logged or embedded in errors.
 fn request_headers(config : EmbeddingConfig) -> Array[(String, String)] {
   let headers : Array[(String, String)] = [
     ("content-type", "application/json"),
@@ -265,10 +181,6 @@ fn request_headers(config : EmbeddingConfig) -> Array[(String, String)] {
 }
 
 ///|
-/// Build the OpenAI embeddings request body.
-///
-/// `input` is always an array, in batch order, and `dimensions` is only
-/// present when `send_dimensions` is true (see the module comment).
 fn request_body(batch : @spi.EmbeddingBatch, send_dimensions : Bool) -> String {
   let input : Array[@json.Json] = []
   for item in batch.items() {
@@ -287,11 +199,6 @@ fn request_body(batch : @spi.EmbeddingBatch, send_dimensions : Bool) -> String {
 }
 
 ///|
-/// A `SpiError::Provider` carrying a non-retryable protocol-classification for
-/// a 2xx response whose body could not be mapped.
-///
-/// The HTTP status is `200` because an HTTP response did exist; the detail is
-/// always a fixed, redacted summary — a provider body is never echoed.
 fn protocol_failure(detail : String) -> @spi.SpiError {
   @spi.Provider(
     @local.encode_provider_failure(@local.FatalProtocol, 200, 0, detail),
@@ -299,7 +206,6 @@ fn protocol_failure(detail : String) -> @spi.SpiError {
 }
 
 ///|
-/// Map a successful HTTP response body onto `EmbeddingResponse`.
 fn parse_response(
   batch : @spi.EmbeddingBatch,
   body : String,
@@ -440,12 +346,6 @@ fn parse_response(
 }
 
 ///|
-/// Validate that every vector has the same non-zero length and, when the
-/// request carried `dimensions`, that the provider honoured it.
-///
-/// Returns the single known dimension on success; failures are
-/// `SpiError::DimensionMismatch` (explicitly not a protocol error: vectors of
-/// inconsistent width are a dimension problem).
 fn validate_vector_dimensions(
   raws : Array[RawVector],
   sent_dimensions : Int32?,
@@ -477,7 +377,6 @@ fn validate_vector_dimensions(
   }
   let actual = match dimension {
     Some(dimension) => dimension
-    // Unreachable: the batch is non-empty, so `raws` is non-empty as well.
     None =>
       return Err(
         protocol_failure("embeddings response contains no embedding vectors"),
@@ -501,12 +400,6 @@ fn validate_vector_dimensions(
 }
 
 ///|
-/// Decode the optional token usage.
-///
-/// Missing or inconsistent counts are conservative: the affected values fall
-/// back to `0` / `prompt_tokens` and the response is marked `usage_estimated`.
-/// A provider may omit `usage` entirely (common for local gateways), in which
-/// case all counts are estimated.
 fn parse_usage(
   root : Map[String, @json.Json],
 ) -> Result[(@spi.Usage, Bool), @spi.SpiError] {
@@ -538,8 +431,6 @@ fn parse_usage(
         }
       }
       if total_tokens < input_tokens {
-        // An inconsistent provider total is not trusted; report the estimated
-        // floor instead of a negative output count.
         total_tokens = input_tokens
         estimated = true
       }
@@ -559,14 +450,9 @@ fn parse_usage(
 }
 
 ///|
-/// Decode a JSON number as a non-negative `Int32`.
-///
-/// Returns `None` for a non-number, a non-integral value, a negative value or
-/// an out-of-range value (never truncates silently).
 fn json_non_negative_int(value : @json.Json) -> Int32? {
   match value {
     @json.Json::Number(number, ..) => {
-      // NaN is not equal to itself; infinity fails the range check.
       if number != number || number < 0.0 || number > 2147483647.0 {
         return None
       }

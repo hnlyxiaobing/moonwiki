@@ -1,30 +1,4 @@
-// Wire mapping between the frozen `api:spi` DTOs and Ollama's `/api/chat`
-// JSON protocol, plus the shared provider-failure classification.
-//
-// Everything here is pure: no I/O, no clock, no randomness. Expected failures
-// are `Result` values carrying a redacted `SpiError::Provider` encoding; request
-// headers, credentials and response bodies are never echoed into an error.
-//
-// Wire mapping (frozen by task-5 / product spec 10.3):
-//   request  { model, messages: [{role, content}], stream: false,
-//              options: {temperature?, num_predict?}, format?: "json" }
-//   response message.content -> text
-//            done_reason stop -> Stop, length -> Length, other -> Other(raw),
-//            missing -> Stop iff `done` is true (otherwise Other("incomplete"))
-//            prompt_eval_count / eval_count -> Usage (total = sum);
-//            a missing count sets usage_estimated = true
-//
-// `revision`, `language` and `request_id` never go on the wire: Ollama has no
-// concept of a model revision, a response language or a request id, and they
-// stay in the `ModelRequest` for fingerprinting / Recording-Replay only.
-
 ///|
-/// Build the JSON request body for one `/api/chat` call.
-///
-/// The body is deterministic for a given request (no clock/UUID) and uses the
-/// stdlib JSON encoder, so arbitrary message content is escaped exactly once.
-/// `options` is always present (possibly empty); `format` is `"json"` exactly
-/// when the request carries a schema (Ollama's structured-output mode).
 fn chat_request_body(model : String, request : @spi.ModelRequest) -> String {
   let messages : Array[@json.Json] = []
   for message in request.messages() {
@@ -57,10 +31,6 @@ fn chat_request_body(model : String, request : @spi.ModelRequest) -> String {
 }
 
 ///|
-/// Pick the model name that goes on the wire.
-///
-/// The request model always wins; `default_model` is only a defensive fallback
-/// for a request that carries no model (validated `ModelRequest`s reject that).
 fn request_model(
   default_model : String?,
   request : @spi.ModelRequest,
@@ -80,12 +50,6 @@ fn request_model(
 }
 
 ///|
-/// Parse one successful `/api/chat` response body into a `ModelResponse`.
-///
-/// `status` is the HTTP status used in the protocol-failure encoding (always
-/// 2xx here, because non-2xx responses are classified by [`http_status_failure`]
-/// before parsing). A malformed body or a missing/wrongly typed required field
-/// is `fatal_protocol`, never a fabricated empty response.
 fn parse_chat_response(
   status : Int32,
   body : String,
@@ -124,7 +88,6 @@ fn parse_chat_response(
 }
 
 ///|
-/// Map `done_reason` / `done` onto the frozen `FinishReason`.
 fn finish_reason_of(
   object : Map[String, @json.Json],
 ) -> Result[@spi.FinishReason, String] {
@@ -149,11 +112,6 @@ fn finish_reason_of(
 }
 
 ///|
-/// Map `prompt_eval_count` / `eval_count` onto `Usage`.
-///
-/// Both counts present -> exact usage. Either count missing -> the present one
-/// is used, the missing one counts as 0 and `usage_estimated` is true. A
-/// present count that is not a non-negative integer is a protocol failure.
 fn usage_of(
   object : Map[String, @json.Json],
 ) -> Result[(@spi.Usage, Bool), String] {
@@ -181,7 +139,6 @@ fn usage_of(
 }
 
 ///|
-/// Read one optional non-negative integer token count.
 fn optional_token_count(
   object : Map[String, @json.Json],
   key : String,
@@ -201,10 +158,6 @@ fn optional_token_count(
 }
 
 ///|
-/// Classify a non-2xx HTTP response into the frozen provider-failure encoding.
-///
-/// Detail is a fixed redacted summary: the response body and headers are never
-/// echoed (they may contain prompt text, model output or a gateway token).
 fn http_status_failure(response : @local.HttpResponse) -> @spi.SpiError {
   let status = response.status()
   @spi.SpiError::Provider(
@@ -218,7 +171,6 @@ fn http_status_failure(response : @local.HttpResponse) -> @spi.SpiError {
 }
 
 ///|
-/// Encode a malformed/incomplete successful response body as `fatal_protocol`.
 fn protocol_failure(status : Int32, detail : String) -> @spi.SpiError {
   @spi.SpiError::Provider(
     @local.encode_provider_failure(@local.FatalProtocol, status, 0, detail),
@@ -226,10 +178,6 @@ fn protocol_failure(status : Int32, detail : String) -> @spi.SpiError {
 }
 
 ///|
-/// Map a transport/config error onto the SPI error.
-///
-/// Cancellation is the only error that is not a provider failure: it must stay
-/// distinguishable so the runner releases its budget instead of retrying.
 fn map_http_error(error : @local.HttpError) -> @spi.SpiError {
   match error {
     @local.HttpError::Cancelled => @spi.SpiError::Cancelled

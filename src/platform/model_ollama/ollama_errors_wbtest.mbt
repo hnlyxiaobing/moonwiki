@@ -1,7 +1,3 @@
-// L0 offline tests for the Ollama adapter's failure classification, redaction,
-// cancellation and single-attempt behavior. No socket is opened: the scripted
-// transport in `test_support_wbtest.mbt` is the only exchange implementation.
-
 ///|
 fn status_response(
   status : Int32,
@@ -31,7 +27,6 @@ test "retryable statuses are encoded with the frozen class tokens" {
       message.has_prefix(expected_prefix),
       msg="status " + status.to_string() + " prefix, got: " + message,
     )
-    // Exactly one attempt: the adapter never retries.
     assert_eq(fake.calls[0], 1)
   }
 }
@@ -85,7 +80,6 @@ test "a 404 model-not-found failure is a fatal request failure" {
     message.has_prefix("fatal_request|404|0|"),
     msg="model not found, got: " + message,
   )
-  // The server body is never echoed (it may quote the model name or prompt).
   assert_true(!message.contains("llama3.2"), msg="body text is not echoed")
 }
 
@@ -119,26 +113,11 @@ test "malformed JSON is a fatal protocol failure carrying the status" {
 ///|
 test "structurally invalid responses are fatal protocol failures" {
   let bodies : Array[String] = [
-    // not a JSON object
-    "[]",
-    // no message object
-     "{\"done\":true}",
-    // message without content
-     "{\"message\":{\"role\":\"assistant\"},\"done\":true}",
-    // content is not a string
-     "{\"message\":{\"content\":42},\"done\":true}",
-    // done_reason is not a string
-     "{\"message\":{\"content\":\"x\"},\"done_reason\":7}",
-    // done is not a boolean when done_reason is absent
-     "{\"message\":{\"content\":\"x\"},\"done\":\"yes\"}",
-    // neither done_reason nor done
-     "{\"message\":{\"content\":\"x\"}}",
-    // token count is not a number
-     "{\"message\":{\"content\":\"x\"},\"done\":true,\"prompt_eval_count\":\"12\"}",
-    // token count is not an integer
-     "{\"message\":{\"content\":\"x\"},\"done\":true,\"eval_count\":1.5}",
-    // token count is negative
-     "{\"message\":{\"content\":\"x\"},\"done\":true,\"eval_count\":-1}",
+    "[]", "{\"done\":true}", "{\"message\":{\"role\":\"assistant\"},\"done\":true}",
+    "{\"message\":{\"content\":42},\"done\":true}", "{\"message\":{\"content\":\"x\"},\"done_reason\":7}",
+    "{\"message\":{\"content\":\"x\"},\"done\":\"yes\"}", "{\"message\":{\"content\":\"x\"}}",
+    "{\"message\":{\"content\":\"x\"},\"done\":true,\"prompt_eval_count\":\"12\"}",
+    "{\"message\":{\"content\":\"x\"},\"done\":true,\"eval_count\":1.5}", "{\"message\":{\"content\":\"x\"},\"done\":true,\"eval_count\":-1}",
   ]
   for body in bodies {
     let fake = FakeTransport::responding(ok_response(body))
@@ -204,10 +183,6 @@ test "a successful exchange is attempted exactly once" {
   assert_eq(fake.calls[0], 1)
   assert_eq(fake.requests.length(), 1)
 }
-
-// ---------------------------------------------------------------------------
-// Credential handling
-// ---------------------------------------------------------------------------
 
 ///|
 test "bearer auth is injected in memory and never leaks" {

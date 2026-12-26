@@ -1,12 +1,4 @@
-// Whitebox L0 tests for remote configuration, failure classification, cache
-// path derivation and askpass semantics.
-//
-// Offline only: no socket is opened and no git child is spawned in this file.
-// The real-git transport evidence lives in `remote_real_wbtest.mbt`; the
-// scripted-runner flows live in `remote_runner_wbtest.mbt`.
-
 ///|
-/// Unwrap a `Result` fixture, aborting with the error message on failure.
 fn wconfig_ok(
   result : Result[RemoteGitConfig, @spi.SpiError],
 ) -> RemoteGitConfig {
@@ -17,7 +9,6 @@ fn wconfig_ok(
 }
 
 ///|
-/// Unwrap a credential fixture.
 fn wcredential_ok(
   result : Result[RemoteCredential, @spi.SpiError],
 ) -> RemoteCredential {
@@ -28,7 +19,6 @@ fn wcredential_ok(
 }
 
 ///|
-/// Unwrap a cache path fixture.
 fn wcache_path(result : Result[String, @spi.SpiError]) -> String {
   match result {
     Ok(path) => path
@@ -113,8 +103,6 @@ test "remote credential accepts token text and never echoes a rejected secret" {
     Ok(_) => abort("empty secret must be rejected")
     Err(e) => assert_true(e.message().contains("secret"), msg=e.message())
   }
-  // A secret containing shell/quoting characters is rejected by class, and the
-  // rejected value itself is never echoed in the error.
   match RemoteCredential::make("user", "bad secret with spaces") {
     Ok(_) => abort("unsafe secret must be rejected")
     Err(e) => {
@@ -140,7 +128,6 @@ test "remote cache path is deterministic, sanitized and rooted" {
   assert_true(first.contains("repo-g"), msg=first)
   let other = wcache_path(remote_cache_path("C:/cache/moonwiki", url + "x"))
   assert_true(other != first, msg="different urls map to different caches")
-  // Trailing separators in the root are normalized, not duplicated.
   let trailing = wcache_path(remote_cache_path("C:/cache/moonwiki/", url))
   assert_true(trailing == first, msg=trailing)
 }
@@ -300,8 +287,6 @@ test "environment policy validation rejects malformed prefixes and overrides" {
     Err(e) => abort("override fixture: " + e.message())
   }
   assert_true(extended.overrides().length() == 3, msg="two overrides appended")
-  // A case-insensitive duplicate name replaces the old value instead of
-  // producing two environment entries with the same name.
   let replaced = match extended.with_overrides(["git_terminal_prompt=1"]) {
     Ok(p) => p
     Err(e) => abort("replace fixture: " + e.message())

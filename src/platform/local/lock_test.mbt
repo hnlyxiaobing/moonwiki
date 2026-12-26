@@ -1,5 +1,3 @@
-// Blackbox L0 tests for platform:local workspace locking.
-
 ///|
 async fn acquire_or_fail(path : String) -> @local.WorkspaceLock {
   match @local.WorkspaceLock::acquire(path) {
@@ -48,10 +46,6 @@ async test "workspace lock release is idempotent" {
 
 ///|
 async test "workspace lock mutual exclusion comes from the OS handle" {
-  // Two independent opens of the same lock file: with no in-process registry,
-  // this only passes when the OS advisory lock itself rejects the second
-  // handle. Cross-process exclusion uses the same OS primitive but is tracked
-  // as unverified at L0 (report.md §5).
   let dir = temp_dir("moonwiki-lock-handles-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/workspace.lock"
@@ -101,15 +95,6 @@ async test "workspace lock reports a missing parent directory" {
     Err(e) => assert_true(e is @local.Io(_), msg=e.message())
   }
 }
-// ---------------------------------------------------------------------------
-// Task-6: no-TTL / concurrency matrix (architecture section 7.2 / 9.3)
-// ---------------------------------------------------------------------------
-//
-// The lock contract has no age, TTL or heartbeat: an active writer is never
-// stolen because a wall-clock threshold passed, and a stale lock file left by a
-// crashed process is not authoritative (the OS handle is). Cross-process
-// exclusion uses the same OS primitive but a real second process is left
-// `unverified` here (no real process kill is authorised for the offline gate).
 
 ///|
 async test "a held workspace lock is never expired by time or by retries" {
@@ -117,8 +102,6 @@ async test "a held workspace lock is never expired by time or by retries" {
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/workspace.lock"
   let lock = acquire_or_fail(path)
-  // Many fresh handles and event-loop turns: every attempt must see Busy. A
-  // TTL/age-based implementation would eventually let one through.
   let mut attempt = 0
   while attempt < 16 {
     match @local.WorkspaceLock::acquire(path) {
@@ -141,8 +124,6 @@ async test "lock ownership comes from the OS handle, not the lock file content" 
   let dir = temp_dir("moonwiki-lock-content-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   let path = dir + "/workspace.lock"
-  // A stale lock file with PID/age-looking content must not be interpreted as
-  // ownership (or as an expired lock): only the OS handle counts.
   @fs.write_text(
     path,
     "pid=4242\nacquired_at=0\nttl_ms=1\n",
@@ -159,7 +140,6 @@ async test "lock ownership comes from the OS handle, not the lock file content" 
     Err(e) => assert_true(e is @local.Busy(_), msg=e.message())
   }
   lock.release()
-  // The file content is irrelevant to the handle-based protocol.
   let reacquired = acquire_or_fail(path)
   reacquired.release()
 }

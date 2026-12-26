@@ -1,7 +1,3 @@
-// Whitebox L0 tests for OpenAI-compatible reasoning parameter builders and
-// the non-SPI reasoning_tokens diagnostic callback (ADR-043). All transports
-// are in-memory fakes; no socket or environment access happens here.
-
 ///|
 fn body_with_reasoning(completion : Int32, details : String?) -> String {
   let base = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":" +

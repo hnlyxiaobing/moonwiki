@@ -1,88 +1,23 @@
-// platform/local: durable three-phase publish transaction with crash recovery.
-//
-// Architecture section 7.2 protocol:
-//
-//   1. stage every artifact into a sibling staging tree (never the target);
-//   2. back up the previous content of every existing target;
-//   3. append `prepared` (target list + digests + previous digests) to the
-//      journal, then `committed` (the durability point);
-//   4. rename staged files onto their targets, artifacts first and the
-//      `state.json` target LAST, verifying every digest;
-//   5. append `done`, then remove staging/backup/journal.
-//
-// The journal is the recovery authority. `recover_root` (and every `begin`)
-// inspects it before any new write:
-//
-//   * no journal / last record is `prepared` (or earlier) -> the transaction
-//     never reached `committed`, so it is rolled back: staging and backups are
-//     discarded and the previous version stays complete and untouched;
-//   * last record is `committed` -> the work is rolled forward: every target is
-//     either already at its expected digest or is applied from staging, with the
-//     state target applied last. If a target cannot be completed, the previous
-//     content is restored from the backups;
-//   * last record is `done` -> only cleanup was interrupted; leftovers are
-//     removed;
-//   * a target whose content is neither the expected new digest nor its
-//     previous digest (external interference, missing backup) -> the workspace
-//     reports `FullRebuildRequired` and the scene is preserved for diagnosis.
-//
-// Explicit limits (architecture section 7.2):
-//   * this is not a multi-file atomic replace; readers outside the workspace
-//     lock may briefly see a mix of old and new files;
-//   * the guarantee is "no half file, recoverable, eventually self-consistent";
-//   * file writes use `sync = Full`, but the async fs API exposes no directory
-//     fsync, so rename-metadata durability against power loss is `unverified`
-//     (process-kill safety, modelled by the injected crash points, is tested);
-//   * targets, staging, backups and the journal live on the same filesystem and
-//     pre-existing symlinks/reparse points on the target path are rejected, not
-//     followed;
-//   * a cross-device move is never attempted (staging is a sibling of targets).
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 ///|
-/// Errors returned by the durable publish transaction.
-///
-/// Every expected failure is a `Result`; the transaction never panics and never
-/// leaves a partially written target: it either rolls back to the previous
-/// version or reports [`TxnError::FullRebuildRequired`] with the scene
-/// preserved.
 #derive(Eq, Debug)
 pub enum TxnError {
-  /// An OS-level failure; carries the platform error text.
   Io(String)
-  /// The workspace is locked by another writer (or the lock file is unusable).
   Locked(String)
-  /// The run id is empty, too long or contains control characters.
   InvalidRunId(String)
-  /// A staged relative target was rejected by the portable path normalizer.
   InvalidTarget(String)
-  /// The same relative target was staged twice.
   DuplicateTarget(String)
-  /// The staged content violates the artifact contract (for example CRLF).
   InvalidContent(String)
-  /// The commit did not name a staged file as its state target.
   MissingStateTarget(String)
-  /// The target path crosses a symlink/reparse point, or is a directory.
   UnsafeTarget(String)
-  /// The on-disk journal is corrupt or internally inconsistent.
   CorruptJournal(String)
-  /// A target digest does not match the journal; the transaction was rolled back.
   HashMismatch(String)
-  /// Recovery cannot determine a consistent version; the scene is preserved.
   FullRebuildRequired(String)
-  /// The transaction was already finished (committed, rolled back or crashed).
   Closed(String)
-  /// A deterministic test fault was injected (never produced in production).
   InjectedFault(String)
-  /// A deterministic test crash was injected at a named phase (never in production).
   SimulatedCrash(String)
 }
 
 ///|
-/// Render a stable, human-readable diagnostic for the error.
 pub fn TxnError::message(self : TxnError) -> String {
   match self {
     Io(detail) => "publish transaction IO error: " + detail
@@ -103,60 +38,27 @@ pub fn TxnError::message(self : TxnError) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic failure/crash injection (offline tests only)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Deterministic failure/crash injection points for the offline recovery tests.
-///
-/// Production callers must use [`TxnFault::NoFault`]. Variants prefixed with
-/// `Fail` return an error after performing the documented rollback. Variants
-/// prefixed with `Crash` model an abrupt process death: the workspace lock is
-/// released (as the OS does on process exit) with no cleanup, leaving the
-/// journal/staging/backup exactly as a killed process would, so the recovery
-/// path is exercised deterministically without killing a real process.
 #derive(Eq, Debug)
 pub(all) enum TxnFault {
-  /// No injected failure (production).
   NoFault
-  /// The first staging write fails (models a full disk).
   FailStageWrite
-  /// A recovery-backup write fails.
   FailBackupWrite
-  /// Writing the `prepared` journal record fails.
   FailJournalPrepared
-  /// Writing the `committed` journal record fails.
   FailJournalCommitted
-  /// Applying the target at this 0-based position (artifacts first, state last) fails.
   FailApplyRename(Int32)
-  /// Applying the state target fails.
   FailStateRename
-  /// Process dies while staging the first artifact.
   CrashDuringStaging
-  /// Process dies right after the target at this 0-based stage position was staged.
   CrashAfterStage(Int32)
-  /// Process dies right after the `prepared` journal record.
   CrashAfterPrepared
-  /// Process dies right after the `committed` journal record.
   CrashAfterCommitted
-  /// Process dies after the target at this 0-based position was applied.
   CrashAfterApply(Int32)
-  /// Process dies after all artifacts were applied but before the state rename.
   CrashBeforeStateRename
-  /// Process dies after all renames and verification but before the `done` record.
   CrashBeforeDone
-  /// Process dies after the `done` record but before staging/backup cleanup.
   CrashDuringCleanup
 }
 
 ///|
-/// Every injectable fault point, in documentation order.
-///
-/// Offline recovery tests iterate this list (and the `NoFault` identity) so a
-/// newly added injection point cannot silently be forgotten, and the enum stays
-/// constructible inside the package even though production only passes
-/// `NoFault`.
 pub fn TxnFault::all() -> Array[TxnFault] {
   [
     NoFault,
@@ -180,68 +82,39 @@ pub fn TxnFault::all() -> Array[TxnFault] {
   ]
 }
 
-// ---------------------------------------------------------------------------
-// Reports
-// ---------------------------------------------------------------------------
-
 ///|
-/// How a successful commit finished.
 #derive(Eq, Debug)
 pub(all) enum CommitOutcome {
-  /// The journal reached `done` and staging/backups were removed.
   Completed
-  /// The publish is committed and consistent, but cleanup could not finish;
-  /// the next `begin`/`recover_root` removes the leftovers.
   CleanupDeferred
 }
 
 ///|
-/// Result of one successful publish.
 pub(all) struct CommitReport {
-  /// Whether cleanup finished immediately.
   outcome : CommitOutcome
-  /// The run this publish belongs to.
   run_id : String
-  /// Number of published targets (artifacts + manifest/report + state).
   target_count : Int32
-  /// The state target, always applied last.
   state_relative : String
 }
 
 ///|
-/// Outcome of a recovery pass.
 #derive(Eq, Debug)
 pub(all) enum RecoveryOutcome {
-  /// No transaction leftovers were present.
   Clean
-  /// An uncommitted transaction was discarded; the previous version is intact.
   RolledBack
-  /// A committed transaction was completed; the new version is consistent.
   Completed
-  /// A committed transaction could not be completed; the previous version was restored.
   Restored
-  /// No consistent version can be established; the scene was preserved and the
-  /// caller must regenerate from scratch.
   FullRebuildRequired(String)
 }
 
 ///|
-/// Recovery report returned by [`recover_root`] and [`WorkspaceTxn::begin`].
 pub(all) struct RecoveryReport {
-  /// What the recovery pass did.
   outcome : RecoveryOutcome
-  /// The run id found in the journal (empty when there was none).
   run_id : String
-  /// Number of targets recorded by the interrupted transaction.
   target_count : Int32
 }
 
-// ---------------------------------------------------------------------------
-// Journal record encoding
-// ---------------------------------------------------------------------------
-
 ///|
-/// One target recorded in the `prepared` journal record.
 priv struct TxnTarget {
   relative : String
   digest : String
@@ -249,10 +122,6 @@ priv struct TxnTarget {
 }
 
 ///|
-/// Serialize the `prepared` payload: `run_id<TAB>count`, then one
-/// `relative<TAB>digest<TAB>previous_or_dash` line per target, in apply order
-/// (artifacts first, state last). The journal escapes line breaks so the whole
-/// record stays one physical line.
 fn encode_prepared(
   run_id : String,
   targets : Array[TxnTarget],
@@ -279,7 +148,6 @@ fn encode_prepared(
 }
 
 ///|
-/// Parse and validate a `prepared` payload.
 fn decode_prepared(
   payload : String,
 ) -> Result[(String, Array[TxnTarget]), TxnError] {
@@ -336,17 +204,7 @@ fn decode_prepared(
   Ok((run_id, targets))
 }
 
-// ---------------------------------------------------------------------------
-// The transaction
-// ---------------------------------------------------------------------------
-
 ///|
-/// A durable single-writer publish transaction.
-///
-/// Acquires the workspace write lock in [`WorkspaceTxn::begin`] and releases it
-/// in [`WorkspaceTxn::commit`], [`WorkspaceTxn::abort`] or at a simulated crash.
-/// Exactly one transaction may be live per workspace; a second writer fails fast
-/// with [`TxnError::Locked`] instead of interleaving writes.
 struct WorkspaceTxn {
   root : String
   run_id : String
@@ -361,16 +219,6 @@ struct WorkspaceTxn {
 }
 
 ///|
-/// Open a publish transaction for one workspace.
-///
-/// The workspace root is created when missing. The workspace lock is acquired
-/// first (a second concurrent writer gets [`TxnError::Locked`]); then any
-/// leftovers of an interrupted earlier transaction are recovered *before* this
-/// transaction may stage anything. The reported recovery outcome is available
-/// through [`WorkspaceTxn::recovery`].
-///
-/// `fault` exists only for deterministic offline tests; production callers pass
-/// [`TxnFault::NoFault`].
 pub async fn WorkspaceTxn::begin(
   root : String,
   run_id : String,
@@ -441,32 +289,26 @@ pub async fn WorkspaceTxn::begin(
 }
 
 ///|
-/// The run id of this transaction.
 pub fn WorkspaceTxn::run_id(self : WorkspaceTxn) -> String {
   self.run_id
 }
 
 ///|
-/// Number of targets staged so far.
 pub fn WorkspaceTxn::target_count(self : WorkspaceTxn) -> Int32 {
   self.targets.length()
 }
 
 ///|
-/// The recovery outcome produced by [`WorkspaceTxn::begin`] before this
-/// transaction started staging.
 pub fn WorkspaceTxn::recovery(self : WorkspaceTxn) -> RecoveryReport {
   self.recovery_report
 }
 
 ///|
-/// Whether the transaction still owns the workspace lock.
 pub fn WorkspaceTxn::is_active(self : WorkspaceTxn) -> Bool {
   self.active
 }
 
 ///|
-/// The relative paths staged so far, in stage order.
 pub fn WorkspaceTxn::staged_targets(self : WorkspaceTxn) -> Array[String] {
   let out : Array[String] = []
   for target in self.targets {
@@ -476,14 +318,6 @@ pub fn WorkspaceTxn::staged_targets(self : WorkspaceTxn) -> Array[String] {
 }
 
 ///|
-/// Stage one artifact: write it into the private staging tree.
-///
-/// The relative path is normalized by the portable path rules first (no `..`,
-/// absolute paths, drive letters, UNC paths, reserved Windows names, ...). The
-/// content must be LF-only: product artifacts are UTF-8/LF on every platform, so
-/// a CR in generated content is rejected instead of being silently emitted.
-/// Staging never touches a target; a failed stage cleans the staging tree and
-/// leaves the previous version untouched.
 pub async fn WorkspaceTxn::stage(
   self : WorkspaceTxn,
   relative : String,
@@ -551,15 +385,6 @@ pub async fn WorkspaceTxn::stage(
 }
 
 ///|
-/// Commit the transaction: back up previous targets, journal `prepared` and
-/// `committed`, apply the staged files (state last), verify every digest,
-/// journal `done`, and clean the transaction tree.
-///
-/// `state_relative` names the staged file that carries the run state; it must
-/// have been staged, and it is always renamed into place after every other
-/// target. On a failure after the durability point the transaction rolls back to
-/// the previous version using the recovery backups; if that is impossible it
-/// reports [`TxnError::FullRebuildRequired`] and preserves the scene.
 pub async fn WorkspaceTxn::commit(
   self : WorkspaceTxn,
   state_relative : String,
@@ -584,7 +409,6 @@ pub async fn WorkspaceTxn::commit(
     Some(target) => target
     None => return Err(MissingStateTarget(state_normalized))
   }
-  // Apply order: every artifact first (stage order), the state target last.
   let ordered : Array[TxnTarget] = []
   for target in self.targets {
     if target.relative != state_normalized {
@@ -598,7 +422,6 @@ pub async fn WorkspaceTxn::commit(
     previous.push(None)
     index = index + 1
   }
-  // Refuse to write through a symlink/reparse point before touching anything.
   for target in ordered {
     match ensure_safe_target(self.root, target.relative) {
       Ok(_) => ()
@@ -609,7 +432,6 @@ pub async fn WorkspaceTxn::commit(
       }
     }
   }
-  // Phase 1: back up the previous content of every existing target.
   index = 0
   while index < ordered.length() {
     let target = ordered[index]
@@ -644,7 +466,6 @@ pub async fn WorkspaceTxn::commit(
     }
     index = index + 1
   }
-  // Phase 2: journal `prepared`, then `committed` (the durability point).
   let journal = match Journal::open(self.journal_path) {
     Ok(journal) => journal
     Err(e) => {
@@ -688,7 +509,6 @@ pub async fn WorkspaceTxn::commit(
     crash(self)
     return Err(SimulatedCrash("crash after the committed journal record"))
   }
-  // Phase 3: apply staged files, state last.
   index = 0
   while index < ordered.length() {
     let target = ordered[index]
@@ -735,7 +555,6 @@ pub async fn WorkspaceTxn::commit(
     }
     index = index + 1
   }
-  // Verify every target before declaring the publish committed.
   for target in ordered {
     let actual = match target_digest(join_path(self.root, target.relative)) {
       Ok(actual) => actual
@@ -756,8 +575,6 @@ pub async fn WorkspaceTxn::commit(
   match journal.append("done", self.run_id) {
     Ok(_) => ()
     Err(e) => {
-      // The new version is already consistent; keep the journal so the next
-      // recovery only has to clean up.
       release(self)
       return Err(Io(e.message()))
     }
@@ -781,9 +598,6 @@ pub async fn WorkspaceTxn::commit(
 }
 
 ///|
-/// Abort a transaction before commit: discard staging/backups and release the
-/// workspace lock without touching any target. Idempotent and always safe to
-/// call from an error path.
 pub async fn WorkspaceTxn::abort(self : WorkspaceTxn) -> Unit {
   if !self.active {
     return
@@ -792,17 +606,7 @@ pub async fn WorkspaceTxn::abort(self : WorkspaceTxn) -> Unit {
   release(self)
 }
 
-// ---------------------------------------------------------------------------
-// Recovery entry point
-// ---------------------------------------------------------------------------
-
 ///|
-/// Recover one workspace without starting a new transaction.
-///
-/// Acquires the workspace lock (fails with [`TxnError::Locked`] when a live
-/// writer holds it), inspects the publish journal and either rolls an
-/// uncommitted transaction back, completes a committed one, or reports
-/// [`RecoveryOutcome::FullRebuildRequired`] while preserving the scene.
 pub async fn recover_root(root : String) -> Result[RecoveryReport, TxnError] {
   let root_clean = match clean_root(root) {
     Ok(value) => value
@@ -829,12 +633,7 @@ pub async fn recover_root(root : String) -> Result[RecoveryReport, TxnError] {
   result
 }
 
-// ---------------------------------------------------------------------------
-// Internals: transaction lifecycle
-// ---------------------------------------------------------------------------
-
 ///|
-/// Release the workspace lock and mark the transaction finished.
 fn release(self : WorkspaceTxn) -> Unit {
   self.lock.release()
   self.active = false
@@ -842,16 +641,11 @@ fn release(self : WorkspaceTxn) -> Unit {
 }
 
 ///|
-/// Model an abrupt process death: release the OS lock (the OS does that on
-/// process exit) but leave the journal/staging/backup untouched.
 fn crash(self : WorkspaceTxn) -> Unit {
   release(self)
 }
 
 ///|
-/// Remove staging, backups, journal and stale journal temp files. Best effort:
-/// returns whether everything could be removed so the caller can report a
-/// deferred cleanup instead of a data-loss error.
 async fn WorkspaceTxn::cleanup(self : WorkspaceTxn) -> Bool {
   let mut ok = true
   if !remove_tree(self.staging_dir) {
@@ -870,11 +664,6 @@ async fn WorkspaceTxn::cleanup(self : WorkspaceTxn) -> Bool {
 }
 
 ///|
-/// Roll back after a failure that happened after the `committed` durability
-/// point: restore every already-applied target from its recovery backup (or
-/// remove it when it did not exist before), then clean the transaction tree.
-/// On failure the scene is preserved and [`TxnError::FullRebuildRequired`] is
-/// reported.
 async fn WorkspaceTxn::rollback_after_apply_failure(
   self : WorkspaceTxn,
   ordered : Array[TxnTarget],
@@ -899,12 +688,7 @@ async fn WorkspaceTxn::rollback_after_apply_failure(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Internals: recovery
-// ---------------------------------------------------------------------------
-
 ///|
-/// Recover one locked workspace: inspect the journal and act on its last record.
 async fn recover_locked(
   root : String,
   txn_dir : String,
@@ -982,7 +766,6 @@ async fn recover_locked(
 }
 
 ///|
-/// Discard an uncommitted transaction and report the rollback.
 async fn finish_rolled_back(
   staging_dir : String,
   backup_dir : String,
@@ -996,7 +779,6 @@ async fn finish_rolled_back(
 }
 
 ///|
-/// Complete a `committed` transaction from staging and its recovery backups.
 async fn roll_forward(
   root : String,
   staging_dir : String,
@@ -1063,9 +845,6 @@ async fn roll_forward(
 }
 
 ///|
-/// Try to roll a committed transaction forward: every target must already be at
-/// its expected digest, or be applied from staging. Returns `Some(reason)` when
-/// the committed set cannot be completed.
 async fn try_complete_targets(
   root : String,
   staging_dir : String,
@@ -1124,12 +903,6 @@ async fn try_complete_targets(
 }
 
 ///|
-/// Restore the previous content of every target touched by the interrupted
-/// transaction. A target that still holds its previous content is left alone;
-/// anything else is restored from the recovery backup (or removed when it did
-/// not exist before). This also covers tampered content that no longer equals
-/// the digest the transaction itself staged. Returns `Some(reason)` when a
-/// consistent previous version cannot be established.
 async fn restore_previous_targets(
   root : String,
   backup_dir : String,
@@ -1206,7 +979,6 @@ async fn restore_previous_targets(
 }
 
 ///|
-/// Restore one target from its recovery backup and verify the restored digest.
 async fn restore_one_target(
   target_path : String,
   backup_dir : String,
@@ -1240,13 +1012,7 @@ async fn restore_one_target(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Internals: paths and IO
-// ---------------------------------------------------------------------------
-
 ///|
-/// Reject a target path that crosses an existing symlink/reparse point or names
-/// an existing directory; missing path components are created fresh by commit.
 async fn ensure_safe_target(
   root : String,
   relative : String,
@@ -1294,34 +1060,28 @@ async fn ensure_safe_target(
 }
 
 ///|
-/// Whether two absolute path strings name the same location (case-insensitive on
-/// Windows, after separator normalization).
 fn same_path(left : String, right : String) -> Bool {
   same_path_impl(normalized_separators(left), normalized_separators(right))
 }
 
 ///|
-/// Fold backslashes to forward slashes (realpath may return either form).
 fn normalized_separators(path : String) -> String {
   path.replace_all(old="\\", new="/")
 }
 
 ///|
-/// Windows path comparison is case-insensitive.
 #cfg(platform="windows")
 fn same_path_impl(left : String, right : String) -> Bool {
   left.equal_ignore_ascii_case(right)
 }
 
 ///|
-/// POSIX path comparison is case-sensitive.
 #cfg(not(platform="windows"))
 fn same_path_impl(left : String, right : String) -> Bool {
   left == right
 }
 
 ///|
-/// Read a target's bytes, rejecting symlinks and directories.
 async fn read_target_bytes(path : String) -> Result[Bytes?, TxnError] {
   let exists = @fs.exists(path) catch { err => return Err(Io(err.to_string())) }
   if !exists {
@@ -1344,7 +1104,6 @@ async fn read_target_bytes(path : String) -> Result[Bytes?, TxnError] {
 }
 
 ///|
-/// Digest of a file, or `None` when it does not exist.
 async fn target_digest_or_absent(path : String) -> Result[String?, TxnError] {
   let exists = @fs.exists(path) catch { err => return Err(Io(err.to_string())) }
   if !exists {
@@ -1358,7 +1117,6 @@ async fn target_digest_or_absent(path : String) -> Result[String?, TxnError] {
 }
 
 ///|
-/// Digest a file that must exist.
 async fn target_digest(path : String) -> Result[String, TxnError] {
   match target_digest_or_absent(path) {
     Ok(Some(digest)) => Ok(digest)
@@ -1368,7 +1126,6 @@ async fn target_digest(path : String) -> Result[String, TxnError] {
 }
 
 ///|
-/// Read a file's raw bytes.
 async fn read_file_bytes(path : String) -> Result[Bytes, TxnError] {
   let bytes = @fs.read_binary(path) catch {
     err => return Err(Io(err.to_string()))
@@ -1377,7 +1134,6 @@ async fn read_file_bytes(path : String) -> Result[Bytes, TxnError] {
 }
 
 ///|
-/// Write bytes with a full sync, creating parent directories first.
 async fn write_bytes_synced(
   path : String,
   bytes : Bytes,
@@ -1393,7 +1149,6 @@ async fn write_bytes_synced(
 }
 
 ///|
-/// Create a directory (and its parents); an existing directory is not an error.
 async fn make_dir(path : String) -> Result[Unit, TxnError] {
   @fs.mkdir(path, recursive=true, allow_existing=true) catch {
     err => return Err(Io(err.to_string()))
@@ -1402,7 +1157,6 @@ async fn make_dir(path : String) -> Result[Unit, TxnError] {
 }
 
 ///|
-/// Create the parent directory of a file path.
 async fn make_parent_dir(path : String) -> Result[Unit, TxnError] {
   match parent_of(path) {
     Some(parent) => make_dir(parent)
@@ -1411,7 +1165,6 @@ async fn make_parent_dir(path : String) -> Result[Unit, TxnError] {
 }
 
 ///|
-/// Remove a file if present; returns whether the removal finished.
 async fn remove_file(path : String) -> Bool {
   @fs.remove(path, allow_missing=true) catch {
     _ => return false
@@ -1420,7 +1173,6 @@ async fn remove_file(path : String) -> Bool {
 }
 
 ///|
-/// Remove a directory tree if present; returns whether the removal finished.
 async fn remove_tree(path : String) -> Bool {
   @fs.remove(path, recursive=true, allow_missing=true) catch {
     _ => return false
@@ -1429,7 +1181,6 @@ async fn remove_tree(path : String) -> Bool {
 }
 
 ///|
-/// Join an absolute directory with a relative path, tolerating a drive/root.
 fn join_path(base : String, relative : String) -> String {
   if base.has_suffix("/") || base.has_suffix("\\") {
     base + relative
@@ -1439,7 +1190,6 @@ fn join_path(base : String, relative : String) -> String {
 }
 
 ///|
-/// The parent directory of a forward-slash path, or `None` at the root.
 fn parent_of(path : String) -> String? {
   let mut last_separator = -1
   let mut index = 0
@@ -1457,7 +1207,6 @@ fn parent_of(path : String) -> String? {
 }
 
 ///|
-/// Split `text` on `separator` into owned strings.
 fn split_by(text : String, separator : String) -> Array[String] {
   let parts : Array[String] = []
   for part in text.split(separator) {
@@ -1467,8 +1216,6 @@ fn split_by(text : String, separator : String) -> Array[String] {
 }
 
 ///|
-/// Parse a positive decimal `Int32` count; zero, overflow and garbage are
-/// rejected.
 fn parse_positive_int(text : String) -> Int32? {
   if text.length() == 0 || text.length() > 9 {
     return None
@@ -1492,7 +1239,6 @@ fn parse_positive_int(text : String) -> Int32? {
 }
 
 ///|
-/// Whether `text` is exactly 16 lowercase hex digits (the digest wire form).
 fn is_digest(text : String) -> Bool {
   if text.length() != 16 {
     return false
@@ -1509,8 +1255,6 @@ fn is_digest(text : String) -> Bool {
 }
 
 ///|
-/// Validate a run id: 1..=128 printable non-tab characters. It is stored in the
-/// journal, so line breaks and tabs are rejected rather than escaped.
 fn is_valid_run_id(run_id : String) -> Bool {
   if run_id.length() == 0 || run_id.length() > 128 {
     return false
@@ -1525,8 +1269,6 @@ fn is_valid_run_id(run_id : String) -> Bool {
 }
 
 ///|
-/// Validate and normalize the workspace root (trusted configuration, but still
-/// rejected when empty or containing a NUL/control byte).
 fn clean_root(root : String) -> Result[String, TxnError] {
   if root.length() == 0 {
     return Err(Io("workspace root must not be empty"))

@@ -1,11 +1,3 @@
-// L0 offline tests for the Ollama adapter's request/response wire mapping and
-// endpoint normalisation. No socket is opened: the scripted transport in
-// `test_support_wbtest.mbt` is the only exchange implementation.
-
-// ---------------------------------------------------------------------------
-// Endpoint normalisation
-// ---------------------------------------------------------------------------
-
 ///|
 test "chat endpoint trims trailing slashes and appends /api/chat" {
   let cases : Array[(String, String)] = [
@@ -28,7 +20,6 @@ test "chat endpoint trims trailing slashes and appends /api/chat" {
       Err(error) => abort("unexpected failure: " + error.message())
     }
     assert_eq(fake.requests[0].url(), expected)
-    // The request origin always matches the configured base URL origin.
     assert_eq(fake.configs[0].base_url(), base_url)
   }
 }
@@ -75,10 +66,6 @@ test "provider construction rejects a bearer token with a control character" {
     Err(other) => abort("unexpected error: " + other.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Request body mapping
-// ---------------------------------------------------------------------------
 
 ///|
 test "request body maps model, messages, stream, options and format" {
@@ -162,7 +149,6 @@ test "request body omits optional fields when the request does not set them" {
     !json_field_present(body, "format"),
     msg="no format without schema",
   )
-  // revision/language/request_id must never appear on the wire.
   assert_true(
     !json_field_present(body, "revision"),
     msg="revision stays off wire",
@@ -210,10 +196,6 @@ test "the request model wins over the configured default model" {
   let body = parsed_request_body(fake.requests[0])
   assert_eq(json_string_field(body, "model"), "qwen2.5")
 }
-
-// ---------------------------------------------------------------------------
-// Response parsing
-// ---------------------------------------------------------------------------
 
 ///|
 test "response maps content, done_reason and exact token usage" {
@@ -316,10 +298,6 @@ test "capabilities come from the configuration, not a model table" {
     msg="structured output on",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Frozen SPI implementation
-// ---------------------------------------------------------------------------
 
 ///|
 fn[A : @spi.ModelProvider] spi_capabilities(

@@ -1,8 +1,4 @@
-// Shared offline fixtures for the platform/git blackbox test package.
-
 ///|
-/// One scripted command response. `expect` is a substring the recorded command
-/// line must contain (so a wrong plumbing call fails loudly).
 struct ScriptStep {
   expect : String
   stdout : String
@@ -74,7 +70,6 @@ fn join_command(command : @git.GitCommand) -> String {
 }
 
 ///|
-/// Build a scripted runner plus the recorded command lines.
 fn scripted(steps : Array[ScriptStep]) -> (@git.GitRunner, Array[String]) {
   let calls : Array[String] = []
   let cursor : Array[Int32] = [0]
@@ -144,7 +139,6 @@ fn allow_all() -> @spi.InventoryPolicy {
 }
 
 ///|
-/// A fresh, uncancelled token.
 fn token() -> @spi.FakeCancellationToken {
   @spi.FakeCancellationToken::make()
 }
@@ -162,7 +156,6 @@ fn prepare_ok(
 }
 
 ///|
-/// Collect every manifest entry in pull order (batch size 2 exercises batching).
 fn manifest_entries(stream : @spi.ManifestStream) -> Array[@spi.FileMetadata] {
   let out : Array[@spi.FileMetadata] = []
   let mut done = false
@@ -204,7 +197,6 @@ fn tree_line(
 }
 
 ///|
-/// Standard fixture tree: 3 regular blobs, 1 symlink, 1 submodule.
 fn standard_tree() -> String {
   tree_line("100644", "h-readme", "5", "README.md") +
   tree_line("100644", "h-a", "10", "src/a.mbt") +
@@ -214,7 +206,6 @@ fn standard_tree() -> String {
 }
 
 ///|
-/// Script steps for one successful prepare of the standard tree.
 fn prepare_steps(commit : String) -> Array[ScriptStep] {
   [
     step("rev-parse --verify HEAD^{commit}", commit + "\n"),
@@ -223,7 +214,6 @@ fn prepare_steps(commit : String) -> Array[ScriptStep] {
 }
 
 ///|
-/// One prepared adapter over the standard tree plus its handle and calls.
 fn prepared_fixture() -> (@git.GitCliAccess, @spi.SnapshotHandle, Array[String]) {
   let steps = prepare_steps("commit-1")
   let (access, calls) = scripted_access(steps)

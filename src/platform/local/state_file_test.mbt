@@ -1,12 +1,4 @@
-// Blackbox L0 tests for the workspace state-file persistence reader
-// (architecture sections 5.6 and 7.1/7.2).
-//
-// Every fixture uses its own system temporary directory; no network, no clock,
-// no real model. The reader never parses the schema -- that is covered by the
-// api/session state tests -- so these cases pin the byte-level contract only.
-
 ///|
-/// A state fixture path under `dir`.
 fn state_path_of(dir : String) -> String {
   dir + "/" + @local.workspace_state_relative
 }
@@ -58,7 +50,6 @@ async test "an existing state file is returned byte-identically" {
     Ok(None) => fail("the written state file was reported missing")
     Err(e) => fail("reading a valid state file failed: " + e.message())
   }
-  // A trailing separator on the root does not change the target.
   match @local.read_state_file(dir + "/") {
     Ok(Some(actual)) =>
       assert_true(actual == text, msg="root with a separator resolves the same")
@@ -145,7 +136,6 @@ async test "the state byte budget is enforced before decoding" {
     }
     Err(e) => fail("unexpected error: " + e.message())
   }
-  // A negative cap is a caller bug, reported explicitly.
   match @local.read_state_file(dir, max_bytes=-1) {
     Ok(_) => fail("a negative byte budget must be rejected")
     Err(@local.InvalidContent(detail)) =>

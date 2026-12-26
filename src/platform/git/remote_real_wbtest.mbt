@@ -1,15 +1,3 @@
-// Whitebox L1 tests for the remote path against a *real* local git remote.
-//
-// Every test uses a locally created bare repository as the remote (`file://`
-// URL), so no external network, DNS or credential service is involved while
-// the full clone / fetch / resolve / plumbing pipeline is exercised by the real
-// system git binary. Real GitHub/GitLab, proxies and custom CAs remain
-// `unverified` (they need L2 credentials/network and are out of scope here).
-
-// ---------------------------------------------------------------------------
-// Shell / command fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 #cfg(platform="windows")
 fn wshell_program() -> String {
@@ -84,10 +72,6 @@ fn wfast_command() -> (String, Array[String]) {
 fn wfast_command() -> (String, Array[String]) {
   ("/bin/sh", ["-c", "exit 0"])
 }
-
-// ---------------------------------------------------------------------------
-// Git / filesystem helpers
-// ---------------------------------------------------------------------------
 
 ///|
 fn wjoin_args(args : Array[String]) -> String {
@@ -169,7 +153,6 @@ fn wwrite(path : String, content : String) -> Unit {
 }
 
 ///|
-/// Build a `file://` URL for a native absolute path (both platforms).
 fn wfile_url(path : String) -> String {
   let unified = path.replace_all(old="\\", new="/")
   if unified.has_prefix("/") {
@@ -179,12 +162,7 @@ fn wfile_url(path : String) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Real repository fixture
-// ---------------------------------------------------------------------------
-
 ///|
-/// One work repository plus a locally served bare remote.
 struct WRepo {
   root : String
   work : String
@@ -216,7 +194,6 @@ fn WRepo::head(self : WRepo) -> String {
 }
 
 ///|
-/// Write files, commit on the current branch, push `main` and tags.
 fn WRepo::commit(
   self : WRepo,
   files : Array[(String, String)],
@@ -250,9 +227,6 @@ fn WRepo::push_branch(self : WRepo, branch : String) -> Unit {
 
 ///|
 fn WRepo::add_annotated_tag(self : WRepo, name : String) -> Unit {
-  // Annotated tags create a tag object and therefore need a committer
-  // identity. CI runners have no global git identity, so pass it explicitly
-  // instead of relying on the developer machine's configuration.
   wgit_ok([
     "-C",
     self.work,
@@ -294,10 +268,6 @@ fn WRepo::prepare_default(
     Err(e) => abort("remote prepare: " + e.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Real transport tests
-// ---------------------------------------------------------------------------
 
 ///|
 test "real file remote: clone publishes content and a second run fetches" {
@@ -342,7 +312,6 @@ test "real file remote: clone publishes content and a second run fetches" {
   }
   assert_true(second_snapshot.entry_count() == 2, msg="fetched the new file")
   assert_true(first_commit != second_commit, msg="fetch updated the ref")
-  // Cache is materialized and no private run/temp directory is left behind.
   let cache_repo = wcache_repo(repo.cache_root("main"), repo.url)
   assert_true(fs_exists(cache_repo), msg="bare cache exists")
   assert_true(
@@ -409,7 +378,6 @@ test "real file remote: a corrupt cache is quarantined and re-cloned" {
     Ok(commit) => commit
     Err(e) => abort("first commit: " + e.message())
   }
-  // Replace the cache with an empty directory: the adapter must not trust it.
   let cache_root = repo.cache_root("corrupt")
   let cache_repo = wcache_repo(cache_root, repo.url)
   fs_remove_tree(cache_repo)
@@ -498,10 +466,6 @@ test "real file remote: cache caps quarantine over-limit content" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Askpass helper execution (local child only)
-// ---------------------------------------------------------------------------
-
 ///|
 test "askpass helper answers the prompt from its environment only" {
   let root = wfresh_root("askpass")
@@ -540,8 +504,6 @@ test "askpass helper answers the prompt from its environment only" {
     }
     Err(e) => abort("helper spawn: " + e.message())
   }
-  // Without the secret in the environment the helper fails, which is exactly
-  // what git reports as an authentication failure.
   let bare_policy = git_remote_environment_policy()
   let bare_args = waskpass_prefix()
   bare_args.push(script_name)
@@ -557,10 +519,6 @@ test "askpass helper answers the prompt from its environment only" {
     Err(e) => abort("helper spawn: " + e.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Process supervision / environment hardening (local children only)
-// ---------------------------------------------------------------------------
 
 ///|
 test "a wall-clock cap terminates the child process tree" {

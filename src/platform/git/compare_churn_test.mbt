@@ -1,5 +1,3 @@
-// Blackbox L0 tests for compare / churn parsing and window handling.
-
 ///|
 fn with_two_snapshots(
   extra : Array[ScriptStep],

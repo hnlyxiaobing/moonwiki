@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the platform:local content digest.
-
 ///|
 test "content_digest is deterministic and 16 lowercase hex digits" {
   let first = @local.content_digest("hello world")

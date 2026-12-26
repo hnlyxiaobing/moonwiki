@@ -1,7 +1,3 @@
-// ADR-019 G-BULK whitebox L0 tests: bounded cache budget, batch plan split
-// and the exact batch command surface (filtered environment, repo args,
-// stdin oids, wall-clock cap).
-
 ///|
 const WBULK_OID_A : String = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -144,14 +140,12 @@ test "wbulk hex oid filter accepts canonical blob ids only" {
 
 ///|
 test "wbulk batch plan respects count, byte, size, cache and eligibility filters" {
-  // 257 tiny blobs split by the per-batch blob count (256).
   let blobs : Array[BlobRecord] = []
   let mut i = 0
   while i < 257 {
     blobs.push(wbulk_blob("f" + i.to_string(), wbulk_hex40(i + 1), 1, true))
     i = i + 1
   }
-  // Excluded entries: oversized, ineligible, non-hex and a duplicate oid.
   blobs.push(wbulk_blob("oversized.bin", wbulk_hex40(9000), 2097153, true))
   blobs.push(wbulk_blob("sku.txt", wbulk_hex40(9001), 1, false))
   blobs.push(wbulk_blob("legacy.txt", "h-legacy", 1, true))
@@ -171,7 +165,6 @@ test "wbulk batch plan respects count, byte, size, cache and eligibility filters
   assert_eq(plan[1].length(), 1)
   assert_eq(plan[0][0].oid, wbulk_hex40(1))
   assert_eq(plan[1][0].oid, wbulk_hex40(257))
-  // Byte cap: three 1.5 MiB blobs split 2 + 1 (1.5+1.5 <= 4 MiB, +1.5 > 4 MiB).
   let half = 1572864
   let big_plan_prepared = PreparedSnapshot::{
     ..prepared,
@@ -185,7 +178,6 @@ test "wbulk batch plan respects count, byte, size, cache and eligibility filters
   assert_eq(big_plan.length(), 2)
   assert_eq(big_plan[0].length(), 2)
   assert_eq(big_plan[1].length(), 1)
-  // Cached oids are not requested again.
   let (next, stored) = blob_cache_try_insert(
     prepared.cache.data[0],
     BLOB_CACHE_MAX_BYTES,
@@ -195,7 +187,6 @@ test "wbulk batch plan respects count, byte, size, cache and eligibility filters
   assert_true(stored, msg="cache insert")
   prepared.cache.data[0] = next
   let after_cache = collect_batch_plan(prepared, prepared.cache)
-  // 256 uncached blobs remain, which fit exactly in one batch.
   assert_eq(after_cache.length(), 1)
   assert_eq(after_cache[0].length(), 256)
   assert_eq(after_cache[0][0].oid, wbulk_hex40(2))

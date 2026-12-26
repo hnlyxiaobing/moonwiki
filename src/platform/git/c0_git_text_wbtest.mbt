@@ -1,11 +1,3 @@
-// ADR-019 C0 / G-HANDOFF whitebox regression against a *real* local git repo.
-//
-// The git manifest path used to map unknown extensions to an empty language,
-// which made `ChunkInput::make` reject eligible `.txt` files with
-// `EmptyLanguage` and silently drop them from the index. This fixture writes
-// 24 unknown-extension files plus known ones, commits them and checks the
-// manifest language labels and the prepare cache against the real system git.
-
 ///|
 test "C0 real git manifest maps unknown extensions to text and caches prepare" {
   let root = wfresh_root("c0-git-text")
@@ -50,11 +42,9 @@ test "C0 real git manifest maps unknown extensions to text and caches prepare" {
   assert_eq(text_entries, 24)
   assert_eq(snapshot.entry_count(), 26)
   assert_eq(access.prepared_count(), 1)
-  // Same (repo_dir, commit, subdir, policy_hash) reuses the prepared snapshot.
   let again = wlocal_prepare_ok(access, work, "", wlocal_allow_all())
   assert_eq(again.snapshot_id(), handle.snapshot_id())
   assert_eq(access.prepared_count(), 1)
-  // A different policy hash is a cache miss and prepares a new snapshot.
   let other = wlocal_prepare_ok(
     access,
     work,

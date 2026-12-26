@@ -1,8 +1,3 @@
-// Shared fixtures for the blackbox L0 test package.
-//
-// Every test uses its own system temporary directory; no test depends on the
-// developer machine's layout and no test touches the network.
-
 ///|
 async fn temp_dir(prefix : String) -> String {
   @fs.tmpdir(prefix~)

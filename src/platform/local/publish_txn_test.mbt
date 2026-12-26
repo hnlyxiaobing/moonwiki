@@ -1,7 +1,3 @@
-// Blackbox L1/L4-style offline tests for the durable publish transaction:
-// contract, deterministic disk-full/rename failures, and workspace-lock
-// contention. Crash-recovery scenarios live in `publish_txn_recovery_test.mbt`.
-
 ///|
 async test "publish transaction commits every target and cleans its private tree" {
   let dir = temp_dir("moonwiki-txn-commit-")
@@ -132,13 +128,8 @@ async test "abort discards staged work and leaves the previous version intact" {
   assert_false(tx.is_active(), msg="abort releases the transaction")
   txn_assert_old(dir)
   txn_assert_no_leftovers(dir)
-  // Abort is idempotent.
   tx.abort()
 }
-
-// ---------------------------------------------------------------------------
-// Deterministic failure injection (disk full, rename failure)
-// ---------------------------------------------------------------------------
 
 ///|
 async fn txn_assert_stage_failure_keeps_old(
@@ -214,14 +205,11 @@ async test "rename failure after a partial apply rolls every target back" {
   let dir = temp_dir("moonwiki-txn-fail-rename-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   txn_seed_old(dir)
-  // Apply order is wiki.md, report.json, wiki/page.md, then state last. Fail the
-  // second artifact rename after the first one was already applied.
   let error = txn_assert_commit_failure_keeps_old(
     dir,
     @local.FailApplyRename(1),
   )
   assert_true(error is @local.InjectedFault(_), msg=error.message())
-  // The next recovery pass finds a clean workspace and reconstructs nothing.
   let report = txn_recover_or_fail(dir)
   assert_true(
     report.outcome == @local.RecoveryOutcome::Clean,
@@ -246,7 +234,6 @@ async test "tampered staging is detected and the previous version restored" {
   txn_seed_old(dir)
   let tx = txn_begin_or_fail(dir, "run-2")
   txn_stage_generation(tx, "v2")
-  // Corrupt one staged file behind the transaction's back.
   @fs.write_text(
     txn_staging_path(dir, "wiki.md"),
     "tampered\n",
@@ -291,8 +278,6 @@ async test "a symlink/reparse point on the target path is not followed" {
   @fs.mkdir(outside, recursive=true, allow_existing=true) catch {
     err => fail("cannot create outside dir: " + err.to_string())
   }
-  // On Windows this creates an NTFS junction (no admin privilege needed); if
-  // the platform refuses, the fixture cannot run here and is skipped.
   @fs.symlink(target=outside, dir + "/wiki-link") catch {
     _ => return
   }
@@ -306,10 +291,6 @@ async test "a symlink/reparse point on the target path is not followed" {
     msg="link target must not be written",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Workspace lock contention
-// ---------------------------------------------------------------------------
 
 ///|
 async test "a second writer is refused while the first holds the workspace lock" {
@@ -326,12 +307,10 @@ async test "a second writer is refused while the first holds the workspace lock"
     Ok(_) => fail("recovery must not run while a writer holds the lock")
     Err(e) => assert_true(e is @local.Locked(_), msg=e.message())
   }
-  // The blocked writer did not interleave any content into the workspace.
   txn_assert_old(dir)
   let report = txn_commit_or_fail(first, txn_state_relative)
   inspect(report.run_id, content="run-first")
   txn_assert_new(dir, "v2")
-  // Once released, a new writer can publish the next generation.
   let second = txn_begin_or_fail(dir, "run-second")
   txn_stage_generation(second, "v1")
   let report_two = txn_commit_or_fail(second, txn_state_relative)
@@ -339,10 +318,6 @@ async test "a second writer is refused while the first holds the workspace lock"
   txn_assert_new(dir, "v1")
   txn_assert_no_leftovers(dir)
 }
-
-// ---------------------------------------------------------------------------
-// Recovery input validation
-// ---------------------------------------------------------------------------
 
 ///|
 async test "recovery discards a stale staging tree without a journal" {

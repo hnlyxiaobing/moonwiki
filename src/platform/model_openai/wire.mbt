@@ -1,33 +1,9 @@
-// platform/model_openai: OpenAI-compatible Chat Completions wire mapping.
-//
-// This file is pure protocol translation: it builds the request JSON body and
-// decodes a successful response JSON body. It never performs I/O, never reads a
-// credential and never retries. Only `choices[0].message.content` (or
-// `tool_calls` when the content is JSON null) is consumed; prompt assembly,
-// JSON-schema semantic validation and cache fingerprinting belong to the upper
-// layers.
-//
-// Wire privacy: an error string contains only fixed redacted descriptions. It
-// never includes an API key, an `Authorization` header, request headers, the
-// request URL, a response body excerpt or a provider error message.
-
-// ---------------------------------------------------------------------------
-// Request encoding
-// ---------------------------------------------------------------------------
-
 ///|
-/// The fixed Chat Completions endpoint for the configured base URL.
-///
-/// `base_url` may carry a path prefix (`https://api.openai.com/v1`) and
-/// trailing slashes; they are preserved (minus the trailing `/`) and the fixed
-/// `/chat/completions` suffix is appended. The request always targets the same
-/// origin as the configured base URL.
 fn chat_completions_url(network : @local.NetworkConfig) -> String {
   trim_trailing_slashes(network.base_url()) + "/chat/completions"
 }
 
 ///|
-/// Remove trailing `/` characters from a base URL.
 fn trim_trailing_slashes(value : String) -> String {
   let mut end = value.length()
   while end > 0 && value.at(end - 1) == '/' {
@@ -37,10 +13,6 @@ fn trim_trailing_slashes(value : String) -> String {
 }
 
 ///|
-/// Build the request headers.
-///
-/// `Authorization: Bearer <key>` is present only when an in-memory key was
-/// configured; the key is never placed in a URL.
 fn request_headers(api_key : String?) -> Array[(String, String)] {
   let headers : Array[(String, String)] = []
   match api_key {
@@ -53,17 +25,6 @@ fn request_headers(api_key : String?) -> Array[(String, String)] {
 }
 
 ///|
-/// Encode the Chat Completions request body (ADR-043 config-aware).
-///
-/// Sent: `model`, `messages`, and `temperature` / `max_tokens` (or
-/// `max_completion_tokens`) / `response_format` only when the request or
-/// explicit trusted config supplies them. Deliberately NOT sent: `revision`
-/// and `language` (they belong to cache fingerprinting and prompt assembly in
-/// the upper layers; neither field exists on the wire) and the schema text
-/// itself. When a schema is present the adapter sends the conservative
-/// `response_format: {"type":"json_object"}`; the unverified full
-/// `json_schema` form is never emitted. Reasoning/thinking keys are omitted
-/// when all reasoning options are `None` (legacy-identical payload).
 fn encode_chat_request_with_options(
   request : @spi.ModelRequest,
   model : String,
@@ -116,13 +77,6 @@ fn encode_chat_request_with_options(
 }
 
 ///|
-/// Encode one chat message.
-///
-/// `role` and `content` are always sent. `name` is forwarded for
-/// `system` / `user` / `assistant` messages only; the OpenAI tool-message shape
-/// accepts neither `name` nor the `tool_call_id` that `api:spi@v2` does not
-/// carry, so a `tool` message is sent as `role` + `content` and compatibility
-/// with a strict OpenAI endpoint is unverified (see the task report).
 fn encode_message(message : @spi.Message) -> @json.Json {
   let fields : Map[String, @json.Json] = Map([])
   fields["role"] = @json.Json::string(message.role().to_string())
@@ -138,25 +92,7 @@ fn encode_message(message : @spi.Message) -> @json.Json {
   @json.Json::object(fields)
 }
 
-// ---------------------------------------------------------------------------
-// Response decoding
-// ---------------------------------------------------------------------------
-
 ///|
-/// Decode a successful (2xx) Chat Completions response body.
-///
-/// A malformed body, a missing `message`, an empty `choices` array or a message
-/// with neither text nor tool calls is a `fatal_protocol` provider failure. A
-/// missing/incomplete `usage` object yields a zero usage with
-/// `usage_estimated = true`; when only `total_tokens` is missing it is derived
-/// from `prompt_tokens + completion_tokens` and the usage stays exact.
-
-///|
-/// Decode a successful response together with the optional non-SPI
-/// `usage.completion_tokens_details.reasoning_tokens` diagnostic (ADR-043).
-/// `reasoning_tokens` is a SUBSET of `output_tokens` — never added to usage.
-/// Missing, malformed or inconsistent (negative, fractional, exceeding
-/// `completion_tokens`) reasoning details yield `None`, never a failure.
 fn parse_chat_response_with_reasoning(
   body : String,
   status : Int32,
@@ -218,8 +154,6 @@ fn parse_chat_response_with_reasoning(
 }
 
 ///|
-/// Read `usage.completion_tokens_details.reasoning_tokens` if present, a
-/// non-negative integer and `<= output_tokens`.
 fn parse_reasoning_tokens(parsed : @json.Json, output_tokens : Int32) -> Int32? {
   match json_object_field(parsed, "usage") {
     Some(usage_json) =>
@@ -236,11 +170,6 @@ fn parse_reasoning_tokens(parsed : @json.Json, output_tokens : Int32) -> Int32? 
 }
 
 ///|
-/// Map the provider `finish_reason` string onto the frozen SPI vocabulary.
-///
-/// Unknown strings become [`@spi.FinishReason::Other`] carrying the provider
-/// token; a missing/null value is also `Other("")` (defensive: some gateways
-/// omit it) rather than a hard protocol failure.
 fn finish_reason_of(value : String?) -> @spi.FinishReason {
   match value {
     Some(reason) =>
@@ -260,12 +189,6 @@ fn finish_reason_of(value : String?) -> @spi.FinishReason {
 }
 
 ///|
-/// Decode the optional usage object.
-///
-/// `prompt_tokens` and `completion_tokens` are required for an exact usage;
-/// when either is missing or malformed the adapter reports a zero usage marked
-/// as estimated. A supplied usage with impossible (negative/overflowing) counts
-/// is a protocol failure rather than a silent zero.
 fn parse_usage(
   parsed : @json.Json,
   status : Int32,
@@ -294,20 +217,14 @@ fn parse_usage(
 }
 
 ///|
-/// A zero usage marked as estimated (the provider did not report usage).
 fn zero_usage(status : Int32) -> Result[(@spi.Usage, Bool), @spi.SpiError] {
   match @spi.Usage::make(0, 0, 0) {
     Ok(usage) => Ok((usage, true))
-    // Unreachable: zero counts are always valid. Expressed as a total fallback
-    // instead of a panic so no abort can ever escape the adapter.
     Err(_) => Err(protocol_failure(status, "could not build an empty usage"))
   }
 }
 
 ///|
-/// Encode a malformed/underspecified provider response as a `fatal_protocol`
-/// provider failure. `detail` is a fixed redacted description, never a body
-/// excerpt.
 fn protocol_failure(status : Int32, detail : String) -> @spi.SpiError {
   @spi.Provider(
     @local.encode_provider_failure(
@@ -319,12 +236,7 @@ fn protocol_failure(status : Int32, detail : String) -> @spi.SpiError {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Redacted JSON helpers (private; also exercised by whitebox tests)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Read a field of a parsed JSON object.
 fn json_field(value : @json.Json, name : String) -> @json.Json? {
   match value {
     @json.Json::Object(fields) => fields.get(name)
@@ -333,7 +245,6 @@ fn json_field(value : @json.Json, name : String) -> @json.Json? {
 }
 
 ///|
-/// Read an object entry that must itself be a JSON object.
 fn json_object_field(value : @json.Json, name : String) -> @json.Json? {
   match json_field(value, name) {
     Some(entry) =>
@@ -346,7 +257,6 @@ fn json_object_field(value : @json.Json, name : String) -> @json.Json? {
 }
 
 ///|
-/// Read an object entry that must be a JSON string.
 fn json_string_field(value : @json.Json, name : String) -> String? {
   match json_field(value, name) {
     Some(entry) =>
@@ -359,7 +269,6 @@ fn json_string_field(value : @json.Json, name : String) -> String? {
 }
 
 ///|
-/// Read an object entry that must be a JSON array.
 fn json_array_field(value : @json.Json, name : String) -> Array[@json.Json]? {
   match json_field(value, name) {
     Some(entry) =>
@@ -372,8 +281,6 @@ fn json_array_field(value : @json.Json, name : String) -> Array[@json.Json]? {
 }
 
 ///|
-/// Read an object entry that must be a non-negative integral JSON number that
-/// fits in `Int32` (token counts).
 fn json_int_field(value : @json.Json, name : String) -> Int32? {
   match json_field(value, name) {
     Some(entry) =>

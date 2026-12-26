@@ -1,23 +1,11 @@
-// platform/local: user directory resolution.
-//
-// Reading the environment is a boundary operation: `UserDirs::resolve`
-// snapshots the environment exactly once and returns `Result`, so a missing
-// or malformed home directory is an actionable error, never a panic. Tests and
-// embedders can inject a lookup table through `UserDirs::resolve_with`, which
-// keeps the default paths deterministic and machine-independent under test.
-
 ///|
-/// Errors returned by [`UserDirs::resolve`] / [`UserDirs::resolve_with`].
 #derive(Eq, Debug)
 pub enum HomeError {
-  /// Neither `HOME` nor `USERPROFILE` is set.
   MissingHome
-  /// The home directory is present but empty or invalid (for example NUL).
   InvalidHome(String)
 }
 
 ///|
-/// Render a stable, human-readable diagnostic for the error.
 pub fn HomeError::message(self : HomeError) -> String {
   match self {
     MissingHome => "home directory is not set (HOME/USERPROFILE missing)"
@@ -26,10 +14,6 @@ pub fn HomeError::message(self : HomeError) -> String {
 }
 
 ///|
-/// Resolved per-user directories.
-///
-/// All paths use forward slashes and have no trailing separator, so they are
-/// comparable and can be joined with `/` on every platform.
 struct UserDirs {
   home : String
   config : String
@@ -37,10 +21,6 @@ struct UserDirs {
 }
 
 ///|
-/// Resolve the user directories from the process environment.
-///
-/// The environment is read once (`get_env_vars`), then resolution is pure.
-/// An injected `home_override` always wins over the environment.
 pub fn UserDirs::resolve(
   home_override : String?,
 ) -> Result[UserDirs, HomeError] {
@@ -49,13 +29,6 @@ pub fn UserDirs::resolve(
 }
 
 ///|
-/// Look one variable up in a snapshot taken by `@env.get_env_vars()`.
-///
-/// The snapshot is a case-sensitive map, while Windows environment variable
-/// names are case-insensitive; a process started by a shell that changed the
-/// case (for example `Home`) would otherwise be missed. Exact matching is tried
-/// first; on Windows only, a case-insensitive fallback follows. POSIX keeps
-/// exact matching because variable names are case-sensitive there.
 fn env_lookup(env : Map[String, String], key : String) -> String? {
   match env.get(key) {
     Some(value) => Some(value)
@@ -64,7 +37,6 @@ fn env_lookup(env : Map[String, String], key : String) -> String? {
 }
 
 ///|
-/// Case-insensitive environment lookup on Windows.
 #cfg(platform="windows")
 fn env_lookup_fallback(env : Map[String, String], key : String) -> String? {
   for pair in env.iter() {
@@ -76,23 +48,12 @@ fn env_lookup_fallback(env : Map[String, String], key : String) -> String? {
 }
 
 ///|
-/// POSIX variable names are case-sensitive: no fallback.
 #cfg(not(platform="windows"))
 fn env_lookup_fallback(_env : Map[String, String], _key : String) -> String? {
   None
 }
 
 ///|
-/// Resolve the user directories from an explicit lookup function.
-///
-/// Lookup order for the home directory: `home_override`, then `HOME`, then
-/// `USERPROFILE`. A missing home is [`HomeError::MissingHome`]; an empty or
-/// NUL-containing home is [`HomeError::InvalidHome`].
-///
-/// Config directory: platform-specific environment (`APPDATA` on Windows,
-/// `XDG_CONFIG_HOME` elsewhere) when set and non-empty, otherwise a platform
-/// default under the home directory. The cache directory follows the same
-/// rule with `LOCALAPPDATA` / `XDG_CACHE_HOME`.
 pub fn UserDirs::resolve_with(
   home_override : String?,
   lookup : (String) -> String?,
@@ -141,25 +102,21 @@ pub fn UserDirs::resolve_with(
 }
 
 ///|
-/// The user's home directory.
 pub fn UserDirs::home(self : UserDirs) -> String {
   self.home
 }
 
 ///|
-/// The directory for persistent configuration (`config.toml`, credentials).
 pub fn UserDirs::config_dir(self : UserDirs) -> String {
   self.config
 }
 
 ///|
-/// The directory for disposable caches.
 pub fn UserDirs::cache_dir(self : UserDirs) -> String {
   self.cache
 }
 
 ///|
-/// Treat an absent or empty environment value as "not set".
 fn non_empty(value : String?) -> String? {
   match value {
     Some(text) => if text.length() == 0 { None } else { Some(text) }
@@ -168,8 +125,6 @@ fn non_empty(value : String?) -> String? {
 }
 
 ///|
-/// Fold separators to `/` and drop trailing separators (except for a lone
-/// root such as `/` or `C:`).
 fn clean_dir(path : String) -> String {
   let unified = path.replace_all(old="\\", new="/")
   let mut end = unified.length()
@@ -184,8 +139,6 @@ fn clean_dir(path : String) -> String {
 }
 
 ///|
-/// Validate an environment-provided directory value (NUL / C0 control bytes
-/// are rejected) and normalize its separators.
 fn checked_dir(value : String, label : String) -> Result[String, HomeError] {
   if value.contains_code_unit(0) {
     return Err(InvalidHome(label + " contains a NUL byte"))
@@ -199,7 +152,6 @@ fn checked_dir(value : String, label : String) -> Result[String, HomeError] {
 }
 
 ///|
-/// Environment variable holding the platform config directory.
 #cfg(platform="windows")
 fn config_env_key() -> String {
   "APPDATA"
@@ -212,7 +164,6 @@ fn config_env_key() -> String {
 }
 
 ///|
-/// Environment variable holding the platform cache directory.
 #cfg(platform="windows")
 fn cache_env_key() -> String {
   "LOCALAPPDATA"

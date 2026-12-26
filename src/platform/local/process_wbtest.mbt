@@ -1,5 +1,3 @@
-// Whitebox L0 regression for the ADR-029 concurrent process batch transport.
-
 ///|
 test "run_process_batch waits for all slots and returns slot-aligned stdout" {
   let jobs : Array[String] = ["", ""]

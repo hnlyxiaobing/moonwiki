@@ -1,21 +1,3 @@
-// Whitebox L0 tests for the OpenAI-compatible adapter.
-//
-// Why whitebox: the adapter owns a private, in-memory transport seam. The
-// MoonBit runtime owns exactly one event loop per process, so a synchronous
-// adapter must never drive an in-process loopback server (that would abort the
-// runtime). Every test here injects a fake transport that returns a canned
-// `@local.HttpResponse` or `@local.HttpError`; no socket, DNS lookup or external
-// network is touched. Real TCP/200/429/503/timeout evidence is owned by the
-// `platform/local` whitebox fixtures (task-1) and is intentionally not
-// duplicated here.
-//
-// The adapter's public surface is not widened for testing: the seam, the wire
-// encoders/decoders and the JSON helpers stay private.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 fn test_base_url() -> String {
   "https://api.example.test/v1"
@@ -285,10 +267,6 @@ fn json_number_field(value : @json.Json, name : String) -> Double? {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
-
 ///|
 test "new rejects empty or header-injecting credentials" {
   let network = test_network(test_base_url())
@@ -347,7 +325,6 @@ test "capabilities default to conservative model-name-independent values" {
         msg="default max_input",
       )
       assert_true(
-        // ADR-022: 0 means "unknown output capability", not a 2048-token limit.
         capabilities.max_output_tokens == 0,
         msg="default max_output is unknown (0)",
       )
@@ -364,10 +341,6 @@ test "capabilities default to conservative model-name-independent values" {
     Err(error) => abort("default config rejected: " + error.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Request mapping
-// ---------------------------------------------------------------------------
 
 ///|
 test "request body maps model, roles, temperature and max_tokens" {
@@ -434,7 +407,6 @@ test "request body maps model, roles, temperature and max_tokens" {
         json_number_field(body, "max_tokens") == Some(512.0),
         msg="max_tokens field",
       )
-      // revision / language are cache/prompt concerns, never wire fields.
       assert_true(!has_field(body, "revision"), msg="revision must not be sent")
       assert_true(!has_field(body, "language"), msg="language must not be sent")
     }
@@ -486,7 +458,6 @@ test "message names are forwarded only for chat roles that accept them" {
         json_string_field(sent_messages[2], "name") == Some("ast"),
         msg="assistant name",
       )
-      // The OpenAI tool-message shape has no `name` member.
       assert_true(
         !has_field(sent_messages[3], "name"),
         msg="tool message must not carry name",
@@ -527,7 +498,6 @@ test "response_format json_object is sent only when a schema is present" {
         json_string_field(response_format, "type") == Some("json_object"),
         msg="response_format must be the conservative json_object form",
       )
-      // The schema text itself is never forwarded.
       assert_true(
         !sent_body_text(sent).contains("WikiPage"),
         msg="schema text must not be forwarded on the wire",
@@ -627,10 +597,6 @@ test "an omitted api key sends no authorization header" {
     msg="no authorization header without an api key",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Response mapping
-// ---------------------------------------------------------------------------
 
 ///|
 test "successful response maps text, finish reason and exact usage" {
@@ -803,10 +769,6 @@ test "non-JSON-object response bodies are fatal_protocol" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// HTTP failure classification
-// ---------------------------------------------------------------------------
-
 ///|
 test "non-2xx statuses use the frozen retry classification" {
   let cases : Array[(Int32, String)] = [
@@ -910,10 +872,6 @@ test "cancelled transport errors map to SpiError::Cancelled" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cancellation semantics
-// ---------------------------------------------------------------------------
-
 ///|
 test "an already-cancelled token never performs a request" {
   let seen : Array[@local.HttpRequest] = []
@@ -944,11 +902,9 @@ test "in-flight cancellation predicate is wired to the live token" {
       is_cancelled : (() -> Bool)?,
     ) -> Result[@local.HttpResponse, @local.HttpError] {
       seen.push(request)
-      // The unified seam receives the trusted network configuration explicitly.
       if network.base_url() != test_base_url() {
         abort("the transport must receive the configured NetworkConfig")
       }
-      // Simulate the caller cancelling while the exchange is in flight.
       token.cancel()
       match is_cancelled {
         Some(predicate) =>
@@ -968,10 +924,6 @@ test "in-flight cancellation predicate is wired to the live token" {
   }
   assert_true(seen.length() == 1, msg="exactly one HTTP attempt")
 }
-
-// ---------------------------------------------------------------------------
-// SPI wiring
-// ---------------------------------------------------------------------------
 
 ///|
 fn[T : @spi.ModelProvider] complete_via_trait(

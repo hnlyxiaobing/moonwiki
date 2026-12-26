@@ -1,5 +1,3 @@
-// Blackbox L0 tests for prepare / manifest (local snapshot plumbing).
-
 ///|
 test "prepare records rev-parse then ls-tree plumbing" {
   let (_, _, calls) = prepared_fixture()
@@ -163,11 +161,6 @@ test "max_bytes cap is an explicit provider error" {
 
 ///|
 test "missing local path maps to PathNotFound (ADR-015)" {
-  // ADR-015: a missing local directory is no longer reported as a git
-  // provider (exit 7) failure; the git plumbing still runs first, then the
-  // missing path becomes an explicit PathNotFound. Redacted/flattened git
-  // diagnostics for a directory with a `.git` marker live in
-  // `local_dir_wbtest.mbt` ("wlocal errors").
   let (access, calls) = scripted_access([
     fail_step(
       "rev-parse", "fatal: not a git repository: https://user:pw@example.com/r\n",
@@ -256,9 +249,6 @@ test "cancellation during ls-tree stops before publishing a snapshot" {
 
 ///|
 test "missing local path diagnostics stay single-line without control chars (ADR-015)" {
-  // ADR-015: a missing local path is PathNotFound (no git stderr echoed).
-  // Flattened/redacted git stderr for a directory carrying `.git` is asserted
-  // by the whitebox test `wlocal errors` in local_dir_wbtest.mbt.
   let (access, _) = scripted_access([
     fail_step("rev-parse", "fatal\u{1b}[31mboom\nsecond\u{0}line", 128),
   ])
@@ -358,7 +348,6 @@ test "unknown snapshot handles are rejected by manifest and snapshot_of" {
 ///|
 test "include globs are case-sensitive and support ? and *" {
   let (access, _) = scripted_access(prepare_steps("commit-1"))
-  // Lower-case pattern must not match the upper-case README.
   let pol = policy(["**/readme.md", "src/?.mbt"], [], 10, 1000)
   let handle = prepare_ok(access, local_source("repo", ""), pol)
   let snapshot = match access.snapshot_of(handle) {
@@ -418,9 +407,6 @@ test "prepared_count tracks prepared snapshots" {
 }
 
 ///|
-/// ADR-019 G-HANDOFF: a repeated local git prepare with the same
-/// (repo_dir, resolved commit, subdir, policy_hash) reuses the cached snapshot
-/// and does not run `ls-tree` again; a different policy prepares a new entry.
 test "prepare reuses cached local git snapshot and skips ls-tree" {
   let steps = prepare_steps("commit-1") +
     [step("rev-parse --verify HEAD^{commit}", "commit-1\n")] +
@@ -436,7 +422,6 @@ test "prepare reuses cached local git snapshot and skips ls-tree" {
     calls[2].contains("rev-parse --verify HEAD^{commit}"),
     msg="cache hit still resolves the commit but skips ls-tree: " + calls[2],
   )
-  // A different policy hash is a cache miss and prepares a fresh snapshot.
   let third = prepare_ok(
     access,
     local_source("repo", ""),

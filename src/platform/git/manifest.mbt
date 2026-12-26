@@ -1,18 +1,7 @@
 ///|
-/// Snapshot construction for local / bare git repositories.
-///
-/// Plumbing output is parsed here; no business rule (page planning, chunking)
-/// lives in this package. Object content hashes are the git blob object ids
-/// reported by `ls-tree`, so the manifest identity is exactly what git itself
-/// recorded for the commit.
-
-///|
-/// Hard cap on captured command output (8 MiB). Reaching it is reported as a
-/// truncated stream, never silently truncated data.
 pub const CAPTURE_LIMIT : Int32 = 8388608
 
 ///|
-/// One `ls-tree -r -l -z` record.
 priv struct TreeEntry {
   mode : String
   oid : String
@@ -21,8 +10,6 @@ priv struct TreeEntry {
 }
 
 ///|
-/// One repository file as the adapter sees it. `eligible` mirrors the snapshot
-/// entry so `read` can reject excluded / non-followed paths.
 priv struct BlobRecord {
   path : String
   oid : String
@@ -31,11 +18,6 @@ priv struct BlobRecord {
 }
 
 ///|
-/// Parse `git ls-tree -r -l -z --full-tree <commit>` output.
-///
-/// Records are NUL-separated; each record is `<mode> <type> <oid> <size>\t<path>`
-/// where `<size>` is `-` for gitlinks. Quoting cannot occur because `-z` was
-/// used, so paths are taken verbatim.
 fn parse_ls_tree(text : String) -> Result[Array[TreeEntry], @spi.SpiError] {
   let rows : Array[TreeEntry] = []
   for record in text.split("\u{0}") {
@@ -83,7 +65,6 @@ fn parse_ls_tree(text : String) -> Result[Array[TreeEntry], @spi.SpiError] {
 }
 
 ///|
-/// Parse a non-negative decimal `Int32`; `None` for empty / non-digit input.
 fn parse_decimal(text : String) -> Int32? {
   if text.length() == 0 {
     return None
@@ -105,13 +86,6 @@ fn parse_decimal(text : String) -> Int32? {
 }
 
 ///|
-/// Build a validated snapshot plus the blob records used by `read`.
-///
-/// Every git object under `subdir` becomes a manifest entry: regular blobs are
-/// eligible when the inventory policy includes them; symlinks, submodules and
-/// policy-excluded paths are recorded as ineligible with a non-empty reason so
-/// exclusions are never silent. `max_files` / `max_bytes` bound only eligible
-/// files; exceeding either is an explicit provider error.
 fn build_snapshot(
   rows : Array[TreeEntry],
   subdir : String,
@@ -181,7 +155,6 @@ fn build_snapshot(
       eligible,
     })
   }
-  // Snapshot::make sorts and rejects duplicates; hash the same sorted order.
   let closing = match
     @model.Snapshot::make(
       snapshot_id,
@@ -199,7 +172,6 @@ fn build_snapshot(
 }
 
 ///|
-/// `true` when a repository-relative path is inside `subdir` (root = `""`).
 fn under_subdir(path : String, subdir : String) -> Bool {
   if subdir.length() == 0 {
     true
@@ -209,7 +181,6 @@ fn under_subdir(path : String, subdir : String) -> Bool {
 }
 
 ///|
-/// Why a file is ineligible, or `None` when it is eligible.
 fn classify(row : TreeEntry, policy : @spi.InventoryPolicy) -> String? {
   if row.mode == "120000" {
     return Some("symlink not followed")
@@ -227,7 +198,6 @@ fn classify(row : TreeEntry, policy : @spi.InventoryPolicy) -> String? {
 }
 
 ///|
-/// `true` when the include patterns accept `path`; empty includes accept all.
 fn policy_includes(policy : @spi.InventoryPolicy, path : String) -> Bool {
   let includes = policy.includes()
   if includes.length() == 0 {
@@ -242,7 +212,6 @@ fn policy_includes(policy : @spi.InventoryPolicy, path : String) -> Bool {
 }
 
 ///|
-/// `true` when any exclude pattern matches `path`.
 fn policy_excludes(policy : @spi.InventoryPolicy, path : String) -> Bool {
   for pattern in policy.exclude() {
     if glob_match(pattern, path) {
@@ -253,20 +222,9 @@ fn policy_excludes(policy : @spi.InventoryPolicy, path : String) -> Bool {
 }
 
 ///|
-/// Maximum accepted glob pattern length. Bounds the memo table of
-/// `glob_match` to `(256 + 1) * (path_len + 1)`; longer patterns are rejected
-/// by `validate_policy_patterns` instead of being silently truncated.
 pub const MAX_GLOB_PATTERN : Int32 = 256
 
 ///|
-/// Glob match against a whole repository-relative path.
-///
-/// Supported: `?` (one non-`/` code unit), `*` (zero or more non-`/` code
-/// units), `**` (zero or more code units including `/`). No implicit anchoring
-/// beyond the pattern itself; matching is case-sensitive.
-///
-/// Each `(pattern_pos, path_pos)` state is evaluated once (memoized), so the
-/// worst case is O(pattern_len * path_len) instead of exponential backtracking.
 fn glob_match(pattern : String, path : String) -> Bool {
   let cols = path.length() + 1
   let memo : Array[Int32] = Array::make((pattern.length() + 1) * cols, 0)
@@ -274,7 +232,6 @@ fn glob_match(pattern : String, path : String) -> Bool {
 }
 
 ///|
-/// Memoized matcher: 0 = unseen, 1 = match, 2 = no match.
 fn glob_at(
   pattern : String,
   pi : Int32,
@@ -307,7 +264,6 @@ fn glob_step(
   }
   let c = pattern.at(pi)
   if c == 42 {
-    // '*'
     let mut next = pi + 1
     let mut double_star = false
     if next < pattern.length() && pattern.at(next) == 42 {
@@ -329,7 +285,6 @@ fn glob_step(
     }
     false
   } else if c == 63 {
-    // '?'
     si < path.length() &&
     path.at(si) != 47 &&
     glob_at(pattern, pi + 1, path, si + 1, memo, cols)
@@ -341,8 +296,6 @@ fn glob_step(
 }
 
 ///|
-/// Reject over-long glob patterns before any plumbing runs, so pattern cost is
-/// bounded (see `MAX_GLOB_PATTERN`).
 fn validate_policy_patterns(
   policy : @spi.InventoryPolicy,
 ) -> Result[Unit, @spi.SpiError] {
@@ -372,16 +325,6 @@ fn validate_policy_patterns(
 }
 
 ///|
-/// Deterministic manifest fingerprint over the (sorted) entries.
-///
-/// Fields are exactly the ones the architecture defines for `manifest_hash`:
-/// path, kind, size and content hash, separated by NUL so concatenation cannot
-/// collide across field boundaries. The `mh2-` prefix versions the input
-/// format (kind was added in v2), so cached identities from v1 are invalidated.
-///
-/// Not cryptographic: this is a 31-based rolling hash modulo 1_000_000_007.
-/// It is an identity/incremental marker, never a security hash; a deliberate
-/// collision is outside the threat model.
 pub fn manifest_fingerprint(entries : Array[@model.FileEntry]) -> String {
   let sorted = entries.copy()
   sorted.sort_by(fn(a, b) {
@@ -402,7 +345,6 @@ pub fn manifest_fingerprint(entries : Array[@model.FileEntry]) -> String {
 }
 
 ///|
-/// Stable wire label for a `FileKind` (never localized, never reordered).
 fn kind_label(kind : @model.FileKind) -> String {
   match kind {
     @model.FileKind::Source => "source"
@@ -415,7 +357,6 @@ fn kind_label(kind : @model.FileKind) -> String {
 }
 
 ///|
-/// Fold one string into a small non-cryptographic 31-based hash.
 fn fold_string(h : Int32, text : String) -> Int32 {
   let mut acc = h
   let mut i = 0
@@ -427,7 +368,6 @@ fn fold_string(h : Int32, text : String) -> Int32 {
 }
 
 ///|
-/// Code-unit lexicographic compare (so ordering does not depend on length).
 fn compare_code_units(a : String, b : String) -> Int32 {
   let n = if a.length() < b.length() { a.length() } else { b.length() }
   let mut i = 0
@@ -452,7 +392,6 @@ fn compare_code_units(a : String, b : String) -> Int32 {
 }
 
 ///|
-/// Classify a repository path into the frozen `FileKind`.
 fn file_kind_of(path : String) -> @model.FileKind {
   if path.has_suffix("_test.mbt") ||
     path.has_prefix("test/") ||
@@ -481,12 +420,6 @@ fn file_kind_of(path : String) -> @model.FileKind {
 }
 
 ///|
-/// A deterministic language label derived from the file extension only.
-///
-/// ADR-019 C0: unknown extensions return the deterministic `text` label rather
-/// than an empty string. An empty language made `ChunkInput::make` fail with
-/// `EmptyLanguage`, which the index export counted as skipped (`partial=true`)
-/// and silently dropped eligible files such as `.txt`.
 fn language_of(path : String) -> String {
   if path.has_suffix(".mbt") {
     "moonbit"

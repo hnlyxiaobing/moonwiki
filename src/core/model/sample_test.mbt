@@ -1,6 +1,3 @@
-// Blackbox L0 tests for the fixed in-memory samples (contract: core:model@v1
-// §2.12 / §5.11): no IO, deterministic, exercise both source kinds.
-
 ///|
 test "sample_snapshot is a Git snapshot with a commit" {
   match @model.sample_snapshot() {

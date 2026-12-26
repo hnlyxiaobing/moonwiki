@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the scope manifest contract.
-
 ///|
 fn score(entry : String, basis_points : Int32) -> @reporting.PackageScore {
   match @reporting.PackageScore::make(entry, basis_points) {

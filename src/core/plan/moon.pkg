@@ -1,8 +1,3 @@
-// core/plan: unified monotonic planner (scope + pages + token budget).
-// Consumes inventory-filtered snapshots and graph package graphs to produce
-// a deterministic page plan with token/cost estimates and budget-driven
-// monotonic shrinking. Pure functions only; no filesystem, network,
-// clock, environment or random source is consulted.
 import {
   "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/core/graph",

@@ -1,34 +1,16 @@
-// "Other modules index" synthetic page and scope-contraction helpers (ADR-015).
-//
-// Excluded recognised product packages (scope, depth, budget or shrink) are
-// not silently lost: when at least one exists the planner adds exactly one
-// system-generated Index page (`index/other-modules`) that lists them. The
-// page has the highest priority (0) so monotonic shrinking never drops it, and
-// it is counted against the page/token/cost budget like every other page.
-
 ///|
-/// Base tree/page id of the synthetic other-modules index page.
 const OTHER_MODULES_INDEX_SECTION_BASE : String = "index/other-modules"
 
 ///|
-/// Base synthetic package root. It never matches a real package root (real
-/// roots come from repository manifests) and owns no snapshot files, so it
-/// never inflates package visibility or evidence scopes.
 const OTHER_MODULES_INDEX_ROOT_BASE : String = ".moonwiki/other-modules"
 
 ///|
-/// Fixed highest priority: shrink only removes pages with priority > 2.
 const OTHER_MODULES_INDEX_PRIORITY : Int32 = 0
 
 ///|
-/// Deterministic token estimate for the synthetic page (counts toward the
-/// token budget while staying independent of the listed package count).
 const OTHER_MODULES_INDEX_TOKEN_ESTIMATE : Int64 = 512L
 
 ///|
-/// Whether a page is an excluded recognised product package identity page
-/// (ADR-015): product role, package-identity DocKind, not thin, not a split
-/// child, not included and not the synthetic index itself.
 fn is_excluded_product_package_page(page : PagePlan) -> Bool {
   if page.is_other_modules_index() {
     return false
@@ -46,7 +28,6 @@ fn is_excluded_product_package_page(page : PagePlan) -> Bool {
 }
 
 ///|
-/// Append `value` unless already present.
 fn om_push_unique(items : Array[String], value : String) -> Unit {
   for existing in items {
     if existing == value {
@@ -57,7 +38,6 @@ fn om_push_unique(items : Array[String], value : String) -> Unit {
 }
 
 ///|
-/// Sort strings lexicographically and remove duplicates.
 fn om_sorted_unique(items : Array[String]) -> Array[String] {
   let sorted = items.copy()
   sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
@@ -72,7 +52,6 @@ fn om_sorted_unique(items : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Whether `pages` contains an included synthetic other-modules index page.
 fn has_included_other_modules_index(pages : Array[PagePlan]) -> Bool {
   for page in pages {
     if page.is_other_modules_index() && page.included() {
@@ -83,8 +62,6 @@ fn has_included_other_modules_index(pages : Array[PagePlan]) -> Bool {
 }
 
 ///|
-/// Excluded recognised product package roots (raw package-root spelling,
-/// sorted and de-duplicated), regardless of whether the index page is included.
 fn excluded_product_roots_in_pages(pages : Array[PagePlan]) -> Array[String] {
   let roots : Array[String] = []
   for page in pages {
@@ -96,9 +73,6 @@ fn excluded_product_roots_in_pages(pages : Array[PagePlan]) -> Array[String] {
 }
 
 ///|
-/// Build the synthetic other-modules index page. `taken_pages` supplies every
-/// existing page identity / section path / DAG key / package root so the new
-/// page can never collide with a real package or documentation-signal page.
 fn build_other_modules_index_page(
   taken_pages : Array[PagePlan],
   listed : Array[String],
@@ -167,7 +141,6 @@ fn build_other_modules_index_page(
 }
 
 ///|
-/// Whether `items` contains `value`.
 fn om_contains(items : Array[String], value : String) -> Bool {
   for item in items {
     if item == value {
@@ -178,9 +151,6 @@ fn om_contains(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Replace the included synthetic index page's `include_reason` with the final
-/// listed package set (the second shrink can remove additional package pages)
-/// while preserving every other field including its included flag.
 fn with_other_modules_include_reason(
   pages : Array[PagePlan],
   listed : Array[String],
@@ -203,8 +173,6 @@ fn with_other_modules_include_reason(
 }
 
 ///|
-/// Root strings of the product package pages that have a dedicated included
-/// page (deep pages), sorted and de-duplicated (raw package-root spelling).
 pub fn deep_package_roots(plan : PlanResult) -> Array[String] {
   let roots : Array[String] = []
   for page in plan.pages() {
@@ -226,8 +194,6 @@ pub fn deep_package_roots(plan : PlanResult) -> Array[String] {
 }
 
 ///|
-/// Root strings of the product package pages merged as thin pages, sorted and
-/// de-duplicated (raw package-root spelling).
 pub fn thin_package_roots(plan : PlanResult) -> Array[String] {
   let roots : Array[String] = []
   for page in plan.pages() {
@@ -249,8 +215,6 @@ pub fn thin_package_roots(plan : PlanResult) -> Array[String] {
 }
 
 ///|
-/// Root strings listed in the included other-modules index page, sorted and
-/// de-duplicated. Empty when no included other-modules index page exists.
 pub fn listed_package_roots(plan : PlanResult) -> Array[String] {
   let pages : Array[PagePlan] = []
   for page in plan.pages() {
@@ -263,10 +227,6 @@ pub fn listed_package_roots(plan : PlanResult) -> Array[String] {
 }
 
 ///|
-/// All excluded recognised product package roots (sorted, de-duplicated)
-/// regardless of whether the synthetic index page could be included. Used by
-/// the coverage scope explanation to name the exact inclusion commands even
-/// when the page budget could not fit the index page.
 pub fn excluded_product_package_roots(plan : PlanResult) -> Array[String] {
   let pages : Array[PagePlan] = []
   for page in plan.pages() {
@@ -276,9 +236,6 @@ pub fn excluded_product_package_roots(plan : PlanResult) -> Array[String] {
 }
 
 ///|
-/// Whether the plan contracted the default coverage: at least one recognised
-/// product package has no deep/thin page (listed or omitted) or the plan
-/// outcome is Partial (budget shrink).
 pub fn scope_contracted(plan : PlanResult) -> Bool {
   let pages : Array[PagePlan] = []
   for page in plan.pages() {
@@ -294,10 +251,6 @@ pub fn scope_contracted(plan : PlanResult) -> Bool {
 }
 
 ///|
-/// Actionable scope-contraction warnings (ADR-015): the other-modules index
-/// keeps excluded packages visible, but the run is still explicitly
-/// contracted and names the exact inclusion command. When the budget cannot
-/// fit the index page at all the omission is reported instead.
 pub fn scope_contraction_warnings(plan : PlanResult) -> Array[String] {
   let out : Array[String] = []
   let pages : Array[PagePlan] = []
@@ -306,9 +259,6 @@ pub fn scope_contraction_warnings(plan : PlanResult) -> Array[String] {
   }
   let excluded = excluded_product_roots_in_pages(pages)
   if excluded.length() == 0 {
-    // A Partial outcome can also come from dropping documentation-signal or
-    // split pages while every product package is still covered: never report
-    // that contraction silently.
     match plan.outcome() {
       Partial(reason) =>
         if reason.length() > 0 {

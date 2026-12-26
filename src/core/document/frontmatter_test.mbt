@@ -1,7 +1,4 @@
-// Blackbox L0 tests for system-injected frontmatter and page assembly.
-
 ///|
-/// Two distinct source paths plus one duplicate, in non-canonical order.
 fn duplicate_sources() -> Array[@model.RepoPath] {
   let sources : Array[@model.RepoPath] = []
   sources.push(fixture_path("src/auth/session.ts"))
@@ -271,7 +268,6 @@ test "model IR cannot override system-injected frontmatter" {
 test "render context rejects control characters in slug" {
   let empty : Array[@model.RepoPath] = []
   let newline_slug = "a" + '\u000A'.to_string() + "b"
-  // Upstream RepoPath intentionally allows a newline, so this layer must guard.
   match @model.RepoPath::parse(newline_slug) {
     Ok(_) => ()
     Err(e) =>

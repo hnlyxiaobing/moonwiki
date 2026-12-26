@@ -1,6 +1,3 @@
-// Blackbox L0 tests for six-factor scope scoring and micro-USD cost shrinking
-// (ADR-052, product-spec §5.6). Pure offline fixtures only.
-
 ///|
 fn ss_repo_path(path : String) -> @model.RepoPath {
   match @model.RepoPath::parse(path) {
@@ -174,9 +171,7 @@ test "estimate_cost_micros rounds up conservatively and PagePlan::make keeps leg
   assert_eq(@plan.estimate_cost_micros(-5, 0.002), 0L)
   assert_eq(@plan.estimate_cost_micros(1000, 0.0), 0L)
   assert_eq(@plan.estimate_cost_micros(1000, -0.002), 0L)
-  // Sub-micro fractions round up to 1 micro-USD, never silently to zero.
   assert_eq(@plan.estimate_cost_micros(1, 0.0000015), 1L)
-  // Per-page cent rounding inflates a 300 micro-USD estimate to 1 cent.
   assert_eq(@plan.estimate_cost_cents(1000, 0.0003), 1L)
   let p = @plan.PagePlan::make(
     pp("pkg/x"),
@@ -253,7 +248,6 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
   let input = ss_plan_input(snap, graph, budget)
   let res = @plan.plan(input, 4.0, 0.0003)
 
-  // Fixture preconditions: graph recognized expected nodes/fan-in/entrypoints.
   let max_fan_in = 3L
   assert_eq(ss_fan_in_of(graph, "packages/b"), 3L)
   assert_eq(ss_fan_in_of(graph, "packages/d"), 1L)
@@ -269,8 +263,6 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
   }
   assert_true(max_size > 0L)
 
-  // Hand-derived per-package factors (each 0..=100):
-  // a: f=0, e=0, p=1/3->33, d=100-100/800=88, churn=0
   let f_a = ss_pct(ss_fan_in_of(graph, "packages/a"), max_fan_in)
   let p_a = 33
   let d_a = 88
@@ -280,7 +272,6 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
   let expected_a_no_churn = 30 * f_a + 20 * e_a + 15 * p_a + 15 * d_a + 10 * s_a
   ss_expect_score(res, "packages/a", expected_a_no_churn)
 
-  // b: f=100, e=100, p=2/3->66, d=100-300/900=67, size
   let f_b = ss_pct(ss_fan_in_of(graph, "packages/b"), max_fan_in)
   assert_eq(f_b, 100)
   let expected_b_no_churn = 30 * 100 +
@@ -290,7 +281,6 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
     10 * ss_pct(ss_node_bytes(snap, "packages/b"), max_size)
   ss_expect_score(res, "packages/b", expected_b_no_churn)
 
-  // d: f=1/3->33, e=0, p=1/2->50, d=100-50/550=91
   let f_d = ss_pct(ss_fan_in_of(graph, "packages/d"), max_fan_in)
   assert_eq(f_d, 33)
   let expected_d_no_churn = 30 * f_d +
@@ -299,12 +289,10 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
     10 * ss_pct(ss_node_bytes(snap, "packages/d"), max_size)
   ss_expect_score(res, "packages/d", expected_d_no_churn)
 
-  // Churn input: duplicate roots sum, negatives clamp to 0, permutation invariant.
   let churn_a = [("packages/b", 60L), ("packages/d", 30L)]
   let churn_b = [("packages/d", 10L), ("packages/b", 60L), ("packages/d", 20L)]
   let churn_c = [("packages/a", -50L), ("packages/d", 30L), ("packages/b", 60L)]
   let input_a = input.with_churn_counts(churn_a)
-  // Original caller array is not mutated and input remains immutable copy.
   assert_eq(churn_a.length(), 2)
   let res_a = @plan.plan(input_a, 4.0, 0.0003)
   let res_b = @plan.plan(input.with_churn_counts(churn_b), 4.0, 0.0003)
@@ -312,8 +300,6 @@ test "six-factor scope score matches weights normalization and bounds exactly" {
   assert_eq(res_a.pages(), res_b.pages())
   assert_eq(res_a.pages(), res_c.pages())
 
-  // Churn adds exactly 10 * churn_pct basis points relative to churn=0 baseline.
-  // max_churn = 60 -> b:100, d:50, a:0, c:0.
   ss_expect_score(res_a, "packages/a", expected_a_no_churn + 0)
   ss_expect_score(res_a, "packages/b", expected_b_no_churn + 10 * 100)
   ss_expect_score(res_a, "packages/d", expected_d_no_churn + 10 * 50)
@@ -344,7 +330,7 @@ test "planner micro-USD cost budget avoids per-page cent inflation and shrinks b
     expected_roots.push(root)
   }
   let (snap, graph) = ss_build(files, manifests)
-  let prc = 0.01 // USD per 1k tokens ($10 / 1M tokens)
+  let prc = 0.01
   let bpt = 4.0
   let churn : Array[(String, Int64)] = []
   for i in 0..<14 {
@@ -376,7 +362,6 @@ test "planner micro-USD cost budget avoids per-page cent inflation and shrinks b
   assert_true(shrinkable.length() >= 10, msg="enough shrinkable pages")
   assert_true(micro_sum > 0L && cent_sum > micro_sum / 10_000L)
 
-  // Fit case: cap micro-USD fits exact micro sum, but is below cent-rounded sum.
   let fit_cents = (micro_sum + 9_999L) / 10_000L
   assert_true(fit_cents >= 1L && fit_cents < cent_sum)
   let fit_budget = @plan.BudgetLimit::make(0L, fit_cents, 0)
@@ -394,7 +379,6 @@ test "planner micro-USD cost budget avoids per-page cent inflation and shrinks b
       abort("unexpected shrink at micro-fit cap: " + r)
   }
 
-  // Tight case: one cent below micro fit forces cost shrink and reports Partial.
   let tight_budget = @plan.BudgetLimit::make(0L, fit_cents - 1L, 0)
   let tight_result = @plan.plan(
     ss_plan_input(snap, graph, tight_budget).with_churn_counts(churn),
@@ -407,9 +391,6 @@ test "planner micro-USD cost budget avoids per-page cent inflation and shrinks b
     @plan.PlanOutcome::Full => abort("expected Partial under tight cost cap")
   }
 
-  // Greedy-prefix order property: for a removed shrinkable page y and a retained
-  // shrinkable page x, x must not rank strictly before y in the removal order
-  // (priority rank desc, then scope_score_bps asc — both independent of depth).
   let mut removed_shrinkable_count = 0
   for y in shrinkable {
     let mut y_page : @plan.PagePlan? = None

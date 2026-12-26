@@ -1,31 +1,4 @@
-// Incremental analysis: manifest comparison plus dependency impact
-// propagation and page invalidation (contract: core:change@v1).
-
 ///|
-/// Compute the incremental change report for one update.
-///
-/// Inputs are entirely caller-supplied: the old and new snapshots, the package
-/// graph built from the new snapshot, and the page states. The old/new manifest
-/// and page hashes are the final authority; this package never consults git
-/// diff, the file system, the environment, a clock or a random source.
-///
-/// Steps:
-/// 1. Compare snapshot manifests by `path + content_hash`.
-/// 2. Map each changed file to every package root that contains it (a file can
-///    belong to several nested packages).
-/// 3. Walk dependency edges in reverse so packages that depend directly or
-///    transitively on a changed package become affected; a visited set makes
-///    dependency cycles terminate without duplicate work.
-/// 4. Invalidate a page for a changed dependency file, an affected dependency
-///    package, a manual edit, a plan change or a fingerprint change; reasons
-///    are de-duplicated.
-/// 5. Sort invalidations by `page_id`.
-///
-/// Unresolved dependencies from the graph are forwarded verbatim in
-/// `warnings`; they do not create edges (the target is unknown), so they never
-/// become a guessed page invalidation.
-///
-/// Fails only when two page states share a `page_id`.
 pub fn compute_changes(
   previous : @model.Snapshot,
   current : @model.Snapshot,
@@ -93,17 +66,11 @@ pub fn compute_changes(
 }
 
 ///|
-/// Whether a repository-relative file path lies in a package root directory.
-/// The repository root (`""`) contains every file.
 fn is_under_package(file : String, root : String) -> Bool {
   root.length() == 0 || file == root || file.has_prefix(root + "/")
 }
 
 ///|
-/// Reverse-dependency closure: start from directly affected packages and add
-/// every package that depends on an affected package, directly or transitively.
-/// The visited set makes cycles terminate and prevents duplicates. Result is
-/// sorted by `PackagePath::compare`.
 fn dependent_closure(
   initial : Array[@graph.PackagePath],
   graph : @graph.PackageGraph,
@@ -135,7 +102,6 @@ fn dependent_closure(
 }
 
 ///|
-/// Whether the page declares any changed dependency file.
 fn page_has_changed_file(
   page : PageState,
   changed : Array[@model.RepoPath],
@@ -149,7 +115,6 @@ fn page_has_changed_file(
 }
 
 ///|
-/// Whether the page declares any affected dependency package.
 fn page_has_affected_package(
   page : PageState,
   affected : Array[@graph.PackagePath],
@@ -163,7 +128,6 @@ fn page_has_affected_package(
 }
 
 ///|
-/// Append a reason unless it is already present.
 fn push_reason(
   reasons : Array[InvalidationReason],
   reason : InvalidationReason,
@@ -174,7 +138,6 @@ fn push_reason(
 }
 
 ///|
-/// Linear membership test for an invalidation reason.
 fn contains_reason(
   reasons : Array[InvalidationReason],
   value : InvalidationReason,
@@ -188,7 +151,6 @@ fn contains_reason(
 }
 
 ///|
-/// Linear membership test for a string.
 fn contains_string(items : Array[String], value : String) -> Bool {
   for item in items {
     if item == value {
@@ -199,7 +161,6 @@ fn contains_string(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Linear membership test for a repository path.
 fn contains_repo_path(
   items : Array[@model.RepoPath],
   value : @model.RepoPath,
@@ -213,7 +174,6 @@ fn contains_repo_path(
 }
 
 ///|
-/// Linear membership test for a package path.
 fn contains_package_path(
   items : Array[@graph.PackagePath],
   value : @graph.PackagePath,
@@ -227,8 +187,6 @@ fn contains_package_path(
 }
 
 ///|
-/// Code-unit lexicographic comparison for page ids. This deliberately does not
-/// use `String::compare`, which orders by length first on this toolchain.
 fn compare_strings(a : String, b : String) -> Int32 {
   let na = a.length()
   let nb = b.length()

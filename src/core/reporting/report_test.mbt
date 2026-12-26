@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the report contract and deterministic serialization.
-
 ///|
 test "report binds identity and snapshot fields" {
   let report = base_report()
@@ -28,7 +26,6 @@ test "local-directory report serializes a null commit" {
     None => ()
   }
   assert_true(report.to_json().contains("\"commit\":null"), msg="null commit")
-  // ADR-015: the absent commit is explained explicitly (never fabricated).
   match report.commit_reason() {
     Some(reason) =>
       assert_true(
@@ -141,9 +138,6 @@ test "empty pages warnings and errors serialize as empty arrays" {
   }
   let report = report_of(input_with(pages~, warnings=[], errors=[]))
   let json = report.to_json()
-  // Additive schema-v1 field (audit P0-4): the pages object also carries
-  // the structured per-page dispositions. Empty here because the fixture
-  // attaches none.
   assert_true(
     json.contains(
       "\"pages\":{\"planned\":[],\"written\":[],\"failed\":[],\"page_outcomes\":[]}",
@@ -172,7 +166,6 @@ test "page lists are sorted and de-duplicated" {
 }
 
 ///|
-/// Build a validated page outcome for the P0-4 fixture.
 fn page_outcome(
   page_id : String,
   status : @reporting.PageOutcomeStatus,
@@ -184,8 +177,6 @@ fn page_outcome(
 }
 
 ///|
-/// P0-4: structured per-page dispositions serialize into `pages.page_outcomes`
-/// and are covered by `report_hash` (they are semantic content).
 test "page outcomes serialize and are hashed" {
   let pages = match @reporting.PageReport::make([], [], []) {
     Ok(value) => value
@@ -200,7 +191,6 @@ test "page outcomes serialize and are hashed" {
     Err(e) => abort("fixture: outcomes rejected: " + e.message())
   }
   assert_eq(with_outcomes.page_outcomes().length(), 2)
-  // Sorted by page id.
   assert_eq(with_outcomes.page_outcomes()[0].page_id(), "modules/a")
   assert_eq(with_outcomes.page_outcomes()[0].status().token(), "preserved")
   let json = report_of(input_with(pages=with_outcomes)).to_json()
@@ -210,7 +200,6 @@ test "page outcomes serialize and are hashed" {
     ),
     msg=json,
   )
-  // Same pages, different disposition => different report identity.
   let other = match
     pages.with_page_outcomes([
       page_outcome("modules/a", @reporting.PageOutcomeStatus::Generated),
@@ -518,10 +507,6 @@ test "usage rejects negative totals" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Task-14: additive price-table provenance (product-spec §10.2)
-// ---------------------------------------------------------------------------
-
 ///|
 fn priced_provenance() -> @reporting.PricingProvenance {
   match
@@ -553,7 +538,6 @@ test "price-table provenance is additive and appended after the v1 keys" {
     ),
     msg="pricing provenance serialized: " + json,
   )
-  // Additive: every pre-existing key keeps its place; pricing is appended last.
   let partial_position = index_of(json, ",\"partial\":")
   let pricing_position = index_of(json, ",\"pricing\":")
   assert_true(partial_position >= 0, msg="existing partial key present")
@@ -606,7 +590,6 @@ test "price-table provenance rejects blank sources and control characters" {
         "field contains control characters: pricing.updated_at",
       )
   }
-  // The update time may be empty (a user never set it) but the source may not.
   match @reporting.PricingProvenance::make(".moonwiki/pricing.toml", "") {
     Ok(_) => ()
     Err(e) =>
@@ -615,9 +598,6 @@ test "price-table provenance rejects blank sources and control characters" {
 }
 
 ///|
-/// ADR-019 cost/usage accounting: committed, estimated and unknown are
-/// distinguishable; unknown attempts never serialize as a zero-cost success and
-/// the breakdown does not change the report identity hash.
 test "usage accounting serializes committed/estimated/unknown and is excluded from hash" {
   let committed = match
     @reporting.UsageAccounting::make(150L, 20L, 200000L, 0L, 0L, 0L, false) {
@@ -659,13 +639,11 @@ test "usage accounting serializes committed/estimated/unknown and is excluded fr
     plain.to_json().contains("\"usage_accounting\":null"),
     msg="absent accounting is explicit null",
   )
-  // Cost/accounting metadata is excluded from the semantic report hash.
   assert_eq(with_unknown.report_hash(), plain.report_hash())
   assert_eq(
     report_of(base_input().with_usage_accounting(committed)).report_hash(),
     report_of(base_input().with_usage_accounting(estimated)).report_hash(),
   )
-  // Negative values are rejected.
   match @reporting.UsageAccounting::make(-1L, 0L, 0L, 0L, 0L, 0L, false) {
     Ok(_) => abort("negative committed tokens must be rejected")
     Err(e) =>

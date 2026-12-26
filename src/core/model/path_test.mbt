@@ -1,5 +1,3 @@
-// Blackbox L0 tests for RepoPath (contract: core:model@v1).
-
 ///|
 test "parse accepts a simple relative path" {
   match @model.RepoPath::parse("src/a.mbt") {

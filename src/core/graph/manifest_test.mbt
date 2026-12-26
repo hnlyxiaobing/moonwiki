@@ -1,5 +1,3 @@
-// Blackbox L0 tests for manifest classification (contract: core:graph@v1).
-
 ///|
 test "package.json is an npm manifest" {
   let kind = @graph.ManifestKind::from_file_name("package.json")

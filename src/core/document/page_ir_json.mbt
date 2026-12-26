@@ -1,13 +1,4 @@
-// Deterministic PageIr JSON serialization.
-//
-// `PageIr::parse_json` accepts a strict subset of JSON; this serializer is the
-// inverse for already-validated IR values. The generator persists the
-// templated IR (title/TOC/required sections/skeleton diagram applied) as the
-// page's sidecar so `mw validate --strict` re-checks the exact IR the page was
-// rendered from instead of the pre-template model payload.
-
 ///|
-/// Escape one string for a JSON double-quoted value.
 fn page_ir_json_escape(text : String) -> String {
   let buf = StringBuilder()
   for c in text {
@@ -28,8 +19,6 @@ fn page_ir_json_escape(text : String) -> String {
       buf.write_char('\\')
       buf.write_char('t')
     } else if code < 0x20 {
-      // Remaining control characters are not expected in validated IR, but
-      // escape them defensively as \u00XX so the output always stays valid.
       let hi = code / 16
       let lo = code % 16
       let hi_code = if hi < 10 { 48 + hi } else { 87 + hi }
@@ -48,13 +37,11 @@ fn page_ir_json_escape(text : String) -> String {
 }
 
 ///|
-/// Serialize a scalar string as a JSON string literal.
 fn page_ir_json_string(text : String) -> String {
   "\"" + page_ir_json_escape(text) + "\""
 }
 
 ///|
-/// Serialize an array of strings in order.
 fn page_ir_json_string_array(items : ArrayView[String]) -> String {
   let mut out = "["
   let mut first = true
@@ -69,7 +56,6 @@ fn page_ir_json_string_array(items : ArrayView[String]) -> String {
 }
 
 ///|
-/// Serialize one block object in schema field order.
 fn page_ir_block_json(block : Block) -> String {
   match block {
     Heading(heading) =>
@@ -146,8 +132,6 @@ fn page_ir_block_json(block : Block) -> String {
 }
 
 ///|
-/// Serialize a validated PageIr back to the strict JSON accepted by
-/// `PageIr::parse_json`. Field order is fixed, so output is deterministic.
 pub fn PageIr::to_json(self : PageIr) -> String {
   let mut out = "{\"schema_version\":" +
     self.schema_version.to_string() +

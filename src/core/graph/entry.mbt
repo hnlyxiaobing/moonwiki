@@ -1,5 +1,4 @@
 ///|
-/// Rank used to break ties between entry candidates; lower wins.
 fn entry_rank(kind : EntryKind) -> Int32 {
   match kind {
     Main => 0
@@ -11,10 +10,6 @@ fn entry_rank(kind : EntryKind) -> Int32 {
 }
 
 ///|
-/// Recognise an entry stem (file name without extension).
-///
-/// Only the exact lowercase and capitalised spellings are accepted, so words
-/// such as `maintenance` or `application` never become entry points.
 fn entry_kind_of_stem(stem : String) -> EntryKind? {
   match stem {
     "main" => Some(Main)
@@ -33,7 +28,6 @@ fn entry_kind_of_stem(stem : String) -> EntryKind? {
 }
 
 ///|
-/// Whether an extension denotes a source/program file that can be an entry.
 fn is_entry_extension(ext : String) -> Bool {
   match ext {
     "rs" => true
@@ -87,7 +81,6 @@ fn is_entry_extension(ext : String) -> Bool {
 }
 
 ///|
-/// Index of the last `.` in a file name, or -1.
 fn last_dot_index(name : String) -> Int32 {
   let mut i = name.length() - 1
   while i >= 0 {
@@ -100,7 +93,6 @@ fn last_dot_index(name : String) -> Int32 {
 }
 
 ///|
-/// Recognise a file name as an entry point by name and extension.
 fn entry_kind_of_file_name(name : String) -> EntryKind? {
   let dot = last_dot_index(name)
   if dot <= 0 || dot == name.length() - 1 {
@@ -115,7 +107,6 @@ fn entry_kind_of_file_name(name : String) -> EntryKind? {
 }
 
 ///|
-/// Compare two entry candidates; lower rank wins, then code-unit path order.
 fn compare_entry_candidates(
   kind_a : EntryKind,
   path_a : String,
@@ -134,10 +125,6 @@ fn compare_entry_candidates(
 }
 
 ///|
-/// Choose the single entry point of a package by file naming only.
-///
-/// Candidates are ranked `main` > `cli` > `server` > `app` > `index`; ties are
-/// broken by code-unit path order, so the result is deterministic.
 fn detect_entry_by_name(
   entries : ArrayView[@model.FileEntry],
   root : String,
@@ -170,7 +157,6 @@ fn detect_entry_by_name(
 }
 
 ///|
-/// Whether the snapshot contains an entry with exactly this path.
 fn has_entry_path(entries : ArrayView[@model.FileEntry], path : String) -> Bool {
   for entry in entries {
     if entry.path().to_string() == path {
@@ -181,8 +167,6 @@ fn has_entry_path(entries : ArrayView[@model.FileEntry], path : String) -> Bool 
 }
 
 ///|
-/// Resolve a manifest-declared entry reference relative to the package root and
-/// accept it only when the snapshot really contains that file.
 fn declared_entry_at(
   root : String,
   reference : String,
@@ -201,7 +185,6 @@ fn declared_entry_at(
 }
 
 ///|
-/// Read the first string-valued JSON field named `key` (one field per line).
 fn json_string_field(text : String, key : String) -> String? {
   let prefix = "\"" + key + "\""
   for line in text.split("\n") {
@@ -221,7 +204,6 @@ fn json_string_field(text : String, key : String) -> String? {
 }
 
 ///|
-/// Find the `path` value of `[[bin]]` sections in a Cargo manifest.
 fn cargo_bin_entry(
   text : String,
   root : String,
@@ -257,12 +239,6 @@ fn cargo_bin_entry(
 }
 
 ///|
-/// Deterministically choose an entry point from manifest fields, falling back to
-/// `None` when the manifest has no usable and present declaration.
-///
-/// Supported fields: `package.json` `main` (Main) and `bin` (Cli, string form),
-/// and Cargo `[[bin]]` `path` (Main). Declarations that point at files absent
-/// from the snapshot are ignored rather than fabricated.
 fn declared_entry(
   kind : ManifestKind,
   text : String,

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for deterministic PageIr JSON serialization.
-
 ///|
 test "PageIr::to_json round-trips every block kind and escapes text" {
   let json = "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"medium\",\"blocks\":[" +

@@ -1,10 +1,3 @@
-// Blackbox L0 regressions for the G3 major fix on rendered-link validation.
-//
-// The previous scanner treated every `>` as raw HTML, which rejected the
-// inference blockquote (`> 推断：...`, product spec §8.2) and Mermaid arrows
-// (`-->`). Detection is now limited to real HTML tag openers. The same change
-// keeps credentials out of URLs by rejecting userinfo in absolute targets.
-
 ///|
 test "inference blockquote is not treated as raw HTML" {
   let report = @document.validate_markdown_links(

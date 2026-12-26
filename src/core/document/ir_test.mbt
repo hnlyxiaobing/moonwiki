@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the document IR value types.
-
 ///|
 test "confidence parse accepts the canonical lowercase values" {
   match @document.Confidence::parse("high") {

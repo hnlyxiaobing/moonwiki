@@ -1,5 +1,3 @@
-// Blackbox L0 tests for DocKind page templates (L1-5).
-
 ///|
 fn template_json(page_id : String, blocks : String) -> String {
   "{\"schema_version\":1,\"page_id\":\"" +
@@ -192,8 +190,6 @@ test "template is deterministic and preserves existing sections and diagrams" {
     Err(e) => abort("template failed: " + e.message())
   }
   assert_true(first == second, msg="template deterministic")
-  // A compliant page (title, TOC, every required section in order, no extra H2)
-  // keeps exactly its original block sequence, so rendered bytes are unchanged.
   assert_true(first == page, msg="compliant page is byte-stable")
   assert_true(
     first.blocks().length() == page.blocks().length(),
@@ -386,8 +382,6 @@ test "template merges duplicate H2 sections at their first position" {
 
 ///|
 test "template injects the system diagram as the first block of the anchored section" {
-  // ADR-008 C2 / ADR-014: the system diagram is the main diagram, anchored at
-  // the fixed section of the kind; model diagrams stay as supplementary ones.
   let page = template_page(
     "architecture/demo",
     "{\"type\":\"heading\",\"level\":1,\"text\":\"Arch\"}," +
@@ -443,7 +437,6 @@ test "template injects the system diagram as the first block of the anchored sec
     msg="anchor system diagram plus model supplemental diagram are both present: " +
       rendered,
   )
-  // The injected Mermaid block carries exactly the supplied evidence ids.
   let mut found_system = false
   for block in templated.blocks() {
     match block {

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the index manifest contract.
-
 ///|
 fn bm25_manifest() -> @reporting.IndexManifest {
   match
@@ -57,9 +55,6 @@ test "index manifest JSON is complete and deterministic" {
   for key in keys {
     assert_true(first.contains(key), msg="missing " + key)
   }
-  // ADR-020/ADR-015/ADR-019: `bm25_index`, `commit_reason` and the C0 skip
-  // summary are appended in this fixed additive order (`null` / zero / empty
-  // when absent), so every pre-existing key keeps its offset.
   assert_true(
     first.has_suffix(
       ",\"complete\":true,\"bm25_index\":null,\"commit_reason\":null,\"skipped_files\":0,\"skipped_reasons\":[]}",
@@ -75,12 +70,7 @@ test "index manifest JSON is complete and deterministic" {
 }
 
 ///|
-/// Extract the additive commit_reason string from an index manifest JSON blob
-/// (`None` for JSON null).
 fn manifest_commit_reason(json : String) -> String? {
-  // ADR-019 C0 appended `skipped_files`/`skipped_reasons` after
-  // `commit_reason`, so the null probe matches the key prefix rather than the
-  // whole JSON suffix.
   if json.contains(",\"commit_reason\":null") {
     return None
   }
@@ -114,7 +104,6 @@ test "index manifest records prebuilt bm25 store info additively (ADR-020)" {
   assert_eq(info.format_version(), 1)
   assert_eq(info.chunk_count(), 10)
   assert_true(info.complete(), msg="store complete flag")
-  // Duplicate file names are de-duplicated; caller order is preserved.
   assert_eq(info.files().length(), 3)
   assert_eq(info.files()[0], "bm25/manifest.json")
   assert_eq(info.files()[1], "bm25/docs.jsonl")
@@ -132,7 +121,6 @@ test "index manifest records prebuilt bm25 store info additively (ADR-020)" {
     msg="bm25_index serialized before commit_reason and the ADR-019 skip summary: " +
       json,
   )
-  // The base `make` contract stays additive: no bm25_index summary by default.
   match bm25_manifest().bm25_index() {
     Some(_) => abort("fixture: base manifest has no bm25_index")
     None => ()
@@ -190,8 +178,6 @@ test "hybrid index requires and serializes an embedding model" {
   )
   assert_true(json.contains("\"commit\":null"), msg="local commit")
   assert_true(json.contains("\"complete\":false"), msg="incomplete flag")
-  // ADR-015: attaching the derived missing-commit reason is additive and keeps
-  // `commit: null` honest (no fabricated SHA).
   let local_manifest = manifest.with_commit_reason("local-directory-no-commit")
   match local_manifest.commit_reason() {
     Some(reason) =>
@@ -219,8 +205,6 @@ test "hybrid index requires and serializes an embedding model" {
 }
 
 ///|
-/// ADR-019 C0: skipped eligible files are recorded explicitly in the manifest
-/// (total count plus sorted per-reason counts), never silently dropped.
 test "index manifest records skipped files and reason counts additively" {
   let manifest = match
     bm25_manifest().with_skipped_summary(3, [
@@ -244,10 +228,8 @@ test "index manifest records skipped files and reason counts additively" {
     ),
     msg="skip summary serialized deterministically: " + json,
   )
-  // The existing complete/file_count semantics are unchanged.
   assert_true(manifest.complete(), msg="complete flag unchanged")
   assert_eq(manifest.file_count(), 3)
-  // A mismatched total or duplicate reason is rejected, never silently absorbed.
   match bm25_manifest().with_skipped_summary(2, [("empty-text", 1)]) {
     Ok(_) => abort("mismatched skipped total must be rejected")
     Err(e) => assert_true(e.message().contains("sum"), msg=e.message())

@@ -1,6 +1,3 @@
-// Blackbox L0 tests for thick-package splitting, page identity helpers and
-// configurable thin thresholds (ADR-013 P1-1.1).
-
 ///|
 fn split_plan(
   entries : Array[(String, Int32)],
@@ -41,10 +38,6 @@ fn split_manifests_with_thick() -> Array[@graph.ManifestText] {
 }
 
 ///|
-/// Snapshot entries for a root manifest plus one thick package:
-/// alpha has 4 files (6000 bytes), beta/delta/epsilon/gamma have 3 files
-/// (4200 bytes each), all above the min bytes; direct package files are
-/// ignored for grouping but count toward the total.
 fn split_thick_entries() -> Array[(String, Int32)] {
   [
     ("moon.mod", 30),
@@ -117,7 +110,6 @@ test "thick package splits deterministically into top-4 child pages" {
     }
   }
   assert_true(children.length() == 4, msg="top 4 child pages planned")
-  // Top-4 by (file count desc, segment asc): alpha(4), beta, delta, epsilon.
   let expected = ["alpha", "beta", "delta", "epsilon"]
   let mut matched = 0
   for child in children {
@@ -163,7 +155,6 @@ test "thick package splits deterministically into top-4 child pages" {
     }
   }
   assert_true(matched == 4, msg="exactly the top-4 qualifying segments")
-  // Parent children list contains the split children in deterministic order.
   let mut child_count = 0
   for child_id in parent.children() {
     if child_id.has_prefix("modules/packages/thick/") {
@@ -171,7 +162,6 @@ test "thick package splits deterministically into top-4 child pages" {
     }
   }
   assert_true(child_count == 4, msg="parent lists all split children")
-  // No duplicate page identity or section path anywhere.
   let identities : Array[String] = []
   let sections : Array[String] = []
   for page in result.pages() {
@@ -189,7 +179,6 @@ test "thick package splits deterministically into top-4 child pages" {
     }
     identities.push(page.page_identity())
     sections.push(page.section_path())
-    // Every DAG node key is unique too.
   }
   let keys : Array[String] = []
   for page in result.pages() {
@@ -201,7 +190,6 @@ test "thick package splits deterministically into top-4 child pages" {
     }
     keys.push(page.dag_node_key())
   }
-  // Repeated planning produces identical identities and order.
   let again = split_plan(
     entries,
     manifests,
@@ -223,7 +211,6 @@ test "thick package splits deterministically into top-4 child pages" {
       msg="deterministic plan order at " + i.to_string(),
     )
   }
-  // Child tree ids remain Module in strict validate derivation.
   assert_true(
     @document.doc_kind_for_tree_path("modules/packages/thick/alpha/page.md") ==
     Some(@document.DocKind::Module),
@@ -233,8 +220,6 @@ test "thick package splits deterministically into top-4 child pages" {
 
 ///|
 test "thick split thresholds: total files, group count, files and bytes" {
-  // Total eligible files under the package root < 12 -> no split even when
-  // two groups each qualify internally (8 + 2 manifest/direct = 10).
   let small_total : Array[(String, Int32)] = [
     ("moon.mod", 30),
     ("moon.pkg", 20),
@@ -257,7 +242,6 @@ test "thick split thresholds: total files, group count, files and bytes" {
   for page in r1.pages() {
     assert_true(!page.is_split_child(), msg="total below 12: no split")
   }
-  // Only one qualifying subdir (second group has 2 files) -> no split.
   let one_group : Array[(String, Int32)] = [
     ("moon.mod", 30),
     ("moon.pkg", 20),
@@ -283,8 +267,6 @@ test "thick split thresholds: total files, group count, files and bytes" {
   for page in r2.pages() {
     assert_true(!page.is_split_child(), msg="one qualifying group: no split")
   }
-  // A group below the byte threshold (3 files x 1000 = 3000 < 4096) does not
-  // qualify; only alpha qualifies -> no split.
   let low_bytes : Array[(String, Int32)] = [
     ("moon.mod", 30),
     ("moon.pkg", 20),
@@ -309,7 +291,6 @@ test "thick split thresholds: total files, group count, files and bytes" {
   for page in r3.pages() {
     assert_true(!page.is_split_child(), msg="subdir below 4096 bytes: no split")
   }
-  // A group with fewer than 3 files (2 x 3000 bytes) does not qualify.
   let low_files : Array[(String, Int32)] = [
     ("moon.mod", 30),
     ("moon.pkg", 20),
@@ -429,8 +410,6 @@ test "shrink drops split children first and visibility ignores them" {
   assert_true(visibility.deep() == 2, msg="both deep; children not counted")
   assert_true(visibility.thin() == 0, msg="no thin packages")
 
-  // Cap at 2 pages: only root overview (priority 1) and the thick package
-  // page survive; all priority-13 children are dropped first.
   let shrunk = split_plan(
     entries,
     manifests,
@@ -458,13 +437,11 @@ test "shrink drops split children first and visibility ignores them" {
     msg="visibility recognized unaffected by children",
   )
   assert_true(shrunk_visibility.deep() == 2, msg="visibility still complete")
-  // Children never inflate the plan structural page count beyond the cap.
   assert_true(shrunk.included_count() <= 2, msg="hard page cap holds")
 }
 
 ///|
 test "thin thresholds default unchanged and configurable" {
-  // tiny: one manifest file (20 bytes) -> thin under defaults.
   let entries : Array[(String, Int32)] = [
     ("moon.mod", 30),
     ("moon.pkg", 20),
@@ -509,7 +486,6 @@ test "thin thresholds default unchanged and configurable" {
     }
     None => abort("bigfile page planned")
   }
-  // Explicit (0, 0) means built-in defaults -> identical behaviour.
   let r_defaults = split_plan(
     entries,
     manifests,
@@ -521,8 +497,6 @@ test "thin thresholds default unchanged and configurable" {
       assert_true(!page.thin(), msg="0/0 keeps default thin rule")
     }
   }
-  // Configured thresholds: files <= 2 makes packages/small thin; bytes
-  // <= 8192 makes packages/bigfile (1 file, 5000 bytes) thin.
   let r_configured = split_plan(
     entries,
     manifests,

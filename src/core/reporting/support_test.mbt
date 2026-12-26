@@ -1,10 +1,3 @@
-// Shared L0 fixtures for the blackbox reporting tests.
-//
-// Every fixture is built through the package's validated public constructors
-// from in-memory literals. No file, network, clock, environment or random
-// source is consulted. `abort` is used only on fixture branches that cannot be
-// reached unless the package's own validation regresses.
-
 ///|
 fn sample_snapshot() -> @model.Snapshot {
   match @model.sample_snapshot() {
@@ -175,7 +168,6 @@ fn base_report() -> @reporting.Report {
 }
 
 ///|
-/// Byte offset of `needle` in `text`, or `-1`.
 fn index_of(text : String, needle : String) -> Int32 {
   match text.find(needle) {
     Some(value) => value

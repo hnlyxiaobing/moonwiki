@@ -1,29 +1,14 @@
-// Mermaid subset validation and deterministic serialization (product spec
-// §8.3, architecture §5.3).
-//
-// Only the five v0.1 diagram kinds are accepted. The source is treated as
-// untrusted model output: `click`, directive blocks, callback/href tokens,
-// `javascript:`/`data:` URIs and raw HTML are rejected. A rejected source
-// yields no diagram, so a bad chart can never be published.
-
 ///|
-/// The five Mermaid diagram kinds supported by v0.1.
 #derive(Eq, Debug)
 pub(all) enum MermaidKind {
-  /// `flowchart` (including a direction such as `TD` or `LR`).
   Flowchart
-  /// `sequenceDiagram`.
   Sequence
-  /// `classDiagram`.
   Class
-  /// `stateDiagram`.
   State
-  /// `erDiagram`.
   Er
 }
 
 ///|
-/// The canonical header keyword of the kind.
 pub fn MermaidKind::to_string(self : MermaidKind) -> String {
   match self {
     Flowchart => "flowchart"
@@ -35,11 +20,6 @@ pub fn MermaidKind::to_string(self : MermaidKind) -> String {
 }
 
 ///|
-/// A validated, canonically serialized Mermaid diagram.
-///
-/// Lines are stored trimmed and non-blank, in source order, so the serialized
-/// form is a deterministic function of the accepted source (CRLF, trailing
-/// whitespace and blank lines are normalized away).
 #derive(Eq, Debug)
 pub struct MermaidDiagram {
   kind : MermaidKind
@@ -47,19 +27,16 @@ pub struct MermaidDiagram {
 }
 
 ///|
-/// The validated diagram kind.
 pub fn MermaidDiagram::kind(self : MermaidDiagram) -> MermaidKind {
   self.kind
 }
 
 ///|
-/// The canonical non-blank lines in order (a view, not a copy).
 pub fn MermaidDiagram::lines(self : MermaidDiagram) -> ArrayView[String] {
   self.lines[:]
 }
 
 ///|
-/// Serialize the diagram deterministically: each line followed by `\n`.
 pub fn MermaidDiagram::source(self : MermaidDiagram) -> String {
   let mut out = ""
   for line in self.lines {
@@ -69,16 +46,11 @@ pub fn MermaidDiagram::source(self : MermaidDiagram) -> String {
 }
 
 ///|
-/// Wrap the diagram in a ```mermaid fenced block, ending with a newline.
-///
-/// The fence uses the fixed `` ```mermaid `` info string required by product
-/// spec §8.3.
 pub fn MermaidDiagram::render_fenced(self : MermaidDiagram) -> String {
   "```mermaid\n" + self.source() + "```\n"
 }
 
 ///|
-/// Return the first whitespace-delimited token of `line`, or the whole line.
 fn first_token(line : String) -> String {
   let mut i = 0
   while i < line.length() {
@@ -92,7 +64,6 @@ fn first_token(line : String) -> String {
 }
 
 ///|
-/// Map the header token to a supported kind, or `None`.
 fn kind_of_header(token : String) -> MermaidKind? {
   if token == "flowchart" {
     Some(Flowchart)
@@ -110,7 +81,6 @@ fn kind_of_header(token : String) -> MermaidKind? {
 }
 
 ///|
-/// Case-insensitive ASCII substring search.
 fn contains_ascii_ci(text : String, needle : String) -> Bool {
   let n = text.length()
   let m = needle.length()
@@ -141,8 +111,6 @@ fn contains_ascii_ci(text : String, needle : String) -> Bool {
 }
 
 ///|
-/// True when `line` contains an HTML tag opener (`<` followed by a letter,
-/// `/` or `!`), as opposed to a Mermaid inheritance arrow such as `<|--`.
 fn has_raw_html(line : String) -> Bool {
   let mut i = 0
   while i + 1 < line.length() {
@@ -159,7 +127,6 @@ fn has_raw_html(line : String) -> Bool {
 }
 
 ///|
-/// Reject forbidden constructs in one canonical line.
 fn check_mermaid_line(line : String) -> Result[Unit, DocumentError] {
   let forbidden : Array[String] = [
     "click", "callback", "onclick", "href", "javascript:", "data:",
@@ -181,20 +148,6 @@ fn check_mermaid_line(line : String) -> Result[Unit, DocumentError] {
 }
 
 ///|
-/// Parse and validate a Mermaid source block.
-///
-/// Accepted kinds: `flowchart`, `sequenceDiagram`, `classDiagram`,
-/// `stateDiagram`, `erDiagram` (product spec §8.3). The header is the first
-/// non-blank line's first token; any other kind yields
-/// `MermaidUnsupportedKind`.
-///
-/// Every canonical line is rejected when it contains `click`, a `%%{`
-/// directive (including `%%{init ...}%%`), `callback`/`onclick`/`href`,
-/// `javascript:`/`data:` or raw HTML. Lines are trimmed, blank lines dropped
-/// and CRLF normalized, so serialization is deterministic.
-///
-/// Failure returns `Err` and no diagram: the caller must never emit a chart
-/// that failed validation.
 pub fn parse_mermaid(source : String) -> Result[MermaidDiagram, DocumentError] {
   let lines : Array[String] = []
   for raw_line in source.split("\n") {
@@ -221,18 +174,6 @@ pub fn parse_mermaid(source : String) -> Result[MermaidDiagram, DocumentError] {
 }
 
 ///|
-/// Validate every Mermaid fenced block in a rendered Markdown fragment.
-///
-/// The scanner is fence-aware in the CommonMark sense: ordinary code fences
-/// (`bash`, `moonbit`, ...) are skipped, and a longer fence (for example four
-/// backticks) protects a literal ```` ```mermaid ```` example inside it from
-/// being validated as a diagram. A closed block whose info string is exactly
-/// `mermaid` is parsed with `parse_mermaid`; an unsupported kind, forbidden
-/// construct or raw HTML yields `MermaidInvalid`, and an unclosed Mermaid
-/// fence yields `MermaidUnterminated`. Both carry the offending 1-based start
-/// line in `detail` and `mermaid[i]` as the stable location.
-///
-/// Issues are appended in source order, so the report is deterministic.
 pub fn validate_markdown_mermaid(markdown : String) -> ValidationReport {
   let errors : Array[ValidationIssue] = []
   let mut in_fence = false

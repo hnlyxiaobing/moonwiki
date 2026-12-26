@@ -1,7 +1,4 @@
 ///|
-/// Internal helper: node index inside the graph's sorted node array.
-/// Returns `None` when the root is not present (shouldn't happen on the
-/// planner's main path but is cheap to guard).
 fn node_index(graph : @graph.PackageGraph, root : @graph.PackagePath) -> Int32? {
   let nodes = graph.nodes()
   let mut i : Int32 = 0
@@ -15,13 +12,6 @@ fn node_index(graph : @graph.PackageGraph, root : @graph.PackagePath) -> Int32? 
 }
 
 ///|
-/// Compute the shortest topological depth of every node from the planner's
-/// seed set (Architecture + Entry). Unreachable nodes get `max_depth`, which
-/// guarantees they are considered last for both priority and shrinking.
-///
-/// The algorithm is a deterministic BFS over the undirected version of the
-/// edge set so fan-in doesn't block discovery. Results are indexed by the
-/// same array position as `graph.nodes()`.
 pub fn compute_depths(
   graph : @graph.PackageGraph,
   seeds : Array[@graph.PackagePath],
@@ -30,13 +20,12 @@ pub fn compute_depths(
   let depths : Array[Int32] = []
   let mut i : Int32 = 0
   while i < n {
-    depths.push(n) // unreachable sentinel
+    depths.push(n)
     i = i + 1
   }
   if n == 0 {
     return depths
   }
-  // Build undirected adjacency list.
   let adj : Array[Array[Int32]] = []
   let mut j : Int32 = 0
   while j < n {
@@ -56,7 +45,6 @@ pub fn compute_depths(
     adj[fi].push(ti)
     adj[ti].push(fi)
   }
-  // Initialise seeds at depth 0.
   let queue : Array[Int32] = []
   for seed in seeds {
     let idx = match node_index(graph, seed) {
@@ -68,7 +56,6 @@ pub fn compute_depths(
       queue.push(idx)
     }
   }
-  // BFS level by level.
   let mut qhead : Int32 = 0
   while qhead < queue.length() {
     let idx = queue[qhead]
@@ -89,15 +76,6 @@ pub fn compute_depths(
 }
 
 ///|
-/// Identify which package roots are Architecture-level page candidates.
-///
-/// The rule is deterministic and independent of workspace markers when
-/// none exist:
-/// 1. A node that declares itself as its own workspace root is always
-///    Architecture.
-/// 2. Otherwise a node whose root is the repository root (`""`) is
-///    Architecture.
-/// 3. If neither exists we fall back to the first node by path order.
 pub fn architecture_roots(
   graph : @graph.PackageGraph,
 ) -> Array[@graph.PackagePath] {
@@ -128,7 +106,6 @@ pub fn architecture_roots(
 }
 
 ///|
-/// Collect every package that has a recognised entry point.
 pub fn entry_roots(graph : @graph.PackageGraph) -> Array[@graph.PackagePath] {
   let out : Array[@graph.PackagePath] = []
   for node in graph.nodes() {
@@ -141,8 +118,6 @@ pub fn entry_roots(graph : @graph.PackageGraph) -> Array[@graph.PackagePath] {
 }
 
 ///|
-/// Classify one candidate node into a `PageKind` using the graph,
-/// previously-computed architecture set, entry set and BFS depth.
 pub fn classify_node(
   graph : @graph.PackageGraph,
   root : @graph.PackagePath,
@@ -150,28 +125,24 @@ pub fn classify_node(
   entries : Array[@graph.PackagePath],
   depths : Array[Int32],
 ) -> PageKind {
-  // Architecture is the highest rank.
   for a in arch {
     if a == root {
       return Architecture
     }
   }
-  // Entry comes next.
   for e in entries {
     if e == root {
       return Entry
     }
   }
-  // Core package: depth 1 from a seed.
   let idx = match node_index(graph, root) {
     Some(i) => i
-    None => return ReferencedPackage // shouldn't happen
+    None => return ReferencedPackage
   }
   let d = depths[idx]
   if d == 1 {
     return CorePackage
   }
-  // Dependency package: has non-zero fan-in at low confidence or medium depth.
   let fan = graph.fan_in()
   let fan_here = if idx >= 0 && idx < fan.length() {
     fan[idx].count()
@@ -185,7 +156,6 @@ pub fn classify_node(
 }
 
 ///|
-/// Human-readable reason explaining why a node qualified for each page kind.
 pub fn include_reason_for(kind : PageKind) -> String {
   match kind {
     Architecture => "workspace or repository root"

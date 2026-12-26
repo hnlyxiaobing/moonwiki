@@ -1,6 +1,3 @@
-// Blackbox L0 tests for the deterministic compiler cache identity
-// (ADR-033 Phase 4).
-
 ///|
 fn ckt_facts() -> @facts.PageFacts {
   @facts.build_page_facts(

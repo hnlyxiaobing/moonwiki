@@ -1,6 +1,3 @@
-// L0 pure tests for core/workspace (ADR-067): manifest parsing + trust
-// filtering, deterministic hit merging, and ADR-042 coverage aggregation.
-
 ///|
 fn ws_test_member(
   id : String,
@@ -154,7 +151,6 @@ test "parse_workspace_manifest ignores unknown sections/keys and forbids trust k
   }
   assert_eq(manifest.members.length(), 1)
   assert_eq(manifest.members[0].id, "a")
-  // Unknown keys ignored with warnings.
   assert_true(manifest.ignored_keys.contains("version"), msg="root unknown key")
   assert_true(
     manifest.ignored_keys.contains("workspace.name"),
@@ -164,7 +160,6 @@ test "parse_workspace_manifest ignores unknown sections/keys and forbids trust k
     manifest.ignored_keys.contains("member.extra_note"),
     msg="member unknown key",
   )
-  // Trust-domain keys ignored and reported by key name only.
   for
     key in [
       "member.provider", "member.model", "member.base_url", "member.token_env", "member.api_key_env",
@@ -179,7 +174,6 @@ test "parse_workspace_manifest ignores unknown sections/keys and forbids trust k
   assert_true(joined.contains("member.provider"), msg="provider warned")
   assert_true(joined.contains("member.base_url"), msg="base_url warned")
   assert_true(joined.contains("network.proxy"), msg="proxy warned")
-  // Forbidden values never echoed.
   for
     secret in [
       "sk-secret-value", "evil.example", "TOP_SECRET_ENV", "OTHER_SECRET", "user:pass",
@@ -211,10 +205,8 @@ test "merge_workspace_hits orders by score desc then member, path, start_line as
   ]
   let all = @workspace.merge_workspace_hits(inputs, 50)
   assert_eq(all.length(), 7)
-  // Highest score first.
   assert_eq(all[0].member_id, "alpha")
   assert_eq(all[0].start_line, 1)
-  // Same score 2.0: member alpha before beta, path asc, start_line asc.
   assert_eq(all[1].member_id, "alpha")
   assert_eq(all[1].path, "src/a.mbt")
   assert_eq(all[1].start_line, 3)
@@ -236,7 +228,6 @@ test "merge_workspace_hits orders by score desc then member, path, start_line as
   assert_eq(top3.length(), 3)
   assert_eq(top3[2].start_line, 9)
   assert_eq(@workspace.merge_workspace_hits(inputs, 0).length(), 0)
-  // Determinism: reversed input order gives identical output.
   let reversed : Array[@workspace.WorkspaceMemberHits] = [inputs[1], inputs[0]]
   let again = @workspace.merge_workspace_hits(reversed, 50)
   assert_eq(again.length(), all.length())
@@ -307,14 +298,12 @@ test "aggregate_workspace_coverage sums counts, recomputes ratios on ADR-042 eli
   assert_eq(summary.indexed, 27)
   assert_eq(summary.documented, 19)
   assert_eq(summary.graph_analyzed, 22)
-  // Ratios from aggregate sums, not averaged member ratios (8/10=8000, 15/20=7500 → 7666, not 7750).
   assert_eq(summary.analyzed_ratio_bps, 7666)
   assert_eq(summary.indexed_ratio_bps, 9000)
   assert_eq(summary.documented_ratio_bps, 6333)
   assert_eq(summary.graph_analyzed_ratio_bps, 7333)
   assert_eq(summary.eligible_code, Some(16))
   assert_eq(summary.eligible_supported_code, Some(14))
-  // 22 / 16 = 13750, NOT 22 / 14 (supported subset = 15714).
   assert_eq(summary.graph_analyzed_code_ratio_bps, Some(13750))
   assert_true(
     summary.aggregation_note.contains("eligible_code") &&

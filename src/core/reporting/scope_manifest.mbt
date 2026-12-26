@@ -1,33 +1,16 @@
-// `.moonwiki/scope.json` contract (core:reporting@v1).
-//
-// The scope manifest records which packages were selected, why others were
-// excluded, how the page budget was spent and the caller-computed package
-// scores. Scores are integer basis points (0..=10000) so the serialized file
-// never depends on floating-point formatting and stays byte-deterministic.
-//
-// This package only defines and validates the shape; package selection and
-// scoring are owned by the planning stage, which injects the values.
-
 ///|
-/// The `.moonwiki/scope.json` schema version emitted by this package.
 pub const SCOPE_SCHEMA_VERSION : Int32 = 1
 
 ///|
-/// How the package scope was chosen.
 #derive(Eq, Debug)
 pub(all) enum ScopeMode {
-  /// Automatic selection by score and budget.
   Auto
-  /// Force every package into scope.
   All
-  /// Only changed packages (incremental update default).
   Changed
-  /// Only packages matching the caller's explicit globs.
   Packages
 }
 
 ///|
-/// The canonical lowercase spelling of a scope mode.
 pub fn ScopeMode::to_string(self : ScopeMode) -> String {
   match self {
     Auto => "auto"
@@ -38,11 +21,6 @@ pub fn ScopeMode::to_string(self : ScopeMode) -> String {
 }
 
 ///|
-/// A caller-computed package score.
-///
-/// The score is an integer in basis points (one hundredth of a percent) in
-/// `0..=10000`; the weighting rules live in the planner and are not duplicated
-/// here.
 #derive(Eq, Debug)
 pub struct PackageScore {
   package_path : String
@@ -50,7 +28,6 @@ pub struct PackageScore {
 }
 
 ///|
-/// Construct a validated package score.
 pub fn PackageScore::make(
   package_path : String,
   score_basis_points : Int32,
@@ -69,19 +46,16 @@ pub fn PackageScore::make(
 }
 
 ///|
-/// The scored package path.
 pub fn PackageScore::package_path(self : PackageScore) -> String {
   self.package_path
 }
 
 ///|
-/// The score in basis points (`0..=10000`).
 pub fn PackageScore::score_basis_points(self : PackageScore) -> Int32 {
   self.score_basis_points
 }
 
 ///|
-/// A package that was excluded from deep generation, with the reason.
 #derive(Eq, Debug)
 pub struct ScopeExclusion {
   package_path : String
@@ -89,7 +63,6 @@ pub struct ScopeExclusion {
 }
 
 ///|
-/// Construct a validated exclusion record.
 pub fn ScopeExclusion::make(
   package_path : String,
   reason : String,
@@ -106,29 +79,16 @@ pub fn ScopeExclusion::make(
 }
 
 ///|
-/// The excluded package path.
 pub fn ScopeExclusion::package_path(self : ScopeExclusion) -> String {
   self.package_path
 }
 
 ///|
-/// Why the package was excluded.
 pub fn ScopeExclusion::reason(self : ScopeExclusion) -> String {
   self.reason
 }
 
 ///|
-/// The deterministic package-scope manifest.
-///
-/// Invariants enforced by `make`:
-/// - `schema_version` is `SCOPE_SCHEMA_VERSION`;
-/// - package paths are non-blank, control-free, sorted and duplicate-free;
-/// - selected and excluded packages are disjoint;
-/// - deep and thin pages are subsets of the selected packages and disjoint from
-///   each other;
-/// - every exclusion carries a non-blank reason;
-/// - scores are unique per package and within `0..=10000`;
-/// - `budget_pages` is non-negative.
 #derive(Eq, Debug)
 pub struct ScopeManifest {
   schema_version : Int32
@@ -143,7 +103,6 @@ pub struct ScopeManifest {
 }
 
 ///|
-/// Construct a validated scope manifest.
 pub fn ScopeManifest::make(
   schema_version : Int32,
   mode : ScopeMode,
@@ -217,19 +176,16 @@ pub fn ScopeManifest::make(
 }
 
 ///|
-/// The manifest schema version.
 pub fn ScopeManifest::schema_version(self : ScopeManifest) -> Int32 {
   self.schema_version
 }
 
 ///|
-/// How the scope was chosen.
 pub fn ScopeManifest::mode(self : ScopeManifest) -> ScopeMode {
   self.mode
 }
 
 ///|
-/// Selected package paths in stable order.
 pub fn ScopeManifest::selected_packages(
   self : ScopeManifest,
 ) -> ArrayView[String] {
@@ -237,7 +193,6 @@ pub fn ScopeManifest::selected_packages(
 }
 
 ///|
-/// Excluded packages in stable package-path order.
 pub fn ScopeManifest::excluded(
   self : ScopeManifest,
 ) -> ArrayView[ScopeExclusion] {
@@ -245,37 +200,31 @@ pub fn ScopeManifest::excluded(
 }
 
 ///|
-/// Package paths that receive a deep page, in stable order.
 pub fn ScopeManifest::deep_packages(self : ScopeManifest) -> ArrayView[String] {
   self.deep_packages.clamped_view()
 }
 
 ///|
-/// Package paths that only receive a thin/visibility page, in stable order.
 pub fn ScopeManifest::thin_packages(self : ScopeManifest) -> ArrayView[String] {
   self.thin_packages.clamped_view()
 }
 
 ///|
-/// Package scores in stable package-path order.
 pub fn ScopeManifest::scores(self : ScopeManifest) -> ArrayView[PackageScore] {
   self.scores.clamped_view()
 }
 
 ///|
-/// The maximum number of pages allowed by the plan budget.
 pub fn ScopeManifest::budget_pages(self : ScopeManifest) -> Int32 {
   self.budget_pages
 }
 
 ///|
-/// Whether the scope was contracted from the automatic full selection.
 pub fn ScopeManifest::contracted(self : ScopeManifest) -> Bool {
   self.contracted
 }
 
 ///|
-/// Serialize the scope manifest to deterministic JSON with a fixed field order.
 pub fn ScopeManifest::to_json(self : ScopeManifest) -> String {
   let mut out = "{"
   out = out + "\"schema_version\":" + self.schema_version.to_string()
@@ -321,8 +270,6 @@ pub fn ScopeManifest::to_json(self : ScopeManifest) -> String {
 }
 
 ///|
-/// Sort and de-duplicate exclusion records by package path. A package excluded
-/// twice is ambiguous input and rejected.
 fn normalize_exclusions(
   items : Array[ScopeExclusion],
 ) -> Result[Array[ScopeExclusion], ReportingError] {
@@ -340,8 +287,6 @@ fn normalize_exclusions(
 }
 
 ///|
-/// Sort and de-duplicate scores by package path. A package scored twice is
-/// ambiguous input and rejected.
 fn normalize_scores(
   items : Array[PackageScore],
 ) -> Result[Array[PackageScore], ReportingError] {

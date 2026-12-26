@@ -1,7 +1,4 @@
-// Blackbox L0 tests for Mermaid subset validation and serialization.
-
 ///|
-/// Parse a diagram that must be rejected and return the diagnostic.
 fn mermaid_error(source : String) -> @document.DocumentError {
   match @document.parse_mermaid(source) {
     Ok(_) => abort("test fixture: expected a mermaid validation error")
@@ -124,7 +121,6 @@ test "mermaid rejects raw HTML but accepts inheritance arrows" {
   assert_true(html.message().contains("raw HTML"), msg=html.message())
   let script = mermaid_error("flowchart TD\n  A[<script>] --> B")
   assert_true(script.message().contains("raw HTML"), msg=script.message())
-  // `<|--` is Mermaid syntax, not HTML, and must pass.
   match @document.parse_mermaid("classDiagram\n  Animal <|-- Dog") {
     Ok(_) => ()
     Err(e) => assert_true(false, msg=e.message())

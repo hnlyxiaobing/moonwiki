@@ -1,12 +1,4 @@
-// Additive generation-mode summary for report.json (ADR-033 Phase 3).
-//
-// Present only for non-default generator runs (`deterministic` / `hybrid`);
-// default `llm` reports omit the field so their bytes and report_hash stay
-// unchanged. Excluded from `report_hash` like editorial_planning (mode/count
-// metadata), while per-page `pages.slot_fallback` participates in pages_json.
-
 ///|
-/// Additive generation summary serialized as `report.generation`.
 #derive(Eq, Debug)
 pub(all) struct GenerationSummary {
   generator : String
@@ -19,8 +11,6 @@ pub(all) struct GenerationSummary {
 }
 
 ///|
-/// Build and validate one generation summary. `generator` must be one of
-/// `llm` / `hybrid` / `deterministic`; counts must be non-negative.
 pub fn GenerationSummary::make(
   generator : String,
   slot_schema_version : Int32?,
@@ -62,7 +52,6 @@ pub fn GenerationSummary::make(
 }
 
 ///|
-/// Serialize one generation summary as a compact JSON object.
 pub fn generation_summary_json(summary : GenerationSummary) -> String {
   let mut out = "{\"generator\":" + json_string(summary.generator)
   match summary.slot_schema_version {

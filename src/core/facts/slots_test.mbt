@@ -1,15 +1,9 @@
-// Blackbox L0 tests for the hybrid slot registry, strict slot parser and
-// PageIr merger (ADR-033 Phase 3).
-
 ///|
-/// Build one slot response JSON with a single slot value.
 fn st_response(slot_id : String, value_json : String) -> String {
   "{\"" + slot_id + "\":" + value_json + "}"
 }
 
 ///|
-/// Parse one response for Module requested slot one and return its fallback
-/// reason (`None` when accepted).
 fn st_reason(
   response : String,
   whitelist : Array[String],

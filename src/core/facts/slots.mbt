@@ -1,49 +1,29 @@
-// Hybrid slot registry, strict slot response parsing and PageIr merger
-// (ADR-033 Phase 3).
-//
-// Pure functions only. Slots never introduce new block types or fields: each
-// slot value is parsed by the existing strict PageIr parser and only blocks
-// whose types are allowed by the slot registry (claim / paragraph / callout /
-// list) are accepted. Claim / callout / list blocks must carry whitelisted
-// evidence ids; forbidden shapes (raw HTML, links, headings, page ids, bare
-// paths/line anchors, budget/structure declarations, placeholder text) cause
-// that slot to fall back without invalidating other slots.
-
 ///|
-/// Slot schema version persisted in state/report (integer for ledger v3).
 pub const SLOT_SCHEMA_VERSION : Int32 = 1
 
 ///|
-/// Stable protocol token of the slot payload.
 pub const SLOT_PROTOCOL_VERSION : String = "slot-blocks@1"
 
 ///|
-/// One narrative slot definition for a converged DocKind.
 #derive(Eq, Debug)
 pub(all) struct SlotSpec {
   slot_id : String
-  /// Index into the DocKind canonical required sections (0-based).
   section_index : Int32
   allowed_block_types : Array[String]
-  /// Per-slot output token budget derived from output_budget constants.
   token_budget : Int32
   max_blocks : Int32
   requires_evidence : Bool
 }
 
 ///|
-/// The allowed block types of a narrative slot (existing PageIr block types
-/// only; deterministic layer owns headings/tables/diagrams/citations).
 pub fn slot_allowed_block_types() -> Array[String] {
   ["claim", "paragraph", "callout", "list"]
 }
 
 ///|
-/// Maximum blocks accepted in one slot.
 pub const SLOT_MAX_BLOCKS : Int32 = 4
 
 ///|
-/// Build one slot spec with a budget derived from the page contract budget.
 fn slot_make(
   slot_id : String,
   section_index : Int32,
@@ -60,9 +40,6 @@ fn slot_make(
 }
 
 ///|
-/// Compute a per-slot token budget from the same output_budget constants used
-/// by the whole-page path (`page_contract_output_tokens`, with
-/// `page_output_base_tokens` as fallback), split evenly across the slots.
 fn slot_budget(
   doc_kind : @document.DocKind,
   language : String,
@@ -85,7 +62,6 @@ fn slot_budget(
 }
 
 ///|
-/// Append all strings from `values` to `out`.
 fn slot_push_all(out : Array[String], values : Array[String]) -> Unit {
   let mut i = 0
   while i < values.length() {
@@ -95,8 +71,6 @@ fn slot_push_all(out : Array[String], values : Array[String]) -> Unit {
 }
 
 ///|
-/// Slot registry for one DocKind (only converged DocKinds have slots; others
-/// return an empty list and stay on the existing `llm` path).
 pub fn slots_for_doc_kind(
   doc_kind : @document.DocKind,
   language : String,
@@ -144,7 +118,6 @@ pub fn slots_for_doc_kind(
 }
 
 ///|
-/// Find one slot spec by id for a DocKind.
 pub fn slot_spec_for(
   doc_kind : @document.DocKind,
   language : String,
@@ -162,26 +135,17 @@ pub fn slot_spec_for(
 }
 
 ///|
-/// Result of strict per-slot parsing of one multi-slot model response.
 #derive(Eq, Debug)
 pub(all) struct SlotParseResult {
-  /// Accepted slot id -> validated blocks, in registry order.
   accepted_slot_ids : Array[String]
   accepted_blocks : Array[Array[@document.Block]]
-  /// Slots that were requested but fell back (missing/invalid/forbidden/...).
   fallback_slot_ids : Array[String]
-  /// Per-slot or global fixed reason tags (never model text), parallel to
-  /// fallback slots plus an optional global reason.
   reasons : Array[String]
-  /// Unknown top-level keys (ignored; never accepted as slots).
   unknown_keys : Array[String]
-  /// Whether the top-level JSON was malformed/not an object.
   global_reason : String?
 }
 
 ///|
-/// Whether one text contains a forbidden slot shape (raw HTML, markdown link,
-/// URL, bare evidence id, line anchor, page id, budget/structure declaration).
 fn slot_text_forbidden(
   text : String,
   page_id : String,
@@ -203,7 +167,6 @@ fn slot_text_forbidden(
   if text.is_blank() || text.trim().to_owned().has_prefix("待补充：") {
     return true
   }
-  // Bare evidence id / line anchor shapes and known paths.
   if lower.contains("evidence_id") ||
     lower.contains("evidence_ids") ||
     lower.contains("schema_version") ||
@@ -231,7 +194,6 @@ fn slot_text_forbidden(
   if page_id.length() > 0 && text.contains(page_id) {
     return true
   }
-  // #L<digit> and :L<digit> citation anchor shapes.
   let chars = text.to_array()
   let mut ci = 0
   while ci + 2 < chars.length() {
@@ -247,8 +209,6 @@ fn slot_text_forbidden(
 }
 
 ///|
-/// Validate one parsed block against slot rules. Returns a fixed reason on
-/// rejection.
 fn slot_validate_block(
   block : @document.Block,
   spec : SlotSpec,
@@ -329,7 +289,6 @@ fn slot_validate_block(
 }
 
 ///|
-/// Whether `value` is in `items`.
 fn slot_contains(items : Array[String], value : String) -> Bool {
   let mut i = 0
   while i < items.length() {
@@ -342,7 +301,6 @@ fn slot_contains(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Whether `block_type` is in `allowed`.
 fn slot_allowed_types_contains(
   allowed : Array[String],
   block_type : String,
@@ -351,7 +309,6 @@ fn slot_allowed_types_contains(
 }
 
 ///|
-/// Block type token for a PageIr block (canonical lowercase).
 fn slot_block_type_token(block : @document.Block) -> String {
   match block {
     @document.Block::Claim(_) => "claim"
@@ -368,7 +325,6 @@ fn slot_block_type_token(block : @document.Block) -> String {
 }
 
 ///|
-/// JSON string escape for the wrapper page id (path-shaped, fallback safe).
 fn slot_json_escape(text : String) -> String {
   let buf = StringBuilder()
   for c in text {
@@ -386,7 +342,6 @@ fn slot_json_escape(text : String) -> String {
 }
 
 ///|
-/// Total character count of the narrative text inside one slot's blocks.
 fn slot_text_chars(blocks : Array[@document.Block]) -> Int32 {
   let mut total = 0
   let mut i = 0
@@ -407,9 +362,6 @@ fn slot_text_chars(blocks : Array[@document.Block]) -> Int32 {
 }
 
 ///|
-/// Parse one multi-slot model response strictly per slot. `requested` lists the
-/// slot ids that were requested in this call; any requested slot missing or
-/// invalid falls back (recorded in `fallback_slot_ids` with a fixed reason).
 pub fn parse_slot_response(
   response_text : String,
   doc_kind : @document.DocKind,
@@ -476,7 +428,6 @@ pub fn parse_slot_response(
       }
     }
   }
-  // Iterate requested slots in registry order for deterministic acceptance.
   let mut si = 0
   while si < specs.length() {
     let spec = specs[si]
@@ -556,7 +507,6 @@ pub fn parse_slot_response(
     }
     si = si + 1
   }
-  // Collect unknown top-level keys (ignored).
   for key, _value in fields {
     let mut known = false
     let mut ki = 0
@@ -583,9 +533,6 @@ pub fn parse_slot_response(
 }
 
 ///|
-/// Merge accepted slot blocks into the deterministic PageIr at each slot's
-/// required section (appended after deterministic blocks, preserving the
-/// Architecture anchor diagram order). Returns a new strict PageIr.
 pub fn merge_hybrid_page(
   facts : PageFacts,
   language : String,
@@ -608,7 +555,6 @@ pub fn merge_hybrid_page(
     match block {
       @document.Block::Heading(h) =>
         if h.level() == 2 {
-          // Flush slots for the section that just ended before the next H2.
           flush_slots(
             out, specs, accepted_slot_ids, accepted_blocks, current_section,
           )
@@ -632,7 +578,6 @@ pub fn merge_hybrid_page(
 }
 
 ///|
-/// Append accepted slot blocks belonging to `section_index` in registry order.
 fn flush_slots(
   out : Array[@document.Block],
   specs : Array[SlotSpec],

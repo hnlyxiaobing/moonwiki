@@ -1,10 +1,3 @@
-// Blackbox L0 tests for core:context@v1 (contract M1-core-context-001).
-//
-// All public functions and invariant cases are covered. Each test uses
-// @context. to reference symbols from the package under test.
-
-// --- EvidenceItem construction and getters ---
-
 ///|
 test "EvidenceItem make accepts valid input and exposes all fields" {
   match @model.RepoPath::parse("src/a.mbt") {
@@ -108,8 +101,6 @@ test "EvidenceKind to_string matches canonical spellings" {
   )
 }
 
-// --- EvidenceTable de-duplication and ordering ---
-
 ///|
 test "EvidenceTable de-duplicates by evidence_id and sorts ascending" {
   match @context.EvidenceItem::make("b", @context.Chunk, None, 0.5, "t-b", []) {
@@ -135,7 +126,6 @@ test "EvidenceTable de-duplicates by evidence_id and sorts ascending" {
                 msg="dedup kept first occurrence",
               )
               assert_true(table.items().length() == 2, msg="items count")
-              // Sorted ascending by evidence_id: "a" first, "b" second
               let first = table.items()[0]
               assert_true(first.evidence_id() == "a", msg="sorted asc a first")
               let second = table.items()[1]
@@ -160,8 +150,6 @@ test "EvidenceTable::empty yields an empty table with page_id" {
   assert_true(table.length() == 0, msg="length 0")
   assert_true(table.schema_version() == 1, msg="schema version")
 }
-
-// --- Whitelist filtering ---
 
 ///|
 test "EvidenceTable filter_by_whitelist accepts whitelisted and rejects unknown ids" {
@@ -196,8 +184,6 @@ test "EvidenceTable filter_by_whitelist accepts whitelisted and rejects unknown 
     Err(e) => assert_true(false, msg=e.message())
   }
 }
-
-// --- Security probes ---
 
 ///|
 test "probe_item accepts a safe evidence item" {
@@ -290,7 +276,6 @@ test "probe_item rejects forbidden .moonwiki.toml path entries" {
 
 ///|
 test "probe_item rejects restricted Mermaid (flowchart) but allows classDiagram" {
-  // flowchart (restricted)
   match
     @context.EvidenceItem::make(
       "ev-flow",
@@ -308,7 +293,6 @@ test "probe_item rejects restricted Mermaid (flowchart) but allows classDiagram"
       }
     Err(e) => assert_true(false, msg=e.message())
   }
-  // classDiagram (allowed)
   match
     @context.EvidenceItem::make(
       "ev-class",
@@ -359,8 +343,6 @@ test "probe_table rejects when any item is dangerous" {
   }
 }
 
-// --- ContextPack ordering and invariants ---
-
 ///|
 test "ContextPack::empty produces a well-formed pack with no items" {
   let pack = @context.ContextPack::empty("modules/auth")
@@ -402,7 +384,6 @@ test "ContextPack::make sorts items by score desc then id asc" {
               for item in pack.items() {
                 ids.push(item.evidence_id())
               }
-              // b=0.7 first, then a=0.3, then c=0.3 (tie-break asc)
               assert_true(ids.length() == 3, msg="3 items")
               assert_true(ids[0] == "ev-b", msg="highest score first")
               assert_true(ids[1] == "ev-a", msg="tie-break: a < c")
@@ -427,8 +408,6 @@ test "ContextPack::to_text produces readable output" {
   assert_true(text.contains("[system]"), msg="system section")
   assert_true(text.contains("[style]"), msg="style section")
 }
-
-// --- VersionedPrompt validation and hash stability ---
 
 ///|
 test "validate_prompt_version accepts v1 v2 v10" {
@@ -464,7 +443,6 @@ test "VersionedPrompt::v1 produces stable hash from evidence_id set" {
     Ok(prompt) => {
       assert_true(prompt.version() == "v1", msg="version v1")
       let hash1 = prompt.prompt_hash()
-      // Same inputs again -> same hash
       match @context.VersionedPrompt::v1(["ev-1", "ev-2", "ev-3"]) {
         Ok(prompt2) =>
           assert_true(
@@ -473,7 +451,6 @@ test "VersionedPrompt::v1 produces stable hash from evidence_id set" {
           )
         Err(e) => assert_true(false, msg=e.message())
       }
-      // Different ids -> different hash
       match @context.VersionedPrompt::v1(["ev-x", "ev-y"]) {
         Ok(prompt3) =>
           assert_true(
@@ -489,15 +466,10 @@ test "VersionedPrompt::v1 produces stable hash from evidence_id set" {
 
 ///|
 test "VersionedPrompt hash excludes real path text" {
-  // The hash should depend only on version + param keys + evidence_ids.
-  // Calling compute_prompt_hash with different orderings but same values
-  // should yield the same hash.
   let hash_a = @context.compute_prompt_hash("v1", ["pk"], ["ev-1", "ev-2"])
   let hash_b = @context.compute_prompt_hash("v1", ["pk"], ["ev-2", "ev-1"])
   assert_true(hash_a == hash_b, msg="order-independence via sort")
 }
-
-// --- stable_hash basic sanity ---
 
 ///|
 test "stable_hash has prefix fnv1a32 and is deterministic" {
@@ -508,8 +480,6 @@ test "stable_hash has prefix fnv1a32 and is deterministic" {
   assert_true(h1 == h2, msg="same input same hash")
   assert_true(h1 != h3, msg="different input different hash")
 }
-
-// --- validate_param_value ---
 
 ///|
 test "validate_param_value accepts safe values" {
@@ -527,8 +497,6 @@ test "validate_param_value rejects javascript:" {
   }
 }
 
-// --- SelectorPolicy defaults ---
-
 ///|
 test "SelectorPolicy negative fields clamp to documented defaults" {
   let policy = @context.SelectorPolicy::make(-5, -100)
@@ -545,8 +513,6 @@ test "SelectorPolicy default() returns documented values" {
   assert_true(policy.top_k() > 0, msg="positive top_k")
   assert_true(policy.max_chars() > 0, msg="positive max_chars")
 }
-
-// --- select: top-K truncation ---
 
 ///|
 test "select keeps at most top-K chunk items by score" {
@@ -658,8 +624,6 @@ test "select rejects non-whitelisted evidence items" {
   }
 }
 
-// --- build_key_payload / build_evidence_payload determinism ---
-
 ///|
 test "build_key_payload sorts input for deterministic output" {
   let a = @context.build_key_payload(["b", "a", "c"])
@@ -669,8 +633,6 @@ test "build_key_payload sorts input for deterministic output" {
   assert_true(a.has_suffix("]"), msg="suffix")
 }
 
-// --- EvidenceKind coverage ---
-
 ///|
 test "all three EvidenceKind variants are representable and comparable" {
   assert_true(@context.Chunk == @context.Chunk, msg="Chunk eq")
@@ -678,8 +640,6 @@ test "all three EvidenceKind variants are representable and comparable" {
 }
 
 ///|
-/// ADR-024: style constraint follows the output language and sanitizes other
-/// tags so an operator language value cannot reshape the prompt.
 test "page_json_style_constraint follows language and sanitizes tags" {
   assert_true(
     @context.page_json_style_constraint("zh") ==
@@ -723,8 +683,6 @@ test "page_json_style_constraint follows language and sanitizes tags" {
 }
 
 ///|
-/// ADR-024: the fixed PageJson system prompt must not invite evidence_ids on
-/// paragraph blocks (the schema/parser reject it).
 test "PageJson system prompt matches the closed block field contract" {
   assert_true(
     !@context.PAGE_JSON_SYSTEM_PROMPT.contains(

@@ -1,9 +1,3 @@
-// Shared blackbox-test fixtures for core:inventory@v1.
-//
-// Expected failures inside fixtures use `abort` only on unreachable branches
-// (a fixture that cannot be constructed is a programming error, not a domain
-// failure). Domain failures are asserted through `Result`.
-
 ///|
 fn make_policy(
   max_total : Int32,
@@ -24,8 +18,6 @@ fn make_policy(
 }
 
 ///|
-/// A valid policy with the given limits and no pattern narrowing, all skip
-/// categories enabled and no sensitive paths.
 fn simple_policy(
   max_total : Int32,
   max_files : Int32,
@@ -123,7 +115,6 @@ fn run_input(
 }
 
 ///|
-/// Build and unwrap; only for tests whose input is known to be valid.
 fn ok_snapshot(
   policy : @inventory.InventoryPolicy,
   files : Array[@inventory.RawFileEntry],
@@ -165,7 +156,6 @@ fn entry_paths(snapshot : @model.Snapshot) -> Array[String] {
 }
 
 ///|
-/// Assert that an ineligible entry carries exactly `expected` as skip reason.
 fn assert_skip(entry : @model.FileEntry, expected : String) -> Unit raise {
   assert_true(entry.eligible() == false, msg="entry must be ineligible")
   match entry.skip_reason() {

@@ -1,6 +1,3 @@
-// L0 tests for ADR-042 additive `eligible_code` / `eligible_supported_code`
-// denominator fields and `graph_analyzed / eligible_code` target ratio.
-
 ///|
 test "ADR-042 code denominators default to absent and stay out of legacy bytes" {
   let input = @reporting.CoverageInput::make([path("src/lib.mbt")], []).with_graph_analyzed([
@@ -40,7 +37,6 @@ test "ADR-042 with_code_denominators validates bounds and exposes target ratio o
     Ok(value) => value
     Err(e) => abort("fixture: " + e.message())
   }
-  // eligible == 4; code == 3, supported == 2, graph_analyzed == 2.
   assert_eq(summary.eligible(), 4)
   assert_eq(summary.graph_analyzed_ratio_bps(), 5000)
   assert_true(summary.with_code_denominators(-1, 0) is Err(_))
@@ -54,7 +50,6 @@ test "ADR-042 with_code_denominators validates bounds and exposes target ratio o
   }
   assert_eq(enriched.eligible_code(), Some(3))
   assert_eq(enriched.eligible_supported_code(), Some(2))
-  // 2 / 3 (eligible_code), NOT 2 / 2 (supported subset) and NOT 2 / 4 (eligible).
   assert_eq(enriched.graph_analyzed_code_ratio_bps(), Some(6666))
   assert_eq(enriched.graph_analyzed_ratio_bps(), 5000)
   let json = enriched.to_json()

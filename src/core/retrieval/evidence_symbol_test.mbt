@@ -1,5 +1,3 @@
-// Blackbox L0 tests for L2-8 symbol metadata and symbol-boundary chunking.
-
 ///|
 test "chunk symbol extracts the first declaration name" {
   let input = fixture_input(
@@ -28,10 +26,6 @@ test "chunk symbol uses the tracked heading at chunk start" {
   )
   match @retrieval.chunk_file(input, @retrieval.ChunkPolicy::default()) {
     Ok(chunks) => {
-      // ADR-014: documentation chunks now start on ATX heading boundaries, so
-      // the small two-heading document splits into two section chunks. The
-      // symbol assertion is strengthened (both chunks checked) rather than
-      // weakened.
       assert_true(chunks.length() == 2, msg="two section chunks")
       assert_true(chunks[0].symbol() == "Title", msg=chunks[0].symbol())
       assert_true(chunks[1].symbol() == "Setup", msg=chunks[1].symbol())

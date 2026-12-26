@@ -1,8 +1,4 @@
-// Blackbox L0 tests for the citation-hardened renderer and the rendered
-// citation audit (ADR-010 §C/§D).
-
 ///|
-/// Build a validated evidence item for citation audit tests.
 fn rc_evidence(
   id : String,
   path : String,
@@ -24,7 +20,6 @@ fn rc_evidence(
 }
 
 ///|
-/// Default relative resolver (../ prefix).
 fn rc_relative() -> @document.LinkResolver {
   match @document.LinkResolver::make(@document.SourceLinkMode::Relative) {
     Ok(resolver) => resolver
@@ -33,7 +28,6 @@ fn rc_relative() -> @document.LinkResolver {
 }
 
 ///|
-/// Remote resolver bound to a fixed commit and base.
 fn rc_remote() -> @document.LinkResolver {
   match
     @document.LinkResolver::make(
@@ -47,7 +41,6 @@ fn rc_remote() -> @document.LinkResolver {
 }
 
 ///|
-/// No-links resolver (none mode).
 fn rc_none() -> @document.LinkResolver {
   match @document.LinkResolver::make(@document.SourceLinkMode::NoLinks) {
     Ok(resolver) => resolver
@@ -56,7 +49,6 @@ fn rc_none() -> @document.LinkResolver {
 }
 
 ///|
-/// The standard two-evidence pool.
 fn rc_pool() -> Array[@model.Evidence] {
   [
     rc_evidence("ev_1", "src/a.mbt", 1, 2),
@@ -65,7 +57,6 @@ fn rc_pool() -> Array[@model.Evidence] {
 }
 
 ///|
-/// The standard pool plus one evidence the IR never cites.
 fn rc_pool_with_extra() -> Array[@model.Evidence] {
   [
     rc_evidence("ev_1", "src/a.mbt", 1, 2),
@@ -75,7 +66,6 @@ fn rc_pool_with_extra() -> Array[@model.Evidence] {
 }
 
 ///|
-/// Parse a page from a blocks-array JSON fragment.
 fn rc_page(blocks : String) -> @document.PageIr {
   let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     blocks +
@@ -87,7 +77,6 @@ fn rc_page(blocks : String) -> @document.PageIr {
 }
 
 ///|
-/// Render a body with citations, aborting on an unreachable fixture failure.
 fn rc_render_body(
   page : @document.PageIr,
   resolver : @document.LinkResolver,
@@ -100,7 +89,6 @@ fn rc_render_body(
 }
 
 ///|
-/// Render a complete page (frontmatter plus cited body).
 fn rc_render_page(
   page : @document.PageIr,
   resolver : @document.LinkResolver,
@@ -119,7 +107,6 @@ fn rc_render_page(
 }
 
 ///|
-/// Run the frozen rendered-citation audit.
 fn rc_audit(
   page : @document.PageIr,
   markdown : String,
@@ -130,7 +117,6 @@ fn rc_audit(
 }
 
 ///|
-/// Count blocking errors with the given validation code.
 fn rc_count(
   report : @document.ValidationReport,
   code : @document.ValidationCode,
@@ -145,7 +131,6 @@ fn rc_count(
 }
 
 ///|
-/// Assert a report is completely clean (no errors, warnings or exemption).
 fn rc_expect_ok(
   report : @document.ValidationReport,
   label : String,
@@ -162,21 +147,16 @@ fn rc_expect_ok(
 }
 
 ///|
-/// Canonical relative citation string for ev_1.
 fn rc_relative_a() -> String {
   "[src/a.mbt:L1-L2](../src/a.mbt#L1-L2)"
 }
 
 ///|
-/// Canonical relative citation string for ev_2.
 fn rc_relative_b() -> String {
   "[src/b.mbt:L3-L4](../src/b.mbt#L3-L4)"
 }
 
 ///|
-/// Page with a heading, a cited fact claim, an empty inference, a callout, a
-/// mermaid diagram, a table, a code block, two lists, a citation block, a
-/// paragraph, a second section and a trailing cited claim.
 fn rc_all_blocks() -> String {
   "{\"type\":\"heading\",\"level\":1,\"text\":\"示例页\"}," +
   "{\"type\":\"toc\"}," +
@@ -196,7 +176,6 @@ fn rc_all_blocks() -> String {
 }
 
 ///|
-/// Page with one heading and one cited claim.
 fn rc_claim_blocks() -> String {
   "{\"type\":\"heading\",\"level\":2,\"text\":\"职责\"}," +
   "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"事实\",\"evidence_ids\":[\"ev_1\"]}"
@@ -952,7 +931,6 @@ test "citation validation codes are blocking with frozen spellings" {
 }
 
 ///|
-/// Drop every rendered line that starts with `prefix`.
 fn rc_drop_prefix_lines(markdown : String, prefix : String) -> String {
   let buf = StringBuilder()
   let mut first = true
@@ -971,13 +949,6 @@ fn rc_drop_prefix_lines(markdown : String, prefix : String) -> String {
 }
 
 ///|
-/// ADR-017 audit boundary (first principles): the page header
-/// (`> **本文引用的文件**：`) and the section-end line (`**本节来源**：`) are
-/// aggregate copies, not the source of truth. Verifiability is guaranteed by
-/// every evidence-bearing block carrying its own visible source plus global
-/// coverage and the leak scan; removing the aggregate copies does not hide any
-/// citation or line range, so the audit must still pass. The renderer keeps
-/// emitting them, but their presence is deliberately not enforced.
 test "ADR-017 audit boundary: removing aggregate header/section lines still passes" {
   let page = rc_page(rc_all_blocks())
   let pool = rc_pool()
@@ -997,8 +968,6 @@ test "ADR-017 audit boundary: removing aggregate header/section lines still pass
   let stripped = rc_drop_prefix_lines(no_header, "**本节来源**：")
   assert_true(!stripped.contains("> **本文引用的文件**："))
   assert_true(!stripped.contains("**本节来源**："))
-  // Per-block visible sources (claim suffix, **图表来源**, table/code/list
-  // sources, **来源**) remain intact and satisfy the audit.
   assert_true(stripped.contains("**图表来源**："), msg=stripped)
   assert_true(stripped.contains("**代码来源**："), msg=stripped)
   assert_true(stripped.contains("**列表来源**："), msg=stripped)
@@ -1011,11 +980,6 @@ test "ADR-017 audit boundary: removing aggregate header/section lines still pass
 }
 
 ///|
-/// ADR-017 audit boundary: removing or tampering with a per-block visible
-/// source is still blocking. Per-block visibility is the real verifiability
-/// guarantee, so dropping the Mermaid block's source line must report
-/// `citation_missing`, and pointing it at a wrong line range must report
-/// `citation_mismatch`.
 test "ADR-017 audit boundary: removing or tampering a per-block source still blocks" {
   let page = rc_page(rc_all_blocks())
   let pool = rc_pool()

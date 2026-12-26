@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the Vue SFC `<script>` symbol/import subset (ADR-053).
-
 ///|
 fn vue_join(lines : Array[String]) -> String {
   let mut out = ""

@@ -1,6 +1,3 @@
-// Blackbox L0 tests for page inputs and manual-edit decisions
-// (contract: core:change@v1).
-
 ///|
 test "PageState records caller-supplied fields" {
   let page = test_page_state(

@@ -1,5 +1,3 @@
-// L0 tests for the ADR-027 compact page contract.
-
 ///|
 fn cc_arch_page_json(per_section : Int32) -> String {
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"架构\"},{\"type\":\"toc\"}"

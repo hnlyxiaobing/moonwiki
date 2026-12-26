@@ -1,28 +1,7 @@
-// Package-root glob matching for `--scope packages:<glob>` and
-// `--package` / `--exclude-package` (product-spec §5.6 / §6.2).
-//
-// Syntax (matched against the whole canonical package-root string):
-//   * `?`  one code unit except `/`
-//   * `*`  zero or more code units except `/`
-//   * `**` zero or more code units including `/` (a `**/` prefix may match
-//     zero directory levels)
-//
-// Every `(pattern_pos, path_pos)` state is memoized, so the worst case is
-// O(pattern_len * path_len) — never exponential backtracking. Patterns longer
-// than `MAX_SCOPE_GLOB_PATTERN` are rejected (return `false`) so the memo table
-// stays bounded; the cli validates the length up front for an actionable
-// error.
-
 ///|
-/// Maximum accepted package-glob pattern length. Keeps the memo table bounded
-/// to `(257) * (path_len + 1)` integers.
 pub const MAX_SCOPE_GLOB_PATTERN : Int32 = 256
 
 ///|
-/// Match a package-root glob pattern against a package-root string.
-///
-/// Deterministic and case-sensitive; performs no Unicode normalization (raw
-/// code units), matching the inventory glob semantics.
 pub fn matches_package_glob(pattern : String, root : String) -> Bool {
   if pattern.length() > MAX_SCOPE_GLOB_PATTERN {
     return false
@@ -33,7 +12,6 @@ pub fn matches_package_glob(pattern : String, root : String) -> Bool {
 }
 
 ///|
-/// Memoized worker: 0 = unseen, 1 = match, 2 = no match.
 fn glob_at(
   pattern : String,
   pi : Int32,
@@ -53,7 +31,6 @@ fn glob_at(
 }
 
 ///|
-/// One memoized matcher step; `42` = '*', `63` = '?', `47` = '/'.
 fn glob_step(
   pattern : String,
   pi : Int32,
@@ -68,7 +45,6 @@ fn glob_step(
   }
   let c = pattern.at(pi)
   if c == 42 {
-    // '*' / '**': collapse a star run, then try the empty match first.
     let mut next = pi + 1
     let mut double_star = false
     if next < plen && pattern.at(next) == 42 {
@@ -77,7 +53,6 @@ fn glob_step(
         next = next + 1
       }
     }
-    // A `**/` prefix may match zero directory levels.
     if double_star && next < plen && pattern.at(next) == 47 {
       if glob_at(pattern, next + 1, root, si, memo, cols) {
         return true
@@ -96,7 +71,6 @@ fn glob_step(
     }
     false
   } else if c == 63 {
-    // '?': exactly one non-'/' code unit.
     si < root.length() &&
     root.at(si) != 47 &&
     glob_at(pattern, pi + 1, root, si + 1, memo, cols)
@@ -108,7 +82,6 @@ fn glob_step(
 }
 
 ///|
-/// Whether `pattern` contains a glob metacharacter (`*` or `?`).
 pub fn scope_pattern_has_glob(pattern : String) -> Bool {
   let mut i = 0
   while i < pattern.length() {

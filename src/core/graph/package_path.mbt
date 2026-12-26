@@ -1,19 +1,10 @@
 ///|
-/// A repository-relative package root.
-///
-/// The empty string denotes the repository root. Every other value is a
-/// validated `RepoPath`, so absolute paths, backslashes and `.` / `..`
-/// segments can never become package identities. Ordering is code-unit
-/// lexicographic (the same order as `RepoPath::compare`), with the repository
-/// root sorting first.
 #derive(Eq, Debug)
 pub struct PackagePath {
   path : String
 }
 
 ///|
-/// Parse a package root. The empty string is accepted as the repository root;
-/// any other input must be a valid `RepoPath`.
 pub fn PackagePath::parse(input : String) -> Result[PackagePath, GraphError] {
   if input.length() == 0 {
     return Ok(PackagePath::{ path: "", })
@@ -25,28 +16,21 @@ pub fn PackagePath::parse(input : String) -> Result[PackagePath, GraphError] {
 }
 
 ///|
-/// The path string, with original casing preserved. `""` means the root.
 pub fn PackagePath::to_string(self : PackagePath) -> String {
   self.path
 }
 
 ///|
-/// Whether this path denotes the repository root.
 pub fn PackagePath::is_root(self : PackagePath) -> Bool {
   self.path.length() == 0
 }
 
 ///|
-/// Stable code-unit lexicographic ordering; the repository root sorts first.
-///
-/// A proper prefix sorts before a longer path and the first differing code
-/// unit decides otherwise, matching `RepoPath::compare`.
 pub fn PackagePath::compare(self : PackagePath, other : PackagePath) -> Int32 {
   compare_path_strings(self.path, other.path)
 }
 
 ///|
-/// Code-unit lexicographic compare for two path strings.
 fn compare_path_strings(a : String, b : String) -> Int32 {
   let na = a.length()
   let nb = b.length()
@@ -73,7 +57,6 @@ fn compare_path_strings(a : String, b : String) -> Int32 {
 }
 
 ///|
-/// Split a repository-relative path into segments. `""` yields an empty array.
 fn split_path(path : String) -> Array[String] {
   let segs : Array[String] = []
   if path.length() == 0 {
@@ -86,7 +69,6 @@ fn split_path(path : String) -> Array[String] {
 }
 
 ///|
-/// Join path segments with `/`. An empty array yields the repository root `""`.
 fn join_path(segments : Array[String]) -> String {
   let mut out = ""
   let mut i = 0
@@ -101,9 +83,6 @@ fn join_path(segments : Array[String]) -> String {
 }
 
 ///|
-/// Whether a directory segment belongs to a directory that must be skipped
-/// during package recognition (`node_modules`, `vendor`, `dist` and build
-/// output directories).
 fn is_skipped_segment(segment : String) -> Bool {
   segment == "node_modules" ||
   segment == "vendor" ||
@@ -128,15 +107,12 @@ fn is_skipped_segment(segment : String) -> Bool {
 }
 
 ///|
-/// Whether any of the first `dir_count` segments is a skipped directory.
 fn has_skipped_directory(segments : Array[String], dir_count : Int32) -> Bool {
   let mut i = 0
   while i < dir_count && i < segments.length() {
     if is_skipped_segment(segments[i]) {
       return true
     }
-    // Multi-segment archive/spec directory `docs/tasks`: both segments must be
-    // directory segments (not the file name itself).
     if i + 1 < dir_count &&
       i + 1 < segments.length() &&
       segments[i] == "docs" &&
@@ -149,15 +125,6 @@ fn has_skipped_directory(segments : Array[String], dir_count : Int32) -> Bool {
 }
 
 ///|
-/// Whether a repository-relative file path lives inside a directory that the
-/// graph excludes from package recognition and page evidence (test, fixture,
-/// example, benchmark, build-output, VCS/agent and archived-task directories).
-/// The final segment is the file name itself and is never treated as a
-/// directory segment.
-///
-/// L1-7 update: `test` directories are no longer excluded from evidence (tests
-/// may document behavior); fixtures, generated output, archives, build/VCS
-/// directories remain skipped.
 pub fn is_skipped_evidence_path(path : String) -> Bool {
   if path.length() == 0 {
     return false
@@ -169,8 +136,6 @@ pub fn is_skipped_evidence_path(path : String) -> Bool {
       if segments.length() == 0 {
         return false
       }
-      // Preserve the legacy exclusions for example/sample/benchmark dirs,
-      // archived task/spec directories and agent/VCS metadata directories.
       let mut i = 0
       while i < segments.length() - 1 {
         let seg = _lower(segments[i])
@@ -192,11 +157,6 @@ pub fn is_skipped_evidence_path(path : String) -> Bool {
 }
 
 ///|
-/// Resolve a manifest-relative reference against a package root.
-///
-/// Backslashes are normalized to `/`, `.` segments are dropped and `..`
-/// segments pop the stack. References that escape the repository root,
-/// absolute paths, drive letters and URLs yield `None`.
 fn resolve_relative(base : Array[String], reference : String) -> String? {
   let trimmed = reference.trim().to_owned()
   let text = trimmed.replace_all(old="\\", new="/")
@@ -232,7 +192,6 @@ fn resolve_relative(base : Array[String], reference : String) -> String? {
 }
 
 ///|
-/// Whether `path` is `root` or lies below it.
 fn is_under_root(path : String, root : String) -> Bool {
   if root.length() == 0 {
     true
@@ -242,7 +201,6 @@ fn is_under_root(path : String, root : String) -> Bool {
 }
 
 ///|
-/// Linear membership test for a string array.
 fn contains_string(items : Array[String], value : String) -> Bool {
   for item in items {
     if item == value {
@@ -253,14 +211,11 @@ fn contains_string(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Build a package path from a string that was derived from snapshot paths and
-/// is therefore already validated (either `""` or a `RepoPath`).
 fn package_path_unchecked(path : String) -> PackagePath {
   PackagePath::{ path, }
 }
 
 ///|
-/// Sort strings and remove duplicates in place.
 fn sort_dedup(items : Array[String]) -> Array[String] {
   items.sort_by(fn(a, b) { compare_path_strings(a, b).to_int() })
   let out : Array[String] = []

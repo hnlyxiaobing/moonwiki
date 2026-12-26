@@ -1,25 +1,10 @@
 ///|
-/// Default per-chunk line cap used by `ChunkPolicy::default`.
-///
-/// The value is a fixed, documented constant: no environment variable, clock
-/// or random source participates. Callers may always pass an explicit policy
-/// instead.
 pub const DEFAULT_CHUNK_MAX_LINES : Int32 = 200
 
 ///|
-/// Default per-chunk UTF-8 byte cap used by `ChunkPolicy::default`.
-///
-/// Fixed and documented; see `DEFAULT_CHUNK_MAX_LINES`.
 pub const DEFAULT_CHUNK_MAX_BYTES : Int32 = 8000
 
 ///|
-/// Limits applied while splitting a file into chunks.
-///
-/// Both limits are explicit and validated (`>= 1`). The byte limit is enforced
-/// at line granularity: a chunk always contains at least one line, so a single
-/// line longer than `max_bytes` is emitted as its own single-line chunk instead
-/// of being split mid-line or dropped. This is deterministic and keeps every
-/// chunk's line interval contiguous.
 #derive(Eq, Debug)
 pub struct ChunkPolicy {
   max_lines : Int32
@@ -27,7 +12,6 @@ pub struct ChunkPolicy {
 }
 
 ///|
-/// Construct a chunk policy, rejecting non-positive limits.
 pub fn ChunkPolicy::make(
   max_lines : Int32,
   max_bytes : Int32,
@@ -42,8 +26,6 @@ pub fn ChunkPolicy::make(
 }
 
 ///|
-/// The documented default policy: `DEFAULT_CHUNK_MAX_LINES` lines and
-/// `DEFAULT_CHUNK_MAX_BYTES` bytes per chunk.
 pub fn ChunkPolicy::default() -> ChunkPolicy {
   ChunkPolicy::{
     max_lines: DEFAULT_CHUNK_MAX_LINES,
@@ -52,42 +34,16 @@ pub fn ChunkPolicy::default() -> ChunkPolicy {
 }
 
 ///|
-/// Maximum number of lines per chunk (`>= 1`).
 pub fn ChunkPolicy::max_lines(self : ChunkPolicy) -> Int32 {
   self.max_lines
 }
 
 ///|
-/// Maximum UTF-8 byte size per chunk (`>= 1`), enforced at line granularity.
 pub fn ChunkPolicy::max_bytes(self : ChunkPolicy) -> Int32 {
   self.max_bytes
 }
 
 ///|
-/// Split a file into contiguous, non-overlapping chunks.
-///
-/// Behaviour:
-/// - lines are 1-based and the chunk interval is closed; every line of the
-///   input belongs to exactly one chunk and the intervals cover `1..=n`
-///   without gaps or overlaps;
-/// - a chunk takes at most `policy.max_lines` lines and, except for the
-///   single-line floor described on `ChunkPolicy`, at most
-///   `policy.max_bytes` UTF-8 bytes;
-/// - chunk text is the constituent lines joined with `"\n"` (LF, no trailing
-///   newline), so CRLF input is normalised deterministically;
-/// - documentation inputs track ATX headings (`#`..`######`) and record the
-///   heading hierarchy in effect at the chunk's first line; code and other
-///   inputs always have an empty heading path;
-/// - documentation inputs prefer ATX heading boundaries (ADR-014): when the
-///   next heading line is reached within the line/byte limits, the current
-///   chunk ends before it so the heading starts a new chunk. A single section
-///   longer than the limits still falls back to the existing line/byte split
-///   so coverage stays contiguous; a single over-long line remains its own
-///   chunk;
-/// - the chunk id is `path#Lstart-Lend` and the schema version is `1`.
-///
-/// Empty text, empty language, an empty content hash or an invalid policy are
-/// reported as `Err`; the function never panics.
 pub fn chunk_file(
   input : ChunkInput,
   policy : ChunkPolicy,
@@ -124,20 +80,12 @@ pub fn chunk_file(
       if next_bytes > policy.max_bytes() {
         break
       }
-      // ADR-014: documentation chunks prefer to start on the next ATX
-      // heading when that heading fits within the limits. The heading line is
-      // therefore left for the next chunk; an over-long section falls back to
-      // the hard limits above.
       if heading_lines.length() > 0 && heading_lines[stop] {
         break
       }
       bytes = next_bytes
       stop = stop + 1
     }
-    // L2-8: long code files are split on symbol boundaries instead of a
-    // fixed line midpoint. Only when the caller uses the default line cap and
-    // the hard limit was reached (not a byte-limit split) to keep explicit
-    // fixture policies exact.
     let is_code = match input.kind() {
       Source | Test => true
       _ => false
@@ -186,7 +134,6 @@ pub fn chunk_file(
 }
 
 ///|
-/// Whether a source line begins a new top-level symbol declaration.
 fn is_symbol_boundary(line : String) -> Bool {
   let t = line.trim().to_owned()
   if t.length() == 0 {
@@ -206,11 +153,6 @@ fn is_symbol_boundary(line : String) -> Bool {
 }
 
 ///|
-/// Split text into lines on `"\n"`, dropping the artificial empty tail after a
-/// trailing newline and stripping one trailing `"\r"` per line.
-///
-/// A file with `n` newline characters therefore yields `n` lines; `"\n"`
-/// yields one empty line and `""` yields none (rejected by `chunk_file`).
 fn split_lines(text : String) -> Array[String] {
   let parts = text.split("\n").collect()
   let n = parts.length()
@@ -231,14 +173,6 @@ fn split_lines(text : String) -> Array[String] {
 }
 
 ///|
-/// UTF-8 byte length of a string, computed without materializing the encoded
-/// bytes.
-///
-/// `String` is UTF-16, so each code point costs 1, 2, 3 or 4 UTF-8 bytes by
-/// the standard ranges. This must stay exactly equal to
-/// `@encoding/utf8.encode(text).length()`: the chunk byte budget is enforced
-/// on it, and a divergence would move chunk boundaries. The previous
-/// implementation allocated a `Bytes` buffer per line just to read its length.
 fn utf8_len(text : String) -> Int32 {
   let mut bytes = 0
   for c in text {
@@ -257,7 +191,6 @@ fn utf8_len(text : String) -> Int32 {
 }
 
 ///|
-/// Join a range of lines with `"\n"`, without a trailing newline.
 fn join_lines(lines : Array[String], start : Int32, stop : Int32) -> String {
   let buf = StringBuilder()
   let mut i = start
@@ -272,12 +205,6 @@ fn join_lines(lines : Array[String], start : Int32, stop : Int32) -> String {
 }
 
 ///|
-/// Parse an ATX heading line `#`..`######` followed by a space/end.
-///
-/// Up to three leading spaces are allowed (CommonMark). Returns the level and
-/// the trimmed heading text; returns `None` for seven or more hashes, for a
-/// `#` not followed by whitespace (e.g. `#include`), for an empty heading, for
-/// four or more leading spaces and for any non-space indentation.
 fn parse_heading(line : String) -> (Int32, String)? {
   let chars = line.to_array()
   let n = chars.length()
@@ -311,12 +238,6 @@ fn parse_heading(line : String) -> (Int32, String)? {
 }
 
 ///|
-/// Detect a Markdown code-fence run at the start of a line.
-///
-/// Up to three leading spaces are allowed, followed by a run of at least three
-/// backticks or tildes. Returns the fence character, its run length and the
-/// index just after the run. Whether the line opens or closes a fence is
-/// decided by `heading_paths`.
 fn fence_run(line : String) -> (Char, Int32, Int32)? {
   let chars = line.to_array()
   let n = chars.length()
@@ -342,7 +263,6 @@ fn fence_run(line : String) -> (Char, Int32, Int32)? {
 }
 
 ///|
-/// Whether `chars[end..]` contains only whitespace.
 fn only_whitespace_from(chars : Array[Char], end : Int32) -> Bool {
   let mut i = end
   while i < chars.length() {
@@ -355,11 +275,6 @@ fn only_whitespace_from(chars : Array[Char], end : Int32) -> Bool {
 }
 
 ///|
-/// Whether each line is an ATX heading outside fenced code blocks.
-///
-/// This shares `parse_heading` and the fence state machine with
-/// `heading_paths`, so the heading boundaries used by chunk splitting and the
-/// recorded `heading_path` always agree.
 fn heading_flags(lines : Array[String]) -> Array[Bool] {
   let out : Array[Bool] = []
   let mut fence_marker : Char? = None
@@ -401,12 +316,6 @@ fn heading_flags(lines : Array[String]) -> Array[Bool] {
 }
 
 ///|
-/// Compute the heading hierarchy in effect at every line.
-///
-/// A heading line belongs to its own heading section, so the heading on line
-/// `i` is applied before recording the path for `i`. Fenced code blocks
-/// (backtick or tilde fences) are skipped: their content never opens a heading.
-/// Setext headings are outside the v1 contract and are not recognised.
 fn heading_paths(lines : Array[String]) -> Array[Array[String]] {
   let out : Array[Array[String]] = []
   let levels : Array[Int32] = []

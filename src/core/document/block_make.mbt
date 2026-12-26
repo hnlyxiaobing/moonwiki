@@ -1,12 +1,4 @@
-// Additive validated block constructors (ADR-033 Phase 2).
-//
-// The strict JSON parser already validates every block field; these
-// constructors expose the same invariants to pure core compilers (for example
-// the deterministic page compiler) so blocks built in memory can never bypass
-// the PageIr contract. No new block type or field is introduced.
-
 ///|
-/// Validate an evidence id array: every id is a non-empty single-line string.
 fn validate_block_make_ids(
   ids : Array[String],
   path : String,
@@ -32,7 +24,6 @@ fn validate_block_make_ids(
 }
 
 ///|
-/// Build a validated heading block (`level` in `1..=6`, non-empty plain text).
 pub fn HeadingBlock::make(
   level : Int32,
   text : String,
@@ -48,7 +39,6 @@ pub fn HeadingBlock::make(
 }
 
 ///|
-/// Build a validated claim block.
 pub fn ClaimBlock::make(
   kind : ClaimKind,
   text : String,
@@ -66,7 +56,6 @@ pub fn ClaimBlock::make(
 }
 
 ///|
-/// Build a validated paragraph block.
 pub fn ParagraphBlock::make(
   text : String,
 ) -> Result[ParagraphBlock, DocumentError] {
@@ -78,7 +67,6 @@ pub fn ParagraphBlock::make(
 }
 
 ///|
-/// Build a validated Mermaid block (source parsed by the restricted parser).
 pub fn MermaidBlock::make(
   source : String,
   evidence_ids : Array[String],
@@ -98,8 +86,6 @@ pub fn MermaidBlock::make(
 }
 
 ///|
-/// Build a validated table block (non-empty single-line headers, rectangular
-/// rows of single-line cells, validated evidence ids).
 pub fn TableBlock::make(
   headers : Array[String],
   rows : Array[Array[String]],
@@ -147,7 +133,6 @@ pub fn TableBlock::make(
 }
 
 ///|
-/// Build a validated fenced code block.
 pub fn CodeBlock::make(
   language : String,
   text : String,
@@ -169,7 +154,6 @@ pub fn CodeBlock::make(
 }
 
 ///|
-/// Build a validated list block (non-empty items).
 pub fn ListBlock::make(
   ordered : Bool,
   items : Array[String],
@@ -196,7 +180,6 @@ pub fn ListBlock::make(
 }
 
 ///|
-/// Build a validated callout block.
 pub fn CalloutBlock::make(
   kind : CalloutKind,
   text : String,
@@ -214,7 +197,6 @@ pub fn CalloutBlock::make(
 }
 
 ///|
-/// Build a validated citation block (at least one evidence id).
 pub fn CitationBlock::make(
   evidence_ids : Array[String],
 ) -> Result[CitationBlock, DocumentError] {

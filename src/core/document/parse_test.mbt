@@ -1,5 +1,3 @@
-// Blackbox L0 tests for strict PageIR parsing.
-
 ///|
 test "parse accepts a legal page IR and preserves block order and kinds" {
   let page = fixture_page()

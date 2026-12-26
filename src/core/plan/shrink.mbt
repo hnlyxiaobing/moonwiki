@@ -1,17 +1,4 @@
 ///|
-/// Monotonic shrinking: starting from a full set of in-scope pages,
-/// remove pages with priority > 2 (largest rank number first: split children
-/// 13, signal pages 6..=12, package pages 5/4/3), breaking ties by lower
-/// `scope_score_bps`, then deepest depth, then reverse package/section path,
-/// until every hard budget cap is satisfied (cost compared in micro-USD).
-///
-/// Pages with priority <= 2 (Architecture, Entry, synthetic other-modules
-/// index) are **never** removed. If even those
-/// two exceed the combined budget the planner returns a `Partial`
-/// outcome with an explanation.
-
-///|
-/// Which hard budget dimension is currently violated.
 #derive(Eq, Debug)
 enum BudgetExceeded {
   Tokens
@@ -20,8 +7,6 @@ enum BudgetExceeded {
 }
 
 ///|
-/// Cost budget cap expressed in micro-USD (`0` = unlimited). Caps that would
-/// overflow micro-USD `Int64` are clamped to `Int64` max (effectively infinite).
 fn budget_cost_cap_micros(max_cost_cents : Int64) -> Int64 {
   if max_cost_cents <= 0L {
     0L
@@ -33,10 +18,6 @@ fn budget_cost_cap_micros(max_cost_cents : Int64) -> Int64 {
 }
 
 ///|
-/// Whether the currently-included pages violate any hard budget cap.
-/// Only budget dimensions that are active (non-zero) are checked. Cost is
-/// compared in micro-USD (`total_cost_micros` vs `max_cost_cents * 10_000`)
-/// so planner pages do not accumulate per-page cent rounding error (ADR-052).
 fn budget_violated(
   total_tokens : Int64,
   total_cost_micros : Int64,
@@ -57,8 +38,6 @@ fn budget_violated(
 }
 
 ///|
-/// Total tokens / cost / count summed over pages whose `included` flag
-/// is currently `true`.
 fn included_totals(pages : Array[PagePlan]) -> (Int64, Int64, Int32) {
   let mut tok : Int64 = 0
   let mut cost : Int64 = 0
@@ -74,12 +53,6 @@ fn included_totals(pages : Array[PagePlan]) -> (Int64, Int64, Int32) {
 }
 
 ///|
-/// Compare two candidate pages for shrinking order: highest priority rank
-/// number first (least important removed first), then lower six-factor
-/// `scope_score_bps` first, then deepest depth first, then reverse path string.
-/// Returns negative if `pa` should be removed before `pb`. Pages built via
-/// `PagePlan::make` default `scope_score_bps` to 0 so legacy shrink ordering
-/// for direct `shrink` callers is unchanged (ADR-052).
 fn compare_for_shrink(
   pa : PagePlan,
   da : Int32,
@@ -88,14 +61,12 @@ fn compare_for_shrink(
 ) -> Int32 {
   let ka = pa.priority()
   let kb = pb.priority()
-  // Higher rank = lower priority, removed first.
   if ka > kb {
     return -1
   }
   if ka < kb {
     return 1
   }
-  // Same priority rank: lower six-factor score removed first.
   let sa_score = pa.scope_score_bps()
   let sb_score = pb.scope_score_bps()
   if sa_score < sb_score {
@@ -104,7 +75,6 @@ fn compare_for_shrink(
   if sa_score > sb_score {
     return 1
   }
-  // Same score: deeper pages removed first.
   if da > db {
     return -1
   }
@@ -119,8 +89,6 @@ fn compare_for_shrink(
   if sa < sb {
     return 1
   }
-  // Split parent and children share a package root: order deterministically by
-  // section path (reverse, matching the reverse-path tie rule above).
   pb.section_path().lexical_compare(pa.section_path())
 }
 
@@ -133,14 +101,6 @@ fn is_token_or_cost_exceeded(exceeded : BudgetExceeded?) -> Bool {
 }
 
 ///|
-/// Given the full set of candidate pages in deterministic order plus
-/// the BFS depth for each, remove pages monotonically until all active
-/// budget caps are satisfied.
-///
-/// Architecture and Entry pages are held immune from removal. The
-/// function returns the shrunk page set and a `Partial` reason string
-/// if any pages were removed (or if even the immune set exceeds
-/// budget).
 pub fn shrink(
   pages : Array[PagePlan],
   depths : Array[Int32],
@@ -151,9 +111,6 @@ pub fn shrink(
 }
 
 ///|
-/// Like `shrink`, also reporting whether a token or cost budget cap was
-/// violated at any point (including immune-set overflow), as distinct from
-/// a page-count-only budget contraction. Never derived from reason strings.
 fn shrink_detailed(
   pages : Array[PagePlan],
   depths : Array[Int32],
@@ -165,9 +122,6 @@ fn shrink_detailed(
     return (pages, None, false)
   }
   let mut token_or_cost_capped = is_token_or_cost_exceeded(exceeded)
-  // Collect shrinkable indices: must be both low-priority AND currently
-  // included. Scope-excluded pages never enter this set — shrinking
-  // operates only on pages that made it past scope filtering.
   let shrinkable : Array[Int32] = []
   let mut i : Int32 = 0
   while i < pages.length() {
@@ -177,7 +131,6 @@ fn shrink_detailed(
     }
     i = i + 1
   }
-  // If nothing shrinkable, the immune set itself is over budget.
   if shrinkable.length() == 0 {
     let reason = match exceeded {
       Some(Tokens) => "entry + architecture pages exceed token budget"
@@ -187,7 +140,6 @@ fn shrink_detailed(
     }
     return (pages, Some(reason), token_or_cost_capped)
   }
-  // Sort shrinkable indices by removal order.
   shrinkable.sort_by(fn(a : Int32, b : Int32) -> Int32 {
     let pa = pages[a]
     let pb = pages[b]
@@ -195,7 +147,6 @@ fn shrink_detailed(
     let db = if b < depths.length() { depths[b] } else { 0 }
     compare_for_shrink(pa, da, pb, db)
   })
-  // Mark pages for removal and rebuild the array with reasons.
   let removed : Array[Bool] = []
   let mut j : Int32 = 0
   while j < pages.length() {
@@ -204,7 +155,6 @@ fn shrink_detailed(
   }
   let mut reason_text : String? = None
   for idx in shrinkable {
-    // Re-check budget after each potential removal.
     let (tt, tc, tn) = totals_with_flags(pages, removed)
     match budget_violated(tt, tc, tn, budget) {
       None => break
@@ -230,7 +180,6 @@ fn shrink_detailed(
       }
     }
   }
-  // Build result array with exclude reasons.
   let result : Array[PagePlan] = []
   let mut k : Int32 = 0
   while k < pages.length() {
@@ -265,8 +214,6 @@ fn shrink_detailed(
 }
 
 ///|
-/// Totals calculated from `pages` with entries marked removed by the
-/// boolean flag excluded from the sum.
 fn totals_with_flags(
   pages : Array[PagePlan],
   removed : Array[Bool],

@@ -1,6 +1,3 @@
-// Blackbox L0 tests for Reciprocal Rank Fusion (segment 2 of core:retrieval,
-// frozen as core:retrieval@v1).
-
 ///|
 test "fuse with no rankings returns nothing" {
   let results = @retrieval.fuse([], 60)

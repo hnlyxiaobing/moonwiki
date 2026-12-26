@@ -1,5 +1,3 @@
-// L3-4 package visibility and L3-5 citation quality report metrics tests.
-
 ///|
 test "package_visibility serializes deterministically and participates in hash" {
   let partial = match @reporting.PackageVisibilitySummary::make(4, 2, 1) {
@@ -31,7 +29,6 @@ test "package_visibility serializes deterministically and participates in hash" 
   let json = report.to_json()
   assert_true(
     json.contains(
-      // ADR-015 adds the additive `listed` member (0 for the 3-arg make).
       "\"package_visibility\":{\"recognized\":4,\"deep\":2,\"thin\":1,\"listed\":0,\"visible\":3,\"percent_bps\":7500,\"complete\":false}",
     ),
     msg=json,
@@ -93,8 +90,6 @@ test "citation_quality serializes per-page metrics and aggregate basis points" {
   let json = report.to_json()
   assert_true(
     json.contains(
-      // ADR-017 adds the additive `citation_quality.gate` member (null when no
-      // gate was attached); the pre-existing fields and order are unchanged.
       "\"citation_quality\":{\"pages\":[{\"page_id\":\"modules/a\",\"distinct_sources\":1,\"citations\":1,\"valid_citations\":1,\"dangling_evidence_ids\":0,\"source_citations\":1,\"diagrams\":1,\"sourced_diagrams\":0},{\"page_id\":\"overview\",\"distinct_sources\":2,\"citations\":4,\"valid_citations\":3,\"dangling_evidence_ids\":1,\"source_citations\":2,\"diagrams\":1,\"sourced_diagrams\":1}],\"total_citations\":5,\"valid_citations\":4,\"valid_citation_rate_bps\":8000,\"dangling_evidence_ids\":1,\"source_citations\":3,\"source_citation_ratio_bps\":6000,\"diagrams\":2,\"sourced_diagrams\":1,\"diagram_source_coverage_bps\":5000,\"gate\":null}",
     ),
     msg=json,
@@ -125,7 +120,6 @@ test "citation_quality serializes per-page metrics and aggregate basis points" {
 }
 
 ///|
-/// Build a gate page input, aborting on unreachable fixture errors.
 fn gate_page(
   id : String,
   package_identity : Bool,
@@ -186,10 +180,6 @@ test "ADR-017 gate: >=60% passes, <60% blocks, exact threshold passes" {
 
 ///|
 test "ADR-017 gate exemptions: doc pages, source-less pools, sample floor, no-citation" {
-  // Documentation-signal pages never enter numerator/denominator; pages whose
-  // evidence pool has no source-code path are exempt; the remaining page has
-  // source evidence but no citations and stays eligible (existing contract /
-  // audit gates handle empty pages — it is not waived as exempt).
   let pages = [
     gate_page("config/config", false, true, 10, 0),
     gate_page("docs/guide", true, false, 10, 0),
@@ -206,7 +196,6 @@ test "ADR-017 gate exemptions: doc pages, source-less pools, sample floor, no-ci
   assert_true(gate.waived(), msg="denominator 0 is below the sample floor")
   assert_true(gate.passed(), msg="sample floor waives the gate")
 
-  // Denominator 9 is below the sample floor: waived even at 0%.
   let small = [gate_page("modules/a", true, true, 9, 0)]
   let small_gate = match @reporting.CitationSourceGate::evaluate(6_000, small) {
     Ok(v) => v
@@ -216,7 +205,6 @@ test "ADR-017 gate exemptions: doc pages, source-less pools, sample floor, no-ci
   assert_true(small_gate.passed(), msg="waived gate does not block")
   assert_eq(small_gate.code(), "")
 
-  // A source-less pure-doc repository: every page exempt, denominator 0.
   let pure_doc = [
     gate_page("modules/a", true, false, 20, 0),
     gate_page("modules/b", true, false, 12, 0),
@@ -230,7 +218,6 @@ test "ADR-017 gate exemptions: doc pages, source-less pools, sample floor, no-ci
   assert_eq(doc_gate.eligible_pages(), 0)
   assert_true(doc_gate.passed(), msg="pure-doc repository is exempt")
 
-  // Threshold 0 explicitly disables the gate.
   let disabled = match
     @reporting.CitationSourceGate::evaluate(0, [
       gate_page("modules/a", true, true, 10, 0),
@@ -298,7 +285,6 @@ test "ADR-017 gate serialization is deterministic, hashed, and leaks no page tex
     Some(value) => assert_eq(value.code(), "citation_source_ratio_low")
     None => abort("attached gate missing")
   }
-  // Duplicate page ids and out-of-range thresholds are rejected.
   let dup = [
     gate_page("modules/a", true, true, 1, 1),
     gate_page("modules/a", true, true, 1, 1),

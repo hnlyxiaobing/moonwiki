@@ -1,5 +1,3 @@
-// Blackbox L0 tests for PackagePath (contract: core:graph@v1).
-
 ///|
 test "PackagePath parse accepts the repository root as the empty string" {
   match @graph.PackagePath::parse("") {

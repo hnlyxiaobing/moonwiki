@@ -1,30 +1,14 @@
-// Deterministic symbol/reference extraction and reference graph (ADR-014).
-//
-// Pure functions only: no filesystem, network, clock, environment or random
-// source is consulted. Extraction works on a small, line-oriented syntax
-// subset for MoonBit, JavaScript/TypeScript, Go, Python, Java and Vue SFC
-// `<script>` blocks (ADR-051/053);
-// unsupported languages degrade with a fixed warning category instead of
-// inventing symbols or edges. No warning or edge echoes source text.
-
 ///|
-/// Kind of a top-level or contained symbol declaration.
 #derive(Eq, Debug)
 pub(all) enum SymbolKind {
-  /// Function or method declaration.
   Function
-  /// Struct, enum, type alias, class, interface or TS type declaration.
   Type
-  /// Top-level or class-level `let` / `const` / `var` binding.
   Value
-  /// `impl` container declaration (also acts as the container of its `fn`s).
   Impl
-  /// MoonBit `test "..."` block.
   Test
 }
 
 ///|
-/// Stable lowercase token of the symbol kind.
 pub fn SymbolKind::to_string(self : SymbolKind) -> String {
   match self {
     Function => "function"
@@ -36,17 +20,13 @@ pub fn SymbolKind::to_string(self : SymbolKind) -> String {
 }
 
 ///|
-/// Kind of an import reference edge.
 #derive(Eq, Debug)
 pub(all) enum ReferenceEdgeKind {
-  /// Static `import` (JS/TS `import ... from` or MoonBit `import { ... }`).
   Import
-  /// CommonJS `require("...")` call.
   Require
 }
 
 ///|
-/// Stable lowercase token of the reference edge kind.
 pub fn ReferenceEdgeKind::to_string(self : ReferenceEdgeKind) -> String {
   match self {
     Import => "import"
@@ -55,12 +35,6 @@ pub fn ReferenceEdgeKind::to_string(self : ReferenceEdgeKind) -> String {
 }
 
 ///|
-/// One extracted symbol declaration with 1-based closed line range.
-///
-/// `container` is `None` for top-level declarations and `Some(name)` for
-/// declarations inside an `impl` or class body. `end_line` is the line before
-/// the next declaration at the same or an outer scope, or the last line of the
-/// file when no such declaration exists.
 #derive(Eq, Debug)
 pub struct SymbolEntry {
   name : String
@@ -72,48 +46,36 @@ pub struct SymbolEntry {
 }
 
 ///|
-/// The declaration name.
 pub fn SymbolEntry::name(self : SymbolEntry) -> String {
   self.name
 }
 
 ///|
-/// The declaration kind.
 pub fn SymbolEntry::kind(self : SymbolEntry) -> SymbolKind {
   self.kind
 }
 
 ///|
-/// Repository-relative path of the declaring file.
 pub fn SymbolEntry::path(self : SymbolEntry) -> String {
   self.path
 }
 
 ///|
-/// 1-based first line of the declaration.
 pub fn SymbolEntry::start_line(self : SymbolEntry) -> Int32 {
   self.start_line
 }
 
 ///|
-/// 1-based last line of the declaration.
 pub fn SymbolEntry::end_line(self : SymbolEntry) -> Int32 {
   self.end_line
 }
 
 ///|
-/// Enclosing class/`impl` name, or `None` for a top-level declaration.
 pub fn SymbolEntry::container(self : SymbolEntry) -> String? {
   self.container
 }
 
 ///|
-/// One extracted import reference directive.
-///
-/// `to_path` is the resolved repository path (the target file for JS/TS or the
-/// matched repository directory for MoonBit). It is `None` when the specifier
-/// could not be resolved unambiguously against the known repository paths; an
-/// unresolved directive never carries a fabricated target.
 #derive(Eq, Debug)
 pub struct ReferenceEdge {
   from_path : String
@@ -124,37 +86,31 @@ pub struct ReferenceEdge {
 }
 
 ///|
-/// Path of the importing file.
 pub fn ReferenceEdge::from_path(self : ReferenceEdge) -> String {
   self.from_path
 }
 
 ///|
-/// Raw import/require specifier as written in source.
 pub fn ReferenceEdge::specifier(self : ReferenceEdge) -> String {
   self.specifier
 }
 
 ///|
-/// Resolved repository target path, or `None` when unresolved.
 pub fn ReferenceEdge::to_path(self : ReferenceEdge) -> String? {
   self.to_path
 }
 
 ///|
-/// Import or require origin.
 pub fn ReferenceEdge::kind(self : ReferenceEdge) -> ReferenceEdgeKind {
   self.kind
 }
 
 ///|
-/// 1-based line of the import/require directive.
 pub fn ReferenceEdge::line(self : ReferenceEdge) -> Int32 {
   self.line
 }
 
 ///|
-/// One file handed to `build_symbol_graph`.
 #derive(Eq, Debug)
 pub struct SymbolFile {
   path : String
@@ -163,8 +119,6 @@ pub struct SymbolFile {
 }
 
 ///|
-/// Construct one symbol-graph input file. Empty text is valid and produces no
-/// symbols; the path and language are kept verbatim for deterministic output.
 pub fn SymbolFile::make(
   path : String,
   language : String,
@@ -174,38 +128,25 @@ pub fn SymbolFile::make(
 }
 
 ///|
-/// Repository-relative path of the file.
 pub fn SymbolFile::path(self : SymbolFile) -> String {
   self.path
 }
 
 ///|
-/// Language tag supplied by the caller.
 pub fn SymbolFile::language(self : SymbolFile) -> String {
   self.language
 }
 
 ///|
-/// File text.
 pub fn SymbolFile::text(self : SymbolFile) -> String {
   self.text
 }
 
 ///|
-/// Deterministic symbol/reference graph over a set of files.
-///
-/// `files_total` counts every input file; `files_parsed` counts the files whose
-/// language is supported (MoonBit, JS/TS, Go, Python, Java or Vue SFC). Unsupported languages are
-/// degraded with a `symbol-extract:unsupported:<language>` warning. Resolved
-/// reference edges are kept separate from unresolved imports, which only count
-/// toward `unresolved_import_count` and the aggregate
-/// `symbol-extract:unresolved-imports:<n>` warning; no fabricated target is
-/// ever stored.
 #derive(Eq, Debug)
 pub struct SymbolGraph {
   files_total : Int32
   files_parsed : Int32
-  /// Paths of files whose language was supported and parsed (sorted unique).
   parsed_paths : Array[String]
   symbols : Array[SymbolEntry]
   reference_edges : Array[ReferenceEdge]
@@ -214,51 +155,41 @@ pub struct SymbolGraph {
 }
 
 ///|
-/// Total number of input files.
 pub fn SymbolGraph::files_total(self : SymbolGraph) -> Int32 {
   self.files_total
 }
 
 ///|
-/// Number of files with a supported language that were parsed.
 pub fn SymbolGraph::files_parsed(self : SymbolGraph) -> Int32 {
   self.files_parsed
 }
 
 ///|
-/// Paths of files whose language was supported and parsed, sorted and
-/// de-duplicated. Used for the independent graph-analysis coverage metric
-/// (`graph_analyzed / eligible`).
 pub fn SymbolGraph::parsed_paths(self : SymbolGraph) -> Array[String] {
   self.parsed_paths.copy()
 }
 
 ///|
-/// Extracted symbols sorted by (path, start line, end line, name, kind).
 pub fn SymbolGraph::symbols(self : SymbolGraph) -> Array[SymbolEntry] {
   self.symbols.copy()
 }
 
 ///|
-/// Number of extracted symbols.
 pub fn SymbolGraph::symbol_count(self : SymbolGraph) -> Int32 {
   self.symbols.length()
 }
 
 ///|
-/// Resolved reference edges sorted by (from path, line, specifier, kind).
 pub fn SymbolGraph::reference_edges(self : SymbolGraph) -> Array[ReferenceEdge] {
   self.reference_edges.copy()
 }
 
 ///|
-/// Number of resolved reference edges.
 pub fn SymbolGraph::reference_edge_count(self : SymbolGraph) -> Int32 {
   self.reference_edges.length()
 }
 
 ///|
-/// Unresolved import directives sorted by (from path, line, specifier, kind).
 pub fn SymbolGraph::unresolved_imports(
   self : SymbolGraph,
 ) -> Array[ReferenceEdge] {
@@ -266,34 +197,16 @@ pub fn SymbolGraph::unresolved_imports(
 }
 
 ///|
-/// Number of unresolved import directives.
 pub fn SymbolGraph::unresolved_import_count(self : SymbolGraph) -> Int32 {
   self.unresolved_imports.length()
 }
 
 ///|
-/// Deterministic, de-duplicated, sorted warning tags
-/// (`symbol-extract:unsupported:<language>` and
-/// `symbol-extract:unresolved-imports:<n>`). Tags never contain source text.
 pub fn SymbolGraph::warnings(self : SymbolGraph) -> Array[String] {
   self.warnings.copy()
 }
 
 ///|
-/// Extract symbols and import/require directives from one file.
-///
-/// Supported languages are MoonBit (`moonbit`), JavaScript/TypeScript
-/// (`javascript`, `js`, `typescript`, `ts`), Go (`go`), Python (`python`),
-/// Java (`java`) and Vue SFC (`vue`, only `<script>` / `<script setup>`
-/// blocks; ADR-053), all case-insensitive.
-/// An unsupported language returns empty arrays plus
-/// `symbol-extract:unsupported:<normalized-language>`.
-///
-/// `known_paths`, when provided, is the repository file list used to resolve
-/// MoonBit module directory imports and relative JS/TS imports. Without it,
-/// imports are reported with `to_path = None` and counted in the
-/// `symbol-extract:unresolved-imports:<n>` warning. Extraction never panics
-/// and never echoes source text in warnings.
 pub fn extract_symbols(
   path : String,
   language : String,
@@ -359,12 +272,6 @@ pub fn extract_symbols(
 }
 
 ///|
-/// Build a deterministic symbol/reference graph over multiple files.
-///
-/// Files are sorted by path; symbols and edges are sorted by stable keys; a
-/// duplicate path does not depend on input order. Unsupported languages and
-/// unresolved imports produce fixed warning tags. Unresolved imports never
-/// become reference edges with a fabricated target.
 pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
   let sorted = files.copy()
   sorted.sort_by(fn(a, b) {
@@ -433,8 +340,6 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
           raw_refs,
           parsed_paths,
         )
-        // (the index is prebuilt once; resolution is O(depth), not
-        // O(known_paths) per file)
         for edge in all_edges {
           match edge.to_path {
             Some(_) => resolved_edges.push(edge)
@@ -490,21 +395,12 @@ pub fn build_symbol_graph(files : Array[SymbolFile]) -> SymbolGraph {
 }
 
 ///|
-/// Build a symbol graph by reconstructing file text from chunks, grouping by
-/// path in deterministic (path, start line) order. Callers with chunks already
-/// available (generate/update) reuse this instead of re-reading files.
 pub fn build_symbol_graph_from_chunks(chunks : Array[Chunk]) -> SymbolGraph {
   let no_extra : Array[SymbolFile] = []
   build_symbol_graph_from_chunks_with_extra_files(chunks, no_extra)
 }
 
 ///|
-/// Build a symbol graph from chunks plus explicit extra files (ADR-057).
-///
-/// Empty eligible source files produce no chunks, so chunk-only callers cannot
-/// represent them. Callers may pass supported-language files with empty text
-/// here; they are parsed as a trivially empty symbol set and therefore count
-/// as graph-analyzed instead of silently lowering the coverage ratio.
 pub fn build_symbol_graph_from_chunks_with_extra_files(
   chunks : Array[Chunk],
   extra_files : Array[SymbolFile],
@@ -546,10 +442,6 @@ pub fn build_symbol_graph_from_chunks_with_extra_files(
   }
   build_symbol_graph(files)
 }
-
-// ---------------------------------------------------------------------------
-// Internal raw extraction records
-// ---------------------------------------------------------------------------
 
 ///|
 priv struct SgRawSymbol {
@@ -619,8 +511,6 @@ fn sg_language_family(lang : String) -> String? {
 }
 
 ///|
-/// ADR-042/051: whether `language` is handled by the symbol/reference graph
-/// extractor (`moonbit`, `go`, `python`, `java`, or JS/TS family labels).
 pub fn symbol_graph_language_supported(language : String) -> Bool {
   sg_language_family(sg_normalize_language(language)) is Some(_)
 }
@@ -663,8 +553,6 @@ fn sg_take_identifier(rest : String) -> String {
 }
 
 ///|
-/// `rest` after `keyword` when `line` starts with `keyword` followed by
-/// whitespace or end of line; `None` otherwise.
 fn sg_prefix_rest(line : String, keyword : String) -> String? {
   if !line.has_prefix(keyword) {
     return None
@@ -735,8 +623,6 @@ fn sg_matches_at(chars : Array[Char], start : Int32, word : String) -> Bool {
 }
 
 ///|
-/// Strip `//` line comments and `/* ... */` block comments while preserving
-/// string literal contents (so import specifiers and test names survive).
 fn sg_strip_comments(lines : Array[String]) -> Array[String] {
   let out : Array[String] = []
   let mut in_block = false
@@ -791,7 +677,6 @@ fn sg_strip_comments(lines : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Net `{` minus `}` count outside string literals.
 fn sg_brace_delta(line : String) -> Int32 {
   let chars = line.to_array()
   let mut delta = 0
@@ -825,8 +710,6 @@ fn sg_brace_delta(line : String) -> Int32 {
 }
 
 ///|
-/// Quoted string literals (single or double quote) on one line, unescaped
-/// minimally; backticks are not treated as specifiers.
 fn sg_quoted_strings(line : String) -> Array[String] {
   let chars = line.to_array()
   let out : Array[String] = []
@@ -859,7 +742,6 @@ fn sg_quoted_strings(line : String) -> Array[String] {
 }
 
 ///|
-/// Extract `require("spec")` specifiers found outside string literals.
 fn sg_require_specs(line : String) -> Array[String] {
   let chars = line.to_array()
   let n = chars.length()
@@ -1094,7 +976,6 @@ fn sg_push_named(
 }
 
 ///|
-/// Strip leading JS/TS declaration modifiers (export/default/async/...).
 fn sg_strip_js_modifiers(text : String) -> String {
   let modifiers : Array[String] = [
     "export", "default", "async", "abstract", "declare",
@@ -1120,7 +1001,6 @@ fn sg_strip_js_modifiers(text : String) -> String {
 }
 
 ///|
-/// Strip leading class-member modifiers before detecting a method name.
 fn sg_strip_js_member_modifiers(text : String) -> String {
   let modifiers : Array[String] = [
     "public", "private", "protected", "static", "readonly", "override", "abstract",
@@ -1178,7 +1058,6 @@ fn sg_js_method_name(trimmed : String) -> String? {
     return Some(name)
   }
   if next == '<' {
-    // Generic method: accept when a `(` follows before the body.
     let mut j = i + 1
     while j < after.length() {
       if after[j] == '(' {
@@ -1377,8 +1256,6 @@ fn sg_finalize_symbols(
 }
 
 ///|
-/// Prebuilt path index shared by all files in one symbol-graph build. Avoids
-/// recomputing directories and scanning `known_paths` per file/import.
 priv struct SgPathIndex {
   files : Array[String]
   file_set : @hashmap.HashMap[String, Unit]
@@ -1588,19 +1465,10 @@ fn sg_normalize_relative(from_path : String, spec : String) -> String? {
   Some(buf.to_string())
 }
 
-// ---------------------------------------------------------------------------
-// Go subset extractor (ADR-042)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Mask Go comments and literals across lines without shifting line numbers or
-/// brace/paren structure. Returns `(code_lines, lit_lines)`: `code_lines` has all
-/// comments, strings and rune literals replaced by spaces; `lit_lines` keeps
-/// string literals verbatim (for import specifiers) with comments removed.
 fn sg_go_mask_lines(lines : Array[String]) -> (Array[String], Array[String]) {
   let code_lines : Array[String] = []
   let lit_lines : Array[String] = []
-  // state: 0 = code, 1 = block comment, 2 = raw string literal
   let mut state = 0
   for raw in lines {
     let chars = raw.to_array()
@@ -1700,7 +1568,6 @@ fn sg_paren_delta(line : String) -> Int32 {
 }
 
 ///|
-/// Keyword followed by whitespace, `(`, `{` or end of line; `None` otherwise.
 fn sg_go_keyword_rest(line : String, keyword : String) -> String? {
   match sg_prefix_rest(line, keyword) {
     Some(rest) => return Some(rest)
@@ -1744,8 +1611,6 @@ fn sg_go_chars_slice(chars : Array[Char], from : Int32, to : Int32) -> String {
 }
 
 ///|
-/// Strip leading generic type parameter list `[...]` (if present) after a
-/// declaration name and return the trimmed remainder.
 fn sg_go_after_type_params(text : String) -> String {
   let t = text.trim().to_owned()
   if !t.has_prefix("[") {
@@ -1769,8 +1634,6 @@ fn sg_go_after_type_params(text : String) -> String {
 }
 
 ///|
-/// Receiver type name from inside `( ... )`: strips parameter variable name,
-/// leading `*`, and generic type arguments (`Stack[T]` -> `Stack`).
 fn sg_go_receiver_name(inner : String) -> String {
   let tokens : Array[String] = []
   let chars = inner.to_array()
@@ -1808,8 +1671,6 @@ fn sg_go_receiver_name(inner : String) -> String {
 }
 
 ///|
-/// 1-based line number of the `}` matching the first `{` on `code_lines[start_idx]`
-/// at char index `open_char_idx`. Clamps to last line on unbalanced input.
 fn sg_go_matching_brace_line(
   code_lines : Array[String],
   start_idx : Int32,
@@ -1838,8 +1699,6 @@ fn sg_go_matching_brace_line(
 }
 
 ///|
-/// Closing line of a function/method body (line of its closing `}`), or the last
-/// signature line for declarations without a body (including interface methods).
 fn sg_go_func_body_end(code_lines : Array[String], start_idx : Int32) -> Int32 {
   let mut paren_bal = 0
   let mut seen_paren = false
@@ -1888,8 +1747,6 @@ fn sg_go_line_open_brace(
 }
 
 ///|
-/// Locate opening `{` of a struct/interface type spec, allowing `{` on the next
-/// line when the current line ends with `struct` or `interface`.
 fn sg_go_type_open_brace(
   code_lines : Array[String],
   line_idx : Int32,
@@ -1907,9 +1764,6 @@ fn sg_go_type_open_brace(
 }
 
 ///|
-/// Extract interface methods inside `type Name interface { ... }` as `Function`
-/// symbols with `container = Some(Name)` and `start_line == end_line` for normal
-/// single-line signatures.
 fn sg_go_push_interface_methods(
   symbols : Array[SymbolEntry],
   path : String,
@@ -1951,9 +1805,6 @@ fn sg_go_push_interface_methods(
 }
 
 ///|
-/// `spec_text` starts with the declared type name (already stripped of `type`
-/// keyword or inside a `type (...)` group). Computes exact closing-brace
-/// `end_line` for struct/interface bodies and `line_no` for simple aliases.
 fn sg_go_extract_type_spec(
   symbols : Array[SymbolEntry],
   path : String,
@@ -2004,8 +1855,6 @@ fn sg_go_extract_type_spec(
 }
 
 ///|
-/// Extract one `var`/`const` spec (`Name ...` or bare `Name` inside a const
-/// block) as a `Value` symbol on its declaration line.
 fn sg_go_push_value_spec(
   symbols : Array[SymbolEntry],
   path : String,
@@ -2031,9 +1880,6 @@ fn sg_go_push_value_spec(
 }
 
 ///|
-/// Extract `func Name(...)` and `func (r *Recv) Method(...)` declarations.
-/// Methods map to `Function` with `container = Some(Recv)` (matching MoonBit and
-/// JS methods); `Impl` stays reserved for MoonBit `impl` container declarations.
 fn sg_go_try_func(
   symbols : Array[SymbolEntry],
   path : String,
@@ -2107,10 +1953,6 @@ fn sg_go_try_func(
 }
 
 ///|
-/// Go line-oriented subset extractor with exact closing-brace line ranges for
-/// functions/methods and struct/interface bodies. Top-level scope is tracked by
-/// brace depth over masked code, so function-local `var`/`:=` declarations and
-/// struct fields are never emitted as package-level symbols.
 fn sg_extract_go(
   path : String,
   lines : Array[String],
@@ -2268,7 +2110,6 @@ fn sg_extract_go(
 }
 
 ///|
-/// Sorted unique repository directories that directly contain `.go` files.
 fn sg_go_package_dirs(paths : Array[String]) -> Array[String] {
   let dirs : Array[String] = []
   let seen : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
@@ -2297,11 +2138,6 @@ fn sg_go_package_dirs(paths : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Resolve a Go package import path conservatively: only a unique repository
-/// package directory (containing `.go` files) matched exactly or by full path
-/// suffix (`spec == dir` or `spec.has_suffix("/" + dir)`) resolves. External
-/// module paths and standard-library packages (`fmt`, `strings`, ...) therefore
-/// stay unresolved with `to_path = None` instead of fabricating a target.
 fn sg_resolve_go_specifier(spec : String, path_index : SgPathIndex) -> String? {
   if path_index.file_set.contains(spec) && spec.has_suffix(".go") {
     return Some(spec)

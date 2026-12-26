@@ -1,5 +1,3 @@
-// Blackbox L0 tests for `normalize_whitelisted_bare_citations` (T3).
-
 ///|
 fn cn_t_parse_json(json : String) -> @document.PageIr {
   match @document.PageIr::parse_json(json) {
@@ -247,7 +245,6 @@ test "citation normalize: bare anchor unique suffix resolved, ambiguous left unt
     _ => abort("unique bare anchor paragraph must become claim")
   }
 
-  // `#L5` matches only an exact `#L5` suffix, never `#L5-L8`.
   let single = cn_t_page("{\"type\":\"paragraph\",\"text\":\"见 #L5 说明\"}")
   let single_out = @document.normalize_whitelisted_bare_citations(single, [
     "src/a.mbt#L5", "src/b.mbt#L5-L8",
@@ -341,7 +338,6 @@ test "citation normalize: PageIr metadata, other fields, determinism and purity"
     }
     _ => abort("blocks[2] must be normalized to claim")
   }
-  // Original `ir` was not mutated.
   match page.blocks()[2] {
     @document.Block::Paragraph(p) =>
       assert_eq(p.text(), "甲 src/a.mbt#L1-L5 乙")
@@ -383,7 +379,6 @@ test "citation normalize: bare #L anchor resolved, non-whitelist and ambiguous s
   assert_eq(cn_t_leak_count(after_anchor_report), 0)
   assert_true(after_anchor_report.is_ok(), msg=after_anchor_report.render())
 
-  // Non-whitelist bare tokens remain in text and are still flagged by audit.
   let evil_page = cn_t_page(
     "{\"type\":\"paragraph\",\"text\":\"非白名单 evil.mbt#L1-L5 与未知锚点 #L77-L88 保留\"}",
   )
@@ -402,7 +397,6 @@ test "citation normalize: bare #L anchor resolved, non-whitelist and ambiguous s
     msg="non-whitelist leak must still be caught by audit",
   )
 
-  // Ambiguous bare anchor remains in text and is still flagged by audit.
   let amb_pool = [
     cn_t_evidence("src/a.mbt#L5-L8", "src/a.mbt", 5, 8),
     cn_t_evidence("src/b.mbt#L5-L8", "src/b.mbt", 5, 8),

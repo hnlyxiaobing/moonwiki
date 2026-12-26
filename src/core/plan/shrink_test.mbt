@@ -1,5 +1,3 @@
-// Blackbox L0 tests for shrink (contract: core:plan@v1).
-
 ///|
 test "shrink: pages fit budget -> outcome None" {
   let p1 = @plan.PagePlan::make(
@@ -64,7 +62,6 @@ test "shrink: token budget exceeded -> removes lowest priority page" {
     "ref",
     None,
   )
-  // Token cap at 300: arch(100) + entry(100) = 200, ref_pkg(500) overflows.
   let limited = @plan.BudgetLimit::make(300, 0, 0)
   let depths : Array[Int32] = [0, 1, 8]
   let pages : Array[@plan.PagePlan] = [arch, entry, ref_pkg]
@@ -75,7 +72,6 @@ test "shrink: token budget exceeded -> removes lowest priority page" {
     None => ""
   }
   assert_true(reasons.contains("token"), msg="token budget reason: " + reasons)
-  // Architecture and Entry must survive.
   match find_page(result, @plan.Architecture) {
     Some(p) => assert_true(p.included(), msg="arch included")
     None => abort("architecture must not be removed")
@@ -131,7 +127,6 @@ test "shrink: entry + arch alone exceed token budget -> Partial with reason" {
     "entry",
     None,
   )
-  // Only 50 token budget — arch alone is 500.
   let limited = @plan.BudgetLimit::make(50, 0, 0)
   let depths : Array[Int32] = [0, 1]
   let pages : Array[@plan.PagePlan] = [arch, entry]
@@ -148,7 +143,6 @@ test "shrink: entry + arch alone exceed token budget -> Partial with reason" {
     reasons.contains("entry + architecture"),
     msg="immune over budget reason",
   )
-  // Both must still be included (shrink does NOT remove immune pages).
   assert_true(result.length() == 2, msg="both pages preserved")
 }
 
@@ -204,14 +198,11 @@ test "shrink: page-count cap removes low-priority pages before high" {
     "ref",
     None,
   )
-  // Only allow 3 pages total.
   let limited = @plan.BudgetLimit::make(0, 0, 3)
   let depths : Array[Int32] = [0, 1, 1, 3, 8]
   let pages : Array[@plan.PagePlan] = [arch, entry, core, dep, ref_pkg]
   let (result, reason) = @plan.shrink(pages, depths, limited)
   assert_true(reason != None, msg="shrink reason expected")
-  // Architecture, Entry, Core should stay (priority 1,2,3).
-  // Dependency and Referenced should go (priority 4,5).
   let arch_p = match find_page(result, @plan.Architecture) {
     Some(p) => p
     None => abort("arch")
@@ -241,14 +232,13 @@ test "shrink: page-count cap removes low-priority pages before high" {
 
 ///|
 test "shrink: scope-excluded page preserves its original exclude_reason" {
-  // A page already excluded by scope must not be touched by shrinking.
   let excluded_by_scope = @plan.PagePlan::make(
     pp("ghost"),
     @plan.ReferencedPackage,
     5,
     500,
     5,
-    false, // already excluded by scope
+    false,
     "remaining reachable package",
     Some("excluded by scope policy"),
   )
@@ -262,13 +252,11 @@ test "shrink: scope-excluded page preserves its original exclude_reason" {
     "core",
     None,
   )
-  // Tiny token budget forces shrink to remove `core`.
   let limited = @plan.BudgetLimit::make(100, 0, 0)
   let depths : Array[Int32] = [8, 1]
   let pages : Array[@plan.PagePlan] = [excluded_by_scope, core]
   let (result, reason) = @plan.shrink(pages, depths, limited)
   assert_true(reason != None, msg="shrink reason expected")
-  // The scope-excluded page must keep its original reason unchanged.
   let ghost_p = result[0]
   let ghost_reason = ghost_p.exclude_reason()
   match ghost_reason {
@@ -280,7 +268,6 @@ test "shrink: scope-excluded page preserves its original exclude_reason" {
     None => assert_true(false, msg="scope reason missing")
   }
   assert_true(!ghost_p.included(), msg="still not included")
-  // Core got shrunk because it was included.
   let core_p = result[1]
   assert_true(!core_p.included(), msg="core removed by shrink")
   let core_reason = match core_p.exclude_reason() {

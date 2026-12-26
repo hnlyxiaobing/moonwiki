@@ -1,6 +1,3 @@
-// L0 tests for ADR-015: the synthetic "other modules index" page, scope
-// contraction helpers, listed package visibility and shrink immunity.
-
 ///|
 fn om_plan_fixture(
   paths : Array[String],
@@ -77,8 +74,6 @@ test "ADR-015: shrink-excluded packages produce one immune index page and re-shr
     !collides,
     msg="synthetic package root never collides with a real package",
   )
-  // Cap 3: Entry pkg-a + one referenced page + the index page survive; the
-  // re-shrink dropped an additional package page which must also be listed.
   assert_true(result.included_count() == 3, msg="page cap obeyed")
   let listed = @plan.listed_package_roots(result)
   assert_true(listed.length() == 3, msg="three listed packages")
@@ -118,7 +113,6 @@ test "ADR-015: shrink-excluded packages produce one immune index page and re-shr
     @plan.Partial(_) => ()
     @plan.Full => abort("expected Partial after shrink")
   }
-  // Determinism: identical input yields an equal plan.
   let again = om_plan_fixture(paths, @plan.ScopePolicy::Auto, 3)
   assert_true(again == result, msg="deterministic plan with synthetic page")
 }
@@ -181,8 +175,6 @@ test "ADR-015: budget that cannot fit the index page omits it with an explicit w
 
 ///|
 test "ADR-015: synthetic section path and identity are uniquified on collision" {
-  // The excluded package root `index/other-modules` owns the natural page
-  // identity; the synthetic page must take a deterministic -2 suffix.
   let snap = test_snapshot([
     ("other/moon.pkg", 20),
     ("other/a.mbt", 100),
@@ -235,7 +227,6 @@ test "ADR-015: synthetic section path and identity are uniquified on collision" 
     @plan.listed_package_roots(result) == ["index/other-modules"],
     msg="excluded package still listed",
   )
-  // Every page identity/section stays unique.
   let identities : Array[String] = []
   for page in result.pages() {
     for existing in identities {

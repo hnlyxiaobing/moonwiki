@@ -1,25 +1,12 @@
-// Source-link resolution and rendered-link validation (architecture §5.3,
-// product spec §8.2).
-//
-// The model never supplies a link. Citations are derived exclusively from
-// validated `@model.Evidence` plus caller-supplied policy (mode, resolved
-// commit, remote base, relative prefix), so a model-created link cannot enter
-// the output. Rendered Markdown is additionally scanned against an allowlist.
-
 ///|
-/// The `--source-links` policy.
 #derive(Eq, Debug)
 pub(all) enum SourceLinkMode {
-  /// A repository-relative link from the page to the source file (default).
   Relative
-  /// An absolute commit-bound URL (`remote` requires a resolved commit).
   Remote
-  /// No link; keep the readable `path:Lx-Ly` text only.
   NoLinks
 }
 
 ///|
-/// Parse `relative`, `remote` or `none`. Any other spelling is rejected.
 pub fn SourceLinkMode::parse(
   input : String,
 ) -> Result[SourceLinkMode, DocumentError] {
@@ -35,7 +22,6 @@ pub fn SourceLinkMode::parse(
 }
 
 ///|
-/// The canonical CLI spelling (`relative` / `remote` / `none`).
 pub fn SourceLinkMode::to_string(self : SourceLinkMode) -> String {
   match self {
     Relative => "relative"
@@ -45,7 +31,6 @@ pub fn SourceLinkMode::to_string(self : SourceLinkMode) -> String {
 }
 
 ///|
-/// Lowercase an ASCII code unit and leave everything else unchanged.
 fn ascii_lower_code(code : Int32) -> Int32 {
   if code >= 65 && code <= 90 {
     code + 32
@@ -55,7 +40,6 @@ fn ascii_lower_code(code : Int32) -> Int32 {
 }
 
 ///|
-/// Case-insensitive ASCII equality.
 fn equals_ascii_ci(a : String, b : String) -> Bool {
   if a.length() != b.length() {
     return false
@@ -71,18 +55,14 @@ fn equals_ascii_ci(a : String, b : String) -> Bool {
 }
 
 ///|
-/// Return the scheme (without `:`) when `target` starts with `scheme:`, or
-/// `None` when no scheme precedes the first `/`, `?` or `#`.
 fn scheme_of(target : String) -> String? {
   let mut i = 0
   while i < target.length() {
     let code = target.at(i).to_int()
     if code == 58 {
-      // ':'
       return Some(target[:i].to_owned())
     }
     if code == 47 || code == 63 || code == 35 {
-      // '/', '?', '#'
       return None
     }
     i = i + 1
@@ -91,7 +71,6 @@ fn scheme_of(target : String) -> String? {
 }
 
 ///|
-/// Return the index just past a `://` authority introducer, or `None`.
 fn authority_start(url : String) -> Int32? {
   let mut i = 0
   while i + 2 < url.length() {
@@ -106,12 +85,6 @@ fn authority_start(url : String) -> Int32? {
 }
 
 ///|
-/// True when the authority component of an absolute URL carries userinfo
-/// credentials (a `@` before the first `/`, `?` or `#`).
-///
-/// Credentials must never be written into a URL, log or report (architecture
-/// §9.2), so a `base_url` such as `https://user:token@host/...` is rejected
-/// instead of being copied into every citation.
 fn authority_has_userinfo(url : String) -> Bool {
   let start = match authority_start(url) {
     Some(s) => s
@@ -121,11 +94,9 @@ fn authority_has_userinfo(url : String) -> Bool {
   while i < url.length() {
     let code = url.at(i).to_int()
     if code == 47 || code == 63 || code == 35 {
-      // '/', '?', '#'
       return false
     }
     if code == 64 {
-      // '@'
       return true
     }
     i = i + 1
@@ -134,14 +105,6 @@ fn authority_has_userinfo(url : String) -> Bool {
 }
 
 ///|
-/// Validate a single link target supplied by any layer.
-///
-/// Rejected: empty targets, control characters, ASCII whitespace, raw HTML and
-/// quoting characters (`<` `>` `"` `'` `` ` ``), backslashes, protocol-relative
-/// targets (`//host/...`), every scheme except `http`/`https` (so
-/// `javascript:`, `data:`, `file:` and `vbscript:` never pass), and absolute
-/// URLs whose authority carries userinfo credentials (`https://u:p@host/...`).
-/// Relative targets without a scheme are accepted.
 fn check_link_target(target : String) -> Result[Unit, DocumentError] {
   if target.length() == 0 {
     return Err(UnsafeLink("link target must not be empty"))
@@ -181,7 +144,6 @@ fn check_link_target(target : String) -> Result[Unit, DocumentError] {
 }
 
 ///|
-/// True when `target` is byte-equal to one of the allowlisted hrefs.
 fn in_allowlist(target : String, allowed_hrefs : Array[String]) -> Bool {
   for allowed in allowed_hrefs {
     if allowed == target {
@@ -192,10 +154,6 @@ fn in_allowlist(target : String, allowed_hrefs : Array[String]) -> Bool {
 }
 
 ///|
-/// A resolved citation: a readable label plus an optional href.
-///
-/// `href` is `None` for `SourceLinkMode::NoLinks`, so rendering always keeps the
-/// readable `path:Lx-Ly` text without inventing a target.
 #derive(Eq, Debug)
 pub struct Citation {
   label : String
@@ -203,20 +161,16 @@ pub struct Citation {
 }
 
 ///|
-/// The readable label (`path:Lx-Ly`).
 pub fn Citation::label(self : Citation) -> String {
   self.label
 }
 
 ///|
-/// The resolved href, or `None` when links are disabled.
 pub fn Citation::href(self : Citation) -> String? {
   self.href
 }
 
 ///|
-/// Render the citation as Markdown: `[label](href)` with a link, or the bare
-/// label when links are disabled.
 pub fn Citation::render(self : Citation) -> String {
   match self.href {
     Some(href) => "[" + self.label + "](" + href + ")"
@@ -225,15 +179,6 @@ pub fn Citation::render(self : Citation) -> String {
 }
 
 ///|
-/// Relative source-link prefix for a page nested `page_dir_depth` directories
-/// below an output root that itself sits `out_dir_depth` directories below the
-/// repository root.
-///
-/// This is the single depth rule shared by the generator (page rendering) and
-/// `mw validate` (link allowlist): the number of `../` segments is
-/// `out_dir_depth + page_dir_depth`, clamped to at least one so a page never
-/// emits a repository-relative-looking href without leaving its own directory.
-/// Negative depths are treated as zero.
 pub fn relative_source_prefix(
   out_dir_depth : Int32,
   page_dir_depth : Int32,
@@ -254,12 +199,6 @@ pub fn relative_source_prefix(
 }
 
 ///|
-/// The resolved link policy plus its trusted, caller-supplied coordinates.
-///
-/// Construct with `LinkResolver::make`, which validates the mode-specific
-/// requirements. `Remote` requires both the resolved commit and an absolute
-/// `http`/`https` remote base; `Relative` uses a caller-supplied prefix such as
-/// `../`; `NoLinks` keeps the readable text only.
 #derive(Eq, Debug)
 pub struct LinkResolver {
   mode : SourceLinkMode
@@ -269,26 +208,12 @@ pub struct LinkResolver {
 }
 
 ///|
-/// Build a validated resolver.
-///
-/// - `remote` requires a non-empty single-line `commit` and an absolute
-///   `http`/`https` `remote_base` without a query or fragment; a missing commit
-///   yields `RemoteLinkRequiresCommit`, an unsafe base yields `UnsafeLink`;
-/// - `relative` uses `relative_prefix` (default `../`); a non-empty prefix is
-///   normalized to end with `/`, and a prefix carrying a scheme or raw HTML is
-///   rejected;
-/// - `none` ignores links entirely but still validates any supplied base so the
-///   configuration fails fast.
-///
-/// The resolver never reads the clock or the filesystem; all coordinates come
-/// from the caller.
 pub fn LinkResolver::make(
   mode : SourceLinkMode,
   commit? : String,
   remote_base? : String,
   relative_prefix~ : String = "../",
 ) -> Result[LinkResolver, DocumentError] {
-  // Validate a commit whenever one is supplied.
   match commit {
     Some(value) =>
       if has_control_char(value) || value.contains_char(' ') {
@@ -296,7 +221,6 @@ pub fn LinkResolver::make(
       }
     None => ()
   }
-  // Validate and normalize a remote base whenever one is supplied.
   let mut normalized_base : String? = None
   match remote_base {
     Some(base) => {
@@ -362,13 +286,11 @@ pub fn LinkResolver::make(
 }
 
 ///|
-/// The configured mode.
 pub fn LinkResolver::mode(self : LinkResolver) -> SourceLinkMode {
   self.mode
 }
 
 ///|
-/// The readable label for `evidence`: `path:Lx-Ly`.
 fn citation_label(evidence : @model.Evidence) -> String {
   evidence.path().to_string() +
   ":L" +
@@ -378,14 +300,6 @@ fn citation_label(evidence : @model.Evidence) -> String {
 }
 
 ///|
-/// Resolve `evidence` into a citation under this policy.
-///
-/// - `Relative`: `[path:Lx-Ly](<prefix><path>#Lx-Ly)`;
-/// - `Remote`: `[path:Lx-Ly](<base>/<commit>/<path>#Lx-Ly)`;
-/// - `NoLinks`: the bare label `path:Lx-Ly`.
-///
-/// The resolved href is re-validated, so a pathological path can never emit an
-/// unsafe target; failure returns `UnsafeLink` and no citation.
 pub fn LinkResolver::resolve(
   self : LinkResolver,
   evidence : @model.Evidence,
@@ -428,11 +342,6 @@ pub fn LinkResolver::resolve(
 }
 
 ///|
-/// Replace fenced code blocks with blank lines before rendered-Markdown
-/// validation. Fenced code is literal text, not markup: a Rust snippet such as
-/// `Vec<T>` or a code sample containing `![..]`/`](..)` must not be reported as
-/// raw HTML / an image / a model-created link. Line structure is preserved so
-/// issue locations stay meaningful.
 fn blank_fenced_code(markdown : String) -> String {
   let mut out = ""
   let mut in_fence = false
@@ -446,7 +355,6 @@ fn blank_fenced_code(markdown : String) -> String {
       if trimmed.length() > 0 {
         let first = trimmed.at(0).to_int()
         if first == 96 || first == 126 {
-          // '`' or '~'
           ch = first
           while run < trimmed.length() && trimmed.at(run).to_int() == ch {
             run = run + 1
@@ -488,24 +396,6 @@ fn blank_fenced_code(markdown : String) -> String {
 }
 
 ///|
-/// Validate every link in a rendered Markdown fragment against an allowlist.
-///
-/// Blocking errors (`UnsafeLink`):
-/// - a raw HTML tag opener, i.e. `<` followed by a letter, `/` or `!`
-///   (`<script>`, `<img ...>`, `<a href=...>`, `</div>`, `<!--`). A bare `>` is
-///   **not** HTML: inference blockquotes (`> 推断：...`, product spec §8.2) and
-///   Mermaid arrows (`-->`) stay valid;
-/// - image syntax (`![`), which covers remote images;
-/// - link targets that are unsafe for any reason (see `check_link_target`),
-///   including `javascript:`, `data:` and userinfo-bearing URLs;
-/// - link targets not byte-equal to one of `allowed_hrefs`, i.e. model-created
-///   links that the resolver did not produce;
-/// - unterminated link targets.
-///
-/// Issues are appended deterministically (HTML/image first, then links in scan
-/// order), so validating the same fragment twice yields an `Eq` report.
-
-///|
 pub fn validate_markdown_links(
   markdown : String,
   allowed_hrefs : Array[String],
@@ -538,14 +428,12 @@ pub fn validate_markdown_links(
   while cursor < n {
     let code = renderable.at(cursor).to_int()
     if code == 93 && cursor + 1 < n && renderable.at(cursor + 1).to_int() == 40 {
-      // '](' starts a link target.
       let target_start = cursor + 2
       let mut close = -1
       let mut j = target_start
       while j < n {
         let cj = renderable.at(j).to_int()
         if cj == 41 {
-          // ')'
           close = j
           break
         }

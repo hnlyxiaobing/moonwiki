@@ -1,17 +1,4 @@
-// Deterministic compiler cache identity (ADR-033 Phase 4).
-//
-// The deterministic fact card and block compiler are pure functions of
-// `PageFacts` + output language + the compiler/protocol versions below. The
-// cache key is a canonical, collision-resistant, length-prefixed serialization
-// of that complete input (never a truncated hash): any fact, language or
-// version change yields a different key, so cache entries invalidate
-// automatically. The key contains only sanitized facts (build_page_facts
-// derives every fact from sanitized evidence) and no credential or clock.
-
 ///|
-/// Deterministic compiler cache key version. Bump whenever the key format or
-/// the deterministic compiler output changes in a way not already captured by
-/// the facts payload, language, slot schema or structure/protocol versions.
 pub const DETERMINISTIC_CACHE_KEY_VERSION : String = "moonwiki-deterministic-cache@1"
 
 ///|
@@ -92,9 +79,6 @@ fn ck_package_fact(out : StringBuilder, value : FactPackage?) -> Unit {
 }
 
 ///|
-/// Canonical identity of the deterministic base for one page. Two calls with
-/// equal facts/language return the same string; any input change returns a
-/// different string because every field is serialized with its length.
 pub fn deterministic_cache_key(facts : PageFacts, language : String) -> String {
   let out = StringBuilder()
   ck_str(out, "key_version", DETERMINISTIC_CACHE_KEY_VERSION)

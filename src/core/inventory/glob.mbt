@@ -1,38 +1,21 @@
 ///|
-/// Deterministic glob matcher used by inventory include/exclude patterns and
-/// sensitive-path rules.
-///
-/// Supported syntax (matched against the whole repository-relative path):
-/// - `*` matches zero or more characters except `/`.
-/// - `**` matches zero or more characters including `/`; a `**/` prefix may
-///   also match no directory level at all.
-/// - `?` matches exactly one character except `/`.
-/// - Any other character matches itself, case-sensitively.
-///
-/// Matching works on raw code units. It performs no Unicode normalization, so
-/// two canonically equivalent paths (NFC vs NFD) are not treated as equal; see
-/// `check_path_safety` for that documented limitation.
 pub fn matches_glob(pattern : String, path : String) -> Bool {
   glob_at(pattern, 0, path, 0)
 }
 
 ///|
-/// Recursive worker for `matches_glob`; `pi` / `si` are pattern / path offsets.
 fn glob_at(pattern : String, pi : Int32, path : String, si : Int32) -> Bool {
   let plen = pattern.length()
   if pi >= plen {
     return si >= path.length()
   }
   let c = pattern.at(pi)
-  // '*'
   if c == 42 {
-    // '**'
     if pi + 1 < plen && pattern.at(pi + 1) == 42 {
       let mut next = pi + 2
       while next < plen && pattern.at(next) == 42 {
         next = next + 1
       }
-      // A `**/` prefix may match zero directory levels.
       if next < plen && pattern.at(next) == 47 {
         if glob_at(pattern, next + 1, path, si) {
           return true
@@ -62,7 +45,6 @@ fn glob_at(pattern : String, pi : Int32, path : String, si : Int32) -> Bool {
   if si >= path.length() {
     return false
   }
-  // '?'
   if c == 63 {
     if path.at(si) == 47 {
       return false

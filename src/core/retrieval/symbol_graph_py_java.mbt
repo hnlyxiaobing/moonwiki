@@ -1,15 +1,3 @@
-// Pure MoonBit Python and Java symbol/import subset extractors (ADR-051).
-//
-// Line-oriented heuristics over masked source: Python tracks indentation width
-// and masks comments/quoted strings/triple-quoted strings; Java masks comments,
-// string/char literals and text blocks and uses brace/paren matching for exact
-// closing lines. Imports resolve only to an exact or unique repository path;
-// ambiguous or wildcard imports never fabricate a target file.
-
-// ---------------------------------------------------------------------------
-// Shared small helpers
-// ---------------------------------------------------------------------------
-
 ///|
 fn sg_chars_range_to_string(
   chars : Array[Char],
@@ -128,17 +116,9 @@ fn sg_unique_suffix_match(
   None
 }
 
-// ---------------------------------------------------------------------------
-// Python subset
-// ---------------------------------------------------------------------------
-
 ///|
-/// Mask Python `#` comments and `'`, `"`, `'''`, `"""` strings to spaces while
-/// keeping leading indentation and line numbers. Unterminated single-quote
-/// strings reset at end of line so one stray quote cannot poison later lines.
 fn sg_python_mask_lines(lines : Array[String]) -> Array[String] {
   let out : Array[String] = []
-  // state: 0 code, 1 ''' triple, 2 """ triple, 3 ' single, 4 " double
   let mut state = 0
   for raw in lines {
     let chars = raw.to_array()
@@ -247,7 +227,6 @@ fn sg_bracket_balance(line : String) -> Int32 {
 }
 
 ///|
-/// Join a bracket-continued statement starting at `start_idx` (masked lines).
 fn sg_python_logical_line(
   code_lines : Array[String],
   start_idx : Int32,
@@ -596,16 +575,9 @@ fn sg_resolve_python_specifier(
   sg_unique_suffix_match([rel + ".py", rel + "/__init__.py"], path_index)
 }
 
-// ---------------------------------------------------------------------------
-// Java subset
-// ---------------------------------------------------------------------------
-
 ///|
-/// Mask Java line/block comments, string and char literals, and `"""` text
-/// blocks to spaces without shifting line numbers.
 fn sg_java_mask_lines(lines : Array[String]) -> Array[String] {
   let out : Array[String] = []
-  // state: 0 code, 1 block comment, 2 text block
   let mut state = 0
   for raw in lines {
     let chars = raw.to_array()
@@ -685,7 +657,6 @@ fn sg_java_skip_annotations(chars : Array[Char], start : Int32) -> Int32 {
       i = i + 1
     }
     if i < n && chars[i] == '@' {
-      // `@interface` is a type declaration, not an annotation.
       let rest = sg_chars_range_to_string(chars, i + 1, i + 10)
       if rest == "interface" {
         return i
@@ -794,8 +765,6 @@ fn sg_depth_at(
 }
 
 ///|
-/// Find the next `{` (returning `(line_idx, char_idx, depth_inside_body)`) or
-/// `None` if a `;` or end of search window comes first.
 fn sg_java_find_body_open(
   code_lines : Array[String],
   start_idx : Int32,
@@ -859,9 +828,6 @@ fn sg_java_matching_paren(
 }
 
 ///|
-/// Skip optional `throws ...` after a method's closing `)` and return the end
-/// line of its `{ ... }` body or `;` declaration. Rejects enum-constant lists
-/// (`FOO(1), BAR(2);`) where `,` follows `)`.
 fn sg_java_after_parens(
   code_lines : Array[String],
   close_idx : Int32,
@@ -950,8 +916,6 @@ fn sg_java_is_method_excluded_word(word : String) -> Bool {
 }
 
 ///|
-/// Extract method name immediately before `(` given `(` position and the line's
-/// first non-annotation offset. Rejects field initializers and call sites.
 fn sg_java_method_name_before(
   code_lines : Array[String],
   start_idx : Int32,
@@ -1062,7 +1026,6 @@ fn sg_extract_java(
     line_start_depth.push(depth)
     depth = depth + sg_brace_delta(line)
   }
-  // Stack entries: (type_name, body_depth, end_line)
   let type_stack : Array[(String, Int32, Int32)] = []
   let mut i : Int32 = 0
   while i < code_lines.length() {

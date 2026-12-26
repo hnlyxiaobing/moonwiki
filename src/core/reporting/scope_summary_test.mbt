@@ -1,7 +1,3 @@
-// ADR-015 coverage/report scope-summary tests: additive listed visibility,
-// scope_contracted/deep/thin/listed report fields, coverage.json/md scope
-// explanation and report-hash participation.
-
 ///|
 test "ADR-015: package visibility listed counts toward visible and serializes" {
   let complete = match
@@ -29,7 +25,6 @@ test "ADR-015: package visibility listed counts toward visible and serializes" {
   let json = report.to_json()
   assert_true(
     json.contains(
-      // ADR-015 adds the additive `listed` member after `thin`.
       "\"package_visibility\":{\"recognized\":5,\"deep\":2,\"thin\":1,\"listed\":1,\"visible\":4,\"percent_bps\":8000,\"complete\":false}",
     ),
     msg=json,
@@ -149,7 +144,6 @@ test "ADR-015: coverage json/markdown scope summary only appears when contracted
     ),
     msg=contracted_md,
   )
-  // The original coverage body stays present after the scope section.
   assert_true(contracted_md.contains("- eligible: 4"), msg=contracted_md)
   assert_true(contracted_md.contains("## Uncovered files"), msg=contracted_md)
   let contracted_json = summary.to_json_with_scope(

@@ -1,7 +1,4 @@
-// Blackbox L0 tests for frontmatter validation against the system context.
-
 ///|
-/// The fixture context used by every frontmatter test.
 fn fm_context() -> @document.RenderContext {
   fixture_context(
     "认证模块",
@@ -12,7 +9,6 @@ fn fm_context() -> @document.RenderContext {
 }
 
 ///|
-/// The canonical source strings of the fixture context.
 fn fm_sources(context : @document.RenderContext) -> Array[String] {
   let out : Array[String] = []
   for source in context.sources() {
@@ -22,7 +18,6 @@ fn fm_sources(context : @document.RenderContext) -> Array[String] {
 }
 
 ///|
-/// A draft that exactly confirms the fixture context.
 fn fm_valid_draft(
   context : @document.RenderContext,
 ) -> @document.FrontmatterDraft {
@@ -41,7 +36,6 @@ fn fm_valid_draft(
 }
 
 ///|
-/// True when the report contains an error with the given code.
 fn fm_has_error(
   report : @document.ValidationReport,
   code : @document.ValidationCode,

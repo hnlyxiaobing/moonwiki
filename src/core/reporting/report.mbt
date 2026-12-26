@@ -1,27 +1,7 @@
-// `report.json` contract and deterministic serialization (core:reporting@v1).
-//
-// The report is assembled from caller-injected observations: identity fields,
-// the page plan and its outcome, phase timings, token/cost usage, the four
-// validation tallies, coverage and the warning/error lists. This package never
-// reads a clock, environment variable, file or network; timestamps, run
-// identifiers and costs are supplied by the caller.
-//
-// Determinism rules:
-// - every array is sorted by a documented stable key before serialization;
-// - field order in the JSON is fixed;
-// - `report_hash` covers only semantic fields: timestamps, the run id, phase
-//   timings, estimated cost and the price-table provenance are excluded, and
-//   warnings/errors are sorted so event order cannot change the hash.
-
 ///|
-/// The `report.json` schema version emitted by this package.
 pub const REPORT_SCHEMA_VERSION : Int32 = 1
 
 ///|
-/// The duration of one pipeline phase.
-///
-/// `millis` is a caller-measured duration, not a timestamp; it is serialized in
-/// the report but deliberately excluded from `report_hash`.
 #derive(Eq, Debug)
 pub struct PhaseTiming {
   phase : String
@@ -29,8 +9,6 @@ pub struct PhaseTiming {
 }
 
 ///|
-/// Construct a validated phase timing. The phase name must be non-blank and
-/// free of control characters; the duration must be non-negative.
 pub fn PhaseTiming::make(
   phase : String,
   millis : Int64,
@@ -46,23 +24,16 @@ pub fn PhaseTiming::make(
 }
 
 ///|
-/// The phase name.
 pub fn PhaseTiming::phase(self : PhaseTiming) -> String {
   self.phase
 }
 
 ///|
-/// The measured duration in milliseconds.
 pub fn PhaseTiming::millis(self : PhaseTiming) -> Int64 {
   self.millis
 }
 
 ///|
-/// Token usage and estimated cost of one run.
-///
-/// Costs are integer micro-units so the serialized value never depends on
-/// floating-point formatting. The cost is excluded from `report_hash`; token
-/// totals are included.
 #derive(Eq, Debug)
 pub struct Usage {
   input_tokens : Int64
@@ -71,7 +42,6 @@ pub struct Usage {
 }
 
 ///|
-/// Construct validated usage totals. All values must be non-negative.
 pub fn Usage::make(
   input_tokens : Int64,
   output_tokens : Int64,
@@ -90,58 +60,26 @@ pub fn Usage::make(
 }
 
 ///|
-/// Zero usage with zero estimated cost.
 pub fn Usage::zero() -> Usage {
   Usage::{ input_tokens: 0L, output_tokens: 0L, estimated_cost_micros: 0L, }
 }
 
 ///|
-/// The number of input tokens.
 pub fn Usage::input_tokens(self : Usage) -> Int64 {
   self.input_tokens
 }
 
 ///|
-/// The number of output tokens.
 pub fn Usage::output_tokens(self : Usage) -> Int64 {
   self.output_tokens
 }
 
 ///|
-/// The estimated cost in micro-units of the configured currency.
 pub fn Usage::estimated_cost_micros(self : Usage) -> Int64 {
   self.estimated_cost_micros
 }
 
 ///|
-/// Additive cost/usage accounting breakdown for `report.json` (ADR-019).
-///
-/// The pre-existing `usage` object keeps its exact meaning (input/output tokens
-/// and estimated cost micros). `usage_accounting` makes the accounting basis
-/// explicit instead of letting failed model attempts look like zero-cost
-/// successes:
-/// - `committed_tokens` / `committed_cost_cents`: actual usage settled from
-///   provider responses (`BudgetLedger::settle`), never estimated;
-/// - `estimated_cost_micros`: the price-table-derived estimate of the settled
-///   cost (`committed_cost_cents * 10000`, same conversion as `Usage`);
-/// - `unknown_attempts`: number of model attempts whose usage could not be
-///   observed (provider error or cancellation after the reserve was taken);
-/// - `unknown_reserved_tokens` / `unknown_reserved_cost_cents`: the reserved
-///   worst-case tokens/cost of those unknown attempts. The pending reserve is
-///   still released (the ledger returns to idle and cap checks are unchanged),
-///   but the nature of that spend is explicitly `unknown` instead of reported
-///   as a silent zero;
-/// - `complete`: true exactly when there were no unknown attempts;
-/// - `cost_status`: the documented accounting basis:
-///   * `"unknown"` when `unknown_attempts > 0` (cost cannot be fully known);
-///   * `"estimated"` when `unknown_attempts == 0` and a price table / non-zero
-///     price was applied (cost is a price-table estimate of settled usage);
-///   * `"committed"` when `unknown_attempts == 0` and no price table applied
-///     (only settled actual usage is recorded; the estimated cost is 0).
-///
-/// Costs are integer micro-units / cents and the member is excluded from
-/// `report_hash` (like `usage.estimated_cost_micros`), so accounting metadata
-/// never changes a report's semantic identity. No credential is ever carried.
 #derive(Eq, Debug)
 pub struct UsageAccounting {
   committed_tokens : Int64
@@ -155,12 +93,6 @@ pub struct UsageAccounting {
 }
 
 ///|
-/// Construct validated usage accounting from per-run ledger observations.
-///
-/// All counts must be non-negative. `price_table_applied` selects between
-/// `"estimated"` (a price table / non-zero price priced the run) and
-/// `"committed"` (settled actuals only) when no unknown attempt occurred; any
-/// unknown attempt always yields `"unknown"` and `complete = false`.
 pub fn UsageAccounting::make(
   committed_tokens : Int64,
   committed_cost_cents : Int64,
@@ -209,7 +141,6 @@ pub fn UsageAccounting::make(
 }
 
 ///|
-/// Zero accounting: no committed usage, no unknown attempts, complete.
 pub fn UsageAccounting::zero() -> UsageAccounting {
   UsageAccounting::{
     committed_tokens: 0L,
@@ -224,31 +155,26 @@ pub fn UsageAccounting::zero() -> UsageAccounting {
 }
 
 ///|
-/// Settled actual tokens across successful model attempts.
 pub fn UsageAccounting::committed_tokens(self : UsageAccounting) -> Int64 {
   self.committed_tokens
 }
 
 ///|
-/// Settled actual cost cents across successful model attempts.
 pub fn UsageAccounting::committed_cost_cents(self : UsageAccounting) -> Int64 {
   self.committed_cost_cents
 }
 
 ///|
-/// Price-table-derived cost estimate in micro-units for the settled usage.
 pub fn UsageAccounting::estimated_cost_micros(self : UsageAccounting) -> Int64 {
   self.estimated_cost_micros
 }
 
 ///|
-/// Number of attempts whose usage was unknown (provider error / cancellation).
 pub fn UsageAccounting::unknown_attempts(self : UsageAccounting) -> Int64 {
   self.unknown_attempts
 }
 
 ///|
-/// Reserved tokens of the unknown-usage attempts (released, not committed).
 pub fn UsageAccounting::unknown_reserved_tokens(
   self : UsageAccounting,
 ) -> Int64 {
@@ -256,7 +182,6 @@ pub fn UsageAccounting::unknown_reserved_tokens(
 }
 
 ///|
-/// Reserved cost cents of the unknown-usage attempts (released, not committed).
 pub fn UsageAccounting::unknown_reserved_cost_cents(
   self : UsageAccounting,
 ) -> Int64 {
@@ -264,37 +189,19 @@ pub fn UsageAccounting::unknown_reserved_cost_cents(
 }
 
 ///|
-/// True exactly when every attempt's usage was observed (`unknown_attempts == 0`).
 pub fn UsageAccounting::complete(self : UsageAccounting) -> Bool {
   self.complete
 }
 
 ///|
-/// The documented accounting basis: `"committed"`, `"estimated"` or `"unknown"`.
 pub fn UsageAccounting::cost_status(self : UsageAccounting) -> String {
   self.cost_status
 }
 
 ///|
-/// Fixed policy identifier recorded with every sensitive-scan aggregate
-/// (product-spec §10.3: the pre-send scan redacts every detected category and
-/// skips whole items for private-key blocks). The policy is a constant, never
-/// caller input, so the report cannot claim a policy the code does not
-/// implement.
 pub const SENSITIVE_SCAN_POLICY : String = "redact_except_private_key_skip"
 
 ///|
-/// Deterministic aggregate of the pre-send sensitive scan (schema-v1 additive
-/// member `sensitive_scan`).
-///
-/// The scan itself never changes (product-spec §10.3): what changed is the
-/// **granularity of the record**. Per-finding lines (evidence id + path +
-/// offset) stay inside core:context for tests and audits; the report only
-/// carries counts, so `report.json` proves the scan ran and how much was
-/// redacted/skipped without exposing internal evidence ids, paths or offsets.
-///
-/// `by_kind` is normalized (sorted by kind label, de-duplicated) so two runs
-/// over the same content serialize byte-identically.
 #derive(Eq, Debug)
 pub struct SensitiveScanSummary {
   total : Int32
@@ -305,8 +212,6 @@ pub struct SensitiveScanSummary {
 }
 
 ///|
-/// Severity of one sensitive finding category: credential-leak categories are
-/// `"warn"`, weaker heuristic signals are `"info"` (L0-8).
 pub fn sensitive_kind_severity_label(kind_label : String) -> String {
   if kind_label == "private_key_block" || kind_label == "access_token" {
     "warn"
@@ -316,11 +221,6 @@ pub fn sensitive_kind_severity_label(kind_label : String) -> String {
 }
 
 ///|
-/// File-level aggregation of sensitive findings (L0-8): one entry per source
-/// path instead of one line per regex match. Carries the non-secret path
-/// label, the total finding count, the highest severity (`"info"`/`"warn"`)
-/// and deterministic per-kind counts. It never carries evidence ids, offsets or
-/// matched secret text.
 #derive(Eq, Debug)
 pub struct SensitiveFileAggregate {
   path_label : String
@@ -330,7 +230,6 @@ pub struct SensitiveFileAggregate {
 }
 
 ///|
-/// Construct a validated per-file sensitive aggregate.
 pub fn SensitiveFileAggregate::make(
   path_label : String,
   count : Int32,
@@ -375,7 +274,6 @@ pub fn SensitiveFileAggregate::make(
 }
 
 ///|
-/// Non-secret source path label of the file.
 pub fn SensitiveFileAggregate::path_label(
   self : SensitiveFileAggregate,
 ) -> String {
@@ -383,13 +281,11 @@ pub fn SensitiveFileAggregate::path_label(
 }
 
 ///|
-/// Total findings aggregated into this file entry.
 pub fn SensitiveFileAggregate::count(self : SensitiveFileAggregate) -> Int32 {
   self.count
 }
 
 ///|
-/// Highest severity among the file's findings (`"info"` or `"warn"`).
 pub fn SensitiveFileAggregate::severity(
   self : SensitiveFileAggregate,
 ) -> String {
@@ -397,7 +293,6 @@ pub fn SensitiveFileAggregate::severity(
 }
 
 ///|
-/// Per-kind finding counts, sorted by kind label.
 pub fn SensitiveFileAggregate::kinds(
   self : SensitiveFileAggregate,
 ) -> Array[(String, Int32)] {
@@ -405,10 +300,6 @@ pub fn SensitiveFileAggregate::kinds(
 }
 
 ///|
-/// Construct a validated sensitive-scan aggregate. Counts must be
-/// non-negative; `by_kind` entries must have non-blank labels and the sum of
-/// the per-kind counts must not contradict `total` (a mismatch is a caller
-/// bug, not a data condition).
 pub fn SensitiveScanSummary::make(
   total : Int32,
   by_kind : Array[(String, Int32)],
@@ -457,9 +348,6 @@ pub fn SensitiveScanSummary::make(
 }
 
 ///|
-/// Attach per-file aggregates (L0-8). Additive: `make(total, by_kind)` keeps
-/// its meaning with no file entries. The file counts must sum to `total` and
-/// use unique path labels; entries are sorted by path label.
 pub fn SensitiveScanSummary::with_files(
   self : SensitiveScanSummary,
   files : Array[SensitiveFileAggregate],
@@ -485,32 +373,26 @@ pub fn SensitiveScanSummary::with_files(
 }
 
 ///|
-/// The zero aggregate (the scan ran and found nothing).
 pub fn SensitiveScanSummary::zero() -> SensitiveScanSummary {
   SensitiveScanSummary::{ total: 0, by_kind: [], info: 0, warn: 0, files: [], }
 }
 
 ///|
-/// The total number of findings (redacted or skipped).
 pub fn SensitiveScanSummary::total(self : SensitiveScanSummary) -> Int32 {
   self.total
 }
 
 ///|
-/// Number of `"warn"`-severity findings (credential-leak categories).
 pub fn SensitiveScanSummary::warn_count(self : SensitiveScanSummary) -> Int32 {
   self.warn
 }
 
 ///|
-/// Number of `"info"`-severity findings (weaker signals).
 pub fn SensitiveScanSummary::info_count(self : SensitiveScanSummary) -> Int32 {
   self.info
 }
 
 ///|
-/// Per-file aggregates, sorted by path label (may be empty when the caller
-/// constructed the summary from counts only).
 pub fn SensitiveScanSummary::files(
   self : SensitiveScanSummary,
 ) -> Array[SensitiveFileAggregate] {
@@ -518,7 +400,6 @@ pub fn SensitiveScanSummary::files(
 }
 
 ///|
-/// The per-kind counts, sorted by kind label.
 pub fn SensitiveScanSummary::by_kind(
   self : SensitiveScanSummary,
 ) -> ArrayView[(String, Int32)] {
@@ -526,10 +407,6 @@ pub fn SensitiveScanSummary::by_kind(
 }
 
 ///|
-/// Serialize the sensitive-scan aggregate. The member is always present
-/// (`"sensitive_scan":null` when the caller never attached one) so a consumer
-/// can distinguish "scan ran, nothing found" from a report that predates the
-/// member.
 fn sensitive_scan_json(summary : SensitiveScanSummary?) -> String {
   match summary {
     None => "null"
@@ -577,19 +454,6 @@ fn sensitive_scan_json(summary : SensitiveScanSummary?) -> String {
 }
 
 ///|
-/// Provenance of the user-maintained price table that priced the run
-/// (product-spec §10.2: "报告中会注明价格表来源与更新时间").
-///
-/// MoonWiki ships no prices and does not guarantee their accuracy, so a report
-/// must say **which** price table (and which revision of it) produced the
-/// estimated cost. This is additive to `report.json` schema v1: existing
-/// consumers ignore the extra object, and a run without an applicable price
-/// row serializes `"pricing":null` instead of inventing a source.
-///
-/// `source` is the user-maintained table path (for example
-/// `.moonwiki/pricing.toml`); `updated_at` is the table's own provenance
-/// value, which may be empty when the user never set it. The package performs
-/// no I/O and reads no clock: both strings come from the caller.
 #derive(Eq, Debug)
 pub struct PricingProvenance {
   source : String
@@ -597,11 +461,6 @@ pub struct PricingProvenance {
 }
 
 ///|
-/// Construct validated price-table provenance.
-///
-/// The source path must be non-blank text; the update timestamp may be empty
-/// but must not contain control characters (it is serialized as a JSON string,
-/// never as free-form terminal output).
 pub fn PricingProvenance::make(
   source : String,
   updated_at : String,
@@ -618,42 +477,26 @@ pub fn PricingProvenance::make(
 }
 
 ///|
-/// The user-maintained price-table path this run was priced with.
 pub fn PricingProvenance::source(self : PricingProvenance) -> String {
   self.source
 }
 
 ///|
-/// The price table's own `updated_at` provenance value (may be empty).
 pub fn PricingProvenance::updated_at(self : PricingProvenance) -> String {
   self.updated_at
 }
 
 ///|
-/// Structured per-page disposition, written to `pages.page_outcomes` in
-/// `report.json`. This is an additive schema-v1 field: the existing
-/// `planned`/`written`/`failed` arrays keep their meaning and order.
-///
-/// `preserved` (a carried-forward page the run did not rewrite) and `manual`
-/// (a page whose manual edit was preserved and still needs review) are
-/// distinct from `generated`, so downstream consumers can tell why a page was
-/// not regenerated.
 #derive(Eq, Debug)
 pub(all) enum PageOutcomeStatus {
-  /// The page was generated (or successfully rewritten) in this run.
   Generated
-  /// The page was carried forward untouched from a previous run.
   Preserved
-  /// The page had a manual edit that was preserved; it still needs review.
   Manual
-  /// The page was planned but not produced; a later run must retry it.
   Pending
-  /// The page could not be produced and a placeholder was recorded.
   Failed
 }
 
 ///|
-/// The canonical lowercase token used in `report.json`.
 pub fn PageOutcomeStatus::token(self : PageOutcomeStatus) -> String {
   match self {
     Generated => "generated"
@@ -665,7 +508,6 @@ pub fn PageOutcomeStatus::token(self : PageOutcomeStatus) -> String {
 }
 
 ///|
-/// One structured per-page outcome in `pages.page_outcomes`.
 #derive(Eq, Debug)
 pub struct PageOutcome {
   page_id : String
@@ -673,8 +515,6 @@ pub struct PageOutcome {
 }
 
 ///|
-/// Construct a validated page outcome. The page id is held to the same
-/// repository-relative path rules as `planned`/`written`/`failed`.
 pub fn PageOutcome::make(
   page_id : String,
   status : PageOutcomeStatus,
@@ -690,21 +530,16 @@ pub fn PageOutcome::make(
 }
 
 ///|
-/// The repository-relative page identity.
 pub fn PageOutcome::page_id(self : PageOutcome) -> String {
   self.page_id
 }
 
 ///|
-/// The page disposition.
 pub fn PageOutcome::status(self : PageOutcome) -> PageOutcomeStatus {
   self.status
 }
 
 ///|
-/// Per-page evidence id selection recorded for `report.json` (additive
-/// schema-v1 member `pages.evidence`). The ids are the evidence ids the page's
-/// context pack actually contained; they are sorted and de-duplicated.
 #derive(Eq, Debug)
 pub struct PageEvidence {
   page_id : String
@@ -714,7 +549,6 @@ pub struct PageEvidence {
 }
 
 ///|
-/// Build a validated page-evidence record.
 pub fn PageEvidence::make(
   page_id : String,
   evidence_ids : Array[String],
@@ -741,8 +575,6 @@ pub fn PageEvidence::make(
 }
 
 ///|
-/// Attach the page's selector budget (top_k and max_chars). Both must be
-/// positive; the values are the effective policy actually used for the page.
 pub fn PageEvidence::with_budget(
   self : PageEvidence,
   top_k : Int32,
@@ -758,66 +590,38 @@ pub fn PageEvidence::with_budget(
 }
 
 ///|
-/// The per-page selector top-K cap (0 when not recorded).
 pub fn PageEvidence::top_k(self : PageEvidence) -> Int32 {
   self.top_k
 }
 
 ///|
-/// The per-page selector character budget (0 when not recorded).
 pub fn PageEvidence::budget_chars(self : PageEvidence) -> Int32 {
   self.budget_chars
 }
 
 ///|
-/// The page identity.
 pub fn PageEvidence::page_id(self : PageEvidence) -> String {
   self.page_id
 }
 
 ///|
-/// The sorted, de-duplicated evidence ids.
 pub fn PageEvidence::evidence_ids(self : PageEvidence) -> ArrayView[String] {
   self.evidence_ids.clamped_view()
 }
 
 ///|
-/// Planned pages and their actual outcome.
-///
-/// Each list is sorted, duplicate-free and must not contain blank page ids.
-/// A page id is an opaque repository-relative path identity (for example
-/// `modules/auth`), not a URL or HTML fragment: absolute paths, drive letters,
-/// backslashes, empty/dot segments and raw `<`/`>` are rejected here. URL/HTML
-/// escaping of the identity when rendering remains the renderer's
-/// responsibility.
-///
-/// A page may not appear in both `written` and `failed`. Whether `written` and
-/// `failed` cover the plan is a plan-reconciliation concern owned by the caller;
-/// this package reports both lists verbatim.
 #derive(Eq, Debug)
 pub struct PageReport {
   planned : Array[String]
   written : Array[String]
   failed : Array[String]
-  /// Structured per-page dispositions, sorted by page id. Empty unless the
-  /// caller attaches them with [PageReport::with_page_outcomes].
   page_outcomes : Array[PageOutcome]
-  /// Per-page evidence scope, sorted by page id. Empty unless attached with
-  /// [PageReport::with_page_evidence].
   evidence : Array[PageEvidence]
-  /// Page ids whose manual edit was preserved (ADR-032 additive member
-  /// `pages.manual_edit_preserved`). Empty unless attached with
-  /// [PageReport::with_manual_edit_preserved].
   manual_edit_preserved : Array[String]
-  /// Page ids whose LLM narrative slots fell back to deterministic content
-  /// (ADR-033 Phase 3 additive `pages.slot_fallback`). Empty unless attached
-  /// with [PageReport::with_slot_fallback]; omitted from JSON when empty so the
-  /// default `llm` report bytes stay unchanged.
   slot_fallback : Array[String]
 }
 
 ///|
-/// Construct a validated page report.
 pub fn PageReport::make(
   planned : Array[String],
   written : Array[String],
@@ -852,37 +656,31 @@ pub fn PageReport::make(
 }
 
 ///|
-/// The planned page ids in stable order.
 pub fn PageReport::planned(self : PageReport) -> ArrayView[String] {
   self.planned.clamped_view()
 }
 
 ///|
-/// The page ids that were written successfully, in stable order.
 pub fn PageReport::written(self : PageReport) -> ArrayView[String] {
   self.written.clamped_view()
 }
 
 ///|
-/// The page ids that failed, in stable order.
 pub fn PageReport::failed(self : PageReport) -> ArrayView[String] {
   self.failed.clamped_view()
 }
 
 ///|
-/// The structured per-page dispositions, sorted by page id.
 pub fn PageReport::page_outcomes(self : PageReport) -> ArrayView[PageOutcome] {
   self.page_outcomes[:]
 }
 
 ///|
-/// The per-page evidence ids, sorted by page id.
 pub fn PageReport::evidence(self : PageReport) -> ArrayView[PageEvidence] {
   self.evidence.clamped_view()
 }
 
 ///|
-/// Page ids whose manual edit was preserved, sorted by page id.
 pub fn PageReport::manual_edit_preserved(
   self : PageReport,
 ) -> ArrayView[String] {
@@ -890,13 +688,11 @@ pub fn PageReport::manual_edit_preserved(
 }
 
 ///|
-/// Page ids whose slots fell back to deterministic content, sorted.
 pub fn PageReport::slot_fallback(self : PageReport) -> ArrayView[String] {
   self.slot_fallback.clamped_view()
 }
 
 ///|
-/// Attach the slot-fallback page ids (additive `pages.slot_fallback`).
 pub fn PageReport::with_slot_fallback(
   self : PageReport,
   ids : Array[String],
@@ -909,10 +705,6 @@ pub fn PageReport::with_slot_fallback(
 }
 
 ///|
-/// Attach the preserved-manual-edit page ids (additive schema-v1 member
-/// `pages.manual_edit_preserved`). Page ids are validated like
-/// `planned`/`written`/`failed` and normalized to sorted unique order so the
-/// deterministic report stays stable.
 pub fn PageReport::with_manual_edit_preserved(
   self : PageReport,
   ids : Array[String],
@@ -926,9 +718,6 @@ pub fn PageReport::with_manual_edit_preserved(
 }
 
 ///|
-/// Attach per-page evidence ids (additive schema-v1 member `pages.evidence`).
-/// Page ids are validated like `planned`/`written`/`failed`; duplicate page
-/// ids are rejected.
 pub fn PageReport::with_page_evidence(
   self : PageReport,
   entries : Array[PageEvidence],
@@ -947,11 +736,6 @@ pub fn PageReport::with_page_evidence(
 }
 
 ///|
-/// Attach structured per-page dispositions. Additive and pure: the returned
-/// value is a copy with the outcomes set, so every existing `PageReport::make`
-/// caller keeps its behaviour except for the extra `"page_outcomes"` JSON
-/// member. Page ids are validated like `planned`/`written`/`failed`; a
-/// duplicate page id is rejected (`DuplicatePageOutcome`).
 pub fn PageReport::with_page_outcomes(
   self : PageReport,
   outcomes : Array[PageOutcome],
@@ -964,15 +748,6 @@ pub fn PageReport::with_page_outcomes(
 }
 
 ///|
-/// Additive ADR-023 editorial-planning summary (`report.json`
-/// `editorial_planning`).
-///
-/// Attached only when editorial planning was requested (`--planning llm`) and
-/// omitted from the JSON when `None`, so deterministic-mode reports stay byte-
-/// identical. It records only closed-set tokens, counts, hashes and token
-/// usage — never model prose, raw paths supplied by the model or credentials.
-/// Excluded from `report_hash` (planning/accounting metadata, like
-/// `usage_accounting`).
 #derive(Eq, Debug)
 pub struct EditorialPlanningSummary {
   mode : String
@@ -993,9 +768,6 @@ pub struct EditorialPlanningSummary {
 }
 
 ///|
-/// Construct a validated editorial-planning summary. `outcome` must be one of
-/// `accepted` / `fallback` / `reused` / `skipped`; counts and token totals
-/// must be non-negative.
 pub fn EditorialPlanningSummary::make(
   mode : String,
   outcome : String,
@@ -1097,7 +869,6 @@ pub fn EditorialPlanningSummary::make(
 }
 
 ///|
-/// Planning mode token (`llm`).
 pub fn EditorialPlanningSummary::mode(
   self : EditorialPlanningSummary,
 ) -> String {
@@ -1105,7 +876,6 @@ pub fn EditorialPlanningSummary::mode(
 }
 
 ///|
-/// Outcome token (`accepted` / `fallback` / `reused` / `skipped`).
 pub fn EditorialPlanningSummary::outcome(
   self : EditorialPlanningSummary,
 ) -> String {
@@ -1113,7 +883,6 @@ pub fn EditorialPlanningSummary::outcome(
 }
 
 ///|
-/// Prompt/protocol version recorded with the decision.
 pub fn EditorialPlanningSummary::prompt_version(
   self : EditorialPlanningSummary,
 ) -> String {
@@ -1121,7 +890,6 @@ pub fn EditorialPlanningSummary::prompt_version(
 }
 
 ///|
-/// Structural identity of the candidate set.
 pub fn EditorialPlanningSummary::structure_key(
   self : EditorialPlanningSummary,
 ) -> String {
@@ -1129,7 +897,6 @@ pub fn EditorialPlanningSummary::structure_key(
 }
 
 ///|
-/// Proposal hash of the normalised model answer (empty on fallback/skipped).
 pub fn EditorialPlanningSummary::proposal_hash(
   self : EditorialPlanningSummary,
 ) -> String {
@@ -1137,7 +904,6 @@ pub fn EditorialPlanningSummary::proposal_hash(
 }
 
 ///|
-/// Total candidate knowledge units in the repository structure.
 pub fn EditorialPlanningSummary::candidate_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1145,7 +911,6 @@ pub fn EditorialPlanningSummary::candidate_count(
 }
 
 ///|
-/// Candidate units included in the bounded prompt.
 pub fn EditorialPlanningSummary::prompt_unit_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1153,7 +918,6 @@ pub fn EditorialPlanningSummary::prompt_unit_count(
 }
 
 ///|
-/// Units the plan selected for dedicated pages.
 pub fn EditorialPlanningSummary::selected_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1161,7 +925,6 @@ pub fn EditorialPlanningSummary::selected_count(
 }
 
 ///|
-/// Units merged into another selected unit.
 pub fn EditorialPlanningSummary::merged_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1169,7 +932,6 @@ pub fn EditorialPlanningSummary::merged_count(
 }
 
 ///|
-/// Units omitted (or unprompted) from dedicated pages.
 pub fn EditorialPlanningSummary::omitted_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1177,7 +939,6 @@ pub fn EditorialPlanningSummary::omitted_count(
 }
 
 ///|
-/// Decisions dropped/converted while validating the proposal.
 pub fn EditorialPlanningSummary::rejected_count(
   self : EditorialPlanningSummary,
 ) -> Int32 {
@@ -1185,7 +946,6 @@ pub fn EditorialPlanningSummary::rejected_count(
 }
 
 ///|
-/// Stable fallback/skip reason token, if any.
 pub fn EditorialPlanningSummary::fallback_reason(
   self : EditorialPlanningSummary,
 ) -> String? {
@@ -1193,7 +953,6 @@ pub fn EditorialPlanningSummary::fallback_reason(
 }
 
 ///|
-/// Advisory model page-count suggestion, if valid.
 pub fn EditorialPlanningSummary::suggested_page_count(
   self : EditorialPlanningSummary,
 ) -> Int32? {
@@ -1201,7 +960,6 @@ pub fn EditorialPlanningSummary::suggested_page_count(
 }
 
 ///|
-/// Input tokens billed for the planning call.
 pub fn EditorialPlanningSummary::planner_input_tokens(
   self : EditorialPlanningSummary,
 ) -> Int64 {
@@ -1209,7 +967,6 @@ pub fn EditorialPlanningSummary::planner_input_tokens(
 }
 
 ///|
-/// Output tokens billed for the planning call.
 pub fn EditorialPlanningSummary::planner_output_tokens(
   self : EditorialPlanningSummary,
 ) -> Int64 {
@@ -1217,16 +974,6 @@ pub fn EditorialPlanningSummary::planner_output_tokens(
 }
 
 ///|
-/// Everything the caller observed during a run.
-///
-/// `make` normalizes every list (sort, de-duplicate), rejects blank identity
-/// fields, invalid page ids, duplicate phase names and negative usage, and
-/// filters blank warnings/errors so an empty warning list never produces a fake
-/// entry. Warnings and errors are treated as **sets**: duplicates collapse and
-/// order is normalized. Callers that need occurrence counts should encode the
-/// count or page context in the message text itself; the report does not
-/// invent one. `generated_at` and `run_id` may be empty but never contain
-/// control characters.
 #derive(Eq, Debug)
 pub struct ReportInput {
   tool_version : String
@@ -1244,63 +991,23 @@ pub struct ReportInput {
   errors : Array[String]
   cost_capped : Bool
   partial : Bool
-  /// Price-table provenance, attached additively with [with_pricing]. It stays
-  /// `None` (serialized as `"pricing":null`) when the run used no price row.
   pricing : PricingProvenance?
-  /// Pre-send sensitive-scan aggregate, attached additively with
-  /// [with_sensitive_scan]. It stays `None` (serialized as
-  /// `"sensitive_scan":null`) when the caller does not run the scan.
   sensitive_scan : SensitiveScanSummary?
-  /// Package-visibility summary (L3-4), attached additively with
-  /// [with_package_visibility]. Serialized as `"package_visibility":null` when
-  /// absent.
   package_visibility : PackageVisibilitySummary?
-  /// Citation-quality summary (L3-5), attached additively with
-  /// [with_citation_quality]. Serialized as `"citation_quality":null` when
-  /// absent.
   citation_quality : CitationQualitySummary?
-  /// Symbol/reference extraction summary (ADR-014), attached additively with
-  /// [with_symbols]. Serialized as `"symbols":null` when absent.
   symbols : SymbolSummary?
-  /// Whether the output directory still contained legacy flat-layout content
-  /// pages (ADR-016). Additive and included in `report_hash`.
   legacy_layout_detected : Bool
-  /// Whether the run contracted the default coverage: excluded product
-  /// packages kept visible only through the other-modules index or outcome
-  /// Partial (ADR-015). Additive and included in `report_hash`.
   scope_contracted : Bool
-  /// Product package roots with a dedicated included deep page (sorted).
   deep_packages : Array[String]
-  /// Product package roots merged as thin pages (sorted).
   thin_packages : Array[String]
-  /// Product package roots listed in the included other-modules index page
-  /// (sorted; empty when no index page exists).
   listed_packages : Array[String]
-  /// Additive ADR-019 cost/usage accounting breakdown, attached with
-  /// [with_usage_accounting]. Serialized as `"usage_accounting":null` when
-  /// absent. Excluded from `report_hash` (cost/accounting metadata, like
-  /// `usage.estimated_cost_micros`).
   usage_accounting : UsageAccounting?
-  /// Additive ADR-023 editorial-planning summary, attached with
-  /// [with_editorial_planning]. Omitted from the JSON when `None`; excluded
-  /// from `report_hash`.
   editorial_planning : EditorialPlanningSummary?
-  /// Additive ADR-033 generation-mode summary (omitted when None; excluded
-  /// from report_hash).
   generation : GenerationSummary?
-  /// Additive ADR-043 reasoning diagnostics (omitted when None; excluded
-  /// from report_hash).
   reasoning_diagnostics : ReasoningDiagnosticsSummary?
 }
 
 ///|
-/// Construct a validated report input. Lists are copied and normalized; the
-/// caller's arrays are not mutated.
-///
-/// The price-table provenance is intentionally not a parameter: adding a
-/// positional argument would break every existing caller. Attach it with
-/// [ReportInput::with_pricing] instead (product-spec §10.2, schema v1 additive
-/// field).
 pub fn ReportInput::make(
   tool_version : String,
   model : String,
@@ -1380,10 +1087,6 @@ pub fn ReportInput::make(
 }
 
 ///|
-/// Attach the user price-table provenance that priced this run
-/// (product-spec §10.2). Additive and pure: the returned value is a copy with
-/// the provenance set, so every existing `ReportInput::make` caller keeps its
-/// behaviour byte-for-byte except for the extra `"pricing"` JSON member.
 pub fn ReportInput::with_pricing(
   self : ReportInput,
   provenance : PricingProvenance,
@@ -1392,11 +1095,6 @@ pub fn ReportInput::with_pricing(
 }
 
 ///|
-/// Attach the pre-send sensitive-scan aggregate (product-spec §10.3: the scan
-/// result is recorded in the report as counts, never as per-finding lines).
-/// Additive and pure: the returned value is a copy with the summary set, so
-/// every existing `ReportInput::make` caller keeps its behaviour byte-for-byte
-/// except for the extra `"sensitive_scan"` JSON member.
 pub fn ReportInput::with_sensitive_scan(
   self : ReportInput,
   summary : SensitiveScanSummary,
@@ -1405,7 +1103,6 @@ pub fn ReportInput::with_sensitive_scan(
 }
 
 ///|
-/// Attach the package-visibility summary (L3-4). Additive and pure.
 pub fn ReportInput::with_package_visibility(
   self : ReportInput,
   summary : PackageVisibilitySummary,
@@ -1414,7 +1111,6 @@ pub fn ReportInput::with_package_visibility(
 }
 
 ///|
-/// Attach the citation-quality summary (L3-5). Additive and pure.
 pub fn ReportInput::with_citation_quality(
   self : ReportInput,
   summary : CitationQualitySummary,
@@ -1423,9 +1119,6 @@ pub fn ReportInput::with_citation_quality(
 }
 
 ///|
-/// Attach the symbol/reference extraction summary (ADR-014). Additive and
-/// pure: every existing `ReportInput::make` caller keeps its behaviour except
-/// for the extra `"symbols"` JSON member (and its inclusion in the hash).
 pub fn ReportInput::with_symbols(
   self : ReportInput,
   summary : SymbolSummary,
@@ -1434,8 +1127,6 @@ pub fn ReportInput::with_symbols(
 }
 
 ///|
-/// Record whether a legacy flat output layout was detected (ADR-016).
-/// Additive and included in `report_hash`.
 pub fn ReportInput::with_legacy_layout_detected(
   self : ReportInput,
   detected : Bool,
@@ -1444,9 +1135,6 @@ pub fn ReportInput::with_legacy_layout_detected(
 }
 
 ///|
-/// Attach the ADR-015 scope-contraction summary: the contracted flag and the
-/// sorted package sets (`deep_packages`, `thin_packages`, `listed_packages`).
-/// Additive and pure; all three fields participate in `report_hash`.
 pub fn ReportInput::with_scope_summary(
   self : ReportInput,
   scope_contracted : Bool,
@@ -1464,8 +1152,6 @@ pub fn ReportInput::with_scope_summary(
 }
 
 ///|
-/// Attach the ADR-019 cost/usage accounting breakdown (committed vs estimated
-/// vs unknown). Additive and pure; excluded from `report_hash`.
 pub fn ReportInput::with_usage_accounting(
   self : ReportInput,
   accounting : UsageAccounting,
@@ -1474,8 +1160,6 @@ pub fn ReportInput::with_usage_accounting(
 }
 
 ///|
-/// Attach the ADR-023 editorial-planning summary. Additive and pure; excluded
-/// from `report_hash`.
 pub fn ReportInput::with_editorial_planning(
   self : ReportInput,
   summary : EditorialPlanningSummary,
@@ -1484,7 +1168,6 @@ pub fn ReportInput::with_editorial_planning(
 }
 
 ///|
-/// Attach the additive ADR-033 generation summary.
 pub fn ReportInput::with_generation(
   self : ReportInput,
   summary : GenerationSummary,
@@ -1493,7 +1176,6 @@ pub fn ReportInput::with_generation(
 }
 
 ///|
-/// Attach the additive ADR-043 reasoning diagnostics summary (non-hash).
 pub fn ReportInput::with_reasoning_diagnostics(
   self : ReportInput,
   summary : ReasoningDiagnosticsSummary,
@@ -1502,10 +1184,6 @@ pub fn ReportInput::with_reasoning_diagnostics(
 }
 
 ///|
-/// A complete report bound to a snapshot.
-///
-/// The commit and snapshot id come from the snapshot, so the report can never
-/// claim a commit that the analyzed inventory did not observe.
 #derive(Eq, Debug)
 pub struct Report {
   schema_version : Int32
@@ -1518,8 +1196,6 @@ pub struct Report {
 }
 
 ///|
-/// Build the final report by aggregating coverage against `snapshot` and
-/// computing the deterministic `report_hash`.
 pub fn Report::make(
   input : ReportInput,
   snapshot : @model.Snapshot,
@@ -1546,8 +1222,6 @@ pub fn Report::make(
 }
 
 ///|
-/// Return a copy of this report with the legacy-layout flag set (ADR-016).
-/// Recomputes `report_hash` because the flag is part of the hashed semantics.
 pub fn Report::with_legacy_layout_detected(
   self : Report,
   detected : Bool,
@@ -1566,186 +1240,146 @@ pub fn Report::with_legacy_layout_detected(
 }
 
 ///|
-/// Whether a legacy flat output layout was detected in this run.
 pub fn Report::legacy_layout_detected(self : Report) -> Bool {
   self.input.legacy_layout_detected
 }
 
 ///|
-/// Whether the run contracted the default coverage (ADR-015).
 pub fn Report::scope_contracted(self : Report) -> Bool {
   self.input.scope_contracted
 }
 
 ///|
-/// Product package roots with a dedicated included deep page (sorted).
 pub fn Report::deep_packages(self : Report) -> Array[String] {
   self.input.deep_packages.copy()
 }
 
 ///|
-/// Product package roots merged as thin pages (sorted).
 pub fn Report::thin_packages(self : Report) -> Array[String] {
   self.input.thin_packages.copy()
 }
 
 ///|
-/// Product package roots listed in the included other-modules index page
-/// (sorted; empty when no index page exists).
 pub fn Report::listed_packages(self : Report) -> Array[String] {
   self.input.listed_packages.copy()
 }
 
 ///|
-/// The report schema version.
 pub fn Report::schema_version(self : Report) -> Int32 {
   self.schema_version
 }
 
 ///|
-/// The generated tool version.
 pub fn Report::tool_version(self : Report) -> String {
   self.input.tool_version
 }
 
 ///|
-/// The model identifier.
 pub fn Report::model(self : Report) -> String {
   self.input.model
 }
 
 ///|
-/// The provider identifier.
 pub fn Report::provider(self : Report) -> String {
   self.input.provider
 }
 
 ///|
-/// The output language.
 pub fn Report::language(self : Report) -> String {
   self.input.language
 }
 
 ///|
-/// The caller-supplied generation timestamp. Serialized but excluded from
-/// `report_hash`.
 pub fn Report::generated_at(self : Report) -> String {
   self.input.generated_at
 }
 
 ///|
-/// The caller-supplied run identifier. Serialized but excluded from
-/// `report_hash`.
 pub fn Report::run_id(self : Report) -> String {
   self.input.run_id
 }
 
 ///|
-/// The analyzed commit, or `None` for a local-directory snapshot.
 pub fn Report::commit(self : Report) -> String? {
   self.commit
 }
 
 ///|
-/// Why `commit` is absent, or `None` when a commit is present. A local
-/// directory snapshot has no commit by construction and records
-/// `local-directory-no-commit` instead of a bare unexplained null.
 pub fn Report::commit_reason(self : Report) -> String? {
   self.commit_reason
 }
 
 ///|
-/// The snapshot identity the report covers.
 pub fn Report::snapshot_id(self : Report) -> String {
   self.snapshot_id
 }
 
 ///|
-/// The page plan and outcome.
 pub fn Report::pages(self : Report) -> PageReport {
   self.input.pages
 }
 
 ///|
-/// Phase timings in stable phase-name order.
 pub fn Report::phases(self : Report) -> ArrayView[PhaseTiming] {
   self.input.phases.clamped_view()
 }
 
 ///|
-/// Token usage and estimated cost.
 pub fn Report::usage(self : Report) -> Usage {
   self.input.usage
 }
 
 ///|
-/// The aggregated four-family validation summary.
 pub fn Report::validation(self : Report) -> ValidationSummary {
   self.input.validation
 }
 
 ///|
-/// The aggregated coverage summary.
 pub fn Report::coverage(self : Report) -> CoverageSummary {
   self.coverage
 }
 
 ///|
-/// The user price-table provenance that priced the run, or `None` when no
-/// price row was applied (product-spec §10.2). Serialized as `"pricing"` and
-/// excluded from `report_hash` (configuration provenance, like
-/// `generated_at`).
 pub fn Report::pricing(self : Report) -> PricingProvenance? {
   self.input.pricing
 }
 
 ///|
-/// The pre-send sensitive-scan aggregate (product-spec §10.3), or `None` when
-/// the caller never ran/attached the scan. Serialized as `"sensitive_scan"`
-/// and included in `report_hash` (the counts are content-derived semantics,
-/// not configuration).
 pub fn Report::sensitive_scan(self : Report) -> SensitiveScanSummary? {
   self.input.sensitive_scan
 }
 
 ///|
-/// Package-visibility summary (L3-4), or `None` when not attached.
 pub fn Report::package_visibility(self : Report) -> PackageVisibilitySummary? {
   self.input.package_visibility
 }
 
 ///|
-/// Citation-quality summary (L3-5), or `None` when not attached.
 pub fn Report::citation_quality(self : Report) -> CitationQualitySummary? {
   self.input.citation_quality
 }
 
 ///|
-/// Symbol/reference extraction summary (ADR-014), or `None` when not attached.
 pub fn Report::symbols(self : Report) -> SymbolSummary? {
   self.input.symbols
 }
 
 ///|
-/// Cost/usage accounting breakdown (ADR-019), or `None` when not attached.
 pub fn Report::usage_accounting(self : Report) -> UsageAccounting? {
   self.input.usage_accounting
 }
 
 ///|
-/// Editorial-planning summary when `--planning llm` ran, else `None`.
 pub fn Report::editorial_planning(self : Report) -> EditorialPlanningSummary? {
   self.input.editorial_planning
 }
 
 ///|
-/// The additive ADR-033 generation summary when present.
 pub fn Report::generation(self : Report) -> GenerationSummary? {
   self.input.generation
 }
 
 ///|
-/// The additive ADR-043 reasoning diagnostics summary when present.
 pub fn Report::reasoning_diagnostics(
   self : Report,
 ) -> ReasoningDiagnosticsSummary? {
@@ -1753,56 +1387,36 @@ pub fn Report::reasoning_diagnostics(
 }
 
 ///|
-/// Warnings in stable text order. Treated as a set: blanks are dropped and
-/// duplicates collapse; encode occurrence counts in the message text if
-/// needed.
 pub fn Report::warnings(self : Report) -> ArrayView[String] {
   self.input.warnings.clamped_view()
 }
 
 ///|
-/// Warnings grouped by category (L3-6; category x count x samples). The
-/// raw `warnings` array stays present for existing consumers.
 pub fn Report::warning_groups(self : Report) -> Array[WarningGroup] {
   group_warnings(self.input.warnings)
 }
 
 ///|
-/// Errors in stable text order. Treated as a set: blanks are dropped and
-/// duplicates collapse; encode occurrence counts in the message text if
-/// needed.
 pub fn Report::errors(self : Report) -> ArrayView[String] {
   self.input.errors.clamped_view()
 }
 
 ///|
-/// Whether the run stopped because the cost cap was reached.
 pub fn Report::cost_capped(self : Report) -> Bool {
   self.input.cost_capped
 }
 
 ///|
-/// Whether the run produced a partial result.
 pub fn Report::partial(self : Report) -> Bool {
   self.input.partial
 }
 
 ///|
-/// The deterministic report identity hash (`fnv1a32:` plus eight lowercase
-/// hexadecimal digits).
-///
-/// It covers semantic fields only. Changing `generated_at`, `run_id`, phase
-/// timings, warning/error order or the estimated cost never changes it. The
-/// analyzed path set and the skipped path/reason set are included, so a report
-/// that analyzed different files is a different report even when the coverage
-/// counts coincide.
 pub fn Report::report_hash(self : Report) -> String {
   self.report_hash
 }
 
 ///|
-/// Serialize the report to deterministic JSON (canonical field order, no
-/// insignificant whitespace). The same input always yields byte-equal output.
 pub fn Report::to_json(self : Report) -> String {
   let input = self.input
   let mut out = "{"
@@ -1826,9 +1440,6 @@ pub fn Report::to_json(self : Report) -> String {
   out = out + ",\"errors\":" + json_string_array(input.errors)
   out = out + ",\"cost_capped\":" + input.cost_capped.to_string()
   out = out + ",\"partial\":" + input.partial.to_string()
-  // Additive schema-v1 member (product-spec §8.4: new fields never break old
-  // consumers). It is appended last so every pre-existing key keeps its offset
-  // order.
   out = out + ",\"pricing\":" + pricing_json(input.pricing)
   out = out + ",\"sensitive_scan\":" + sensitive_scan_json(input.sensitive_scan)
   out = out +
@@ -1842,13 +1453,10 @@ pub fn Report::to_json(self : Report) -> String {
     ",\"legacy_layout_detected\":" +
     input.legacy_layout_detected.to_string()
   out = out + ",\"commit_reason\":" + json_optional_string(self.commit_reason)
-  // ADR-015 additive scope-contraction report fields.
   out = out + ",\"scope_contracted\":" + input.scope_contracted.to_string()
   out = out + ",\"deep_packages\":" + json_string_array(input.deep_packages)
   out = out + ",\"thin_packages\":" + json_string_array(input.thin_packages)
   out = out + ",\"listed_packages\":" + json_string_array(input.listed_packages)
-  // Additive ADR-019 member appended last; deliberately excluded from
-  // `report_hash` (cost/accounting metadata, like estimated cost).
   out = out +
     ",\"usage_accounting\":" +
     usage_accounting_json(input.usage_accounting)
@@ -1873,16 +1481,11 @@ pub fn Report::to_json(self : Report) -> String {
 }
 
 ///|
-/// Derive the explicit reason a snapshot has no commit. Never fabricates a
-/// commit: a local directory is commit-less by definition.
 fn snapshot_commit_reason(snapshot : @model.Snapshot) -> String? {
   snapshot.commit_reason()
 }
 
 ///|
-/// Stable warning category for the L3-6 aggregation ("category x count x
-/// samples"). Pure text classification over the already deterministic warning
-/// strings; no message content is altered or dropped.
 pub fn warning_category(message : String) -> String {
   if message.contains("output withheld") ||
     message.contains("validation-failed") {
@@ -1921,8 +1524,6 @@ pub fn warning_category(message : String) -> String {
 }
 
 ///|
-/// One grouped warning entry: category, occurrence count and up to three
-/// deterministic samples (the first messages in sorted order).
 #derive(Eq, Debug)
 pub struct WarningGroup {
   category : String
@@ -1931,26 +1532,21 @@ pub struct WarningGroup {
 }
 
 ///|
-/// The group category.
 pub fn WarningGroup::category(self : WarningGroup) -> String {
   self.category
 }
 
 ///|
-/// Number of warnings in the group.
 pub fn WarningGroup::count(self : WarningGroup) -> Int32 {
   self.count
 }
 
 ///|
-/// Up to three representative warning samples (sorted, deterministic).
 pub fn WarningGroup::samples(self : WarningGroup) -> Array[String] {
   self.samples.copy()
 }
 
 ///|
-/// Aggregate warnings by category (category x count x samples), sorted by
-/// category name. Deterministic for equal warning sets.
 pub fn group_warnings(warnings : Array[String]) -> Array[WarningGroup] {
   let categories : Array[String] = []
   let counts : Array[Int32] = []
@@ -1990,7 +1586,6 @@ pub fn group_warnings(warnings : Array[String]) -> Array[WarningGroup] {
 }
 
 ///|
-/// Serialize grouped warnings for `report.json` (L3-6 additive member).
 fn warning_groups_json(warnings : Array[String]) -> String {
   let groups = group_warnings(warnings)
   let mut out = "["
@@ -2013,13 +1608,6 @@ fn warning_groups_json(warnings : Array[String]) -> String {
 }
 
 ///|
-/// The canonical payload hashed into `report_hash`.
-///
-/// Deliberately omitted: `generated_at`, `run_id`, `phases` (timings),
-/// `estimated_cost_micros`, the `usage_accounting` breakdown (ADR-019) and the
-/// `pricing` provenance. The price-table source/update time describes
-/// configuration, not generated content: the same page set priced by a newer
-/// table is still the same report identity, exactly like a retimestamped run.
 fn hash_payload(
   input : ReportInput,
   commit : String?,
@@ -2070,7 +1658,6 @@ fn hash_payload(
 }
 
 ///|
-/// Serialize one editorial-planning summary as a compact JSON object.
 fn editorial_planning_json(summary : EditorialPlanningSummary) -> String {
   let mut out = "{\"mode\":" + json_string(summary.mode)
   out = out + ",\"outcome\":" + json_string(summary.outcome)
@@ -2101,7 +1688,6 @@ fn editorial_planning_json(summary : EditorialPlanningSummary) -> String {
 }
 
 ///|
-/// Serialize the page report object.
 fn pages_json(pages : PageReport) -> String {
   let mut out = "{\"planned\":" + json_string_array(pages.planned)
   out = out + ",\"written\":" + json_string_array(pages.written)
@@ -2157,7 +1743,6 @@ fn pages_json(pages : PageReport) -> String {
 }
 
 ///|
-/// Serialize an array view of strings as a JSON array.
 fn json_string_array_view(items : ArrayView[String]) -> String {
   let mut out = "["
   let mut first = true
@@ -2172,7 +1757,6 @@ fn json_string_array_view(items : ArrayView[String]) -> String {
 }
 
 ///|
-/// Serialize the phase timing array.
 fn phases_json(phases : Array[PhaseTiming]) -> String {
   let mut out = "["
   let mut first = true
@@ -2192,7 +1776,6 @@ fn phases_json(phases : Array[PhaseTiming]) -> String {
 }
 
 ///|
-/// Serialize the usage object.
 fn usage_json(usage : Usage) -> String {
   "{\"input_tokens\":" +
   usage.input_tokens.to_string() +
@@ -2204,9 +1787,6 @@ fn usage_json(usage : Usage) -> String {
 }
 
 ///|
-/// Serialize the additive ADR-019 usage accounting object: `null` when absent,
-/// otherwise a fixed-key-order object with the committed/estimated/unknown
-/// breakdown. Carries numeric counts and a fixed status string only.
 fn usage_accounting_json(accounting : UsageAccounting?) -> String {
   match accounting {
     None => "null"
@@ -2232,10 +1812,6 @@ fn usage_accounting_json(accounting : UsageAccounting?) -> String {
 }
 
 ///|
-/// Serialize the price-table provenance object. Absent provenance is an
-/// explicit `null` (never a fabricated source) and the member is always
-/// present, so a consumer can distinguish "no price table applied" from an
-/// older report that predates the member.
 fn pricing_json(provenance : PricingProvenance?) -> String {
   match provenance {
     None => "null"
@@ -2249,7 +1825,6 @@ fn pricing_json(provenance : PricingProvenance?) -> String {
 }
 
 ///|
-/// Serialize one error/warning tally.
 fn counts_json(counts : ValidationCounts) -> String {
   "{\"errors\":" +
   counts.errors.to_string() +
@@ -2259,7 +1834,6 @@ fn counts_json(counts : ValidationCounts) -> String {
 }
 
 ///|
-/// Serialize the validation summary object.
 fn validation_json(summary : ValidationSummary) -> String {
   let mut out = "{"
   out = out + "\"references\":" + counts_json(summary.references)
@@ -2298,7 +1872,6 @@ fn validation_json(summary : ValidationSummary) -> String {
 }
 
 ///|
-/// Serialize the coverage summary object.
 fn coverage_json(summary : CoverageSummary) -> String {
   let mut out = "{"
   out = out + "\"eligible\":" + summary.eligible.to_string()
@@ -2379,9 +1952,6 @@ fn coverage_json(summary : CoverageSummary) -> String {
 }
 
 ///|
-/// Serialize the coverage path/reason identity used by `report_hash`.
-/// Counts alone are not enough: analyzing a different set of files with the
-/// same eligible/analyzed/skipped totals must produce a different hash.
 fn coverage_paths_json(summary : CoverageSummary) -> String {
   let mut out = "{\"analyzed\":["
   let mut first = true
@@ -2451,8 +2021,6 @@ fn coverage_paths_json(summary : CoverageSummary) -> String {
 }
 
 ///|
-/// Normalize a list of page ids: validate repository-relative path shape, then
-/// sort and de-duplicate.
 fn normalize_page_ids(
   items : Array[String],
   field : String,
@@ -2470,8 +2038,6 @@ fn normalize_page_ids(
 }
 
 ///|
-/// Normalize structured page outcomes: validate every page id, sort by page id
-/// and reject duplicate ids (ambiguous: one page cannot have two dispositions).
 fn normalize_page_outcomes(
   outcomes : Array[PageOutcome],
 ) -> Result[Array[PageOutcome], ReportingError] {
@@ -2500,9 +2066,6 @@ fn normalize_page_outcomes(
 }
 
 ///|
-/// Whether a page id is a repository-relative path identity. Uses the shared
-/// `RepoPath` grammar (rejects absolute paths, drive letters, backslashes and
-/// empty/dot segments) and additionally rejects raw HTML delimiters.
 fn is_page_id_shape(value : String) -> Bool {
   if value.contains("<") || value.contains(">") {
     return false
@@ -2514,8 +2077,6 @@ fn is_page_id_shape(value : String) -> Bool {
 }
 
 ///|
-/// Normalize a list of package/language/phase names: validate, sort and
-/// de-duplicate.
 fn normalize_names(
   items : Array[String],
   field : String,
@@ -2530,8 +2091,6 @@ fn normalize_names(
 }
 
 ///|
-/// Copy, sort lexicographically and de-duplicate a string list. The caller's
-/// array is never mutated.
 fn sort_and_dedupe(items : Array[String]) -> Array[String] {
   let sorted = items.copy()
   sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
@@ -2546,7 +2105,6 @@ fn sort_and_dedupe(items : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Whether a sorted string array contains `value`.
 fn contains_name(items : Array[String], value : String) -> Bool {
   match items.search_by(fn(candidate) { candidate == value }) {
     Some(_) => true
@@ -2555,8 +2113,6 @@ fn contains_name(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Sort and de-duplicate phase timings; duplicate phase names are ambiguous
-/// input and rejected.
 fn normalize_phases(
   phases : Array[PhaseTiming],
 ) -> Result[Array[PhaseTiming], ReportingError] {
@@ -2574,8 +2130,6 @@ fn normalize_phases(
 }
 
 ///|
-/// Normalize free-form messages: drop blanks, sort and de-duplicate. Sorting
-/// removes the event order from the serialized report and from `report_hash`.
 fn normalize_messages(items : Array[String]) -> Array[String] {
   let sorted = items.copy()
   sorted.sort_by(fn(a, b) { a.lexical_compare(b) })
@@ -2593,7 +2147,6 @@ fn normalize_messages(items : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Validate a field that may be empty but must not contain control characters.
 fn require_optional_line(
   text : String,
   field : String,

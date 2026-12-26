@@ -1,9 +1,3 @@
-// Blackbox L0 tests for the coverage aggregation.
-//
-// `@model.sample_snapshot()` has four eligible entries (README.md,
-// src/Util.mbt, src/lib.mbt, src/util_test.mbt) and one ineligible entry
-// (docs/notes.md).
-
 ///|
 test "empty coverage input leaves every eligible path uncovered" {
   let summary = match

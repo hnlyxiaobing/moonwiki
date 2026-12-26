@@ -1,45 +1,19 @@
-// Frontmatter validation (product spec §8.1, architecture §5.3).
-//
-// The validator inspects a raw, untrusted frontmatter draft against the
-// system-injected `RenderContext`. Every frontmatter field is system-owned, so
-// a model-supplied draft can only confirm the system values; any disagreement
-// is a system-field override and blocks publication.
-
 ///|
-/// A raw, untrusted frontmatter draft.
-///
-/// Each `Some` value is exactly what the candidate frontmatter claims; `None`
-/// means the key was absent. `sources` is `None` when the key was absent.
-/// Values are deliberately not pre-validated: `validate_frontmatter` checks
-/// presence, types, formats and canonical ordering, then compares every field
-/// to the system `RenderContext`.
 #derive(Eq, Debug)
 pub(all) struct FrontmatterDraft {
-  /// Raw `title` value, if present.
   title : String?
-  /// Raw `slug` value, if present.
   slug : String?
-  /// Raw `order` scalar, if present (kept as text so type errors are visible).
   order : String?
-  /// Raw `generated_at` value, if present.
   generated_at : String?
-  /// Raw `commit` value, if present.
   commit : String?
-  /// Raw `model` value, if present.
   model : String?
-  /// Raw `language` value, if present.
   language : String?
-  /// Raw `confidence` value, if present.
   confidence : String?
-  /// Raw `sources` list, if present.
   sources : Array[String]?
-  /// Keys outside the fixed schema, in the order they appeared.
   extra_fields : Array[String]
 }
 
 ///|
-/// Parse a signed decimal integer token. Returns `None` for non-integers
-/// (fractions, exponents, letters) and for values outside the `Int32` range.
 fn parse_int_token(raw : String) -> Int32? {
   let n = raw.length()
   if n == 0 {
@@ -76,7 +50,6 @@ fn parse_int_token(raw : String) -> Int32? {
 }
 
 ///|
-/// True when every character of `text` is an ASCII digit.
 fn is_digits(text : String) -> Bool {
   if text.length() == 0 {
     return false
@@ -91,7 +64,6 @@ fn is_digits(text : String) -> Bool {
 }
 
 ///|
-/// Parse the substring `[start, end)` as a non-negative integer.
 fn digits_value(text : String, start : Int32, end : Int32) -> Int32 {
   let mut acc = 0
   let mut i = start
@@ -103,11 +75,6 @@ fn digits_value(text : String, start : Int32, end : Int32) -> Int32 {
 }
 
 ///|
-/// True when `text` is exactly `YYYY-MM-DDTHH:MM:SSZ` with in-range fields.
-///
-/// Only the UTC `Z` form used by the product spec is accepted; offsets,
-/// fractional seconds and date-only values are rejected so frontmatter is
-/// byte-canonical.
 fn is_rfc3339_utc(text : String) -> Bool {
   if text.length() != 20 {
     return false
@@ -143,8 +110,6 @@ fn is_rfc3339_utc(text : String) -> Bool {
 }
 
 ///|
-/// True when `sources` is strictly ascending, which enforces both sorting and
-/// de-duplication.
 fn is_canonical_sources(sources : Array[String]) -> Bool {
   let mut i = 1
   while i < sources.length() {
@@ -165,7 +130,6 @@ fn is_canonical_sources(sources : Array[String]) -> Bool {
 }
 
 ///|
-/// True when `sources` equals the context sources (same order and values).
 fn sources_match_context(
   sources : Array[String],
   context : RenderContext,
@@ -185,22 +149,6 @@ fn sources_match_context(
 }
 
 ///|
-/// Validate a raw frontmatter draft against the system-injected context.
-///
-/// Blocking rules (product spec §8.1, architecture §5.3):
-/// - every required field (`title`, `slug`, `order`, `generated_at`, `commit`,
-///   `model`, `language`, `confidence`, `sources`) must be present;
-/// - `order` must be a non-negative integer; `generated_at` must be
-///   `YYYY-MM-DDTHH:MM:SSZ`; `confidence` must be `high`/`medium`/`low`;
-/// - `slug` and every source must be a valid repository-relative path; all
-///   scalar fields must be a single printable line;
-/// - `sources` must be sorted and de-duplicated (canonical order);
-/// - every field is system-owned, so any value that disagrees with the
-///   `RenderContext` is a system-field override;
-/// - keys outside the fixed schema are rejected.
-///
-/// Issues are appended in a fixed field order, so the same draft and context
-/// always produce an `Eq` report.
 pub fn validate_frontmatter(
   draft : FrontmatterDraft,
   context : RenderContext,
@@ -209,17 +157,11 @@ pub fn validate_frontmatter(
 }
 
 ///|
-/// Validate a raw frontmatter draft without a system `RenderContext`.
-///
-/// Shape/type/format/canonical-order rules still run, while system-equality
-/// comparisons are skipped. Used when an artifact is inspected without the
-/// generation context (`mw validate --strict`, rendered frontmatter checks).
 pub fn validate_frontmatter_shape(draft : FrontmatterDraft) -> ValidationReport {
   validate_frontmatter_opt(draft, None)
 }
 
 ///|
-/// Shared frontmatter validation with an optional system context.
 fn validate_frontmatter_opt(
   draft : FrontmatterDraft,
   context : RenderContext?,
@@ -269,8 +211,6 @@ fn validate_frontmatter_opt(
 }
 
 ///|
-/// Validate a required single-line text field and compare it to the system
-/// value. When `allow_empty` is false the empty string is also rejected.
 fn validate_text_field(
   errors : Array[ValidationIssue],
   name : String,
@@ -327,8 +267,6 @@ fn validate_text_field(
 }
 
 ///|
-/// Validate the `slug` field: a single printable line that parses as a
-/// repository-relative path, equal to the system slug when a context exists.
 fn validate_slug_field(
   errors : Array[ValidationIssue],
   value : String?,
@@ -384,8 +322,6 @@ fn validate_slug_field(
 }
 
 ///|
-/// Validate the `order` field: a non-negative integer equal to the system order
-/// when a context exists.
 fn validate_order_field(
   errors : Array[ValidationIssue],
   value : String?,
@@ -440,8 +376,6 @@ fn validate_order_field(
 }
 
 ///|
-/// Validate the `generated_at` field: RFC 3339 UTC, equal to the system value
-/// when a context exists.
 fn validate_generated_at_field(
   errors : Array[ValidationIssue],
   value : String?,
@@ -485,8 +419,6 @@ fn validate_generated_at_field(
 }
 
 ///|
-/// Validate the `confidence` field: one of the canonical values, equal to the
-/// system confidence when a context exists.
 fn validate_confidence_field(
   errors : Array[ValidationIssue],
   value : String?,
@@ -531,9 +463,6 @@ fn validate_confidence_field(
 }
 
 ///|
-/// Validate the `sources` field: present, canonical (sorted, unique), valid
-/// repository paths on a single printable line, equal to the system sources
-/// when a context exists.
 fn validate_sources_field(
   errors : Array[ValidationIssue],
   value : Array[String]?,
@@ -610,23 +539,14 @@ fn validate_sources_field(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Rendered frontmatter parser
-// ---------------------------------------------------------------------------
-
 ///|
-/// Shape of the leading frontmatter block in a rendered Markdown page.
 priv enum RenderedFrontmatterBlock {
-  /// The document does not start with a `---` line.
   Absent
-  /// The opening `---` line has no closing `---` line.
   Unterminated
-  /// The lines strictly between the two `---` markers.
   Block(Array[String])
 }
 
 ///|
-/// Remove a single trailing carriage return so CRLF input parses like LF.
 fn strip_trailing_cr(line : String) -> String {
   let n = line.length()
   if n > 0 && line.at(n - 1).to_int() == 13 {
@@ -637,7 +557,6 @@ fn strip_trailing_cr(line : String) -> String {
 }
 
 ///|
-/// Split a rendered page into its leading `---` ... `---` frontmatter block.
 fn split_rendered_frontmatter(markdown : String) -> RenderedFrontmatterBlock {
   let lines : Array[String] = []
   for raw in markdown.split("\n") {
@@ -659,8 +578,6 @@ fn split_rendered_frontmatter(markdown : String) -> RenderedFrontmatterBlock {
 }
 
 ///|
-/// Parse one double-quoted scalar exactly as `yaml_quote` emits it: only
-/// `\"` and `\\` escapes are accepted and no unescaped quote may appear.
 fn parse_quoted_scalar(raw : String) -> Result[String, String] {
   let trimmed = raw.trim()
   let n = trimmed.length()
@@ -698,7 +615,6 @@ fn parse_quoted_scalar(raw : String) -> Result[String, String] {
 }
 
 ///|
-/// Find the first colon in a frontmatter line.
 fn find_frontmatter_colon(line : String) -> Int32? {
   let mut i = 0
   while i < line.length() {
@@ -711,10 +627,6 @@ fn find_frontmatter_colon(line : String) -> Int32? {
 }
 
 ///|
-/// Parse rendered frontmatter lines into a draft. Malformed shape (missing
-/// colon, duplicate field, bad quoting/escape, malformed sources list) is a
-/// blocking `Err(detail)` string; unknown keys are preserved in extra_fields
-/// for the schema validator to report.
 fn parse_rendered_frontmatter_draft(
   lines : Array[String],
 ) -> Result[FrontmatterDraft, String] {
@@ -832,7 +744,6 @@ fn parse_rendered_frontmatter_draft(
 }
 
 ///|
-/// Validate parsed rendered frontmatter lines against an optional context.
 fn validate_rendered_frontmatter_lines(
   lines : Array[String],
   context : RenderContext?,
@@ -851,9 +762,6 @@ fn validate_rendered_frontmatter_lines(
 }
 
 ///|
-/// Validate the rendered frontmatter block of a Markdown page against the
-/// system `RenderContext`. A missing or unterminated block, malformed shape and
-/// any disagreement with the injected values are blocking.
 pub fn validate_rendered_frontmatter(
   markdown : String,
   context : RenderContext,
@@ -888,8 +796,6 @@ pub fn validate_rendered_frontmatter(
 }
 
 ///|
-/// Validate the rendered frontmatter block shape without a system context.
-/// Missing or unterminated blocks are blocking `FrontmatterMalformed`.
 pub fn validate_rendered_frontmatter_shape(
   markdown : String,
 ) -> ValidationReport {
@@ -923,10 +829,6 @@ pub fn validate_rendered_frontmatter_shape(
 }
 
 ///|
-/// Validate the rendered frontmatter block only when the document has one.
-/// Pages without a leading `---` block produce an empty report; this is the
-/// normal `mw validate` behavior (frontmatter is optional on hand-authored
-/// pages, mandatory under `--strict`).
 pub fn validate_rendered_frontmatter_if_present_shape(
   markdown : String,
 ) -> ValidationReport {

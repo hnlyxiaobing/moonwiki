@@ -1,6 +1,3 @@
-// Blackbox L0 tests for deterministic tokenization (segment 1 of
-// core:retrieval; the contract is frozen by M1-core-retrieval-002).
-
 ///|
 test "tokenize returns nothing for empty text" {
   let tokens = @retrieval.tokenize("", @retrieval.TokenPolicy::default())
@@ -105,9 +102,6 @@ test "tokenize applies the minimum length threshold" {
 
 ///|
 test "tokenize measures the minimum length in unicode characters" {
-  // ADR-020: with the default `cjk_bigrams = true`, CJK runs also emit
-  // adjacent bigrams, so single characters below min_length are dropped while
-  // the two-character bigrams remain.
   let policy = fixture_token_policy(2, true, true, [])
   let tokens = @retrieval.tokenize("你 你好 你好世界", policy)
   assert_true(
@@ -146,7 +140,6 @@ test "tokenize has no implicit stop words" {
 
 ///|
 test "tokenize preserves unicode letters" {
-  // ADR-020: each CJK run emits its single characters then adjacent bigrams.
   let tokens = @retrieval.tokenize(
     "你好 世界",
     @retrieval.TokenPolicy::default(),
@@ -174,8 +167,6 @@ test "tokenize preserves accented latin letters" {
 
 ///|
 test "tokenize splits on full-width CJK punctuation" {
-  // ADR-020: CJK runs expand to single characters plus adjacent bigrams;
-  // non-CJK tokens are unchanged.
   let tokens = @retrieval.tokenize(
     "中文，English",
     @retrieval.TokenPolicy::default(),
@@ -194,7 +185,6 @@ test "tokenize splits on full-width CJK punctuation" {
 
 ///|
 test "tokenize splits on the ideographic full stop" {
-  // ADR-020: each side of the separator is a separate CJK run.
   let tokens = @retrieval.tokenize(
     "第一。第二",
     @retrieval.TokenPolicy::default(),

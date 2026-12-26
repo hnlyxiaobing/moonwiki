@@ -1,5 +1,3 @@
-// L0 tests for the per-page output budget (ADR-012 §A).
-
 ///|
 test "output budget: base scales with evidence and stays inside bounds" {
   assert_true(
@@ -138,8 +136,6 @@ test "output budget: provider capability caps derived budgets only" {
   )
 }
 
-// ADR-022: contract-driven output budget and unknown-capability handling.
-
 ///|
 test "ADR-022/ADR-026 contract output budget derives from page contract and language" {
   assert_eq(
@@ -165,8 +161,6 @@ test "ADR-022/ADR-026 contract output budget derives from page contract and lang
     @document.page_preferred_output_tokens(@document.DocKind::Module, "zh"),
     8_000,
   )
-  // ADR-026: Flow/Api pages must not be left on the old 2750-token budget;
-  // strict PageJson structure needs at least the 4096-token preferred floor.
   assert_true(
     @document.page_preferred_output_tokens(@document.DocKind::Flow, "zh") >=
     4_096,
@@ -291,7 +285,6 @@ test "ADR-022 completeness advisory classification keeps trust codes blocking" {
     !@document.ValidationCode::UnknownEvidenceId.is_completeness_advisory(),
   )
 }
-// ADR-027: compact contract floor derived from the granted output budget.
 
 ///|
 test "ADR-027 compact min chars derives from granted budget and the 50% floor" {

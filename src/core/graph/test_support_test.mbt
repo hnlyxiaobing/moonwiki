@@ -1,8 +1,4 @@
-// Shared blackbox fixtures for core:graph@v1 tests.
-
 ///|
-/// Build a snapshot entry; fixture paths are compile-time constants, so a
-/// validation failure is unreachable and aborts the test harness.
 fn test_entry(path : String) -> @model.FileEntry {
   let repo_path = match @model.RepoPath::parse(path) {
     Ok(parsed) => parsed
@@ -25,7 +21,6 @@ fn test_entry(path : String) -> @model.FileEntry {
 }
 
 ///|
-/// Build a Git snapshot from fixture paths.
 fn test_snapshot(paths : Array[String]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   for path in paths {
@@ -47,7 +42,6 @@ fn test_snapshot(paths : Array[String]) -> @model.Snapshot {
 }
 
 ///|
-/// Build a manifest text fixture.
 fn test_manifest(path : String, text : String) -> @graph.ManifestText {
   let repo_path = match @model.RepoPath::parse(path) {
     Ok(parsed) => parsed
@@ -57,7 +51,6 @@ fn test_manifest(path : String, text : String) -> @graph.ManifestText {
 }
 
 ///|
-/// Build a graph input fixture.
 fn test_input(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],
@@ -69,7 +62,6 @@ fn test_input(
 }
 
 ///|
-/// Analyse a fixture snapshot.
 fn test_graph(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],
@@ -78,7 +70,6 @@ fn test_graph(
 }
 
 ///|
-/// Node roots in graph order.
 fn test_roots(graph : @graph.PackageGraph) -> Array[String] {
   let roots : Array[String] = []
   for node in graph.nodes() {
@@ -88,7 +79,6 @@ fn test_roots(graph : @graph.PackageGraph) -> Array[String] {
 }
 
 ///|
-/// Edge pairs rendered as `from->to` in graph order.
 fn test_edges(graph : @graph.PackageGraph) -> Array[String] {
   let edges : Array[String] = []
   for edge in graph.edges() {
@@ -98,7 +88,6 @@ fn test_edges(graph : @graph.PackageGraph) -> Array[String] {
 }
 
 ///|
-/// Warning codes in graph order.
 fn test_warning_codes(graph : @graph.PackageGraph) -> Array[String] {
   let codes : Array[String] = []
   for warning in graph.warnings() {
@@ -108,7 +97,6 @@ fn test_warning_codes(graph : @graph.PackageGraph) -> Array[String] {
 }
 
 ///|
-/// Whether the graph carries a warning with this code.
 fn has_warning_code(graph : @graph.PackageGraph, code : String) -> Bool {
   for warning in graph.warnings() {
     if warning.code() == code {
@@ -119,7 +107,6 @@ fn has_warning_code(graph : @graph.PackageGraph, code : String) -> Bool {
 }
 
 ///|
-/// Find a node by root string.
 fn test_node(graph : @graph.PackageGraph, root : String) -> @graph.PackageNode? {
   for node in graph.nodes() {
     if node.root().to_string() == root {
@@ -130,7 +117,6 @@ fn test_node(graph : @graph.PackageGraph, root : String) -> @graph.PackageNode? 
 }
 
 ///|
-/// Fan-in count of one package root.
 fn test_fan_in(graph : @graph.PackageGraph, root : String) -> Int32 {
   for entry in graph.fan_in() {
     if entry.root().to_string() == root {

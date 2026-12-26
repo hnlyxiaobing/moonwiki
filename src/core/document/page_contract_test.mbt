@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the page contract validator (L3-2).
-
 ///|
 fn pc_evidence(
   id : String,
@@ -421,7 +419,6 @@ test "tree path maps deterministically to doc kind and available sources can wai
     @document.doc_kind_for_tree_path("freeform/page.md") == None,
     msg="unknown tree root",
   )
-  // A tiny scope offering only two distinct sources may cite two.
   let two = pc_parse(
     pc_page_json(pc_module_sections(), true, true, true, 2, 4200),
   )
@@ -447,7 +444,6 @@ test "tree path maps deterministically to doc kind and available sources can wai
 }
 
 ///|
-/// True when the report carries a warning with `code`.
 fn pc_has_warning(
   report : @document.ValidationReport,
   code : @document.ValidationCode,
@@ -461,9 +457,6 @@ fn pc_has_warning(
 }
 
 ///|
-/// Module page whose required headings all exist but the final `排障` section
-/// body is only the renderer placeholder paragraph, with `pad_chars`
-/// characters of real prose spread over the other sections.
 fn pc_page_with_placeholder(pad_chars : Int32) -> @document.PageIr {
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"},{\"type\":\"toc\"}"
   let sections = pc_module_sections()
@@ -511,8 +504,6 @@ fn pc_page_with_placeholder(pad_chars : Int32) -> @document.PageIr {
 
 ///|
 test "page contract flags placeholder sections and excludes them from the length minimum" {
-  // A page whose only body content is the placeholder must still be too short:
-  // the placeholder never pads the character count.
   let placeholder_only = pc_page_with_placeholder(0)
   let short_report = @document.validate_page_contract(
     placeholder_only,
@@ -549,9 +540,6 @@ test "page contract flags placeholder sections and excludes them from the length
     detail.length() < 120,
     msg="detail never echoes model prose: " + detail,
   )
-  // ADR-012 §D: a page with one placeholder-only required section is no longer
-  // publishable even when the other sections are long -- the per-section
-  // minimum blocks it (the old advisory warning is still recorded).
   let padded = pc_page_with_placeholder(4200)
   let padded_report = @document.validate_page_contract(
     padded,
@@ -592,7 +580,6 @@ test "page contract stays warning-free for a fully populated page" {
 }
 
 ///|
-/// A module page whose required sections appear in a non-canonical order.
 fn pc_out_of_order_page() -> @document.PageIr {
   pc_parse(
     pc_page_json(
@@ -693,9 +680,6 @@ test "page contract rejects an appendix that is not the final section" {
 }
 
 ///|
-/// A module page whose required sections contain only renderer placeholders,
-/// with a long paragraph after the appendix so appendix text cannot pad the
-/// required-section count.
 fn pc_placeholder_with_appendix_page() -> @document.PageIr {
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"模块 P\"},{\"type\":\"toc\"}"
   for section in pc_module_sections() {
@@ -767,10 +751,6 @@ test "page contract excludes placeholder and appendix text from the minimum" {
 }
 
 ///|
-
-///|
-/// Architecture page fixture with padding, five cited sources, and optionally
-/// a model diagram inside the anchored section `架构概览` (ADR-008 C2).
 fn pc_architecture_anchor_page(with_anchor_mermaid : Bool) -> @document.PageIr {
   let sections = @document.DocKind::Architecture.required_sections()
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"架构\"}," +
@@ -810,8 +790,6 @@ fn pc_architecture_anchor_page(with_anchor_mermaid : Bool) -> @document.PageIr {
 
 ///|
 test "architecture contract requires an evidence-bearing diagram in the anchored section" {
-  // ADR-008 C2 / ADR-014: a diagram elsewhere does not satisfy Architecture;
-  // the anchor section 架构概览 must carry a grounded Mermaid diagram.
   let elsewhere = pc_parse(
     pc_page_json(
       @document.DocKind::Architecture.required_sections(),
@@ -858,8 +836,6 @@ test "architecture contract requires an evidence-bearing diagram in the anchored
 
 ///|
 test "template-injected system diagram satisfies the architecture anchor contract" {
-  // ADR-008 C2: the system-injected diagram lands in 架构概览 as the first
-  // content block and satisfies both min_diagrams and the anchor rule.
   let page = pc_architecture_anchor_page(false)
   let diagram = @document.SystemDiagram::make(
     "flowchart TD\n  A[\"pkg_a\"] --> B[\"pkg_b\"]",

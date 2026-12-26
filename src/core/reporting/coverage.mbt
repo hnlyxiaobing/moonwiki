@@ -1,14 +1,4 @@
-// Coverage aggregation for `coverage.json` / `report.json`.
-//
-// The snapshot's eligible entries are the denominator. Callers inject which
-// eligible paths were analyzed and which were skipped (with a reason); this
-// package de-duplicates paths, never counts one path twice and aggregates skip
-// reasons in a stable order. Paths outside the eligible set are rejected
-// instead of being silently ignored, so the counts can never exceed the
-// denominator.
-
 ///|
-/// One eligible path that was deliberately skipped during analysis.
 #derive(Eq, Debug)
 pub struct CoverageSkip {
   path : @model.RepoPath
@@ -16,8 +6,6 @@ pub struct CoverageSkip {
 }
 
 ///|
-/// Construct a validated skip record. The reason must be non-blank and free of
-/// control characters; the path itself was validated when it was parsed.
 pub fn CoverageSkip::make(
   path : @model.RepoPath,
   reason : String,
@@ -30,23 +18,16 @@ pub fn CoverageSkip::make(
 }
 
 ///|
-/// The skipped path.
 pub fn CoverageSkip::path(self : CoverageSkip) -> @model.RepoPath {
   self.path
 }
 
 ///|
-/// Why the path was skipped.
 pub fn CoverageSkip::reason(self : CoverageSkip) -> String {
   self.reason
 }
 
 ///|
-/// Caller-injected coverage observations.
-///
-/// `analyzed` lists eligible snapshot paths that were analyzed; `skipped` lists
-/// eligible snapshot paths that were deliberately skipped. Duplicates are
-/// collapsed during aggregation.
 #derive(Eq, Debug)
 pub struct CoverageInput {
   analyzed : Array[@model.RepoPath]
@@ -57,9 +38,6 @@ pub struct CoverageInput {
 }
 
 ///|
-/// Build a coverage input from caller-owned arrays. The arrays are copied; the
-/// caller's arrays are not mutated. Structural validation happens in
-/// `CoverageSummary::from_input`, which also sees the snapshot.
 pub fn CoverageInput::make(
   analyzed : Array[@model.RepoPath],
   skipped : Array[CoverageSkip],
@@ -74,9 +52,6 @@ pub fn CoverageInput::make(
 }
 
 ///|
-/// Attach the indexed-path set (paths that were chunked/indexed successfully)
-/// to a coverage input. Additive: the two-argument constructor keeps its
-/// meaning with an empty indexed set.
 pub fn CoverageInput::with_indexed(
   self : CoverageInput,
   indexed : Array[@model.RepoPath],
@@ -85,8 +60,6 @@ pub fn CoverageInput::with_indexed(
 }
 
 ///|
-/// Attach the documented-path set (eligible files actually cited by a
-/// generated page's accepted evidence ids). Additive.
 pub fn CoverageInput::with_documented(
   self : CoverageInput,
   documented : Array[@model.RepoPath],
@@ -95,8 +68,6 @@ pub fn CoverageInput::with_documented(
 }
 
 ///|
-/// Attach the graph-analyzed set (eligible files whose language was handled by
-/// the symbol/reference graph extractor). Additive.
 pub fn CoverageInput::with_graph_analyzed(
   self : CoverageInput,
   graph_analyzed : Array[@model.RepoPath],
@@ -105,7 +76,6 @@ pub fn CoverageInput::with_graph_analyzed(
 }
 
 ///|
-/// A coverage input with no analyzed, skipped or indexed paths.
 pub fn CoverageInput::empty() -> CoverageInput {
   CoverageInput::{
     analyzed: [],
@@ -117,7 +87,6 @@ pub fn CoverageInput::empty() -> CoverageInput {
 }
 
 ///|
-/// The analyzed paths (as injected, possibly containing duplicates).
 pub fn CoverageInput::analyzed(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
@@ -125,13 +94,11 @@ pub fn CoverageInput::analyzed(
 }
 
 ///|
-/// The skipped records (as injected, possibly containing duplicates).
 pub fn CoverageInput::skipped(self : CoverageInput) -> ArrayView[CoverageSkip] {
   self.skipped.clamped_view()
 }
 
 ///|
-/// The indexed paths (as injected, possibly containing duplicates).
 pub fn CoverageInput::indexed(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
@@ -139,7 +106,6 @@ pub fn CoverageInput::indexed(
 }
 
 ///|
-/// The documented (actually cited) paths as injected.
 pub fn CoverageInput::documented(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
@@ -147,7 +113,6 @@ pub fn CoverageInput::documented(
 }
 
 ///|
-/// The graph-analyzed paths as injected.
 pub fn CoverageInput::graph_analyzed(
   self : CoverageInput,
 ) -> ArrayView[@model.RepoPath] {
@@ -155,7 +120,6 @@ pub fn CoverageInput::graph_analyzed(
 }
 
 ///|
-/// One skip reason and how many eligible paths carried it.
 #derive(Eq, Debug)
 pub struct ReasonCount {
   reason : String
@@ -163,20 +127,16 @@ pub struct ReasonCount {
 }
 
 ///|
-/// The skip reason text.
 pub fn ReasonCount::reason(self : ReasonCount) -> String {
   self.reason
 }
 
 ///|
-/// The number of distinct eligible paths skipped with this reason.
 pub fn ReasonCount::count(self : ReasonCount) -> Int32 {
   self.count
 }
 
 ///|
-/// One eligible path that is not analyzed and not explicitly skipped, together
-/// with the deterministic reason why it is uncovered.
 #derive(Eq, Debug)
 pub struct CoverageUncovered {
   path : @model.RepoPath
@@ -184,29 +144,16 @@ pub struct CoverageUncovered {
 }
 
 ///|
-/// The uncovered path.
 pub fn CoverageUncovered::path(self : CoverageUncovered) -> @model.RepoPath {
   self.path
 }
 
 ///|
-/// Why the path is uncovered.
 pub fn CoverageUncovered::reason(self : CoverageUncovered) -> String {
   self.reason
 }
 
 ///|
-/// The deterministic coverage summary.
-///
-/// Invariants enforced by `from_input`:
-/// - `eligible` is the number of eligible snapshot entries (the denominator);
-/// - every injected path exists in the snapshot and is eligible;
-/// - `analyzed` counts distinct analyzed paths;
-/// - `skipped` counts distinct skipped paths that were not analyzed (an
-///   analyzed path always wins, so no path is counted twice);
-/// - `uncovered = eligible - analyzed - skipped` and is never negative;
-/// - `analyzed_paths` and `skipped` are sorted by `RepoPath::compare`;
-/// - `skipped_reasons` is aggregated and sorted by reason text.
 #derive(Eq, Debug)
 pub struct CoverageSummary {
   eligible : Int32
@@ -223,17 +170,10 @@ pub struct CoverageSummary {
   skipped_entries : Array[CoverageSkip]
   skipped_reasons : Array[ReasonCount]
   uncovered_entries : Array[CoverageUncovered]
-  // ADR-042 optional additive `(eligible_code, eligible_supported_code)` pair.
-  // Kept outside `report.mbt` `coverage_json` / `hash_payload` (those read
-  // individual fields directly and never touch these fields).
   code_denominators : (Int32, Int32)?
 }
 
 ///|
-/// Aggregate caller observations against the snapshot's eligible entries.
-///
-/// Unknown or ineligible paths and conflicting skip reasons are reported as
-/// `Err`; they are never guessed, clamped or silently dropped.
 pub fn CoverageSummary::from_input(
   snapshot : @model.Snapshot,
   input : CoverageInput,
@@ -386,10 +326,6 @@ pub fn CoverageSummary::from_input(
 }
 
 ///|
-/// ADR-042: attach the code-file denominators `eligible_code` and
-/// `eligible_supported_code` (`eligible_supported_code <= eligible_code <=
-/// self.eligible`). Additive: `from_input` defaults to absent and serializes
-/// byte-identical legacy bytes; `report_hash` never includes these fields.
 pub fn CoverageSummary::with_code_denominators(
   self : CoverageSummary,
   eligible_code : Int32,
@@ -408,7 +344,6 @@ pub fn CoverageSummary::with_code_denominators(
 }
 
 ///|
-/// ADR-042 code-class eligible denominator (`None` when not attached).
 pub fn CoverageSummary::eligible_code(self : CoverageSummary) -> Int32? {
   match self.code_denominators {
     Some((code, _)) => Some(code)
@@ -417,8 +352,6 @@ pub fn CoverageSummary::eligible_code(self : CoverageSummary) -> Int32? {
 }
 
 ///|
-/// ADR-042 symbol-graph-supported subset of `eligible_code` (`None` when not
-/// attached). Never the denominator of the >=90% target ratio.
 pub fn CoverageSummary::eligible_supported_code(
   self : CoverageSummary,
 ) -> Int32? {
@@ -429,9 +362,6 @@ pub fn CoverageSummary::eligible_supported_code(
 }
 
 ///|
-/// ADR-042 target ratio `graph_analyzed / eligible_code` in basis points
-/// (`None` when code denominators were not attached; 0 when `eligible_code` is
-/// 0, matching `graph_analyzed_ratio_bps`).
 pub fn CoverageSummary::graph_analyzed_code_ratio_bps(
   self : CoverageSummary,
 ) -> Int32? {
@@ -442,51 +372,41 @@ pub fn CoverageSummary::graph_analyzed_code_ratio_bps(
 }
 
 ///|
-/// The number of eligible snapshot entries (the coverage denominator).
 pub fn CoverageSummary::eligible(self : CoverageSummary) -> Int32 {
   self.eligible
 }
 
 ///|
-/// The number of distinct eligible paths that were analyzed.
 pub fn CoverageSummary::analyzed(self : CoverageSummary) -> Int32 {
   self.analyzed
 }
 
 ///|
-/// The number of distinct eligible paths that were skipped and not analyzed.
 pub fn CoverageSummary::skipped(self : CoverageSummary) -> Int32 {
   self.skipped
 }
 
 ///|
-/// The number of eligible paths that are neither analyzed nor skipped.
 pub fn CoverageSummary::uncovered(self : CoverageSummary) -> Int32 {
   self.uncovered
 }
 
 ///|
-/// The number of distinct eligible paths that were indexed (chunked).
 pub fn CoverageSummary::indexed(self : CoverageSummary) -> Int32 {
   self.indexed
 }
 
 ///|
-/// The number of eligible paths actually cited by generated pages' accepted
-/// evidence ids (L3-3 documented coverage numerator).
 pub fn CoverageSummary::documented(self : CoverageSummary) -> Int32 {
   self.documented
 }
 
 ///|
-/// The number of distinct eligible paths whose graph/symbol extraction ran
-/// (supported language files). Independent numerator for `graph_analyzed / eligible`.
 pub fn CoverageSummary::graph_analyzed(self : CoverageSummary) -> Int32 {
   self.graph_analyzed
 }
 
 ///|
-/// Graph-analyzed paths in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::graph_analyzed_paths(
   self : CoverageSummary,
 ) -> ArrayView[@model.RepoPath] {
@@ -494,7 +414,6 @@ pub fn CoverageSummary::graph_analyzed_paths(
 }
 
 ///|
-/// Documented paths in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::documented_paths(
   self : CoverageSummary,
 ) -> ArrayView[@model.RepoPath] {
@@ -502,7 +421,6 @@ pub fn CoverageSummary::documented_paths(
 }
 
 ///|
-/// Whether `path` is documented as a cited source.
 pub fn CoverageSummary::is_documented(
   self : CoverageSummary,
   path : @model.RepoPath,
@@ -511,7 +429,6 @@ pub fn CoverageSummary::is_documented(
 }
 
 ///|
-/// Analyzed paths in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::analyzed_paths(
   self : CoverageSummary,
 ) -> ArrayView[@model.RepoPath] {
@@ -519,7 +436,6 @@ pub fn CoverageSummary::analyzed_paths(
 }
 
 ///|
-/// Skipped records in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::skipped_entries(
   self : CoverageSummary,
 ) -> ArrayView[CoverageSkip] {
@@ -527,7 +443,6 @@ pub fn CoverageSummary::skipped_entries(
 }
 
 ///|
-/// Indexed paths in `RepoPath::compare` order (duplicates removed).
 pub fn CoverageSummary::indexed_paths(
   self : CoverageSummary,
 ) -> ArrayView[@model.RepoPath] {
@@ -535,7 +450,6 @@ pub fn CoverageSummary::indexed_paths(
 }
 
 ///|
-/// Uncovered paths in `RepoPath::compare` order, each with a reason.
 pub fn CoverageSummary::uncovered_entries(
   self : CoverageSummary,
 ) -> ArrayView[CoverageUncovered] {
@@ -543,7 +457,6 @@ pub fn CoverageSummary::uncovered_entries(
 }
 
 ///|
-/// Aggregated skip reasons, sorted by reason text.
 pub fn CoverageSummary::skipped_reasons(
   self : CoverageSummary,
 ) -> ArrayView[ReasonCount] {
@@ -551,9 +464,6 @@ pub fn CoverageSummary::skipped_reasons(
 }
 
 ///|
-/// Stable ordering of two skip records: path first, then reason text. Sorting
-/// the reason as a tie-breaker makes conflicting reasons adjacent regardless of
-/// the caller's order.
 fn compare_skips(a : CoverageSkip, b : CoverageSkip) -> Int32 {
   let by_path = a.path.compare(b.path)
   if by_path != 0 {
@@ -564,7 +474,6 @@ fn compare_skips(a : CoverageSkip, b : CoverageSkip) -> Int32 {
 }
 
 ///|
-/// Whether the sorted path array contains `path`.
 fn contains_path(
   paths : Array[@model.RepoPath],
   path : @model.RepoPath,
@@ -576,7 +485,6 @@ fn contains_path(
 }
 
 ///|
-/// Whether one of the sorted skip records refers to `path`.
 fn skip_contains_path(
   skips : Array[CoverageSkip],
   path : @model.RepoPath,
@@ -590,9 +498,6 @@ fn skip_contains_path(
 }
 
 ///|
-/// Linear lookup of a reason in the insertion-order aggregation buffer. The
-/// buffer is small (one slot per distinct reason) and must not be sorted in
-/// place, because the counts array is indexed in parallel.
 fn find_reason(reasons : Array[String], reason : String) -> Int32? {
   let mut index = 0
   while index < reasons.length() {
@@ -605,7 +510,6 @@ fn find_reason(reasons : Array[String], reason : String) -> Int32? {
 }
 
 ///|
-/// Aggregate skip reasons into sorted `ReasonCount` entries.
 fn aggregate_reasons(skips : Array[CoverageSkip]) -> Array[ReasonCount] {
   let reasons : Array[String] = []
   let counts : Array[Int32] = []
@@ -631,22 +535,10 @@ fn aggregate_reasons(skips : Array[CoverageSkip]) -> Array[ReasonCount] {
   aggregated
 }
 
-// ---------------------------------------------------------------------------
-// coverage.json / coverage.md rendering (product-spec §5.2, architecture §5.6)
-//
-// Both artifacts are rendered from the same `CoverageSummary`; `coverage.md`
-// additionally renders the optional `ScopeManifest`, so the scope explanation
-// and the coverage numbers can never drift. The schema contains no timestamp,
-// absolute path or environment value, so equal inputs yield byte-identical
-// files.
-// ---------------------------------------------------------------------------
-
 ///|
-/// Schema version of the `coverage.json` artifact.
 pub const COVERAGE_SCHEMA_VERSION : Int32 = 1
 
 ///|
-/// Safe basis-point ratio (0 when the denominator is 0), ADR-028.
 fn coverage_ratio_bps(numerator : Int32, denominator : Int32) -> Int32 {
   if denominator <= 0 {
     0
@@ -656,30 +548,21 @@ fn coverage_ratio_bps(numerator : Int32, denominator : Int32) -> Int32 {
 }
 
 ///|
-/// `analyzed / eligible` in basis points (ADR-028): the product-spec code-file
-/// coverage ratio. Denominated by the eligible snapshot set, 0 when empty.
 pub fn CoverageSummary::analyzed_ratio_bps(self : CoverageSummary) -> Int32 {
   coverage_ratio_bps(self.analyzed, self.eligible)
 }
 
 ///|
-/// `indexed / eligible` in basis points (ADR-028): the indexing ratio.
 pub fn CoverageSummary::indexed_ratio_bps(self : CoverageSummary) -> Int32 {
   coverage_ratio_bps(self.indexed, self.eligible)
 }
 
 ///|
-/// `documented / eligible` in basis points (ADR-028): the documented-evidence
-/// ratio used by `quality.coverage_warn_below` (denominator is eligible, not
-/// analyzed). Distinct from `analyzed_ratio_bps`.
 pub fn CoverageSummary::documented_ratio_bps(self : CoverageSummary) -> Int32 {
   coverage_ratio_bps(self.documented, self.eligible)
 }
 
 ///|
-/// `graph_analyzed / eligible` in basis points (architecture §8.2): the
-/// whole-repository/scope graph-analysis ratio, independent of analyzed,
-/// indexed and documented coverage. 0 when the eligible denominator is empty.
 pub fn CoverageSummary::graph_analyzed_ratio_bps(
   self : CoverageSummary,
 ) -> Int32 {
@@ -687,7 +570,6 @@ pub fn CoverageSummary::graph_analyzed_ratio_bps(
 }
 
 ///|
-/// Render `coverage.json` with a fixed field order (deterministic bytes).
 pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
   let mut out = "{"
   out = out + "\"schema_version\":" + COVERAGE_SCHEMA_VERSION.to_string()
@@ -801,9 +683,6 @@ pub fn CoverageSummary::to_json(self : CoverageSummary) -> String {
 }
 
 ///|
-/// Render `coverage.json` with the L3-4 package-visibility summary appended
-/// additively (`"package_visibility"`). `to_json` stays byte-identical for
-/// callers that do not compute visibility.
 pub fn CoverageSummary::to_json_with_package_visibility(
   self : CoverageSummary,
   visibility : PackageVisibilitySummary?,
@@ -814,9 +693,6 @@ pub fn CoverageSummary::to_json_with_package_visibility(
 }
 
 ///|
-/// Render `coverage.json` with the optional additive `legacy_layout_detected`
-/// flag (ADR-016). When `legacy` is `None` the bytes stay identical to
-/// `to_json_with_package_visibility`.
 pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(
   self : CoverageSummary,
   visibility : PackageVisibilitySummary?,
@@ -833,9 +709,6 @@ pub fn CoverageSummary::to_json_with_package_visibility_and_legacy(
 }
 
 ///|
-/// Render `coverage.json` with the ADR-015 scope-contraction summary appended
-/// additively (`scope_contracted`, `deep_packages`, `thin_packages`,
-/// `listed_packages`) after the visibility/legacy members.
 pub fn CoverageSummary::to_json_with_scope(
   self : CoverageSummary,
   visibility : PackageVisibilitySummary?,
@@ -860,10 +733,6 @@ pub fn CoverageSummary::to_json_with_scope(
 }
 
 ///|
-/// Render `coverage.md` with the ADR-015 "范围说明" section at the top when
-/// the scope contracted. Lists the contracted flag, the deep/thin/listed
-/// counts and the exact inclusion command for every listed package. When the
-/// scope did not contract the bytes are identical to [coverage_markdown].
 pub fn coverage_markdown_with_scope_summary(
   coverage : CoverageSummary,
   scope : ScopeManifest?,
@@ -905,11 +774,6 @@ pub fn coverage_markdown_with_scope_summary(
 }
 
 ///|
-/// Render `coverage.md` from the same `CoverageSummary` object.
-///
-/// When a `ScopeManifest` is supplied, its scope explanation (mode, budget,
-/// exclusions and the exact inclusion command) is rendered first, as required
-/// by product-spec §5.6. Otherwise only the coverage facts are rendered.
 pub fn coverage_markdown(
   coverage : CoverageSummary,
   scope : ScopeManifest?,

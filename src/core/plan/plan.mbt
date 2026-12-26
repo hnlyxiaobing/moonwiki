@@ -1,20 +1,4 @@
 ///|
-/// The single authoritative planning function for `core:plan@v1`.
-///
-/// Pipeline (all deterministic, no I/O):
-/// 1. Guard: empty graph or snapshot → empty plan with `Full`.
-/// 2. Apply caller-supplied `ScopePolicy` to the graph's node list.
-/// 3. Identify architecture / entry seeds and compute BFS depths.
-/// 4. For every in-scope package: classify kind, estimate tokens /
-///    cost, build a `PagePlan`.
-/// 5. For every out-of-scope package: build an excluded `PagePlan`.
-/// 6. Sort pages by stable ordering (kind rank → depth → path).
-/// 7. Monotonically shrink against hard budget caps.
-/// 8. Sum totals and return `PlanResult`.
-///
-/// `bytes_per_token` is the average bytes per token for the model in
-/// use (a deterministic approximation). `price_per_1k` is the dollar
-/// cost per thousand tokens; negatives are treated as zero.
 pub fn plan(
   input : PlanInput,
   bytes_per_token : Double,
@@ -24,11 +8,6 @@ pub fn plan(
 }
 
 ///|
-/// ADR-023: expand an accepted editorial plan against the current snapshot,
-/// budget and deterministic planner rules. The plan can only select among
-/// candidate package units; scope/depth/role/thin gates, documentation-signal
-/// pages, thick-package splitting, shrinking and the other-modules index stay
-/// system-owned and deterministic.
 pub fn plan_with_editorial(
   input : PlanInput,
   bytes_per_token : Double,
@@ -39,9 +18,6 @@ pub fn plan_with_editorial(
 }
 
 ///|
-/// Shared planner implementation: `None` selection is the historical
-/// deterministic plan; `Some` applies the editorial selection to eligible
-/// product packages.
 fn plan_with_selection(
   input : PlanInput,
   bytes_per_token : Double,
@@ -52,7 +28,6 @@ fn plan_with_selection(
   let snapshot = input.snapshot()
   let budget = input.budget()
 
-  // Guard: nothing to plan.
   if graph.node_count() == 0 {
     return PlanResult::{
       outcome: Full,
@@ -74,15 +49,12 @@ fn plan_with_selection(
     }
   }
 
-  // Step 2: scope application.
   let scope_result = apply_scope(graph, input.scope())
   let in_scope = scope_result.included()
   let out_of_scope = scope_result.excluded()
 
-  // Step 3: seeds + depths.
   let arch = architecture_roots(graph)
   let entries = entry_roots(graph)
-  // Seeds = arch ∪ entries (dedup; preserve order).
   let seeds : Array[@graph.PackagePath] = []
   for a in arch {
     let mut dup = false
@@ -111,12 +83,10 @@ fn plan_with_selection(
   let thin_max_files = effective_thin_max_files(input.thin_max_files())
   let thin_max_bytes = effective_thin_max_bytes(input.thin_max_bytes())
 
-  // Sanitise negatives.
   let bpt = if bytes_per_token < 0.0 { 0.0 } else { bytes_per_token }
   let prc = if price_per_1k < 0.0 { 0.0 } else { price_per_1k }
   let score_ctx = scope_score_context(snapshot, graph, input.churn_counts)
 
-  // Step 4+5: build every candidate PagePlan.
   let all_plan : Array[PagePlan] = []
   let plan_depth : Array[Int32] = []
 
@@ -272,9 +242,6 @@ fn plan_with_selection(
     plan_depth.push(d)
   }
 
-  // Step 5b: documentation-signal pages (ADR-012 §E). They are appended after
-  // every package page so page ids stay unique; their priority (6-12) makes
-  // the budget shrink drop them before any package page.
   let existing_roots : Array[String] = []
   for page in all_plan {
     existing_roots.push(page.package_root().to_string())
@@ -287,11 +254,6 @@ fn plan_with_selection(
     all_plan.push(signal_page)
   }
 
-  // Step 5c: thick-package split child pages (ADR-013). Every base page
-  // (in-scope, out-of-scope and documentation-signal) is planned before this
-  // step so the uniquifying allocator sees every page identity/section path
-  // that already exists; split children are appended after their parent's
-  // position with the parent's depth.
   let taken : Array[String] = []
   for page in all_plan {
     taken.push(page.page_identity())
@@ -316,21 +278,13 @@ fn plan_with_selection(
     plan_depth.push(extra_depths[i])
   }
 
-  // Step 6: stably sort by priority, depth and path string.
   let (sorted_pages, sorted_depths) = sort_pages_with_depths(
     all_plan, plan_depth,
   )
 
-  // Step 7: monotonic shrink against budget.
   let (first_shrunk, first_reason, first_tc_capped) = shrink_detailed(
     sorted_pages, sorted_depths, budget,
   )
-  // Step 7a: ADR-015 other-modules index page. When shrinking/scope/depth
-  // excluded recognised product packages, add exactly one synthetic Index
-  // page (priority 0, immune to shrink) and re-shrink so it fits the budget
-  // without displacing Architecture/Entry pages. If the page cap cannot fit
-  // even the immune pages plus the index, the page is omitted explicitly
-  // (scope_contraction_warnings reports the omission).
   let (shrunk_raw, shrink_reason, shrink_tc_capped) = match
     attach_other_modules_index(
       first_shrunk, first_reason, sorted_pages, sorted_depths, budget, prc,
@@ -338,11 +292,8 @@ fn plan_with_selection(
     Some(value) => value
     None => (first_shrunk, first_reason, first_tc_capped)
   }
-  // Step 7b: populate the documentation tree (L1-3/L1-4): parent/children
-  // links over included pages, path-style tree ids and deterministic order.
   let shrunk = attach_tree_links(shrunk_raw)
 
-  // Step 8: sum totals.
   let mut total_tokens : Int64 = 0
   let mut total_cost : Int64 = 0
   let mut included : Int32 = 0
@@ -370,7 +321,6 @@ fn plan_with_selection(
 }
 
 ///|
-/// Count eligible files and bytes directly scoped to a package root.
 fn package_file_stats(
   snapshot : @model.Snapshot,
   root : @graph.PackagePath,
@@ -397,10 +347,6 @@ fn package_file_stats(
 }
 
 ///|
-/// L1-8 thin-package rule: a non-root manifest package with at most one
-/// eligible file and at most 4 KiB of content is merged into its parent page
-/// instead of getting a dedicated page. Degraded directory-fallback packages
-/// and architecture/entry packages are never treated as thin.
 fn is_thin_package(
   snapshot : @model.Snapshot,
   graph : @graph.PackageGraph,
@@ -429,8 +375,6 @@ fn is_thin_package(
 }
 
 ///|
-/// Effective thin-package max files: `0` uses the default `1`; positives are
-/// clamped to the documented upper bound `8` (ADR-013).
 fn effective_thin_max_files(raw : Int32) -> Int32 {
   if raw <= 0 {
     1
@@ -442,8 +386,6 @@ fn effective_thin_max_files(raw : Int32) -> Int32 {
 }
 
 ///|
-/// Effective thin-package max bytes: `0` uses the default `4096`; values are
-/// clamped to the documented bounds `[4096, 65536]` (ADR-013).
 fn effective_thin_max_bytes(raw : Int64) -> Int64 {
   if raw <= 0L {
     4096L
@@ -457,8 +399,6 @@ fn effective_thin_max_bytes(raw : Int64) -> Int64 {
 }
 
 ///|
-/// Construct a structured PagePlan for a package: documentation kind,
-/// hierarchy parent/section path and thin-package flag (L1-3/L1-4/L1-8).
 fn build_page_plan(
   snapshot : @model.Snapshot,
   graph : @graph.PackageGraph,
@@ -499,16 +439,11 @@ fn build_page_plan(
 }
 
 ///|
-/// Stable outward tree page id for one plan page (L1-4 path-style slug):
-/// root `overview`, architecture pages `architecture/<root>`, module pages
-/// `modules/<root>`.
 fn tree_id_of(page : PagePlan) -> String {
   page.section_path()
 }
 
 ///|
-/// Whether an included page is a candidate ancestor for `root` by package
-/// path prefix (longest prefix wins, root page excluded from prefix match).
 fn ancestor_tree_id(
   pages : Array[PagePlan],
   root : String,
@@ -544,7 +479,6 @@ fn ancestor_tree_id(
 }
 
 ///|
-/// Copy one PagePlan with tree links populated, preserving every other field.
 fn page_with_tree(
   page : PagePlan,
   parent_id : String?,
@@ -573,9 +507,6 @@ fn page_with_tree(
 }
 
 ///|
-/// Build deterministic parent/children links over the planned pages. Included
-/// pages form the tree; excluded pages keep their position but carry no
-/// parent/child links beyond their own structural `section_path`.
 fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
   let mut overview_id : String? = None
   let mut architecture_id : String? = None
@@ -603,7 +534,6 @@ fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
     if !page.included() {
       parents.push(None)
     } else if page.is_split_child() {
-      // A split child hangs directly below its package page's tree id.
       let parent_identity = match page.split_parent_id() {
         Some(id) => id
         None => ""
@@ -635,8 +565,6 @@ fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
     children.push([])
     i = i + 1
   }
-  // Second pass: append child ids to their parent in deterministic tree-id
-  // order (sort by tree id string before appending).
   let child_ids : Array[String] = []
   let mut idx = 0
   while idx < pages.length() {
@@ -676,9 +604,6 @@ fn attach_tree_links(pages : Array[PagePlan]) -> Array[PagePlan] {
 }
 
 ///|
-/// Deterministically order plan pages with their BFS depths: priority
-/// ascending, depth ascending, package root ascending, then section path
-/// ascending (split parent/children share a package root).
 fn sort_pages_with_depths(
   pages : Array[PagePlan],
   depths : Array[Int32],
@@ -727,10 +652,6 @@ fn sort_pages_with_depths(
 }
 
 ///|
-/// Attach the synthetic other-modules index page after the first shrink and
-/// re-shrink so the new page fits the budget (ADR-015). Returns `None` when no
-/// recognised product package was excluded, or when the page cap cannot fit
-/// the index page next to the immune (Architecture/Entry) pages.
 fn attach_other_modules_index(
   first_shrunk : Array[PagePlan],
   first_reason : String?,
@@ -776,7 +697,6 @@ fn attach_other_modules_index(
 }
 
 ///|
-/// Path-segment depth of a package root (`""` -> 0, `a/b` -> 2).
 fn package_path_depth(root : @graph.PackagePath) -> Int32 {
   let text = root.to_string()
   if text.length() == 0 {

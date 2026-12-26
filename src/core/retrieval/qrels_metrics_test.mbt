@@ -1,5 +1,3 @@
-// Blackbox unit tests for qrels relevance metrics (ADR-044).
-
 ///|
 fn approx_eq(actual : Double, expected : Double) -> Bool {
   let diff = if actual > expected {
@@ -95,7 +93,6 @@ test "chunk_matches_span handles path-only, overlap, and path separators" {
     @retrieval.chunk_matches_span("src/core/a.mbt", 31, 40, span_range),
   )
 
-  // Non-positive target bounds degrade to path-only matching.
   let bad_bound = @retrieval.RelevantSpan::make(
     "src/core/a.mbt",
     start_line=0,
@@ -120,7 +117,6 @@ test "span_hit_at_k and ranked_paths_of_chunks project chunks as documented" {
     start_line=150,
     end_line=160,
   )
-  // File-level top-1 finds src/a.mbt, but the specific span only appears at rank 2.
   assert_true(@retrieval.recall_at_k(paths, ["src/a.mbt"], 1) == 1.0)
   assert_false(@retrieval.span_hit_at_k(chunks, target, 1))
   assert_true(@retrieval.span_hit_at_k(chunks, target, 2))

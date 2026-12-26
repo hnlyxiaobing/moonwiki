@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the Python and Java symbol/reference subsets (ADR-051).
-
 ///|
 fn pj_join(lines : Array[String]) -> String {
   let mut out = ""
@@ -175,8 +173,6 @@ test "python imports resolve relative init package suffix and never fabricate am
     "src/acme/__init__.py", "src/acme/main.py", "src/acme/util.py", "src/acme/pkg/__init__.py",
     "src/acme/pkg/sub.py", "src/acme/pkg/sibling.py", "other/acme/util.py",
   ]
-  // 1) `from .pkg import sub` resolves package `sub`? No: `.pkg` -> `src/acme/pkg`
-  //    -> `src/acme/pkg/__init__.py`.
   let (s1, e1, _) = @retrieval.extract_symbols(
     "src/acme/main.py",
     "python",
@@ -184,16 +180,12 @@ test "python imports resolve relative init package suffix and never fabricate am
     known_paths=paths,
   )
   assert_eq(s1.length(), 0)
-  // `.pkg` -> `src/acme/pkg/__init__.py`
   pj_expect_edge(e1, ".pkg", Some("src/acme/pkg/__init__.py"))
-  // `acme.missing` unresolved; `os.path` unresolved
   pj_expect_edge(e1, "acme.missing", None)
   pj_expect_edge(e1, "os.path", None)
-  // `from . import pkg` emits `.pkg` too; add a distinct name check below.
   pj_expect_edge(e1, "...far", None)
   let _ = paths
 
-  // Suffix ambiguity: `acme.util` matches `src/acme/util.py` and `other/acme/util.py`.
   let (_, ea, _) = @retrieval.extract_symbols(
     "top.py",
     "python",
@@ -202,7 +194,6 @@ test "python imports resolve relative init package suffix and never fabricate am
   )
   pj_expect_edge(ea, "acme.util", None)
 
-  // Unique suffix match through src/ layout: `acme.pkg.sub` -> src/acme/pkg/sub.py.
   let unique_paths = ["src/acme/__init__.py", "src/acme/pkg/sub.py"]
   let (_, eu, _) = @retrieval.extract_symbols(
     "src/acme/main.py",
@@ -211,13 +202,10 @@ test "python imports resolve relative init package suffix and never fabricate am
     known_paths=unique_paths,
   )
   pj_expect_edge(eu, "acme.pkg.sub", Some("src/acme/pkg/sub.py"))
-  // `.pkg.sub` from `src/acme/main.py` -> `src/acme/pkg/sub.py`.
   pj_expect_edge(eu, ".pkg.sub", Some("src/acme/pkg/sub.py"))
 
-  // `from ..pkg.sibling import g` pops `acme`? from `src/acme/main.py` dir=[src,acme], n_dots=2 pops=1 -> [src] + pkg/sibling = src/pkg/sibling (not present) -> None.
   pj_expect_edge(eu, "..pkg.sibling", None)
 
-  // From deeper file `src/acme/pkg/worker.py`, `from ..util import x` resolves `src/acme/util.py`.
   let deep_paths = paths.copy()
   deep_paths.push("src/acme/pkg/worker.py")
   let (_, ed, _) = @retrieval.extract_symbols(
@@ -229,7 +217,6 @@ test "python imports resolve relative init package suffix and never fabricate am
   pj_expect_edge(ed, "..util", Some("src/acme/util.py"))
   pj_expect_edge(ed, ".sub", Some("src/acme/pkg/sub.py"))
 
-  // Multi-line parenthesized relative import from `. import (sub, sibling)`.
   let (_, em, _) = @retrieval.extract_symbols(
     "src/acme/pkg/worker.py",
     "python",
@@ -240,7 +227,6 @@ test "python imports resolve relative init package suffix and never fabricate am
   pj_expect_edge(em, ".sibling", Some("src/acme/pkg/sibling.py"))
   assert_eq(em.length(), 2)
 
-  // In `build_symbol_graph`, unresolved imports are separated and warnings fixed.
   let graph = @retrieval.build_symbol_graph([
     @retrieval.SymbolFile::make(
       "src/acme/main.py", "python", "from ...far import x\n",
@@ -370,7 +356,6 @@ test "java imports resolve fqn inner static suffix targets and reject wildcards 
   )
   pj_expect_edge(edges, "com.acme.*", None)
 
-  // Ambiguous FQN across two modules -> to_path None, never first-match guess.
   let amb_paths = ["modA/src/com/acme/Foo.java", "modB/src/com/acme/Foo.java"]
   let (_, ea, _) = @retrieval.extract_symbols(
     "Main.java",
@@ -399,7 +384,6 @@ test "python java build_symbol_graph deterministic under input permutation and k
   assert_eq(ga.reference_edges(), gb.reference_edges())
   assert_eq(ga.unresolved_imports(), gb.unresolved_imports())
   assert_eq(ga.warnings(), gb.warnings())
-  // a.py imports `b` -> resolves to `b.py`.
   match pj_edge_by_spec(ga.reference_edges(), "b") {
     Some(edge) => {
       assert_eq(edge.to_path(), Some("b.py"))

@@ -1,8 +1,4 @@
-// Blackbox L0 tests for the extended PageIr blocks (L2-2) and the
-// resolver-generated citation renderer (L2-3).
-
 ///|
-/// Parse a page JSON fixture, aborting on an unreachable fixture failure.
 fn ext_page(json : String) -> @document.PageIr {
   match @document.PageIr::parse_json(json) {
     Ok(page) => page
@@ -12,7 +8,6 @@ fn ext_page(json : String) -> @document.PageIr {
 }
 
 ///|
-/// Wrap one block JSON in a minimal page.
 fn ext_page_with(block : String) -> String {
   "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
   block +
@@ -20,13 +15,11 @@ fn ext_page_with(block : String) -> String {
 }
 
 ///|
-/// Parse a single-block page that must fail and return the diagnostic.
 fn ext_block_error(block : String) -> @document.DocumentError {
   expect_parse_error(ext_page_with(block))
 }
 
 ///|
-/// Build a validated evidence item for citation rendering tests.
 fn ext_evidence(
   id : String,
   path : String,
@@ -52,7 +45,6 @@ fn ext_evidence(
 }
 
 ///|
-/// A resolver with the default relative prefix (`../`).
 fn ext_relative_resolver() -> @document.LinkResolver {
   match @document.LinkResolver::make(@document.SourceLinkMode::Relative) {
     Ok(r) => r
@@ -61,7 +53,6 @@ fn ext_relative_resolver() -> @document.LinkResolver {
 }
 
 ///|
-/// Build the extended-blocks fixture document.
 fn ext_blocks_json() -> String {
   "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
   "{\"type\":\"heading\",\"level\":2,\"text\":\"概述\"}," +
@@ -394,7 +385,6 @@ test "render citations resolves header, section, inline and figure sources" {
     msg=body,
   )
   assert_true(body.contains("**本节来源**："), msg=body)
-  // Two H2 sections -> one flush before "实现" and one at the page end.
   let sections = body.split("**本节来源**：").collect().length() - 1
   assert_true(
     sections == 2,
@@ -406,7 +396,6 @@ test "render citations resolves header, section, inline and figure sources" {
     ),
     msg=body,
   )
-  // Relative hrefs are the only Markdown link targets generated.
   assert_true(!body.contains("](http"), msg=body)
 }
 

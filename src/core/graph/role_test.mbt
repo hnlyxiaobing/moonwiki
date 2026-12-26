@@ -1,5 +1,3 @@
-// Blackbox L0 tests for L1-7 role classification.
-
 ///|
 test "role: classifies product, test, fixture, generated, archive, tooling, config and doc paths" {
   assert_true(
@@ -78,21 +76,6 @@ test "role: tests may be evidence, fixtures and archives are not" {
 
 ///|
 test "P-23 table: evidence skip and role classification for excluded directories" {
-  // ADR-014 P-23 regression table. Columns:
-  // (path, is_skipped_evidence_path, role label, role is_evidence, role is_page_topic).
-  //
-  // Actual semantics fixed here (no behaviour change in this task):
-  //   * testdata/ fixtures/ -> role fixture, skipped, not evidence;
-  //   * tests/ test/        -> L1-7: tests may be evidence, so
-  //                            is_skipped_evidence_path is false; the role is
-  //                            still `test` (not product, not a page topic);
-  //   * docs/tasks/         -> role archive, skipped, not evidence;
-  //   * benchmarks/ .github/ .dsh/ .trae/ .qoder/ -> role tooling, skipped from
-  //                            evidence by is_skipped_evidence_path;
-  //   * examples/ samples/  -> skipped from evidence by the legacy directory
-  //                            list in is_skipped_evidence_path; note that
-  //                            classify_path_role itself returns `product`
-  //                            for these two directories (asserted as-is).
   let rows : Array[(String, Bool, String, Bool, Bool)] = [
     ("testdata/sample.mbt", true, "fixture", false, false),
     ("fixtures/pkg/a.mbt", true, "fixture", false, false),

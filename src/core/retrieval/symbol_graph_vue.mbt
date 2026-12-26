@@ -1,11 +1,3 @@
-// Vue SFC (`.vue`) `<script>` / `<script setup>` extraction (ADR-053).
-//
-// Deliberately a line-oriented subset: template/style and every line outside
-// `<script ...>` ... `</script>` blocks are replaced with empty lines so the
-// original 1-based line numbers stay intact, then the existing JS/TS extractor
-// runs on the masked lines. Template expressions and style blocks are never
-// parsed; an SFC without a script block yields zero symbols and no warning.
-
 ///|
 fn sg_vue_starts_script(trimmed_lower : String) -> Bool {
   if !trimmed_lower.has_prefix("<script") {

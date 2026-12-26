@@ -1,15 +1,4 @@
-// Read-only workspace coverage parsing and aggregation (ADR-067).
-//
-// Each member's `<out>/coverage.json` is parsed through the frozen v1 scalar
-// schema and aggregated by pure functions. Ratios are ALWAYS recomputed from
-// the aggregate sums (never averaged member ratios), and the ADR-042 target
-// denominator stays `eligible_code` (`graph_analyzed / eligible_code`);
-// `eligible_supported_code` is informational only and is NEVER used as the
-// target ratio denominator. Missing members are excluded from the sums and
-// listed explicitly in `missing_members`.
-
 ///|
-/// Scalar coverage counts read from one member's coverage.json.
 #derive(Eq, Debug)
 pub(all) struct MemberCoverage {
   member_id : String
@@ -25,10 +14,6 @@ pub(all) struct MemberCoverage {
 }
 
 ///|
-/// Aggregated workspace coverage over the included members. `eligible_code`
-/// and `eligible_supported_code` are present only when every included member
-/// provided them; `graph_analyzed_code_ratio_bps` is present only with
-/// `eligible_code` and is always `graph_analyzed / eligible_code`.
 #derive(Eq, Debug)
 pub(all) struct WorkspaceCoverageSummary {
   included_members : Array[String]
@@ -52,12 +37,9 @@ pub(all) struct WorkspaceCoverageSummary {
 }
 
 ///|
-/// Constant explanation of the aggregation and denominator rules (ADR-067).
 pub const WORKSPACE_COVERAGE_AGGREGATION_NOTE : String = "sum of included member counts; ratios recomputed from aggregate sums (not averaged); missing_members excluded from sums and listed; graph_analyzed_code_ratio_bps denominator is eligible_code (ADR-042), never eligible_supported_code"
 
 ///|
-/// Safe basis-point ratio (ADR-028/ADR-042): truncating integer division, 0
-/// when the denominator is 0.
 fn ws_ratio_bps(numerator : Int32, denominator : Int32) -> Int32 {
   if denominator <= 0 {
     0
@@ -67,7 +49,6 @@ fn ws_ratio_bps(numerator : Int32, denominator : Int32) -> Int32 {
 }
 
 ///|
-/// Read a required non-negative integral Int32 field from coverage.json.
 fn ws_json_required_int(
   fields : Map[String, @json.Json],
   name : String,
@@ -109,7 +90,6 @@ fn ws_json_required_int(
 }
 
 ///|
-/// Read an optional non-negative integral Int32 field from coverage.json.
 fn ws_json_optional_int(
   fields : Map[String, @json.Json],
   name : String,
@@ -153,10 +133,6 @@ fn ws_json_optional_int(
 }
 
 ///|
-/// Parse one member's `coverage.json` text into scalar counts. Corrupt JSON,
-/// a non-object payload, missing required fields or negative/non-integral
-/// counts are rejected with a deterministic message (the caller lists the
-/// member as missing and warns, never failing the whole workspace silently).
 pub fn parse_member_coverage(
   member_id : String,
   text : String,
@@ -243,10 +219,6 @@ fn ws_checked_add(
 }
 
 ///|
-/// Aggregate included member coverages and missing member ids. Members are
-/// processed in id order; `included_members` and `missing_members` are sorted
-/// ascending and unique. Included members with incomplete code denominators
-/// make the aggregate code-target fields absent and add an explicit warning.
 pub fn aggregate_workspace_coverage(
   included : Array[MemberCoverage],
   missing_members : Array[String],

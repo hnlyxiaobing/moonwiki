@@ -1,5 +1,3 @@
-// Blackbox L0 tests for model capability profiles (ADR-037, ADR-043).
-
 ///|
 test "glm-5.3-flash profile carries calibrated low reasoning_effort and safe timeout" {
   let p = @model.model_profile_for("glm-5.3-flash")

@@ -1,6 +1,3 @@
-// L0 tests for ADR-012 §C (small-scope length scaling) and §D (shell-page
-// placeholder ratio and per-section minimum).
-
 ///|
 fn shell_pad(n : Int32) -> String {
   let mut out = ""

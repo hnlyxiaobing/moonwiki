@@ -1,5 +1,4 @@
 ///|
-/// A discovered package root together with the manifest that produced it.
 priv struct Candidate {
   root : String
   kind : ManifestKind
@@ -7,14 +6,12 @@ priv struct Candidate {
 }
 
 ///|
-/// A MoonBit module declaration found in the snapshot.
 priv struct MoonModule {
   root : String
   name : String
 }
 
 ///|
-/// Deterministic precedence when several manifests share one directory.
 fn manifest_precedence(kind : ManifestKind) -> Int32 {
   match kind {
     Cargo => 0
@@ -33,7 +30,6 @@ fn manifest_precedence(kind : ManifestKind) -> Int32 {
 }
 
 ///|
-/// The first `count` elements of an array.
 fn take_prefix(items : Array[String], count : Int32) -> Array[String] {
   let out : Array[String] = []
   let mut i = 0
@@ -45,7 +41,6 @@ fn take_prefix(items : Array[String], count : Int32) -> Array[String] {
 }
 
 ///|
-/// Index of the candidate with this root, or `None`.
 fn find_candidate_index(candidates : Array[Candidate], root : String) -> Int32? {
   let mut i = 0
   while i < candidates.length() {
@@ -58,12 +53,6 @@ fn find_candidate_index(candidates : Array[Candidate], root : String) -> Int32? 
 }
 
 ///|
-/// Recognise package roots from snapshot entries.
-///
-/// A manifest deeper than 4 directory levels or below a skipped directory
-/// (`node_modules`, `vendor`, `dist`, build output) never creates a package.
-/// When several manifests share a directory, `manifest_precedence` decides the
-/// dialect stored in the node. The result is sorted by root path.
 fn discover_packages(entries : ArrayView[@model.FileEntry]) -> Array[Candidate] {
   let candidates : Array[Candidate] = []
   for entry in entries {
@@ -105,9 +94,6 @@ fn discover_packages(entries : ArrayView[@model.FileEntry]) -> Array[Candidate] 
 }
 
 ///|
-/// Discover the MoonBit module declarations in the snapshot (recognised
-/// `moon.mod` / `moon.mod.json` manifests with readable text). Manifests in
-/// skipped test/fixture/archive directories never become module identities.
 fn discover_moon_modules(texts : ArrayView[ManifestText]) -> Array[MoonModule] {
   let modules : Array[MoonModule] = []
   for manifest in texts {
@@ -148,7 +134,6 @@ fn discover_moon_modules(texts : ArrayView[ManifestText]) -> Array[MoonModule] {
 }
 
 ///|
-/// The nearest enclosing MoonBit module declaration (longest matching root).
 fn nearest_moon_module(
   root : String,
   modules : Array[MoonModule],
@@ -174,9 +159,6 @@ fn nearest_moon_module(
 }
 
 ///|
-/// The module-qualified package identity used by `moon.pkg` import paths
-/// (`<module>/<relative package directory>`; the module root package is just
-/// `<module>`).
 fn moon_package_identity(root : String, moon_mod : MoonModule) -> String {
   if root == moon_mod.root {
     moon_mod.name
@@ -188,8 +170,6 @@ fn moon_package_identity(root : String, moon_mod : MoonModule) -> String {
 }
 
 ///|
-/// Whether a `moon.pkg` import path names a package of a module present in this
-/// snapshot, whether or not that package root was recognised.
 fn is_snapshot_module_path(path : String, modules : Array[MoonModule]) -> Bool {
   for moon_mod in modules {
     if path == moon_mod.name || path.has_prefix(moon_mod.name + "/") {
@@ -200,10 +180,6 @@ fn is_snapshot_module_path(path : String, modules : Array[MoonModule]) -> Bool {
 }
 
 ///|
-/// Detect workspace roots from marker files and Cargo `[workspace]` tables.
-///
-/// The result is sorted and de-duplicated, so a directory carrying several
-/// markers is counted once.
 fn detect_workspace_roots(
   entries : ArrayView[@model.FileEntry],
   texts : ArrayView[ManifestText],
@@ -239,7 +215,6 @@ fn detect_workspace_roots(
 }
 
 ///|
-/// The nearest enclosing workspace root (longest matching marker directory).
 fn nearest_workspace(
   root : String,
   workspace_roots : Array[String],
@@ -268,11 +243,6 @@ fn nearest_workspace(
 }
 
 ///|
-/// Build manifest-backed package nodes.
-///
-/// Entry selection prefers a manifest declaration that exists in the snapshot
-/// and falls back to deterministic file naming. Confidence is `High` with an
-/// entry point and `Medium` without one.
 fn build_nodes(
   candidates : Array[Candidate],
   entries : ArrayView[@model.FileEntry],
@@ -317,9 +287,6 @@ fn build_nodes(
 }
 
 ///|
-/// Scope units used when no manifest can be recognised: the top-level
-/// directories of the snapshot. A snapshot with only root-level files degrades
-/// to the repository root itself, and an empty snapshot yields no unit.
 fn top_level_scopes(entries : ArrayView[@model.FileEntry]) -> Array[String] {
   let scopes : Array[String] = []
   let mut has_root_files = false
@@ -345,7 +312,6 @@ fn top_level_scopes(entries : ArrayView[@model.FileEntry]) -> Array[String] {
 }
 
 ///|
-/// Build degraded directory nodes with `Low` confidence.
 fn build_degraded_nodes(
   scopes : Array[String],
   entries : ArrayView[@model.FileEntry],
@@ -367,7 +333,6 @@ fn build_degraded_nodes(
 }
 
 ///|
-/// Count distinct incoming edges per node, in node order (zero included).
 fn compute_fan_in(
   nodes : Array[PackageNode],
   edges : Array[DependencyEdge],
@@ -386,16 +351,6 @@ fn compute_fan_in(
 }
 
 ///|
-/// Analyse a snapshot into a deterministic package graph.
-///
-/// Recognition uses only the snapshot inventory and caller-supplied manifest
-/// text; nothing is read from the file system, environment or clock. When no
-/// manifest is recognised the result degrades to top-level directory scope
-/// units with `Low` confidence and a `DegradedScope` warning, so an
-/// unrecognised repository never yields a silent empty graph.
-///
-/// Package roots, entry points, dependency edges, fan-in counts and warnings
-/// are all stable across repeated calls with equal input.
 pub fn analyze(input : GraphInput) -> PackageGraph {
   let snapshot = input.snapshot
   let entries = snapshot.entries()
@@ -439,11 +394,6 @@ pub fn analyze(input : GraphInput) -> PackageGraph {
 }
 
 ///|
-/// Manifest-bearing directories that package recognition deliberately skips
-/// (test, fixture, example, build-output and archive directories), sorted by
-/// root. Each pair is `(root, reason)`; the entry layer records them as
-/// explicit scope exclusions so skipped fixture packages are never silently
-/// dropped from the scope explanation.
 pub fn skipped_package_manifests(
   snapshot : @model.Snapshot,
 ) -> Array[(String, String)] {

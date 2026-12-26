@@ -1,22 +1,10 @@
 ///|
-/// A Git-style repository-relative path.
-///
-/// Comparison is **case-sensitive** and original casing is preserved, so
-/// `Foo/bar` and `foo/bar` are distinct paths. Only the first-pass structural
-/// validation lives here: Windows reserved names, target-filesystem collisions
-/// and Unicode normalization conflicts are intentionally left to the
-/// inventory / write-out layer (second pass), per architecture §5.1 / §9.3.
-///
-/// Rejected on construction: empty input, absolute paths, Windows drive
-/// letters and UNC paths, backslashes, NUL bytes, and `.` / `..` / empty
-/// segments. Illegal input yields `Err`, never a panic.
 #derive(Eq, Debug)
 pub struct RepoPath {
   path : String
 }
 
 ///|
-/// Parse and validate a repository-relative path.
 pub fn RepoPath::parse(input : String) -> Result[RepoPath, ModelError] {
   if input.length() == 0 {
     return Err(EmptyPath)
@@ -54,27 +42,16 @@ pub fn RepoPath::parse(input : String) -> Result[RepoPath, ModelError] {
 }
 
 ///|
-/// Return the validated path string with original casing preserved.
 pub fn RepoPath::to_string(self : RepoPath) -> String {
   self.path
 }
 
 ///|
-/// Case-sensitive three-way comparison (`-1` / `0` / `1`-style ordering),
-/// used to keep snapshot entries in a stable order.
-///
-/// Ordering is **code-unit lexicographic**: a path that is a proper prefix of
-/// another sorts first, and otherwise the first differing code unit decides
-/// (so uppercase letters sort before lowercase, matching ASCII). This is the
-/// conventional repository-path ordering. It is intentionally *not* delegated
-/// to `String::compare`, which orders by length first on this toolchain.
 pub fn RepoPath::compare(self : RepoPath, other : RepoPath) -> Int32 {
   compare_code_units(self.path, other.path)
 }
 
 ///|
-/// Code-unit lexicographic compare for two strings: compare up to the shared
-/// prefix, then break ties by length (the shorter prefix sorts first).
 fn compare_code_units(a : String, b : String) -> Int32 {
   let na = a.length()
   let nb = b.length()
@@ -100,14 +77,11 @@ fn compare_code_units(a : String, b : String) -> Int32 {
   }
 }
 
-// A leading `<letter>:` (e.g. `C:`, `c:/foo`) is a Windows drive reference.
-
 ///|
 fn is_drive_letter_prefix(input : String) -> Bool {
   if input.length() < 2 {
     return false
   }
-  // 65='A' 90='Z' 97='a' 122='z' 58=':'  (ASCII code units)
   let c0 = input.at(0)
   let c1 = input.at(1)
   c1 == 58 && ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122))

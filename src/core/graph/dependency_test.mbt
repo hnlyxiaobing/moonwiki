@@ -1,8 +1,4 @@
-// Blackbox L0 tests for dependency edges, fan-in and warnings
-// (contract: core:graph@v1).
-
 ///|
-/// The message of the first warning with this code (empty when absent).
 fn warning_message(graph : @graph.PackageGraph, code : String) -> String {
   for warning in graph.warnings() {
     if warning.code() == code {
@@ -13,7 +9,6 @@ fn warning_message(graph : @graph.PackageGraph, code : String) -> String {
 }
 
 ///|
-/// The path of the first warning with this code (empty when absent).
 fn warning_path(graph : @graph.PackageGraph, code : String) -> String {
   for warning in graph.warnings() {
     if warning.code() == code {

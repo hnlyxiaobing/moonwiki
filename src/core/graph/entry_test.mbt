@@ -1,8 +1,4 @@
-// Blackbox L0 tests for deterministic entry-point detection
-// (contract: core:graph@v1).
-
 ///|
-/// The root package entry of a fixture graph.
 fn root_entry(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],
@@ -15,7 +11,6 @@ fn root_entry(
 }
 
 ///|
-/// Whether the root package entry matches the expected kind and path.
 fn root_entry_is(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for ADR-014 documentation section-boundary chunking.
-
 ///|
 test "doc chunk splits on ATX heading boundaries with heading paths" {
   let text = "# Alpha\na1\na2\n## Beta\nb1\n# Gamma\ng1"

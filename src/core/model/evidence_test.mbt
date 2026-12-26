@@ -1,5 +1,3 @@
-// Blackbox L0 tests for Evidence (contract: core:model@v1).
-
 ///|
 test "evidence make accepts a valid range and hashes" {
   match @model.RepoPath::parse("src/a.mbt") {

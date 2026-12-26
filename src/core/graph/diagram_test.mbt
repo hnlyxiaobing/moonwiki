@@ -1,5 +1,3 @@
-// Blackbox L0 tests for deterministic structure-driven diagrams (L2-5).
-
 ///|
 fn diagram_fixture_graph() -> @graph.PackageGraph {
   test_graph(["packages/a/package.json", "packages/b/package.json"], [

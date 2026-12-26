@@ -1,25 +1,12 @@
-// Pure provider/model latency and timeout capability profiles.
-//
-// The profiles are deliberately conservative metadata, not performance
-// guarantees. Only models with observed ledger evidence get a named slow
-// profile; unknown models and unverified model ids use a safe generation
-// default without fabricated latency numbers. No environment, filesystem,
-// clock, or network access happens here.
-
 ///|
-/// Coarse latency/capability class of a model profile.
 #derive(Eq, Debug)
 pub(all) enum ModelLatencyClass {
-  /// Observed slow responses requiring a long generation timeout.
   Slow
-  /// Observed interactive range (reserved for future verified profiles).
   Standard
-  /// No verified timing evidence; use the safe generation default.
   Unverified
 }
 
 ///|
-/// Human-readable latency class label.
 pub fn ModelLatencyClass::label(self : ModelLatencyClass) -> String {
   match self {
     Slow => "slow"
@@ -29,24 +16,14 @@ pub fn ModelLatencyClass::label(self : ModelLatencyClass) -> String {
 }
 
 ///|
-/// Provider/model capability profile used by timeout defaults and preflight
-/// warnings.
 #derive(Eq, Debug)
 pub(all) struct ModelProfile {
-  /// Stable profile id (the matched model id, or "unknown").
   profile_id : String
   latency : ModelLatencyClass
-  /// Minimum timeout we recommend for a generation request.
   recommended_response_timeout_ms : Int32
-  /// Observed approximate upstream disconnect point, only when evidence exists.
   upstream_disconnect_observed_ms : Int32?
-  /// Whether this model has been observed to report output tokens above the
-  /// requested max_output_tokens.
   may_exceed_requested_output_tokens : Bool
-  /// Calibrated default OpenAI-compatible `reasoning_effort` (`None` when not
-  /// calibrated; an explicit CLI/settings value always overrides it).
   reasoning_effort : String?
-  /// Fixed, content-free note safe for logs and reports.
   note : String
 }
 
@@ -97,23 +74,12 @@ pub fn ModelProfile::is_slow(self : ModelProfile) -> Bool {
 }
 
 ///|
-/// Stable one-line profile label for startup output/diagnostics.
 pub fn model_profile_label(model : String) -> String {
   let profile = model_profile_for(model)
   profile.profile_id + "[" + profile.latency.label() + "]"
 }
 
 ///|
-/// Look up the provider/model profile for a model id.
-///
-/// Named profiles: `doubao-seed-2.1-pro` (observed slow pages up to ~300 s,
-/// upstream disconnect near ~300 s, possible output-token overshoot),
-/// `deepseek-v4.1-flash-1214` (unverified timing; safe default), and
-/// `glm-5.3-flash` (probe-calibrated OpenAI-compatible default `reasoning_effort`
-/// `"low"` after default effort exhausted 92% of 4096 output tokens on
-/// reasoning; timing class stays `Unverified`). Every other model id falls back
-/// to an unknown/unverified safe default; no precise latency number is invented
-/// for an unverified model.
 pub fn model_profile_for(model : String) -> ModelProfile {
   let id = model.trim().to_owned()
   if id == "doubao-seed-2.1-pro" {
@@ -160,9 +126,6 @@ pub fn model_profile_for(model : String) -> ModelProfile {
 }
 
 ///|
-/// Startup/preflight warning when the effective response timeout is shorter
-/// than the model profile's recommended timeout. Returns an actionable message
-/// (with actual and recommended values) or `None` when the timeout is adequate.
 pub fn model_timeout_preflight_warning(
   model : String,
   effective_response_timeout_ms : Int32,

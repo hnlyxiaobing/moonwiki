@@ -1,14 +1,4 @@
-// Deterministic pre-render normalization of whitelisted bare evidence ids
-// and bare `#L` line anchors in PageIr body text.
-//
-// Pure core function: no filesystem, network, environment or clock access.
-// It never invents evidence and never loosens the citation audit; tokens it
-// conservatively declines to normalize stay in the text for the unchanged
-// rendered-citation audit and repair/withhold pipeline to handle.
-
 ///|
-/// Merge `collected` evidence ids into `existing`, keeping existing order and
-/// appending only ids not already present in first-collected order.
 fn cn_merge_evidence_ids(
   existing : Array[String],
   collected : Array[String],
@@ -28,8 +18,6 @@ fn cn_merge_evidence_ids(
 }
 
 ///|
-/// Return the `#L...` anchor suffix of an evidence id (from its last `#L<digit>`
-/// to the end of the id), or `None` when it has no `#L<digit>` anchor suffix.
 fn cn_evidence_anchor_suffix(id : String) -> String? {
   let n = id.length()
   let mut i = n - 3
@@ -45,8 +33,6 @@ fn cn_evidence_anchor_suffix(id : String) -> String? {
 }
 
 ///|
-/// True for closing or terminal punctuation immediately before which a
-/// leftover single space (left by erasing a bare id) should be removed.
 fn cn_is_space_strip_punct(code : Int32) -> Bool {
   code == 33 ||
   code == 41 ||
@@ -67,10 +53,6 @@ fn cn_is_space_strip_punct(code : Int32) -> Bool {
 }
 
 ///|
-/// Deterministic post-erasure cleanup: collapse runs of ASCII spaces into one
-/// space, drop spaces immediately before closing/terminal punctuation (or at
-/// the very end), and trim leading/trailing whitespace. Never removes non-space
-/// text characters.
 fn cn_cleanup_erased_text(raw : String) -> String {
   let n = raw.length()
   let mut collapsed = ""
@@ -108,13 +90,6 @@ fn cn_cleanup_erased_text(raw : String) -> String {
 }
 
 ///|
-/// Match one bare token at `pos` using the same boundary rules as the rendered
-/// citation leak scan (`id_boundary_before` / `id_boundary_after`):
-/// 1. exact whitelist id (longest first, then lexical) with boundary checks;
-/// 2. bare `#L<digits>` with optional `-L<digits>` (same shape scanned by
-///    `scan_citation_leaks`) with boundary checks and exactly one whitelist id
-///    whose `#L...` suffix equals the anchor snippet.
-/// Returns `(match_end, resolved_evidence_id)` or `None`.
 fn cn_match_whitelisted_at(
   text : String,
   pos : Int32,
@@ -166,10 +141,6 @@ fn cn_match_whitelisted_at(
 }
 
 ///|
-/// Scan block plain text and erase matched bare tokens. Returns `(cleaned_text,
-/// collected_ids)` where `collected_ids` is deduplicated in first-appearance
-/// order, or `(text, [])` when nothing matched. `cleaned_text` is trimmed and
-/// may be empty (caller applies empty-text protection).
 fn cn_extract_bare_ids(
   text : String,
   sorted_ids : Array[String],
@@ -209,7 +180,6 @@ fn cn_extract_bare_ids(
 }
 
 ///|
-/// Normalize one block conservatively; see `normalize_whitelisted_bare_citations`.
 fn cn_normalize_block(
   block : Block,
   sorted_ids : Array[String],
@@ -264,42 +234,6 @@ fn cn_normalize_block(
 }
 
 ///|
-/// Normalize whitelisted bare citations in `PageIr` body text before rendering
-/// and citation auditing.
-///
-/// Only exact ids in `whitelist_ids` (deduplicated; empty strings ignored) are
-/// eligible:
-/// - A bare `path#L...` token is erased only when the whole whitelist id occurs
-///   with the same token boundaries used by the rendered-citation leak scan
-///   (`id_boundary_before` / `id_boundary_after`), so substrings of longer ids
-///   such as `src/a.mbt#L1-L50` or `xsrc/a.mbt#L1-L5` are never truncated.
-/// - A bare `#L` anchor is matched with the same shape scanned by
-///   `scan_citation_leaks` (`#L<digits>` with optional `-L<digits>`) plus token
-///   boundaries, and is erased only when exactly one whitelist id has that
-///   exact `#L...` suffix (`#L1` never matches suffix `#L1-L5`, and suffixes
-///   shared by two different files are ambiguous and left untouched).
-///
-/// Block scope and conservative fallbacks:
-/// - `claim` and `callout`: merge collected ids into existing `evidence_ids`
-///   (existing order preserved, new ids appended in first-appearance order,
-///   deduplicated) and keep `kind` and all other fields.
-/// - `paragraph`: `paragraph` has no `evidence_ids` field in the closed block
-///   contract, so a paragraph that collected at least one id is converted to a
-///   `claim` with `kind: Fact` (the ADR-024 recovering-parser rule, preserving
-///   cleaned text and collected ids).
-/// - All other blocks (`heading`, `toc`, `mermaid`, `table`, `code`, `list`,
-///   `citation`) are returned unchanged: code text is literal and exempt from
-///   the leak audit anyway, `citation` has no `text` field, and mutating heading
-///   or structural blocks could break page/TOC/section contracts.
-/// - Empty-text protection: if a block's text would become empty after
-///   trimming, the whole block modification is abandoned and the original block
-///   is returned unchanged. Blocks with zero collected ids are also unchanged.
-///
-/// The function is pure and deterministic: it never mutates `ir` or
-/// `whitelist_ids`, never fabricates evidence ids, never touches non-whitelist
-/// bare ids, and leaves `PageIr` metadata (`schema_version`, `page_id`,
-/// `confidence`) untouched. Non-whitelist bare ids and ambiguous anchors stay
-/// in text so the downstream citation audit continues to flag them.
 pub fn normalize_whitelisted_bare_citations(
   ir : PageIr,
   whitelist_ids : Array[String],

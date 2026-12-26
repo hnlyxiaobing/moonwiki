@@ -1,7 +1,4 @@
-// Blackbox L0 tests for deterministic Markdown rendering.
-
 ///|
-/// Build a JSON document with a single paragraph block.
 fn paragraph_json(text : String) -> String {
   "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"" +
   text +
@@ -9,7 +6,6 @@ fn paragraph_json(text : String) -> String {
 }
 
 ///|
-/// Parse a fixture and return its rendered body.
 fn body_of(json : String) -> String {
   match @document.PageIr::parse_json(json) {
     Ok(page) => page.render_body()

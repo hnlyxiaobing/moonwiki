@@ -1,58 +1,27 @@
 ///|
-/// Default minimum token length (in Unicode code points) used by
-/// `TokenPolicy::default`.
 pub const DEFAULT_TOKEN_MIN_LENGTH : Int32 = 1
 
 ///|
-/// Default identifier-splitting switch used by `TokenPolicy::default`.
 pub const DEFAULT_SPLIT_IDENTIFIERS : Bool = true
 
 ///|
-/// Default lowercasing switch used by `TokenPolicy::default`.
 pub const DEFAULT_LOWERCASE : Bool = true
 
 ///|
-/// Default CJK-bigram switch used by `TokenPolicy::default` and
-/// `TokenPolicy::make` (ADR-020): CJK runs are expanded into single characters
-/// and adjacent bigrams.
 pub const DEFAULT_CJK_BIGRAMS : Bool = true
 
 ///|
-/// One emitted token, in the order it occurs in the input.
-///
-/// Repeated terms appear as repeated tokens, so the occurrence count is
-/// recoverable from the array; there is no implicit de-duplication or sorting.
 #derive(Eq, Debug)
 pub struct Token {
   text : String
 }
 
 ///|
-/// The normalised token text.
 pub fn Token::text(self : Token) -> String {
   self.text
 }
 
 ///|
-/// Explicit, deterministic tokenization policy.
-///
-/// Every knob is a value supplied by the caller; the package contains no
-/// environment-dependent, time-dependent or random defaults, and no built-in
-/// stop-word list. An empty `stop_words` array means exactly "no stop words".
-///
-/// - `min_length`: minimum token length in Unicode code points, `>= 1`;
-/// - `split_identifiers`: when true, `_` separates words and identifier case
-///   changes (`camelCase`, `HTTPServer`) are split; when false, `_` is kept and
-///   case changes are not split;
-/// - `lowercase`: when true, ASCII uppercase letters are folded to lowercase
-///   (the language standard library provides ASCII folding only; non-ASCII
-///   letters are preserved as written);
-/// - `cjk_bigrams`: when true (ADR-020), each maximal CJK run
-///   (Han, Hiragana, Katakana, Hangul) is expanded into its single characters
-///   followed by its adjacent bigrams; non-CJK runs keep the exact pre-ADR-020
-///   tokenization;
-/// - `stop_words`: explicit list compared exactly against the normalised token
-///   text, so callers should supply forms consistent with `lowercase`.
 #derive(Eq, Debug)
 pub struct TokenPolicy {
   min_length : Int32
@@ -63,11 +32,6 @@ pub struct TokenPolicy {
 }
 
 ///|
-/// Construct a token policy, rejecting a minimum length below `1`.
-///
-/// The signature is unchanged by ADR-020: `cjk_bigrams` defaults to
-/// `DEFAULT_CJK_BIGRAMS` (`true`). Use `TokenPolicy::with_cjk_bigrams` to
-/// disable it.
 pub fn TokenPolicy::make(
   min_length : Int32,
   split_identifiers : Bool,
@@ -87,8 +51,6 @@ pub fn TokenPolicy::make(
 }
 
 ///|
-/// The documented default policy: minimum length 1, identifier splitting on,
-/// ASCII lowercasing on, CJK bigrams on, no stop words.
 pub fn TokenPolicy::default() -> TokenPolicy {
   TokenPolicy::{
     min_length: DEFAULT_TOKEN_MIN_LENGTH,
@@ -100,33 +62,26 @@ pub fn TokenPolicy::default() -> TokenPolicy {
 }
 
 ///|
-/// Minimum token length in Unicode code points.
 pub fn TokenPolicy::min_length(self : TokenPolicy) -> Int32 {
   self.min_length
 }
 
 ///|
-/// Whether identifiers are split on `_` and case changes.
 pub fn TokenPolicy::split_identifiers(self : TokenPolicy) -> Bool {
   self.split_identifiers
 }
 
 ///|
-/// Whether ASCII uppercase letters are folded to lowercase.
 pub fn TokenPolicy::lowercase(self : TokenPolicy) -> Bool {
   self.lowercase
 }
 
 ///|
-/// Whether CJK runs are expanded into single characters and adjacent bigrams
-/// (ADR-020).
 pub fn TokenPolicy::cjk_bigrams(self : TokenPolicy) -> Bool {
   self.cjk_bigrams
 }
 
 ///|
-/// Return a copy of the policy with the CJK-bigram switch replaced; all other
-/// fields, including the copied stop-word list, are preserved (ADR-020).
 pub fn TokenPolicy::with_cjk_bigrams(
   self : TokenPolicy,
   cjk_bigrams : Bool,
@@ -141,37 +96,11 @@ pub fn TokenPolicy::with_cjk_bigrams(
 }
 
 ///|
-/// The explicit stop-word list (empty means none).
 pub fn TokenPolicy::stop_words(self : TokenPolicy) -> Array[String] {
   self.stop_words.copy()
 }
 
 ///|
-/// Tokenize text deterministically and language-independently.
-///
-/// Words are maximal runs of Unicode letters/digits (plus `_` when identifier
-/// splitting is off). With splitting on, `snake_case` and `camelCase` /
-/// `HTTPServer` are broken into separate tokens. Tokens are emitted in input
-/// order; each token is lowercased when the policy asks for it and dropped when
-/// shorter than `min_length` or present in the explicit stop-word list.
-///
-/// Unicode handling: non-ASCII digits are recognised via `Char::is_numeric`;
-/// other non-ASCII characters are kept when printable and not part of a
-/// punctuation/symbol block (General Punctuation, CJK Symbols and Punctuation,
-/// full-width punctuation, emoji and similar), so CJK and accented letters are
-/// preserved while CJK punctuation still separates words.
-///
-/// CJK handling (ADR-020): when `policy.cjk_bigrams()` is true, each word run
-/// is split into maximal CJK segments (Han, Hiragana, Katakana, Hangul) and
-/// maximal non-CJK segments. A CJK segment `c0 c1 ... c(n-1)` emits, in input
-/// order, every single character `c0, c1, ..., c(n-1)` followed by every
-/// adjacent bigram `c0c1, c1c2, ..., c(n-2)c(n-1)`; a one-character segment
-/// emits only its single character. Non-CJK segments keep the exact
-/// pre-ADR-020 behaviour (identifier splitting, ASCII folding, min length and
-/// stop words apply to every emitted candidate). With `cjk_bigrams` off the
-/// whole tokenization is byte-for-byte the pre-ADR-020 behaviour.
-///
-/// Empty input yields an empty array; the function never panics.
 pub fn tokenize(text : String, policy : TokenPolicy) -> Array[Token] {
   let out : Array[Token] = []
   let chars = text.to_array()
@@ -193,8 +122,6 @@ pub fn tokenize(text : String, policy : TokenPolicy) -> Array[Token] {
 }
 
 ///|
-/// Emit the tokens of one maximal word run, applying the CJK segmentation when
-/// the policy enables `cjk_bigrams` (ADR-020).
 fn emit_word_run(
   run : ArrayView[Char],
   policy : TokenPolicy,
@@ -224,7 +151,6 @@ fn emit_word_run(
 }
 
 ///|
-/// Emit a non-CJK segment with the pre-ADR-020 tokenization rules.
 fn emit_plain_segment(
   segment : String,
   policy : TokenPolicy,
@@ -246,8 +172,6 @@ fn emit_plain_segment(
 }
 
 ///|
-/// Emit a CJK segment: every single character in input order, then every
-/// adjacent bigram in input order (ADR-020).
 fn emit_cjk_segment(
   segment : ArrayView[Char],
   policy : TokenPolicy,
@@ -275,10 +199,6 @@ fn emit_cjk_segment(
 }
 
 ///|
-/// Whether `c` belongs to a CJK script covered by ADR-020: Hiragana/Katakana
-/// (0x3040-0x30FF), CJK Unified Ideographs Extension A (0x3400-0x4DBF),
-/// CJK Unified Ideographs (0x4E00-0x9FFF), CJK Compatibility Ideographs
-/// (0xF900-0xFAFF) and Hangul Syllables (0xAC00-0xD7AF).
 fn is_cjk_char(c : Char) -> Bool {
   let code = c.to_uint()
   (code >= 0x3040 && code <= 0x30FF) ||
@@ -289,7 +209,6 @@ fn is_cjk_char(c : Char) -> Bool {
 }
 
 ///|
-/// Whether a character belongs to a token under the given policy.
 fn is_word_char(c : Char, policy : TokenPolicy) -> Bool {
   if c.is_ascii_alphabetic() || c.is_ascii_digit() {
     return true
@@ -310,11 +229,6 @@ fn is_word_char(c : Char, policy : TokenPolicy) -> Bool {
 }
 
 ///|
-/// Non-ASCII punctuation and symbol blocks treated as word separators.
-///
-/// The list is intentionally explicit and stable; characters outside it are
-/// treated as word characters, which preserves letters of any script at the
-/// cost of occasionally keeping an exotic symbol inside a token.
 fn is_non_ascii_symbol(code : UInt32) -> Bool {
   (code >= 0x2000 && code <= 0x206F) ||
   (code >= 0x2190 && code <= 0x2BFF) ||
@@ -331,11 +245,6 @@ fn is_non_ascii_symbol(code : UInt32) -> Bool {
 }
 
 ///|
-/// Whether position `i` starts a new identifier segment.
-///
-/// Two boundaries are recognised: lowercase-to-uppercase (`fooBar`) and the
-/// last uppercase of an acronym run followed by a lowercase letter
-/// (`HTTPServer` -> `HTTP` + `Server`). Digits never create a boundary.
 fn is_case_boundary(chars : Array[Char], i : Int32) -> Bool {
   let prev = chars[i - 1]
   let cur = chars[i]
@@ -349,7 +258,6 @@ fn is_case_boundary(chars : Array[Char], i : Int32) -> Bool {
 }
 
 ///|
-/// Split one identifier run on case boundaries.
 fn split_identifier(run : String) -> Array[String] {
   let chars = run.to_array()
   let n = chars.length()
@@ -373,7 +281,6 @@ fn split_identifier(run : String) -> Array[String] {
 }
 
 ///|
-/// Normalise one segment and apply the length and stop-word filters.
 fn accept_token(segment : String, policy : TokenPolicy) -> Token? {
   let lowered = if policy.lowercase() { segment.to_lower() } else { segment }
   if lowered.char_length() < policy.min_length() {

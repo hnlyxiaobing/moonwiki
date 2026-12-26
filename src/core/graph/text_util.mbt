@@ -1,5 +1,4 @@
 ///|
-/// Index of the first occurrence of `target` in `text`, or -1.
 fn find_char(text : String, target : Char) -> Int32 {
   let mut i = 0
   while i < text.length() {
@@ -12,7 +11,6 @@ fn find_char(text : String, target : Char) -> Int32 {
 }
 
 ///|
-/// Index of the first occurrence of `needle` in `text`, or -1.
 fn find_substring(text : String, needle : String) -> Int32 {
   let n = text.length()
   let m = needle.length()
@@ -39,7 +37,6 @@ fn find_substring(text : String, needle : String) -> Int32 {
 }
 
 ///|
-/// The first double-quoted substring of `text`, or `None`.
 fn first_quoted(text : String) -> String? {
   let n = text.length()
   let mut i = 0
@@ -61,8 +58,6 @@ fn first_quoted(text : String) -> String? {
 }
 
 ///|
-/// The first double-quoted substring that follows the first `marker` in
-/// `text`, or `None`.
 fn quoted_after(text : String, marker : String) -> String? {
   let idx = find_substring(text, marker)
   if idx < 0 {
@@ -72,7 +67,6 @@ fn quoted_after(text : String, marker : String) -> String? {
 }
 
 ///|
-/// The text after the first `:` of `text`, trimmed; `None` when absent.
 fn after_first_colon(text : String) -> String? {
   let idx = find_char(text, ':')
   if idx < 0 {
@@ -82,7 +76,6 @@ fn after_first_colon(text : String) -> String? {
 }
 
 ///|
-/// The text after the first `=` of `text`, trimmed; `None` when absent.
 fn after_first_equal(text : String) -> String? {
   let idx = find_char(text, '=')
   if idx < 0 {
@@ -92,7 +85,6 @@ fn after_first_equal(text : String) -> String? {
 }
 
 ///|
-/// The first whitespace-delimited token of `text` (empty when absent).
 fn first_token(text : String) -> String {
   for part in text.split(" ") {
     let token = part.trim().to_owned()
@@ -104,7 +96,6 @@ fn first_token(text : String) -> String {
 }
 
 ///|
-/// Net count of `{` minus `}` in one line.
 fn brace_delta(line : String) -> Int32 {
   let mut delta = 0
   for ch in line {

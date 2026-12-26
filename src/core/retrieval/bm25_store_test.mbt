@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the private persisted BM25 store (ADR-020).
-
 ///|
 fn store_test_get(files : Array[(String, String)], name : String) -> String {
   for entry in files {
@@ -45,9 +43,6 @@ fn store_test_without(
 }
 
 ///|
-/// Independent FNV-1a 32-bit digest over the concatenated ASCII test files;
-/// mirrors the documented format so corrupted fixtures need no access to the
-/// private implementation.
 fn store_test_digest(docs : String, postings : String) -> String {
   let mut state : Int64 = 2166136261
   for c in docs {
@@ -64,7 +59,6 @@ fn store_test_digest(docs : String, postings : String) -> String {
 }
 
 ///|
-/// Minimal valid manifest for a default-policy ASCII store fixture.
 fn store_test_manifest(
   docs : String,
   postings : String,

@@ -1,15 +1,4 @@
-/// Fixed, in-memory sample values for `core:model@v1`.
-///
-/// Every sample is built exclusively through the validated public
-/// constructors from literal, compile-time constants. No file, network,
-/// environment variable, clock or random source is consulted, so repeated
-/// construction yields equal values and downstream L0 tests need no real
-/// repository. Samples return `Result` so an impossible invariant violation
-/// surfaces as `Err` rather than a panic.
-
 ///|
-/// Build the sample file entries (passed to `Snapshot::make` unsorted; the
-/// snapshot constructor sorts and de-duplicates them).
 pub fn sample_entries() -> Result[Array[FileEntry], ModelError] {
   let readme = match RepoPath::parse("README.md") {
     Ok(p) => p
@@ -87,7 +76,6 @@ pub fn sample_entries() -> Result[Array[FileEntry], ModelError] {
 }
 
 ///|
-/// A sample Git snapshot (root subdir, commit present).
 pub fn sample_snapshot() -> Result[Snapshot, ModelError] {
   let entries = match sample_entries() {
     Ok(x) => x
@@ -105,7 +93,6 @@ pub fn sample_snapshot() -> Result[Snapshot, ModelError] {
 }
 
 ///|
-/// A sample `LocalDirectory` snapshot (commit absent, non-root subdir).
 pub fn sample_snapshot_local() -> Result[Snapshot, ModelError] {
   let entries = match sample_entries() {
     Ok(x) => x
@@ -123,8 +110,6 @@ pub fn sample_snapshot_local() -> Result[Snapshot, ModelError] {
 }
 
 ///|
-/// A sample evidence anchored on the eligible `src/lib.mbt` entry of
-/// `sample_snapshot`, with a matching content hash.
 pub fn sample_evidence() -> Result[Evidence, ModelError] {
   let path = match RepoPath::parse("src/lib.mbt") {
     Ok(p) => p

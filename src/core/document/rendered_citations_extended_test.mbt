@@ -1,6 +1,3 @@
-// Extended L0 tests: template-applied pages, degraded Mermaid output and
-// wrong-anchor block positions for the rendered-citation audit (ADR-010 §D).
-
 ///|
 test "audit passes template-applied pages for every DocKind" {
   let kinds : Array[@document.DocKind] = [

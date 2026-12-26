@@ -1,7 +1,3 @@
-// `sensitive_scan` aggregate contract tests (plan SF-05 / G-REPORT ruling):
-// additive member, deterministic serialization, zero-value shape and the
-// explicit null of an unattached input. Uses the shared blackbox fixtures.
-
 ///|
 test "sensitive_scan aggregate serializes deterministically with sorted kinds" {
   let summary = match
@@ -24,7 +20,6 @@ test "sensitive_scan aggregate serializes deterministically with sorted kinds" {
     ),
     msg="member present, policy fixed, kinds sorted: " + json,
   )
-  // Byte-stable across two constructions (determinism contract).
   let again = report_on(
     base_input().with_sensitive_scan(summary),
     sample_snapshot(),
@@ -67,8 +62,6 @@ test "sensitive_scan zero aggregate is explicit and unattached is null" {
     ),
     msg="zero aggregate shape is stable: " + zero.to_json(),
   )
-  // Unattached (callers that never ran the scan): explicit null, mirroring
-  // the "pricing":null convention.
   let bare = report_on(base_input(), sample_snapshot())
   assert_true(
     bare.to_json().contains("\"sensitive_scan\":null"),

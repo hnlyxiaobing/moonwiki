@@ -1,13 +1,4 @@
-// Deterministic structure-driven Mermaid skeletons (quality report L2-5).
-//
-// Layer, dependency and module-file diagrams are generated from package graph
-// data so the model only fills labels/groups instead of inventing structure.
-// Every label is sanitized and the result is parsed through `parse_mermaid`
-// before it can be attached to a page.
-
 ///|
-/// Sanitize one diagram label: strip Mermaid/HTML-significant punctuation and
-/// avoid forbidden token substrings (the strict parser rejects them anywhere).
 fn diagram_label(text : String) -> String {
   let out = StringBuilder()
   for c in text {
@@ -45,7 +36,6 @@ fn diagram_label(text : String) -> String {
 }
 
 ///|
-/// ASCII lowercase helper kept local to keep label validation pure.
 fn diagram_ascii_lower(text : String) -> String {
   let out = StringBuilder()
   for c in text {
@@ -60,9 +50,6 @@ fn diagram_ascii_lower(text : String) -> String {
 }
 
 ///|
-/// Deterministic package dependency diagram over up to `max_nodes` graph nodes
-/// in graph order. Edges whose endpoints are both included are emitted; a
-/// graph with no edges still yields a valid node-only flowchart.
 pub fn package_dependency_diagram(
   graph : PackageGraph,
   max_nodes : Int32,
@@ -113,8 +100,6 @@ pub fn package_dependency_diagram(
 }
 
 ///|
-/// Deterministic layered overview: packages grouped by their top-level
-/// directory (or repository root), using Mermaid subgraphs.
 pub fn layer_flow_diagram(graph : PackageGraph, max_nodes : Int32) -> String {
   let limit = if max_nodes <= 0 { 0 } else { max_nodes }
   let nodes = graph.nodes()
@@ -178,11 +163,6 @@ pub fn layer_flow_diagram(graph : PackageGraph, max_nodes : Int32) -> String {
 }
 
 ///|
-/// Deterministic edge diagram for an explicit, caller-ordered node and edge
-/// list (ADR-014 C2 system diagram). Labels are sanitized with `diagram_label`;
-/// node ids are positional (`N0`, `N1`, ...) and edges whose endpoints are not
-/// in `nodes` are skipped. The caller is responsible for passing a
-/// deterministic, evidence-backed node/edge list.
 pub fn package_edge_diagram(
   nodes : Array[String],
   edges : Array[(String, String)],
@@ -227,8 +207,6 @@ pub fn package_edge_diagram(
 }
 
 ///|
-/// Deterministic module-file diagram for one package root: the root connects
-/// to up to `max_files` repository files below it (sorted code-unit order).
 pub fn package_file_diagram(
   root : String,
   files : Array[String],

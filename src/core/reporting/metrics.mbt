@@ -1,12 +1,4 @@
-// Quality metrics added additively to `report.json` (L3-4, L3-5).
-//
-// All values are deterministic aggregates over caller-supplied observations:
-// no clock, no filesystem, no network and no floating-point formatting in the
-// serialized output (ratios use integer basis points, 10000 = 100%).
-
 ///|
-/// Package visibility summary (L3-4, ADR-015):
-/// `(deep + thin + listed) / recognized`.
 #derive(Eq, Debug)
 pub struct PackageVisibilitySummary {
   recognized : Int32
@@ -19,9 +11,6 @@ pub struct PackageVisibilitySummary {
 }
 
 ///|
-/// Construct a validated package-visibility summary with no listed packages
-/// (the historical three-argument shape keeps its meaning; ADR-015 adds the
-/// additive `listed` member through [PackageVisibilitySummary::make_with_listed]).
 pub fn PackageVisibilitySummary::make(
   recognized : Int32,
   deep : Int32,
@@ -31,8 +20,6 @@ pub fn PackageVisibilitySummary::make(
 }
 
 ///|
-/// Construct a validated package-visibility summary including the excluded
-/// product packages kept visible by the other-modules index page (ADR-015).
 pub fn PackageVisibilitySummary::make_with_listed(
   recognized : Int32,
   deep : Int32,
@@ -89,8 +76,6 @@ pub fn PackageVisibilitySummary::thin(self : PackageVisibilitySummary) -> Int32 
 }
 
 ///|
-/// Number of excluded product packages kept visible by the other-modules index
-/// page (ADR-015; 0 when none / no index page).
 pub fn PackageVisibilitySummary::listed(
   self : PackageVisibilitySummary,
 ) -> Int32 {
@@ -119,7 +104,6 @@ pub fn PackageVisibilitySummary::is_complete(
 }
 
 ///|
-/// Serialize package visibility; `null` when the caller did not attach one.
 fn package_visibility_json(summary : PackageVisibilitySummary?) -> String {
   match summary {
     None => "null"
@@ -143,15 +127,6 @@ fn package_visibility_json(summary : PackageVisibilitySummary?) -> String {
 }
 
 ///|
-/// Per-page citation-quality metrics (L3-5).
-///
-/// `citations` counts every evidence reference occurrence across all
-/// evidence-carrying blocks; `valid_citations` are those whose id resolves to
-/// an accepted, snapshot-valid evidence item; `dangling_evidence_ids` is the
-/// remainder. `source_citations` counts valid citations to source-code files
-/// (`src/**` or a product-code extension). `diagrams` is the number of Mermaid
-/// blocks and `sourced_diagrams` how many of them carry at least one evidence
-/// id.
 #derive(Eq, Debug)
 pub struct CitationPageMetrics {
   page_id : String
@@ -165,7 +140,6 @@ pub struct CitationPageMetrics {
 }
 
 ///|
-/// Construct validated per-page citation metrics.
 pub fn CitationPageMetrics::make(
   page_id : String,
   distinct_sources : Int32,
@@ -267,30 +241,15 @@ pub fn CitationPageMetrics::sourced_diagrams(
 }
 
 ///|
-/// Default source-citation-ratio threshold in basis points (ADR-017: 60%).
 pub const DEFAULT_MIN_SOURCE_CITATION_RATIO_BPS : Int32 = 6_000
 
 ///|
-/// Aggregate valid-citation denominator below which the source-ratio gate is
-/// waived as insufficient sample (ADR-017).
 pub const MIN_CITATION_GATE_DENOMINATOR : Int32 = 10
 
 ///|
-/// Stable machine-readable code of the aggregate source-citation gate failure
-/// (ADR-017).
 pub const CITATION_SOURCE_RATIO_LOW_CODE : String = "citation_source_ratio_low"
 
 ///|
-/// Per-page input of the aggregate source-citation-ratio gate (ADR-017).
-///
-/// `package_identity` is true only for package-identity DocKinds
-/// (Overview/Architecture/Layer/Module/Flow/Api); documentation-signal pages
-/// pass false and never enter the numerator/denominator. `has_source_evidence`
-/// is true when the page's evidence pool contains at least one source-code path
-/// (`src/**` or a product-code extension); a page without any source evidence
-/// is exempt as a whole. A page with source evidence but no citations is still
-/// eligible (its empty/unsourced state is handled by the existing contract and
-/// audit gates, not by exempting it here).
 #derive(Eq, Debug)
 pub struct CitationGatePage {
   page_id : String
@@ -301,7 +260,6 @@ pub struct CitationGatePage {
 }
 
 ///|
-/// Construct a validated gate page input.
 pub fn CitationGatePage::make(
   page_id : String,
   package_identity : Bool,
@@ -354,14 +312,6 @@ pub fn CitationGatePage::source_citations(self : CitationGatePage) -> Int32 {
 }
 
 ///|
-/// Aggregate verdict of the source-citation-ratio gate (ADR-017).
-///
-/// `ratio_bps` is the floor of `numerator * 10000 / denominator` (0 when the
-/// denominator is 0). `waived` is true when the aggregate valid-citation
-/// denominator is below [MIN_CITATION_GATE_DENOMINATOR]; a waived gate never
-/// blocks. `threshold_bps` 0 explicitly disables the gate (ratio >= 0 always
-/// passes) while still recording the aggregate numbers. `code` is the stable
-/// `citation_source_ratio_low` token on failure and empty otherwise.
 #derive(Eq, Debug)
 pub struct CitationSourceGate {
   threshold_bps : Int32
@@ -376,15 +326,6 @@ pub struct CitationSourceGate {
 }
 
 ///|
-/// Evaluate the aggregate source-citation-ratio gate over per-page inputs.
-///
-/// Pure and deterministic: pages are sorted by page id, duplicate ids are
-/// rejected, documentation-signal pages are ignored, pages whose evidence pool
-/// has no source-code path are counted as `exempt_pages`, and the remaining
-/// pages aggregate `valid_citations` (denominator) and `source_citations`
-/// (numerator). A denominator below 10 waives the gate. Passing uses the exact
-/// integer inequality `numerator * 10000 >= threshold_bps * denominator`, so a
-/// ratio exactly equal to the threshold passes.
 pub fn CitationSourceGate::evaluate(
   threshold_bps : Int32,
   pages : Array[CitationGatePage],
@@ -486,10 +427,6 @@ pub fn CitationSourceGate::code(self : CitationSourceGate) -> String {
 }
 
 ///|
-/// Stable aggregate failure detail: `citation_source_ratio_low at aggregate:
-/// threshold_bps=... eligible_pages=... exempt_pages=... numerator=...
-/// denominator=... ratio_bps=...`. Contains aggregate numbers only, never page
-/// text, paths or credentials.
 pub fn CitationSourceGate::failure_detail(self : CitationSourceGate) -> String {
   CITATION_SOURCE_RATIO_LOW_CODE +
   " at aggregate: threshold_bps=" +
@@ -507,7 +444,6 @@ pub fn CitationSourceGate::failure_detail(self : CitationSourceGate) -> String {
 }
 
 ///|
-/// Serialize the gate object with a fixed key order; `null` when absent.
 fn citation_gate_json(gate : CitationSourceGate?) -> String {
   match gate {
     None => "null"
@@ -535,7 +471,6 @@ fn citation_gate_json(gate : CitationSourceGate?) -> String {
 }
 
 ///|
-/// Aggregated citation-quality metrics across accepted pages (L3-5).
 #derive(Eq, Debug)
 pub struct CitationQualitySummary {
   pages : Array[CitationPageMetrics]
@@ -548,9 +483,6 @@ pub struct CitationQualitySummary {
   diagrams : Int32
   sourced_diagrams : Int32
   diagram_source_coverage_bps : Int32
-  /// Aggregate source-citation-ratio gate verdict (ADR-017), attached
-  /// additively with [CitationQualitySummary::with_gate]. Serialized as
-  /// `"gate":null` when absent.
   gate : CitationSourceGate?
 }
 
@@ -564,7 +496,6 @@ fn rate_bps(numerator : Int32, denominator : Int32) -> Int32 {
 }
 
 ///|
-/// Aggregate per-page citation metrics deterministically (sorted by page id).
 pub fn CitationQualitySummary::from_pages(
   pages : Array[CitationPageMetrics],
 ) -> Result[CitationQualitySummary, ReportingError] {
@@ -611,9 +542,6 @@ pub fn CitationQualitySummary::from_pages(
 }
 
 ///|
-/// Attach the aggregate source-citation-ratio gate verdict (ADR-017).
-/// Additive and pure: without it the summary serializes `"gate":null` and
-/// every pre-existing field/hash relationship is unchanged.
 pub fn CitationQualitySummary::with_gate(
   self : CitationQualitySummary,
   gate : CitationSourceGate,
@@ -622,7 +550,6 @@ pub fn CitationQualitySummary::with_gate(
 }
 
 ///|
-/// The attached aggregate source-citation-ratio gate verdict, or `None`.
 pub fn CitationQualitySummary::gate(
   self : CitationQualitySummary,
 ) -> CitationSourceGate? {
@@ -665,7 +592,6 @@ pub fn CitationQualitySummary::source_citations(
 }
 
 ///|
-/// Valid citation rate in basis points (0–10000).
 pub fn CitationQualitySummary::valid_rate_bps(
   self : CitationQualitySummary,
 ) -> Int32 {
@@ -673,7 +599,6 @@ pub fn CitationQualitySummary::valid_rate_bps(
 }
 
 ///|
-/// Source-code citation share in basis points (0–10000).
 pub fn CitationQualitySummary::source_ratio_bps(
   self : CitationQualitySummary,
 ) -> Int32 {
@@ -693,7 +618,6 @@ pub fn CitationQualitySummary::sourced_diagrams(
 }
 
 ///|
-/// Diagram-source coverage in basis points (10000 when there are no diagrams).
 pub fn CitationQualitySummary::diagram_source_coverage_bps(
   self : CitationQualitySummary,
 ) -> Int32 {
@@ -701,7 +625,6 @@ pub fn CitationQualitySummary::diagram_source_coverage_bps(
 }
 
 ///|
-/// Serialize citation metrics; `null` when the caller did not attach them.
 fn citation_quality_json(summary : CitationQualitySummary?) -> String {
   match summary {
     None => "null"

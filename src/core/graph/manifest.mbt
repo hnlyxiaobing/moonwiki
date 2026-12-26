@@ -1,40 +1,21 @@
 ///|
-/// The manifest dialects recognised by package discovery.
-///
-/// The set mirrors product spec §5.6. Detection is purely name based; the
-/// contents are parsed later only for dependency and entry hints.
 #derive(Eq, Debug)
 pub(all) enum ManifestKind {
-  /// `package.json` (npm / pnpm / yarn).
   Npm
-  /// `Cargo.toml`.
   Cargo
-  /// `go.mod`.
   GoMod
-  /// `pyproject.toml`.
   Pyproject
-  /// `pom.xml`.
   Maven
-  /// `build.gradle` or `build.gradle.kts`.
   Gradle
-  /// Any `*.csproj`.
   Csproj
-  /// `moon.mod` or `moon.mod.json`.
   MoonMod
-  /// `moon.pkg`.
   MoonPkg
-  /// `composer.json`.
   Composer
-  /// `Gemfile`.
   Gemfile
-  /// `mix.exs`.
   Mix
 }
 
 ///|
-/// Classify a file name as a recognized manifest, or `None` when it is not a
-/// manifest. `*.csproj` requires a non-empty stem (a bare `.csproj` is not a
-/// project file).
 pub fn ManifestKind::from_file_name(name : String) -> ManifestKind? {
   match name {
     "package.json" => Some(Npm)
@@ -60,7 +41,6 @@ pub fn ManifestKind::from_file_name(name : String) -> ManifestKind? {
 }
 
 ///|
-/// The canonical file name of a manifest kind (`*.csproj` for C# projects).
 pub fn ManifestKind::file_name(self : ManifestKind) -> String {
   match self {
     Npm => "package.json"
@@ -79,8 +59,6 @@ pub fn ManifestKind::file_name(self : ManifestKind) -> String {
 }
 
 ///|
-/// Classify the final path segment of a repository-relative path as a
-/// recognised manifest, or `None` when it is not a manifest.
 pub fn ManifestKind::from_path(path : String) -> ManifestKind? {
   let n = path.length()
   let mut start = 0
@@ -95,7 +73,6 @@ pub fn ManifestKind::from_path(path : String) -> ManifestKind? {
 }
 
 ///|
-/// Whether a file name marks a JavaScript/Go workspace root.
 fn is_workspace_marker_file(name : String) -> Bool {
   name == "pnpm-workspace.yaml" ||
   name == "lerna.json" ||
@@ -105,7 +82,6 @@ fn is_workspace_marker_file(name : String) -> Bool {
 }
 
 ///|
-/// Whether a Cargo manifest declares a `[workspace]` table.
 fn cargo_declares_workspace(text : String) -> Bool {
   for line in text.split("\n") {
     let trimmed = line.trim().to_owned()

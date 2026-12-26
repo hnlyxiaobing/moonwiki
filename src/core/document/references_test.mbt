@@ -1,8 +1,4 @@
-// Blackbox L0 tests for evidence / citation validation.
-
 ///|
-/// Build a snapshot with `eligible` eligible source files named
-/// `src/f0.mbt`..`src/f<n>.mbt`, each with content hash `h-f<i>`.
 fn ref_snapshot(eligible : Int32) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   for i in 0..<eligible {
@@ -39,7 +35,6 @@ fn ref_snapshot(eligible : Int32) -> @model.Snapshot {
 }
 
 ///|
-/// Build evidence anchored on `src/f<i>.mbt` with the matching content hash.
 fn ref_evidence(id : String, index : Int32) -> @model.Evidence {
   let path = fixture_path("src/f" + index.to_string() + ".mbt")
   match
@@ -50,7 +45,6 @@ fn ref_evidence(id : String, index : Int32) -> @model.Evidence {
 }
 
 ///|
-/// Build a page whose blocks are all claims of the given kind and evidence ids.
 fn ref_page(claims : Array[(String, Array[String])]) -> @document.PageIr {
   let mut blocks = ""
   let mut first_block = true
@@ -85,7 +79,6 @@ fn ref_page(claims : Array[(String, Array[String])]) -> @document.PageIr {
 }
 
 ///|
-/// True when the report contains an error with the given code.
 fn ref_has_error(
   report : @document.ValidationReport,
   code : @document.ValidationCode,
@@ -99,7 +92,6 @@ fn ref_has_error(
 }
 
 ///|
-/// True when the report contains a warning with the given code.
 fn ref_has_warning(
   report : @document.ValidationReport,
   code : @document.ValidationCode,

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the stable reporting error diagnostics.
-
 ///|
 test "reporting error messages are stable and field-specific" {
   match

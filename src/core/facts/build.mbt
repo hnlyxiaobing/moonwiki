@@ -1,14 +1,4 @@
-// PageFacts builder (ADR-033 Phase 2).
-//
-// Pure function over the page's selected evidence items and package graph.
-// Evidence items are sanitized through the single safety entry
-// (`@context.sanitize_evidence_table`) before any fact is derived; every fact
-// carries existing evidence ids. No fact is fabricated when evidence is
-// missing; unsupported code languages only get generic file/dependency facts
-// and an explicit capability-missing marker.
-
 ///|
-/// Metadata value for an evidence item (`key=...`), or the empty string.
 fn fact_meta(item : @context.EvidenceItem, key : String) -> String {
   let metas = item.metadata()
   let prefix = key + "="
@@ -24,7 +14,6 @@ fn fact_meta(item : @context.EvidenceItem, key : String) -> String {
 }
 
 ///|
-/// Non-negative decimal integer parser (no sign, no whitespace).
 fn fact_parse_uint(text : String) -> Int32? {
   if text.length() == 0 {
     return None
@@ -43,8 +32,6 @@ fn fact_parse_uint(text : String) -> Int32? {
 }
 
 ///|
-/// Parse a `lines=START-END` metadata value into `(start, end)`; `(0, 0)`
-/// when missing or malformed.
 fn fact_line_range(item : @context.EvidenceItem) -> (Int32, Int32) {
   let raw = fact_meta(item, "lines")
   match raw.split_once("-") {
@@ -58,13 +45,11 @@ fn fact_line_range(item : @context.EvidenceItem) -> (Int32, Int32) {
 }
 
 ///|
-/// Lowercase ASCII spelling used for language tags.
 fn fact_lower(text : String) -> String {
   text.trim().to_owned().to_lower()
 }
 
 ///|
-/// Languages that are never expected to carry a code symbol parser.
 fn fact_non_code_language(lang : String) -> Bool {
   match lang {
     ""
@@ -93,7 +78,6 @@ fn fact_non_code_language(lang : String) -> Bool {
 }
 
 ///|
-/// Final path segment of a repository-relative path.
 fn fact_base_name(path : String) -> String {
   let n = path.length()
   let mut i = n - 1
@@ -107,7 +91,6 @@ fn fact_base_name(path : String) -> String {
 }
 
 ///|
-/// Whether `path` is a manifest/config file by name or extension.
 fn fact_is_config_like(path : String) -> Bool {
   let base = fact_lower(fact_base_name(path))
   match @graph.ManifestKind::from_file_name(fact_base_name(path)) {
@@ -127,7 +110,6 @@ fn fact_is_config_like(path : String) -> Bool {
 }
 
 ///|
-/// Whether `path` is a recognised manifest file name.
 fn fact_is_manifest_path(path : String) -> Bool {
   match @graph.ManifestKind::from_file_name(fact_base_name(path)) {
     Some(_) => true
@@ -136,7 +118,6 @@ fn fact_is_manifest_path(path : String) -> Bool {
 }
 
 ///|
-/// Whether `path` looks like a test file/directory.
 fn fact_is_test_path(path : String) -> Bool {
   let lower = path.to_lower()
   let base = fact_lower(fact_base_name(path))
@@ -162,8 +143,6 @@ fn fact_is_test_path(path : String) -> Bool {
 }
 
 ///|
-/// Flatten one text into a single printable line (control/whitespace collapsed,
-/// trimmed) and truncate to at most `max_chars` Unicode scalar values.
 fn fact_flatten(text : String, max_chars : Int32) -> String {
   let buf = StringBuilder()
   let mut has_output = false
@@ -197,9 +176,6 @@ fn fact_flatten(text : String, max_chars : Int32) -> String {
 }
 
 ///|
-/// Clean one sanitized evidence text for use as a code-block excerpt: CRLF is
-/// normalized to LF, forbidden control characters become spaces, leading and
-/// trailing whitespace is trimmed and the text is truncated by characters.
 fn fact_clean_excerpt(text : String, max_chars : Int32) -> String {
   let chars = text.to_array()
   let buf = StringBuilder()
@@ -240,7 +216,6 @@ fn fact_clean_excerpt(text : String, max_chars : Int32) -> String {
 }
 
 ///|
-/// Push `value` if not already present.
 fn fact_push_unique(arr : Array[String], value : String) -> Unit {
   if value.length() == 0 {
     return
@@ -256,7 +231,6 @@ fn fact_push_unique(arr : Array[String], value : String) -> Unit {
 }
 
 ///|
-/// Whether `path` is inside package root `root` (`""` is the repository root).
 fn fact_path_in_package(path : String, root : String) -> Bool {
   if root.length() == 0 {
     return true
@@ -270,7 +244,6 @@ fn fact_path_in_package(path : String, root : String) -> Bool {
 }
 
 ///|
-/// Entry kind label (EntryKind has no to_string in core:graph).
 fn fact_entry_kind_label(kind : @graph.EntryKind) -> String {
   match kind {
     @graph.EntryKind::Main => "main"
@@ -282,7 +255,6 @@ fn fact_entry_kind_label(kind : @graph.EntryKind) -> String {
 }
 
 ///|
-/// Package kind label.
 fn fact_package_kind_label(kind : @graph.PackageKind) -> String {
   match kind {
     @graph.PackageKind::Manifest => "manifest"
@@ -291,7 +263,6 @@ fn fact_package_kind_label(kind : @graph.PackageKind) -> String {
 }
 
 ///|
-/// Copy of the evidence ids whose item path is inside `root`.
 fn fact_ids_under_root(
   files : Array[FactFile],
   root : String,
@@ -314,7 +285,6 @@ fn fact_ids_under_root(
 }
 
 ///|
-/// Unique strings sorted deterministically.
 fn fact_unique_sorted(arr : Array[String]) -> Array[String] {
   let out : Array[String] = []
   let mut i = 0
@@ -327,7 +297,6 @@ fn fact_unique_sorted(arr : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Find the file path whose base name equals `file_name` (prefers inside root).
 fn fact_find_manifest_path(
   files : Array[FactFile],
   root : String,
@@ -345,8 +314,6 @@ fn fact_find_manifest_path(
 }
 
 ///|
-/// Evidence ids for one entry point path, falling back to ids under its package
-/// root; empty when no evidence backs it.
 fn fact_entry_ids(
   files : Array[FactFile],
   entry_path : String,
@@ -376,10 +343,6 @@ fn fact_entry_ids(
 }
 
 ///|
-/// Build the deterministic fact card for one page from its selected evidence
-/// items and the package graph. The input items are sanitized again through
-/// `@context.sanitize_evidence_table`; private-key items are dropped before any
-/// fact is derived.
 pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
   let table = @context.EvidenceTable::make(input.page_id, input.items)
   let (clean_table, _findings) = @context.sanitize_evidence_table(table)
@@ -468,7 +431,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
         }
       }
     }
-    // Categories for excerpt material and symbol parsing.
     let role_label = if path.length() > 0 {
       @graph.classify_path_role(path).label()
     } else {
@@ -499,7 +461,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
     } else {
       "other"
     }
-    // Excerpt: always sanitized text only, control characters normalized.
     let excerpt_text = fact_clean_excerpt(item.text(), FACT_EXCERPT_MAX_CHARS)
     if excerpt_text.length() > 0 {
       excerpts.push(FactExcerpt::{
@@ -524,8 +485,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
     if path.length() > 0 && is_config && !is_doc {
       fact_extract_config(path, item, start_line, evidence_id, config_keys)
     }
-    // Symbol/import extraction only for code-like languages (docs/config are
-    // generic facts and never reported as missing a symbol parser).
     if path.length() > 0 && !is_doc && !is_config {
       let lang_lower = fact_lower(language)
       if !fact_non_code_language(lang_lower) {
@@ -568,7 +527,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
   }
   raw_files.sort_by(fn(a, b) { a.path.compare(b.path) })
   let files = raw_files.copy()
-  // Package fact from the package graph (only when evidence exists under root).
   let package_fact : FactPackage? = match
     @graph.PackagePath::parse(input.package_root) {
     Err(_) => None
@@ -609,7 +567,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
           }
       }
   }
-  // Entry facts for in-scope graph nodes (bound to evidence under that node).
   let entries : Array[FactEntry] = []
   let nodes = input.graph.nodes()
   let mut ni = 0
@@ -635,8 +592,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
     }
     ni = ni + 1
   }
-  // Package graph dependency edges in scope, bound to evidence under the
-  // involved packages (never fabricated).
   let graph_edges = input.graph.edges()
   let mut edge_i = 0
   while edge_i < graph_edges.length() && dependencies.length() < 240 {
@@ -668,7 +623,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
     }
     edge_i = edge_i + 1
   }
-  // Test facts: extracted test symbols, else file-level test entries.
   let tests : Array[FactTest] = []
   let mut ti = 0
   while ti < files.length() {
@@ -807,7 +761,6 @@ pub fn build_page_facts(input : PageFactsInput) -> PageFacts {
 }
 
 ///|
-/// Append symbol facts extracted from one sanitized evidence item.
 fn fact_push_symbols(
   path : String,
   language : String,
@@ -849,7 +802,6 @@ fn fact_push_symbols(
 }
 
 ///|
-/// Append import/require dependency facts extracted from one sanitized item.
 fn fact_push_dependencies(
   path : String,
   package_root : String,
@@ -881,7 +833,6 @@ fn fact_push_dependencies(
 }
 
 ///|
-/// Whether a config key is syntactically plausible (keeps output tables safe).
 fn fact_config_key_ok(key : String) -> Bool {
   if key.length() == 0 || key.length() > 80 {
     return false
@@ -903,7 +854,6 @@ fn fact_config_key_ok(key : String) -> Bool {
 }
 
 ///|
-/// Strip matching quotes and trailing JSON commas from a config value.
 fn fact_clean_config_value(raw : String) -> String {
   let mut value = raw.trim().to_owned()
   while value.length() > 0 && value.at(value.length() - 1).to_int() == 44 {
@@ -920,7 +870,6 @@ fn fact_clean_config_value(raw : String) -> String {
 }
 
 ///|
-/// Extract config key/value facts from one config/manifest evidence item.
 fn fact_extract_config(
   path : String,
   item : @context.EvidenceItem,

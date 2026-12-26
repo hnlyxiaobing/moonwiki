@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the page-count policy (core:plan@v1).
-
 ///|
 test "page cap: auto buckets follow eligible file count" {
   let small = test_snapshot([("a.mbt", 10)])

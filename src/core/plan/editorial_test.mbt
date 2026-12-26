@@ -1,6 +1,3 @@
-// ADR-023 blackbox L0 tests for the editorial planning primitives and the
-// deterministic expansion of an accepted plan.
-
 ///|
 fn ed_manifest(path : String, text : String) -> @graph.ManifestText {
   let rp = match @model.RepoPath::parse(path) {
@@ -114,7 +111,6 @@ test "editorial: candidate units are stable, product-only and exclude thin packa
     ids2.push(unit.unit_id)
   }
   assert_true(ids == ids2, msg="deterministic unit order")
-  // Scope narrowing changes the candidate set and therefore the structure key.
   let key_auto = @plan.editorial_structure_key(input)
   let narrowed = ed_input_with(
     snap,
@@ -124,7 +120,6 @@ test "editorial: candidate units are stable, product-only and exclude thin packa
   )
   let key_excluded = @plan.editorial_structure_key(narrowed)
   assert_true(key_auto != key_excluded, msg="scope changes structure key")
-  // File size / content hash changes do not change the structural key.
   let entries2 : Array[@model.FileEntry] = []
   for entry in snap.entries() {
     let rp = entry.path()
@@ -267,7 +262,6 @@ test "editorial: response validation accepts selection and normalises merges" {
     msg="merge kept",
   )
   assert_true(plan.action_for("pkg:pkg-c") == Some(Omit), msg="omit kept")
-  // Equivalent response with different array order yields the same proposal hash.
   let response2 = "{\"schema\":\"moonwiki-editorial-plan@1\",\"decisions\":[" +
     "{\"unit_id\":\"pkg:pkg-c\",\"action\":\"omit\"}," +
     "{\"unit_id\":\"pkg:pkg-a\",\"action\":\"include\",\"reason_code\":\"core\"}," +
@@ -283,7 +277,6 @@ test "editorial: response validation accepts selection and normalises merges" {
     msg="order-independent hash",
   )
   assert_true(plan.decisions == plan2.decisions, msg="canonical order")
-  // JSON round-trip through the persisted plan file parser.
   let text = plan.to_json()
   let parsed = match @plan.editorial_plan_from_json(text) {
     Ok(p) => p
@@ -324,7 +317,6 @@ test "editorial: invalid decisions are counted and cycles break safely" {
     plan.action_for("pkg:pkg-c") == Some(Include),
     msg="unknown-target merge becomes include",
   )
-  // Validation rejects malformed / wrong-schema / empty / oversized responses.
   match @plan.parse_editorial_response("not json", "m", key, units) {
     Err(reason) => assert_true(reason == "malformed-json")
     Ok(_) => assert_true(false, msg="malformed must fail")
@@ -380,8 +372,6 @@ test "editorial: merge chains and cycles normalize deterministically" {
     Ok(p) => p
     Err(r) => abort(r)
   }
-  // Deterministic cycle break: the first sorted member becomes include and the
-  // remaining edge resolves to a safe merge into it (no cycle remains).
   assert_true(
     cyc.action_for("pkg:pkg-a") == Some(Include),
     msg="cycle broken to include",
@@ -486,7 +476,6 @@ test "editorial: plan_with_editorial selects pages, keeps visibility and system 
   let listed = @plan.listed_package_roots(sel)
   assert_true(ed_list_has(listed, "pkg-b"), msg="pkg-b listed")
   assert_true(ed_list_has(listed, "pkg-c"), msg="pkg-c listed")
-  // Determinism: same selection twice yields identical page order/inclusion.
   let sel2 = @plan.plan_with_editorial(input, 4.0, 0.0, editorial)
   let sig1 : Array[String] = []
   for page in sel.pages() {

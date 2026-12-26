@@ -1,10 +1,3 @@
-// Six-factor package scope scoring (product-spec §5.6, ADR-052).
-//
-// Pure integer formula: every factor is normalized to `0..=100` percent, and
-// the integer weights `30/20/15/15/10/10` (sum 100) multiply percentages to
-// produce basis points directly (`10000` bps = `100%`), so no float rounding
-// ever enters `scope.json.scores`.
-
 ///|
 priv struct ScopeScoreContext {
   max_fan_in : Int64
@@ -14,9 +7,6 @@ priv struct ScopeScoreContext {
 }
 
 ///|
-/// Canonicalize caller-supplied churn counts: clamp negatives to zero, sum
-/// duplicate package roots (commutative, hence permutation-invariant) and sort
-/// by package root string.
 fn normalize_churn_counts(
   raw : Array[(String, Int64)],
 ) -> Array[(String, Int64)] {
@@ -117,9 +107,6 @@ fn scope_score_lower(text : String) -> String {
 }
 
 ///|
-/// Public-API heuristic on path segments relative to the package root:
-/// directory segments must not be `internal`/`private` (case-insensitive), and
-/// the file name must not start with `_` or `test_` nor contain `_test.`.
 fn is_public_api_source_segments(rel : Array[String]) -> Bool {
   let n = rel.length()
   if n == 0 {
@@ -167,8 +154,6 @@ fn entry_is_entrypoint(
 }
 
 ///|
-/// Compute the six-factor score in basis points (`0..=10000`):
-/// `30*fan_in + 20*entrypoint + 15*public_api + 15*doc_gap + 10*size + 10*churn`.
 fn scope_score_bps_of(
   ctx : ScopeScoreContext,
   snapshot : @model.Snapshot,

@@ -1,6 +1,3 @@
-// ADR-024 whitebox regression: the canonical block field table, the PageIr
-// JSON schema and the strict parser must agree on every block type.
-
 ///|
 fn wb_take_field(
   fields : Array[(String, JsonValue)],

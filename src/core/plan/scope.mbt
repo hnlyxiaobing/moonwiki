@@ -1,19 +1,11 @@
 ///|
-/// Result of applying a `ScopePolicy` to a package graph.
-///
-/// `included` carries every package root that entered the planning phase;
-/// `excluded` carries every root that was skipped by scope (never by
-/// shrinking). Order of both arrays matches deterministic graph node order.
 #derive(Eq, Debug)
 pub struct ScopeResult {
-  /// Package roots that pass scope filtering.
   included : Array[@graph.PackagePath]
-  /// Package roots excluded by scope policy.
   excluded : Array[@graph.PackagePath]
 }
 
 ///|
-/// In-scope package roots (deterministic graph order).
 pub fn ScopeResult::included(
   self : ScopeResult,
 ) -> ArrayView[@graph.PackagePath] {
@@ -21,7 +13,6 @@ pub fn ScopeResult::included(
 }
 
 ///|
-/// Out-of-scope package roots (deterministic graph order).
 pub fn ScopeResult::excluded(
   self : ScopeResult,
 ) -> ArrayView[@graph.PackagePath] {
@@ -29,12 +20,6 @@ pub fn ScopeResult::excluded(
 }
 
 ///|
-/// Whether one pattern selects `root`.
-///
-/// A pattern containing `*` or `?` is a package glob (see
-/// `matches_package_glob`); any other pattern keeps the exact-root semantics
-/// and is parsed by `@graph.PackagePath::parse` (invalid patterns select
-/// nothing).
 fn pattern_matches(pattern : String, root : @graph.PackagePath) -> Bool {
   if scope_pattern_has_glob(pattern) {
     matches_package_glob(pattern, root.to_string())
@@ -47,7 +32,6 @@ fn pattern_matches(pattern : String, root : @graph.PackagePath) -> Bool {
 }
 
 ///|
-/// Whether any pattern in `patterns` selects `root`.
 fn any_pattern_matches(
   patterns : Array[String],
   root : @graph.PackagePath,
@@ -61,16 +45,6 @@ fn any_pattern_matches(
 }
 
 ///|
-/// Apply a `ScopePolicy` to a `PackageGraph` and produce the list of
-/// candidate package roots that should enter the planning phase.
-///
-/// Missing roots in an `IncludeList` are silently dropped; an
-/// `ExcludeList` ignores entries not present in the graph. `Filtered` starts
-/// from its base selection (empty = every recognised package), adds matching
-/// `includes`, then removes matching `excludes` (exclusion wins). Order is the
-/// deterministic graph node order (code-unit lexicographic by package root),
-/// which is stable across equal inputs; ties are therefore always resolved by
-/// the package path itself.
 pub fn apply_scope(
   graph : @graph.PackageGraph,
   scope : ScopePolicy,

@@ -1,6 +1,3 @@
-// L0 tests for same-path evidence ids, duplicate ids and template pages in
-// every source-link mode (ADR-010 §C/§D).
-
 ///|
 test "audit handles multiple evidence ids on the same source path" {
   let pool = [
@@ -28,9 +25,6 @@ test "audit handles multiple evidence ids on the same source path" {
     msg=none_body,
   )
   rc_expect_ok(rc_audit(page, none_body, pool, none), "same-path none body")
-  // Removing only the second inline citation leaves the first one (same path)
-  // and the section-end citation; the second evidence id is still missing at
-  // the block position.
   let removed = body.replace_all(old=" " + a2, new="")
   assert_true(removed != body, msg="inline removal applied")
   let removed_report = rc_audit(page, removed, pool, resolver)
@@ -46,8 +40,6 @@ test "audit handles multiple evidence ids on the same source path" {
     removed_report.errors()[0].location() == "blocks[1].evidence_ids[1]",
     msg=removed_report.errors()[0].location(),
   )
-  // Changing only the second inline citation to wrong lines is a mismatch,
-  // not a missing source: the malformed token still belongs to that block.
   let wrong = body.replace_all(
     old=" " + a2,
     new=" [src/a.mbt:L9-L9](../src/a.mbt#L9-L9)",

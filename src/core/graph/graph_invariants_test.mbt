@@ -1,6 +1,3 @@
-// Blackbox L0 tests for graph input validation and deterministic ordering
-// (contract: core:graph@v1).
-
 ///|
 test "repeated analysis of equal input yields an equal graph" {
   let paths = ["packages/a/package.json", "packages/b/package.json"]

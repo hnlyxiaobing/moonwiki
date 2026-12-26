@@ -1,14 +1,4 @@
 ///|
-/// Raw file metadata supplied by an upstream snapshot provider.
-///
-/// This package performs **no** content sniffing and **no** hashing: `is_binary`
-/// and `content_hash` are decided upstream. `sensitive` is an upstream
-/// sensitive-content signal; the policy's sensitive-path rules are applied on
-/// top of it.
-///
-/// Construction is intentionally unchecked; all invariants (non-negative size,
-/// structurally valid path, non-empty content hash) are enforced by
-/// `build_manifest`, which reports failures as `InventoryError`.
 #derive(Eq, Debug)
 pub struct RawFileEntry {
   path : String
@@ -21,8 +11,6 @@ pub struct RawFileEntry {
 }
 
 ///|
-/// Build a raw file entry from upstream metadata. No validation happens here;
-/// see the type documentation for where invariants are enforced.
 pub fn RawFileEntry::make(
   path : String,
   size : Int32,
@@ -44,15 +32,6 @@ pub fn RawFileEntry::make(
 }
 
 ///|
-/// The full input of one inventory run: identity fields plus the raw file list.
-///
-/// Identity fields (`snapshot_id`, `policy_hash`, `manifest_hash`, `commit`,
-/// `source_kind`, `subdir`) are produced upstream; this package validates their
-/// non-emptiness and cross-field invariants through `@model.Snapshot::make` but
-/// never computes them (no cryptographic hashing here).
-///
-/// Construction is intentionally unchecked; `build_manifest` is the validating
-/// entry point.
 #derive(Eq, Debug)
 pub struct InventoryInput {
   snapshot_id : String
@@ -65,8 +44,6 @@ pub struct InventoryInput {
 }
 
 ///|
-/// Build an inventory input. The file array is copied, so later mutation of the
-/// caller's array cannot change the input.
 pub fn InventoryInput::make(
   snapshot_id : String,
   commit : String?,
@@ -88,8 +65,6 @@ pub fn InventoryInput::make(
 }
 
 ///|
-/// The successful result of `build_manifest`: the assembled snapshot plus
-/// counts of eligible and skipped entries.
 #derive(Eq, Debug)
 pub struct ManifestResult {
   snapshot : @model.Snapshot
@@ -98,19 +73,16 @@ pub struct ManifestResult {
 }
 
 ///|
-/// The assembled, validated snapshot.
 pub fn ManifestResult::snapshot(self : ManifestResult) -> @model.Snapshot {
   self.snapshot
 }
 
 ///|
-/// Number of entries eligible for indexing.
 pub fn ManifestResult::eligible_count(self : ManifestResult) -> Int32 {
   self.eligible_count
 }
 
 ///|
-/// Number of entries recorded but excluded, each with a non-empty skip reason.
 pub fn ManifestResult::skipped_count(self : ManifestResult) -> Int32 {
   self.skipped_count
 }

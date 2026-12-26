@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the page output protocol selection (L2-1).
-
 ///|
 test "output format parse, spelling and protocol version are explicit" {
   let json = match @document.OutputFormat::parse("json") {

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the reporting-owned validation summary.
-
 ///|
 test "validation category and severity use canonical spellings" {
   assert_eq(@reporting.ValidationCategory::References.to_string(), "references")

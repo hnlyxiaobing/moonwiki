@@ -1,6 +1,3 @@
-// Blackbox L0 tests for BM25 index construction and scoring (segment 2 of
-// core:retrieval, frozen as core:retrieval@v1).
-
 ///|
 test "bm25 params default values are explicit" {
   let params = @retrieval.Bm25Params::default()
@@ -437,9 +434,6 @@ test "search result chunks keep schema v1 identities" {
 }
 
 ///|
-/// ADR-019 Q1: `search_allowed` restricted to an allow-list must return the
-/// exact same chunks, scores and order as `search` filtered to that set (the
-/// corpus statistics remain full-index ones).
 test "search_allowed equals search restricted to the allow-list" {
   let index = @retrieval.build_index(
     [
@@ -476,11 +470,9 @@ test "search_allowed equals search restricted to the allow-list" {
     )
     i = i + 1
   }
-  // `limit` truncates exactly like `search`.
   let limited = @retrieval.search_allowed(index, tokens, allowed, 1)
   assert_eq(limited.length(), 1)
   assert_eq(limited[0].chunk().id(), scoped[0].chunk().id())
-  // Unknown and duplicate allowed ids are ignored without panicking.
   let ghosts = @retrieval.search_allowed(
     index,
     tokens,
@@ -488,17 +480,14 @@ test "search_allowed equals search restricted to the allow-list" {
     10,
   )
   assert_eq(ghosts.length(), 0)
-  // Empty allowed list, empty query and invalid limits are all empty.
   assert_eq(@retrieval.search_allowed(index, tokens, [], 10).length(), 0)
   assert_eq(@retrieval.search_allowed(index, [], allowed, 10).length(), 0)
   assert_eq(@retrieval.search_allowed(index, tokens, allowed, 0).length(), 0)
   assert_eq(@retrieval.search_allowed(index, tokens, allowed, -1).length(), 0)
-  // No matching term in the allow-list yields an empty result.
   assert_eq(
     @retrieval.search_allowed(index, fixture_tokens("zulu"), allowed, 10).length(),
     0,
   )
-  // Determinism: repeated calls are equal.
   let again = @retrieval.search_allowed(index, tokens, allowed, 10)
   assert_true(again == scoped, msg="deterministic")
 }
@@ -513,7 +502,6 @@ test "search_weighted path profile matches a chunk path absent from its text" {
     @retrieval.Bm25Params::default(),
   )
   let tokens = fixture_tokens("parser")
-  // Plain text-only BM25 cannot see the path.
   assert_eq(@retrieval.search(index, tokens, 10).length(), 0)
   let weighted = @retrieval.search_weighted(
     index,
@@ -524,7 +512,6 @@ test "search_weighted path profile matches a chunk path absent from its text" {
   assert_eq(weighted.length(), 1)
   assert_eq(weighted[0].chunk().path(), "src/core/parser.mbt")
   assert_true(weighted[0].score() > 0.0, msg="path-only hit has positive score")
-  // The baseline weights reproduce plain search exactly.
   let baseline = @retrieval.search_weighted(
     index,
     tokens,
@@ -556,8 +543,6 @@ test "search_weighted discounts test paths unless the query asks for tests" {
   )
   assert_eq(weighted.length(), 2)
   assert_eq(weighted[0].chunk().path(), "src/core/widget.mbt")
-  // Explicit test intent disables the prior; the test chunk's term frequency
-  // then wins again.
   let test_intent = @retrieval.search_weighted(
     index,
     fixture_tokens("needle test"),
@@ -592,7 +577,6 @@ test "search_weighted baseline profile equals historical search scores" {
     assert_eq(plain[i].score(), baseline[i].score())
     i = i + 1
   }
-  // The empty/limit contract is shared with plain search.
   let path_code = @retrieval.Bm25SearchWeights::path_code()
   assert_eq(@retrieval.search_weighted(index, [], 10, path_code).length(), 0)
   assert_eq(@retrieval.search_weighted(index, tokens, 0, path_code).length(), 0)

@@ -1,24 +1,17 @@
 ///|
-/// One dependency reference extracted from a manifest.
 priv enum DepRef {
-  /// A registry or workspace dependency addressed by package name.
   ByName(String)
-  /// A local dependency addressed by a relative path.
   ByRelative(String)
-  /// A `moon.pkg` import addressed by its module-qualified package identity.
   MoonImport(String)
 }
 
 ///|
-/// Creation dialect for JSON-style dependency blocks.
 priv enum JsonDialect {
   NpmDialect
   ComposerDialect
 }
 
 ///|
-/// References extracted from one manifest plus the count of entries that are
-/// unambiguously external (Maven `<dependency>` elements, git gems, ...).
 priv struct DepParse {
   refs : Array[DepRef]
   externals : Int32
@@ -26,27 +19,20 @@ priv struct DepParse {
 }
 
 ///|
-/// Internal package name used for name-based dependency matching.
 priv struct NameEntry {
   name : String
   root : String
 }
 
 ///|
-/// Outcome of resolving one dependency reference.
 priv enum DepOutcome {
-  /// Resolved to another recognised package root.
   Target(String)
-  /// Resolved to the depending package itself; dropped without a warning.
   SelfRef
-  /// Not part of this snapshot (registry/version dependency).
   External
-  /// Looked local but did not resolve to a recognised package.
   Unresolved
 }
 
 ///|
-/// Whether a trimmed line opens a JSON dependency block for the dialect.
 fn is_json_dep_header(dialect : JsonDialect, line : String) -> Bool {
   match dialect {
     NpmDialect =>
@@ -60,7 +46,6 @@ fn is_json_dep_header(dialect : JsonDialect, line : String) -> Bool {
 }
 
 ///|
-/// Extract `"name": "value"` from one trimmed JSON line.
 fn quoted_pair(line : String) -> (String, String)? {
   let n = line.length()
   let mut i = 0
@@ -108,8 +93,6 @@ fn quoted_pair(line : String) -> (String, String)? {
 }
 
 ///|
-/// Classify a JSON dependency value: `file:` / `link:` / relative paths become
-/// local references, everything else is matched by package name.
 fn json_dependency_ref(name : String, value : String) -> DepRef {
   if value.has_prefix("file:") {
     ByRelative(value[5:].to_owned())
@@ -123,7 +106,6 @@ fn json_dependency_ref(name : String, value : String) -> DepRef {
 }
 
 ///|
-/// Parse a JSON manifest dependency block (npm package.json or composer.json).
 fn parse_json_dependencies(text : String, dialect : JsonDialect) -> DepParse {
   let refs : Array[DepRef] = []
   let mut in_deps = false
@@ -156,7 +138,6 @@ fn parse_json_dependencies(text : String, dialect : JsonDialect) -> DepParse {
 }
 
 ///|
-/// Parse the `name` part of a TOML `key = value` line; `None` when malformed.
 fn toml_key(line : String) -> String? {
   let idx = find_char(line, '=')
   if idx <= 0 {
@@ -171,9 +152,6 @@ fn toml_key(line : String) -> String? {
 }
 
 ///|
-/// Parse Cargo dependency tables (`[dependencies]` and its workspace/target
-/// variants). `path` values become local references, `workspace` and version
-/// entries are matched by name.
 fn parse_cargo_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   let mut section = ""
@@ -209,7 +187,6 @@ fn parse_cargo_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Parse one `replace` directive body (`old => new` / `old => ../path`).
 fn parse_go_replace(refs : Array[DepRef], body : String) -> Unit {
   let arrow = find_substring(body, "=>")
   if arrow < 0 {
@@ -230,8 +207,6 @@ fn parse_go_replace(refs : Array[DepRef], body : String) -> Unit {
 }
 
 ///|
-/// Parse `go.mod`: `require` entries are matched by module name, `replace`
-/// directives with local paths become local references.
 fn parse_go_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   let mut in_require = false
@@ -274,9 +249,6 @@ fn parse_go_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Parse `pyproject.toml` path dependencies. Only references that name a
-/// relative path are used; registry requirements stay external and are not
-/// counted individually.
 fn parse_pyproject_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   for line in text.split("\n") {
@@ -302,8 +274,6 @@ fn parse_pyproject_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Parse `pom.xml`: `<module>` entries become local references and each
-/// `<dependency>` element counts as one external dependency.
 fn parse_maven_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   let mut externals : Int32 = 0
@@ -326,7 +296,6 @@ fn parse_maven_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Parse `*.csproj` `ProjectReference Include="..."` entries.
 fn parse_csproj_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   for line in text.split("\n") {
@@ -342,8 +311,6 @@ fn parse_csproj_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Parse `Gemfile`: `gem ... path:` entries are local, git-backed gems are
-/// external, everything else is matched by gem name.
 fn parse_gemfile_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   let mut externals : Int32 = 0
@@ -370,7 +337,6 @@ fn parse_gemfile_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// The dependency name of a `{:name, ...}` Elixir tuple line, or `None`.
 fn mix_dependency_name(line : String) -> String? {
   let colon = find_char(line, ':')
   if colon < 0 {
@@ -392,8 +358,6 @@ fn mix_dependency_name(line : String) -> String? {
 }
 
 ///|
-/// Parse `mix.exs` dependency tuples: `path:` entries are local, other tuples
-/// are matched by package name.
 fn parse_mix_dependencies(text : String) -> DepParse {
   let refs : Array[DepRef] = []
   let mut externals : Int32 = 0
@@ -415,7 +379,6 @@ fn parse_mix_dependencies(text : String) -> DepParse {
 }
 
 ///|
-/// Token emitted by the `moon.pkg` scanner (comments and whitespace skipped).
 priv enum MoonPkgToken {
   MoonWord(String)
   MoonString(String)
@@ -426,7 +389,6 @@ priv enum MoonPkgToken {
 }
 
 ///|
-/// Keep the first malformed-syntax reason.
 fn first_problem(current : String?, reason : String) -> String? {
   match current {
     Some(_) => current
@@ -435,7 +397,6 @@ fn first_problem(current : String?, reason : String) -> String? {
 }
 
 ///|
-/// Whether a `moon.pkg` token is a bare word.
 fn moon_token_is_word(token : MoonPkgToken) -> Bool {
   match token {
     MoonWord(_) => true
@@ -444,8 +405,6 @@ fn moon_token_is_word(token : MoonPkgToken) -> Bool {
 }
 
 ///|
-/// Tokenize a `moon.pkg` file, skipping `//` and `/* ... */` comments.
-/// Returns the tokens plus the first lexical problem, if any.
 fn tokenize_moon_pkg(text : String) -> (Array[MoonPkgToken], String?) {
   let tokens : Array[MoonPkgToken] = []
   let n = text.length()
@@ -564,10 +523,6 @@ fn tokenize_moon_pkg(text : String) -> (Array[MoonPkgToken], String?) {
 }
 
 ///|
-/// Parse `moon.pkg` import blocks: `import { "module/pkg/path" @alias, ... }`.
-/// Test/wbtest conditional blocks (`... for "test"` / `for "wbtest"`) do not
-/// create runtime package dependencies. A malformed file produces an explicit
-/// warning reason rather than a silent empty dependency set.
 fn parse_moon_pkg_imports(text : String) -> DepParse {
   let (tokens, token_problem) = tokenize_moon_pkg(text)
   let refs : Array[DepRef] = []
@@ -686,10 +641,6 @@ fn parse_moon_pkg_imports(text : String) -> DepParse {
 }
 
 ///|
-/// Dispatch dependency extraction by manifest dialect.
-///
-/// Gradle reads its module list from `settings.gradle`, which is not a
-/// recognised manifest, so no edges are extracted for that dialect.
 fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
   match kind {
     Npm => parse_json_dependencies(text, NpmDialect)
@@ -724,7 +675,6 @@ fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
 }
 
 ///|
-/// Read a TOML value from a specific `[section]`.
 fn toml_section_value(text : String, header : String, key : String) -> String? {
   let mut section = ""
   for line in text.split("\n") {
@@ -749,7 +699,6 @@ fn toml_section_value(text : String, header : String, key : String) -> String? {
 }
 
 ///|
-/// Read a TOML value from any section (`name = "..."`).
 fn toml_flat_value(text : String, key : String) -> String? {
   for line in text.split("\n") {
     let trimmed = line.trim().to_owned()
@@ -769,7 +718,6 @@ fn toml_flat_value(text : String, key : String) -> String? {
 }
 
 ///|
-/// The `module` declaration of a `go.mod`, or `None`.
 fn go_module_name(text : String) -> String? {
   for line in text.split("\n") {
     let trimmed = line.trim().to_owned()
@@ -784,7 +732,6 @@ fn go_module_name(text : String) -> String? {
 }
 
 ///|
-/// Extract the declared package name of a manifest when the dialect has one.
 fn manifest_name(kind : ManifestKind, text : String) -> String? {
   match kind {
     Npm => json_string_field(text, "name")
@@ -807,7 +754,6 @@ fn manifest_name(kind : ManifestKind, text : String) -> String? {
 }
 
 ///|
-/// Look up manifest text by exact path.
 fn find_manifest_text(
   texts : ArrayView[ManifestText],
   path : String,
@@ -821,7 +767,6 @@ fn find_manifest_text(
 }
 
 ///|
-/// Whether a name is already present in the map.
 fn has_name(names : Array[NameEntry], name : String) -> Bool {
   for entry in names {
     if entry.name == name {
@@ -832,7 +777,6 @@ fn has_name(names : Array[NameEntry], name : String) -> Bool {
 }
 
 ///|
-/// Look up an internal package root by declared name.
 fn find_name(names : Array[NameEntry], name : String) -> String? {
   for entry in names {
     if entry.name == name {
@@ -843,9 +787,6 @@ fn find_name(names : Array[NameEntry], name : String) -> String? {
 }
 
 ///|
-/// Build the name-to-root map from recognised packages in deterministic order.
-/// The first package in path order wins when two manifests declare the same
-/// name.
 fn build_name_map(
   candidates : Array[Candidate],
   nodes : Array[PackageNode],
@@ -888,10 +829,6 @@ fn build_name_map(
 }
 
 ///|
-/// Find the recognised package root that owns a resolved path.
-///
-/// Exact matches win; otherwise the longest package root containing the path
-/// (a file or deeper directory inside a package) is selected.
 fn match_package(candidate : String, roots : Array[String]) -> String? {
   let mut best : String? = None
   for root in roots {
@@ -914,7 +851,6 @@ fn match_package(candidate : String, roots : Array[String]) -> String? {
 }
 
 ///|
-/// Resolve one dependency reference against the packages of this snapshot.
 fn resolve_dep(
   from_root : String,
   reference : DepRef,
@@ -959,7 +895,6 @@ fn resolve_dep(
 }
 
 ///|
-/// Append an edge unless the same `(from, to)` pair already exists.
 fn push_edge(
   edges : Array[DependencyEdge],
   from : PackagePath,
@@ -974,7 +909,6 @@ fn push_edge(
 }
 
 ///|
-/// Build sorted dependency edges and warnings for all recognised packages.
 fn build_edges(
   candidates : Array[Candidate],
   nodes : Array[PackageNode],

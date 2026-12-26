@@ -1,15 +1,4 @@
-// Internal strict JSON reader for the page IR.
-//
-// This is deliberately hand-written instead of delegating to a permissive
-// decoder: the page IR contract (architecture §5.3) requires rejecting
-// duplicate object keys, unknown fields and out-of-range values, and requires
-// a diagnostic failure rather than a best-effort recovery. The parser accepts
-// exactly RFC 8259 JSON, preserves object key insertion order, and never uses
-// regular expressions to "rescue" malformed content.
-
 ///|
-/// A parsed JSON value. Numbers keep their raw token so integer-only fields can
-/// reject fractions and exponents instead of silently truncating them.
 priv enum JsonValue {
   JNull
   JBool(Bool)
@@ -20,7 +9,6 @@ priv enum JsonValue {
 }
 
 ///|
-/// A short JSON type name used in diagnostics.
 fn JsonValue::kind_name(self : JsonValue) -> String {
   match self {
     JNull => "null"
@@ -33,17 +21,12 @@ fn JsonValue::kind_name(self : JsonValue) -> String {
 }
 
 ///|
-/// Byte-oriented cursor over the input string.
-///
-/// MoonBit `String` indices are UTF-16 code units; all offsets reported in
-/// diagnostics are therefore code-unit offsets.
 priv struct JsonParser {
   text : String
   mut pos : Int32
 }
 
 ///|
-/// Return the current code unit, or `None` at end of input.
 fn JsonParser::peek(self : JsonParser) -> UInt16? {
   if self.pos < self.text.length() {
     Some(self.text.at(self.pos))
@@ -53,13 +36,11 @@ fn JsonParser::peek(self : JsonParser) -> UInt16? {
 }
 
 ///|
-/// Format a syntax diagnostic with the current offset.
 fn JsonParser::syntax(self : JsonParser, detail : String) -> DocumentError {
   JsonSyntax(detail + " at offset " + self.pos.to_string())
 }
 
 ///|
-/// Skip JSON whitespace (`space`, `tab`, `LF`, `CR`).
 fn JsonParser::skip_whitespace(self : JsonParser) -> Unit {
   let mut running = true
   while running {
@@ -78,13 +59,11 @@ fn JsonParser::skip_whitespace(self : JsonParser) -> Unit {
 }
 
 ///|
-/// True when `code` is an ASCII decimal digit.
 fn is_digit_code(code : Int32) -> Bool {
   code >= 48 && code <= 57
 }
 
 ///|
-/// True when `code` is an ASCII hex digit; returns the digit value or `-1`.
 fn hex_value(code : Int32) -> Int32 {
   if code >= 48 && code <= 57 {
     code - 48
@@ -98,21 +77,9 @@ fn hex_value(code : Int32) -> Int32 {
 }
 
 ///|
-/// Maximum JSON container nesting depth accepted by the reader.
-///
-/// The limit bounds recursion so adversarial input can never exhaust the
-/// process stack (G3 finding: unbounded recursion overflowed at ~8000 nested
-/// containers in a debug build). 64 is far above the page IR's real shape
-/// (root object -> blocks array -> block object -> evidence id strings).
-/// Exactly 64 containers are accepted; opening the 65th fails.
 let max_json_nesting_depth : Int32 = 64
 
 ///|
-/// Parse one JSON value starting at the cursor.
-///
-/// `depth` is the number of containers already open. The limit is enforced
-/// when a container is opened (not for scalar children), so a document with
-/// exactly 64 nested containers still parses while the 65th is rejected.
 fn JsonParser::parse_value(
   self : JsonParser,
   depth : Int32,
@@ -122,25 +89,19 @@ fn JsonParser::parse_value(
     Some(c) => {
       let code = c.to_int()
       if code == 123 {
-        // '{'
         self.parse_object(depth)
       } else if code == 91 {
-        // '['
         self.parse_array(depth)
       } else if code == 34 {
-        // '"'
         match self.parse_string() {
           Ok(s) => Ok(JString(s))
           Err(e) => Err(e)
         }
       } else if code == 116 {
-        // 't'
         self.parse_literal("true", JBool(true))
       } else if code == 102 {
-        // 'f'
         self.parse_literal("false", JBool(false))
       } else if code == 110 {
-        // 'n'
         self.parse_literal("null", JNull)
       } else if code == 45 || is_digit_code(code) {
         self.parse_number()
@@ -152,7 +113,6 @@ fn JsonParser::parse_value(
 }
 
 ///|
-/// Parse a JSON literal keyword and advance past it.
 fn JsonParser::parse_literal(
   self : JsonParser,
   word : String,
@@ -171,7 +131,6 @@ fn JsonParser::parse_literal(
 }
 
 ///|
-/// Parse a JSON number and keep its exact source token.
 fn JsonParser::parse_number(
   self : JsonParser,
 ) -> Result[JsonValue, DocumentError] {
@@ -186,7 +145,6 @@ fn JsonParser::parse_number(
     Some(c) => {
       let code = c.to_int()
       if code == 48 {
-        // A leading zero must stand alone; `01` is not valid JSON.
         self.pos = self.pos + 1
       } else if is_digit_code(code) {
         while self.peek() != None &&
@@ -201,14 +159,12 @@ fn JsonParser::parse_number(
   if self.pos == int_start {
     return Err(self.syntax("expected a digit"))
   }
-  // Reject `01`-style leading zeros.
   if self.pos - int_start > 1 && self.text.at(int_start).to_int() == 48 {
     return Err(self.syntax("leading zero in number"))
   }
   match self.peek() {
     Some(c) =>
       if c.to_int() == 46 {
-        // '.'
         self.pos = self.pos + 1
         let frac_start = self.pos
         while self.peek() != None &&
@@ -225,7 +181,6 @@ fn JsonParser::parse_number(
     Some(c) => {
       let code = c.to_int()
       if code == 101 || code == 69 {
-        // 'e' / 'E'
         self.pos = self.pos + 1
         match self.peek() {
           Some(sign) =>
@@ -250,9 +205,7 @@ fn JsonParser::parse_number(
 }
 
 ///|
-/// Parse a JSON string, decoding the standard escape sequences.
 fn JsonParser::parse_string(self : JsonParser) -> Result[String, DocumentError] {
-  // Caller guarantees the cursor is on the opening quote.
   self.pos = self.pos + 1
   let mut out = ""
   let mut segment_start = self.pos
@@ -263,12 +216,10 @@ fn JsonParser::parse_string(self : JsonParser) -> Result[String, DocumentError] 
     }
     let code = self.text.at(self.pos).to_int()
     if code == 34 {
-      // closing quote
       out = out + self.text[segment_start:self.pos].to_owned()
       self.pos = self.pos + 1
       running = false
     } else if code == 92 {
-      // backslash
       out = out + self.text[segment_start:self.pos].to_owned()
       self.pos = self.pos + 1
       match self.parse_escape() {
@@ -288,7 +239,6 @@ fn JsonParser::parse_string(self : JsonParser) -> Result[String, DocumentError] 
 }
 
 ///|
-/// Decode one escape sequence; the cursor is just past the backslash.
 fn JsonParser::parse_escape(self : JsonParser) -> Result[String, DocumentError] {
   match self.peek() {
     None => Err(self.syntax("unterminated escape"))
@@ -321,7 +271,6 @@ fn JsonParser::parse_escape(self : JsonParser) -> Result[String, DocumentError] 
 }
 
 ///|
-/// Decode a `\uXXXX` escape (including a surrogate pair) into one character.
 fn JsonParser::parse_unicode_escape(
   self : JsonParser,
 ) -> Result[String, DocumentError] {
@@ -330,7 +279,6 @@ fn JsonParser::parse_unicode_escape(
     Err(e) => return Err(e)
   }
   if first >= 0xD800 && first <= 0xDBFF {
-    // High surrogate: a low surrogate must follow in a second `\u` escape.
     if self.pos + 1 < self.text.length() &&
       self.text.at(self.pos).to_int() == 92 &&
       self.text.at(self.pos + 1).to_int() == 117 {
@@ -361,7 +309,6 @@ fn JsonParser::parse_unicode_escape(
 }
 
 ///|
-/// Read exactly four hex digits as a UTF-16 code unit.
 fn JsonParser::parse_hex4(self : JsonParser) -> Result[Int32, DocumentError] {
   let mut value = 0
   let mut i = 0
@@ -383,7 +330,6 @@ fn JsonParser::parse_hex4(self : JsonParser) -> Result[Int32, DocumentError] {
 }
 
 ///|
-/// Parse a JSON array. `depth` counts the containers already open.
 fn JsonParser::parse_array(
   self : JsonParser,
   depth : Int32,
@@ -418,10 +364,8 @@ fn JsonParser::parse_array(
       Some(c) => {
         let code = c.to_int()
         if code == 44 {
-          // ','
           self.pos = self.pos + 1
         } else if code == 93 {
-          // ']'
           self.pos = self.pos + 1
           running = false
         } else {
@@ -434,8 +378,6 @@ fn JsonParser::parse_array(
 }
 
 ///|
-/// Parse a JSON object, rejecting duplicate keys. `depth` counts the containers
-/// already open.
 fn JsonParser::parse_object(
   self : JsonParser,
   depth : Int32,
@@ -496,10 +438,8 @@ fn JsonParser::parse_object(
       Some(c) => {
         let code = c.to_int()
         if code == 44 {
-          // ','
           self.pos = self.pos + 1
         } else if code == 125 {
-          // '}'
           self.pos = self.pos + 1
           running = false
         } else {
@@ -512,7 +452,6 @@ fn JsonParser::parse_object(
 }
 
 ///|
-/// Parse a complete JSON document. Trailing non-whitespace input is rejected.
 fn parse_json_strict(text : String) -> Result[JsonValue, DocumentError] {
   let parser = JsonParser::{ text, pos: 0, }
   parser.skip_whitespace()

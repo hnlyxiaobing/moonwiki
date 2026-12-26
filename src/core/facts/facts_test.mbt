@@ -1,7 +1,4 @@
-// Blackbox L0 tests for PageFacts (ADR-033 Phase 2).
-
 ///|
-/// Build one evidence item fixture.
 fn ft_item(
   id : String,
   path : String,
@@ -34,7 +31,6 @@ fn ft_item(
 }
 
 ///|
-/// Build one coverage evidence item fixture.
 fn ft_coverage_item(id : String, text : String) -> @context.EvidenceItem {
   let meta : Array[String] = ["kind=coverage"]
   match
@@ -52,7 +48,6 @@ fn ft_coverage_item(id : String, text : String) -> @context.EvidenceItem {
 }
 
 ///|
-/// Build one snapshot fixture with the supplied paths.
 fn ft_snapshot(paths : Array[String]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   let mut i = 0
@@ -94,7 +89,6 @@ fn ft_snapshot(paths : Array[String]) -> @model.Snapshot {
 }
 
 ///|
-/// Build one manifest text fixture.
 fn ft_manifest(path : String, text : String) -> @graph.ManifestText {
   let repo_path = match @model.RepoPath::parse(path) {
     Ok(p) => p
@@ -104,7 +98,6 @@ fn ft_manifest(path : String, text : String) -> @graph.ManifestText {
 }
 
 ///|
-/// Build a package graph fixture.
 fn ft_graph(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],
@@ -117,7 +110,6 @@ fn ft_graph(
 }
 
 ///|
-/// Whether `ids` contains `id`.
 fn ft_has(ids : Array[String], id : String) -> Bool {
   let mut i = 0
   while i < ids.length() {
@@ -130,7 +122,6 @@ fn ft_has(ids : Array[String], id : String) -> Bool {
 }
 
 ///|
-/// Whether any fact record references `id`.
 fn ft_facts_reference(facts : @facts.PageFacts, id : String) -> Bool {
   if ft_has(facts.package_evidence_ids, id) {
     return true
@@ -220,7 +211,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
       graph,
     ),
   )
-  // Sanitization: the private-key item is dropped, the access token redacted.
   assert_true(
     facts.dropped_sensitive_items == 1,
     msg="private key item dropped",
@@ -253,7 +243,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
     }
   }
   assert_true(token_redacted, msg="api_token config fact present")
-  // MoonBit symbols and signatures with repository line offsets.
   let mut demo_add : @facts.FactSymbol? = None
   let mut test_sym : @facts.FactSymbol? = None
   for s in facts.symbols {
@@ -283,7 +272,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
   }
   assert_true(facts.tests.length() == 1, msg="one test fact")
   assert_true(facts.tests[0].name == "demo add works", msg=facts.tests[0].name)
-  // Import dependency fact with repository line offset.
   let mut import_seen = false
   for d in facts.dependencies {
     if d.specifier == "demo/beta" && d.kind == "import" {
@@ -296,7 +284,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
     }
   }
   assert_true(import_seen, msg="import dependency fact present")
-  // Config keys/default marker.
   let mut default_seen = false
   let mut max_seen = false
   for c in facts.config_keys {
@@ -310,14 +297,11 @@ test "page facts bind sanitized evidence and extract symbols imports config test
     }
   }
   assert_true(default_seen && max_seen, msg="config keys extracted")
-  // Coverage fact.
   assert_true(facts.coverage.length() == 1, msg="coverage fact present")
   assert_true(
     facts.coverage[0].evidence_ids[0] == "coverage#1",
     msg="coverage evidence bound",
   )
-  // ADR-042/048: Go gained a real symbol parser, so PageFacts reports it as
-  // supported with exact bound symbols instead of a capability miss.
   assert_true(
     !ft_has(facts.unsupported_languages, "go"),
     msg="go not an unsupported language",
@@ -347,7 +331,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
     }
   }
   assert_true(go_main_found, msg="go main symbol extracted")
-  // Every fact evidence id exists in the clean evidence set.
   let valid_ids : Array[String] = [
     "packages/alpha/src/lib.mbt#L10-L30", "packages/alpha/src/lib_test.mbt#L1-L4",
     "packages/alpha/config.toml#L1-L4", "packages/alpha/src/main.go#L1-L3", "coverage#1",
@@ -358,7 +341,6 @@ test "page facts bind sanitized evidence and extract symbols imports config test
   for e in facts.excerpts {
     assert_true(ft_has(valid_ids, e.evidence_id), msg=e.evidence_id)
   }
-  // Package fact from the graph binds evidence under the package root.
   match facts.package_fact {
     Some(pkg) => {
       assert_true(pkg.root == "packages/alpha", msg=pkg.root)
@@ -398,9 +380,6 @@ test "unsupported languages degrade to generic facts without symbols" {
       graph,
     ),
   )
-  // ADR-051 contract upgrade: Go and Python both extract real symbols with
-  // exact coordinates; `c` alone remains unsupported (stronger than the old
-  // Go-only expectation, no fabricated symbols for c or markdown).
   assert_true(facts.symbols.length() == 2, msg="go main + python run_tool")
   let mut found_go = false
   let mut found_py = false
@@ -442,8 +421,6 @@ test "unsupported languages degrade to generic facts without symbols" {
     !ft_has(facts.unsupported_languages, "markdown"),
     msg="docs are not parser capability misses",
   )
-  // Compiled page states only the remaining `c` capability gap honestly and
-  // includes both parsed symbols.
   let compiled = match
     @facts.compile_deterministic_page(
       @facts.DeterministicInput::make(facts, "zh"),

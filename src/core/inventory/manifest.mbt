@@ -1,28 +1,4 @@
 ///|
-/// Build a deterministic, explainable manifest from raw upstream metadata.
-///
-/// The pipeline is fixed and documented so the same policy and input always
-/// produce the same output:
-/// 1. reject negative sizes;
-/// 2. parse every path with `RepoPath` and reject write-out hazards
-///    (`check_path_safety`: reserved names, trailing space/dot);
-/// 3. enforce the repository-wide policy caps over **all** reported files:
-///    file count, then summed bytes;
-/// 4. reject case-insensitive path collisions;
-/// 5. deduplicate exact paths (identical metadata collapses to one entry;
-///    conflicting metadata is an error);
-/// 6. classify each remaining entry with a fixed skip-reason priority:
-///    sensitive path, binary, build artifact, dependency directory, lock file,
-///    archive, media, exclude glob, include whitelist;
-/// 7. enforce the per-file read cap (`max_file_bytes`) only on entries that
-///    classification kept eligible: skipped or excluded files are never read,
-///    so their size cannot reject the whole repository (ADR-025);
-/// 8. sort by `RepoPath::compare` and assemble a `Snapshot` via
-///    `@model.Snapshot::make`.
-///
-/// Filtered entries are still recorded with `eligible = false` and a non-empty
-/// `skip_reason`, so no file is silently dropped. Eligible entries never carry
-/// a skip reason; both invariants are enforced by `FileEntry::make`.
 pub fn build_manifest(
   policy : InventoryPolicy,
   input : InventoryInput,
@@ -80,9 +56,6 @@ pub fn build_manifest(
   let mut eligible_count = 0
   for item in unique {
     let (eligible, reason, sensitivity) = classify(policy, item.0, item.1)
-    // ADR-025: `max_file_bytes` is a read cap, not a repository guard. Skipped
-    // or excluded files are never read, so only eligible entries are bounded;
-    // the sorted unique order keeps the first offending path deterministic.
     if eligible && item.1.size > policy.max_file_bytes {
       return Err(
         FileTooLarge(item.0.to_string(), item.1.size, policy.max_file_bytes),
@@ -128,9 +101,6 @@ pub fn build_manifest(
 }
 
 ///|
-/// Whether two raw entries for the same path carry identical metadata. A path
-/// repeated with different metadata is ambiguous and rejected, never silently
-/// collapsed.
 fn same_metadata(a : RawFileEntry, b : RawFileEntry) -> Bool {
   a.size == b.size &&
   a.language == b.language &&
@@ -141,7 +111,6 @@ fn same_metadata(a : RawFileEntry, b : RawFileEntry) -> Bool {
 }
 
 ///|
-/// Apply the fixed skip-reason priority and derive the sensitivity class.
 fn classify(
   policy : InventoryPolicy,
   path : @model.RepoPath,
@@ -180,7 +149,6 @@ fn classify(
 }
 
 ///|
-/// Whether any glob in `patterns` matches `path`.
 fn matches_any(patterns : Array[String], path : String) -> Bool {
   for pattern in patterns {
     if matches_glob(pattern, path) {
@@ -191,7 +159,6 @@ fn matches_any(patterns : Array[String], path : String) -> Bool {
 }
 
 ///|
-/// Lowercased path segments, used for name-based skip classification.
 fn segments_lower(path : String) -> Array[String] {
   let out : Array[String] = []
   for segment in path.split("/") {
@@ -201,7 +168,6 @@ fn segments_lower(path : String) -> Array[String] {
 }
 
 ///|
-/// Lowercased final path segment (the file name).
 fn file_name_lower(path : String) -> String {
   match path.rev_find("/") {
     Some(i) => path[i + 1:].to_owned().to_lower()
@@ -210,7 +176,6 @@ fn file_name_lower(path : String) -> String {
 }
 
 ///|
-/// Build artifacts: output directories and compiled object/library suffixes.
 fn is_build_artifact(path : String) -> Bool {
   for segment in segments_lower(path) {
     if is_build_dir_name(segment) {
@@ -237,7 +202,6 @@ fn is_build_artifact(path : String) -> Bool {
 }
 
 ///|
-/// Directory names that are build output, never source.
 fn is_build_dir_name(segment : String) -> Bool {
   match segment {
     "build"
@@ -256,7 +220,6 @@ fn is_build_dir_name(segment : String) -> Bool {
 }
 
 ///|
-/// Whether the path lies inside a dependency directory (any segment).
 fn is_in_dependency_dir(path : String) -> Bool {
   for segment in segments_lower(path) {
     match segment {
@@ -278,7 +241,6 @@ fn is_in_dependency_dir(path : String) -> Bool {
 }
 
 ///|
-/// Dependency lock files, matched by final file name.
 fn is_lock_file(path : String) -> Bool {
   let name = file_name_lower(path)
   name.has_suffix(".lock") ||
@@ -289,7 +251,6 @@ fn is_lock_file(path : String) -> Bool {
 }
 
 ///|
-/// Archive containers, matched by extension.
 fn is_archive(path : String) -> Bool {
   let name = file_name_lower(path)
   name.has_suffix(".zip") ||
@@ -309,7 +270,6 @@ fn is_archive(path : String) -> Bool {
 }
 
 ///|
-/// Media files, matched by extension.
 fn is_media(path : String) -> Bool {
   let name = file_name_lower(path)
   name.has_suffix(".png") ||

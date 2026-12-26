@@ -1,5 +1,3 @@
-// Blackbox L0 tests for core:inventory@v1 policy values.
-
 ///|
 test "policy make accepts the default-safe limits" {
   let policy = match

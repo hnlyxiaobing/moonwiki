@@ -1,22 +1,4 @@
 ///|
-/// Write-out path safety rules for inventory paths (architecture §5.1 / §9.3).
-///
-/// `RepoPath::parse` already rejects structural hazards (absolute paths, drive
-/// letters, backslashes, NUL bytes, `.` / `..` / empty segments). This second
-/// pass rejects the target-filesystem hazards that would make a write-out
-/// collide or silently change name:
-/// - Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9),
-///   including forms carrying an extension such as `con.txt`;
-/// - segments ending in a space or a dot (Windows strips them);
-/// - case-insensitive collisions between two distinct paths.
-///
-/// Unicode normalization (NFC/NFD) collisions are **not** detected: the
-/// standard library surface available to this package exposes no Unicode
-/// normalization, so that class of conflict is recorded as `unverified` and
-/// left to the platform write-out layer (architecture §9.3).
-///
-/// All checks are pure and deterministic and never touch the filesystem.
-/// `path` is expected to be a structurally valid `RepoPath` string.
 pub fn check_path_safety(path : String) -> Result[Unit, InventoryError] {
   for segment_view in path.split("/") {
     let segment : String = segment_view.to_owned()
@@ -35,11 +17,6 @@ pub fn check_path_safety(path : String) -> Result[Unit, InventoryError] {
 }
 
 ///|
-/// Whether a single path segment is a Windows reserved device name.
-///
-/// The comparison is case-insensitive and uses the part before the first dot,
-/// so `CON`, `con`, `Con.txt` and `NUL.tar.gz` are reserved while `console` is
-/// not. Only the classic short names COM1-9 / LPT1-9 are covered.
 pub fn is_windows_reserved_name(segment : String) -> Bool {
   let base = match segment.find(".") {
     Some(i) => segment[0:i].to_owned()
@@ -74,13 +51,6 @@ pub fn is_windows_reserved_name(segment : String) -> Bool {
 }
 
 ///|
-/// Reject two distinct paths that differ only by case (ASCII or Unicode
-/// lowercase), because they would collide on a case-insensitive filesystem.
-///
-/// Exact duplicate paths are not collisions: deduplication is handled by
-/// `build_manifest`. The function is order-independent; the first colliding
-/// pair is reported after a deterministic sort by normalized path, then by
-/// original path.
 pub fn check_case_insensitive_collisions(
   paths : Array[String],
 ) -> Result[Unit, InventoryError] {
@@ -109,8 +79,6 @@ pub fn check_case_insensitive_collisions(
 }
 
 ///|
-/// Code-unit lexicographic compare used only for deterministic ordering of the
-/// collision scan; it mirrors the ordering contract of `RepoPath::compare`.
 fn compare_code_units(a : String, b : String) -> Int32 {
   let na = a.length()
   let nb = b.length()
@@ -136,23 +104,7 @@ fn compare_code_units(a : String, b : String) -> Int32 {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Plan-level output-path gate (architecture §9.3: 计划与写出双重拒绝)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Defense-in-depth structural check for a raw candidate output path.
-///
-/// `RepoPath::parse` is the primary structural gate for repository paths, but
-/// output paths are callers' strings and must not rely on that upstream step.
-/// This function rejects, with a deterministic diagnostic:
-/// - empty paths, NUL bytes and control characters;
-/// - absolute POSIX paths and Windows drive-letter prefixes (UNC paths fail the
-///   backslash / leading-slash checks too);
-/// - backslashes (only `/` is a portable separator here);
-/// - empty segments and `.` / `..` traversal segments.
-///
-/// It is pure: no filesystem, clock or locale is consulted.
 pub fn check_structural_path_safety(
   path : String,
 ) -> Result[Unit, InventoryError] {
@@ -169,9 +121,6 @@ pub fn check_structural_path_safety(
     if code < 32 || code == 127 {
       return Err(InvalidPath(path, "path must not contain a control character"))
     }
-    // Portable-write parity with platform:local's normalizer: characters that
-    // are illegal on at least one supported filesystem are rejected at plan
-    // time as well (the write-out layer re-checks them).
     if code == 60 ||
       code == 62 ||
       code == 34 ||
@@ -211,13 +160,6 @@ pub fn check_structural_path_safety(
 }
 
 ///|
-/// The single plan-level gate for a list of planned output paths: structural
-/// safety, target-filesystem hazards and case-insensitive collisions, all
-/// rejected before any file is written.
-///
-/// This is the pure "计划" half of architecture §9.3's double rejection; the
-/// write-out half is `platform:local`'s portable path normalizer enforced by
-/// the publish transaction.
 pub fn check_write_path_plan(
   paths : Array[String],
 ) -> Result[Unit, InventoryError] {

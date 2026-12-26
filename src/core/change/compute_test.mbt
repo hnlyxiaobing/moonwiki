@@ -1,12 +1,4 @@
-// Blackbox L0 tests for impact propagation and page invalidation
-// (contract: core:change@v1).
-
-// ---------------------------------------------------------------------------
-// Graph fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// Two packages where `packages/a` depends on `packages/b`.
 fn test_graph_a_depends_b() -> @graph.PackageGraph {
   test_graph(
     [
@@ -23,7 +15,6 @@ fn test_graph_a_depends_b() -> @graph.PackageGraph {
 }
 
 ///|
-/// A dependency chain `packages/a -> packages/b -> packages/c`.
 fn test_graph_chain() -> @graph.PackageGraph {
   test_graph(
     [
@@ -43,7 +34,6 @@ fn test_graph_chain() -> @graph.PackageGraph {
 }
 
 ///|
-/// Two packages that depend on each other (a dependency cycle).
 fn test_graph_cycle() -> @graph.PackageGraph {
   test_graph(
     [
@@ -62,7 +52,6 @@ fn test_graph_cycle() -> @graph.PackageGraph {
 }
 
 ///|
-/// A repository-root package plus a nested package.
 fn test_graph_nested() -> @graph.PackageGraph {
   test_graph(
     ["package.json", "packages/a/package.json", "packages/a/src/x.ts"],
@@ -74,7 +63,6 @@ fn test_graph_nested() -> @graph.PackageGraph {
 }
 
 ///|
-/// A graph whose only dependency cannot be resolved to a package.
 fn test_graph_unresolved() -> @graph.PackageGraph {
   test_graph(["packages/a/package.json", "packages/a/src/a.ts"], [
     test_manifest(
@@ -82,10 +70,6 @@ fn test_graph_unresolved() -> @graph.PackageGraph {
     ),
   ])
 }
-
-// ---------------------------------------------------------------------------
-// Propagation tests
-// ---------------------------------------------------------------------------
 
 ///|
 test "a changed dependency file invalidates the page for that file" {

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for write-out path safety.
-
 ///|
 test "path safety accepts an ordinary path" {
   match @inventory.check_path_safety("src/core/model/path.mbt") {
@@ -105,10 +103,6 @@ test "distinct paths pass the case-insensitive collision check" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Plan-level output-path gate (architecture §9.3: planning and write-out)
-// ---------------------------------------------------------------------------
-
 ///|
 test "structural path gate accepts ordinary planned paths" {
   let paths : Array[String] = ["wiki/index.md", "wiki/modules/auth.md"]
@@ -174,7 +168,6 @@ test "reserved-name hardening covers CONIN and CONOUT and superscript devices" {
     @inventory.is_windows_reserved_name("lpt\u{00B3}.txt"),
     msg="LPT superscript-3 reserved",
   )
-  // The documented non-reserved look-alikes stay accepted.
   assert_true(!@inventory.is_windows_reserved_name("COM0"), msg="COM0 ok")
   assert_true(!@inventory.is_windows_reserved_name("console"), msg="console ok")
 }
@@ -198,11 +191,6 @@ test "plan gate rejects ASCII and Unicode case-insensitive collisions" {
     Err(e) =>
       assert_true(e.message().contains("differ only by case"), msg=e.message())
   }
-  // Unicode case folding / NFC-NFD normalization conflicts are NOT detected:
-  // the toolchain surface exposes no Unicode normalizer and `to_lower` does not
-  // fold non-ASCII case. This class stays explicitly `unverified` (see
-  // path_safety.mbt docs and the task-1 report); the write-out layer's portable
-  // normalizer also does no case folding, so callers get no silent guarantee.
   let non_ascii = ["docs/\u{00C4}.md", "docs/\u{00E4}.md"]
   match @inventory.check_write_path_plan(non_ascii) {
     Ok(_) =>
@@ -213,10 +201,6 @@ test "plan gate rejects ASCII and Unicode case-insensitive collisions" {
     Err(e) => assert_true(false, msg="unexpected rejection: " + e.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// The plan gate is wired into build_manifest (rejection before any write)
-// ---------------------------------------------------------------------------
 
 ///|
 test "build_manifest rejects traversal, absolute and drive-letter paths" {

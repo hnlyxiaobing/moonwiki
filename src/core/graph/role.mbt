@@ -1,14 +1,4 @@
-// L1-7 path/package role classification.
-//
-// Roles partition repository paths so the planner and evidence builder can
-// distinguish product code from tests, fixtures, generated output, archives,
-// tooling, config and docs:
-//   * only `product` packages produce module pages;
-//   * `test` files may be cited as evidence but are never page topics;
-//   * `fixture` files are neither page topics nor evidence.
-
 ///|
-/// Repository path role.
 #derive(Eq, Debug)
 pub(all) enum Role {
   Product
@@ -22,8 +12,6 @@ pub(all) enum Role {
 }
 
 ///|
-/// Stable lowercase role label (`product`, `test`, `fixture`, `generated`,
-/// `archive`, `tooling`, `config`, `doc`).
 pub fn Role::label(self : Role) -> String {
   match self {
     Product => "product"
@@ -38,14 +26,11 @@ pub fn Role::label(self : Role) -> String {
 }
 
 ///|
-/// Whether a role may be a page topic (only product code).
 pub fn Role::is_page_topic(self : Role) -> Bool {
   self is Product
 }
 
 ///|
-/// Whether a role may be handed to the model as evidence. Tests are allowed
-/// (tests document behavior); fixtures, generated output and archives are not.
 pub fn Role::is_evidence(self : Role) -> Bool {
   match self {
     Fixture | Generated | Archive => false
@@ -54,7 +39,6 @@ pub fn Role::is_evidence(self : Role) -> Bool {
 }
 
 ///|
-/// Classify a repository-relative file path.
 pub fn classify_path_role(path : String) -> Role {
   let segments = role_segments(path)
   let n = segments.length()
@@ -140,7 +124,6 @@ pub fn classify_path_role(path : String) -> Role {
 }
 
 ///|
-/// Classify a package root directory (empty string = repository root).
 pub fn classify_package_role(root : String) -> Role {
   let segments = role_segments(root)
   let n = segments.length()
@@ -286,13 +269,11 @@ fn is_config_filename(file : String) -> Bool {
 }
 
 ///|
-/// Whether a file path is allowed into page evidence under role rules.
 pub fn is_role_evidence_allowed(path : String) -> Bool {
   classify_path_role(path).is_evidence()
 }
 
 ///|
-/// Whether a package root can own a module page under role rules.
 pub fn is_role_page_topic(root : String) -> Bool {
   classify_package_role(root).is_page_topic()
 }

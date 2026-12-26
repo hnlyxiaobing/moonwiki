@@ -1,6 +1,3 @@
-// Blackbox L0 tests for plan (contract: core:plan@v1).
-// Covers task-invariants from task.md §5.
-
 ///|
 test "plan: empty graph returns Full with zero pages" {
   let graph = test_graph([])
@@ -77,8 +74,6 @@ test "plan: scope IncludeList with non-existent roots -> empty Full result" {
     "m",
   )
   let result = @plan.plan(input, 4.0, 0.002)
-  // ADR-015: the scope-excluded product package produces no deep page, but it
-  // is still visible through the single synthetic other-modules index page.
   assert_true(
     result.included_count() == 1,
     msg="only the synthetic other-modules index page is included",
@@ -147,7 +142,6 @@ test "plan: extreme page-count cap triggers shrinking" {
     ("pkg-c/util.mbt", 50),
   ])
   let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
-  // Only allow 1 page total.
   let budget = @plan.BudgetLimit::make(0, 0, 1)
   let input = @plan.PlanInput::make(
     snap,
@@ -222,7 +216,6 @@ test "plan: token_or_cost_capped distinguishes token/cost shrink from page-count
     cost_capped.token_or_cost_capped(),
     msg="cost cap shrink sets token_or_cost_capped",
   )
-  // Immune-set overflow: only page-count cap -> false even if immune overflow.
   let immune_pages_cap = @plan.plan(
     @plan.PlanInput::make(
       test_snapshot([("main.mbt", 100), ("src/main.mbt", 100)]),
@@ -241,7 +234,6 @@ test "plan: token_or_cost_capped distinguishes token/cost shrink from page-count
 test "plan: cost cap triggers shrinking" {
   let snap = test_snapshot([("pkg-a/main.mbt", 10000), ("pkg-b/lib.mbt", 10000)])
   let graph = test_graph(["pkg-a", "pkg-b"])
-  // $0.01 cap (1 cent) with expensive model price.
   let budget = @plan.BudgetLimit::make(0, 1, 0)
   let input = @plan.PlanInput::make(
     snap,
@@ -292,7 +284,6 @@ test "plan: page ordering is stable across repeated calls" {
 }
 
 ///|
-/// Build a graph with a root module and one deeply nested MoonBit package.
 fn test_deep_graph() -> (@model.Snapshot, @graph.PackageGraph) {
   let paths : Array[String] = [
     "moon.mod", "root.mbt", "a/b/c/d/moon.pkg", "a/b/c/d/x.mbt", "a/b/c/d/y.mbt",
@@ -420,9 +411,6 @@ test "plan: large package bytes do not falsely shrink pages under token budget" 
     Err(_) => abort("fixture graph input")
   }
   let graph = @graph.analyze(graph_input)
-  // 6 packages x 240KB each plus root files: whole-package proxy sums to
-  // ~900k tokens against a 450k token budget, while bounded evidence context
-  // (<= 40-48K chars per page) fits in well under 150k tokens.
   let budget = @plan.BudgetLimit::make(450_000L, 0L, 0)
   let input = @plan.PlanInput::make(
     snap,

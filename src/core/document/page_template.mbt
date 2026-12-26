@@ -1,12 +1,4 @@
-// DocKind page templates guaranteed by the renderer (quality report L1-5).
-//
-// The model fills content; the renderer guarantees that the page has a title,
-// a TOC block, every required section heading of its document kind and (for
-// kinds that require one) a validated Mermaid skeleton diagram.
-
 ///|
-/// Construct a `PageIr` from already-validated blocks (used by the renderer's
-/// deterministic template layer). `page_id` must be non-empty and path-shaped.
 pub fn PageIr::from_blocks(
   page_id : String,
   confidence : Confidence,
@@ -22,7 +14,6 @@ pub fn PageIr::from_blocks(
 }
 
 ///|
-/// Human-readable fallback title for a document kind.
 fn template_kind_title(doc_kind : DocKind) -> String {
   match doc_kind {
     Overview => "项目概览"
@@ -42,37 +33,22 @@ fn template_kind_title(doc_kind : DocKind) -> String {
 }
 
 ///|
-/// Prefix of the paragraph the renderer injects for a required section the
-/// model did not fill. It is a detectable contract: `validate_page_contract`
-/// excludes such paragraphs from the body length minimum and reports them as
-/// `ContractPlaceholderSections` warnings.
 pub fn placeholder_paragraph_prefix() -> String {
   "待补充："
 }
 
 ///|
-/// True when a paragraph is a renderer-injected placeholder section body
-/// (`待补充：<章节>。`). A placeholder is a detected content gap, never prose.
 pub fn is_placeholder_paragraph(text : String) -> Bool {
   let trimmed = text.trim().to_owned()
   trimmed.has_prefix(placeholder_paragraph_prefix())
 }
 
 ///|
-/// Title of the appendix that collects model-added sections which do not
-/// belong to the DocKind skeleton. The appendix is a single, final H2 group.
 pub fn appendix_section_title() -> String {
   "补充说明"
 }
 
 ///|
-/// Deterministic main system diagram injected by the template into the
-/// anchored required section (ADR-008 C2, ADR-014).
-///
-/// `source` is validated by `parse_mermaid` before it can be injected and
-/// `evidence_ids` must be non-empty: the diagram always carries real chunk
-/// evidence ids from the page evidence pool. An invalid source or empty
-/// evidence list is treated as unavailable (never injected, never fatal).
 #derive(Eq, Debug)
 pub struct SystemDiagram {
   source : String
@@ -80,7 +56,6 @@ pub struct SystemDiagram {
 }
 
 ///|
-/// Build a system diagram from a Mermaid source and its grounded evidence ids.
 pub fn SystemDiagram::make(
   source : String,
   evidence_ids : Array[String],
@@ -89,20 +64,16 @@ pub fn SystemDiagram::make(
 }
 
 ///|
-/// The Mermaid source of the system diagram (validated at template time).
 pub fn SystemDiagram::source(self : SystemDiagram) -> String {
   self.source
 }
 
 ///|
-/// The grounded chunk evidence ids of the system diagram (a copy).
 pub fn SystemDiagram::evidence_ids(self : SystemDiagram) -> Array[String] {
   self.evidence_ids.copy()
 }
 
 ///|
-/// The anchored required section for the injected main system diagram, or
-/// `None` when the kind has no anchored section (ADR-008 C2, ADR-014).
 fn template_system_diagram_anchor(doc_kind : DocKind) -> String? {
   match doc_kind {
     Architecture => Some("架构概览")
@@ -114,9 +85,6 @@ fn template_system_diagram_anchor(doc_kind : DocKind) -> String? {
 }
 
 ///|
-/// Deterministic Mermaid skeleton for a document kind that requires a diagram.
-/// The model may replace/expand it, but the renderer always provides a valid
-/// baseline diagram even when the model omitted one.
 pub fn template_diagram_source(doc_kind : DocKind) -> String {
   let label = template_kind_title(doc_kind)
   "flowchart TD\n  A[\"" +
@@ -125,16 +93,12 @@ pub fn template_diagram_source(doc_kind : DocKind) -> String {
 }
 
 ///|
-/// One H2 section collected while normalizing a page against its DocKind
-/// skeleton. `title` is already canonicalized (a required section uses the
-/// canonical Chinese name; an extra section keeps its trimmed model text).
 priv struct TemplateSection {
   title : String
   blocks : Array[Block]
 }
 
 ///|
-/// Position of an already-collected section with `title`, if any.
 fn template_section_position(
   sections : Array[TemplateSection],
   title : String,
@@ -150,8 +114,6 @@ fn template_section_position(
 }
 
 ///|
-/// Canonical required-section title matching `text` (exact or accepted
-/// English alias), or `None` when the heading is an extra section.
 fn template_required_title(doc_kind : DocKind, text : String) -> String? {
   for required in doc_kind.required_sections() {
     if heading_matches_required(text, required) {
@@ -162,7 +124,6 @@ fn template_required_title(doc_kind : DocKind, text : String) -> String? {
 }
 
 ///|
-/// System title used when the model omitted its H1.
 fn template_fallback_title(page_id : String, doc_kind : DocKind) -> String {
   match @model.RepoPath::parse(page_id) {
     Ok(_) => page_id
@@ -171,16 +132,12 @@ fn template_fallback_title(page_id : String, doc_kind : DocKind) -> String {
 }
 
 ///|
-/// One heading demoted by one level (capped at H6), used for extra sections
-/// that move inside the final `补充说明` appendix so the appendix stays the
-/// last H2 group.
 fn template_demoted_heading(heading : HeadingBlock) -> Block {
   let level = if heading.level() < 6 { heading.level() + 1 } else { 6 }
   Heading(HeadingBlock::{ level, text: heading.text(), })
 }
 
 ///|
-/// Demote a heading block by one level; other blocks are returned unchanged.
 fn template_demoted_block(block : Block) -> Block {
   match block {
     Heading(heading) => template_demoted_heading(heading)
@@ -189,7 +146,6 @@ fn template_demoted_block(block : Block) -> Block {
 }
 
 ///|
-/// True when `blocks` contains a Mermaid diagram.
 fn template_has_mermaid(blocks : Array[Block]) -> Bool {
   for block in blocks {
     match block {
@@ -201,27 +157,6 @@ fn template_has_mermaid(blocks : Array[Block]) -> Bool {
 }
 
 ///|
-/// Normalize `page` to the deterministic DocKind skeleton before rendering
-/// (ADR-008 plan C1):
-/// - the first H1 is the page title; a missing title is synthesized, and any
-///   further H1 is downgraded to an H2 section;
-/// - exactly one `Toc` block follows the H1;
-/// - blocks before the first H2 are preserved as the page preamble;
-/// - required sections appear in `required_sections()` order with the canonical
-///   title; a missing section gets a placeholder paragraph; same-name sections
-///   merge into their first occurrence;
-/// - every extra section (including downgraded H1s) moves into a single final
-///   `补充说明` appendix in first-appearance order as an H3 subsection (so the
-///   appendix stays the last H2 group); a model-provided `补充说明` is merged
-///   into that appendix instead of duplicating it;
-/// - a supplied `system_diagram` with a valid Mermaid source and non-empty
-///   evidence ids is injected as the first content block of the anchored
-///   required section (Architecture -> `架构概览`, Module/Layer -> `定位与职责`,
-///   Flow -> `流程概述`, Api -> `接口概览`; ADR-008 C2, ADR-014); model
-///   diagrams stay as supplementary diagrams at their original positions;
-/// - a validated Mermaid skeleton is added when the kind requires a diagram,
-///   no system diagram was injected and the page has no diagram (grounded in
-///   `evidence_id` when supplied).
 pub fn apply_page_template(
   page : PageIr,
   doc_kind : DocKind,
@@ -401,8 +336,6 @@ pub fn apply_page_template(
 }
 
 ///|
-/// Validate one block list against the kind contract after templating.
-/// Convenience wrapper kept pure for callers that only have a page id.
 pub fn render_contract_check(
   page : PageIr,
   doc_kind : DocKind,

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the additive `symbols` report summary (ADR-014).
-
 ///|
 test "symbol summary serializes with fixed key order and participates in the hash" {
   let summary = match

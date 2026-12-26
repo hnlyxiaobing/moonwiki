@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the package-root glob matcher (core:plan@v1).
-
 ///|
 test "package glob: exact pattern matches only the exact root" {
   assert_true(@plan.matches_package_glob("pkg/a", "pkg/a"), msg="exact match")
@@ -52,8 +50,6 @@ test "package glob: question mark matches one non-slash code unit" {
 
 ///|
 test "package glob: adversarial star runs stay bounded and deterministic" {
-  // 60 repetitions of `*a`: naive backtracking is exponential here; the
-  // memoized matcher must answer deterministically and quickly.
   let mut pattern = ""
   let mut i : Int32 = 0
   while i < 60 {

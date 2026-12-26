@@ -1,51 +1,25 @@
-// Deterministic thick-package splitting (ADR-013 P1-1.1).
-//
-// A package page that is a Module, manifest-backed, non-root, non-thin,
-// product-role and included is split into child pages when its eligible files
-// qualify:
-//   * total eligible files under the package root >= 12;
-//   * at least 2 first-level subdirectories each holding >= 3 eligible files
-//     and >= 4096 bytes (files directly under the package root are ignored);
-//   * take the top 4 qualifying directories by (file count desc, segment asc).
-//
-// Everything is a pure function of the snapshot and the parent page plan:
-// no clock, no randomness, no I/O. The parent page keeps its historical
-// identity; each child page gets a deterministic, uniquified section path
-// (`modules/<root>/<segment>`, appending `-2`, `-3`, ... on conflict).
-
 ///|
-/// Minimum total eligible files under the package root before splitting.
 const THICK_SPLIT_TOTAL_MIN_FILES : Int32 = 12
 
 ///|
-/// Minimum eligible files in one qualifying first-level subdirectory.
 const THICK_SPLIT_MIN_FILES : Int32 = 3
 
 ///|
-/// Minimum eligible bytes in one qualifying first-level subdirectory.
 const THICK_SPLIT_MIN_BYTES : Int64 = 4096L
 
 ///|
-/// Maximum number of split child pages per package.
 const THICK_SPLIT_MAX_SUBPAGES : Int32 = 4
 
 ///|
-/// Fixed priority rank of a split child: below every documentation signal
-/// page (6..=12), so budget shrinking drops children before signals and
-/// package-identity pages.
 const THICK_SPLIT_PRIORITY : Int32 = 13
 
 ///|
-/// One first-level subdirectory group of eligible files.
 priv struct SplitGroup {
   segment : String
   files : Int32
 }
 
 ///|
-/// Whether `candidate` collides with any already-planned page identity,
-/// section path or DAG node key. `taken` stores page identities, section
-/// paths and `dag_node_key` values of every planned page.
 fn split_path_taken(taken : Array[String], candidate : String) -> Bool {
   for item in taken {
     if item == candidate || item == "split:" + candidate {
@@ -56,7 +30,6 @@ fn split_path_taken(taken : Array[String], candidate : String) -> Bool {
 }
 
 ///|
-/// Whether a page is eligible for thick-package splitting (ADR-013).
 fn page_is_splittable(graph : @graph.PackageGraph, page : PagePlan) -> Bool {
   if !page.included() || page.thin() {
     return false
@@ -81,13 +54,6 @@ fn page_is_splittable(graph : @graph.PackageGraph, page : PagePlan) -> Bool {
 }
 
 ///|
-/// Build the split child pages for one eligible parent page (deterministic).
-///
-/// Each child estimates its own bounded context scope rather than scaling the
-/// parent's estimate, so parent and split children never double-count the
-/// whole package byte volume.
-/// `taken` is mutated with each allocated child identity/section path/DAG key
-/// so later parents (and the child's own siblings) never collide.
 fn thick_split_children(
   snapshot : @model.Snapshot,
   parent : PagePlan,
@@ -154,7 +120,6 @@ fn thick_split_children(
   if qualifying.length() < 2 {
     return out
   }
-  // (file count desc, segment lexicographic asc) — deterministic ordering.
   qualifying.sort_by(fn(a : SplitGroup, b : SplitGroup) -> Int32 {
     if a.files > b.files {
       return -1
@@ -214,9 +179,6 @@ fn thick_split_children(
 }
 
 ///|
-/// Whether any included split child page belongs to the package page `parent`.
-/// Used by the evidence scope: a parent with split children excludes the
-/// split-out subdirectories, but keeps every other file.
 pub fn PagePlan::has_split_children(self : PagePlan, plan : PlanResult) -> Bool {
   for candidate in plan.pages() {
     if candidate.included() &&

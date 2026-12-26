@@ -1,21 +1,7 @@
-// Workspace manifest parsing and validation (ADR-067).
-//
-// `.moonwiki-workspace.toml` is untrusted configuration on the same trust level
-// as a repository `.moonwiki.toml`. Only the safe member-descriptor keys
-// `id`, `path`, `out`, `index` inside `[[member]]` are accepted. Trust-domain
-// keys (provider/model/base_url/token/credential/proxy/pricing/url/...) are
-// silently ignored AND reported by key name only (values are never echoed);
-// other unknown keys are ignored with a warning. Malformed TOML, missing
-// required keys, duplicate ids/paths, remote URLs, absolute paths and `..`
-// escapes are hard errors surfaced as exit 2 by the cli layer.
-
 ///|
-/// Default workspace manifest file name at the workspace root.
 pub const WORKSPACE_MANIFEST_FILE : String = ".moonwiki-workspace.toml"
 
 ///|
-/// One validated workspace member. `path`, `out` and `index` are normalized
-/// workspace-relative POSIX paths without leading `./` or trailing `/`.
 #derive(Eq, Debug)
 pub(all) struct WorkspaceMember {
   id : String
@@ -25,10 +11,6 @@ pub(all) struct WorkspaceMember {
 }
 
 ///|
-/// Parsed workspace manifest. `members` is sorted by `id` ascending so every
-/// downstream aggregation is deterministic regardless of declaration order.
-/// `applied_keys`, `ignored_keys`, `ignored_trust_keys` and `warnings` keep
-/// file order; no secret values ever appear in them.
 #derive(Eq, Debug)
 pub(all) struct WorkspaceManifest {
   members : Array[WorkspaceMember]
@@ -68,8 +50,6 @@ fn ws_push_unique(items : Array[String], value : String) -> Unit {
 }
 
 ///|
-/// Drop a trailing `#` comment while respecting single/double-quoted strings
-/// and backslash escapes.
 fn ws_strip_comment(line : String) -> String {
   let mut in_quote = 0
   let mut escaped = false
@@ -98,7 +78,6 @@ fn ws_strip_comment(line : String) -> String {
 }
 
 ///|
-/// First `=` outside a quoted string, or `None`.
 fn ws_find_eq(line : String) -> Int32? {
   let mut in_quote = 0
   let mut escaped = false
@@ -124,8 +103,6 @@ fn ws_find_eq(line : String) -> Int32? {
 }
 
 ///|
-/// Parse one TOML scalar value. Returns `(decoded_text, is_quoted_string)`;
-/// malformed quoted strings are hard errors so bad TOML never parses silently.
 fn ws_parse_value(raw : String) -> Result[(String, Bool), String] {
   let s = ws_trim(raw)
   if s.length() == 0 {
@@ -185,7 +162,6 @@ fn ws_parse_value(raw : String) -> Result[(String, Bool), String] {
 }
 
 ///|
-/// Parse a bare or quoted TOML key.
 fn ws_parse_key(raw : String) -> Result[String, String] {
   let s = ws_trim(raw)
   if s.length() == 0 {
@@ -220,7 +196,6 @@ fn ws_parse_key(raw : String) -> Result[String, String] {
 }
 
 ///|
-/// Last dotted segment of a key.
 fn ws_leaf_key(key : String) -> String {
   let lower = ws_ascii_lower(key)
   let mut start = 0
@@ -235,9 +210,6 @@ fn ws_leaf_key(key : String) -> String {
 }
 
 ///|
-/// Trust-domain classifier for workspace manifest keys (ADR-067): provider,
-/// model, base_url, token, credential, proxy, CA, pricing, url/remote/endpoint
-/// and auth-related keys are never accepted from untrusted workspace config.
 fn ws_key_forbidden(key : String) -> Bool {
   let lower = ws_ascii_lower(key)
   let patterns : Array[String] = [
@@ -274,9 +246,6 @@ fn ws_valid_member_id(id : String) -> Bool {
 }
 
 ///|
-/// Normalize and validate a member `path` relative to the workspace root.
-/// Rejects remote URLs, absolute/drive-qualified paths, `..`/`.` escapes,
-/// empty segments and `.moonwiki`/`.git` components.
 fn ws_normalize_member_path(raw : String) -> Result[String, String] {
   if raw.length() == 0 {
     return Err("path must not be empty")
@@ -327,7 +296,6 @@ fn ws_normalize_member_path(raw : String) -> Result[String, String] {
 }
 
 ///|
-/// First segment of a normalized relative path.
 fn ws_first_segment(path : String) -> String {
   let mut out = ""
   for c in path {
@@ -340,7 +308,6 @@ fn ws_first_segment(path : String) -> String {
 }
 
 ///|
-/// Normalize and validate a member-relative `out` / `index` directory.
 fn ws_normalize_related_dir(
   raw : String,
   key : String,
@@ -399,10 +366,6 @@ priv struct WsMemberBuilder {
 }
 
 ///|
-/// Parse and validate workspace manifest text (ADR-067). Hard errors (bad
-/// TOML, missing required keys, invalid ids/paths, duplicate ids/paths, empty
-/// member list) return `Err(message)`; safe unknown keys and trust-domain keys
-/// are ignored and reported in `warnings` by key name only.
 pub fn parse_workspace_manifest(
   text : String,
 ) -> Result[WorkspaceManifest, String] {
@@ -422,7 +385,6 @@ pub fn parse_workspace_manifest(
       continue
     }
     if line.at(0).to_int() == 91 {
-      // Table header: [[member]] or [section].
       if line.length() >= 4 && line.at(1).to_int() == 91 {
         if !line.has_suffix("]]") {
           return Err(

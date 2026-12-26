@@ -1,9 +1,4 @@
-// Blackbox L0 tests for the deterministic page block compiler (ADR-033
-// Phase 2): golden structure, contract, render, citation audit and repeatability
-// for every converged DocKind, plus honest advisory-layer behavior.
-
 ///|
-/// Build one item with an id derived from its path and line count.
 fn dt_item(
   path : String,
   lang : String,
@@ -16,8 +11,6 @@ fn dt_item(
 }
 
 ///|
-/// Build one coverage evidence item with a repository path so the shared
-/// pipeline evidence pool can resolve its citations.
 fn dt_coverage_item(path : String, text : String) -> @context.EvidenceItem {
   let repo_path = match @model.RepoPath::parse(path) {
     Ok(p) => Some(p)
@@ -45,8 +38,6 @@ fn dt_coverage_item(path : String, text : String) -> @context.EvidenceItem {
 }
 
 ///|
-/// Build a rich deterministic evidence set covering code, docs, config, tests
-/// and coverage with more than five distinct source files.
 fn dt_rich_items() -> Array[@context.EvidenceItem] {
   let items : Array[@context.EvidenceItem] = []
   items.push(
@@ -125,7 +116,6 @@ fn dt_rich_items() -> Array[@context.EvidenceItem] {
 }
 
 ///|
-/// Graph matching the rich evidence paths (alpha package manifest + sources).
 fn dt_rich_graph() -> @graph.PackageGraph {
   ft_graph(
     [
@@ -139,7 +129,6 @@ fn dt_rich_graph() -> @graph.PackageGraph {
 }
 
 ///|
-/// Build the model evidence list matching the rich evidence items.
 fn dt_evidence(items : Array[@context.EvidenceItem]) -> Array[@model.Evidence] {
   let out : Array[@model.Evidence] = []
   let mut i = 0
@@ -190,7 +179,6 @@ fn dt_evidence(items : Array[@context.EvidenceItem]) -> Array[@model.Evidence] {
 }
 
 ///|
-/// Parse a small non-negative integer.
 fn dt_uint(text : String) -> Int32? {
   if text.length() == 0 {
     return None
@@ -209,7 +197,6 @@ fn dt_uint(text : String) -> Int32? {
 }
 
 ///|
-/// Snapshot matching the rich evidence paths with hash `hash`.
 fn dt_snapshot(paths : Array[String]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   let mut i = 0
@@ -251,7 +238,6 @@ fn dt_snapshot(paths : Array[String]) -> @model.Snapshot {
 }
 
 ///|
-/// Distinct sorted source paths from the evidence list.
 fn dt_sources(evidence : Array[@model.Evidence]) -> Array[@model.RepoPath] {
   let paths : Array[String] = []
   let mut i = 0
@@ -281,7 +267,6 @@ fn dt_sources(evidence : Array[@model.Evidence]) -> Array[@model.RepoPath] {
 }
 
 ///|
-/// No-links resolver.
 fn dt_resolver() -> @document.LinkResolver {
   match @document.LinkResolver::make(@document.SourceLinkMode::NoLinks) {
     Ok(r) => r
@@ -290,7 +275,6 @@ fn dt_resolver() -> @document.LinkResolver {
 }
 
 ///|
-/// Compile one DocKind's deterministic page from the rich fact set.
 fn dt_compile(
   doc_kind : @document.DocKind,
   page_id : String,
@@ -318,7 +302,6 @@ fn dt_compile(
 }
 
 ///|
-/// Count blocks of the given predicate over a PageIr.
 fn dt_count_headings(page : @document.PageIr) -> Array[String] {
   let out : Array[String] = []
   for block in page.blocks() {
@@ -331,8 +314,6 @@ fn dt_count_headings(page : @document.PageIr) -> Array[String] {
 }
 
 ///|
-/// Assert the compiled page passes template-free render + every document gate
-/// and the contract without advisory findings.
 fn dt_assert_gate(
   doc_kind : @document.DocKind,
   page : @facts.DeterministicPage,
@@ -344,7 +325,6 @@ fn dt_assert_gate(
     Err(e) => abort("compiled JSON rejected by strict parser: " + e.message())
   }
   assert_true(parsed == page.ir(), msg="parse round-trip equals PageIr")
-  // Required sections appear in exact order; no placeholder content anywhere.
   let headers = dt_count_headings(parsed)
   let required = doc_kind.required_sections()
   assert_true(headers.length() == required.length(), msg="exact H2 count")
@@ -354,7 +334,6 @@ fn dt_assert_gate(
     hi = hi + 1
   }
   assert_true(!json.contains("待补充"), msg="no placeholder paragraphs")
-  // No narrative claim blocks in deterministic output.
   for block in parsed.blocks() {
     match block {
       @document.Block::Claim(_) =>
@@ -362,7 +341,6 @@ fn dt_assert_gate(
       _ => ()
     }
   }
-  // Diagram requirements.
   let mut diagrams = 0
   let mut arch_anchor_diagram = false
   let mut in_arch_anchor = false
@@ -467,7 +445,6 @@ test "deterministic compiler passes hard gates for every converged DocKind" {
       msg="compiler warnings for " + kind.to_string(),
     )
     dt_assert_gate(kind, page, page_id)
-    // Repeated compile is byte-identical.
     let again = dt_compile(kind, page_id, "zh")
     assert_true(
       page.ir_json() == again.ir_json(),
@@ -479,7 +456,6 @@ test "deterministic compiler passes hard gates for every converged DocKind" {
 
 ///|
 test "deterministic compiler emits lookup tables, commands, config and citations by kind" {
-  // Module: file/symbol/signature tables and citations.
   let module_page = dt_compile(
     @document.DocKind::Module,
     "packages/alpha",
@@ -511,18 +487,15 @@ test "deterministic compiler emits lookup tables, commands, config and citations
     module_json.contains("\"type\":\"citation\""),
     msg="citation block",
   )
-  // Config: config/default/security tables.
   let config_page = dt_compile(@document.DocKind::Config, "config/alpha", "zh")
   let config_json = config_page.ir_json()
   assert_true(config_json.contains("default_mode"), msg="config key")
   assert_true(config_json.contains("42"), msg="config value")
   assert_true(config_json.contains("secret_redact"), msg="security config key")
-  // Ops: build/run command extraction.
   let ops_page = dt_compile(@document.DocKind::Ops, "ops/alpha", "zh")
   let ops_json = ops_page.ir_json()
   assert_true(ops_json.contains("moon build"), msg="build command")
   assert_true(ops_json.contains("moon run src/main"), msg="run command")
-  // Flow: ordered steps list with grounded file/entry facts.
   let flow_page = dt_compile(@document.DocKind::Flow, "flows/alpha", "zh")
   assert_true(
     flow_page.ir_json().contains("packages/alpha/src/a1.mbt"),
@@ -532,7 +505,6 @@ test "deterministic compiler emits lookup tables, commands, config and citations
     flow_page.ir_json().contains("\"ordered\":true"),
     msg="ordered steps",
   )
-  // Index: file table + citation.
   let index_page = dt_compile(@document.DocKind::Index, "index/alpha", "zh")
   assert_true(
     index_page

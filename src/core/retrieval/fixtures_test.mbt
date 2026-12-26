@@ -1,7 +1,3 @@
-// Shared fixtures for the blackbox L0 tests. Every helper builds values
-// through the public validated constructors; the `abort` arms are unreachable
-// unless a literal fixture below is wrong, so they stay out of the assertions.
-
 ///|
 fn fixture_path(path : String) -> @model.RepoPath {
   match @model.RepoPath::parse(path) {

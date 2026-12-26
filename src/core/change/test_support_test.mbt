@@ -1,9 +1,4 @@
-// Shared blackbox fixtures for core:change@v1 tests.
-
 ///|
-/// Build a source file entry from a fixture path and content hash. Fixture
-/// paths and hashes are compile-time constants, so a validation failure is
-/// unreachable and aborts the test harness.
 fn test_entry(path : String, hash : String) -> @model.FileEntry {
   let repo_path = match @model.RepoPath::parse(path) {
     Ok(parsed) => parsed
@@ -26,7 +21,6 @@ fn test_entry(path : String, hash : String) -> @model.FileEntry {
 }
 
 ///|
-/// Render repo paths as strings, for assertions on ordered results.
 fn test_paths(paths : ArrayView[@model.RepoPath]) -> Array[String] {
   let out : Array[String] = []
   for path in paths {
@@ -36,7 +30,6 @@ fn test_paths(paths : ArrayView[@model.RepoPath]) -> Array[String] {
 }
 
 ///|
-/// Build a Git snapshot from fixture entries.
 fn test_snapshot(
   id : String,
   entries : Array[@model.FileEntry],
@@ -57,7 +50,6 @@ fn test_snapshot(
 }
 
 ///|
-/// Parse fixture repo paths.
 fn test_repo_paths(paths : Array[String]) -> Array[@model.RepoPath] {
   let out : Array[@model.RepoPath] = []
   for path in paths {
@@ -70,7 +62,6 @@ fn test_repo_paths(paths : Array[String]) -> Array[@model.RepoPath] {
 }
 
 ///|
-/// Parse fixture package paths.
 fn test_package_paths(paths : Array[String]) -> Array[@graph.PackagePath] {
   let out : Array[@graph.PackagePath] = []
   for path in paths {
@@ -83,7 +74,6 @@ fn test_package_paths(paths : Array[String]) -> Array[@graph.PackagePath] {
 }
 
 ///|
-/// Build a validated page state fixture.
 fn test_page_state(
   page_id : String,
   files : Array[String],
@@ -113,7 +103,6 @@ fn test_page_state(
 }
 
 ///|
-/// Build a page state fixture with no recorded hashes.
 fn test_page(
   page_id : String,
   files : Array[String],
@@ -123,7 +112,6 @@ fn test_page(
 }
 
 ///|
-/// Build a manifest text fixture.
 fn test_manifest(path : String, text : String) -> @graph.ManifestText {
   match @model.RepoPath::parse(path) {
     Ok(repo_path) => @graph.ManifestText::make(repo_path, text)
@@ -132,7 +120,6 @@ fn test_manifest(path : String, text : String) -> @graph.ManifestText {
 }
 
 ///|
-/// Analyse a fixture snapshot into a package graph.
 fn test_graph(
   paths : Array[String],
   manifests : Array[@graph.ManifestText],
@@ -149,7 +136,6 @@ fn test_graph(
 }
 
 ///|
-/// Render package paths as strings, for assertions on ordered results.
 fn test_package_strings(paths : ArrayView[@graph.PackagePath]) -> Array[String] {
   let out : Array[String] = []
   for path in paths {
@@ -159,7 +145,6 @@ fn test_package_strings(paths : ArrayView[@graph.PackagePath]) -> Array[String] 
 }
 
 ///|
-/// Render invalidation reason codes, for assertions on ordered results.
 fn test_reason_codes(page : @change.PageInvalidation) -> Array[String] {
   let out : Array[String] = []
   for reason in page.reasons() {

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the Go symbol/reference subset (ADR-042).
-
 ///|
 fn go_test_find(
   symbols : Array[@retrieval.SymbolEntry],
@@ -376,8 +374,6 @@ test "go imports resolve internal package suffixes and leave external unresolved
     assert_eq(unresolved[i].kind(), @retrieval.ReferenceEdgeKind::Import)
     assert_eq(unresolved[i].to_path(), None)
   }
-  // Single-file extract_symbols returns all directives in `edges` and counts
-  // unresolved ones in the warning tag, matching MoonBit/JS semantics.
   let (symbols, all_edges, warnings) = @retrieval.extract_symbols(
     "cmd/app/main.go", "go", main_text,
   )

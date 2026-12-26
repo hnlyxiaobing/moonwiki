@@ -1,18 +1,4 @@
-// Deterministic DocKind planning signals (ADR-012 §E).
-//
-// Two mechanisms extend the historical Overview/Architecture/Module mapping
-// without breaking the one-page-per-package-root identity:
-//
-// 1. Package-path specialisation: an aggregate package becomes `Layer`, an
-//    entry package `Flow`, an `api`/`sdk` package `Api`.
-// 2. Documentation-signal pages: at most one page per non-package kind, scoped
-//    to the first eligible signal path. The page's `package_root` is that
-//    path, so its evidence scope, tree id and page id stay unique.
-//
-// Everything here is a pure function of the snapshot and the package graph.
-
 ///|
-/// Split a repository path into non-empty segments.
 fn doc_signal_segments(path : String) -> Array[String] {
   let out : Array[String] = []
   for raw in path.split("/") {
@@ -25,7 +11,6 @@ fn doc_signal_segments(path : String) -> Array[String] {
 }
 
 ///|
-/// ASCII-lowercase one segment (keeps non-ASCII unchanged).
 fn doc_signal_lower(text : String) -> String {
   let buf = StringBuilder()
   for c in text {
@@ -40,7 +25,6 @@ fn doc_signal_lower(text : String) -> String {
 }
 
 ///|
-/// Join the first `count` segments (inclusive index `count - 1`).
 fn doc_signal_prefix_path(segments : Array[String], count : Int32) -> String {
   let out = StringBuilder()
   let mut i = 0
@@ -55,7 +39,6 @@ fn doc_signal_prefix_path(segments : Array[String], count : Int32) -> String {
 }
 
 ///|
-/// True when the lowercased segment is one of `wanted`.
 fn doc_signal_segment_in(segment : String, wanted : Array[String]) -> Bool {
   let lower = doc_signal_lower(segment)
   for candidate in wanted {
@@ -67,10 +50,6 @@ fn doc_signal_segment_in(segment : String, wanted : Array[String]) -> Bool {
 }
 
 ///|
-/// The documentation-signal root for one path under `kind`, or `None`.
-///
-/// Directory signals return the directory that owns the signal; file signals
-/// return the file path itself (so the page scope is exactly that file).
 fn doc_signal_root_for(kind : @document.DocKind, path : String) -> String? {
   let segments = doc_signal_segments(path)
   if segments.length() == 0 {
@@ -173,8 +152,6 @@ fn doc_signal_root_for(kind : @document.DocKind, path : String) -> String? {
 }
 
 ///|
-/// Stable priority rank for a documentation-signal page (after the five
-/// package ranks, so budget shrinking drops these first).
 fn doc_signal_priority(kind : @document.DocKind) -> Int32 {
   match kind {
     @document.DocKind::Config => 6
@@ -189,8 +166,6 @@ fn doc_signal_priority(kind : @document.DocKind) -> Int32 {
 }
 
 ///|
-/// The documentation-signal kinds the planner can emit, in deterministic
-/// priority order.
 fn doc_signal_kinds() -> Array[@document.DocKind] {
   [
     @document.DocKind::Config,
@@ -204,19 +179,11 @@ fn doc_signal_kinds() -> Array[@document.DocKind] {
 }
 
 ///|
-/// Whether an eligible path is under a skipped evidence directory (mirrors
-/// the graph helper so signal pages never target fixture/generated trees).
 fn doc_signal_path_allowed(path : String) -> Bool {
   !@graph.is_skipped_evidence_path(path)
 }
 
 ///|
-/// Build the documentation-signal pages for this snapshot.
-///
-/// `existing_roots` are the package roots already in the plan (included or
-/// excluded); a signal page never reuses one, so page ids, DAG node ids and
-/// evidence scopes stay unique. At most one page per kind is emitted, chosen
-/// by the lexicographically smallest matching signal path.
 fn document_signal_pages(
   snapshot : @model.Snapshot,
   graph : @graph.PackageGraph,
@@ -317,7 +284,6 @@ fn document_signal_pages(
 }
 
 ///|
-/// Number of direct child package roots in the graph (`root` -> `root/x`).
 fn doc_signal_direct_child_packages(
   graph : @graph.PackageGraph,
   root : String,
@@ -351,7 +317,6 @@ fn doc_signal_direct_child_packages(
 }
 
 ///|
-/// Whether a package root carries an `api`/`sdk`-style path segment.
 fn doc_signal_has_api_segment(root : String) -> Bool {
   for segment in doc_signal_segments(root) {
     if doc_signal_segment_in(segment, [
@@ -364,10 +329,6 @@ fn doc_signal_has_api_segment(root : String) -> Bool {
 }
 
 ///|
-/// Deterministic DocKind and section path for one package page (ADR-012 §E).
-///
-/// Precedence: root Overview, Architecture seed, aggregate Layer, entry Flow,
-/// `api`-shaped Api, otherwise Module. Each root still yields exactly one page.
 fn package_doc_placement(
   root : String,
   kind : PageKind,

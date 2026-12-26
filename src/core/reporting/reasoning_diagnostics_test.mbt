@@ -1,5 +1,3 @@
-// L0 tests for ADR-043 non-hash reasoning_diagnostics report section.
-
 ///|
 test "reasoning_diagnostics validates counts and relationships" {
   match @reporting.ReasoningDiagnosticsSummary::make(2, 1500L, 1) {

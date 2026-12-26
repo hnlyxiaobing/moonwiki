@@ -1,13 +1,4 @@
-// Pure qrels relevance metrics for retrieval baselines (ADR-044).
-//
-// File-level Recall@K and Reciprocal Rank@K deduplicate ranked chunk paths so
-// that multiple chunks from the same file never inflate recall. Line-range
-// relevance is evaluated separately via span hit rate@K over raw top-K chunks.
-// All functions are pure and deterministic: no IO, clock or random source.
-
 ///|
-/// One qrels relevance target: a repository-relative file path, optionally
-/// narrowed to an inclusive 1-based line range `[start_line, end_line]`.
 pub struct RelevantSpan {
   path : String
   start_line : Int32?
@@ -54,11 +45,6 @@ fn normalize_qrels_path(path : String) -> String {
 }
 
 ///|
-/// Match a chunk's `(path, start_line, end_line)` against a relevance target.
-///
-/// When the target omits `start_line` or `end_line` (or either is non-positive),
-/// matching is path-only; otherwise the two inclusive line intervals must
-/// overlap. Paths are compared with forward slashes and case-sensitively.
 pub fn chunk_matches_span(
   chunk_path : String,
   chunk_start : Int32,
@@ -80,7 +66,6 @@ pub fn chunk_matches_span(
 }
 
 ///|
-/// Deduplicate ranked paths preserving first-seen rank order.
 pub fn dedupe_ranked_paths(ranked_paths : Array[String]) -> Array[String] {
   let seen : Map[String, Bool] = Map([])
   let out : Array[String] = []
@@ -95,7 +80,6 @@ pub fn dedupe_ranked_paths(ranked_paths : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Project a ranked chunk list onto its deduplicated file path ranking.
 pub fn ranked_paths_of_chunks(chunks : Array[Chunk]) -> Array[String] {
   let raw : Array[String] = []
   for c in chunks {
@@ -114,9 +98,6 @@ fn relevant_path_set(relevant_paths : Array[String]) -> Map[String, Bool] {
 }
 
 ///|
-/// File-level Recall@K: fraction of distinct `relevant_paths` appearing in the
-/// deduplicated top-`k` of `ranked_paths`. Returns 0.0 when `k <= 0` or the
-/// relevant set is empty.
 pub fn recall_at_k(
   ranked_paths : Array[String],
   relevant_paths : Array[String],
@@ -143,8 +124,6 @@ pub fn recall_at_k(
 }
 
 ///|
-/// Reciprocal rank of the first relevant file within the deduplicated top-`k`
-/// of `ranked_paths` (0.0 when none appears in the top-`k`).
 pub fn reciprocal_rank_at_k(
   ranked_paths : Array[String],
   relevant_paths : Array[String],
@@ -170,9 +149,6 @@ pub fn reciprocal_rank_at_k(
 }
 
 ///|
-/// Line-range (or path) hit indicator for the top-`k` raw chunks (before path
-/// deduplication, because a later chunk of the same file may carry the target
-/// line range). Used for the supplementary span hit-rate@K metric.
 pub fn span_hit_at_k(
   ranked_chunks : Array[Chunk],
   target : RelevantSpan,
@@ -198,7 +174,6 @@ pub fn span_hit_at_k(
 }
 
 ///|
-/// Arithmetic mean of `values` (0.0 for an empty input).
 pub fn average(values : Array[Double]) -> Double {
   if values.length() == 0 {
     return 0.0

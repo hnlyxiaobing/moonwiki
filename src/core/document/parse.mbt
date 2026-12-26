@@ -1,12 +1,4 @@
-// Strict schema mapping from JSON to `PageIr`.
-//
-// The reader lives in `json.mbt` and guarantees RFC 8259 syntax plus duplicate
-// key rejection. This file enforces the page IR schema: unknown fields,
-// missing fields, wrong JSON types, out-of-range heading levels, empty text and
-// illegal confidence / claim kinds all yield a diagnostic `DocumentError`.
-
 ///|
-/// Require a JSON object and return its ordered fields.
 fn object_fields(
   value : JsonValue,
   path : String,
@@ -19,7 +11,6 @@ fn object_fields(
 }
 
 ///|
-/// Look up a required field by name.
 fn required_field(
   fields : Array[(String, JsonValue)],
   name : String,
@@ -34,7 +25,6 @@ fn required_field(
 }
 
 ///|
-/// Reject any field that is not in the schema allow-list.
 fn reject_unknown_fields(
   fields : Array[(String, JsonValue)],
   allowed : Array[String],
@@ -55,7 +45,6 @@ fn reject_unknown_fields(
 }
 
 ///|
-/// Require a JSON string.
 fn as_json_string(
   value : JsonValue,
   path : String,
@@ -67,8 +56,6 @@ fn as_json_string(
 }
 
 ///|
-/// Require an integer JSON number. Fractions and exponents are rejected rather
-/// than truncated.
 fn as_json_int(
   value : JsonValue,
   path : String,
@@ -80,8 +67,6 @@ fn as_json_int(
 }
 
 ///|
-/// Convert an integer-only JSON number token, rejecting fractions, exponents
-/// and signed-overflow.
 fn parse_integer_token(
   raw : String,
   path : String,
@@ -106,7 +91,6 @@ fn parse_integer_token(
       return Err(JsonType(path + " must be an integer"))
     }
     let digit = code - 48
-    // Guard against overflow before multiplying (Int is 32-bit).
     if acc > (2147483647 - digit) / 10 {
       return Err(JsonType(path + " is out of range"))
     }
@@ -121,7 +105,6 @@ fn parse_integer_token(
 }
 
 ///|
-/// Require non-empty, single-line plain text.
 fn validate_plain_text(
   text : String,
   path : String,
@@ -136,8 +119,6 @@ fn validate_plain_text(
 }
 
 ///|
-/// Parse a claim kind. The field path is carried into the diagnostic so a
-/// block-level schema error can be located precisely.
 fn parse_claim_kind(
   value : String,
   path : String,
@@ -152,9 +133,6 @@ fn parse_claim_kind(
 }
 
 ///|
-/// Parse and validate the `evidence_ids` array. Duplicates and order are
-/// preserved; whether a fact actually has evidence is a validation-segment
-/// decision, not a parsing decision.
 fn parse_evidence_ids(
   value : JsonValue,
   path : String,
@@ -187,7 +165,6 @@ fn parse_evidence_ids(
 }
 
 ///|
-/// Require a JSON boolean.
 fn as_json_bool(
   value : JsonValue,
   path : String,
@@ -199,8 +176,6 @@ fn as_json_bool(
 }
 
 ///|
-/// True when `text` contains a control character other than newline and tab.
-/// Multi-line fields (`mermaid.source`, `code.text`) allow `\n` and `\t` only.
 fn has_multiline_control_char(text : String) -> Bool {
   for c in text {
     let code = c.to_int()
@@ -218,8 +193,6 @@ fn has_multiline_control_char(text : String) -> Bool {
 }
 
 ///|
-/// Require non-empty multi-line text (newlines/tabs allowed, other controls
-/// rejected).
 fn validate_block_text(
   text : String,
   path : String,
@@ -234,8 +207,6 @@ fn validate_block_text(
 }
 
 ///|
-/// Validate an optional code fence language token: empty, or ASCII letters,
-/// digits and `_ + - # .` only (never whitespace, newlines or markup).
 fn validate_code_language(
   language : String,
   path : String,
@@ -263,8 +234,6 @@ fn validate_code_language(
 }
 
 ///|
-/// Parse an array of strings. Each entry is single-line; `allow_empty` permits
-/// empty table cells while list items and headers must be non-empty.
 fn parse_plain_string_array(
   value : JsonValue,
   path : String,
@@ -300,7 +269,6 @@ fn parse_plain_string_array(
 }
 
 ///|
-/// Parse rectangular table rows: every row must have exactly `width` cells.
 fn parse_table_rows(
   value : JsonValue,
   path : String,
@@ -333,7 +301,6 @@ fn parse_table_rows(
 }
 
 ///|
-/// Parse a callout kind with its field path carried into the diagnostic.
 fn parse_callout_kind(
   value : String,
   path : String,
@@ -345,14 +312,12 @@ fn parse_callout_kind(
 }
 
 ///|
-/// Mutable counters for the bounded recovering parse (ADR-024).
 priv struct ParseRecoveryState {
   mut degraded_diagrams : Int32
   mut normalized_paragraphs : Int32
 }
 
 ///|
-/// Whether the object carries a field with this exact name.
 fn has_field_name(fields : Array[(String, JsonValue)], name : String) -> Bool {
   for pair in fields {
     if pair.0 == name {
@@ -363,17 +328,6 @@ fn has_field_name(fields : Array[(String, JsonValue)], name : String) -> Bool {
 }
 
 ///|
-/// Parse one block object.
-///
-/// The allowed field set comes from `page_ir_block_allowed_fields` (ADR-024)
-/// so prompt, schema and parser share one canonical contract. When `recovery`
-/// is `Some(state)` the caller is using the recovering entry point:
-/// - a Mermaid source that fails the restricted parser is degraded to an
-///   inert warning callout (never dropped silently);
-/// - a `paragraph` carrying exactly the extra field `evidence_ids` with a
-///   non-empty valid string array is normalized deterministically to a `claim`
-///   (`kind: fact`) preserving the original text and evidence ids (ADR-024).
-/// The strict entry point passes `None` and keeps rejecting both shapes.
 fn parse_block(
   value : JsonValue,
   path : String,
@@ -391,10 +345,6 @@ fn parse_block(
     Ok(s) => s
     Err(e) => return Err(e)
   }
-  // ADR-024 bounded canonicalization: only the exact paragraph shape
-  // `{type, text, evidence_ids}` with non-empty valid string ids is accepted
-  // in recovering mode; everything else goes through the strict closed-field
-  // validation below unchanged.
   match recovery {
     Some(state) =>
       if block_type == "paragraph" && has_field_name(fields, "evidence_ids") {
@@ -543,10 +493,6 @@ fn parse_block(
         match recovery {
           None => Err(e)
           Some(state) => {
-            // `parse_mermaid` already trims lines and drops blank lines, so a
-            // second normalization pass cannot change the verdict. Degrade
-            // exactly once, keeping the model's original evidence ids so
-            // nothing is fabricated.
             let ids_value = match required_field(fields, "evidence_ids", path) {
               Ok(v) => v
               Err(e) => return Err(e)
@@ -726,9 +672,6 @@ fn parse_block(
 }
 
 ///|
-/// Preserve the source of a degraded Mermaid block as literal text: a plain
-/// `text` fenced block carrying the model's original source and evidence ids.
-/// Returns `None` when there is no non-empty source to preserve.
 fn degraded_mermaid_literal(value : JsonValue) -> CodeBlock? {
   match value {
     JObject(fields) => {
@@ -764,8 +707,6 @@ fn degraded_mermaid_literal(value : JsonValue) -> CodeBlock? {
 }
 
 ///|
-/// Content-free label for a rejected Mermaid source. The label never echoes the
-/// model's diagram text.
 fn mermaid_failure_label(error : DocumentError) -> String {
   match error {
     MermaidUnsupportedKind(_) => "unsupported diagram kind"
@@ -776,11 +717,6 @@ fn mermaid_failure_label(error : DocumentError) -> String {
 }
 
 ///|
-/// Parse the `blocks` array in model order.
-///
-/// In recovering mode a degraded Mermaid block keeps its original source as a
-/// trailing literal `text` block, so the information is preserved without
-/// emitting an invalid diagram fence.
 fn parse_blocks(
   value : JsonValue,
   path : String,
@@ -820,9 +756,6 @@ fn parse_blocks(
 }
 
 ///|
-/// Shared strict reader for both entry points. `recovery = None` is the frozen
-/// strict behaviour; `Some(state)` applies only the bounded recoveries in
-/// `parse_block` and records their counts.
 fn parse_json_impl(
   text : String,
   recovery : ParseRecoveryState?,
@@ -897,33 +830,11 @@ fn parse_json_impl(
 }
 
 ///|
-/// Parse a model response into a `PageIr`.
-///
-/// Strictness rules (architecture §5.3):
-/// - the input must be exactly one JSON object with no trailing content;
-/// - duplicate object keys are rejected by the reader;
-/// - only `schema_version`, `page_id`, `confidence` and `blocks` are allowed at
-///   the root, and only the documented keys inside each block;
-/// - `schema_version` must be `1`, `page_id` must be non-empty, `confidence`
-///   must be `high`, `medium` or `low`;
-/// - heading levels must be in `1..=6`; every text field must be a non-empty
-///   single printable line; `evidence_ids` entries must be non-empty;
-/// - JSON container nesting is capped at 64, so adversarial input yields a
-///   `JsonSyntax` error instead of exhausting the process stack.
-///
-/// The function never panics: every failure is a `DocumentError`.
 pub fn PageIr::parse_json(text : String) -> Result[PageIr, DocumentError] {
   parse_json_impl(text, None)
 }
 
 ///|
-/// Outcome of a recovering parse (`PageIr::parse_json_recovering`).
-///
-/// `page` is always a strictly valid `PageIr` (it serializes and re-parses
-/// through the strict entry point). A degraded diagram keeps the model's
-/// original evidence ids and its original source as a literal `text` block; a
-/// normalized paragraph keeps its text and evidence ids as a `claim` (`fact`),
-/// so recovery never fabricates structure or sources.
 #derive(Eq, Debug)
 pub struct PageIrRecovery {
   page : PageIr
@@ -932,39 +843,21 @@ pub struct PageIrRecovery {
 }
 
 ///|
-/// The recovered, strictly re-parseable page.
 pub fn PageIrRecovery::page(self : PageIrRecovery) -> PageIr {
   self.page
 }
 
 ///|
-/// Number of Mermaid blocks degraded to inert text (0 when no recovery was
-/// needed).
 pub fn PageIrRecovery::degraded_diagrams(self : PageIrRecovery) -> Int32 {
   self.degraded_diagrams
 }
 
 ///|
-/// Number of `paragraph` blocks normalized to `claim` (`fact`) because they
-/// carried a non-empty `evidence_ids` array (ADR-024; 0 when none).
 pub fn PageIrRecovery::normalized_paragraphs(self : PageIrRecovery) -> Int32 {
   self.normalized_paragraphs
 }
 
 ///|
-/// Additive recovering entry point for model output with bounded, auditable
-/// canonicalizations (ADR-009 §2, ADR-024):
-/// - an invalid Mermaid source is degraded to an inert warning callout plus a
-///   literal `text` block carrying its original source and evidence ids;
-/// - a `paragraph` carrying exactly the extra field `evidence_ids` with a
-///   non-empty valid string array is normalized to a `claim` (`kind: fact`)
-///   preserving text and ids.
-///
-/// Every other strictness rule is unchanged: schema fields, other block
-/// shapes, heading levels, text/evidence-id validation and the root envelope
-/// all still yield a `DocumentError`. A paragraph with an empty or malformed
-/// `evidence_ids`, or any other extra field, stays rejected; an evidence id
-/// that is not in the page evidence pool still fails reference validation.
 pub fn PageIr::parse_json_recovering(
   text : String,
 ) -> Result[PageIrRecovery, DocumentError] {

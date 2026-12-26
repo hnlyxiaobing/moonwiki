@@ -1,11 +1,4 @@
-// Shared fixtures for the document L0 tests.
-//
-// Helpers abort only on fixture-unreachable branches (a hand-written valid
-// fixture that fails to parse); every expected-failure test calls the public
-// API directly and inspects the returned `DocumentError`.
-
 ///|
-/// Build a validated repository path from a known-good fixture string.
 fn fixture_path(path : String) -> @model.RepoPath {
   match @model.RepoPath::parse(path) {
     Ok(p) => p
@@ -14,7 +7,6 @@ fn fixture_path(path : String) -> @model.RepoPath {
 }
 
 ///|
-/// Build the "认证模块" fixture context with two sources, one duplicated.
 fn fixture_context(
   title : String,
   slug : String,
@@ -32,7 +24,6 @@ fn fixture_context(
 }
 
 ///|
-/// A legal page IR fixture with heading, fact, inference and paragraph blocks.
 fn fixture_page_json() -> String {
   "{\"schema_version\":1,\"page_id\":\"modules/auth\",\"confidence\":\"medium\",\"blocks\":[" +
   "{\"type\":\"heading\",\"level\":2,\"text\":\"职责\"}," +
@@ -42,7 +33,6 @@ fn fixture_page_json() -> String {
 }
 
 ///|
-/// Parse the legal fixture, aborting on a fixture-unreachable failure.
 fn fixture_page() -> @document.PageIr {
   match @document.PageIr::parse_json(fixture_page_json()) {
     Ok(page) => page
@@ -51,7 +41,6 @@ fn fixture_page() -> @document.PageIr {
 }
 
 ///|
-/// Parse a supposedly invalid document and return its diagnostic.
 fn expect_parse_error(json : String) -> @document.DocumentError {
   match @document.PageIr::parse_json(json) {
     Ok(_) => abort("test fixture: expected a parse error")

@@ -1,6 +1,3 @@
-// Blackbox L0 tests for document tree metadata, thin-package merge and
-// visibility/doc-tree warnings (L1-3/L1-4/L1-8/L3-4).
-
 ///|
 fn tree_manifest(path : String, text : String) -> @graph.ManifestText {
   let rp = match @model.RepoPath::parse(path) {
@@ -151,10 +148,6 @@ test "visibility and doc-tree warnings report excluded packages and missing kind
   let visibility = @plan.package_visibility(result)
   assert_true(visibility.recognized() == 2, msg="both packages recognized")
   assert_true(visibility.deep() == 1, msg="one deep package")
-  // ADR-015: the scope-excluded product package is kept visible by the
-  // synthetic other-modules index page, so visibility is 100% and the old
-  // "below 100%" warning is no longer appropriate; the contraction warning
-  // carries the actionable inclusion command instead.
   assert_true(visibility.listed() == 1, msg="listed package counted")
   assert_true(visibility.visible() == 2, msg="listed counts as visible")
   assert_true(visibility.is_complete(), msg="visibility is complete")

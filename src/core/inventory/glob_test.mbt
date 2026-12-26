@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the deterministic glob matcher.
-
 ///|
 test "glob matches an exact path" {
   assert_true(@inventory.matches_glob("src/a.mbt", "src/a.mbt"), msg="exact")

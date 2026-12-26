@@ -1,5 +1,3 @@
-// Blackbox L0 tests for apply_scope (contract: core:plan@v1).
-
 ///|
 test "apply_scope: Auto includes every recognised package" {
   let graph = test_graph(["pkg-a", "pkg-b", "pkg-c"])
@@ -60,7 +58,6 @@ test "apply_scope: included order matches deterministic graph order" {
   let result = scope_result(graph, @plan.ScopePolicy::Auto)
   let inc = result.included()
   assert_true(inc.length() >= 3, msg="three packages")
-  // By code-unit path order: "a" < "m" < "z".
   assert_true(inc[0].to_string() == "a", msg="a first")
   assert_true(inc[1].to_string() == "m", msg="m second")
   assert_true(inc[2].to_string() == "z", msg="z third")

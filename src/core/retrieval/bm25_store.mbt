@@ -1,57 +1,19 @@
-// Private deterministic on-disk format for the prebuilt BM25 index (ADR-020).
-//
-// Pure serialization/deserialization only: no file system, network, clock,
-// environment or random source is touched here. The caller writes the three
-// returned relative files under `.moonwiki/index/bm25/`:
-//
-// - `manifest.json`: one JSON object with a fixed key order
-//   (`format_version`, `schema_version`, `k1`, `b`, `token_policy`,
-//   `chunk_count`, `term_count`, `content_digest`, `complete`), LF terminated;
-// - `docs.jsonl`: one JSON object per chunk, sorted by chunk id ascending,
-//   fixed field order (`schema_version`, `id`, `path`, `start_line`,
-//   `end_line`, `language`, `kind`, `heading_path`, `content_hash`, `text`,
-//   `token_count`), each line LF terminated;
-// - `postings.jsonl`: one JSON object per term, terms in ascending
-//   lexicographic order, fixed key order (`term`, `df`, `postings`), where
-//   `postings` is `[[doc_index, tf], ...]` with ascending `doc_index` and
-//   `doc_index` indexing `docs.jsonl` (0-based), each line LF terminated.
-//
-// `content_digest` is `fnv1a32:` followed by eight lowercase hexadecimal
-// digits: the FNV-1a 32-bit hash over the UTF-8 bytes of `docs.jsonl` followed
-// directly by the UTF-8 bytes of `postings.jsonl` (see
-// `bm25_store_content_digest`). Strings are escaped as JSON string literals
-// with `"` -> `\"`, `\` -> `\\` and every code unit below U+0020 -> `\u00xx`
-// (lowercase hex); all other characters are emitted verbatim as UTF-8, matching
-// the existing `chunks.jsonl` exporter. Same input yields byte-identical files
-// on every run and every backend.
-
 ///|
-/// Format version written to the store manifest (`1`).
 pub const BM25_STORE_FORMAT_VERSION : Int32 = 1
 
 ///|
-/// Relative name of the store manifest file under `.moonwiki/index/bm25/`.
 pub const BM25_STORE_MANIFEST_FILE : String = "manifest.json"
 
 ///|
-/// Relative name of the chunk records file under `.moonwiki/index/bm25/`.
 pub const BM25_STORE_DOCS_FILE : String = "docs.jsonl"
 
 ///|
-/// Relative name of the term postings file under `.moonwiki/index/bm25/`.
 pub const BM25_STORE_POSTINGS_FILE : String = "postings.jsonl"
 
-// ---------------------------------------------------------------------------
-// Deterministic serialization helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// Lowercase hexadecimal digits used by `\u00xx` escapes.
 const BM25_STORE_HEX : String = "0123456789abcdef"
 
 ///|
-/// Append `s` as a complete JSON string literal using the same escaping as the
-/// existing index exporter (controls below U+0020 become `\u00xx`).
 fn bm25_store_write_json_string(buf : StringBuilder, s : String) -> Unit {
   buf.write_char('"')
   for c in s {
@@ -72,7 +34,6 @@ fn bm25_store_write_json_string(buf : StringBuilder, s : String) -> Unit {
 }
 
 ///|
-/// Append a JSON boolean literal.
 fn bm25_store_write_bool(buf : StringBuilder, value : Bool) -> Unit {
   if value {
     buf.write_string("true")
@@ -82,8 +43,6 @@ fn bm25_store_write_bool(buf : StringBuilder, value : Bool) -> Unit {
 }
 
 ///|
-/// Append a JSON number for a finite BM25 parameter; zero is canonicalised so
-/// `-0.0` and `0.0` serialize identically.
 fn bm25_store_write_double(buf : StringBuilder, value : Double) -> Unit {
   if value == 0.0 {
     buf.write_string("0")
@@ -93,27 +52,20 @@ fn bm25_store_write_double(buf : StringBuilder, value : Double) -> Unit {
 }
 
 ///|
-/// Verbatim informational checksum label; not a cryptographic digest.
 const BM25_STORE_FNV_OFFSET_BASIS : Int64 = 2166136261
 
 ///|
-/// FNV-1a 32-bit prime.
 const BM25_STORE_FNV_PRIME : Int64 = 16777619
 
 ///|
-/// Explicit modulus 2^32 so the hash never depends on backend overflow.
 const BM25_STORE_MOD_32 : Int64 = 4294967296
 
 ///|
-/// Fold one UTF-8 byte into the FNV-1a accumulator.
 fn bm25_store_fnv_byte(state : Int64, byte : Int32) -> Int64 {
   (state ^ byte.to_int64()) * BM25_STORE_FNV_PRIME % BM25_STORE_MOD_32
 }
 
 ///|
-/// Deterministic content digest of `docs.jsonl` + `postings.jsonl`:
-/// FNV-1a 32-bit over the UTF-8 bytes of the two files concatenated in that
-/// order, rendered as `fnv1a32:` plus eight lowercase hexadecimal digits.
 fn bm25_store_content_digest(
   docs_jsonl : String,
   postings_jsonl : String,
@@ -133,7 +85,6 @@ fn bm25_store_content_digest(
 }
 
 ///|
-/// Append one `docs.jsonl` line (without trailing LF) for `entry`.
 fn bm25_store_write_doc_line(buf : StringBuilder, entry : ChunkEntry) -> Unit {
   let chunk = entry.chunk()
   buf.write_string("{\"schema_version\":")
@@ -170,13 +121,6 @@ fn bm25_store_write_doc_line(buf : StringBuilder, entry : ChunkEntry) -> Unit {
 }
 
 ///|
-/// Serialize a deterministic BM25 index into the three private store files.
-///
-/// Returns the pairs `("manifest.json", ...)`, `("docs.jsonl", ...)` and
-/// `("postings.jsonl", ...)` in that order. The names are relative to
-/// `.moonwiki/index/bm25/`; the caller joins them with its directory. Every
-/// string is UTF-8, lines are LF terminated and key order is fixed, so the
-/// output is byte-identical for equal indexes. `complete` is always `true`.
 pub fn serialize_bm25_index(index : Bm25Index) -> Array[(String, String)] {
   let entries = index.entries()
   let docs_buf = StringBuilder()
@@ -185,8 +129,6 @@ pub fn serialize_bm25_index(index : Bm25Index) -> Array[(String, String)] {
     docs_buf.write_char('\n')
   }
   let docs_jsonl = docs_buf.to_string()
-  // Index postings by term once; entries are already sorted by chunk id, so
-  // each term's doc indexes are appended in ascending order.
   let postings_by_term : @hashmap.HashMap[String, Array[(Int32, Int32)]] = @hashmap.HashMap([],
   )
   let mut doc_index = 0
@@ -283,13 +225,7 @@ pub fn serialize_bm25_index(index : Bm25Index) -> Array[(String, String)] {
   ]
 }
 
-// ---------------------------------------------------------------------------
-// Parsing and validation helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// Find one store file by relative name; the `bm25/`-prefixed spelling is
-/// accepted as well. Duplicate entries and missing files are errors.
 fn bm25_store_lookup_file(
   files : Array[(String, String)],
   name : String,
@@ -313,7 +249,6 @@ fn bm25_store_lookup_file(
 }
 
 ///|
-/// Whether a parsed JSON value is an object.
 fn bm25_store_is_object(value : @json.Json) -> Bool {
   match value {
     @json.Json::Object(_) => true
@@ -322,8 +257,6 @@ fn bm25_store_is_object(value : @json.Json) -> Bool {
 }
 
 ///|
-/// Read a named field of a parsed JSON value, or `None` when absent or when
-/// the value is not an object.
 fn bm25_store_field(value : @json.Json, name : String) -> @json.Json? {
   match value {
     @json.Json::Object(fields) => fields.get(name)
@@ -332,7 +265,6 @@ fn bm25_store_field(value : @json.Json, name : String) -> @json.Json? {
 }
 
 ///|
-/// Parse a JSON number as an integral `Int32`.
 fn bm25_store_json_int(
   value : @json.Json,
   context : String,
@@ -353,7 +285,6 @@ fn bm25_store_json_int(
 }
 
 ///|
-/// Read a required integral `Int32` field.
 fn bm25_store_int_field(
   value : @json.Json,
   name : String,
@@ -365,7 +296,6 @@ fn bm25_store_int_field(
 }
 
 ///|
-/// Read a required string field.
 fn bm25_store_string_field(
   value : @json.Json,
   name : String,
@@ -378,7 +308,6 @@ fn bm25_store_string_field(
 }
 
 ///|
-/// Read a required boolean field.
 fn bm25_store_bool_field(
   value : @json.Json,
   name : String,
@@ -392,7 +321,6 @@ fn bm25_store_bool_field(
 }
 
 ///|
-/// Read a required number field as a `Double`.
 fn bm25_store_double_field(
   value : @json.Json,
   name : String,
@@ -405,7 +333,6 @@ fn bm25_store_double_field(
 }
 
 ///|
-/// Read a required array-of-strings field.
 fn bm25_store_string_array_field(
   value : @json.Json,
   name : String,
@@ -430,8 +357,6 @@ fn bm25_store_string_array_field(
 }
 
 ///|
-/// Validate and parse the manifest, returning parameters, token policy and the
-/// declared counts. The digest is checked against the raw docs/postings text.
 fn bm25_store_parse_manifest(
   manifest_text : String,
   docs_jsonl : String,
@@ -509,8 +434,6 @@ fn bm25_store_parse_manifest(
     Ok(value) => value
     Err(e) => return Err(e)
   }
-  // `stop_words` is written by this serializer so custom policies round-trip;
-  // it is optional for compatibility with minimal hand-written manifests.
   let stop_words = match bm25_store_field(policy_value, "stop_words") {
     Some(_) =>
       match bm25_store_string_array_field(policy_value, "stop_words") {
@@ -565,8 +488,6 @@ fn bm25_store_parse_manifest(
 }
 
 ///|
-/// Split a JSONL file into its lines. LF terminates every line; a final LF is
-/// optional, and empty lines inside the file are rejected as corruption.
 fn bm25_store_jsonl_lines(
   content : String,
   file_name : String,
@@ -600,8 +521,6 @@ fn bm25_store_jsonl_lines(
 }
 
 ///|
-/// Map a chunk kind schema spelling back to the inventory file kind used by
-/// `Chunk::make`; every `ChunkKind` has an exact inverse here.
 fn bm25_store_file_kind_from_schema(kind : String) -> @model.FileKind? {
   if kind == "code" {
     Some(@model.FileKind::Source)
@@ -619,7 +538,6 @@ fn bm25_store_file_kind_from_schema(kind : String) -> @model.FileKind? {
 }
 
 ///|
-/// Parse one `docs.jsonl` line into the chunk and its recorded token count.
 fn bm25_store_parse_doc_line(
   line : String,
   line_number : Int32,
@@ -717,7 +635,6 @@ fn bm25_store_parse_doc_line(
 }
 
 ///|
-/// Parse one `postings.jsonl` line into `(term, df, [(doc_index, tf), ...])`.
 fn bm25_store_parse_postings_line(
   line : String,
   line_number : Int32,
@@ -810,26 +727,6 @@ fn bm25_store_parse_postings_line(
 }
 
 ///|
-/// Parse and validate the private BM25 store files back into a `Bm25Index`.
-///
-/// `files` holds `(relative_name, content)` pairs; the three required names are
-/// `manifest.json`, `docs.jsonl` and `postings.jsonl` (the `bm25/`-prefixed
-/// spelling is accepted too). The function is the inverse of
-/// `serialize_bm25_index`: for any index built by `build_index` /
-/// `build_index_with_policy`, parsing its serialized files yields an index
-/// structurally equal (`==`) to the original, including the restored
-/// `token_policy` (`Bm25Index::token_policy`). Query text tokenized with that
-/// policy therefore reproduces `search` results exactly.
-///
-/// Validation is fail-closed and returns `Err(InvalidBm25Store(...))` — never a
-/// panic — for missing or duplicate files, malformed or truncated JSON,
-/// unsupported `format_version` / `schema_version` / chunk schema version,
-/// invalid BM25 parameters or token policy, `complete = false`, digest or
-/// declared-count mismatches, chunk ids that are not strictly increasing
-/// (including duplicates), unknown chunk kinds, terms that are not strictly
-/// increasing (including duplicates), postings whose `doc_index` is out of
-/// range or not strictly ascending, and token counts that disagree with the
-/// postings.
 pub fn parse_bm25_index(
   files : Array[(String, String)],
 ) -> Result[Bm25Index, RetrievalError] {

@@ -1,6 +1,3 @@
-// Blackbox L0 tests for build_manifest: filtering, limits, dedupe, sorting,
-// identity validation and determinism.
-
 ///|
 test "build_manifest produces an eligible entry and counts it" {
   let policy = simple_policy(1_000_000, 100, 100_000)
@@ -267,11 +264,6 @@ test "per-file byte limit yields FileTooLarge" {
 }
 
 ///|
-// ADR-025: the repository-wide caps (file count and summed bytes) still apply
-// to every reported file before filtering, while `max_file_bytes` is a read cap
-// enforced only on entries that classification keeps eligible. The old
-// assertion in this test (skipped oversized binary -> FileTooLarge) encoded the
-// pre-ADR-025 contract; it is rewritten here for both halves of the new one.
 test "repository caps apply to all reported files before filtering" {
   let count_policy = simple_policy(1_000_000, 1, 5)
   match run(count_policy, [raw("a.mbt", 1), raw_binary("huge.bin", 1)]) {
@@ -287,8 +279,6 @@ test "repository caps apply to all reported files before filtering" {
 }
 
 ///|
-// ADR-025: `max_file_bytes` is a read cap. Binary, media and excluded files
-// are never read, so exceeding the cap on them must not reject the repository.
 test "per-file read cap skips ineligible oversized files without failing" {
   let policy = make_policy(
     1_000_000,
@@ -313,9 +303,6 @@ test "per-file read cap skips ineligible oversized files without failing" {
 }
 
 ///|
-// ADR-025: an eligible file over `max_file_bytes` still fails with
-// FileTooLarge, and the first offending path in sorted order is deterministic
-// even when skipped oversized files are present in the same input.
 test "per-file read cap rejects eligible oversized files deterministically" {
   let policy = simple_policy(1_000_000, 100, 5)
   match run(policy, [raw("a/big.mbt", 6), raw_binary("a/huge.bin", 100)]) {

@@ -1,31 +1,16 @@
-// Deterministic page block compiler (ADR-033 Phase 2).
-//
-// Turns one PageFacts card into a strict PageIr page for the converged DocKinds
-// (`module/architecture/overview/flow/config/ops/index`). It emits structural
-// blocks and lookup blocks (file/symbol/signature/dependency/config/test/
-// coverage tables, grounded diagrams, source citations and sanitized evidence
-// excerpts) only. It never emits narrative claims, never uses renderer
-// placeholder paragraphs, and never invents paths, symbols, line numbers or
-// evidence ids. All content is bound to existing evidence ids from the fact
-// card.
-
 ///|
-/// Maximum characters of sanitized evidence excerpts in one deterministic page.
 const DET_PAGE_EXCERPT_CHARS : Int32 = 12_000
 
 ///|
-/// Default maximum rows for one lookup table.
 const DET_MAX_TABLE_ROWS : Int32 = 80
 
 ///|
-/// Whether the output language uses Chinese templates (empty or `zh*`).
 fn det_is_zh(language : String) -> Bool {
   let lower = language.trim().to_owned().to_lower()
   lower.length() == 0 || lower.has_prefix("zh")
 }
 
 ///|
-/// Truncate a string to at most `max_chars` Unicode scalar values.
 fn det_truncate_chars(text : String, max_chars : Int32) -> String {
   if max_chars <= 0 {
     return ""
@@ -43,7 +28,6 @@ fn det_truncate_chars(text : String, max_chars : Int32) -> String {
 }
 
 ///|
-/// Flatten one string for a single-line block field / table cell.
 fn det_cell(text : String, max_chars : Int32) -> String {
   let chars = text.to_array()
   let buf = StringBuilder()
@@ -74,8 +58,6 @@ fn det_cell(text : String, max_chars : Int32) -> String {
       count = count + 1
     }
     has_output = true
-    // Prevent a source-anchor shape (`#L<digit>`) from leaking into rendered
-    // prose/table cells; code excerpts stay in fenced code blocks instead.
     if code == 35 &&
       i + 2 < chars.length() &&
       chars[i + 1].to_int() == 76 &&
@@ -92,8 +74,6 @@ fn det_cell(text : String, max_chars : Int32) -> String {
 }
 
 ///|
-/// Append a validated block result; a validation failure is recorded as a
-/// fixed warning tag and the block is omitted (never an illegal structure).
 fn det_push(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -119,13 +99,11 @@ fn det_push(
 }
 
 ///|
-/// Map one document error to a fixed compiler error tag.
 fn det_doc_err(tag : String, err : @document.DocumentError) -> String {
   "deterministic:" + tag + ":" + err.diagnostic_code()
 }
 
 ///|
-/// Add a heading block.
 fn det_heading(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -141,7 +119,6 @@ fn det_heading(
 }
 
 ///|
-/// Add a plain structural paragraph block.
 fn det_paragraph(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -159,7 +136,6 @@ fn det_paragraph(
 }
 
 ///|
-/// Add a table block (omitted when it has no headers or no rows).
 fn det_table(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -179,7 +155,6 @@ fn det_table(
 }
 
 ///|
-/// Add a code block with literal sanitized text.
 fn det_code(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -199,7 +174,6 @@ fn det_code(
 }
 
 ///|
-/// Add a list block.
 fn det_list(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -219,7 +193,6 @@ fn det_list(
 }
 
 ///|
-/// Add a Mermaid diagram block.
 fn det_mermaid(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -238,7 +211,6 @@ fn det_mermaid(
 }
 
 ///|
-/// Add a citation block.
 fn det_citation(
   out : Array[@document.Block],
   warnings : Array[String],
@@ -255,7 +227,6 @@ fn det_citation(
 }
 
 ///|
-/// Push unique non-empty ids.
 fn det_push_id(out : Array[String], id : String) -> Unit {
   if id.length() == 0 {
     return
@@ -271,7 +242,6 @@ fn det_push_id(out : Array[String], id : String) -> Unit {
 }
 
 ///|
-/// Push all unique ids from `src` into `out`.
 fn det_collect_ids(out : Array[String], src : Array[String]) -> Unit {
   let mut i = 0
   while i < src.length() {
@@ -281,7 +251,6 @@ fn det_collect_ids(out : Array[String], src : Array[String]) -> Unit {
 }
 
 ///|
-/// Compiler working state.
 priv struct DetCtx {
   facts : PageFacts
   zh : Bool
@@ -291,7 +260,6 @@ priv struct DetCtx {
 }
 
 ///|
-/// Construct compiler state for one fact card.
 fn DetCtx::make(facts : PageFacts, language : String) -> DetCtx {
   let used : Array[Bool] = []
   let mut i = 0
@@ -309,7 +277,6 @@ fn DetCtx::make(facts : PageFacts, language : String) -> DetCtx {
 }
 
 ///|
-/// Localized text helper bound to the compiler language.
 fn DetCtx::t(self : DetCtx, zh : String, en : String) -> String {
   if self.zh {
     zh
@@ -319,7 +286,6 @@ fn DetCtx::t(self : DetCtx, zh : String, en : String) -> String {
 }
 
 ///|
-/// All unique evidence ids from the fact card's evidence coordinates.
 fn det_all_evidence_ids(facts : PageFacts) -> Array[String] {
   let out : Array[String] = []
   let mut i = 0
@@ -331,7 +297,6 @@ fn det_all_evidence_ids(facts : PageFacts) -> Array[String] {
 }
 
 ///|
-/// Whether `value` is one of `allowed`.
 fn det_contains_str(allowed : Array[String], value : String) -> Bool {
   let mut i = 0
   while i < allowed.length() {
@@ -344,7 +309,6 @@ fn det_contains_str(allowed : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Append a localized "not detected" factual paragraph.
 fn det_not_detected(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -355,7 +319,6 @@ fn det_not_detected(
 }
 
 ///|
-/// Append a "truncated rows" count paragraph when a table was capped.
 fn det_note_capped(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -383,7 +346,6 @@ fn det_note_capped(
 }
 
 ///|
-/// Append the file lookup table.
 fn det_file_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let files = ctx.facts.files
   if files.length() == 0 {
@@ -430,7 +392,6 @@ fn det_file_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append the symbol lookup table.
 fn det_symbol_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let symbols = ctx.facts.symbols
   if symbols.length() == 0 {
@@ -486,7 +447,6 @@ fn det_symbol_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append the signature lookup table.
 fn det_signature_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let headers = if ctx.zh {
     ["名称", "签名", "起始行"]
@@ -525,7 +485,6 @@ fn det_signature_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append import/require reference edge table.
 fn det_import_dependency_table(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -575,7 +534,6 @@ fn det_import_dependency_table(
 }
 
 ///|
-/// Append package dependency edge table.
 fn det_package_dependency_table(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -624,8 +582,6 @@ fn det_package_dependency_table(
 }
 
 ///|
-/// Append a config key/value table filtered by mode (`all`, `default`,
-/// `security`).
 fn det_config_table(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -708,7 +664,6 @@ fn det_config_table(
 }
 
 ///|
-/// Append the test inventory list.
 fn det_test_list(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let tests = ctx.facts.tests
   if tests.length() == 0 {
@@ -755,7 +710,6 @@ fn det_test_list(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append the coverage facts table.
 fn det_coverage_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let coverage = ctx.facts.coverage
   if coverage.length() == 0 {
@@ -784,7 +738,6 @@ fn det_coverage_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append entry point facts table.
 fn det_entry_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let entries = ctx.facts.entries
   if entries.length() == 0 {
@@ -828,7 +781,6 @@ fn det_entry_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Append the evidence coordinate table (traceability of every cited source).
 fn det_evidence_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   let coords = ctx.facts.evidence_coords
   if coords.length() == 0 {
@@ -873,7 +825,6 @@ fn det_evidence_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Remove leading Markdown list / blockquote / prompt markers from one line.
 fn det_strip_command_prefix(raw : String) -> String {
   let mut line = raw.trim().to_owned()
   let mut changed = true
@@ -897,8 +848,6 @@ fn det_strip_command_prefix(raw : String) -> String {
 }
 
 ///|
-/// Whether one evidence line starts with a command for the given scope
-/// (`build`, `run`, `quick`).
 fn det_line_is_command(line : String, scope : String) -> Bool {
   let lower = line.to_lower()
   let build_tokens = [
@@ -944,7 +893,6 @@ fn det_line_is_command(line : String, scope : String) -> Bool {
 }
 
 ///|
-/// Append commands extracted from sanitized doc/manifest evidence lines.
 fn det_command_list(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -998,7 +946,6 @@ fn det_command_list(
 }
 
 ///|
-/// Append security-related excerpt lines when no security config keys exist.
 fn det_security_excerpt_list(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1043,9 +990,6 @@ fn det_security_excerpt_list(
 }
 
 ///|
-/// Append sanitized evidence excerpts preferring `categories`; falls back to any
-/// unused excerpt until `target_chars` or `max_items` is reached. Returns the
-/// characters added.
 fn det_add_excerpts(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1097,7 +1041,6 @@ fn det_add_excerpts(
 }
 
 ///|
-/// Build a grounded file-level diagram from the fact card's file facts.
 fn det_file_diagram(facts : PageFacts) -> (String, Array[String])? {
   let paths : Array[String] = []
   let ids : Array[String] = []
@@ -1123,8 +1066,6 @@ fn det_file_diagram(facts : PageFacts) -> (String, Array[String])? {
 }
 
 ///|
-/// Build the grounded Mermaid diagram for the page kind from fact data only.
-/// Returns `(source, evidence_ids)` or `None` when no grounded diagram exists.
 fn det_diagram_for(facts : PageFacts) -> (String, Array[String])? {
   match facts.doc_kind {
     @document.DocKind::Architecture => {
@@ -1201,7 +1142,6 @@ fn det_diagram_for(facts : PageFacts) -> (String, Array[String])? {
 }
 
 ///|
-/// Preamble structural note (never counted in the contract body).
 fn det_preamble(ctx : DetCtx) -> String {
   let facts = ctx.facts
   let mut text = ctx.t(
@@ -1255,7 +1195,6 @@ fn det_preamble(ctx : DetCtx) -> String {
 }
 
 ///|
-/// Append the package summary table (when a package fact exists).
 fn det_package_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
   match ctx.facts.package_fact {
     None => ()
@@ -1308,7 +1247,6 @@ fn det_package_table(ctx : DetCtx, out : Array[@document.Block]) -> Unit {
 }
 
 ///|
-/// Build one deterministic section (by canonical section index) for `Module`.
 fn det_module_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1365,7 +1303,6 @@ fn det_module_section(
 }
 
 ///|
-/// Build one deterministic section for `Architecture`.
 fn det_architecture_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1421,7 +1358,6 @@ fn det_architecture_section(
 }
 
 ///|
-/// Build one deterministic section for `Overview`.
 fn det_overview_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1450,7 +1386,6 @@ fn det_overview_section(
 }
 
 ///|
-/// Build one deterministic section for `Flow`.
 fn det_flow_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1517,7 +1452,6 @@ fn det_flow_section(
 }
 
 ///|
-/// Build one deterministic section for `Config`.
 fn det_config_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1569,7 +1503,6 @@ fn det_config_section(
 }
 
 ///|
-/// Build one deterministic section for `Ops`.
 fn det_ops_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1596,7 +1529,6 @@ fn det_ops_section(
 }
 
 ///|
-/// Build one deterministic section for `Index`.
 fn det_index_section(
   ctx : DetCtx,
   out : Array[@document.Block],
@@ -1616,7 +1548,6 @@ fn det_index_section(
 }
 
 ///|
-/// Deterministic localized title for the page.
 fn det_title(ctx : DetCtx) -> String {
   let root = if ctx.facts.package_root.length() > 0 {
     ctx.facts.package_root
@@ -1639,10 +1570,6 @@ fn det_title(ctx : DetCtx) -> String {
 }
 
 ///|
-/// Compile one deterministic page from its fact card for the converged
-/// DocKinds. Returns an error only for unsupported DocKinds (the remaining
-/// kinds intentionally stay on the existing `llm` path) or an invalid planned
-/// page id.
 pub fn compile_deterministic_page(
   input : DeterministicInput,
 ) -> Result[DeterministicPage, String] {

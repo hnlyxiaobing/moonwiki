@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the ADR-014 symbol/reference graph extractor.
-
 ///|
 fn sg_test_find(
   symbols : Array[@retrieval.SymbolEntry],
@@ -305,7 +303,6 @@ test "symbol graph partitions resolved edges and reports unresolved imports" {
       Some(_) => abort("ambiguous or missing import must stay unresolved")
     }
   }
-  // Deterministic ordering regardless of input order.
   let reversed : Array[@retrieval.SymbolFile] = []
   let mut i = files.length() - 1
   while i >= 0 {

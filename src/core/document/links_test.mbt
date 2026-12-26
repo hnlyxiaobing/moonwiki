@@ -1,7 +1,4 @@
-// Blackbox L0 tests for source-link resolution and rendered-link validation.
-
 ///|
-/// Evidence fixture anchored at `src/auth/login.ts:L42-L78`.
 fn link_evidence() -> @model.Evidence {
   match
     @model.Evidence::make(
@@ -18,7 +15,6 @@ fn link_evidence() -> @model.Evidence {
 }
 
 ///|
-/// True when the report contains any issue with the unsafe-link code.
 fn link_has_unsafe(report : @document.ValidationReport) -> Bool {
   for issue in report.errors() {
     if issue.code() == @document.ValidationCode::UnsafeLink {

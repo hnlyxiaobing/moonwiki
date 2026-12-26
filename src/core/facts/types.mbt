@@ -1,11 +1,4 @@
-// PageFacts value types (ADR-033 Phase 2).
-//
-// Every fact record carries the page evidence ids it was derived from. Facts
-// never carry executable content, credentials or model-authored prose; the
-// deterministic compiler consumes only these records.
-
 ///|
-/// One evidence coordinate bound to a fact.
 #derive(Eq, Debug)
 pub(all) struct FactEvidenceCoord {
   evidence_id : String
@@ -15,7 +8,6 @@ pub(all) struct FactEvidenceCoord {
 }
 
 ///|
-/// Package-level fact (package root, role, manifest and entry metadata).
 #derive(Eq, Debug)
 pub(all) struct FactPackage {
   root : String
@@ -29,7 +21,6 @@ pub(all) struct FactPackage {
 }
 
 ///|
-/// One file in the page evidence scope (generic fact for every language).
 #derive(Eq, Debug)
 pub(all) struct FactFile {
   path : String
@@ -41,8 +32,6 @@ pub(all) struct FactFile {
 }
 
 ///|
-/// One extracted symbol declaration with its signature line (only for
-/// languages with a deterministic symbol extractor; never fabricated).
 #derive(Eq, Debug)
 pub(all) struct FactSymbol {
   path : String
@@ -57,9 +46,6 @@ pub(all) struct FactSymbol {
 }
 
 ///|
-/// One dependency fact: either an import/require reference edge or a package
-/// graph edge. `to_path`/`to_package` may be empty when unresolved; nothing is
-/// fabricated to fill an unresolved edge.
 #derive(Eq, Debug)
 pub(all) struct FactDependency {
   from_path : String
@@ -73,7 +59,6 @@ pub(all) struct FactDependency {
 }
 
 ///|
-/// One entry point fact from the package graph.
 #derive(Eq, Debug)
 pub(all) struct FactEntry {
   package_root : String
@@ -83,7 +68,6 @@ pub(all) struct FactEntry {
 }
 
 ///|
-/// One configuration key/value fact extracted from config/manifest evidence.
 #derive(Eq, Debug)
 pub(all) struct FactConfigKey {
   path : String
@@ -95,7 +79,6 @@ pub(all) struct FactConfigKey {
 }
 
 ///|
-/// One test fact (a test symbol name when extracted, otherwise a test file).
 #derive(Eq, Debug)
 pub(all) struct FactTest {
   path : String
@@ -105,7 +88,6 @@ pub(all) struct FactTest {
 }
 
 ///|
-/// One coverage observation fact (from coverage evidence items).
 #derive(Eq, Debug)
 pub(all) struct FactCoverage {
   label : String
@@ -114,7 +96,6 @@ pub(all) struct FactCoverage {
 }
 
 ///|
-/// One sanitized evidence excerpt usable as a deterministic extension block.
 #derive(Eq, Debug)
 pub(all) struct FactExcerpt {
   path : String
@@ -125,7 +106,6 @@ pub(all) struct FactExcerpt {
 }
 
 ///|
-/// Structured fact card for one planned page (ADR-033 §4.2).
 #derive(Eq, Debug)
 pub(all) struct PageFacts {
   page_id : String
@@ -150,17 +130,12 @@ pub(all) struct PageFacts {
 }
 
 ///|
-/// Maximum characters kept from one sanitized evidence excerpt.
 pub const FACT_EXCERPT_MAX_CHARS : Int32 = 1_800
 
 ///|
-/// Maximum characters kept for one signature cell/line.
 pub const FACT_SIGNATURE_MAX_CHARS : Int32 = 160
 
 ///|
-/// Input for building a page fact card. `items` must be the page's selected
-/// evidence items; the builder sanitizes them again through
-/// `@context.sanitize_evidence_table` before deriving any fact.
 pub struct PageFactsInput {
   page_id : String
   package_root : String
@@ -171,7 +146,6 @@ pub struct PageFactsInput {
 }
 
 ///|
-/// Build a page fact input from the page identity and its selected evidence.
 pub fn PageFactsInput::make(
   page_id : String,
   package_root : String,
@@ -191,14 +165,12 @@ pub fn PageFactsInput::make(
 }
 
 ///|
-/// Input for the deterministic block compiler.
 pub struct DeterministicInput {
   facts : PageFacts
   language : String
 }
 
 ///|
-/// Build deterministic compiler input from a fact card and the output language.
 pub fn DeterministicInput::make(
   facts : PageFacts,
   language : String,
@@ -207,7 +179,6 @@ pub fn DeterministicInput::make(
 }
 
 ///|
-/// Result of the deterministic block compiler.
 pub struct DeterministicPage {
   ir : @document.PageIr
   facts : PageFacts
@@ -215,33 +186,26 @@ pub struct DeterministicPage {
 }
 
 ///|
-/// The compiled strict PageIr.
 pub fn DeterministicPage::ir(self : DeterministicPage) -> @document.PageIr {
   self.ir
 }
 
 ///|
-/// The strict PageIr JSON body accepted by the existing pipeline gate.
 pub fn DeterministicPage::ir_json(self : DeterministicPage) -> String {
   self.ir.to_json()
 }
 
 ///|
-/// The fact card the page was compiled from.
 pub fn DeterministicPage::facts(self : DeterministicPage) -> PageFacts {
   self.facts
 }
 
 ///|
-/// Deterministic compiler warnings (fixed tags only, never source text).
 pub fn DeterministicPage::warnings(self : DeterministicPage) -> Array[String] {
   self.warnings.copy()
 }
 
 ///|
-/// Whether the deterministic compiler supports this document kind
-/// (ADR-033 §5.1: module/architecture/overview/flow/config/ops/index; the
-/// remaining kinds stay on the existing `llm` path).
 pub fn deterministic_compiler_supports(doc_kind : @document.DocKind) -> Bool {
   match doc_kind {
     @document.DocKind::Module
@@ -256,9 +220,6 @@ pub fn deterministic_compiler_supports(doc_kind : @document.DocKind) -> Bool {
 }
 
 ///|
-/// Rebuild a deterministic page container from a fact card and a strictly
-/// parsed PageIr (used when a validated cached base payload is reused). The
-/// caller must pass an IR parsed by `@document.PageIr::parse_json`.
 pub fn deterministic_page_from_ir(
   facts : PageFacts,
   ir : @document.PageIr,

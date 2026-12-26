@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the graded validation report.
-
 ///|
 test "empty validation report has no errors, warnings or exemption" {
   let report = @document.ValidationReport::empty()
@@ -39,7 +37,6 @@ test "validation codes carry fixed severities and stable spellings" {
 }
 
 ///|
-/// A blocking issue and a warning issue, used to exercise merge determinism.
 fn fixture_graded_report() -> @document.ValidationReport {
   let errors = [
     @document.ValidationIssue::make(

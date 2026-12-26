@@ -1,8 +1,4 @@
-// Shared blackbox fixtures for core:plan@v1 tests.
-// All fixtures abort only on impossible input (compile-time constants).
-
 ///|
-/// Build a file entry fixture; abort on validation failure (unreachable).
 fn test_entry(path : String, size : Int32) -> @model.FileEntry {
   let rp = match @model.RepoPath::parse(path) {
     Ok(p) => p
@@ -25,7 +21,6 @@ fn test_entry(path : String, size : Int32) -> @model.FileEntry {
 }
 
 ///|
-/// Build a snapshot from path + size pairs.
 fn test_snapshot(pairs : Array[(String, Int32)]) -> @model.Snapshot {
   let entries : Array[@model.FileEntry] = []
   for pair in pairs {
@@ -48,9 +43,6 @@ fn test_snapshot(pairs : Array[(String, Int32)]) -> @model.Snapshot {
 }
 
 ///|
-/// Build a degenerate graph from a list of directories (no manifests, so
-/// we get `Directory` nodes with `Low` confidence). Each package gets a
-/// distinct filename so only the first one looks like an entry (`main.mbt`).
 fn test_graph(paths : Array[String]) -> @graph.PackageGraph {
   let pairs : Array[(String, Int32)] = []
   let mut i : Int32 = 0
@@ -68,7 +60,6 @@ fn test_graph(paths : Array[String]) -> @graph.PackageGraph {
 }
 
 ///|
-/// Build a ScopeResult via apply_scope with the supplied policy.
 fn scope_result(
   graph : @graph.PackageGraph,
   scope : @plan.ScopePolicy,
@@ -77,7 +68,6 @@ fn scope_result(
 }
 
 ///|
-/// Find a page kind in a PagePlan array.
 fn find_page(
   pages : Array[@plan.PagePlan],
   kind : @plan.PageKind,
@@ -91,7 +81,6 @@ fn find_page(
 }
 
 ///|
-/// Parse a package path; abort only on impossible input.
 fn pp(s : String) -> @graph.PackagePath {
   match @graph.PackagePath::parse(s) {
     Ok(p) => p

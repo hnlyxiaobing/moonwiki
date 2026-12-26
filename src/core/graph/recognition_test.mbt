@@ -1,6 +1,3 @@
-// Blackbox L0 tests for package recognition, skipping, workspaces and
-// degradation (contract: core:graph@v1).
-
 ///|
 test "an npm manifest at the repository root is recognised" {
   let graph = test_graph(["package.json"], [

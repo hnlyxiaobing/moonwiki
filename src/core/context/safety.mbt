@@ -1,16 +1,4 @@
-// Security probes for core:context@v1.
-//
-// These functions scan evidence items for attacker-controlled content that
-// must never reach the model: javascript URIs, bare <script> tags, forbidden
-// `.moonwiki.toml` path entries and restricted Mermaid diagram kinds.
-//
-// Every probe returns `Result[Unit, ContextError]` so the caller can halt
-// before assembling a ContextPack. All detection is done via deterministic
-// substring checks; no clock, randomness or network is used.
-
 ///|
-/// Whether `text` contains a `javascript:` URI (case-insensitive,
-/// whitespace tolerant).
 fn contains_javascript_uri(text : String) -> Bool {
   let needle = "javascript:"
   let n = text.length()
@@ -40,7 +28,6 @@ fn contains_javascript_uri(text : String) -> Bool {
 }
 
 ///|
-/// Lowercase an ASCII code unit.
 fn ascii_lower(code : Int32) -> Int32 {
   if code >= 65 && code <= 90 {
     code + 32
@@ -50,8 +37,6 @@ fn ascii_lower(code : Int32) -> Int32 {
 }
 
 ///|
-/// Whether `text` contains a bare `<script` tag opener (case-insensitive).
-/// Matches `<script>` as well as `<script ...` but NOT `<scripting`.
 fn contains_bare_script(text : String) -> Bool {
   let needle = "<script"
   let n = text.length()
@@ -73,8 +58,6 @@ fn contains_bare_script(text : String) -> Bool {
       j = j + 1
     }
     if matched {
-      // Check boundary: the character after `<script` must be `>` or a space
-      // or tab (not a letter, which would make it `<scripting`, etc.).
       if i + m < n {
         let after = text.at(i + m).to_int()
         if (after >= 65 && after <= 90) || (after >= 97 && after <= 122) {
@@ -91,18 +74,11 @@ fn contains_bare_script(text : String) -> Bool {
 }
 
 ///|
-/// Whether `path` references the forbidden `.moonwiki.toml` config file,
-/// either as exactly `.moonwiki.toml` or in any directory segment.
 fn is_forbidden_config_path(path : String) -> Bool {
   path.has_suffix(".moonwiki.toml")
 }
 
 ///|
-/// Whether a Mermaid diagram kind is in the context allowlist.
-///
-/// The context pack only permits `classDiagram` and `stateDiagram`; all
-/// other v0.1 diagram kinds (`flowchart`, `sequenceDiagram`, `erDiagram`)
-/// are flagged as restricted.
 fn is_allowed_mermaid_kind(kind : @document.MermaidKind) -> Bool {
   match kind {
     @document.Class => true
@@ -112,10 +88,6 @@ fn is_allowed_mermaid_kind(kind : @document.MermaidKind) -> Bool {
 }
 
 ///|
-/// Extract the first non-empty Mermaid fenced block from `text`, if any.
-///
-/// Returns the content between the ```mermaid fence markers (exclusive of
-/// the fences themselves). Supports both opening and closing fence lines.
 fn extract_mermaid_block(text : String) -> String? {
   let lines = text.split("\n")
   let mut in_block = false
@@ -151,19 +123,13 @@ fn extract_mermaid_block(text : String) -> String? {
 }
 
 ///|
-/// Probe a single evidence item for forbidden content. Returns `Ok` when
-/// the item is safe; returns the specific `ContextError` on the first
-/// detected violation.
 pub fn probe_item(item : EvidenceItem) -> Result[Unit, ContextError] {
-  // 1. javascript: URI in text
   if contains_javascript_uri(item.text) {
     return Err(DangerousJavaScript(item.evidence_id + " :: text"))
   }
-  // 2. bare <script> tag in text
   if contains_bare_script(item.text) {
     return Err(DangerousScriptTag(item.evidence_id + " :: text"))
   }
-  // 3. forbidden config path
   match item.path {
     Some(p) =>
       if is_forbidden_config_path(p.to_string()) {
@@ -171,7 +137,6 @@ pub fn probe_item(item : EvidenceItem) -> Result[Unit, ContextError] {
       }
     None => ()
   }
-  // 4. restricted Mermaid diagram kind
   match extract_mermaid_block(item.text) {
     Some(block) => {
       let parsed = @document.parse_mermaid(block)
@@ -180,11 +145,7 @@ pub fn probe_item(item : EvidenceItem) -> Result[Unit, ContextError] {
           if !is_allowed_mermaid_kind(diagram.kind()) {
             return Err(RestrictedMermaid(diagram.kind().to_string()))
           }
-        Err(_) =>
-          // parse_mermaid already validates forbidden tokens; a diagram that
-          // fails document-level validation is already rejected before the
-          // context level. No additional action needed here.
-          ()
+        Err(_) => ()
       }
     }
     None => ()
@@ -193,8 +154,6 @@ pub fn probe_item(item : EvidenceItem) -> Result[Unit, ContextError] {
 }
 
 ///|
-/// Probe every item in the evidence table for forbidden content. Returns
-/// `Ok` only when all items are clean.
 pub fn probe_table(table : EvidenceTable) -> Result[Unit, ContextError] {
   for item in table.items {
     match probe_item(item) {
@@ -205,36 +164,16 @@ pub fn probe_table(table : EvidenceTable) -> Result[Unit, ContextError] {
   Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Sensitive-information scanning (product-spec §10.3, architecture §9.1/§9.3)
-//
-// Everything about to be sent to a model is scanned first: `.env` assignments,
-// PEM private-key blocks, common access-token shapes and long random-looking
-// strings. A finding deliberately carries **no matched text** -- only the
-// category, the evidence id, the (non-secret) path label and the code-unit
-// offset -- so report/log lines can never echo the secret value.
-//
-// Detection is deterministic and heuristic (no clock, randomness or network).
-// It is a defence-in-depth gate, not a correctness guarantee: an unknown
-// detector's false-negative rate remains `unverified`.
-// ---------------------------------------------------------------------------
-
 ///|
-/// Category of sensitive material found in evidence text.
 #derive(Eq, Debug)
 pub(all) enum SensitiveKind {
-  /// A `KEY=value` line typical of a `.env` file.
   DotenvField
-  /// A PEM private-key block (`-----BEGIN ... PRIVATE KEY-----`).
   PrivateKeyBlock
-  /// A commonly-shaped access token (OpenAI/GitHub/GitLab/Slack/AWS/...).
   AccessToken
-  /// A long random-looking string used like a secret.
   HighEntropyString
 }
 
 ///|
-/// The canonical lowercase label of a finding category.
 pub fn SensitiveKind::label(self : SensitiveKind) -> String {
   match self {
     DotenvField => "dotenv_field"
@@ -245,24 +184,13 @@ pub fn SensitiveKind::label(self : SensitiveKind) -> String {
 }
 
 ///|
-/// How a detected secret is handled.
 #derive(Eq, Debug)
 pub(all) enum SensitiveAction {
-  /// Drop the whole evidence item (used for multi-line private-key blocks,
-  /// where a partial redaction would leave key material behind).
   SkipItem
-  /// Keep the item but replace every detected span with a deterministic
-  /// `[redacted:<category>]` placeholder.
   RedactValue
 }
 
 ///|
-/// A sensitive-content finding with no matched text.
-///
-/// `path_label` is the evidence source path (not secret) or the empty string
-/// when the item has no path; `offset` is the code-unit offset of the match in
-/// the *original* evidence text. Neither field can be used to reconstruct the
-/// secret value.
 #derive(Eq, Debug)
 pub struct SensitiveFinding {
   kind : SensitiveKind
@@ -272,33 +200,26 @@ pub struct SensitiveFinding {
 }
 
 ///|
-/// The finding category.
 pub fn SensitiveFinding::kind(self : SensitiveFinding) -> SensitiveKind {
   self.kind
 }
 
 ///|
-/// The evidence id the finding belongs to.
 pub fn SensitiveFinding::evidence_id(self : SensitiveFinding) -> String {
   self.evidence_id
 }
 
 ///|
-/// The (non-secret) source path label, or the empty string.
 pub fn SensitiveFinding::path_label(self : SensitiveFinding) -> String {
   self.path_label
 }
 
 ///|
-/// The code-unit offset of the match in the original evidence text.
 pub fn SensitiveFinding::offset(self : SensitiveFinding) -> Int32 {
   self.offset
 }
 
 ///|
-/// Log severity of a sensitive finding (L0-8: info/warn分级).
-/// Credential leaks (private keys, access tokens) are warnings; weaker
-/// signals (dotenv assignments, high-entropy strings) are informational.
 #derive(Eq, Debug)
 pub(all) enum SensitiveSeverity {
   Info
@@ -306,7 +227,6 @@ pub(all) enum SensitiveSeverity {
 }
 
 ///|
-/// Stable lowercase label of the severity.
 pub fn SensitiveSeverity::label(self : SensitiveSeverity) -> String {
   match self {
     Info => "info"
@@ -315,7 +235,6 @@ pub fn SensitiveSeverity::label(self : SensitiveSeverity) -> String {
 }
 
 ///|
-/// The severity for one finding category.
 pub fn SensitiveFinding::severity(self : SensitiveFinding) -> SensitiveSeverity {
   match self.kind {
     PrivateKeyBlock | AccessToken => Warning
@@ -324,8 +243,6 @@ pub fn SensitiveFinding::severity(self : SensitiveFinding) -> SensitiveSeverity 
 }
 
 ///|
-/// One file-level aggregation of sensitive findings (one line per source file
-/// instead of one line per regex match). Carries no matched text.
 #derive(Eq, Debug)
 pub struct SensitiveFileSummary {
   path_label : String
@@ -335,19 +252,16 @@ pub struct SensitiveFileSummary {
 }
 
 ///|
-/// Non-secret path label of the file (empty when the item had no path).
 pub fn SensitiveFileSummary::path_label(self : SensitiveFileSummary) -> String {
   self.path_label
 }
 
 ///|
-/// Total finding count in this file.
 pub fn SensitiveFileSummary::count(self : SensitiveFileSummary) -> Int32 {
   self.count
 }
 
 ///|
-/// Highest severity among the file's findings.
 pub fn SensitiveFileSummary::severity(
   self : SensitiveFileSummary,
 ) -> SensitiveSeverity {
@@ -355,7 +269,6 @@ pub fn SensitiveFileSummary::severity(
 }
 
 ///|
-/// Per-kind finding counts for this file, sorted by kind label.
 pub fn SensitiveFileSummary::kinds(
   self : SensitiveFileSummary,
 ) -> Array[(String, Int32)] {
@@ -363,7 +276,6 @@ pub fn SensitiveFileSummary::kinds(
 }
 
 ///|
-/// A log-safe, per-file warning line (category counts and severity only).
 pub fn SensitiveFileSummary::warning_line(
   self : SensitiveFileSummary,
 ) -> String {
@@ -391,9 +303,6 @@ pub fn SensitiveFileSummary::warning_line(
 }
 
 ///|
-/// Aggregate findings by source file path (L0-8). The result is sorted by
-/// path label for deterministic warnings/reports; per-kind counts use the
-/// canonical kind labels and are sorted.
 pub fn aggregate_sensitive_findings(
   findings : Array[SensitiveFinding],
 ) -> Array[SensitiveFileSummary] {
@@ -464,8 +373,6 @@ pub fn aggregate_sensitive_findings(
 }
 
 ///|
-/// Render a log-safe report line: category + evidence id + path label +
-/// offset. The matched value is never included.
 pub fn SensitiveFinding::report_line(self : SensitiveFinding) -> String {
   let mut line = "sensitive kind=" +
     self.kind.label() +
@@ -478,9 +385,6 @@ pub fn SensitiveFinding::report_line(self : SensitiveFinding) -> String {
 }
 
 ///|
-/// A detected span. `start`/`end` are the finding extent in the original text;
-/// `redact_start`/`redact_end` are the sub-span that must be replaced (they
-/// differ for `.env` fields, where the key name is kept).
 priv struct SecretMatch {
   kind : SensitiveKind
   start : Int32
@@ -515,7 +419,6 @@ fn sec_is_key_char(code : Int32) -> Bool {
 }
 
 ///|
-/// Characters that may appear inside a token-like or high-entropy run.
 fn sec_is_run_char(code : Int32) -> Bool {
   sec_is_upper(code) ||
   sec_is_lower(code) ||
@@ -528,7 +431,6 @@ fn sec_is_run_char(code : Int32) -> Bool {
 }
 
 ///|
-/// Case-insensitive ASCII substring search; `-1` when absent.
 fn find_ci(text : String, from : Int32, needle : String) -> Int32 {
   let n = text.length()
   let m = needle.length()
@@ -573,7 +475,6 @@ fn has_prefix_at(text : String, pos : Int32, prefix : String) -> Bool {
 }
 
 ///|
-/// End (exclusive) of the token-like run starting at `from`.
 fn run_end(text : String, from : Int32) -> Int32 {
   let n = text.length()
   let mut p = from
@@ -633,8 +534,6 @@ fn dotenv_value_is_sensitive(value : String) -> Bool {
 }
 
 ///|
-/// Match one `KEY=value` line (optionally `export KEY=value`) if the key name
-/// or the value shape looks like a credential.
 fn dotenv_line_match(text : String, start : Int32, end : Int32) -> SecretMatch? {
   let mut p = start
   while p < end && sec_is_space(text.at(p).to_int()) {
@@ -697,7 +596,6 @@ fn dotenv_line_match(text : String, start : Int32, end : Int32) -> SecretMatch? 
 }
 
 ///|
-/// Every `.env`-style secret assignment in `text`, in line order.
 fn scan_dotenv_fields(text : String) -> Array[SecretMatch] {
   let out : Array[SecretMatch] = []
   let n = text.length()
@@ -720,7 +618,6 @@ fn scan_dotenv_fields(text : String) -> Array[SecretMatch] {
 }
 
 ///|
-/// A PEM private-key block starting exactly at `pos`, if any.
 fn pem_match_at(text : String, pos : Int32) -> SecretMatch? {
   let n = text.length()
   if !has_prefix_at(text, pos, "-----BEGIN ") {
@@ -754,8 +651,6 @@ fn pem_match_at(text : String, pos : Int32) -> SecretMatch? {
 }
 
 ///|
-/// Match one known access-token shape at `pos`; returns its end (exclusive) or
-/// `pos` when nothing matches.
 fn token_match_at(text : String, pos : Int32) -> Int32 {
   let prefixes : Array[String] = [
     "sk-", "sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "ghp_", "gho_",
@@ -789,20 +684,18 @@ fn token_match_at(text : String, pos : Int32) -> Int32 {
 }
 
 ///|
-/// Whether `code` can start one of the known access-token prefixes.
 fn token_prefix_start_char(code : Int32) -> Bool {
-  code == 115 || // s (sk-, sk_live_, ...)
-  code == 114 || // r (rk_live_, ...)
-  code == 112 || // p (pk_live_, ...)
-  code == 103 || // g (ghp_, github_pat_, glpat-)
-  code == 110 || // n (npm_)
-  code == 65 || // A (AIza, AKIA)
-  code == 120 || // x (xox...)
-  code == 121 // y (ya29.)
+  code == 115 ||
+  code == 114 ||
+  code == 112 ||
+  code == 103 ||
+  code == 110 ||
+  code == 65 ||
+  code == 120 ||
+  code == 121
 }
 
 ///|
-/// Match one long random-looking run at `pos` (only at the start of a run).
 fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
   let n = text.length()
   if pos >= n || !sec_is_run_char(text.at(pos).to_int()) {
@@ -856,13 +749,9 @@ fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
     }
     p = p + 1
   }
-  // Hex strings (commit SHAs, UUIDs, digests) are identifiers, not secrets.
   if hex_only {
     return None
   }
-  // Lowercase slash-separated runs are module/file paths (for example
-  // `moonbitlang/core/encoding/utf8`), not high-entropy secrets; redacting
-  // them would corrupt legitimate import evidence.
   if has_slash && !has_upper {
     return None
   }
@@ -892,8 +781,6 @@ fn entropy_match_at(text : String, pos : Int32) -> SecretMatch? {
 }
 
 ///|
-/// Scan `text` for every detected secret span, deterministically and with
-/// non-overlapping matches in text order.
 fn scan_secret_matches(text : String) -> Array[SecretMatch] {
   let dotenv = scan_dotenv_fields(text)
   let out : Array[SecretMatch] = []
@@ -952,9 +839,6 @@ fn scan_secret_matches(text : String) -> Array[SecretMatch] {
 }
 
 ///|
-/// Replace every detected secret in `text` with a deterministic
-/// `[redacted:<category>]` placeholder. Non-secret text (including a `.env`
-/// key name) is preserved byte-for-byte; the function is total.
 pub fn redact_sensitive_text(text : String) -> String {
   let matches = scan_secret_matches(text)
   if matches.length() == 0 {
@@ -1005,14 +889,11 @@ fn findings_for_matches(
 }
 
 ///|
-/// Scan one evidence item and return log-safe findings (category + evidence id
-/// + path label + offset only; never the matched value).
 pub fn scan_evidence_item(item : EvidenceItem) -> Array[SensitiveFinding] {
   findings_for_matches(item, scan_secret_matches(item.text()))
 }
 
 ///|
-/// Scan every item of an evidence table, in table order.
 pub fn scan_evidence_table(table : EvidenceTable) -> Array[SensitiveFinding] {
   let out : Array[SensitiveFinding] = []
   for item in table.items {
@@ -1024,11 +905,6 @@ pub fn scan_evidence_table(table : EvidenceTable) -> Array[SensitiveFinding] {
 }
 
 ///|
-/// Sanitize one evidence item.
-///
-/// A private-key block makes the whole item unshippable (`None`); any other
-/// finding is redacted in-place so the item stays usable. When `SkipItem` is
-/// requested every finding skips the item. The caller's item is not mutated.
 pub fn sanitize_evidence_item(
   item : EvidenceItem,
   action : SensitiveAction,
@@ -1056,11 +932,6 @@ pub fn sanitize_evidence_item(
 }
 
 ///|
-/// Sanitize a whole evidence table before it reaches a model.
-///
-/// Policy (fixed, deterministic): a private-key block drops the entire item;
-/// every other finding is redacted. Returns the cleaned table (same page id)
-/// plus the log-safe findings of everything that was modified or dropped.
 pub fn sanitize_evidence_table(
   table : EvidenceTable,
 ) -> (EvidenceTable, Array[SensitiveFinding]) {

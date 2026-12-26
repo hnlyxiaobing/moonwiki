@@ -1,9 +1,4 @@
-// Blackbox L0 tests for FileEntry / Snapshot / check_evidence
-// (contract: core:model@v1).
-
 ///|
-/// Build a FileEntry from a path string; returns Result so failures surface
-/// as `Err` rather than panicking the test harness.
 fn make_entry(
   path : String,
   hash : String,

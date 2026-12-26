@@ -1,13 +1,4 @@
-// Blackbox L0 regressions for the M1-core-document-001 G3 minor findings.
-//
-// These tests lock the four signed-off fixes:
-//   1. block-level schema errors carry their block/field path;
-//   2. `InvalidEvidenceId` distinguishes "empty" from "control characters";
-//   3. the JSON reader accepts exactly 64 containers and rejects the 65th;
-//   4. `page_id` is validated as a repository-relative path shape.
-
 ///|
-/// Build `n` nested empty array pairs (`[[...]]`).
 fn nested_array_pairs(n : Int32) -> String {
   let mut out = ""
   for _ in 0..<n {
@@ -82,7 +73,6 @@ test "invalid evidence id distinguishes empty from control characters" {
 
 ///|
 test "json reader accepts exactly 64 containers and rejects the 65th" {
-  // root object plus 63 arrays (the `blocks` value is the outermost array) = 64.
   let at_limit = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":" +
     nested_array_pairs(63) +
     "}"
@@ -95,7 +85,6 @@ test "json reader accepts exactly 64 containers and rejects the 65th" {
     at_limit_error.message().contains("must be a JSON object"),
     msg=at_limit_error.message(),
   )
-  // One more array pushes the total to 65 containers.
   let over_limit = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":" +
     nested_array_pairs(64) +
     "}"
@@ -133,15 +122,6 @@ test "page_id must have a repository-relative path shape" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Malicious / malformed provider output (task-1 L4 fixtures)
-//
-// A provider response is untrusted data. These fixtures assert the document
-// layer rejects malformed JSON, raw HTML bodies, unknown block types,
-// restricted Mermaid directives and forged evidence ids before any of it can
-// be rendered or published.
-// ---------------------------------------------------------------------------
-
 ///|
 test "malformed provider JSON is rejected before it can become a page" {
   let cases : Array[String] = [
@@ -162,7 +142,6 @@ test "raw HTML provider bodies are not accepted as page IR" {
   let html = "<!DOCTYPE html><html><body><script>alert(1)</script></body></html>"
   let err = expect_parse_error(html)
   assert_true(err.message().contains("JSON"), msg=err.message())
-  // A structured HTML/script block type is not part of the strict IR schema.
   let html_block = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"html\",\"text\":\"<script>alert(1)</script>\"}]}"
   let block_err = expect_parse_error(html_block)
   assert_true(
@@ -200,7 +179,6 @@ test "restricted Mermaid directives from a model are rejected" {
       Err(e) => assert_true(e.message().length() > 0, msg=e.message())
     }
   }
-  // Contrast: the supported subset still parses.
   match @document.parse_mermaid("flowchart TD\n  A --> B") {
     Ok(_) => assert_true(true, msg="supported diagram accepted")
     Err(e) => assert_true(false, msg=e.message())
@@ -216,7 +194,6 @@ test "forged evidence ids are rejected by the evidence whitelist" {
     ref_has_error(report, @document.UnknownEvidenceId),
     msg=report.render(),
   )
-  // An evidence entry anchored on a path outside the snapshot is rejected too.
   let outside = match
     @model.Evidence::make(
       "ev-forged",
@@ -238,8 +215,6 @@ test "forged evidence ids are rejected by the evidence whitelist" {
 }
 
 ///|
-/// A strict PageIr body whose only defect is one Mermaid source the restricted
-/// parser rejects (unsupported kind).
 fn recovering_mermaid_json() -> String {
   "{\"schema_version\":1,\"page_id\":\"modules/p\",\"confidence\":\"high\",\"blocks\":[" +
   "{\"type\":\"heading\",\"level\":1,\"text\":\"P\"}," +
@@ -250,7 +225,6 @@ fn recovering_mermaid_json() -> String {
 
 ///|
 test "recovering parse degrades one invalid Mermaid block and keeps its source" {
-  // The strict entry point is unchanged: the same body stays rejected.
   let strict_error = expect_parse_error(recovering_mermaid_json())
   assert_true(
     strict_error.message().contains("mermaid"),
@@ -293,7 +267,6 @@ test "recovering parse degrades one invalid Mermaid block and keeps its source" 
     literal.evidence_ids().length() == 1 && literal.evidence_ids()[0] == "ev-1",
     msg="original evidence ids preserved, nothing fabricated",
   )
-  // The recovered page is still a strictly parseable IR with no Mermaid block.
   let serialized = page.to_json()
   let reparsed = match @document.PageIr::parse_json(serialized) {
     Ok(p) => p
@@ -324,7 +297,6 @@ test "recovering parse does not relax any other strictness rule" {
     Ok(_) => abort("out-of-range heading levels must stay rejected")
     Err(e) => assert_true(e.message().contains("1..=6"), msg=e.message())
   }
-  // A legal page parses identically through both entry points.
   let legal = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"mermaid\",\"source\":\"flowchart TD\\n  A --> B\",\"evidence_ids\":[\"ev-1\"]}]}"
   let recovery = match @document.PageIr::parse_json_recovering(legal) {
@@ -339,8 +311,6 @@ test "recovering parse does not relax any other strictness rule" {
 }
 
 ///|
-/// ADR-024: strict parse still rejects paragraph with evidence_ids, while the
-/// recovering parse normalizes exactly that shape into a fact claim.
 test "recovering parse normalizes paragraph evidence_ids to a fact claim" {
   let json = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"paragraph\",\"text\":\"正文\",\"evidence_ids\":[\"ev-1\",\"ev-2\"]}," +
@@ -392,9 +362,6 @@ test "recovering parse normalizes paragraph evidence_ids to a fact claim" {
 }
 
 ///|
-/// ADR-024: only the exact valid non-empty evidence_ids shape is normalized;
-/// empty/malformed ids, other extra fields, other blocks and non-empty other
-/// unknowns stay rejected.
 test "recovering paragraph normalization is bounded" {
   let rejected : Array[String] = [
     "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[]}", "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[1]}",
@@ -411,7 +378,6 @@ test "recovering paragraph normalization is bounded" {
       Err(_) => ()
     }
   }
-  // A legal paragraph passes through both entry points without normalization.
   let plain = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"paragraph\",\"text\":\"ok\"}]}"
   let recovery = match @document.PageIr::parse_json_recovering(plain) {
@@ -422,7 +388,6 @@ test "recovering paragraph normalization is bounded" {
     recovery.normalized_paragraphs() == 0 && recovery.degraded_diagrams() == 0,
     msg="no recovery needed for a legal paragraph",
   )
-  // Degraded Mermaid and normalized paragraph counters are independent.
   let both = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"paragraph\",\"text\":\"正文\",\"evidence_ids\":[\"ev-1\"]}," +
     "{\"type\":\"mermaid\",\"source\":\"html TD\\n  A --> B\",\"evidence_ids\":[\"ev-1\"]}]}"
@@ -435,7 +400,6 @@ test "recovering paragraph normalization is bounded" {
 }
 
 ///|
-/// ADR-024: parse diagnostics are stable and never echo model-supplied text.
 test "DocumentError diagnostic_code is safe and field-scoped" {
   let paragraph_ids = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"paragraph\",\"text\":\"x\",\"evidence_ids\":[\"ev-1\"]}]}"

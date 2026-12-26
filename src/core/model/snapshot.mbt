@@ -1,9 +1,4 @@
 ///|
-/// A single file recorded in a snapshot.
-///
-/// `size` is non-negative and `content_hash` is non-empty. When `eligible` is
-/// `false` a non-empty `skip_reason` is required (no silent exclusion); when
-/// `eligible` is `true` no skip reason may be present.
 #derive(Eq, Debug)
 pub struct FileEntry {
   path : RepoPath
@@ -17,7 +12,6 @@ pub struct FileEntry {
 }
 
 ///|
-/// Construct a validated `FileEntry`. Invalid input yields `Err`.
 pub fn FileEntry::make(
   path : RepoPath,
   size : Int32,
@@ -61,64 +55,46 @@ pub fn FileEntry::make(
 }
 
 ///|
-/// The repository-relative path of the entry.
 pub fn FileEntry::path(self : FileEntry) -> RepoPath {
   self.path
 }
 
 ///|
-/// Size in bytes (non-negative).
 pub fn FileEntry::size(self : FileEntry) -> Int32 {
   self.size
 }
 
 ///|
-/// Detected language identifier (may be empty when unknown).
 pub fn FileEntry::language(self : FileEntry) -> String {
   self.language
 }
 
 ///|
-/// Classified kind of the entry.
 pub fn FileEntry::kind(self : FileEntry) -> FileKind {
   self.kind
 }
 
 ///|
-/// Content hash of the file (non-empty).
 pub fn FileEntry::content_hash(self : FileEntry) -> String {
   self.content_hash
 }
 
 ///|
-/// Whether the entry is eligible for indexing.
 pub fn FileEntry::eligible(self : FileEntry) -> Bool {
   self.eligible
 }
 
 ///|
-/// Why the entry was excluded; present iff `eligible` is `false`.
 pub fn FileEntry::skip_reason(self : FileEntry) -> String? {
   self.skip_reason
 }
 
 ///|
-/// Sensitivity classification of the entry.
 pub fn FileEntry::sensitivity(self : FileEntry) -> Sensitivity {
   self.sensitivity
 }
 
 ///|
-/// An immutable snapshot of a source at a point in inventory.
-///
-/// Invariants enforced by `make`:
-/// - `snapshot_id`, `inventory_policy_hash` and `manifest_hash` are non-empty.
-/// - A `LocalDirectory` snapshot never carries a `commit`.
-/// - `subdir` is either the root (`""`) or a valid `RepoPath`.
-/// - Entries are sorted by case-sensitive path and contain no duplicate path.
-///
-/// This package stores and validates identity fields supplied by upstream; it
-/// does not compute hashes or snapshot IDs itself.
 #derive(Eq, Debug)
 pub struct Snapshot {
   snapshot_id : String
@@ -131,8 +107,6 @@ pub struct Snapshot {
 }
 
 ///|
-/// Construct a validated `Snapshot`. Entries are copied, sorted and
-/// de-duplicated by case-sensitive path; the caller's array is not mutated.
 pub fn Snapshot::make(
   snapshot_id : String,
   commit : String?,
@@ -187,28 +161,21 @@ pub fn Snapshot::make(
 }
 
 ///|
-/// The snapshot identity (non-empty).
 pub fn Snapshot::snapshot_id(self : Snapshot) -> String {
   self.snapshot_id
 }
 
 ///|
-/// The source commit, if any (always `None` for `LocalDirectory`).
 pub fn Snapshot::commit(self : Snapshot) -> String? {
   self.commit
 }
 
 ///|
-/// The kind of source the snapshot was taken from.
 pub fn Snapshot::source_kind(self : Snapshot) -> SourceKind {
   self.source_kind
 }
 
 ///|
-/// The explicit reason a snapshot has no commit, or `None` when a commit is
-/// present (ADR-015). A local directory is commit-less by construction and is
-/// recorded as `local-directory-no-commit`; a git snapshot whose commit was not
-/// observed is `git-commit-missing`. Never fabricates a commit.
 pub fn Snapshot::commit_reason(self : Snapshot) -> String? {
   match self.commit {
     Some(_) => None
@@ -221,39 +188,31 @@ pub fn Snapshot::commit_reason(self : Snapshot) -> String? {
 }
 
 ///|
-/// The subdirectory scope; `""` denotes the repository root.
 pub fn Snapshot::subdir(self : Snapshot) -> String {
   self.subdir
 }
 
 ///|
-/// Hash of the inventory policy that produced this snapshot (non-empty).
 pub fn Snapshot::inventory_policy_hash(self : Snapshot) -> String {
   self.inventory_policy_hash
 }
 
 ///|
-/// Hash of the snapshot manifest (non-empty).
 pub fn Snapshot::manifest_hash(self : Snapshot) -> String {
   self.manifest_hash
 }
 
 ///|
-/// Number of entries in the snapshot.
 pub fn Snapshot::entry_count(self : Snapshot) -> Int32 {
   self.entries.length()
 }
 
 ///|
-/// A read-only view over the snapshot entries (sorted by case-sensitive path).
-/// Mutating the returned view is impossible; the underlying snapshot array is
-/// never exposed as a mutable array.
 pub fn Snapshot::entries(self : Snapshot) -> ArrayView[FileEntry] {
   self.entries.clamped_view()
 }
 
 ///|
-/// Look up an entry by exact (case-sensitive) path.
 pub fn Snapshot::find_entry(self : Snapshot, path : RepoPath) -> FileEntry? {
   match self.entries.search_by(fn(e) { e.path == path }) {
     Some(i) => Some(self.entries[i])
@@ -262,9 +221,6 @@ pub fn Snapshot::find_entry(self : Snapshot, path : RepoPath) -> FileEntry? {
 }
 
 ///|
-/// Validate that `evidence` belongs to this snapshot: its path must exist, the
-/// referenced entry must be eligible, and the evidence `content_hash` must
-/// match the entry. Does not assert cross-page `evidence_id` uniqueness.
 pub fn Snapshot::check_evidence(
   self : Snapshot,
   evidence : Evidence,

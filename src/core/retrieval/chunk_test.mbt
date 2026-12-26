@@ -1,7 +1,3 @@
-// Blackbox L0 tests for the retrieval chunk model, chunk policy and
-// `chunk_file` (segment 1 of core:retrieval; the contract is frozen by
-// M1-core-retrieval-002).
-
 ///|
 test "chunk make derives id and schema version" {
   match @model.RepoPath::parse("src/auth/login.ts") {
@@ -346,9 +342,6 @@ test "chunk_file accepts an exact byte boundary" {
 }
 
 ///|
-/// UTF-8 byte accounting is code-point aware, not UTF-16 code-unit aware:
-/// "中文" is 6 bytes and "中" is 3, so a 10-byte cap fits exactly those two
-/// lines and must push the third line into its own chunk.
 test "chunk_file budgets UTF-8 bytes, not code units" {
   let input = fixture_input(
     "docs/a.md",
@@ -367,8 +360,6 @@ test "chunk_file budgets UTF-8 bytes, not code units" {
 }
 
 ///|
-/// A non-BMP code point is one four-byte character (a surrogate pair is not
-/// two three-byte characters).
 test "chunk_file counts a surrogate pair as four bytes" {
   let input = fixture_input(
     "docs/b.md",
@@ -717,7 +708,6 @@ test "normalize_chunk_language maps empty to deterministic text (ADR-019 C0)" {
   assert_eq(@retrieval.normalize_chunk_language("text"), "text")
   assert_eq(@retrieval.normalize_chunk_language("moonbit"), "moonbit")
   assert_eq(@retrieval.DEFAULT_TEXT_LANGUAGE, "text")
-  // The normalised tag produces a valid chunk for an unknown extension file.
   let input = match
     @retrieval.ChunkInput::make(
       fixture_path("notes/a.txt"),

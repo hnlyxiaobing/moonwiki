@@ -1,5 +1,3 @@
-// Blackbox L0 tests for snapshot manifest comparison (contract: core:change@v1).
-
 ///|
 test "compare classifies added, removed and modified paths" {
   let previous = test_snapshot("old", [

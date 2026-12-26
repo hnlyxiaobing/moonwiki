@@ -1,18 +1,3 @@
-// Rendered-citation audit (ADR-010 §D).
-//
-// validate_rendered_citations inspects the ACTUAL rendered Markdown against the
-// page IR, the evidence whitelist and the link resolver. Expected labels and
-// hrefs are derived directly from evidence plus resolver (never from renderer
-// output), so missing line ranges, wrong anchors, forged citations, removed
-// block-level sources and leaked evidence ids are all blocking.
-//
-// The audit is a pure, deterministic function: no filesystem, network, clock or
-// environment access, and its inputs are never mutated. Errors are appended in
-// a stable order (token scan order, then block order, then global coverage, then
-// leak scan order); warnings are always empty.
-
-// --- expected citations (evidence + resolver, never renderer output) ---
-
 ///|
 priv struct ExpectedCitation {
   evidence_id : String
@@ -34,8 +19,6 @@ priv struct ExpectedSet {
 }
 
 ///|
-/// True when `items` already contains `value`. Linear scan keeps ordering
-/// deterministic without relying on hashing.
 fn audit_array_contains(items : Array[String], value : String) -> Bool {
   for item in items {
     if item == value {
@@ -46,12 +29,6 @@ fn audit_array_contains(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Build the expected citation set from the IR and the supplied evidence pool.
-///
-/// Every distinct evidence id cited by the IR keeps its first-occurrence block
-/// and id index for stable issue locations. The expected label is derived from
-/// the evidence coordinates (`path:Lstart-Lend`), the anchor from the same
-/// coordinates (`#Lstart-Lend`), and the href only from `resolver.resolve`.
 fn build_expected_set(
   page : PageIr,
   evidence_pool : Array[@model.Evidence],
@@ -129,8 +106,6 @@ fn build_expected_set(
   ExpectedSet::{ items, ids, paths, }
 }
 
-// --- Markdown structure: frontmatter, fenced code and line helpers ---
-
 ///|
 priv struct FenceSpan {
   open_line : Int32
@@ -147,8 +122,6 @@ priv struct MarkdownView {
 }
 
 ///|
-/// Split Markdown into lines, preserving a trailing empty line after a final
-/// newline so block lookups can rely on line indices.
 fn split_markdown_lines(markdown : String) -> Array[String] {
   let lines : Array[String] = []
   for raw in markdown.split("\n") {
@@ -158,20 +131,11 @@ fn split_markdown_lines(markdown : String) -> Array[String] {
 }
 
 ///|
-/// True when `line` is blank (only whitespace).
 fn audit_is_blank_line(line : String) -> Bool {
   line.trim().length() == 0
 }
 
 ///|
-/// Classify frontmatter and fenced code once for the whole audit.
-///
-/// A leading `---` block closed by another `---` line is frontmatter. Fenced
-/// code follows the CommonMark-style scanner used by `validate_markdown_links`:
-/// an opener is at least three backticks or tildes (after trimming), and a
-/// closer has at least the opener run followed only by spaces/tabs. Fence lines
-/// include the opener, every content line and the closer; they are literal text
-/// for token, raw-path and leak scanning.
 fn build_markdown_view(markdown : String) -> MarkdownView {
   let lines = split_markdown_lines(markdown)
   let n = lines.length()
@@ -261,8 +225,6 @@ fn build_markdown_view(markdown : String) -> MarkdownView {
   MarkdownView::{ lines, frontmatter_end, fenced, fences, }
 }
 
-// --- block locator: locate each IR block in the actual rendered lines ---
-
 ///|
 priv struct BlockPosition {
   located : Bool
@@ -272,13 +234,11 @@ priv struct BlockPosition {
 }
 
 ///|
-/// An unlocated block position (the block text or its source line is absent).
 fn empty_block_position() -> BlockPosition {
   BlockPosition::{ located: false, line: -1, text_start: 0, text: "", }
 }
 
 ///|
-/// The first non-fenced line at or after `from` that equals `target`.
 fn find_exact_nonfenced(
   lines : Array[String],
   fenced : Array[Bool],
@@ -296,7 +256,6 @@ fn find_exact_nonfenced(
 }
 
 ///|
-/// The first non-fenced line at or after `from` that starts with `prefix`.
 fn find_prefix_nonfenced(
   lines : Array[String],
   fenced : Array[Bool],
@@ -314,10 +273,6 @@ fn find_prefix_nonfenced(
 }
 
 ///|
-/// The first line at or after `from` where `base_lines` matches consecutively.
-/// When `require_nonfenced` is true every matched line must be outside fenced
-/// code (tables, lists, TOC and prose); fenced blocks (code, Mermaid) pass
-/// false because the fence itself is the block.
 fn find_consecutive_lines(
   lines : Array[String],
   fenced : Array[Bool],
@@ -351,7 +306,6 @@ fn find_consecutive_lines(
 }
 
 ///|
-/// The first non-blank line at or after `from`, or `-1`.
 fn next_non_blank_line(lines : Array[String], from : Int32) -> Int32 {
   let mut i = from
   while i < lines.length() {
@@ -364,14 +318,12 @@ fn next_non_blank_line(lines : Array[String], from : Int32) -> Int32 {
 }
 
 ///|
-/// True for a rendered TOC entry or its placeholder line.
 fn is_toc_entry_line(line : String) -> Bool {
   let trimmed = line.trim()
   trimmed.has_prefix("- ") || trimmed == "_（本页暂无标题）_"
 }
 
 ///|
-/// True for a line that looks like a list item (`- ...` or `1. ...`).
 fn is_list_item_line(line : String) -> Bool {
   let trimmed = line.trim()
   if trimmed.has_prefix("- ") {
@@ -388,9 +340,6 @@ fn is_list_item_line(line : String) -> Bool {
 }
 
 ///|
-/// The first fence span at or after `from` whose info string equals `info`.
-/// Fence spans are precomputed by `build_markdown_view`, so a fallback lookup
-/// never rescans the Markdown and cannot be confused by fence-like code text.
 fn find_fence_span(
   view : MarkdownView,
   from : Int32,
@@ -405,9 +354,6 @@ fn find_fence_span(
 }
 
 ///|
-/// Index of the last line of the next non-fenced table at or after `from`, or
-/// `-1`. Used only as a fallback when a table body was altered but its source
-/// line is still present.
 fn find_next_table_end(
   lines : Array[String],
   fenced : Array[Bool],
@@ -431,8 +377,6 @@ fn find_next_table_end(
 }
 
 ///|
-/// Index of the last line of the next non-fenced list at or after `from`, or
-/// `-1`. Fallback for an altered list body with its source line intact.
 fn find_next_list_end(
   lines : Array[String],
   fenced : Array[Bool],
@@ -456,7 +400,6 @@ fn find_next_list_end(
 }
 
 ///|
-/// Build a located position from a source line and its marker prefix.
 fn source_block_position(
   view : MarkdownView,
   line : Int32,
@@ -473,9 +416,6 @@ fn source_block_position(
 }
 
 ///|
-/// The line carrying the block source marker immediately after `after_line`
-/// (blank lines skipped), or `-1`. Only the expected marker is accepted, so a
-/// foreign marker belongs to another block and cannot satisfy this one.
 fn source_line_after(
   view : MarkdownView,
   after_line : Int32,
@@ -490,10 +430,6 @@ fn source_line_after(
 }
 
 ///|
-/// Locate a Mermaid block. Priority: exact fence match from the IR, then the
-/// next `mermaid` fence (normalized or altered diagram), then a repaired
-/// degraded callout note; in every case the source line must carry the expected
-/// marker or the block is reported without a visible source.
 fn locate_mermaid_block(
   view : MarkdownView,
   cursor : Int32,
@@ -547,9 +483,6 @@ fn locate_mermaid_block(
 }
 
 ///|
-/// Locate a code block: exact fence match first, then the next fence carrying
-/// the same language token. The source line after the fence must carry the
-/// `**代码来源**：` marker.
 fn locate_code_block(
   view : MarkdownView,
   cursor : Int32,
@@ -585,9 +518,6 @@ fn locate_code_block(
         return (cursor, empty_block_position())
       }
     None => {
-      // A code block with language "mermaid" is subject to the deterministic
-      // Mermaid repair/degradation pass; a degraded fence becomes an inert
-      // callout note while its source line stays in place.
       if block.language() == "mermaid" {
         let mut i = cursor
         while i < view.lines.length() {
@@ -608,8 +538,6 @@ fn locate_code_block(
 }
 
 ///|
-/// Locate a table block: exact table match first, then the next contiguous
-/// pipe table. The `**表格来源**：` line after it is the block source.
 fn locate_table_block(
   view : MarkdownView,
   cursor : Int32,
@@ -645,8 +573,6 @@ fn locate_table_block(
 }
 
 ///|
-/// Locate a list block: exact list match first, then the next contiguous list.
-/// The `**列表来源**：` line after it is the block source.
 fn locate_list_block(
   view : MarkdownView,
   cursor : Int32,
@@ -682,13 +608,6 @@ fn locate_list_block(
 }
 
 ///|
-/// Locate every IR block in the actual rendered lines, in IR order.
-///
-/// The cursor advances monotonically, so duplicate block texts resolve to
-/// distinct occurrences. Only the expected source marker is accepted after a
-/// fenced/table/list block; a claim or callout position starts at the end of its
-/// rendered base text, so its inline citations live on the remainder of the
-/// line. Blocks without evidence ids are located only to keep the cursor moving.
 fn locate_blocks(page : PageIr, view : MarkdownView) -> Array[BlockPosition] {
   let blocks = page.blocks()
   let positions : Array[BlockPosition] = []
@@ -835,8 +754,6 @@ fn locate_blocks(page : PageIr, view : MarkdownView) -> Array[BlockPosition] {
   positions
 }
 
-// --- token model and scanning ---
-
 ///|
 priv enum AuditTokenKind {
   AuditLinkToken
@@ -862,7 +779,6 @@ priv struct AuditToken {
 }
 
 ///|
-/// True when `needle` occurs in `text` starting at `pos`.
 fn audit_has_at(text : String, pos : Int32, needle : String) -> Bool {
   if pos < 0 || pos + needle.length() > text.length() {
     return false
@@ -878,9 +794,6 @@ fn audit_has_at(text : String, pos : Int32, needle : String) -> Bool {
 }
 
 ///|
-/// If `text` ends with `marker` + digits + "-L" + digits, return the index where
-/// `marker` starts (the path part must be non-empty); otherwise `-1`.
-/// Used for the label suffix ":Lstart-Lend" and the anchor suffix "#Lstart-Lend".
 fn line_range_suffix_start(text : String, marker : String) -> Int32 {
   let m = marker.length()
   let n = text.length()
@@ -927,8 +840,6 @@ fn line_range_suffix_start(text : String, marker : String) -> Int32 {
 }
 
 ///|
-/// If a valid ":L<digits>-L<digits>" range starts at `colon`, return its end
-/// index (exclusive); otherwise `-1`.
 fn parse_colon_range_at(line : String, colon : Int32) -> Int32 {
   let n = line.length()
   if colon + 2 > n {
@@ -960,9 +871,6 @@ fn parse_colon_range_at(line : String, colon : Int32) -> Int32 {
 }
 
 ///|
-/// True when `marker` occurs in `text` and the occurrence is not backslash
-/// escaped (the renderer escapes model punctuation, so escaped markers are
-/// literal text, not citation syntax).
 fn contains_unescaped_marker(text : String, marker : String) -> Bool {
   let m = marker.length()
   let n = text.length()
@@ -986,20 +894,10 @@ fn contains_unescaped_marker(text : String, marker : String) -> Bool {
 }
 
 ///|
-/// True when a bare label may start at `start` in `line`.
-///
-/// In none mode the renderer concatenates inline citations directly after the
-/// escaped claim/callout text, so an ASCII letter or digit immediately before a
-/// label is ambiguous and accepted (abutment). Unescaped path characters before
-/// the label mean the occurrence is embedded in a longer path and must not be
-/// treated as the expected label.
 fn bare_start_boundary(line : String, start : Int32) -> Bool {
   if start <= 0 {
     return true
   }
-  // Escaped model punctuation (for example a sentence-final period rendered as
-  // a backslash followed by a dot) ends the model text, so a following bare
-  // citation is a fresh token even when the punctuation is path-like.
   if start >= 2 && line.at(start - 2).to_int() == 92 {
     return true
   }
@@ -1033,8 +931,6 @@ fn bare_start_boundary(line : String, start : Int32) -> Bool {
 }
 
 ///|
-/// True when a backward scan for a bare label must stop before `pos` (the
-/// character at `pos - 1` is a delimiter, non-ASCII, whitespace or backslash).
 fn bare_stop_before(line : String, pos : Int32) -> Bool {
   if pos <= 0 {
     return true
@@ -1063,12 +959,6 @@ fn bare_stop_before(line : String, pos : Int32) -> Bool {
 }
 
 ///|
-/// Scan one non-fenced line for Markdown links `[label](target)`.
-///
-/// Every link is recorded (navigation links are classified later, after the
-/// citation-shaped check); the label/target split is tolerant of the simple
-/// rendered shapes and never crosses a line break. An unterminated target is
-/// recorded with `unterminated = true` and spans to the end of the line.
 fn scan_links_on_line(line : String, line_index : Int32) -> Array[AuditToken] {
   let tokens : Array[AuditToken] = []
   let n = line.length()
@@ -1166,8 +1056,6 @@ fn scan_links_on_line(line : String, line_index : Int32) -> Array[AuditToken] {
 }
 
 ///|
-/// Find the longest expected label that ends at `range_end` in `line` and whose
-/// start is a valid bare-label boundary. Returns `(start, label)` or `None`.
 fn match_expected_bare_label(
   expected : ExpectedSet,
   line : String,
@@ -1196,10 +1084,6 @@ fn match_expected_bare_label(
 }
 
 ///|
-/// Scan one non-fenced line for bare `path:L<digits>-L<digits>` labels outside
-/// link spans. An escaped colon is literal escaped text and is skipped; in none
-/// mode the longest matching expected label is used when it starts at a valid
-/// boundary, otherwise a backward scan recovers the actual token for diagnosis.
 fn scan_bare_on_line(
   line : String,
   line_index : Int32,
@@ -1263,8 +1147,6 @@ fn scan_bare_on_line(
 }
 
 ///|
-/// True for a character that can continue a path-like token (used to require
-/// standalone occurrences of an evidence path).
 fn path_cont_code(code : Int32) -> Bool {
   if code >= 48 && code <= 57 {
     return true
@@ -1286,8 +1168,6 @@ fn path_cont_code(code : Int32) -> Bool {
 }
 
 ///|
-/// True when an occurrence of a path spanning `[start, start + path.length())`
-/// inside `[range_start, range_end)` is a standalone path reference.
 fn raw_path_boundary_ok(
   line : String,
   start : Int32,
@@ -1306,7 +1186,6 @@ fn raw_path_boundary_ok(
 }
 
 ///|
-/// True when any token span overlaps `[start, end)`.
 fn spans_overlap(spans : Array[AuditToken], start : Int32, end : Int32) -> Bool {
   for span in spans {
     if start < span.end && end > span.start {
@@ -1317,11 +1196,6 @@ fn spans_overlap(spans : Array[AuditToken], start : Int32, end : Int32) -> Bool 
 }
 
 ///|
-/// Scan `[range_start, range_end)` of a citation position for IR evidence paths
-/// that appear as plain text without a line range or link (for example a claim
-/// citation reduced to `src/a.mbt`). Occurrences inside link/bare token spans,
-/// occurrences followed by `#` (raw ids are leak findings) and occurrences
-/// followed by a valid `:L` range are skipped.
 fn scan_raw_paths_on_line(
   line : String,
   line_index : Int32,
@@ -1379,7 +1253,6 @@ fn scan_raw_paths_on_line(
 }
 
 ///|
-/// True when `line` is a system-generated citation source marker line.
 fn is_citation_marker_line(line : String) -> Bool {
   let trimmed = line.trim()
   trimmed.has_prefix("**图表来源**：") ||
@@ -1392,11 +1265,6 @@ fn is_citation_marker_line(line : String) -> Bool {
 }
 
 ///|
-/// Collect and order all citation tokens of the actual Markdown.
-///
-/// Raw path scanning is limited to citation positions (source marker lines and
-/// claim/callout inline suffixes) so a bare word equal to an evidence path in
-/// model prose can never be misreported as a citation without line numbers.
 fn collect_audit_tokens(
   page : PageIr,
   view : MarkdownView,
@@ -1471,10 +1339,7 @@ fn collect_audit_tokens(
   tokens
 }
 
-// --- expected-citation lookups and token classification ---
-
 ///|
-/// Human-readable expected citation (`label` or `label (href)`).
 fn expected_citation_text(e : ExpectedCitation) -> String {
   match e.href {
     Some(href) => e.label + " (" + href + ")"
@@ -1483,7 +1348,6 @@ fn expected_citation_text(e : ExpectedCitation) -> String {
 }
 
 ///|
-/// First expected entry (known or not) carrying `id`.
 fn expected_first_by_id(
   expected : ExpectedSet,
   id : String,
@@ -1497,7 +1361,6 @@ fn expected_first_by_id(
 }
 
 ///|
-/// First known expected entry whose frozen label equals `label`.
 fn expected_first_by_label(
   expected : ExpectedSet,
   label : String,
@@ -1511,7 +1374,6 @@ fn expected_first_by_label(
 }
 
 ///|
-/// First known expected entry whose resolver href equals `target`.
 fn expected_first_by_href(
   expected : ExpectedSet,
   target : String,
@@ -1528,8 +1390,6 @@ fn expected_first_by_href(
 }
 
 ///|
-/// First known expected entry whose evidence path matches `path` exactly or as
-/// the trailing path of a relative/remote href.
 fn expected_first_by_any_path(
   expected : ExpectedSet,
   path : String,
@@ -1548,7 +1408,6 @@ fn expected_first_by_any_path(
 }
 
 ///|
-/// The expected entry matched by an exact `label` + `href` pair, if any.
 fn expected_link_match(
   expected : ExpectedSet,
   label : String,
@@ -1566,7 +1425,6 @@ fn expected_link_match(
 }
 
 ///|
-/// The expected entry matched by an exact plain label (none mode).
 fn expected_bare_match(
   expected : ExpectedSet,
   label : String,
@@ -1580,7 +1438,6 @@ fn expected_bare_match(
 }
 
 ///|
-/// Mark every expected citation with `label` as covered by a valid bare token.
 fn mark_expected_covered_bare(expected : ExpectedSet, label : String) -> Unit {
   for e in expected.items {
     if e.known && e.resolvable && e.label == label {
@@ -1590,7 +1447,6 @@ fn mark_expected_covered_bare(expected : ExpectedSet, label : String) -> Unit {
 }
 
 ///|
-/// Mark every expected citation with `label` and `href` as covered.
 fn mark_expected_covered_link(
   expected : ExpectedSet,
   label : String,
@@ -1607,7 +1463,6 @@ fn mark_expected_covered_link(
 }
 
 ///|
-/// True when `path` equals or is the trailing path of any pool evidence path.
 fn pool_has_path(evidence_pool : Array[@model.Evidence], path : String) -> Bool {
   if path.length() == 0 {
     return false
@@ -1622,7 +1477,6 @@ fn pool_has_path(evidence_pool : Array[@model.Evidence], path : String) -> Bool 
 }
 
 ///|
-/// Diagnostic for a none-mode bare label that matches no expected citation.
 fn bare_citation_mismatch_detail(
   expected : ExpectedSet,
   evidence_pool : Array[@model.Evidence],
@@ -1652,7 +1506,6 @@ fn bare_citation_mismatch_detail(
 }
 
 ///|
-/// Diagnostic for a relative/remote link that matches no expected citation.
 fn link_citation_mismatch_detail(
   expected : ExpectedSet,
   evidence_pool : Array[@model.Evidence],
@@ -1716,11 +1569,6 @@ fn link_citation_mismatch_detail(
 }
 
 ///|
-/// True when a link token is citation-shaped: its label carries an unescaped
-/// `:L`, its target carries an unescaped `#L`, or its label/target path equals
-/// an IR-cited evidence path (including an expected relative/remote href
-/// prefix without its anchor). Ordinary navigation links are not citation-shaped
-/// and are ignored by the audit.
 fn link_is_citation_shaped(expected : ExpectedSet, token : AuditToken) -> Bool {
   if contains_unescaped_marker(token.label, ":L") ||
     contains_unescaped_marker(token.target, "#L") {
@@ -1737,15 +1585,6 @@ fn link_is_citation_shaped(expected : ExpectedSet, token : AuditToken) -> Bool {
 }
 
 ///|
-/// Classify tokens in scan order and append token-level issues.
-///
-/// Citation-shaped links are those whose label carries an unescaped `:L`,
-/// whose target carries an unescaped `#L`, or whose label/target path equals an
-/// IR-cited evidence path (or the expected href prefix of one). Ordinary
-/// navigation links (`[Overview](overview/overview.md)`, links to pool paths not
-/// cited by the IR) are ignored. A valid token must match the exact expected
-/// label and href (none mode: exact expected bare label); repeated valid
-/// citations are legal.
 fn classify_audit_tokens(
   tokens : Array[AuditToken],
   expected : ExpectedSet,
@@ -1889,11 +1728,7 @@ fn classify_audit_tokens(
   }
 }
 
-// --- per-block visibility, global coverage and leak scanning ---
-
 ///|
-/// True when `token` refers to an evidence at `path` (label path, target path,
-/// exact bare label/path, or a relative/remote target whose path ends with it).
 fn token_relates_to_path(token : AuditToken, path : String) -> Bool {
   if path.length() == 0 {
     return false
@@ -1908,10 +1743,6 @@ fn token_relates_to_path(token : AuditToken, path : String) -> Bool {
 }
 
 ///|
-/// True when `text` contains `path` as a standalone reference outside every
-/// citation token span at this position. Raw evidence ids (which are not
-/// tokens) still count as a visible source; a valid token for a different
-/// evidence id on the same path cannot be borrowed by another id.
 fn text_contains_path_outside_tokens(
   text : String,
   path : String,
@@ -1954,9 +1785,6 @@ fn text_contains_path_outside_tokens(
 }
 
 ///|
-/// True when `token` is an exact valid citation for `e`: a relative/remote
-/// link whose label and href equal the expected pair, or a bare label equal to
-/// the expected label in none mode.
 fn token_matches_evidence_exact(
   token : AuditToken,
   e : ExpectedCitation,
@@ -1986,20 +1814,6 @@ fn token_matches_evidence_exact(
 }
 
 ///|
-/// Per-block visibility (ADR-010 §D rule 4): every evidence-bearing block must
-/// carry a visible citation token for each of its distinct evidence ids at the
-/// block position (claim/callout inline suffix; mermaid/table/code/list source
-/// line; citation source line).
-///
-/// Tokens are claimed one-to-one so two evidence ids on the same source path
-/// still need two visible citations: first exact valid tokens are matched to
-/// their evidence, then remaining tokens that refer to the evidence path (wrong
-/// lines or anchor) are matched to the remaining ids, because the token scan
-/// already reports that defect and it must not be re-reported as missing. A raw
-/// path or raw evidence id visible in the position text also counts as present
-/// (the raw-path or leak rule reports the real defect). Duplicate evidence ids
-/// inside one block share a single visible source. Unknown IR evidence ids (not
-/// in the pool) cannot be verified and are reported as `citation_missing`.
 fn audit_block_visibility(
   page : PageIr,
   positions : Array[BlockPosition],
@@ -2048,7 +1862,6 @@ fn audit_block_visibility(
       present.push(false)
       pi = pi + 1
     }
-    // Pass 1: exact valid tokens claim their evidence id.
     let mut a = 0
     while a < ids.length() {
       match expected_first_by_id(expected, ids[a]) {
@@ -2074,8 +1887,6 @@ fn audit_block_visibility(
       }
       a = a + 1
     }
-    // Pass 2: an unclaimed malformed token for the same evidence path still
-    // proves the block has a visible source; the token scan reported its defect.
     let mut a2 = 0
     while a2 < ids.length() {
       if !present[a2] {
@@ -2103,7 +1914,6 @@ fn audit_block_visibility(
       }
       a2 = a2 + 1
     }
-    // Pass 3: classify presence or report a missing block source.
     let mut a3 = 0
     while a3 < ids.length() {
       let id = ids[a3]
@@ -2165,12 +1975,6 @@ fn audit_block_visibility(
 }
 
 ///|
-/// Global coverage backstop (ADR-010 §D rule 5). Per-block visibility already
-/// visits every IR citation occurrence; this pass guarantees that an expected
-/// citation which was neither covered by a valid token, nor visibly present at a
-/// block, nor already reported missing, still yields `citation_missing` at its
-/// first IR location. Tokens that exist but are invalid were already reported by
-/// the token scan and are not re-reported as missing.
 fn audit_global_coverage(
   expected : ExpectedSet,
   tokens : Array[AuditToken],
@@ -2224,7 +2028,6 @@ fn audit_global_coverage(
 }
 
 ///|
-/// True for a code unit that continues an evidence id or path token.
 fn is_id_cont_code(code : Int32) -> Bool {
   if code >= 48 && code <= 57 {
     return true
@@ -2248,15 +2051,11 @@ fn is_id_cont_code(code : Int32) -> Bool {
 }
 
 ///|
-/// True for punctuation that may end a sentence or separator after/before a
-/// bare id (a dot, dash, colon or hash is a soft separator only when not
-/// followed/preceded by another id-continuation code unit).
 fn is_soft_id_sep(code : Int32) -> Bool {
   code == 46 || code == 45 || code == 58 || code == 35
 }
 
 ///|
-/// True when a bare evidence-id occurrence may start at `start` in `line`.
 fn id_boundary_before(line : String, start : Int32) -> Bool {
   if start <= 0 {
     return true
@@ -2278,7 +2077,6 @@ fn id_boundary_before(line : String, start : Int32) -> Bool {
 }
 
 ///|
-/// True when a bare evidence-id occurrence may end at `end` in `line`.
 fn id_boundary_after(line : String, end : Int32) -> Bool {
   let n = line.length()
   if end >= n {
@@ -2301,8 +2099,6 @@ fn id_boundary_after(line : String, end : Int32) -> Bool {
 }
 
 ///|
-/// Known evidence ids to scan for leaks: every IR-cited id plus every pool id,
-/// longest first (ties lexical), so overlapping ids match deterministically.
 fn known_leak_ids(
   expected : ExpectedSet,
   evidence_pool : Array[@model.Evidence],
@@ -2330,10 +2126,6 @@ fn known_leak_ids(
 }
 
 ///|
-/// Scan non-fenced, non-frontmatter text for leaked evidence ids and bare
-/// `#Lx-Ly` anchors (ADR-010 §D rule 6). Link targets are skipped so a valid
-/// `[path:Lstart-Lend](...#Lstart-Lend)` href is never a leak; labels remain
-/// visible so a raw id in a label is still caught.
 fn scan_citation_leaks(
   view : MarkdownView,
   tokens : Array[AuditToken],
@@ -2432,41 +2224,6 @@ fn scan_citation_leaks(
 }
 
 ///|
-/// Audit the actual rendered Markdown of a page for citation provenance
-/// (ADR-010 §D; frozen signature).
-///
-/// The input is the real rendered page Markdown (frontmatter plus body, or a
-/// body-only fragment): it is never re-rendered and trusted. Expected labels
-/// (`path:Lstart-Lend`) and anchors (`#Lstart-Lend`) are derived directly from
-/// the evidence coordinates in `evidence_pool`, and the expected href from
-/// `resolver.resolve`; the renderer output is only the thing being checked.
-///
-/// Blocking findings (all four codes are `Blocking`):
-/// - `citation_line_missing`: a citation label or href lacks `:Lstart-Lend` /
-///   `#Lstart-Lend` (including `[path](../path)`, `[path:L1-L2](../path)` and
-///   `[path](../path#L1-L2)`), a bare label appears under relative/remote links,
-///   or a citation-position path appears without any line range;
-/// - `citation_mismatch`: wrong line range, wrong anchor, label/anchor
-///   inconsistency, wrong path, an href the resolver cannot produce, a link to
-///   evidence in the pool but not cited by the IR, or any other forged citation
-///   shape; links disabled under `none` are also mismatches;
-/// - `citation_missing`: an evidence-bearing block has no visible source for one
-///   of its evidence ids, an IR citation has no corresponding rendered citation,
-///   or an IR evidence id is not in the evidence pool and cannot be verified;
-/// - `citation_id_leaked`: a bare evidence id or `#Lx-Ly` anchor appears outside
-///   frontmatter, code fences and link targets.
-///
-/// Ignored as non-citations: frontmatter, fenced code contents, and ordinary
-/// navigation links that are neither citation-shaped nor a link to an IR-cited
-/// evidence path. Repeated valid citations (page header, block source lines and
-/// section source lines) are legal. Citation shape uses the IR-cited evidence
-/// set, so a pool path that the IR never cites does not turn a navigation link
-/// into a citation error.
-///
-/// Errors are appended deterministically (token scan order, then block order,
-/// then global coverage, then leak scan order); `warnings` is always empty and
-/// `source_exemption` is always `None`. The inputs are not mutated. The audit
-/// complements `validate_references`: both run in the publication gate.
 pub fn validate_rendered_citations(
   page : PageIr,
   markdown : String,

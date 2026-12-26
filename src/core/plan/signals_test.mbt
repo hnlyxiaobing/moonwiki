@@ -1,6 +1,3 @@
-// L0 tests for ADR-012 §E: package DocKind specialisation, documentation
-// signal pages, tree ids and deterministic ordering.
-
 ///|
 fn signal_entry(path : String) -> @model.FileEntry {
   let rp = match @model.RepoPath::parse(path) {
@@ -33,7 +30,6 @@ fn signal_manifest(path : String, text : String) -> @graph.ManifestText {
 }
 
 ///|
-/// A repository that exercises all thirteen DocKinds at once.
 fn signal_fixture() -> (@model.Snapshot, @graph.PackageGraph) {
   let paths : Array[String] = [
     "moon.mod", "README.md", "root.mbt", "arch/go.work", "arch/moon.pkg", "arch/arch.mbt",
@@ -185,9 +181,6 @@ test "documentation signal pages shrink before package pages" {
     if !page.included() {
       continue
     }
-    // ADR-015: the synthetic other-modules index page (priority 0, not a
-    // documentation signal page) survives the cap to keep excluded packages
-    // visible; every other winner is still a package-identity page.
     assert_true(
       page.doc_kind().is_package_page() || page.is_other_modules_index(),
       msg="no documentation signal page wins the cap: " + page.section_path(),

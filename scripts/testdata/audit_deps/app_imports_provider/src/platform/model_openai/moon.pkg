@@ -1,3 +1,5 @@
 import {
   "mw_app_imports_provider/src/core/model" @model,
 }
+
+warnings = "-unused_package"

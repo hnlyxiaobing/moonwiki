@@ -1,30 +1,9 @@
-// Fixed L3 calibration fixtures (fully offline, deterministic).
-//
-// Rubric fixtures: pages plus the scripted judge outputs (per-run cycle) and the
-// deterministic expected median/variance. Support fixtures: one page each with
-// an evidence whitelist, assertions, citations, optional manual sampling marks
-// and a scripted support-judge output. Everything is fixed data: no clock, no
-// randomness, no network. `expected_*` values are the deterministic outcome of
-// the scoring rules in rubric.mbt/support.mbt, so a scoring regression fails the
-// calibration test instead of silently changing reported quality.
-//
-// The support fixtures cover the three required page-level cases:
-//   support-full     fully supported      expected support_rate 1.0
-//   support-partial  partially supported  expected support_rate 0.5
-//   support-none     unsupported          expected support_rate 0.0
-// plus support-unscored (missing verdict -> explicit unscored reason, no pass).
-// Their simultaneous localization rates (1.0 / 0.6667 / 0.5 / 1.0) are reported
-// separately and differ from the support rates, proving the two metrics are not
-// the same number under another name.
-
 ///|
-/// Number of repeated judge runs used by the default rubric calibration.
 pub fn default_rubric_runs() -> Int32 {
   3
 }
 
 ///|
-/// Build the fixed default rubric judge configuration (offline fixture values).
 pub fn default_rubric_judge_config() -> JudgeConfig {
   match
     JudgeConfig::make("eval-judge", "judge-rev-1", 0.0, rubric_prompt_version()) {
@@ -34,7 +13,6 @@ pub fn default_rubric_judge_config() -> JudgeConfig {
 }
 
 ///|
-/// Build the fixed default assertion-support judge configuration.
 pub fn default_support_judge_config() -> JudgeConfig {
   match
     JudgeConfig::make(
@@ -48,24 +26,16 @@ pub fn default_support_judge_config() -> JudgeConfig {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Rubric fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// One page-level rubric calibration case.
 pub(all) struct RubricFixturePage {
   page_id : String
   markdown : String
-  /// Scripted judge outputs, cycled by run index (so a single-entry list means
-  /// the same output on every run).
   outputs_by_run : Array[String]
   expected_score : Double?
   expected_variance : Double?
 }
 
 ///|
-/// A fixed rubric calibration fixture.
 pub(all) struct RubricFixture {
   name : String
   pages : Array[RubricFixturePage]
@@ -73,7 +43,6 @@ pub(all) struct RubricFixture {
 }
 
 ///|
-/// Build a canonical rubric judge output for the builtin dimension order.
 fn rubric_output(
   accuracy : Int32,
   completeness : Int32,
@@ -92,7 +61,6 @@ fn rubric_output(
 }
 
 ///|
-/// Build an empty-plan rubric fixture page.
 fn rubric_page(
   page_id : String,
   markdown : String,
@@ -110,7 +78,6 @@ fn rubric_page(
 }
 
 ///|
-/// Fixed rubric calibration fixtures by name.
 pub fn rubric_fixture(name : String) -> Result[RubricFixture, JudgeError] {
   if name == "rubric-calibration" {
     Ok(RubricFixture::{
@@ -178,9 +145,6 @@ pub fn rubric_fixture(name : String) -> Result[RubricFixture, JudgeError] {
 }
 
 ///|
-/// Build the scripted judge responses for a fixture in the harness's call
-/// order: page-major, then run index (the harness judges all `runs` samples of
-/// one page before moving to the next page).
 pub fn rubric_fixture_script(
   fixture : RubricFixture,
   runs : Int32,
@@ -201,10 +165,6 @@ pub fn rubric_fixture_script(
   }
   script
 }
-
-// ---------------------------------------------------------------------------
-// Support fixtures
-// ---------------------------------------------------------------------------
 
 ///|
 fn support_file(path : String, line_count : Int32) -> SnapshotFile {
@@ -271,7 +231,6 @@ fn support_page(
 }
 
 ///|
-/// Fixed assertion-support calibration fixtures by name.
 pub fn support_fixture(name : String) -> Result[SupportFixture, JudgeError] {
   if name == "support-full" {
     Ok(SupportFixture::{
@@ -358,29 +317,19 @@ pub fn support_fixture(name : String) -> Result[SupportFixture, JudgeError] {
 }
 
 ///|
-/// Build the scripted support-judge responses (one call per page).
 pub fn support_fixture_script(
   fixture : SupportFixture,
 ) -> Array[@spi.ModelResponse] {
   [model_resp(fixture.judge_output)]
 }
 
-// ---------------------------------------------------------------------------
-// Convenience assessment entry points (recording provider, offline)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Assess a rubric calibration fixture with the default judge configuration and
-/// the default number of repeated runs, using a fresh Recording provider and a
-/// fresh cache. Fully offline.
 pub fn assess_rubric(name : String) -> Result[RubricReport, JudgeError] {
   let config = default_rubric_judge_config()
   assess_rubric_cached(name, config, default_rubric_runs(), JudgeCache::make())
 }
 
 ///|
-/// Same as `assess_rubric` but with a caller-owned cache, so a harness can
-/// reuse cached judge outputs across runs and observe invalidation.
 pub fn assess_rubric_cached(
   name : String,
   config : JudgeConfig,
@@ -404,8 +353,6 @@ pub fn assess_rubric_cached(
 }
 
 ///|
-/// Assess a support calibration fixture with the default support judge
-/// configuration, using a fresh Recording provider. Fully offline.
 pub fn assess_support(name : String) -> Result[SupportReport, JudgeError] {
   let fixture = match support_fixture(name) {
     Ok(value) => value
@@ -419,7 +366,6 @@ pub fn assess_support(name : String) -> Result[SupportReport, JudgeError] {
 }
 
 ///|
-/// Reference-localization assessment for a support fixture page (no judge).
 pub fn assess_localization(
   name : String,
 ) -> Result[LocalizationReport, JudgeError] {
@@ -431,20 +377,11 @@ pub fn assess_localization(
 }
 
 ///|
-/// Build a deterministic scripted `ModelResponse` for offline judge tests.
-/// Fixture usage is fixed (120/60/180 tokens, Stop); no network, no clock.
 pub fn scripted_model_response(text : String) -> @spi.ModelResponse {
   model_resp(text)
 }
 
 ///|
-/// Build a ReplayModelProvider keyed by request id. The judge issues an
-/// identical normalized prompt for every repetition of a page (only the run
-/// index inside the request id differs), so fingerprint-keyed replay cannot
-/// distinguish repetitions; the request id can. A missing key still surfaces as
-/// ReplayMiss (never a fabricated response), and because the request id embeds
-/// the judge fingerprint, a changed judge configuration cannot hit stale
-/// entries. Built on the existing `build_replay_from_exchanges` mechanism.
 pub fn build_judge_replay(
   requests : Array[@spi.ModelRequest],
   responses : Array[@spi.ModelResponse],

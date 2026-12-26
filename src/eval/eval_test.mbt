@@ -1,14 +1,4 @@
-// L0 test suite for the eval package.
-//
-// Blackbox: symbols of the package under test are referenced as @eval.* ,
-// mirroring src/api/session/session_test.mbt (@session.*). Unqualified
-// self-package references would trigger warning [0025] under `moon check -d`.
-// All assertions are grounded in the offline fixture (no real model / network
-// / clock): fakes are wired in by the fixture builders, and the tests prove
-// that nothing is fabricated on either the recording or the replay side.
-
 ///|
-/// Unwrap an eval Result, aborting only on fixture-unreachable failure.
 fn[T] must_ok(r : Result[T, @eval.EvalError], ctx : String) -> T {
   match r {
     Ok(v) => v
@@ -86,13 +76,6 @@ test "recording strictness: an exhausted script fails (nothing fabricated)" {
 
 ///|
 test "replay strictness: an empty recording cannot replay (no fabricated success)" {
-  // A replay provider with zero exchanges cannot satisfy the pipeline's first
-  // model request: it must surface ReplayMiss as a replay_failed error rather
-  // than fabricate a response. This is the L0 proof that replay never invents
-  // output. (Under the frozen ModelRequest::fingerprint contract each request
-  // fingerprint embeds the system + user prompt, so the two pipeline page
-  // requests carry distinct fingerprints; an empty recording satisfies none
-  // of them and the first miss already surfaces replay_failed.)
   match @eval.assess_replay([]) {
     Ok(_) =>
       assert_true(false, msg="expected replay failure with an empty recording")
@@ -132,13 +115,6 @@ test "report to_json is flat and machine-parseable" {
 }
 
 ///|
-/// ADR-010 migration: the builtin fixture must exercise the real PageJson
-/// publish gates, not merely produce deterministic placeholder pages. Every
-/// planned default-fixture page must be accepted with its PageJson IR sidecar,
-/// references + page-contract gates executed, and line-anchored citations
-/// rendered from the evidence ids that page's request actually offered.
-/// (`assess` alone would still see a half-withheld run as deterministic, so
-/// this test pins the migration's gate success.)
 test "builtin PageJson fixture publishes every planned page with audited citations" {
   let opts = must_ok(@eval.make_options("eval-gates"), "opts")
   let out = must_ok(@eval.run_recording(@eval.builtin_script(), opts), "run")

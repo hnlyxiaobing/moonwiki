@@ -1,7 +1,3 @@
-// Offline whitebox regression tests for JudgeBudget and --max-tokens CLI gate.
-// All providers are scripted RecordingModelProvider fakes; no network, no clock,
-// no environment credentials.
-
 ///|
 fn jb_test_request(markdown : String) -> @spi.ModelRequest {
   let config = default_rubric_judge_config()
@@ -82,8 +78,6 @@ test "call_judge reserves before call, settles actual usage and blocks further p
     model_resp("r2"),
     model_resp("r3"),
   ])
-  // Fits two worst-case reserves only by actual usage (180 per settled call):
-  // after two settles committed=360, and 360 + reserve > reserve + 200.
   let budget = jb_budget(reserve + 200L)
   assert_true(call_judge(provider, request, budget~) is Ok(_))
   assert_eq(budget.committed_tokens(), 180L)
@@ -143,7 +137,6 @@ test "shared JudgeBudget caps a multi-page support sequence and offline mode sta
   assert_true(reserve > 1_000L)
   let script = support_fixture_script(fixture) + support_fixture_script(fixture)
   let provider = @spi.RecordingModelProvider::make(model_caps(), script)
-  // After two settled calls committed=360; third reserve needs 360+reserve <= cap.
   let budget = jb_budget(reserve + 200L)
   assert_true(
     run_support_with_provider(fixture, config, provider, budget~) is Ok(_),
@@ -160,7 +153,6 @@ test "shared JudgeBudget caps a multi-page support sequence and offline mode sta
   }
   assert_eq(provider.recorded_count(), 2)
 
-  // Without budget (offline calibration/replay) calls are not gated.
   let offline_provider = @spi.RecordingModelProvider::make(
     model_caps(),
     support_fixture_script(fixture),

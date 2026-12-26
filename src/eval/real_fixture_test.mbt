@@ -1,5 +1,3 @@
-// Tests for real-page L3 fixture JSON parsing (offline, deterministic).
-
 ///|
 fn[T] must_fixture_ok(r : Result[T, @eval.JudgeError], ctx : String) -> T {
   match r {

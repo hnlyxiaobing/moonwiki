@@ -1,22 +1,3 @@
-// Offline generator A/B/C and slot-ablation evaluation (ADR-033 Phase 4).
-//
-// Runs the fixed offline eval fixture with fake deterministic model providers
-// for three generator arms:
-//   A = llm baseline (builtin strict PageJson script)
-//   B = hybrid multi-slot (one multi-slot call per page)
-//   C = deterministic (zero model calls)
-// plus a cached second hybrid run (model-response cache + deterministic compile
-// cache reuse) and leave-one-slot-out ablation rows for every requested slot.
-//
-// Offline metrics include hard correctness (accepted/hard-gate pages, claim
-// evidence presence, validation advisories), provider calls, cache hits,
-// committed token accounting, prompt/response character sizes and measured
-// wall time. Fake provider usage is a deterministic char/4 estimate
-// (`usage_basis=synthetic_chars_div_4_v1`); these are offline wiring and
-// ablation measurements, NOT real-model token/cost/latency claims. Semantic
-// assertion support and rubric/readability judging are not run here
-// (`unverified` offline; see the output's unverified_metrics).
-
 ///|
 struct AbHybridModel {
   caps : @spi.ModelCapabilities
@@ -66,7 +47,6 @@ fn ab_char_usage(input_chars : Int32, output_chars : Int32) -> @spi.Usage {
 }
 
 ///|
-/// Extract requested slot ids from one hybrid user prompt.
 fn ab_slot_ids(user : String) -> Array[String] {
   let out : Array[String] = []
   for line in user.split("\n") {
@@ -84,7 +64,6 @@ fn ab_slot_ids(user : String) -> Array[String] {
 }
 
 ///|
-/// Extract the first shown evidence id from one fenced hybrid prompt.
 fn ab_first_evidence_id(user : String) -> String {
   for line in user.split("\n") {
     let text = line.to_owned()
@@ -693,8 +672,6 @@ fn ab_markdown_chars(pages : Array[(String, String)]) -> Int32 {
 }
 
 ///|
-/// Run the offline generator A/B/C + cache-reuse + slot-ablation evaluation and
-/// return one JSON summary line.
 pub fn run_generator_ab() -> Result[String, EvalError] {
   let total_start = mw_eval_now_ms()
   let llm = match ab_run_llm() {
@@ -727,7 +704,6 @@ pub fn run_generator_ab() -> Result[String, EvalError] {
   let cache_second_hits = model_cache.hits[0] - hybrid_hits_after_first
   let cache_second_det_hits = det_cache.hits[0] - hybrid_det_hits_after_first
   let identical = ab_pages_identical(hybrid.pages, cached.pages)
-  // Leave-one-slot-out ablation rows for every slot requested by the fixture.
   let ablation_rows = StringBuilder()
   let mut ai = 0
   while ai < hybrid.slot_ids.length() {

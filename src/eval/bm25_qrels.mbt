@@ -1,7 +1,3 @@
-// ADR-044 BM25 qrels relevance baseline (file Recall@1/5/10, MRR@10 and
-// line-span hit rate@5/10). Pure computation and deterministic rendering:
-// no clock, no timestamps, no absolute paths and no network access.
-
 ///|
 fn bm25_qrels_allowed_types() -> Array[String] {
   [
@@ -54,14 +50,9 @@ struct Bm25QrelsReport {
   index_chunk_count : Int32
   index_content_digest : String
   expected_content_digest : String
-  /// `baseline` (historical text-only BM25) or `path-code` (ADR-055
-  /// deterministic path field + test/fixture prior).
   profile : String
   query_count : Int32
   overall : Bm25QrelsMetrics
-  /// Zero-lexical-overlap natural-language subset (ADR-049/056): query tokens
-  /// have no intersection with any target path token or any indexed chunk
-  /// token of the target files. Diagnostic only; not an independent holdout.
   paraphrase_query_count : Int32
   paraphrase_query_ids : Array[String]
   paraphrase_overall : Bm25QrelsMetrics
@@ -70,7 +61,6 @@ struct Bm25QrelsReport {
 }
 
 ///|
-/// Render the deterministic search profile label used in reports.
 fn bm25_qrels_profile_label(profile : String) -> String {
   if profile == "path-code" {
     "path-code (path BM25 weight 1.0 + test/fixture prior 0.5; ADR-055)"
@@ -258,7 +248,6 @@ fn bm25_qrels_metrics_json(m : Bm25QrelsMetrics) -> String {
 ///|
 fn bq_insert_metric_fields(prefix : String, m : Bm25QrelsMetrics) -> String {
   let tail = bm25_qrels_metrics_json(m)
-  // Strip outer braces and append after prefix (prefix must end with ',').
   let inner = tail[1:tail.length() - 1].to_owned()
   prefix + inner
 }
@@ -481,10 +470,6 @@ fn Bm25QrelsReport::to_json(self : Bm25QrelsReport) -> String {
 }
 
 ///|
-/// Operational pure-paraphrase subset (ADR-049/056): a natural-language query
-/// whose tokenized terms have zero overlap with every target path token and
-/// every indexed chunk token of the target files. This is a diagnostic proxy
-/// for lexical-only failure, not an independently collected holdout.
 fn bm25_qrels_is_pure_paraphrase(
   index : @retrieval.Bm25Index,
   q : Bm25QrelsQuery,

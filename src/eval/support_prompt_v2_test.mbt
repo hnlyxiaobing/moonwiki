@@ -1,5 +1,3 @@
-// Blackbox L0 tests for support-judge-v2 evidence deduplication (ADR-054).
-
 ///|
 fn spv2_count(haystack : String, needle : String) -> Int32 {
   let mut count = 0
@@ -29,7 +27,6 @@ test "support prompt v2 lists shared evidence once and keeps every assertion" {
   )
   let page = spv2_page("support-unscored")
   let prompt = @eval.support_user_prompt(page)
-  // Both assertions cite e1; the excerpt must appear exactly once.
   assert_eq(spv2_count(prompt, "<<<EVIDENCE e1>>>"), 1)
   assert_eq(spv2_count(prompt, "<<<END EVIDENCE>>>"), 1)
   assert_eq(spv2_count(prompt, "package moonwiki"), 1)
@@ -52,7 +49,7 @@ test "support prompt v2 lists shared evidence once and keeps every assertion" {
 test "support prompt v2 marks missing evidence once and keeps output contract" {
   let page = spv2_page("support-none")
   let prompt = @eval.support_user_prompt(page)
-  assert_eq(spv2_count(prompt, "e_missing"), 2) // evidence block id + assertion ref
+  assert_eq(spv2_count(prompt, "e_missing"), 2)
   assert_eq(spv2_count(prompt, "(not found)"), 1)
   assert_eq(spv2_count(prompt, "<<<EVIDENCE e_missing>>>"), 1)
   assert_true(

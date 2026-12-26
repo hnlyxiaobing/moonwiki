@@ -1,5 +1,3 @@
-// Offline L0 tests for the ADR-044 BM25 qrels baseline runner.
-
 ///|
 fn bq_test_chunk(
   path_text : String,
@@ -133,7 +131,6 @@ test "bm25-qrels path-code profile is additive, selectable and deterministic" {
   match run_bm25_qrels_files_with_profile(files, qrels, "baseline") {
     Ok(report) => {
       assert_eq(report.profile, "baseline")
-      // The query term only exists in the path, so text-only BM25 misses it.
       assert_eq(report.overall.recall_at_1, 0.0)
     }
     Err(e) => abort("baseline profile failed: " + e)

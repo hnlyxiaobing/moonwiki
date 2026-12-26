@@ -1,14 +1,4 @@
-// Offline deterministic-shadow evaluation mode (ADR-033 Phase 2).
-//
-// Runs the zero-model deterministic block compiler over a local repository
-// fixture through the same template/render/validation/citation-audit/contract
-// gate as model pages and prints one JSON summary line. It never calls a model,
-// never publishes artifacts and never touches workspace state. Measured page
-// markdown stays in the use-case report (in memory); this mode only emits the
-// deterministic summary fields.
-
 ///|
-/// Escape one string for a JSON double-quoted value.
 fn shadow_json_string(text : String) -> String {
   let buf = StringBuilder()
   buf.write_char('"')
@@ -35,7 +25,6 @@ fn shadow_json_string(text : String) -> String {
 }
 
 ///|
-/// Serialize a string array as a JSON array.
 fn shadow_json_array(items : Array[String]) -> String {
   let mut out = "["
   let mut i = 0
@@ -50,8 +39,6 @@ fn shadow_json_array(items : Array[String]) -> String {
 }
 
 ///|
-/// Run the deterministic shadow evaluation for one local repository path and
-/// return one JSON summary line.
 pub fn run_deterministic_shadow(target : String) -> Result[String, EvalError] {
   let source = match @session.make_local_source(target, "") {
     Ok(s) => s

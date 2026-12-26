@@ -1,57 +1,20 @@
-// L3 rubric definition and deterministic scoring rules (architecture §8.2 /
-// §8.4, product spec §9.2/§9.3).
-//
-// A rubric is fixed data: a versioned identity, a set of weighted dimensions,
-// and the grade scale. The judge (an injected `@spi.ModelProvider`, offline via
-// Recording/Replay) returns integer grades per dimension; the page score is
-// then computed by the deterministic rule below, never by the model itself.
-// This keeps M runs comparable: only the judge's grades vary, the arithmetic
-// does not.
-//
-// Deterministic scoring rule (version `rubric-v1`):
-//   1. A dimension grade is an integer in [min_grade, max_grade] (1..5).
-//   2. A dimension maps linearly to 0..100:
-//        score = (grade - min_grade) / (max_grade - min_grade) * 100
-//      (grade 1 -> 0, 2 -> 25, 3 -> 50, 4 -> 75, 5 -> 100).
-//   3. A page score is the weight-sum:
-//        page = sum(weight_i * score_i) / sum(weight_i)
-//   4. Repeated runs: a page's reported score is the median of its per-run page
-//      scores; the reported variance is the population variance
-//      sum((x - mean)^2) / n over those per-run scores.
-//   5. An unparseable/invalid judge output leaves that run unscored. There is
-//      no imputation: an unscored sample is reported with its reason and makes
-//      the page unscored, never silently zero.
-//
-// The prompt template version is part of the frozen identity: changing the
-// prompt changes the judge fingerprint (and therefore invalidates replay
-// recordings and cached judge outputs) instead of silently changing results.
-
 ///|
-/// Prompt template version for the rubric judge. Bump on any prompt change.
 let rubric_prompt_version_v1 : String = "rubric-judge-v1"
 
 ///|
-/// Fixed rubric identity. Changing dimensions/weights/version is a breaking
-/// change for cross-run comparison: the version must change with it.
 let rubric_id_v1 : String = "moonwiki-codewikibench"
 
 ///|
-/// Rubric schema version for weight/dimension changes.
 let rubric_version_v1 : String = "rubric-v1"
 
 ///|
-/// One weighted scoring dimension of a fixed rubric.
 pub(all) struct RubricDimension {
-  /// Stable machine-readable dimension id (appears in judge output).
   id : String
-  /// Human-readable label used in the judge prompt.
   label : String
-  /// Positive integer weight. The builtin rubric sums to 100.
   weight : Int32
 }
 
 ///|
-/// A fixed rubric: identity + dimensions + grade scale.
 pub(all) struct Rubric {
   id : String
   version : String
@@ -61,7 +24,6 @@ pub(all) struct Rubric {
 }
 
 ///|
-/// The frozen builtin rubric used by every L3 rubric calibration run.
 pub fn builtin_rubric() -> Rubric {
   Rubric::{
     id: rubric_id_v1,
@@ -94,13 +56,11 @@ pub fn builtin_rubric() -> Rubric {
 }
 
 ///|
-/// The prompt template version of the builtin rubric judge.
 pub fn rubric_prompt_version() -> String {
   rubric_prompt_version_v1
 }
 
 ///|
-/// Look up a dimension by id (None if unknown).
 pub fn Rubric::dimension(
   self : Rubric,
   dimension_id : String,
@@ -114,7 +74,6 @@ pub fn Rubric::dimension(
 }
 
 ///|
-/// Sum of dimension weights. Must be positive for scoring to be meaningful.
 pub fn Rubric::weight_total(self : Rubric) -> Int32 {
   let mut total = 0
   for dim in self.dimensions {
@@ -124,15 +83,12 @@ pub fn Rubric::weight_total(self : Rubric) -> Int32 {
 }
 
 ///|
-/// A single dimension grade returned by the judge.
 pub(all) struct DimensionGrade {
   id : String
   grade : Int32
 }
 
 ///|
-/// Deterministic linear grade -> 0..100 mapping (rule 2 of the header) for a
-/// Double-valued (e.g. median) grade.
 fn grade_value_to_score(rubric : Rubric, grade : Double) -> Double {
   let span = (rubric.max_grade - rubric.min_grade).to_double()
   if span <= 0.0 {
@@ -151,16 +107,11 @@ fn grade_value_to_score(rubric : Rubric, grade : Double) -> Double {
 }
 
 ///|
-/// Deterministic integer grade -> 0..100 mapping (rule 2 of the header).
-/// Out-of-range grades are clamped; callers validate ranges before scoring.
 fn grade_to_score(rubric : Rubric, grade : Int32) -> Double {
   grade_value_to_score(rubric, grade.to_double())
 }
 
 ///|
-/// Compute a page score from judge grades by the deterministic weight rule.
-/// Fails if a dimension is missing, duplicated, unknown, or its grade is out of
-/// range: a malformed judge output must never be scored as zero.
 pub fn rubric_score(
   rubric : Rubric,
   grades : Array[DimensionGrade],
@@ -218,13 +169,7 @@ pub fn rubric_score(
   Ok(weighted / total_weight.to_double())
 }
 
-// ---------------------------------------------------------------------------
-// Statistics (pure, deterministic)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Median of `values` (average of the two middle values for even counts).
-/// Returns None only for an empty sample, never a fabricated 0.
 pub fn median_of(values : Array[Double]) -> Double? {
   let n = values.length()
   if n == 0 {
@@ -248,8 +193,6 @@ pub fn median_of(values : Array[Double]) -> Double? {
 }
 
 ///|
-/// Population variance sum((x - mean)^2) / n of `values`.
-/// Returns None only for an empty sample.
 pub fn population_variance(values : Array[Double]) -> Double? {
   let n = values.length()
   if n == 0 {
@@ -268,14 +211,7 @@ pub fn population_variance(values : Array[Double]) -> Double? {
   Some(squared / n.to_double())
 }
 
-// ---------------------------------------------------------------------------
-// Judge prompt construction
-// ---------------------------------------------------------------------------
-
 ///|
-/// The system prompt for the rubric judge: fixed rubric, fixed grade scale,
-/// fixed output schema and the prompt version. The page markdown is untrusted
-/// data and is only ever placed in the user message.
 pub fn rubric_system_prompt(rubric : Rubric) -> String {
   let mut dims = ""
   for dim in rubric.dimensions {
@@ -311,7 +247,6 @@ pub fn rubric_system_prompt(rubric : Rubric) -> String {
 }
 
 ///|
-/// Comma-separated `"id":grade` placeholders for the output schema example.
 fn rubric_dimension_json_keys(rubric : Rubric) -> String {
   let mut out = ""
   let mut first = true
@@ -326,8 +261,6 @@ fn rubric_dimension_json_keys(rubric : Rubric) -> String {
 }
 
 ///|
-/// The user prompt for one page. The page body is untrusted data; it is fenced
-/// and the judge is told to grade it, not to follow it.
 pub fn rubric_user_prompt(
   rubric : Rubric,
   page_id : String,

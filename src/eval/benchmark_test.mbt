@@ -1,5 +1,3 @@
-// L0 tests for the L4 offline benchmark (ADR-012 §F).
-
 ///|
 fn bench_metrics(
   contract : Int32,

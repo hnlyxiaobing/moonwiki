@@ -1,17 +1,3 @@
-// L3 test suite: fixed rubric judge + assertion-support evaluation.
-//
-// Everything here is offline and deterministic: the judge is always a
-// Recording/Replay provider over fixed scripted outputs. No test opens a
-// socket, reads a clock, or calls a real model API. The tests prove:
-//   - fixed rubric repeated runs are deterministic and calibrate to the fixed
-//     expected page/aggregate scores (median over runs, population variance);
-//   - median/variance arithmetic is correct on known samples;
-//   - a judge configuration change changes the fingerprint, invalidates the
-//     cache and is recorded explicitly;
-//   - Replay miss and script exhaustion are explicit failures;
-//   - assertion support is reported independently from reference localization;
-//   - malformed judge output is unscored with a reason, never scored as zero.
-
 ///|
 fn[T] must_judge_ok(r : Result[T, @eval.JudgeError], ctx : String) -> T {
   match r {
@@ -55,7 +41,6 @@ fn support_assertion_of(
 }
 
 ///|
-/// Compare two rubric reports by every score they report (reproducibility).
 fn same_rubric_scores(
   first : @eval.RubricReport,
   second : @eval.RubricReport,
@@ -249,8 +234,6 @@ test "judge configuration change invalidates the judge fingerprint and cache" {
     second.cache_hits == 3 && second.cache_misses == 0,
     msg="warm cache hits every page",
   )
-  // A cache hit must not call the provider at all: an empty script would fail
-  // with ScriptExhausted if any call happened.
   let fixture = must_judge_ok(
     @eval.rubric_fixture("rubric-calibration"),
     "fixture",
@@ -275,7 +258,6 @@ test "judge configuration change invalidates the judge fingerprint and cache" {
     cached.cache_hits == 3,
     msg="cache hit serves all pages without a provider call",
   )
-  // Changed config: explicit invalidation, no stale reuse.
   let changed = must_judge_ok(
     @eval.assess_rubric_cached("rubric-calibration", config_b, 3, cache),
     "changed",
@@ -343,7 +325,6 @@ test "rubric replay: recorded judge calls reproduce scores; replay miss fails" {
     same_rubric_scores(recorded, replayed),
     msg="replay reproduces the recorded rubric scores",
   )
-  // A replay with no entries must miss on the first request and fail.
   let empty_script : Array[@spi.ModelResponse] = []
   let empty_replay = @eval.build_judge_replay(requests, empty_script)
   match

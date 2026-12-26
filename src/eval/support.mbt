@@ -1,37 +1,12 @@
-// L3 assertion-support evaluation (architecture §8.2/§8.4, product spec §9.2).
-//
-// This is the "断言支持度" metric: does the evidence cited by a page actually
-// support the specific claim next to it? It is a *different* metric from
-// "引用定位有效率" (whether path/line/snapshot/evidence-id are valid); the two
-// are reported by separate report objects (`assertion_support` vs
-// `reference_localization`) and are never combined into one number.
-//
-// The support judge is an independent judge path: its own prompt version, its
-// own request builder, its own strict output schema
-//   {"assertions":[{"id":"<assertion-id>","verdict":"supported|partial|unsupported"},...]}
-// and its own deterministic aggregation rule:
-//   support_score(supported)=1.0, support_score(partial)=0.5,
-//   support_score(unsupported)=0.0,
-//   support_rate = sum(support_score of judged assertions) / judged.
-// A missing/invalid verdict is unscored with an explicit reason; it is never
-// counted as unsupported and never imputed. Manual sampling marks are carried
-// as first-class report fields, including whether the manual verdict agrees
-// with the judge verdict (agreement is informational, not a gate).
-
 ///|
-/// Prompt template version for the independent assertion-support judge.
-/// v2 (ADR-054): list each cited evidence excerpt once instead of repeating it
-/// for every assertion; output schema and scoring rules are unchanged.
 let support_prompt_version_v2 : String = "support-judge-v2"
 
 ///|
-/// Support judge prompt template version.
 pub fn support_prompt_version() -> String {
   support_prompt_version_v2
 }
 
 ///|
-/// Per-assertion support verdict returned by the support judge.
 pub(all) enum SupportVerdict {
   Supported
   Partial
@@ -48,7 +23,6 @@ pub fn SupportVerdict::to_string(self : SupportVerdict) -> String {
 }
 
 ///|
-/// Deterministic support score: supported 1.0, partial 0.5, unsupported 0.0.
 pub fn SupportVerdict::score(self : SupportVerdict) -> Double {
   match self {
     Supported => 1.0
@@ -58,7 +32,6 @@ pub fn SupportVerdict::score(self : SupportVerdict) -> Double {
 }
 
 ///|
-/// Parse a verdict string from the judge output (strict, case-sensitive).
 pub fn parse_support_verdict(text : String) -> SupportVerdict? {
   if text == "supported" {
     Some(Supported)
@@ -71,19 +44,13 @@ pub fn parse_support_verdict(text : String) -> SupportVerdict? {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Page fixture model
-// ---------------------------------------------------------------------------
-
 ///|
-/// One line-counted file in the frozen snapshot used to validate references.
 pub(all) struct SnapshotFile {
   path : String
   line_count : Int32
 }
 
 ///|
-/// One evidence entry in the page's evidence whitelist (evidence_id mapping).
 pub(all) struct EvidenceSpan {
   evidence_id : String
   path : String
@@ -94,7 +61,6 @@ pub(all) struct EvidenceSpan {
 }
 
 ///|
-/// One page assertion and the evidence ids it cites.
 pub(all) struct Assertion {
   id : String
   text : String
@@ -102,8 +68,6 @@ pub(all) struct Assertion {
 }
 
 ///|
-/// A manual sampling mark for one assertion. `verdict` is None when the sample
-/// was selected but not yet reviewed by a human.
 pub(all) struct ManualSample {
   assertion_id : String
   reviewer : String
@@ -111,7 +75,6 @@ pub(all) struct ManualSample {
 }
 
 ///|
-/// One page-level assertion-support calibration case.
 pub(all) struct SupportPage {
   page_id : String
   markdown : String
@@ -123,7 +86,6 @@ pub(all) struct SupportPage {
 }
 
 ///|
-/// A fixed support-calibration fixture: page + scripted judge output.
 pub(all) struct SupportFixture {
   name : String
   page : SupportPage
@@ -131,14 +93,7 @@ pub(all) struct SupportFixture {
   expected_support_rate : Double?
 }
 
-// ---------------------------------------------------------------------------
-// Judge configuration and request
-// ---------------------------------------------------------------------------
-
 ///|
-/// Deterministic support-judge fingerprint. Changes to model/revision/
-/// temperature/prompt version change the fingerprint and therefore the request
-/// id, so a stale replay cannot be reused across judge configurations.
 pub fn support_judge_fingerprint(config : JudgeConfig) -> String {
   hash_string(
     "support|" +
@@ -153,7 +108,6 @@ pub fn support_judge_fingerprint(config : JudgeConfig) -> String {
 }
 
 ///|
-/// System prompt for the assertion-support judge.
 pub fn support_system_prompt() -> String {
   "You are a fixed MoonWiki assertion-support judge. Prompt template version: " +
   support_prompt_version_v2 +
@@ -186,8 +140,6 @@ fn find_evidence(
 }
 
 ///|
-/// User prompt for one page: page body, each cited evidence excerpt listed once
-/// under a stable delimiter, then the assertion text and its evidence ids.
 pub fn support_user_prompt(page : SupportPage) -> String {
   let mut out = "Page id: " +
     page.page_id +
@@ -262,14 +214,7 @@ fn make_support_judge_request(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Judge output parsing
-// ---------------------------------------------------------------------------
-
 ///|
-/// Parse the support judge output into (assertion id -> verdict) plus the list
-/// of schema violations. Invalid entries become unscored assertions; the page
-/// still reports the violations explicitly.
 pub fn parse_support_judge_output(
   text : String,
 ) -> Result[(Array[(String, SupportVerdict)], Array[String]), String] {
@@ -334,12 +279,7 @@ pub fn parse_support_judge_output(
   Ok((verdicts, problems))
 }
 
-// ---------------------------------------------------------------------------
-// Report types
-// ---------------------------------------------------------------------------
-
 ///|
-/// Manual sampling mark carried into the report.
 pub(all) struct ManualSampleReport {
   assertion_id : String
   sampled : Bool
@@ -350,8 +290,6 @@ pub(all) struct ManualSampleReport {
 }
 
 ///|
-/// Per-assertion support result. `verdict` is "unscored" when the judge output
-/// did not provide a usable verdict; `unscored_reason` then says why.
 pub(all) struct SupportAssertionReport {
   id : String
   verdict : String
@@ -361,9 +299,6 @@ pub(all) struct SupportAssertionReport {
 }
 
 ///|
-/// Machine-parseable assertion-support report (one JSON object, NDJSON-friendly).
-/// Deliberately contains no localization/positioning fields: the two metrics
-/// are reported separately.
 pub(all) struct SupportReport {
   fixture : String
   page_id : String
@@ -394,7 +329,6 @@ pub(all) struct SupportReport {
 }
 
 ///|
-/// Aggregate judged verdicts into the per-assertion report and the page counts.
 fn build_assertion_reports(
   page : SupportPage,
   verdicts : Array[(String, SupportVerdict)],
@@ -439,8 +373,6 @@ fn build_assertion_reports(
         })
     }
   }
-  // Verdicts for unknown assertion ids are a schema violation, not silently
-  // ignored: the judge is not allowed to invent assertions.
   for pair in verdicts {
     let mut known = false
     for assertion in page.assertions {
@@ -456,8 +388,6 @@ fn build_assertion_reports(
 }
 
 ///|
-/// Score the assertion-support page from the injected judge provider. The
-/// support judge is run once per page: its output names every assertion.
 pub fn[M : @spi.ModelProvider] run_support_with_provider(
   fixture : SupportFixture,
   config : JudgeConfig,
@@ -666,7 +596,6 @@ fn assertion_report_json(assertion : SupportAssertionReport) -> String {
 }
 
 ///|
-/// Serialize the assertion-support report as a single-line JSON object.
 pub fn SupportReport::to_json(self : SupportReport) -> String {
   let mut assertions = ""
   let mut first = true

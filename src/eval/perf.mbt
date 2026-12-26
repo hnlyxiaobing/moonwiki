@@ -1,13 +1,3 @@
-// Offline zero-model performance profiler (ADR-033 Phase 0).
-//
-// Runs the real generate pipeline against a local repository with the default
-// offline assembly (RecordingModelProvider with an empty script), so the
-// non-model phases (source/snapshot/graph/plan/context) execute in full while
-// model calls fail immediately without any network or clock dependency in
-// product code. Phase timings are derived from the event sink's own clock;
-// index export is timed around the additive export facade. The output is one
-// deterministic-format JSON line (timings are measured, so values vary by run).
-
 ///|
 extern "c" fn mw_eval_now_ms() -> Int64 = "moonwiki_eval_now_ms"
 
@@ -82,7 +72,6 @@ fn parse_i64_decimal(text : String) -> Int64? {
 }
 
 ///|
-/// Run the offline perf profile for `target` and return one JSON line.
 pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
   let source = match @session.make_local_source(target, "") {
     Ok(s) => s
@@ -124,8 +113,6 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     Ok(report) => report.index_materialization
     Err(_) => None
   }
-  // Phase durations from event timestamps (the event sink injects its own
-  // monotonic ms clock; product code remains clock-free).
   let phase_starts : Map[String, Int64] = Map([])
   let phase_ms : Map[String, Int64] = Map([])
   let phase_order : Array[String] = []
@@ -177,7 +164,6 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     Some(v) => v
     None => 0L
   }
-  // Shared index export timing.
   let index_start = mw_eval_now_ms()
   let index_ok = match
     session.export_index(
@@ -199,7 +185,6 @@ pub fn run_perf_profile(target : String) -> Result[String, EvalError] {
     Err(_) => false
   }
   let index_export_ms = mw_eval_now_ms() - index_start
-  // Shared-materialization export timing (P0-1 A/B).
   let mut index_export_shared_ok = false
   let mut index_export_shared_ms = 0L
   let materialization_present = materialization is Some(_)

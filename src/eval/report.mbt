@@ -1,13 +1,4 @@
-// eval report: machine-parseable outcome of an offline eval run.
-//
-// The report is intentionally flat JSON (one object, no nesting beyond the
-// `failures` string array) so a harness can grep fields without a JSON parser.
-// All counts come from the Session run's progress events / GenerateReport;
-// nothing here reaches a model, the network, or the clock.
-
 ///|
-/// Errors raised by the eval driver. `kind` is a stable machine-readable tag;
-/// `message` is a human-readable detail.
 pub(all) enum EvalError {
   InvalidFixture(String)
   RecordFailed(String)
@@ -36,8 +27,6 @@ pub fn EvalError::message(self : EvalError) -> String {
 }
 
 ///|
-/// Machine-parseable single-line JSON object for an eval error. The CLI writes
-/// this to stderr so stdout stays clean NDJSON.
 pub fn EvalError::to_json(self : EvalError) -> String {
   "{\"kind\":\"" +
   json_escape(self.kind()) +
@@ -47,7 +36,6 @@ pub fn EvalError::to_json(self : EvalError) -> String {
 }
 
 ///|
-/// Machine-parseable outcome of an offline eval run.
 pub(all) struct EvalReport {
   fixture : String
   passed : Bool
@@ -90,7 +78,6 @@ fn bool_str(b : Bool) -> String {
 }
 
 ///|
-/// Serialize the report as a single-line JSON object (no trailing newline).
 pub fn EvalReport::to_json(self : EvalReport) -> String {
   let mut fail = ""
   let mut first = true

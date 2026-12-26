@@ -1,11 +1,3 @@
-// Offline regression guards for the ADR-033 Phase 5 continuous gate.
-//
-// These assertions are deterministic structural invariants over the fixed
-// offline generator-ab fixture (fake providers + synthetic char/4 usage):
-// hard-gate correctness, claim evidence presence, zero-model/cache-reuse
-// paths, slot-ablation coverage and non-inflated prompt/response sizes. They
-// do NOT assert real-model token/cost/latency numbers (those stay unverified).
-
 ///|
 fn gr_field(value : Json, key : String) -> Json? {
   match value {
@@ -66,7 +58,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
   let a = gr_arm(arms, "a_llm")
   let b = gr_arm(arms, "b_hybrid")
   let c = gr_arm(arms, "c_deterministic")
-  // Hard correctness and failure-rate guards for every arm.
   for arm in [a, b, c] {
     assert_true(
       gr_int(arm, "pages_accepted") == 2,
@@ -86,7 +77,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
   }
   assert_true(gr_int(a, "claims") > 0, msg="llm arm emits claims")
   assert_true(gr_int(b, "claims") > 0, msg="hybrid arm emits claims")
-  // Deterministic fact ratio bounds and definition.
   match gr_field(a, "deterministic_fact_ratio_bps") {
     Some(Null) => ()
     _ => abort("llm arm has no generation ratio")
@@ -100,7 +90,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
     gr_int(c, "deterministic_fact_ratio_bps") == 10000,
     msg="deterministic arm is all deterministic blocks",
   )
-  // Cost/token proxy and zero-model guards.
   assert_true(gr_int(a, "provider_calls") == 2, msg="llm calls per page")
   assert_true(
     gr_int(b, "provider_calls") == 2,
@@ -131,7 +120,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
     gr_int(md, "b_hybrid") < gr_int(md, "a_llm"),
     msg="hybrid markdown smaller than llm fixture markdown",
   )
-  // Cache reuse guard: second run is zero-model, zero-token, byte-identical.
   let reuse = match gr_field(parsed, "hybrid_cache_reuse") {
     Some(value) => value
     None => abort("generator regression: cache reuse missing")
@@ -156,8 +144,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
     gr_bool(reuse, "second_run_pages_identical"),
     msg="cached run page bytes identical",
   )
-  // Slot-ablation coverage guard: every requested fixture slot has a row
-  // with fallback recorded and hard gates intact.
   let rows = match gr_field(parsed, "slot_ablation") {
     Some(Array(items)) => items
     _ => abort("generator regression: slot ablation rows missing")
@@ -186,7 +172,6 @@ test "generator-ab offline regression guards: correctness, cost proxy, cache reu
       msg="ablation still uses one call per page",
     )
   }
-  // Semantic metrics remain explicitly unverified offline.
   match gr_field(parsed, "unverified_metrics") {
     Some(Array(items)) =>
       assert_true(items.length() >= 3, msg="unverified metric list present")

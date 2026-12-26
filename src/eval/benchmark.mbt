@@ -1,15 +1,4 @@
-// L4 offline benchmark and quality thresholds (ADR-012 §F).
-//
-// Everything here is offline and deterministic: the benchmark replays the
-// built-in fixture, the fixed rubric calibration, the assertion-support fixture
-// and the reference-localization fixture. No socket, no clock, no real model.
-// Real-provider benchmark runs are an authorized, separate step and are never
-// part of `moon test` or the default gate.
-
 ///|
-/// Stable JSON metrics produced by the offline benchmark. `-1` marks a metric
-/// that the offline fixtures cannot honestly measure (it is reported as
-/// `null`/unverified and excluded from threshold evaluation, never fabricated).
 pub(all) struct BenchmarkMetrics {
   schema_version : Int32
   fixture : String
@@ -28,8 +17,6 @@ pub(all) struct BenchmarkMetrics {
 }
 
 ///|
-/// Minimum/maximum quality thresholds in basis points. A negative threshold is
-/// disabled.
 pub(all) struct BenchmarkThresholds {
   contract_pass_bps_min : Int32
   citation_audit_pass_bps_min : Int32
@@ -40,9 +27,6 @@ pub(all) struct BenchmarkThresholds {
 }
 
 ///|
-/// The shipped thresholds. Offline fixtures must reach full contract and
-/// citation coverage, 100% reference localization, at least half of the rubric
-/// scale and 80% assertion support, with no placeholder-heavy page.
 pub fn default_benchmark_thresholds() -> BenchmarkThresholds {
   BenchmarkThresholds::{
     contract_pass_bps_min: 10_000,
@@ -55,8 +39,6 @@ pub fn default_benchmark_thresholds() -> BenchmarkThresholds {
 }
 
 ///|
-/// Ratio in basis points, rounded down; a zero denominator yields `-1` (not
-/// measurable) instead of a fabricated value.
 fn bench_bps(numerator : Int32, denominator : Int32) -> Int32 {
   if denominator <= 0 {
     return -1
@@ -65,7 +47,6 @@ fn bench_bps(numerator : Int32, denominator : Int32) -> Int32 {
 }
 
 ///|
-/// Clamp a Double ratio in `[0, 1]` into basis points (`-1` when absent).
 fn bench_bps_of(ratio : Double?) -> Int32 {
   match ratio {
     None => -1
@@ -81,7 +62,6 @@ fn bench_bps_of(ratio : Double?) -> Int32 {
 }
 
 ///|
-/// Clamp a 0-100 rubric score into basis points (`-1` when absent).
 fn bench_score_bps(score : Double?) -> Int32 {
   match score {
     None => -1
@@ -97,13 +77,11 @@ fn bench_score_bps(score : Double?) -> Int32 {
 }
 
 ///|
-/// Whether a validation item is a rendered-citation finding.
 fn bench_is_citation_code(code : String) -> Bool {
   code.has_prefix("citation_")
 }
 
 ///|
-/// Compute the offline benchmark metrics. Deterministic for every input.
 pub fn offline_benchmark_metrics() -> Result[BenchmarkMetrics, EvalError] {
   let options = match make_options("l4-benchmark") {
     Ok(value) => value
@@ -167,9 +145,6 @@ pub fn offline_benchmark_metrics() -> Result[BenchmarkMetrics, EvalError] {
 }
 
 ///|
-/// Evaluate metrics against thresholds. A disabled (negative) threshold and an
-/// unmeasurable (negative) metric are skipped; every other metric must satisfy
-/// its bound. Returns human-readable violations (empty means PASS).
 pub fn evaluate_benchmark_thresholds(
   metrics : BenchmarkMetrics,
   thresholds : BenchmarkThresholds,
@@ -240,7 +215,6 @@ pub fn evaluate_benchmark_thresholds(
 }
 
 ///|
-/// JSON form of a metric: `-1` becomes `null` (unverified), never a fake zero.
 fn bench_metric_json(value : Int32) -> String {
   if value < 0 {
     "null"
@@ -250,7 +224,6 @@ fn bench_metric_json(value : Int32) -> String {
 }
 
 ///|
-/// Stable single-line JSON for one benchmark result.
 pub fn benchmark_result_json(
   metrics : BenchmarkMetrics,
   thresholds : BenchmarkThresholds,
@@ -317,8 +290,6 @@ pub fn benchmark_result_json(
 }
 
 ///|
-/// Run the offline benchmark and return `(json, ok)`. Deterministic output is
-/// identical across runs for the same inputs.
 pub fn run_offline_benchmark() -> Result[(String, Bool), EvalError] {
   match offline_benchmark_metrics() {
     Err(e) => Err(e)

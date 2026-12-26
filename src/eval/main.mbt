@@ -1,11 +1,3 @@
-// CLI entry for the offline eval binary.
-//
-// stdout carries ONLY machine-parseable output: the report JSON object (one per
-// line) in run/replay mode, or the recording JSON array in record mode. All
-// diagnostics, usage text, and error objects go to stderr. The mapping from a
-// domain EvalError to a process exit code lives ONLY here (architecture red
-// line: cli is the sole owner of error -> exit-code translation).
-
 ///|
 struct Args {
   mode : String
@@ -14,16 +6,12 @@ struct Args {
   replay_file : String?
   runs : Int32
   help : Bool
-  /// Manual L3 live-judge mode: constructs a REAL provider. Never used by the
-  /// offline fixtures, the L0 tests or CI; requires explicit flags.
   live : Bool
   provider : String
   model : String
   base_url : String
-  /// Environment variable NAME that holds the credential (never the value).
   token_env : String
   timeout_ms : Int32
-  /// Hard judge token budget for `--live` (must be > 0 with `--live`).
   max_tokens : Int64
   index_dir : String
   qrels_file : String
@@ -123,7 +111,6 @@ fn print_usage() -> Unit {
 }
 
 ///|
-/// The builtin default fixture name for a mode (used when --fixture is absent).
 fn default_fixture_for_mode(mode : String) -> String {
   if mode == "rubric" {
     "rubric-calibration"
@@ -138,8 +125,6 @@ fn default_fixture_for_mode(mode : String) -> String {
 
 ///|
 fn parse_args(argv : Array[String]) -> Result[Args, String] {
-  // Accumulate into local mutable bindings; MoonBit struct fields are immutable
-  // by default, so we build the Args record at the end.
   let mut mode = "run"
   let mut fixture = ""
   let mut fixture_file : String? = None
@@ -158,13 +143,12 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut markdown = false
   let mut bm25_profile = "baseline"
   let n = argv.length()
-  let mut i : Int32 = 1 // skip argv[0] (program path)
+  let mut i : Int32 = 1
   while i < n {
     let a = argv[i]
     if a == "--help" || a == "-h" {
       help = true
     } else if a == "--json" {
-      // Output is always machine-parseable; accept the flag for compatibility.
       ()
     } else if a == "--mode" {
       if i + 1 >= n {
@@ -359,8 +343,6 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
 }
 
 ///|
-/// Parse a non-negative decimal integer without relying on any environment or
-/// locale state. Used only for the `--runs` CLI option.
 fn int_of_string(text : String) -> Int32? {
   if text.length() == 0 {
     return None
@@ -377,9 +359,6 @@ fn int_of_string(text : String) -> Int32? {
   }
   Some(value)
 }
-
-// Print the machine-parseable error object to stderr and exit non-zero. Generic
-// return type so it can be used in any expression position (it never returns).
 
 ///|
 fn[T] fail(e : EvalError) -> T {
@@ -620,13 +599,7 @@ fn main {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Manual L3 live-judge plumbing (never used by offline fixtures / tests / CI)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build the judge config for a real provider model. `revision` is a fixed
-/// `live` marker so the fingerprint cannot collide with offline recordings.
 fn live_judge_config(
   model : String,
   prompt_version : String,
@@ -638,9 +611,6 @@ fn live_judge_config(
 }
 
 ///|
-/// Build the real model provider from explicit CLI flags. The credential is
-/// read by the api assembly from the environment variable NAMED by
-/// `--token-env`; no value ever enters argv, a URL or a report.
 fn live_provider(args : Args) -> Result[@session.ModelDispatcher, String] {
   let kind = match @session.ProviderKind::parse(args.provider) {
     Ok(value) => value
@@ -661,8 +631,6 @@ fn live_provider(args : Args) -> Result[@session.ModelDispatcher, String] {
 }
 
 ///|
-/// Relabel a live-measured rubric report: the offline-calibration status must
-/// never be claimed for a real measurement (and vice versa).
 fn measured_rubric_report(report : RubricReport, args : Args) -> RubricReport {
   RubricReport::{
     ..report,
@@ -676,7 +644,6 @@ fn measured_rubric_report(report : RubricReport, args : Args) -> RubricReport {
 }
 
 ///|
-/// Relabel a live-measured assertion-support report.
 fn measured_support_report(
   report : SupportReport,
   args : Args,

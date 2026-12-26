@@ -1,25 +1,7 @@
-// On-disk recording format for --record / --replay.
-//
-// A recording is a JSON array of flat entries. We persist a flat projection
-// (request key + response text + finish reason + token counts) rather than the
-// full SPI ModelResponse: recordings stay inspectable and diffable, and the
-// file format is decoupled from SPI internals. The eval binary is both the
-// writer (--record) and the reader (--replay) of this format; parse failures
-// surface as EvalError::RecordingFile. JSON (de)serialization uses the stdlib
-// @json derive; parse/decode errors are caught and converted to Result.
-//
-// ADR-010: under the sole PageJson protocol the recorded response text is a
-// strict PageIr JSON body. The on-disk field keeps its historical name
-// `markdown` for format compatibility; a legacy Markdown body still parses,
-// but replay can never publish it: its request key misses (ReplayMiss) or the
-// PageJson gate withholds it as malformed-json, so record/replay fail closed.
-
 ///|
 #derive(@json.FromJson, @json.ToJson, Eq)
 struct RecordingEntry {
   key : String
-  /// Raw model response text (strict PageIr JSON under ADR-010); historical
-  /// field name kept for on-disk recording compatibility.
   markdown : String
   finish_reason : String
   input_tokens : Int32
@@ -42,7 +24,6 @@ fn finish_reason_from_string(s : String) -> @spi.FinishReason {
 }
 
 ///|
-/// Serialize recorded exchanges to the on-disk JSON array (single line).
 pub fn exchanges_to_json(exchanges : Array[RecordedExchange]) -> String {
   let entries : Array[RecordingEntry] = []
   for ex in exchanges {
@@ -59,9 +40,6 @@ pub fn exchanges_to_json(exchanges : Array[RecordedExchange]) -> String {
 }
 
 ///|
-/// Parse a recording JSON file back into exchanges, rebuilding ModelResponse
-/// from the flat projection. Returns Result so callers (the CLI) can map the
-/// error to an exit code without panicking.
 pub fn parse_recording(
   text : String,
 ) -> Result[Array[RecordedExchange], EvalError] {

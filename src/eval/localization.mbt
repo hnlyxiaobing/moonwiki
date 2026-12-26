@@ -1,18 +1,4 @@
-// L3 reference-localization evaluation (architecture §8.2 "引用定位有效率").
-//
-// This metric is about *validity of the reference itself*: every cited evidence
-// id must resolve to a whitelisted evidence entry whose path exists in the
-// frozen snapshot, whose snapshot id matches, and whose line range is inside
-// the file. It says nothing about whether the evidence supports the claim —
-// that is the separate assertion-support report.
-//
-// The failure modes are deliberately split so a broken reference (e.g. a line
-// range past EOF) can never be hidden by a high support rate and vice versa.
-// No judge/provider is involved here: this is a deterministic check of fixture
-// data, useful as an offline calibration of the localization rule.
-
 ///|
-/// Deterministic reference findings for one cited evidence id.
 pub(all) enum LocalizationVerdict {
   Valid
   EmptyEvidenceId
@@ -43,7 +29,6 @@ pub fn LocalizationVerdict::to_string(self : LocalizationVerdict) -> String {
 }
 
 ///|
-/// One cited reference and its deterministic validity verdict.
 pub(all) struct LocalizationReferenceReport {
   assertion_id : String
   evidence_id : String
@@ -52,9 +37,6 @@ pub(all) struct LocalizationReferenceReport {
 }
 
 ///|
-/// Machine-parseable reference-localization report (one JSON object,
-/// NDJSON-friendly). Deliberately contains no assertion-support fields: the two
-/// metrics are reported separately and are never combined.
 pub(all) struct LocalizationReport {
   fixture : String
   page_id : String
@@ -95,7 +77,6 @@ fn count_evidence_ids(
 }
 
 ///|
-/// Resolve one cited id against the page's evidence whitelist and snapshot.
 fn localization_verdict(
   page : SupportPage,
   evidence_id : String,
@@ -123,14 +104,11 @@ fn localization_verdict(
 }
 
 ///|
-/// Build the reference-localization report from fixed page fixture data.
 pub fn assess_localization_page(
   fixture_name : String,
   page : SupportPage,
 ) -> LocalizationReport {
   let failures : Array[String] = []
-  // A duplicated evidence id makes the whitelist ambiguous: report it instead
-  // of silently resolving to the first entry.
   for span in page.evidence {
     if count_evidence_ids(page.evidence, span.evidence_id) > 1 {
       let message = "duplicate evidence id in whitelist: " + span.evidence_id
@@ -211,7 +189,6 @@ fn localization_reference_json(
 }
 
 ///|
-/// Serialize the reference-localization report as a single-line JSON object.
 pub fn LocalizationReport::to_json(self : LocalizationReport) -> String {
   let mut references = ""
   let mut first = true

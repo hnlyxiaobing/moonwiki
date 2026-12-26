@@ -1,20 +1,4 @@
-// eval driver: run a Session with Recording / Replay providers and compare.
-//
-// Determinism proof:
-//   1. A first run uses RecordingModelProvider with a fixed scripted response
-//      list; it records every ModelRequest the pipeline issues (in order) and
-//      answers request[i] with script[i].
-//   2. A ReplayModelProvider is populated from exactly those
-//      (request.fingerprint, script[i]) pairs.
-//   3. A second run uses the ReplayModelProvider. If the pipeline issues any
-//      request whose fingerprint is not in the recording, Replay returns
-//      ReplayMiss and the run fails. So a successful replay proves every
-//      request was replayed verbatim and nothing was fabricated.
-//   4. Comparing the output hash of both runs proves orchestration
-//      determinism (same input -> same output).
-
 ///|
-/// Collected result of one generate run.
 pub(all) struct RunOutcome {
   report : @usecases.GenerateReport
   event_count : Int32
@@ -25,9 +9,6 @@ pub(all) struct RunOutcome {
 }
 
 ///|
-/// One recorded model exchange: the request key (fingerprint) paired with the
-/// response that answered it. Loaded from a recording file or produced by a
-/// recording run; drives a ReplayModelProvider.
 pub(all) struct RecordedExchange {
   key : String
   response : @spi.ModelResponse
@@ -37,8 +18,6 @@ pub(all) struct RecordedExchange {
 fn collect_requests(
   view : ArrayView[@spi.ModelRequest],
 ) -> Array[@spi.ModelRequest] {
-  // Array is a heap value: pushing mutates its contents, not the binding, so
-  // `mut` is not required (and triggers unused_mut under -d).
   let out : Array[@spi.ModelRequest] = []
   for r in view {
     out.push(r)
@@ -82,7 +61,6 @@ fn outcome_of(
 }
 
 ///|
-/// Run generate once with Recording providers. Records every model request.
 pub fn run_recording(
   script : Array[@spi.ModelResponse],
   opts : @usecases.GenerateOptions,
@@ -110,8 +88,6 @@ pub fn run_recording(
 }
 
 ///|
-/// Run generate once with a pre-populated ReplayModelProvider. A ReplayMiss
-/// (request not in the recording) surfaces as ReplayFailed.
 pub fn run_replay(
   replay_model : @spi.ReplayModelProvider,
   opts : @usecases.GenerateOptions,
@@ -140,9 +116,6 @@ pub fn run_replay(
 }
 
 ///|
-/// Build a ReplayModelProvider from a recording run: request[i] is keyed by
-/// its fingerprint and answered by script[i] (the response it got during
-/// recording).
 pub fn build_replay_model(
   requests : Array[@spi.ModelRequest],
   script : Array[@spi.ModelResponse],
@@ -160,8 +133,6 @@ pub fn build_replay_model(
 }
 
 ///|
-/// Build a ReplayModelProvider from explicit exchanges (e.g. loaded from a
-/// recording file).
 pub fn build_replay_from_exchanges(
   exchanges : Array[RecordedExchange],
 ) -> @spi.ReplayModelProvider {
@@ -173,8 +144,6 @@ pub fn build_replay_from_exchanges(
 }
 
 ///|
-/// Run a recording pass and return its exchanges (request fingerprint + the
-/// scripted response that answered it). Used to emit a recording file.
 pub fn make_exchanges() -> Result[Array[RecordedExchange], EvalError] {
   let script = builtin_script()
   match make_options("eval-record") {
@@ -212,15 +181,11 @@ fn output_hash(report : @usecases.GenerateReport) -> String {
 }
 
 ///|
-/// Full assessment of the builtin fixture: record -> build replay -> replay ->
-/// compare output hash. This is the default binary mode and the core L0
-/// determinism assertion.
 pub fn assess() -> Result[EvalReport, EvalError] {
   assess_fixture("default")
 }
 
 ///|
-/// Like `assess` but tags the report with the given fixture name.
 pub fn assess_fixture(name : String) -> Result[EvalReport, EvalError] {
   let script = builtin_script()
   match make_options("eval-" + name) {
@@ -276,7 +241,6 @@ pub fn assess_fixture(name : String) -> Result[EvalReport, EvalError] {
 }
 
 ///|
-/// Record-only assessment: a single Recording run, no replay comparison.
 pub fn assess_record() -> Result[EvalReport, EvalError] {
   let script = builtin_script()
   match make_options("eval-record") {
@@ -305,8 +269,6 @@ pub fn assess_record() -> Result[EvalReport, EvalError] {
 }
 
 ///|
-/// Replay-only assessment from explicit exchanges (e.g. loaded from a
-/// recording file). Passes iff every pipeline request hits the recording.
 pub fn assess_replay(
   exchanges : Array[RecordedExchange],
 ) -> Result[EvalReport, EvalError] {

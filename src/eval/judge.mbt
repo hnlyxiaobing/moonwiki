@@ -1,27 +1,4 @@
-// L3 rubric judge harness (architecture §8.2/§8.4, product spec §9.2).
-//
-// The harness is offline and reproducible:
-//   - the judge is an injected `@spi.ModelProvider` (Recording for a scripted
-//     run, Replay for the reproducibility proof); nothing here opens a socket,
-//     reads the clock, or reads a process environment variable;
-//   - a fixed judge configuration (model/revision/temperature + prompt version)
-//     is part of the report and of the judge fingerprint;
-//   - each page is judged `runs` times and the page score is the median of the
-//     per-run deterministic scores, with the population variance reported;
-//   - unexpected judge output is never scored as zero: it is reported as an
-//     unscored sample with a reason;
-//   - provider errors (ReplayMiss / ReplayConsumed / ScriptExhausted / other)
-//     are surfaced as explicit `JudgeError`s, never swallowed into a pass.
-//
-// Caching: `JudgeCache` stores the raw judge texts keyed by judge fingerprint +
-// page identity. A changed judge fingerprint (model/revision/temperature/
-// prompt/rubric version) or a changed sample count invalidates the entries and
-// is recorded in the report's `cache_invalidations`, so a stale calibration
-// result can never masquerade as a fresh one.
-
 ///|
-/// Errors raised by the L3 judge harness. `kind` is a stable machine-readable
-/// tag; the CLI maps it to an exit code and every failure is explicit.
 pub(all) enum JudgeError {
   InvalidConfig(String)
   InvalidRubric(String)
@@ -62,7 +39,6 @@ pub fn JudgeError::message(self : JudgeError) -> String {
 }
 
 ///|
-/// Machine-parseable single-line JSON object for a judge error (stderr).
 pub fn JudgeError::to_json(self : JudgeError) -> String {
   "{\"kind\":" +
   json_str(self.kind()) +
@@ -72,8 +48,6 @@ pub fn JudgeError::to_json(self : JudgeError) -> String {
 }
 
 ///|
-/// The fixed judge configuration recorded in every report. `revision` is
-/// required (not optional) so a report can never omit what was measured.
 pub(all) struct JudgeConfig {
   model : String
   revision : String
@@ -82,7 +56,6 @@ pub(all) struct JudgeConfig {
 }
 
 ///|
-/// Build and validate a fixed judge configuration.
 pub fn JudgeConfig::make(
   model : String,
   revision : String,
@@ -105,9 +78,6 @@ pub fn JudgeConfig::make(
 }
 
 ///|
-/// Deterministic judge fingerprint: model + revision + temperature + prompt
-/// version + the rubric identity being judged. Any change invalidates replay
-/// recordings and cached judge outputs instead of silently reusing them.
 pub fn rubric_judge_fingerprint(
   config : JudgeConfig,
   rubric : Rubric,
@@ -128,12 +98,7 @@ pub fn rubric_judge_fingerprint(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Judge cache
-// ---------------------------------------------------------------------------
-
 ///|
-/// Raw judge texts cached for one (judge fingerprint, page) pair.
 struct JudgeCacheEntry {
   key : String
   fingerprint : String
@@ -141,8 +106,6 @@ struct JudgeCacheEntry {
 }
 
 ///|
-/// In-memory, caller-owned cache of raw judge texts. No global state: the
-/// harness never stores anything at module level.
 pub struct JudgeCache {
   entries : Array[JudgeCacheEntry]
   mut last_fingerprint : String?
@@ -150,25 +113,21 @@ pub struct JudgeCache {
 }
 
 ///|
-/// A fresh empty judge cache.
 pub fn JudgeCache::make() -> JudgeCache {
   JudgeCache::{ entries: [], last_fingerprint: None, invalidations: [], }
 }
 
 ///|
-/// Number of cached page entries (0 after an invalidation).
 pub fn JudgeCache::entry_count(self : JudgeCache) -> Int32 {
   self.entries.length()
 }
 
 ///|
-/// Total invalidation events observed by this cache (monotonic, for the report).
 pub fn JudgeCache::invalidation_count(self : JudgeCache) -> Int32 {
   self.invalidations.length()
 }
 
 ///|
-/// Key of one cached page result: judge fingerprint + page identity + body hash.
 fn cache_key(
   fingerprint : String,
   page_id : String,
@@ -178,9 +137,6 @@ fn cache_key(
 }
 
 ///|
-/// Look up cached judge texts, requiring the exact sample count. A stale
-/// fingerprint or a different sample count is a miss (the entry is evicted by
-/// `cache_prepare` on fingerprint change; sample-count changes are misses).
 fn cache_lookup(
   cache : JudgeCache,
   key : String,
@@ -212,9 +168,6 @@ fn cache_put(
 }
 
 ///|
-/// Prepare the cache for a run with `fingerprint`: a changed fingerprint evicts
-/// every entry and records one explicit invalidation message per changed
-/// transition. Returns this run's invalidation messages for the report.
 fn cache_prepare(cache : JudgeCache, fingerprint : String) -> Array[String] {
   let messages : Array[String] = []
   let changed = match cache.last_fingerprint {
@@ -238,13 +191,7 @@ fn cache_prepare(cache : JudgeCache, fingerprint : String) -> Array[String] {
   messages
 }
 
-// ---------------------------------------------------------------------------
-// Judge invocation
-// ---------------------------------------------------------------------------
-
 ///|
-/// Map a provider SPI error to an explicit judge error. Miss/consumed/exhausted
-/// are distinct kinds, so a strict replay can never quietly pass.
 fn judge_error_of_spi(error : @spi.SpiError) -> JudgeError {
   match error {
     @spi.SpiError::ReplayMiss(key) => ReplayFailed("replay miss: " + key)
@@ -259,11 +206,6 @@ fn judge_error_of_spi(error : @spi.SpiError) -> JudgeError {
 }
 
 ///|
-/// Hard token budget guard for live judge calls. Wraps a per-instance
-/// `BudgetLedger` (no global state): every provider call reserves the
-/// worst-case prompt estimate + `max_output_tokens` before invocation, settles
-/// with actual input+output usage on success, and calls `release_unknown` on
-/// failure so unknown-usage attempts still consume cap headroom (ADR-019/046).
 pub struct JudgeBudget {
   ledger : @runner.BudgetLedger
   next_seq : Array[Int32]
@@ -301,10 +243,6 @@ pub fn JudgeBudget::unknown_attempts(self : JudgeBudget) -> Int64 {
 }
 
 ///|
-/// Budget already consumed or reserved as unknown (committed + unknown +
-/// still-pending). `BudgetLedger::reserve` alone ignores `unknown_reserved_tokens`
-/// in its cap check, so `JudgeBudget` enforces this sum explicitly before each
-/// reserve.
 pub fn JudgeBudget::accounted_tokens(self : JudgeBudget) -> Int64 {
   self.ledger.committed_tokens() +
   self.ledger.unknown_reserved_tokens() +
@@ -393,10 +331,6 @@ fn[M : @spi.ModelProvider] judge_budget_complete(
 }
 
 ///|
-/// Call the injected model provider once. Cancellation comes from a fake token;
-/// the harness has no clock and no real network path. When `budget` is supplied
-/// the call is guarded by `reserve`/`settle`/`release_unknown` and a hard token
-/// cap; without it (offline scripted/replay calibration) behavior is unchanged.
 fn[M : @spi.ModelProvider] call_judge(
   provider : M,
   request : @spi.ModelRequest,
@@ -416,7 +350,6 @@ fn[M : @spi.ModelProvider] call_judge(
 
 ///|
 fn make_message(role : @spi.MessageRole, content : String) -> @spi.Message {
-  // Non-empty fixture prompts; an empty message is an internal fixture bug.
   match @spi.Message::make(role, content, None) {
     Ok(message) => message
     Err(_) => abort("eval: judge prompt message cannot be empty")
@@ -424,9 +357,6 @@ fn make_message(role : @spi.MessageRole, content : String) -> @spi.Message {
 }
 
 ///|
-/// Build the deterministic judge request for one page sample. The request id
-/// embeds the judge fingerprint so a replay from a different judge
-/// configuration misses by request id *and* by fingerprint.
 fn make_rubric_judge_request(
   rubric : Rubric,
   config : JudgeConfig,
@@ -463,21 +393,12 @@ fn make_rubric_judge_request(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Judge output parsing (strict, deterministic)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Allowed top-level keys of a rubric judge output object.
 fn rubric_output_is_allowed(key : String) -> Bool {
   key == "dimensions" || key == "rationale"
 }
 
 ///|
-/// Parse a rubric judge output. The schema is strict:
-///   {"dimensions":{"<dimension-id>": <integer grade>, ...}, "rationale": "..."}
-/// Unknown/duplicate keys, missing or extra dimensions and non-integer or
-/// out-of-range grades are errors. JSON parse is duplicate-key rejecting.
 pub fn parse_rubric_judge_output(
   rubric : Rubric,
   text : String,
@@ -560,12 +481,7 @@ pub fn parse_rubric_judge_output(
   Ok(grades)
 }
 
-// ---------------------------------------------------------------------------
-// Report types
-// ---------------------------------------------------------------------------
-
 ///|
-/// Per-dimension summary: median judge grade across runs and its 0..100 score.
 pub(all) struct RubricDimensionReport {
   id : String
   weight : Int32
@@ -574,7 +490,6 @@ pub(all) struct RubricDimensionReport {
 }
 
 ///|
-/// Per-page summary of the repeated judge runs.
 pub(all) struct RubricPageReport {
   page_id : String
   scored : Bool
@@ -591,7 +506,6 @@ pub(all) struct RubricPageReport {
 }
 
 ///|
-/// Machine-parseable L3 rubric report (one JSON object, NDJSON-friendly).
 pub(all) struct RubricReport {
   fixture : String
   rubric_id : String
@@ -622,7 +536,6 @@ pub(all) struct RubricReport {
 }
 
 ///|
-/// Stable description of the deterministic scoring rule recorded in reports.
 pub fn rubric_scoring_rule() -> String {
   "grade_to_0_100_linear|weighted_sum|median_over_runs|population_variance|no_imputation_for_unscored"
 }
@@ -637,7 +550,6 @@ fn expected_match(actual : Double?, expected : Double?) -> Bool {
 }
 
 ///|
-/// Serialize a dimension report object.
 fn dimension_report_json(dim : RubricDimensionReport) -> String {
   "{\"id\":" +
   json_str(dim.id) +
@@ -651,7 +563,6 @@ fn dimension_report_json(dim : RubricDimensionReport) -> String {
 }
 
 ///|
-/// Serialize a page report object.
 fn page_report_json(page : RubricPageReport) -> String {
   let mut dims = ""
   let mut first = true
@@ -690,7 +601,6 @@ fn page_report_json(page : RubricPageReport) -> String {
 }
 
 ///|
-/// Serialize the L3 rubric report as a single-line JSON object.
 pub fn RubricReport::to_json(self : RubricReport) -> String {
   let mut pages = ""
   let mut first = true
@@ -762,12 +672,7 @@ pub fn RubricReport::to_json(self : RubricReport) -> String {
   "}"
 }
 
-// ---------------------------------------------------------------------------
-// Run harness
-// ---------------------------------------------------------------------------
-
 ///|
-/// Find a dimension grade in a parsed sample (None if absent).
 fn find_dimension_grade(
   grades : Array[DimensionGrade],
   dimension_id : String,
@@ -781,8 +686,6 @@ fn find_dimension_grade(
 }
 
 ///|
-/// Score one page over its repeated judge samples. Unparseable or invalid
-/// outputs are recorded as unscored samples with a reason; no zero imputation.
 fn build_page_report(
   rubric : Rubric,
   page : RubricFixturePage,
@@ -876,9 +779,6 @@ fn build_page_report(
 }
 
 ///|
-/// Run the fixed rubric judge for `runs` repetitions per page against every page
-/// in `fixture`, using the injected provider. `cache` is caller-owned; a fresh
-/// cache means no cache hits.
 pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
   fixture : RubricFixture,
   rubric : Rubric,
@@ -949,8 +849,6 @@ pub fn[M : @spi.ModelProvider] run_rubric_with_provider(
     }
     page_reports.push(build_page_report(rubric, page, outputs))
   }
-  // Aggregate: one mean per run over the pages scored in that run, then the
-  // median and population variance of those per-run aggregates.
   let aggregate_run_scores : Array[Double?] = []
   let mut run_index = 0
   while run_index < runs {

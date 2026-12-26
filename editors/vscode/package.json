@@ -2,7 +2,7 @@
   "name": "moonwiki",
   "displayName": "MoonWiki",
   "description": "Thin VS Code client for the MoonWiki CLI: generate/update wiki, open wiki and coverage report, manage model API key in SecretStorage.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "moonwiki",
   "license": "MIT",
   "engines": {

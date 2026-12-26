@@ -8,12 +8,15 @@ import {
   "hnlyxiaobing/moonwiki/src/core/document",
   "hnlyxiaobing/moonwiki/src/core/model",
   "hnlyxiaobing/moonwiki/src/core/plan",
+  "hnlyxiaobing/moonwiki/src/core/workspace",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub const PAGE_HARD_CAP : Int32 = 30
+
+pub fn aggregate_workspace_coverage(Array[@workspace.MemberCoverage], Array[String]) -> Result[@workspace.WorkspaceCoverageSummary, String]
 
 pub fn available_sources_from_state(String, Array[@model.Evidence], Array[WorkspaceStatePage]) -> Int32?
 
@@ -119,6 +122,8 @@ pub fn make_reasoning_tracker() -> @usecases.ReasoningTracker
 
 pub fn mask_secret(String) -> String
 
+pub fn merge_workspace_hits(Array[@workspace.WorkspaceMemberHits], Int32) -> Array[@workspace.WorkspaceSearchHit]
+
 pub fn mermaid_fence_errors(String) -> Array[String]
 
 pub let model_cache_key_version : String
@@ -154,6 +159,10 @@ pub fn parse_citation_ratio_bps(String) -> Int32?
 pub fn parse_editorial_plan_json(String) -> Result[@plan.EditorialPlan, String]
 
 pub fn parse_usd_micros(String) -> Result[Int64, String]
+
+pub fn parse_workspace_manifest(String) -> Result[@workspace.WorkspaceManifest, String]
+
+pub fn parse_workspace_member_coverage(String, String) -> Result[@workspace.MemberCoverage, String]
 
 pub fn parse_workspace_state(String) -> Result[WorkspaceState, WorkspaceStateError]
 
@@ -240,6 +249,8 @@ pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.Generat
 pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
 
 pub fn with_thin_thresholds(@usecases.GenerateOptions, Int32, Int64) -> @usecases.GenerateOptions
+
+pub let workspace_manifest_file : String
 
 pub fn workspace_previous_pages(WorkspaceState, Array[(String, String?)]) -> Array[@usecases.IncrementalPageProvenance]
 
@@ -544,6 +555,8 @@ pub using @usecases {type IndexReport}
 
 pub using @runner {type JournalMilestone}
 
+pub using @workspace {type MemberCoverage}
+
 pub using @usecases {type ModelPrice}
 
 pub using @model {type ModelProfile}
@@ -571,5 +584,15 @@ pub using @usecases {type UseCaseError}
 pub using @usecases {type ValidateOptions}
 
 pub using @usecases {type ValidateReport}
+
+pub using @workspace {type WorkspaceCoverageSummary}
+
+pub using @workspace {type WorkspaceManifest}
+
+pub using @workspace {type WorkspaceMember}
+
+pub using @workspace {type WorkspaceMemberHits}
+
+pub using @workspace {type WorkspaceSearchHit}
 
 // Traits

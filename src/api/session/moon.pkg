@@ -30,6 +30,7 @@ import {
   "hnlyxiaobing/moonwiki/src/core/retrieval",
   "hnlyxiaobing/moonwiki/src/core/inventory",
   "hnlyxiaobing/moonwiki/src/core/reporting",
+  "hnlyxiaobing/moonwiki/src/core/workspace",
   "hnlyxiaobing/moonwiki/src/platform/git",
   "hnlyxiaobing/moonwiki/src/platform/local",
   "hnlyxiaobing/moonwiki/src/platform/model_openai",

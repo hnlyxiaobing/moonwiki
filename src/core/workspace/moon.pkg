@@ -1,0 +1,8 @@
+// core/workspace: read-only multi-repository workspace rules (ADR-067).
+// Pure functions only: workspace manifest parsing + trust-domain filtering,
+// deterministic cross-member search hit merging, and ADR-042 coverage
+// aggregation. No filesystem, network, environment, clock or random source is
+// consulted; equal inputs always yield equal outputs.
+import {
+  "moonbitlang/core/json",
+}

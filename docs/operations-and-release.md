@@ -10,20 +10,41 @@
 - 凭据：`--source-token-env` 仅远程 git，`--token-env` 仅模型；仅命令行显式 `--token-env` 可在省略 source 变量时回退 git 凭据；用户级/平台推断变量不回退；代理/CA 仅显式 `--proxy/--no-proxy/--ca-bundle` 或环境；凭据不写 URL/argv/日志/缓存/报告。
 - 价格表：独立 `.moonwiki/pricing.toml`（`mw config pricing init/set/list`、`--pricing-path`），`[models."<model>"]` input/output USD per million；无表只记 token；`--max-cost` 缺模型价格行 exit 2。
 - `mw mcp` 不新增可信配置键、不读取 `~/.moonwiki/config.toml`、不引入凭据概念；仓库 `.moonwiki.toml` 仍只经既有安全白名单收窄（告警只走 stderr）。
+- 工作区清单 `.moonwiki-workspace.toml` 与仓库 `.moonwiki.toml` 同信任级别（ADR-067）：仅 `[[member]]` 的 `id`/`path` 与可选 `out`（默认 `wiki`）/`index`（默认 `.moonwiki/index`）；未知键与 provider/model/base_url/token/凭据/proxy/CA/pricing/url 等键忽略并按 key 名告警且不回显值；成员 `.moonwiki.toml` 仍按自身白名单收窄并生效；不新增可信配置键，可信配置仍仅六个 `model.*` 键。
+
+工作区配置示例（工作区根 `.moonwiki-workspace.toml`，只读、不可信；成员须先各自生成 `wiki/` 与 `.moonwiki/index`）：
+
+```toml
+[[member]]
+id = "api"
+path = "repos/api"
+out = "wiki"
+index = ".moonwiki/index"
+
+[[member]]
+id = "web"
+path = "repos/web"   # out/index 省略时默认 wiki / .moonwiki/index
+```
+
+```powershell
+mw workspace search "parse toml" --workspace . --limit 5 --json
+mw workspace coverage --workspace . --json
+mw mcp --workspace .
+```
 
 ## 3. 命令与退出码
 
 - `generate <source>`：`--out` 默认 `wiki`（绝对/仓库外需 `--source-links none`）；`--lang zh|en`；`--output-format json`（`markdown` exit 2）；`--source-links relative|none|remote`+`--source-base`（remote 需 commit）；`--scope auto|all|changed|packages:<glob>`（all 需 `--allow-large-repo`；changed 需旧 state/固定 wiki）；`--max-pages`/`--max-tokens`/`--max-cost`/`--max-output-tokens`；`--strict-quality`；`--planning deterministic|llm`、`--replan`；`--generator llm|hybrid|deterministic`；`--min-source-citation-ratio`；`--thin-max-files/--thin-max-bytes`；`--include/--exclude`；`--subdir/--branch/--tag/--commit`；`--concurrency`（默认 1，上限 4，>4 夹 4）；`--reasoning-effort none|minimal|low|medium|high`（仅 `generate`/`update`，OpenAI 兼容，`glm-5.3-flash` 默认 `low`）；`--timeout-ms`（默认 300000）；`--force/--no-cache/--single-file/--index/--dry-run/--json/--no-progress/--verbose`。
 - `update <source>`：固定 `wiki/`；无变化 0 次调用；旧协议无人工修改自动重生成、人工修改需 `--force`；支持 `--scope changed`、`--planning/--generator`、`--source-links/--source-base` 等；不支持 `--out`/`--max-pages`/`--single-file`/`--include/--exclude`；仓库配置仍生效。
 - `validate [source]`：默认链接/Mermaid/frontmatter+引用与渲染审计；`--strict` 加严格 frontmatter/页面契约/源码占比；`--out wiki`、`--min-source-citation-ratio`；失败 exit 6（`error: citation:`/`error: contract:`/`error: strict-*`）。
-- `search <query> [source]`：优先 `.moonwiki/index/bm25/`，缺失/损坏/不兼容 warning 回退内存重建；`--limit` 默认 10；`--json` 保留 `hits` 并 additive `hit_details`/`index_source`/`warnings`；`--index` 默认 `.moonwiki/index`。`index rebuild [source]` 重建 chunks/manifest/bm25；`--embed` v0.1 exit 2。`config list/get/set [--user]`、`config pricing init/set/list`；`doctor` 离线检查 git/配置信任域/价格表/凭据变量存在/可写性/平台；`version`。
+- `search <query> [source]`：优先 `.moonwiki/index/bm25/`，缺失/损坏/不兼容 warning 回退内存重建；`--limit` 默认 10；`--json` 保留 `hits` 并 additive `hit_details`/`index_source`/`warnings`；`--index` 默认 `.moonwiki/index`。`index rebuild [source]` 重建 chunks/manifest/bm25；`--embed` v0.1 exit 2。`workspace search <query> [--workspace <path>] [--limit <n>] [--json]`：只读跨成员聚合检索（`--workspace` 默认 `.`，可指目录或清单文件；limit 默认 10、范围 1..50；`--json` 输出 `run_finished` NDJSON，`run_id="moonwiki-workspace"`，`hit_details` 带 `member` 且其余字段与 `search --json` 一致；按 score 降序、member id/path/start_line 升序合并；缺成员目录列 `missing_members`，缺索引/wiki 列 `degraded_members` 并标 `partial` 告警，不整体失败）。`workspace coverage [--workspace <path>] [--json]`：聚合各成员 `<out>/coverage.json` 计数并按聚合和重算比例，显式列 `included_members`/`missing_members` 与口径；目标比例分母固定 `eligible_code`（ADR-042，`eligible_supported_code` 仅信息字段绝不作分母），任一纳入成员缺 `eligible_code` 省略该比例并告警；无可聚合成员 exit 2（ADR-067）。`config list/get/set [--user]`、`config pricing init/set/list`；`doctor` 离线检查 git/配置信任域/价格表/凭据变量存在/可写性/平台；`version`。
 - `init [--ci <template>]`：写 `.moonwiki.toml`/`.moonwiki/pricing.toml`/`.moonwiki/.gitignore`（已存在跳过）；`--ci github|gitlab|github-refresh|gitlab-refresh` 追加写入对应 CI 模板（幂等不覆盖，未知值 exit 2，ADR-066）。
-- `mcp [source]`：只读 stdio MCP Server（ADR-065）；`--subdir`、`--out`（默认 `wiki`）、`--index`（默认 `.moonwiki/index`）；仅本地源，未知/model/token/proxy 标志 exit 2；stdout 仅协议响应逐行 flush、诊断 stderr、EOF exit 0；`initialize` 协商 `2024-11-05`/`2025-03-26`/`2025-06-18`、通知不回包、`ping`/`tools/list`/`tools/call`、无批量；工具 `search`（与 `mw search --json` `hit_details` 一致）、`read`（仅索引源码或 `<out>/` 下 `.md`/`.json`，默认 120/上限 400 行，拒绝逃逸/内部 state）、`coverage`（`<out>/coverage.json` 摘要）；失败 `result.isError=true`；只读、零模型/网络/写文件/缓存。客户端示例：`{"mcpServers":{"moonwiki":{"command":"mw","args":["mcp"]}}}`（先运行 `mw generate` 或 `mw index rebuild`）。
-- 退出码：0 成功；2 参数/配置（scope all 缺 allow、changed 缺 state、绝对 out 与 relative 冲突、embed、markdown 退役、旧协议人工修改未 --force、remote 缺 base/无 commit、非法阈值、max-cost 缺价格表、doctor blocking、mcp 未知标志/远程源/非法目录、init --ci 未知模板）；3 仓库访问；4 仓库限制或显式范围/页数收缩未 `--allow-partial`（auto 收缩与 dry-run 不返回 4）；5 预算耗尽保留部分；6 严格校验失败；7 模型失败/全扣留（非 Git 本地不再 7）；8 内部错误（锁/取消/状态损坏）。
+- `mcp [source]`：只读 stdio MCP Server（ADR-065）；`--subdir`、`--out`（默认 `wiki`）、`--index`（默认 `.moonwiki/index`）；`--workspace <path>`（ADR-067，与位置 source 及 `--subdir/--out/--index` 互斥，冲突 exit 2）开启 workspace 模式：`search` 跨成员聚合（hit 带 `member`）、`coverage` 返回聚合 JSON（无可聚合成员 `isError`）、`read` 必带 `member` 且按成员索引 chunks+`<out>/` 白名单（仍拒绝绝对路径/`..`/`.moonwiki/**`/`.git/**`/未知成员/未索引路径）；单仓模式行为不变；仅本地源，未知/model/token/proxy 标志 exit 2；stdout 仅协议响应逐行 flush、诊断 stderr、EOF exit 0；`initialize` 协商 `2024-11-05`/`2025-03-26`/`2025-06-18`、通知不回包、`ping`/`tools/list`/`tools/call`、无批量；工具 `search`（与 `mw search --json` `hit_details` 一致）、`read`（仅索引源码或 `<out>/` 下 `.md`/`.json`，默认 120/上限 400 行，拒绝逃逸/内部 state）、`coverage`（`<out>/coverage.json` 摘要）；失败 `result.isError=true`；只读、零模型/网络/写文件/缓存。客户端示例：`{"mcpServers":{"moonwiki":{"command":"mw","args":["mcp"]}}}`（先运行 `mw generate` 或 `mw index rebuild`）；workspace 模式示例：`mw mcp --workspace ./workspace`。
+- 退出码：0 成功；2 参数/配置（scope all 缺 allow、changed 缺 state、绝对 out 与 relative 冲突、embed、markdown 退役、旧协议人工修改未 --force、remote 缺 base/无 commit、非法阈值、max-cost 缺价格表、doctor blocking、mcp 未知标志/远程源/非法目录、mcp --workspace 与 source/--subdir/--out/--index 冲突、init --ci 未知模板、workspace 清单重复 id/path/越界/绝对/远程/坏 TOML/缺必需键/空清单、workspace search --limit 非法、workspace coverage 无可聚合成员）；3 仓库访问；4 仓库限制或显式范围/页数收缩未 `--allow-partial`（auto 收缩与 dry-run 不返回 4）；5 预算耗尽保留部分；6 严格校验失败；7 模型失败/全扣留（非 Git 本地不再 7）；8 内部错误（锁/取消/状态损坏）。
 
 ## 4. 产物与状态布局
 
-- 布局：`wiki/`（SUMMARY、overview/architecture/layers/flows/api/modules、厚包子页、index/other-modules、coverage.md/json、report.json、`--single-file` wiki.md）；`.moonwiki/`（state.json schema v1：prompt_version=`page-json@1+citation-render@1+structure@2`、citation_policy、commit_reason、逐页 fingerprint、generator/slot_schema_version；plan.json 仅 `--planning llm`；scope.json；ir/；index/chunks+manifest+bm25；txn/ 运行期）。建议提交 wiki/、state.json、ir/（可选 plan/index）；pricing.toml/临时文件不提交。
+- 布局：`wiki/`（SUMMARY、overview/architecture/layers/flows/api/modules、厚包子页、index/other-modules/、coverage.md/json、report.json、`--single-file` wiki.md）；`.moonwiki/`（state.json schema v1：prompt_version=`page-json@1+citation-render@1+structure@2`、citation_policy、commit_reason、逐页 fingerprint、generator/slot_schema_version；plan.json 仅 `--planning llm`；scope.json；ir/；index/chunks+manifest+bm25；txn/ 运行期）。建议提交 wiki/、state.json、ir/（可选 plan/index）；pricing.toml/临时文件不提交。
 - 旧协议 state：token 不同且无人工修改→告警+全量重生成；有人工修改未 `--force`→exit 2（0 调用、内容/旧 state 保留）；`--force` 后按新协议重写。旧扁平 `wiki/*.md` 只 warning+`legacy_layout_detected`，不删除/迁移。
 ## 5. 反馈与排障
 

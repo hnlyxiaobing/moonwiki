@@ -120,6 +120,8 @@ pub fn load_pricing_table_fake(FakeFileSystem, String) -> PricingLoad
 
 pub fn[FS : FileSystem] load_project_config(FS) -> RepoConfig
 
+pub fn[FS : FileSystem] load_project_config_at(FS, String) -> RepoConfig
+
 pub fn load_project_config_fake(FakeFileSystem) -> RepoConfig
 
 pub fn[FS : FileSystem] load_user_config(FS) -> UserConfig
@@ -129,6 +131,8 @@ pub fn load_user_config_fake(FakeFileSystem) -> UserConfig
 pub fn make_human_control((String) -> Unit, RunClock) -> @session.RunControl[HumanProgressSink, @spi.FakeCancellationToken]
 
 pub fn mcp_config(String, String, String, String) -> McpConfig
+
+pub fn mcp_workspace_config(String) -> McpConfig
 
 pub fn model_of_generate_flags(GenerateFlags) -> Result[@session.ModelDispatcher, CliOutcome]
 
@@ -294,6 +298,14 @@ pub fn[G : @spi.GitAccess, M, E] run_validate_fake(ValidateFlags, FakeFileSystem
 
 pub fn[G : @spi.GitAccess, M, E] run_validate_json_capture(ValidateFlags, FakeFileSystem, @session.Session[G, M, E], Stdio) -> (CliOutcome, Array[String])
 
+pub fn[FS : FileSystem] run_workspace_coverage(WorkspaceCoverageFlags, FS, Stdio) -> CliOutcome
+
+pub fn run_workspace_coverage_defaulted(WorkspaceCoverageFlags, Stdio) -> Int32
+
+pub fn[G : @spi.GitAccess, M, E, FS : FileSystem] run_workspace_search(WorkspaceSearchFlags, FS, @session.Session[G, M, E], Stdio) -> CliOutcome
+
+pub fn run_workspace_search_defaulted(WorkspaceSearchFlags, Stdio) -> Int32
+
 pub fn search_finished_json(String, String, Int32, Int32, Bool) -> String
 
 pub fn stdio_with_flush((String) -> Unit, (String) -> Unit, (String) -> Unit, () -> Unit) -> Stdio
@@ -340,6 +352,8 @@ pub enum Command {
   Config(ConfigFlags)
   Doctor(DoctorFlags)
   Mcp(McpFlags)
+  WorkspaceSearch(WorkspaceSearchFlags)
+  WorkspaceCoverage(WorkspaceCoverageFlags)
 }
 
 pub struct ConfigFlags {
@@ -486,6 +500,7 @@ pub struct McpConfig {
   subdir : String
   out : String
   index_dir : String
+  workspace : String?
 }
 
 pub struct McpFlags {
@@ -493,6 +508,7 @@ pub struct McpFlags {
   subdir : String
   out : String
   index_dir : String
+  workspace : String?
 }
 
 pub(all) enum McpLine {
@@ -668,6 +684,20 @@ pub enum WarningClass {
   Actionable
   VerboseOnly
   InternalOnly
+}
+
+pub struct WorkspaceCoverageFlags {
+  workspace : String?
+  json : Bool
+  verbose : Bool
+}
+
+pub struct WorkspaceSearchFlags {
+  query : String
+  workspace : String?
+  limit : Int32
+  json : Bool
+  verbose : Bool
 }
 
 // Type aliases

@@ -65,22 +65,34 @@ const MCP_LATEST_PROTOCOL_VERSION : String = "2025-06-18"
 
 ///|
 /// Immutable read-only server configuration derived from the `mw mcp` flags.
+/// `workspace` carries `--workspace <path>` (ADR-067); the resolved workspace
+/// root/manifest live in a private runtime value loaded by `run_mcp` so the
+/// public cli surface never exposes core types.
 pub struct McpConfig {
   source : String
   subdir : String
   out : String
   index_dir : String
+  workspace : String?
+}
+
+///|
+/// Resolved workspace manifest + root for the lifetime of one MCP server run.
+priv struct McpWorkspaceRuntime {
+  root : String
+  manifest : @session.WorkspaceManifest
 }
 
 ///|
 /// Default configuration: source `.`, no subdir, out `wiki`, index
-/// `.moonwiki/index`.
+/// `.moonwiki/index`, single-repo mode.
 pub fn default_mcp_config() -> McpConfig {
   McpConfig::{
     source: ".",
     subdir: "",
     out: "wiki",
     index_dir: ".moonwiki/index",
+    workspace: None,
   }
 }
 
@@ -93,7 +105,20 @@ pub fn mcp_config(
   out : String,
   index_dir : String,
 ) -> McpConfig {
-  McpConfig::{ source, subdir, out, index_dir, }
+  McpConfig::{ source, subdir, out, index_dir, workspace: None, }
+}
+
+///|
+/// Build a workspace-mode configuration (ADR-067): the server serves the
+/// read-only aggregated `search`/`coverage` tools and member-scoped `read`.
+pub fn mcp_workspace_config(workspace : String) -> McpConfig {
+  McpConfig::{
+    source: ".",
+    subdir: "",
+    out: "wiki",
+    index_dir: ".moonwiki/index",
+    workspace: Some(workspace),
+  }
 }
 
 ///|
@@ -106,6 +131,7 @@ fn mcp_config_from_flags(f : McpFlags) -> McpConfig {
     subdir: f.subdir,
     out: f.out,
     index_dir: f.index_dir,
+    workspace: f.workspace,
   }
 }
 
@@ -177,6 +203,32 @@ fn mcp_first_segment(path : String) -> String {
 /// (zero-network contract); `--out`/`--index` must be safe workspace-relative
 /// directories so the `read` whitelist prefix can never escape.
 fn mcp_validate_config(config : McpConfig) -> Result[McpConfig, String] {
+  match config.workspace {
+    Some(ws) => {
+      if ws.length() == 0 {
+        return Err("--workspace must not be empty")
+      }
+      if is_remote(ws) {
+        return Err(
+          "workspace only supports local paths; remote URLs are not supported (zero-network contract)",
+        )
+      }
+      for c in ws {
+        let code = c.to_int()
+        if code < 32 || code == 127 {
+          return Err("--workspace contains control characters")
+        }
+      }
+      return Ok(McpConfig::{
+        source: ".",
+        subdir: "",
+        out: "wiki",
+        index_dir: ".moonwiki/index",
+        workspace: Some(ws),
+      })
+    }
+    None => ()
+  }
   if config.source.length() == 0 {
     return Err("mcp source must not be empty")
   }
@@ -208,6 +260,7 @@ fn mcp_validate_config(config : McpConfig) -> Result[McpConfig, String] {
     subdir: config.subdir,
     out,
     index_dir,
+    workspace: None,
   })
 }
 
@@ -227,7 +280,7 @@ pub fn[G : @spi.GitAccess, M, E, FS : FileSystem, LR : LineReader] run_mcp(
   session : @session.Session[G, M, E],
   io : Stdio,
 ) -> CliOutcome {
-  let config = match mcp_validate_config(config) {
+  let validated = match mcp_validate_config(config) {
     Ok(c) => c
     Err(msg) => {
       let outcome = ArgError(msg)
@@ -235,13 +288,31 @@ pub fn[G : @spi.GitAccess, M, E, FS : FileSystem, LR : LineReader] run_mcp(
       return outcome
     }
   }
+  let config = validated
+  let workspace : McpWorkspaceRuntime? = match config.workspace {
+    Some(ws) =>
+      match workspace_load_manifest(fs, ws) {
+        Ok((root, manifest)) => {
+          for warning in manifest.warnings {
+            io.err("warning: workspace: " + warning)
+          }
+          Some(McpWorkspaceRuntime::{ root, manifest, })
+        }
+        Err(msg) => {
+          let outcome = ArgError(msg)
+          report_outcome(outcome, io)
+          return outcome
+        }
+      }
+    None => None
+  }
   let mut running = true
   while running {
     match reader.next_line() {
       Line(text) => {
         let trimmed = text.trim().to_owned()
         if trimmed.length() > 0 {
-          match mcp_handle_line(text, config, fs, session, io) {
+          match mcp_handle_line(text, config, fs, session, io, workspace) {
             Some(response) => io.out(response)
             None => ()
           }
@@ -337,6 +408,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_line(
   fs : FS,
   session : @session.Session[G, M, E],
   io : Stdio,
+  workspace : McpWorkspaceRuntime?,
 ) -> String? {
   let parsed = match parse_mcp_json(line) {
     Ok(v) => v
@@ -352,7 +424,8 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_line(
           "invalid request: batch requests are not supported",
         ),
       )
-    JObject(fields) => mcp_handle_request(fields, config, fs, session, io)
+    JObject(fields) =>
+      mcp_handle_request(fields, config, fs, session, io, workspace)
     _ =>
       Some(
         mcp_error_response("null", MCP_ERR_INVALID_REQUEST, "invalid request"),
@@ -367,6 +440,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_request(
   fs : FS,
   session : @session.Session[G, M, E],
   io : Stdio,
+  workspace : McpWorkspaceRuntime?,
 ) -> String? {
   // Extract/validate the id first: string/number/null echo byte-identically;
   // an absent id marks a notification.
@@ -447,9 +521,21 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_request(
   } else if method_name == "ping" {
     Some(mcp_ok_response(id_json, "{}"))
   } else if method_name == "tools/list" {
-    Some(mcp_ok_response(id_json, mcp_tools_list_result()))
+    Some(
+      mcp_ok_response(
+        id_json,
+        mcp_tools_list_result(
+          match workspace {
+            Some(_) => true
+            None => false
+          },
+        ),
+      ),
+    )
   } else if method_name == "tools/call" {
-    Some(mcp_handle_tools_call(id_json, params, config, fs, session, io))
+    Some(
+      mcp_handle_tools_call(id_json, params, config, fs, session, io, workspace),
+    )
   } else {
     Some(
       mcp_error_response(
@@ -542,49 +628,63 @@ fn mcp_search_input_schema() -> String {
 }
 
 ///|
-fn mcp_read_input_schema() -> String {
-  let properties = json_object([
+fn mcp_read_input_schema(workspace_mode : Bool) -> String {
+  let path_prop = json_object([
+    ("type", json_string("string")),
     (
-      "path",
-      json_object([
-        ("type", json_string("string")),
-        (
-          "description",
-          json_string(
-            "Relative POSIX-style path: an indexed source path, or a generated wiki artifact under <out>/.",
-          ),
-        ),
-      ]),
-    ),
-    (
-      "start_line",
-      json_object([
-        ("type", json_string("integer")),
-        ("minimum", "1"),
-        (
-          "description",
-          json_string("1-based first line to return (default 1)."),
-        ),
-      ]),
-    ),
-    (
-      "end_line",
-      json_object([
-        ("type", json_string("integer")),
-        ("minimum", "1"),
-        (
-          "description",
-          json_string(
-            "1-based last line to return (default start_line + 119; at most 400 lines per call).",
-          ),
-        ),
-      ]),
+      "description",
+      json_string(
+        "Relative POSIX-style path: an indexed source path, or a generated wiki artifact under <out>/.",
+      ),
     ),
   ])
+  let start_prop = json_object([
+    ("type", json_string("integer")),
+    ("minimum", "1"),
+    ("description", json_string("1-based first line to return (default 1).")),
+  ])
+  let end_prop = json_object([
+    ("type", json_string("integer")),
+    ("minimum", "1"),
+    (
+      "description",
+      json_string(
+        "1-based last line to return (default start_line + 119; at most 400 lines per call).",
+      ),
+    ),
+  ])
+  let member_prop = json_object([
+    ("type", json_string("string")),
+    (
+      "description",
+      json_string(
+        "Workspace member id (required in workspace mode; single-repo mode rejects this argument).",
+      ),
+    ),
+  ])
+  let properties = if workspace_mode {
+    json_object([
+      ("member", member_prop),
+      ("path", path_prop),
+      ("start_line", start_prop),
+      ("end_line", end_prop),
+    ])
+  } else {
+    json_object([
+      ("path", path_prop),
+      ("start_line", start_prop),
+      ("end_line", end_prop),
+    ])
+  }
+  let required = if workspace_mode {
+    "[" + json_string("path") + "," + json_string("member") + "]"
+  } else {
+    "[" + json_string("path") + "]"
+  }
   json_object([
     ("type", json_string("object")),
     ("properties", properties),
-    ("required", "[" + json_string("path") + "]"),
+    ("required", required),
     ("additionalProperties", "false"),
   ])
 }
@@ -600,7 +700,7 @@ fn mcp_coverage_input_schema() -> String {
 }
 
 ///|
-fn mcp_tools_list_result() -> String {
+fn mcp_tools_list_result(workspace_mode : Bool) -> String {
   let search_tool = json_object([
     ("name", json_string("search")),
     (
@@ -619,7 +719,7 @@ fn mcp_tools_list_result() -> String {
         "Read a slice of an indexed source file or a generated wiki artifact under <out>/. Rejects absolute paths, '..' escapes, .moonwiki/** and .git/**.",
       ),
     ),
-    ("inputSchema", mcp_read_input_schema()),
+    ("inputSchema", mcp_read_input_schema(workspace_mode)),
   ])
   let coverage_tool = json_object([
     ("name", json_string("coverage")),
@@ -654,6 +754,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_tools_call(
   fs : FS,
   session : @session.Session[G, M, E],
   io : Stdio,
+  workspace : McpWorkspaceRuntime?,
 ) -> String {
   let name = match mcp_fields_get(params, "name") {
     Some(JString(v)) => v
@@ -685,13 +786,20 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_tools_call(
           "invalid params: " + msg,
         )
       Ok(args) =>
-        match mcp_tool_search(args, config, fs, session, io) {
+        match mcp_tool_search(args, config, fs, session, io, workspace) {
           ToolOk(text) => mcp_tool_result_response(id_json, text, false)
           ToolErr(msg) => mcp_tool_result_response(id_json, msg, true)
         }
     }
   } else if name == "read" {
-    match mcp_parse_read_args(args_fields) {
+    match
+      mcp_parse_read_args(
+        args_fields,
+        match workspace {
+          Some(_) => true
+          None => false
+        },
+      ) {
       Err(msg) =>
         mcp_error_response(
           id_json,
@@ -699,7 +807,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_tools_call(
           "invalid params: " + msg,
         )
       Ok(args) =>
-        match mcp_tool_read(args, config, fs) {
+        match mcp_tool_read(args, config, fs, workspace) {
           ToolOk(text) => mcp_tool_result_response(id_json, text, false)
           ToolErr(msg) => mcp_tool_result_response(id_json, msg, true)
         }
@@ -713,7 +821,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_tools_call(
           "invalid params: " + msg,
         )
       Ok(_) =>
-        match mcp_tool_coverage(config, fs) {
+        match mcp_tool_coverage(config, fs, workspace) {
           ToolOk(text) => mcp_tool_result_response(id_json, text, false)
           ToolErr(msg) => mcp_tool_result_response(id_json, msg, true)
         }
@@ -751,6 +859,7 @@ priv struct McpReadArgs {
   path : String
   start_line : Int32?
   end_line : Int32?
+  member_id : String?
 }
 
 ///|
@@ -800,16 +909,30 @@ fn mcp_parse_search_args(
 ///|
 fn mcp_parse_read_args(
   fields : Array[(String, McpJson)],
+  workspace_mode : Bool,
 ) -> Result[McpReadArgs, String] {
   let mut path : String? = None
   let mut start_line : Int32? = None
   let mut end_line : Int32? = None
+  let mut member_id : String? = None
   for pair in fields {
     let key = pair.0
     if key == "path" {
       match pair.1 {
         JString(s) => path = Some(s)
         _ => return Err("'path' must be a string")
+      }
+    } else if key == "member" && workspace_mode {
+      match pair.1 {
+        JString(s) =>
+          if s.length() == 0 {
+            return Err("'member' must not be empty")
+          } else if s.length() > 64 {
+            return Err("'member' is too long (maximum 64 characters)")
+          } else {
+            member_id = Some(s)
+          }
+        _ => return Err("'member' must be a string")
       }
     } else if key == "start_line" {
       match mcp_json_uint(pair.1) {
@@ -852,7 +975,10 @@ fn mcp_parse_read_args(
       }
     _ => ()
   }
-  Ok(McpReadArgs::{ path: p, start_line, end_line, })
+  if workspace_mode && member_id == None {
+    return Err("'member' is required in workspace mode")
+  }
+  Ok(McpReadArgs::{ path: p, start_line, end_line, member_id, })
 }
 
 ///|
@@ -876,7 +1002,33 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_tool_search(
   fs : FS,
   session : @session.Session[G, M, E],
   io : Stdio,
+  workspace : McpWorkspaceRuntime?,
 ) -> McpToolOutcome {
+  match workspace {
+    Some(ws) => {
+      let exec = workspace_search_execute(
+        fs,
+        session,
+        ws.root,
+        ws.manifest,
+        args.query,
+        args.limit,
+      )
+      let payload = json_object([
+        ("query", json_string(args.query)),
+        ("hits", exec.hits.length().to_string()),
+        ("hit_details", workspace_hit_details_json(exec.hits)),
+        ("members", json_string_array(exec.members)),
+        ("missing_members", json_string_array(exec.missing_members)),
+        ("failed_members", json_string_array(exec.failed_members)),
+        ("degraded_members", json_string_array(exec.degraded_members)),
+        ("partial", json_bool(exec.partial)),
+        ("warnings", json_string_array(exec.warnings)),
+      ])
+      return ToolOk(payload)
+    }
+    None => ()
+  }
   let policy = match build_repo_inventory_policy(fs, io) {
     Ok(p) => p
     Err(c) => return ToolErr("search is unavailable: " + mcp_outcome_message(c))
@@ -995,27 +1147,30 @@ fn mcp_source_fs_path(source : String, rel : String) -> String {
 ///|
 /// Read the indexed source paths from `<index>/chunks.jsonl`. Missing/corrupt
 /// files yield actionable tool error messages (never silent allow).
-fn[FS : FileSystem] mcp_read_chunk_paths(
+fn[FS : FileSystem] mcp_read_chunk_paths_at(
   fs : FS,
-  config : McpConfig,
+  index_dir_fs : String,
+  index_label : String,
+  out_label : String,
 ) -> Result[Array[String], String] {
-  let chunks_path = config.index_dir + "/chunks.jsonl"
+  let chunks_path = index_dir_fs + "/chunks.jsonl"
+  let shown_path = index_label + "/chunks.jsonl"
   let content = match fs.read_file(chunks_path) {
     Ok(c) => c
     Err(NotFound) =>
       return Err(
         "index chunks file not found at " +
-        chunks_path +
+        shown_path +
         "; run 'mw generate' or 'mw index rebuild' first, or read generated wiki artifacts under " +
-        config.out +
+        out_label +
         "/",
       )
     Err(_) =>
       return Err(
         "index chunks file is not readable at " +
-        chunks_path +
+        shown_path +
         "; run 'mw index rebuild' or read generated wiki artifacts under " +
-        config.out +
+        out_label +
         "/",
       )
   }
@@ -1028,7 +1183,7 @@ fn[FS : FileSystem] mcp_read_chunk_paths(
         Err(_) =>
           return Err(
             "index chunks file is corrupt at " +
-            chunks_path +
+            shown_path +
             "; run 'mw index rebuild' to regenerate it",
           )
       }
@@ -1037,13 +1192,21 @@ fn[FS : FileSystem] mcp_read_chunk_paths(
         _ =>
           return Err(
             "index chunks file is corrupt at " +
-            chunks_path +
+            shown_path +
             "; run 'mw index rebuild' to regenerate it",
           )
       }
     }
   }
   Ok(paths)
+}
+
+///|
+fn[FS : FileSystem] mcp_read_chunk_paths(
+  fs : FS,
+  config : McpConfig,
+) -> Result[Array[String], String] {
+  mcp_read_chunk_paths_at(fs, config.index_dir, config.index_dir, config.out)
 }
 
 ///|
@@ -1126,36 +1289,26 @@ fn mcp_truncate_utf8(s : String, max_bytes : Int32) -> String {
 }
 
 ///|
-fn[FS : FileSystem] mcp_tool_read(
-  args : McpReadArgs,
-  config : McpConfig,
-  fs : FS,
-) -> McpToolOutcome {
-  let path = args.path
-  match mcp_path_rejection(path) {
-    Some(reason) => return ToolErr("access denied: " + reason + ": " + path)
-    None => ()
-  }
-  let wiki_prefix = config.out + "/"
-  let is_wiki = path.has_prefix(wiki_prefix) &&
-    (path.has_suffix(".md") || path.has_suffix(".json"))
-  let fs_path = if is_wiki {
-    path
-  } else {
-    match mcp_read_chunk_paths(fs, config) {
-      Err(msg) => return ToolErr(msg)
-      Ok(paths) =>
-        if !mcp_contains(paths, path) {
-          return ToolErr(
-            "access denied: path is not an indexed source file or a generated wiki artifact under " +
-            config.out +
-            "/ (run 'mw generate' or 'mw index rebuild' first)",
-          )
-        } else {
-          mcp_source_fs_path(config.source, path)
-        }
+fn mcp_find_member(
+  manifest : @session.WorkspaceManifest,
+  member_id : String,
+) -> @session.WorkspaceMember? {
+  for m in manifest.members {
+    if m.id == member_id {
+      return Some(m)
     }
   }
+  None
+}
+
+///|
+fn[FS : FileSystem] mcp_read_file_slice(
+  args : McpReadArgs,
+  path : String,
+  fs_path : String,
+  member_id : String?,
+  fs : FS,
+) -> McpToolOutcome {
   let content = match fs.read_file(fs_path) {
     Ok(c) => c
     Err(NotFound) => return ToolErr("file not found: " + path)
@@ -1224,15 +1377,104 @@ fn[FS : FileSystem] mcp_tool_read(
     }
     line_no = line_no + 1
   }
-  let payload = json_object([
-    ("path", json_string(path)),
-    ("start_line", start.to_string()),
-    ("end_line", last.to_string()),
-    ("total_lines", total.to_string()),
-    ("truncated", json_bool(truncated)),
-    ("text", json_string(buf.to_string())),
-  ])
-  ToolOk(payload)
+  let pairs : Array[(String, String)] = match member_id {
+    Some(id) => [("member", json_string(id))]
+    None => []
+  }
+  pairs.push(("path", json_string(path)))
+  pairs.push(("start_line", start.to_string()))
+  pairs.push(("end_line", last.to_string()))
+  pairs.push(("total_lines", total.to_string()))
+  pairs.push(("truncated", json_bool(truncated)))
+  pairs.push(("text", json_string(buf.to_string())))
+  ToolOk(json_object(pairs))
+}
+
+///|
+fn[FS : FileSystem] mcp_tool_read(
+  args : McpReadArgs,
+  config : McpConfig,
+  fs : FS,
+  workspace : McpWorkspaceRuntime?,
+) -> McpToolOutcome {
+  let path = args.path
+  match workspace {
+    Some(ws) => {
+      let member_id = match args.member_id {
+        Some(id) => id
+        None => return ToolErr("'member' is required in workspace mode")
+      }
+      let m = match mcp_find_member(ws.manifest, member_id) {
+        Some(found) => found
+        None =>
+          return ToolErr(
+            "access denied: unknown workspace member: " + member_id,
+          )
+      }
+      match mcp_path_rejection(path) {
+        Some(reason) => return ToolErr("access denied: " + reason + ": " + path)
+        None => ()
+      }
+      let member_root = workspace_join(ws.root, m.path)
+      let wiki_prefix = m.out + "/"
+      let is_wiki = path.has_prefix(wiki_prefix) &&
+        (path.has_suffix(".md") || path.has_suffix(".json"))
+      let fs_path = if is_wiki {
+        member_root + "/" + path
+      } else {
+        let index_label = workspace_join(m.path, m.index)
+        let out_label = workspace_join(m.path, m.out)
+        match
+          mcp_read_chunk_paths_at(
+            fs,
+            member_root + "/" + m.index,
+            index_label,
+            out_label,
+          ) {
+          Err(msg) => return ToolErr(msg)
+          Ok(paths) =>
+            if !mcp_contains(paths, path) {
+              return ToolErr(
+                "access denied: path is not an indexed source file or a generated wiki artifact under " +
+                out_label +
+                "/ for member '" +
+                member_id +
+                "' (run 'mw generate' or 'mw index rebuild' first)",
+              )
+            } else {
+              member_root + "/" + path
+            }
+        }
+      }
+      return mcp_read_file_slice(args, path, fs_path, Some(member_id), fs)
+    }
+    None => ()
+  }
+  match mcp_path_rejection(path) {
+    Some(reason) => return ToolErr("access denied: " + reason + ": " + path)
+    None => ()
+  }
+  let wiki_prefix = config.out + "/"
+  let is_wiki = path.has_prefix(wiki_prefix) &&
+    (path.has_suffix(".md") || path.has_suffix(".json"))
+  let fs_path = if is_wiki {
+    path
+  } else {
+    match mcp_read_chunk_paths(fs, config) {
+      Err(msg) => return ToolErr(msg)
+      Ok(paths) =>
+        if !mcp_contains(paths, path) {
+          return ToolErr(
+            "access denied: path is not an indexed source file or a generated wiki artifact under " +
+            config.out +
+            "/ (run 'mw generate' or 'mw index rebuild' first)",
+          )
+        } else {
+          mcp_source_fs_path(config.source, path)
+        }
+    }
+  }
+  mcp_read_file_slice(args, path, fs_path, None, fs)
 }
 
 // ---------------------------------------------------------------------------
@@ -1246,7 +1488,32 @@ fn[FS : FileSystem] mcp_tool_read(
 fn[FS : FileSystem] mcp_tool_coverage(
   config : McpConfig,
   fs : FS,
+  workspace : McpWorkspaceRuntime?,
 ) -> McpToolOutcome {
+  match workspace {
+    Some(ws) => {
+      let exec = workspace_coverage_execute(fs, ws.root, ws.manifest)
+      let summary = match exec.summary {
+        Some(s) => s
+        None => {
+          let msg = match exec.error {
+            Some(e) => e
+            None => "workspace coverage aggregation failed"
+          }
+          return ToolErr(msg)
+        }
+      }
+      if summary.included_members.length() == 0 {
+        return ToolErr(
+          "no workspace member coverage artifacts could be aggregated (missing: " +
+          workspace_join_ids(summary.missing_members) +
+          ")",
+        )
+      }
+      return ToolOk(workspace_coverage_json(summary, exec.warnings))
+    }
+    None => ()
+  }
   let source = config.out + "/coverage.json"
   let content = match fs.read_file(source) {
     Ok(c) => c

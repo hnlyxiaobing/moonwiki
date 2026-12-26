@@ -1729,7 +1729,13 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err("  config <action>         list | get | set project config")
   io.err("  doctor                  offline environment checks")
   io.err(
-    "  mcp [source]            read-only MCP stdio server (search/read/coverage; zero model, zero network)",
+    "  mcp [source]            read-only MCP stdio server (search/read/coverage; --workspace <path> aggregates workspace members; zero model, zero network)",
+  )
+  io.err(
+    "  workspace search <query> [--workspace <path>] [--limit <n>] [--json]  aggregate search across workspace members (read-only)",
+  )
+  io.err(
+    "  workspace coverage [--workspace <path>] [--json]  aggregate member coverage.json (ADR-042 denominator)",
   )
   io.err("  version                 print version and exit")
   io.err("  help                    show this help and exit")

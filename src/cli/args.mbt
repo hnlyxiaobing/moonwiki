@@ -19,6 +19,28 @@ pub enum Command {
   Config(ConfigFlags)
   Doctor(DoctorFlags)
   Mcp(McpFlags)
+  WorkspaceSearch(WorkspaceSearchFlags)
+  WorkspaceCoverage(WorkspaceCoverageFlags)
+}
+
+///|
+/// Flags for `workspace search <query>` (ADR-067, additive read-only).
+pub struct WorkspaceSearchFlags {
+  query : String
+  /// `--workspace <path>`: workspace directory (default `.`) containing
+  /// `.moonwiki-workspace.toml`, or a manifest file path.
+  workspace : String?
+  limit : Int32
+  json : Bool
+  verbose : Bool
+}
+
+///|
+/// Flags for `workspace coverage` (ADR-067, additive read-only).
+pub struct WorkspaceCoverageFlags {
+  workspace : String?
+  json : Bool
+  verbose : Bool
 }
 
 ///|
@@ -352,6 +374,10 @@ pub struct McpFlags {
   subdir : String
   out : String
   index_dir : String
+  /// `--workspace <path>`: serve cross-member read-only workspace mode
+  /// (ADR-067). Mutually exclusive with a positional source and with
+  /// --subdir/--out/--index.
+  workspace : String?
 }
 
 ///|
@@ -439,6 +465,8 @@ pub fn parse_args(argv : Array[String]) -> Result[Command, String] {
     parse_doctor(argv, i, json, verbose)
   } else if sub == "mcp" {
     parse_mcp(argv, i, json, verbose)
+  } else if sub == "workspace" {
+    parse_workspace(argv, i, json, verbose)
   } else {
     Err("unknown command: " + sub)
   }
@@ -1641,6 +1669,7 @@ fn parse_mcp(
   let mut subdir = ""
   let mut out = "wiki"
   let mut index_dir = ".moonwiki/index"
+  let mut workspace : String? = None
   let n = argv.length()
   let mut i = start
   while i < n {
@@ -1668,12 +1697,128 @@ fn parse_mcp(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--workspace" {
+      match take_value(argv, i, "--workspace") {
+        Ok(v) => workspace = Some(v)
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else {
       return Err("unknown flag for mcp: " + a)
     }
     i = i + 1
   }
-  Ok(Mcp(McpFlags::{ source, subdir, out, index_dir, }))
+  match workspace {
+    Some(_) =>
+      if source != None {
+        return Err("--workspace cannot be combined with a positional source")
+      } else if subdir != "" || out != "wiki" || index_dir != ".moonwiki/index" {
+        return Err("--workspace cannot be combined with --subdir/--out/--index")
+      }
+    None => ()
+  }
+  Ok(Mcp(McpFlags::{ source, subdir, out, index_dir, workspace, }))
+}
+
+///|
+/// Parse `workspace search <query> [--workspace <path>] [--limit <n>]
+/// [--json] [--verbose]` and `workspace coverage [--workspace <path>]
+/// [--json] [--verbose]` (ADR-067). Lexical parsing only; manifest validation
+/// and aggregation happen in the command runners via api/session.
+fn parse_workspace(
+  argv : Array[String],
+  start : Int32,
+  json_in : Bool,
+  verbose_in : Bool,
+) -> Result[Command, String] {
+  let n = argv.length()
+  if start >= n {
+    return Err("workspace requires a subcommand: search | coverage")
+  }
+  let sub = argv[start]
+  let mut workspace : String? = None
+  let mut json = json_in
+  let mut verbose = verbose_in
+  let mut i = start + 1
+  if sub == "search" {
+    let mut query : String? = None
+    let mut limit : Int32 = 10
+    while i < n {
+      let a = argv[i]
+      if !is_flag(a) {
+        match query {
+          None => query = Some(a)
+          Some(_) => return Err("unexpected positional argument: " + a)
+        }
+      } else if a == "--workspace" {
+        match take_value(argv, i, "--workspace") {
+          Ok(v) => workspace = Some(v)
+          Err(e) => return Err(e)
+        }
+        i = i + 1
+      } else if a == "--limit" {
+        match take_value(argv, i, "--limit") {
+          Ok(v) =>
+            match parse_int32(v) {
+              Ok(l) =>
+                if l < 1 || l > 50 {
+                  return Err("--limit must be an integer in [1, 50]")
+                } else {
+                  limit = l
+                }
+              Err(e) => return Err("--limit " + e)
+            }
+          Err(e) => return Err(e)
+        }
+        i = i + 1
+      } else if a == "--json" {
+        json = true
+      } else if a == "--verbose" {
+        verbose = true
+      } else {
+        return Err("unknown flag for workspace search: " + a)
+      }
+      i = i + 1
+    }
+    let q = match query {
+      Some(s) => s
+      None => return Err("workspace search requires a query argument")
+    }
+    Ok(
+      WorkspaceSearch(WorkspaceSearchFlags::{
+        query: q,
+        workspace,
+        limit,
+        json,
+        verbose,
+      }),
+    )
+  } else if sub == "coverage" {
+    while i < n {
+      let a = argv[i]
+      if !is_flag(a) {
+        return Err("unexpected positional argument: " + a)
+      } else if a == "--workspace" {
+        match take_value(argv, i, "--workspace") {
+          Ok(v) => workspace = Some(v)
+          Err(e) => return Err(e)
+        }
+        i = i + 1
+      } else if a == "--json" {
+        json = true
+      } else if a == "--verbose" {
+        verbose = true
+      } else {
+        return Err("unknown flag for workspace coverage: " + a)
+      }
+      i = i + 1
+    }
+    Ok(WorkspaceCoverage(WorkspaceCoverageFlags::{ workspace, json, verbose, }))
+  } else {
+    Err(
+      "unknown workspace subcommand: " + sub + " (expected search | coverage)",
+    )
+  }
 }
 
 ///|

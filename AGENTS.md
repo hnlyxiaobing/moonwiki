@@ -36,17 +36,17 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-26）
 
-最新已发布 `0.2.2`（2026-12-25，ADR-041～063；Release run 51765277889 三平台归档+SHA256SUMS、mooncakes `@0.2.2` 验证）；上一版 `0.2.1`（51756953852）、`0.2.0`（51482126419）。受控基线 `product-spec v1.27`/`system-architecture v2.27`（ADR-001～066；ADR-065 `mw mcp`、ADR-066 `mw init --ci` CI 模板已实现，`src/cli` 263 tests；多仓库工作区仍为 v0.3 目标未实现）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。0.2.2 交付 VS Code 薄插件（真实 Extension Host/NDJSON 逐行刷新，Marketplace 未上架）、语言子集/六因子成本收缩/包管理模板（Winget 撤回、安装与 macOS 签名 blocked）。大仓覆盖率、R1–R4（R4 59/59、后续 5M 剩余 3,914,475）、`--embed` No-Go 及 unverified 见 `docs/project-status.md`；默认 `llm`/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
+最新已发布 `0.2.2`（2026-12-25，ADR-041～063；Release run 51765277889 三平台归档+SHA256SUMS、mooncakes `@0.2.2` 验证）；上一版 `0.2.1`（51756953852）、`0.2.0`（51482126419）。受控基线 `product-spec v1.28`/`system-architecture v2.28`（ADR-001～067；ADR-065 `mw mcp`、ADR-066 `mw init --ci` CI 模板、ADR-067 多仓库工作区只读聚合与 `mw mcp --workspace` 已实现，`src/cli` 275 tests、`src/core/workspace` 8 tests、全仓 2310 tests）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。0.2.2 交付 VS Code 薄插件（真实 Extension Host/NDJSON 逐行刷新，Marketplace 未上架）、语言子集/六因子成本收缩/包管理模板（Winget 撤回、安装与 macOS 签名 blocked）。大仓覆盖率、R1–R4（R4 59/59、后续 5M 剩余 3,914,475）、`--embed` No-Go 及 unverified 见 `docs/project-status.md`；默认 `llm`/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.27：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.27：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.28：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.28：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～066，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～067，一行一条） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

@@ -639,14 +639,25 @@ fn pc_parse_int64(text : String) -> Int64? {
 /// missing file is not an error (the config is optional); an unreadable file is
 /// reported as a warning and treated as absent.
 pub fn[FS : FileSystem] load_project_config(fs : FS) -> RepoConfig {
-  match fs.read_file(PROJECT_CONFIG_PATH) {
+  load_project_config_at(fs, PROJECT_CONFIG_PATH)
+}
+
+///|
+/// Same as [load_project_config] but for an explicit config path (used by the
+/// read-only workspace commands to read each member's own untrusted
+/// `.moonwiki.toml` under its member root, ADR-067).
+pub fn[FS : FileSystem] load_project_config_at(
+  fs : FS,
+  path : String,
+) -> RepoConfig {
+  match fs.read_file(path) {
     Ok(text) => parse_project_config(text)
     Err(NotFound) => empty_repo_config()
     Err(_) => {
       let cfg = empty_repo_config()
       cfg.warnings.push(
         "could not read " +
-        PROJECT_CONFIG_PATH +
+        path +
         " (using built-in defaults; check permissions)",
       )
       cfg

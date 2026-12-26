@@ -1,0 +1,99 @@
+// Generated file, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/core/workspace"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const WORKSPACE_COVERAGE_AGGREGATION_NOTE : String = "sum of included member counts; ratios recomputed from aggregate sums (not averaged); missing_members excluded from sums and listed; graph_analyzed_code_ratio_bps denominator is eligible_code (ADR-042), never eligible_supported_code"
+
+pub const WORKSPACE_MANIFEST_FILE : String = ".moonwiki-workspace.toml"
+
+pub fn aggregate_workspace_coverage(Array[MemberCoverage], Array[String]) -> Result[WorkspaceCoverageSummary, String]
+
+pub fn merge_workspace_hits(Array[WorkspaceMemberHits], Int32) -> Array[WorkspaceSearchHit]
+
+pub fn parse_member_coverage(String, String) -> Result[MemberCoverage, String]
+
+pub fn parse_workspace_manifest(String) -> Result[WorkspaceManifest, String]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct MemberCoverage {
+  member_id : String
+  eligible : Int32
+  analyzed : Int32
+  skipped : Int32
+  uncovered : Int32
+  indexed : Int32
+  documented : Int32
+  graph_analyzed : Int32
+  eligible_code : Int32?
+  eligible_supported_code : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceCoverageSummary {
+  included_members : Array[String]
+  missing_members : Array[String]
+  eligible : Int32
+  analyzed : Int32
+  skipped : Int32
+  uncovered : Int32
+  indexed : Int32
+  documented : Int32
+  graph_analyzed : Int32
+  analyzed_ratio_bps : Int32
+  indexed_ratio_bps : Int32
+  documented_ratio_bps : Int32
+  graph_analyzed_ratio_bps : Int32
+  eligible_code : Int32?
+  eligible_supported_code : Int32?
+  graph_analyzed_code_ratio_bps : Int32?
+  aggregation_note : String
+  warnings : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceManifest {
+  members : Array[WorkspaceMember]
+  applied_keys : Array[String]
+  ignored_keys : Array[String]
+  ignored_trust_keys : Array[String]
+  warnings : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceMember {
+  id : String
+  path : String
+  out : String
+  index : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceMemberHits {
+  member_id : String
+  hits : Array[WorkspaceSearchHit]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspaceSearchHit {
+  member_id : String
+  id : String
+  path : String
+  start_line : Int32
+  end_line : Int32
+  score : Double
+  heading_path : Array[String]
+  snippet : String
+  text : String
+  content_hash : String
+}
+
+// Type aliases
+
+// Traits

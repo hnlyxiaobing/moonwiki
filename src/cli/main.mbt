@@ -51,5 +51,7 @@ fn run_cli(argv : Array[String], io : Stdio) -> Int32 {
     Config(f) => exit_code_of(run_config(f, real_file_system(), io))
     Doctor(f) => exit_code_of(run_doctor(f, real_file_system(), io))
     Mcp(f) => run_mcp_defaulted(f, io)
+    WorkspaceSearch(f) => run_workspace_search_defaulted(f, io)
+    WorkspaceCoverage(f) => run_workspace_coverage_defaulted(f, io)
   }
 }

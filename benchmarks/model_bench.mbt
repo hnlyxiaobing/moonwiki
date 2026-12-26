@@ -1,11 +1,4 @@
 ///|
-/// Fixed micro-benchmarks for `core:model@v1` hot paths.
-///
-/// These are baselines, not claims. Every number reported by `moon bench` is
-/// machine-dependent; compare interleaved runs on the same machine only.
-/// Run with: `moon bench -p benchmarks --release`
-
-///|
 fn bench_path(p : String) -> @model.RepoPath {
   match @model.RepoPath::parse(p) {
     Ok(x) => x
@@ -65,8 +58,6 @@ test "bench: RepoPath::compare" (b : @bench.T) {
 }
 
 ///|
-/// Baseline for the current linear `find_entry` scan over 10_000 entries.
-/// Re-run after any index/binary-search change to prove the delta.
 test "bench: Snapshot::find_entry (10k entries)" (b : @bench.T) {
   let snap = bench_snapshot(10000)
   let target = bench_path("src/pkg9999/mod9999.mbt")
@@ -74,7 +65,6 @@ test "bench: Snapshot::find_entry (10k entries)" (b : @bench.T) {
 }
 
 ///|
-/// Baseline for snapshot construction (sort + duplicate check) at 10_000 entries.
 test "bench: Snapshot::make (10k entries)" (b : @bench.T) {
   let entries = bench_entries(10000)
   b.bench(() => {

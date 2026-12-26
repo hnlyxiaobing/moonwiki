@@ -1,16 +1,3 @@
-// Deterministic micro-benchmarks for the rendered-citation audit (ADR-017).
-//
-// `validate_rendered_citations` runs for every published page and again in
-// `mw validate`. These cases measure the audit on a large rendered page (200
-// evidence-bearing blocks across claim/table/code/list types) against large
-// evidence pools (1000 and 2000 items) so regressions in block location, token
-// scanning or leak scanning are visible. Inputs are deterministic; every number
-// is machine dependent, so compare interleaved runs on the same machine and
-// build mode.
-//
-// Run with:
-//   moon bench -p benchmarks --release
-
 ///|
 fn audit_bench_path(p : String) -> @model.RepoPath {
   match @model.RepoPath::parse(p) {
@@ -28,8 +15,6 @@ fn audit_bench_resolver() -> @document.LinkResolver {
 }
 
 ///|
-/// Deterministic evidence pool of `size` source items (`ev_i`,
-/// `src/perf/file_i.mbt`).
 fn audit_bench_pool(size : Int32) -> Array[@model.Evidence] {
   let out : Array[@model.Evidence] = []
   let mut i = 0
@@ -55,9 +40,6 @@ fn audit_bench_pool(size : Int32) -> Array[@model.Evidence] {
 }
 
 ///|
-/// Build one deterministic PageIr + its rendered body for the audit benchmark.
-/// `blocks` evidence-bearing blocks (claim/table/code/list mix, each citing one
-/// or two distinct pool ids) are rendered with resolver-derived citations.
 fn audit_bench_input(
   blocks : Int32,
   pool_size : Int32,

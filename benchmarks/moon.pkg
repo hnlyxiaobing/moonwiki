@@ -1,6 +1,3 @@
-// Deterministic micro-benchmarks for frozen core contracts and the wiki
-// generation hot paths. Lives outside `src/` so it is not part of the product
-// dependency graph.
 import {
   "moonbitlang/core/bench",
   "hnlyxiaobing/moonwiki/src/core/model",

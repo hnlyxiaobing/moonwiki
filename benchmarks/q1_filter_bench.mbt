@@ -1,11 +1,3 @@
-// ADR-019 Q1 micro-benchmarks: page-scoped filtered BM25 search
-// (`search_allowed`) versus full-index scoring over the same 5000-chunk index.
-//
-// The page-scope candidate set is small (20 ids) while the index statistics
-// (N, df, avg_len) stay the full-index ones, so scores are bit-identical to a
-// full search filtered to those candidates. Run with:
-//   moon bench -p benchmarks --release
-
 ///|
 fn q1_fixture_index() -> @retrieval.Bm25Index {
   let chunks : Array[@retrieval.Chunk] = []
@@ -44,7 +36,6 @@ fn q1_fixture_index() -> @retrieval.Bm25Index {
 ///|
 fn q1_allowed_ids(index : @retrieval.Bm25Index) -> Array[String] {
   let allowed : Array[String] = []
-  // 20 allowed ids spread over the index (some match `target`, some do not).
   let mut i = 0
   while i < 20 {
     let entry = index.entries()[i * 25]
@@ -76,8 +67,6 @@ test "bench: q1 allowed-scoped search (5000 chunks, 20 allowed ids)" (
     @retrieval.TokenPolicy::default(),
   )
   let limit = index.length()
-  // Correctness guard: the scoped result equals the full result restricted to
-  // the allow-list (ids and scores bit-identical).
   let full = @retrieval.search(index, tokens, limit)
   let scoped = @retrieval.search_allowed(index, tokens, allowed, limit)
   let expected : Array[@retrieval.ScoredChunk] = []

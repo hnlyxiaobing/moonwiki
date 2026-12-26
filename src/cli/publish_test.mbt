@@ -1,20 +1,4 @@
-// CLI-level tests for the durable publish wiring (task-14) plus the root-manifest
-// end-to-end regression requested after task-15.
-//
-// The regression case reuses the `ac_*` fixtures from ac_test.mbt (blackbox test
-// files in this package share one target). The durable-publish cases use the
-// real file system against a fixed temporary directory: no network, no model
-// call, and the fixture path is identical on every run so the scenario is
-// deterministic. Interrupted transactions are created at the api/platform layer,
-// never by killing a real process.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// Whether `path` is absolute on the current platform (POSIX `/...` or a
-/// Windows drive path such as `C:/...`).
 fn pub_temp_is_absolute(path : String) -> Bool {
   if path.has_prefix("/") {
     true
@@ -38,13 +22,6 @@ fn pub_temp_fallback() -> String {
 }
 
 ///|
-/// A temporary directory path for the real-file-system publish tests.
-///
-/// Uses the platform temp directory (the only environment read here) with a
-/// fixed directory name, so repeated runs exercise recovery of the previous
-/// run's leftovers instead of accumulating directories. CI runners do not
-/// always export `TEMP`/`TMPDIR`/`TMP`, so a missing or relative value falls
-/// back to the deterministic platform temp directory instead of `"."`.
 fn pub_temp_root(name : String) -> String {
   let candidates = ["TEMP", "TMPDIR", "TMP"]
   let mut base = ""
@@ -64,16 +41,12 @@ fn pub_temp_root(name : String) -> String {
 }
 
 ///|
-/// A repository whose manifest is at the repository root: the plan page id is
-/// the empty package root, which task-15 canonicalizes to `overview`.
 fn pub_root_manifest_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nA root-manifest repository used offline.\n"),
     ac_file("package.json", "{\"name\":\"root-demo\"}"),
     ac_file("src/index.ts", "export function main() { return 1; }\n"),
     ac_file("src/util.ts", "export function util() { return 2; }\n"),
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so two
-    // more source files keep the ADR-017 gate above 60%.
     ac_file("src/extra1.ts", "export function extra1() { return 3; }\n"),
     ac_file("src/extra2.ts", "export function extra2() { return 4; }\n"),
   ]
@@ -81,9 +54,6 @@ fn pub_root_manifest_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Open a Session over the given git fake with a scripted recording model wrapped
-/// by the PageJson test adapter (ADR-010: legacy Markdown scripts are converted
-/// to contract-compliant PageJson per request).
 fn pub_session(
   git : @spi.FakeGitAccess,
 ) -> @session.Session[
@@ -101,10 +71,6 @@ fn pub_session(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Root-manifest generate (task-15 regression, CLI level)
-// ---------------------------------------------------------------------------
-
 ///|
 test "AC-1 root manifest: generate publishes the canonical overview page" {
   let session = pub_session(pub_root_manifest_git())
@@ -121,8 +87,6 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
       " err=" +
       ac_dump(err),
   )
-  // The root page id (empty package root) is slugged to `overview` under the
-  // nested tree layout (L1-4): `overview/overview.md`.
   let page_files = ac_page_files(files, "wiki")
   assert_true(page_files.length() >= 1, msg="at least the root page is written")
   let overview_path = "wiki/overview/overview.md"
@@ -131,7 +95,6 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
     msg="root page publishes overview/overview.md; written=" +
       ac_dump(files.map(fn(pair) { pair.0 })),
   )
-  // Navigation links the page and the report records the canonical page id.
   let summary = match ac_find(files, "wiki/SUMMARY.md") {
     Some(content) => content
     None => abort("SUMMARY.md is missing")
@@ -152,12 +115,10 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
     !ac_str_contains(report, "\"planned\":[\"\"]"),
     msg="report contains no empty page id",
   )
-  // The BM25 index side product is published in the same transaction group.
   assert_true(
     ac_has_file(files, ".moonwiki/index/chunks.jsonl"),
     msg="index artifact published",
   )
-  // ADR-020: the prebuilt bm25 store files are published in the same group.
   assert_true(
     ac_has_file(files, ".moonwiki/index/bm25/manifest.json"),
     msg="bm25 manifest published",
@@ -173,16 +134,10 @@ test "AC-1 root manifest: generate publishes the canonical overview page" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// Command-start recovery over the real durable transaction (task-14)
-// ---------------------------------------------------------------------------
-
 ///|
 test "index rebuild recovers an interrupted publish before writing (warnings, exit 0)" {
   let root = pub_temp_root("moonwiki-task14-cli-recovery")
   let fs = @cli.real_file_system()
-  // Leave the leftovers of an interrupted (uncommitted) transaction: a staging
-  // tree without a journal is exactly what a killed publish leaves behind.
   assert_true(
     @cli.real_fs_mkdir_p(fs, root + "/.moonwiki/txn/staging/wiki"),
     msg="seed the stale staging tree",
@@ -208,7 +163,6 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
       " err=" +
       ac_dump(err),
   )
-  // The recovery is surfaced as a warning on stderr, not as a new exit code.
   assert_true(
     ac_lines_contain(err, "interrupted publish"),
     msg="recovery warning surfaced: " + ac_dump(err),
@@ -217,7 +171,6 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
     ac_lines_contain(err, "discarded an uncommitted transaction"),
     msg="rollback warning surfaced: " + ac_dump(err),
   )
-  // The recovery removed the leftovers before the index was published.
   assert_false(
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/staging"),
     msg="staging tree removed by recovery",
@@ -226,7 +179,6 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/journal.log"),
     msg="no journal left behind",
   )
-  // The artifacts were published through the durable transaction.
   assert_true(
     @cli.real_fs_exists(fs, root + "/.moonwiki/index/chunks.jsonl"),
     msg="chunks.jsonl published",
@@ -235,7 +187,6 @@ test "index rebuild recovers an interrupted publish before writing (warnings, ex
     @cli.real_fs_exists(fs, root + "/.moonwiki/index/manifest.json"),
     msg="manifest.json published last",
   )
-  // ADR-020: the prebuilt BM25 store lives under `bm25/` in the same publish.
   assert_true(
     @cli.real_fs_exists(fs, root + "/.moonwiki/index/bm25/manifest.json"),
     msg="bm25/manifest.json published",
@@ -323,8 +274,6 @@ test "generate recovers an interrupted publish before writing through the transa
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/staging"),
     msg="staging tree removed by recovery",
   )
-  // The whole run (pages + navigation + report + BM25 index) was published
-  // through the durable transaction. Pages live in the nested tree layout.
   let names = @cli.real_fs_list_dir(fs, root + "/wiki")
   let page_files = pub_count_md_recursive(fs, root + "/wiki", 0)
   let mut nav = false
@@ -382,7 +331,6 @@ test "a corrupt publish journal stops the command (recovery failure, exit 8)" {
     ac_lines_contain(err, "corrupt"),
     msg="corruption reported explicitly: " + ac_dump(err),
   )
-  // The scene is preserved and no artifact was written into the unknown state.
   assert_true(
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/journal.log"),
     msg="corrupt journal preserved for diagnosis",
@@ -412,22 +360,13 @@ test "the update path's recovery seam succeeds on a clean workspace" {
     err.length() == 0,
     msg="clean recovery surfaces no warnings: " + ac_dump(err),
   )
-  // The recovery ran under the workspace lock even with no leftovers.
   assert_true(
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/workspace.lock"),
     msg="workspace lock file created by the recovery entry",
   )
 }
 
-// ---------------------------------------------------------------------------
-// Workspace state publish (task-2)
-// ---------------------------------------------------------------------------
-
 ///|
-/// A minimal canonical-shaped schema-v1 state document (test fixture only).
-/// It intentionally records the historical `page-json@1` token so upgrade and
-/// retired-protocol-gate paths can be exercised; new state only writes the
-/// current `page-json@1+citation-render@1+structure@2` token.
 fn pub_min_state_json() -> String {
   "{\"schema_version\":1,\"commit\":null,\"snapshot_id\":\"snap-1\"," +
   "\"last_complete_commit\":null,\"complete\":false," +
@@ -468,7 +407,6 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
     msg="a full fake generate claims complete=true: " + state_text,
   )
   assert_true(state.pages.length() > 0, msg="every generated page is recorded")
-  // ADR-013/ADR-014: current protocol token includes structure@2.
   assert_true(
     state.prompt_version == "page-json@1+citation-render@1+structure@2",
     msg="default PageJson generate records the combined protocol token: " +
@@ -483,8 +421,6 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
     msg="PageJson generate emits no retired Markdown-fallback warning: " +
       ac_dump(err),
   )
-  // report.json is still produced as an ordinary artifact (only the terminal
-  // marker moved to the state).
   assert_true(
     ac_has_file(files, "wiki/report.json"),
     msg="report.json produced",
@@ -497,7 +433,6 @@ test "the offline generate publish writes a readable schema-v1 state as its mark
 }
 
 ///|
-/// Deterministic filler long enough for the Overview body minimum.
 fn pub_contract_padding() -> String {
   let mut out = ""
   let mut i = 0
@@ -509,7 +444,6 @@ fn pub_contract_padding() -> String {
 }
 
 ///|
-/// Extract (id, path) pairs from the request's fenced evidence headers.
 fn pub_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -545,8 +479,6 @@ fn pub_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// Offline provider answering with a contract-compliant PageIr JSON grounded
-/// in the request's fenced evidence ids.
 struct PubJsonModel {
   caps : @spi.ModelCapabilities
   calls : Array[Int32]
@@ -618,8 +550,6 @@ impl @spi.ModelProvider for PubJsonModel with fn[T : @spi.CancellationToken] com
 
 ///|
 test "default generate publishes PageJson state and renders JSON pages without fallback warning" {
-  // Contract-compliant fixture: root manifest + six files so the single
-  // Overview page can cite five distinct sources and meet the body minimum.
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nRoot manifest JSON fixture.\n"),
     ac_file("package.json", "{\"name\":\"root-json\"}\n"),
@@ -737,7 +667,6 @@ test "real generate publishes a canonical state file alongside the report and in
     ac_str_contains(state_text, "\"complete\":true"),
     msg="a full real generate claims complete=true",
   )
-  // The published bytes are the canonical rendering: read+render is stable.
   let state = match @session.read_workspace_state(root) {
     Ok(Some(state)) => state
     Ok(None) => abort("read_workspace_state reported a fresh workspace")
@@ -756,7 +685,6 @@ test "real generate publishes a canonical state file alongside the report and in
     msg="PageJson generate emits no retired Markdown-fallback warning on stderr: " +
       ac_dump(err),
   )
-  // report.json and the index manifest are still produced.
   assert_true(
     @cli.real_fs_exists(fs, root + "/wiki/report.json"),
     msg="report.json still produced",
@@ -765,7 +693,6 @@ test "real generate publishes a canonical state file alongside the report and in
     @cli.real_fs_exists(fs, root + "/.moonwiki/index/manifest.json"),
     msg="index manifest still produced",
   )
-  // The publish transaction cleaned up after itself (no torn state, no journal).
   assert_false(
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/journal.log"),
     msg="no publish journal left behind",
@@ -810,7 +737,6 @@ test "a corrupt state stops generate before any artifact write and names the reb
     ac_lines_contain(err, ".moonwiki/state.json"),
     msg="the error names the state file: " + ac_dump(err),
   )
-  // Nothing was published and the corrupt file is preserved for diagnosis.
   match @cli.real_fs_read(fs, root + "/.moonwiki/state.json") {
     Some(text) =>
       assert_true(text == "{ not json", msg="corrupt state preserved untouched")
@@ -820,7 +746,6 @@ test "a corrupt state stops generate before any artifact write and names the reb
     @cli.real_fs_exists(fs, root + "/.moonwiki/txn/staging"),
     msg="the corrupt state stopped the command before any transaction staging",
   )
-  // The documented rebuild path: replace/remove the corrupt state, regenerate.
   assert_true(
     @cli.real_fs_write(fs, root + "/.moonwiki/state.json", pub_min_state_json()),
     msg="replace the corrupt state with a readable one",
@@ -834,9 +759,6 @@ test "a corrupt state stops generate before any artifact write and names the reb
       " err=" +
       ac_dump(err2),
   )
-  // ADR-010 §G: a legacy page-json@1 baseline is never carried forward
-  // silently; with no manual edits generate warns and regenerates under the
-  // current protocol.
   assert_true(
     ac_lines_contain(err2, "workspace state protocol page-json@1 is retired"),
     msg="retired state protocol is announced explicitly: " + ac_dump(err2),
@@ -856,9 +778,6 @@ test "index rebuild keeps the manifest marker and never rewrites the page state"
     @cli.real_fs_mkdir_p(fs, root + "/.moonwiki"),
     msg="create the workspace state directory",
   )
-  // A future-major state would block a generate publish; an index rebuild only
-  // refreshes the retrieval index (architecture section 6.3) and must leave the
-  // page-generation state untouched.
   let future = "{\"schema_version\":99}"
   assert_true(
     @cli.real_fs_write(fs, root + "/.moonwiki/state.json", future),

@@ -1,6 +1,3 @@
-// M4 (v0.1 release candidate) CLI contract tests: new flag surface, exit-code
-// map, coverage/scope artifacts, init commit guidance and --force semantics.
-
 ///|
 test "M4 parse: the release-candidate flag surface is accepted" {
   let f = ac_generate_flags([
@@ -122,9 +119,6 @@ test "M4 exit 2: --scope all without --allow-large-repo is rejected" {
 
 ///|
 test "M4/ADR-015: --scope changed is a real incremental scope and refuses a missing state" {
-  // ADR-015: `--scope changed` no longer degrades to `auto`. Without an
-  // existing trusted workspace state it fails explicitly (exit 2, zero model
-  // calls, no artifacts) instead of silently running a full generation.
   let model = @spi.RecordingModelProvider::make(ac_caps(), ac_script(6))
   let session = ac_session_with(model)
   let (fs, files, _dirs) = @cli.fake_file_system()

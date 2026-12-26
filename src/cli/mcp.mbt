@@ -1,16 +1,4 @@
-// Read-only MCP stdio server for `mw mcp` (ADR-065).
-//
-// Transport: newline-delimited JSON-RPC 2.0 over stdin/stdout (UTF-8, one
-// message per line). stdout carries ONLY protocol responses (flushed after
-// every line via the existing `Stdio.out` flush wiring); diagnostics/warnings
-// go to stderr. Every tool is zero model, zero network, zero writes: `search`
-// reuses the CLI prebuilt-index/BM25 path and the trusted repository-config
-// narrowing, `read` only serves indexed source paths or generated wiki
-// artifacts under `<out>/`, and `coverage` only summarizes `<out>/coverage.json`.
-// `.moonwiki/**` internal state and `.git/**` are always rejected by `read`.
-
 ///|
-/// Maximum characters accepted for the `search` query argument.
 const MCP_SEARCH_QUERY_MAX_CHARS : Int32 = 512
 
 ///|
@@ -20,27 +8,21 @@ const MCP_SEARCH_LIMIT_DEFAULT : Int32 = 10
 const MCP_SEARCH_LIMIT_MAX : Int32 = 50
 
 ///|
-/// Default number of lines returned by `read` when `end_line` is omitted.
 const MCP_READ_DEFAULT_LINES : Int32 = 120
 
 ///|
-/// Maximum number of lines returned by one `read` call.
 const MCP_READ_MAX_LINES : Int32 = 400
 
 ///|
-/// Maximum source/wiki file size accepted by `read` (2 MiB).
 const MCP_READ_MAX_FILE_BYTES : Int32 = 2_097_152
 
 ///|
-/// Maximum UTF-8 bytes of the `read` result text (output cap, truncated flag).
 const MCP_READ_MAX_OUTPUT_BYTES : Int32 = 524_288
 
 ///|
-/// Maximum characters accepted for the `read` path argument.
 const MCP_READ_PATH_MAX_CHARS : Int32 = 1024
 
 ///|
-/// JSON-RPC 2.0 error codes used by the MCP server.
 const MCP_ERR_PARSE : Int32 = -32700
 
 ///|
@@ -53,21 +35,14 @@ const MCP_ERR_METHOD_NOT_FOUND : Int32 = -32601
 const MCP_ERR_INVALID_PARAMS : Int32 = -32602
 
 ///|
-/// Supported MCP protocol versions (negotiation set, oldest to newest).
 let mcp_supported_protocol_versions : Array[String] = [
   "2024-11-05", "2025-03-26", "2025-06-18",
 ]
 
 ///|
-/// Latest supported protocol version (returned when the client asks for an
-/// unknown or absent version).
 const MCP_LATEST_PROTOCOL_VERSION : String = "2025-06-18"
 
 ///|
-/// Immutable read-only server configuration derived from the `mw mcp` flags.
-/// `workspace` carries `--workspace <path>` (ADR-067); the resolved workspace
-/// root/manifest live in a private runtime value loaded by `run_mcp` so the
-/// public cli surface never exposes core types.
 pub struct McpConfig {
   source : String
   subdir : String
@@ -77,15 +52,12 @@ pub struct McpConfig {
 }
 
 ///|
-/// Resolved workspace manifest + root for the lifetime of one MCP server run.
 priv struct McpWorkspaceRuntime {
   root : String
   manifest : @session.WorkspaceManifest
 }
 
 ///|
-/// Default configuration: source `.`, no subdir, out `wiki`, index
-/// `.moonwiki/index`, single-repo mode.
 pub fn default_mcp_config() -> McpConfig {
   McpConfig::{
     source: ".",
@@ -97,8 +69,6 @@ pub fn default_mcp_config() -> McpConfig {
 }
 
 ///|
-/// Build a configuration from explicit values (tests / embedders). `run_mcp`
-/// still validates/normalizes it before serving any request.
 pub fn mcp_config(
   source : String,
   subdir : String,
@@ -109,8 +79,6 @@ pub fn mcp_config(
 }
 
 ///|
-/// Build a workspace-mode configuration (ADR-067): the server serves the
-/// read-only aggregated `search`/`coverage` tools and member-scoped `read`.
 pub fn mcp_workspace_config(workspace : String) -> McpConfig {
   McpConfig::{
     source: ".",
@@ -135,14 +103,7 @@ fn mcp_config_from_flags(f : McpFlags) -> McpConfig {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Configuration validation
-// ---------------------------------------------------------------------------
-
 ///|
-/// Normalize a workspace-relative directory flag (`--out` / `--index`):
-/// backslashes become `/`, a leading `./` and trailing `/` are stripped, and
-/// absolute/drive/control/`.`/`..`/empty segments are rejected.
 fn mcp_normalize_relative_dir(raw : String) -> Result[String, String] {
   if raw.length() == 0 {
     return Err("directory must not be empty")
@@ -199,9 +160,6 @@ fn mcp_first_segment(path : String) -> String {
 }
 
 ///|
-/// Validate and normalize the MCP configuration. Remote sources are rejected
-/// (zero-network contract); `--out`/`--index` must be safe workspace-relative
-/// directories so the `read` whitelist prefix can never escape.
 fn mcp_validate_config(config : McpConfig) -> Result[McpConfig, String] {
   match config.workspace {
     Some(ws) => {
@@ -264,15 +222,7 @@ fn mcp_validate_config(config : McpConfig) -> Result[McpConfig, String] {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Protocol entry points
-// ---------------------------------------------------------------------------
-
 ///|
-/// Serve the MCP protocol over the injected line reader until EOF. Returns
-/// `Ok` on clean EOF; configuration errors are `ArgError` (exit 2); a stdin
-/// read failure is an internal error (exit 8). Protocol-level failures are
-/// reported as JSON-RPC error responses and never terminate the loop.
 pub fn[G : @spi.GitAccess, M, E, FS : FileSystem, LR : LineReader] run_mcp(
   config : McpConfig,
   fs : FS,
@@ -400,8 +350,6 @@ fn mcp_tool_result_response(
 }
 
 ///|
-/// Handle one non-empty protocol line; returns the response line or `None`
-/// for notifications (no `id` member).
 fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_line(
   line : String,
   config : McpConfig,
@@ -442,8 +390,6 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_request(
   io : Stdio,
   workspace : McpWorkspaceRuntime?,
 ) -> String? {
-  // Extract/validate the id first: string/number/null echo byte-identically;
-  // an absent id marks a notification.
   let id_opt : String? = match mcp_fields_get(fields, "id") {
     None => None
     Some(JNull) => Some("null")
@@ -495,7 +441,6 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_request(
       ),
     )
   }
-  // Valid notification (no id): never reply.
   let id_json = match id_opt {
     Some(s) => s
     None => return None
@@ -547,10 +492,6 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_handle_request(
   }
 }
 
-// ---------------------------------------------------------------------------
-// initialize / tools/list
-// ---------------------------------------------------------------------------
-
 ///|
 fn mcp_protocol_version_supported(version : String) -> Bool {
   for supported in mcp_supported_protocol_versions {
@@ -562,8 +503,6 @@ fn mcp_protocol_version_supported(version : String) -> Bool {
 }
 
 ///|
-/// Echo a requested protocol version when supported, otherwise return the
-/// latest supported version.
 fn mcp_negotiate_protocol_version(requested : String) -> String {
   if mcp_protocol_version_supported(requested) {
     requested
@@ -736,10 +675,6 @@ fn mcp_tools_list_result(workspace_mode : Bool) -> String {
   ])
 }
 
-// ---------------------------------------------------------------------------
-// tools/call dispatch
-// ---------------------------------------------------------------------------
-
 ///|
 priv enum McpToolOutcome {
   ToolOk(String)
@@ -843,10 +778,6 @@ fn mcp_outcome_message(c : CliOutcome) -> String {
     Ok => ""
   }
 }
-
-// ---------------------------------------------------------------------------
-// Tool argument validation
-// ---------------------------------------------------------------------------
 
 ///|
 priv struct McpSearchArgs {
@@ -991,10 +922,6 @@ fn mcp_check_empty_args(
   Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Tool: search
-// ---------------------------------------------------------------------------
-
 ///|
 fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_tool_search(
   args : McpSearchArgs,
@@ -1063,12 +990,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_tool_search(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Tool: read
-// ---------------------------------------------------------------------------
-
 ///|
-/// Push a value only when absent (stable first-seen order).
 fn mcp_push_unique(items : Array[String], value : String) -> Unit {
   for item in items {
     if item == value {
@@ -1089,8 +1011,6 @@ fn mcp_contains(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Structural path rejection for the `read` tool. Returns a safe reason or
-/// `None` when the path is structurally eligible for the whitelist checks.
 fn mcp_path_rejection(path : String) -> String? {
   if path.length() == 0 {
     return Some("path is empty")
@@ -1129,8 +1049,6 @@ fn mcp_path_rejection(path : String) -> String? {
 }
 
 ///|
-/// Map a whitelisted source-relative path to the injected file system path
-/// (`source` is `.` in the default workspace layout).
 fn mcp_source_fs_path(source : String, rel : String) -> String {
   let normalized = source.replace_all(old="\\", new="/")
   let mut root = normalized
@@ -1145,8 +1063,6 @@ fn mcp_source_fs_path(source : String, rel : String) -> String {
 }
 
 ///|
-/// Read the indexed source paths from `<index>/chunks.jsonl`. Missing/corrupt
-/// files yield actionable tool error messages (never silent allow).
 fn[FS : FileSystem] mcp_read_chunk_paths_at(
   fs : FS,
   index_dir_fs : String,
@@ -1210,8 +1126,6 @@ fn[FS : FileSystem] mcp_read_chunk_paths(
 }
 
 ///|
-/// Split file content into lines (1-based externally): LF-separated, trailing
-/// CR of CRLF stripped, final newline does not add an empty line.
 fn mcp_split_lines(content : String) -> Array[String] {
   let out : Array[String] = []
   if content.length() == 0 {
@@ -1222,7 +1136,6 @@ fn mcp_split_lines(content : String) -> Array[String] {
   let mut i = 0
   while i < n {
     let raw = parts[i]
-    // A final newline yields a trailing empty segment that is not a line.
     if !(i == n - 1 && raw.length() == 0) {
       let line = if raw.length() > 0 && raw.at(raw.length() - 1).to_int() == 13 {
         raw[0:raw.length() - 1].to_owned()
@@ -1237,7 +1150,6 @@ fn mcp_split_lines(content : String) -> Array[String] {
 }
 
 ///|
-/// UTF-8 byte length of a string (iterates code points).
 fn mcp_utf8_len(s : String) -> Int32 {
   let mut n = 0
   for c in s {
@@ -1256,7 +1168,6 @@ fn mcp_utf8_len(s : String) -> Int32 {
 }
 
 ///|
-/// Longest prefix of `s` whose UTF-8 encoding is at most `max_bytes`.
 fn mcp_truncate_utf8(s : String, max_bytes : Int32) -> String {
   if max_bytes <= 0 {
     return ""
@@ -1477,14 +1388,7 @@ fn[FS : FileSystem] mcp_tool_read(
   mcp_read_file_slice(args, path, fs_path, None, fs)
 }
 
-// ---------------------------------------------------------------------------
-// Tool: coverage
-// ---------------------------------------------------------------------------
-
 ///|
-/// Deterministic scalar summary of `<out>/coverage.json` plus its source path.
-/// List fields (analyzed_files etc.) are intentionally omitted to bound output;
-/// the full artifact remains available through `read`.
 fn[FS : FileSystem] mcp_tool_coverage(
   config : McpConfig,
   fs : FS,
@@ -1555,14 +1459,7 @@ fn[FS : FileSystem] mcp_tool_coverage(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Production entry + test seam
-// ---------------------------------------------------------------------------
-
 ///|
-/// Production `mw mcp` entry: validate flags, open the offline local session
-/// (offline model/embedding fakes, local git access only, no network), serve
-/// over real stdin/stdout, and map the outcome to the process exit code.
 pub fn run_mcp_defaulted(f : McpFlags, io : Stdio) -> Int32 {
   let raw_config = mcp_config_from_flags(f)
   let config = match mcp_validate_config(raw_config) {
@@ -1606,8 +1503,6 @@ pub fn run_mcp_defaulted(f : McpFlags, io : Stdio) -> Int32 {
 }
 
 ///|
-/// Test seam: serve a queued `McpLine` sequence against the in-memory fake file
-/// system, appending EOF after the queue is exhausted.
 pub fn[G : @spi.GitAccess, M, E] run_mcp_fake(
   config : McpConfig,
   lines : Array[McpLine],

@@ -1,15 +1,3 @@
-// CLI integration tests for the ADR-017 source-citation-ratio gate.
-//
-// Fixture: one package `pkg` with 12 source files (`pkg/src/*.mbt`) and 7
-// documentation files (`pkg/docs/*.md`).
-//
-// ADR-014 C2: the Module page now gets the system-injected file diagram whose
-// real evidence anchors are the first-line chunks of the page scope (the 7
-// docs + 5 sources in path order, 12 files), so those citations count in the
-// ADR-017 metrics too. The model cites the 12 source + 7 docs ids (19) and the
-// system diagram adds 12 (5 source + 7 non-source): aggregate 17 source out of
-// 31 valid citations (5483 bps), still below the 60% default and above 0.5.
-
 ///|
 fn cgc_file(path : String, content : String) -> @spi.FakeFile {
   @spi.FakeFile::{ path, content: @encoding/utf8.encode(content).to_array(), }
@@ -17,13 +5,7 @@ fn cgc_file(path : String, content : String) -> @spi.FakeFile {
 
 ///|
 fn cgc_fixture_files() -> Array[@spi.FakeFile] {
-  let files : Array[@spi.FakeFile] = [
-    // ADR-019 C0 fixture migration: empty-language FakeGit entries are no
-    // longer dropped, so an empty manifest keeps the manifest unchunked
-    // (`empty-text` skip) and preserves the exact 17/31 = 5483 bps boundary
-    // fixture (7 docs + 5 source system-diagram anchors).
-    cgc_file("pkg/moon.mod", ""),
-  ]
+  let files : Array[@spi.FakeFile] = [cgc_file("pkg/moon.mod", "")]
   let mut i = 1
   while i <= 12 {
     let n = i.to_string()
@@ -318,7 +300,6 @@ fn cgc_find(files : Array[(String, String)], path : String) -> String? {
 
 ///|
 test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables; invalid exit 2" {
-  // Invalid value is an entry error (exit 2): no model call, no artifacts.
   let (fs_bad, files_bad, _d1) = @cli.fake_file_system()
   let model_bad = CgcJsonModel::make()
   let (io_bad, _out_bad, err_bad) = @cli.capturing_stdio()
@@ -343,8 +324,6 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   assert_true(files_bad.length() == 0, msg="invalid ratio writes nothing")
   session_bad.close()
 
-  // ADR-022 default: the 0.6 source-ratio threshold is advisory; trusted
-  // pages publish with a quality warning instead of losing all artifacts.
   let (fs_def, files_def, _d2) = @cli.fake_file_system()
   let model_def = CgcJsonModel::make()
   let (io_def, _out_def, err_def) = @cli.capturing_stdio()
@@ -385,7 +364,6 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   )
   session_def.close()
 
-  // ADR-022 strict-quality restores the blocking gate: exit 6, no artifacts.
   let (fs_strict, files_strict, _ds) = @cli.fake_file_system()
   let model_strict = CgcJsonModel::make()
   let (io_strict, _out_strict, err_strict) = @cli.capturing_stdio()
@@ -420,7 +398,6 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
   )
   session_strict.close()
 
-  // CLI 0 explicitly disables the gate; 0.5 (trusted CLI) also passes.
   let (fs_zero, files_zero, _d3) = @cli.fake_file_system()
   let model_zero = CgcJsonModel::make()
   let (io_zero, _out_zero, err_zero) = @cli.capturing_stdio()
@@ -486,7 +463,6 @@ test "cgc: ADR-017 CLI gate blocks by default, exit 6, no artifacts; 0 disables;
 
 ///|
 test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
-  // Repo config 0.8 takes effect when the CLI flag is absent.
   let (fs_cfg, files_cfg, _d1) = @cli.fake_file_system()
   files_cfg.push(
     (".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.8\n"),
@@ -518,7 +494,6 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
   )
   session_cfg.close()
 
-  // CLI 0 wins over the repository 0.8 config and disables the gate.
   let (fs_win, files_win, _d2) = @cli.fake_file_system()
   files_win.push(
     (".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.8\n"),
@@ -547,8 +522,6 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
   assert_true(cgc_has_file(files_win, "wiki/report.json"), msg="report written")
   session_win.close()
 
-  // Repo config 0.5 is ignored with a warning and cannot weaken the 0.6
-  // default: the run still blocks at threshold_bps=6000.
   let (fs_weak, files_weak, _d3) = @cli.fake_file_system()
   files_weak.push(
     (".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.5\n"),
@@ -588,8 +561,6 @@ test "cgc: ADR-017 repo config may only strengthen the gate; CLI wins" {
 
 ///|
 test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchanged; CLI override" {
-  // Generate a clean wiki with the gate disabled (this fixture's 5483 bps
-  // would otherwise trip the default). This also seeds the IR sidecars.
   let (fs, files, _dirs) = @cli.fake_file_system()
   let model = CgcJsonModel::make()
   let (io, _out, err) = @cli.capturing_stdio()
@@ -623,10 +594,6 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
   assert_true(has_ir, msg="IR sidecar written")
   session.close()
 
-  // ADR-016/017: state now persists citation_policy (including the threshold
-  // the seed run used, 0 = disabled), and validate strict prefers it. To keep
-  // exercising the historical pre-policy fallback (default 6000), strip the
-  // policy from the seeded state, mimicking an old workspace.
   let policy_json = ",\"citation_policy\":{\"mode\":\"relative\",\"output_dir_depth\":1,\"remote_base\":null,\"resolved_commit\":null,\"min_source_citation_ratio_bps\":0}"
   let mut si = 0
   while si < files.length() {
@@ -641,8 +608,6 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
     si = si + 1
   }
 
-  // Default (non-strict) validate behaviour is unchanged: exit 0 despite the
-  // ratio being below the default threshold.
   let (normal_code, normal_out, normal_err) = cgc_run_validate(
     fs,
     cgc_git(),
@@ -658,7 +623,6 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
   )
   assert_true(cgc_has(normal_out, "is_ok: true"), msg=cgc_dump(normal_out))
 
-  // Strict validate runs the aggregate gate with the default 6000 threshold.
   let (strict_code, strict_out, strict_err) = cgc_run_validate(
     fs,
     cgc_git(),
@@ -690,7 +654,6 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
       cgc_dump(strict_out),
   )
 
-  // Strict --json summary is consistent.
   let (json_code, json_out, _json_err) = cgc_run_validate(
     fs,
     cgc_git(),
@@ -705,7 +668,6 @@ test "cgc: ADR-017 validate --strict re-runs the gate; default validate unchange
     msg=json_line,
   )
 
-  // Explicit CLI overrides: 0 disables; 0.5 passes; 0.8 fails; 1.5 is exit 2.
   let (zero_code, _zero_out, zero_err) = cgc_run_validate(
     fs,
     cgc_git(),
@@ -807,8 +769,6 @@ test "cgc: ADR-016 validate --strict uses state citation_policy threshold; CLI f
     state_text.contains("\"min_source_citation_ratio_bps\":5000"),
     msg="state records the custom threshold: " + state_text,
   )
-  // No CLI flag: strict validate uses the persisted 5000 threshold (the
-  // fixture ratio 5483 passes, whereas the default 6000 would fail).
   let (state_code, _so, state_err) = cgc_run_validate(
     fs,
     cgc_git(),
@@ -822,7 +782,6 @@ test "cgc: ADR-016 validate --strict uses state citation_policy threshold; CLI f
       " err=" +
       cgc_dump(state_err),
   )
-  // Explicit CLI value wins over the persisted threshold.
   let (cli_code, _co, cli_err) = cgc_run_validate(
     fs,
     cgc_git(),

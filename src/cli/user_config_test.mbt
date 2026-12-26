@@ -1,5 +1,3 @@
-// L0 tests for the user-level trusted config (task: quick-start repair).
-
 ///|
 fn uc_must_config(args : Array[String]) -> @cli.ConfigFlags {
   match @cli.parse_args(args) {
@@ -221,7 +219,6 @@ test "ADR-022 user config declares model.max_output_tokens capability" {
     filled.cfg_model_max_output_tokens == Some("8192"),
     msg="flags receive the trusted capability declaration",
   )
-  // Out-of-range values are rejected at write time (exit 2).
   let (io_bad, _ob, err_bad) = @cli.capturing_stdio()
   let bad = @cli.run_config_fake(
     uc_must_config([

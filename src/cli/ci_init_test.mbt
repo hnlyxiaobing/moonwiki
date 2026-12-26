@@ -1,7 +1,3 @@
-// Blackbox tests for `mw init --ci <template>` (ADR-066): additive parsing,
-// offline rendering through the injected FileSystem, idempotency and credential
-// boundaries. All tests are offline: no network, no model, no process spawn.
-
 ///|
 fn ci_test_has_line(lines : Array[String], needle : String) -> Bool {
   for line in lines {
@@ -60,7 +56,6 @@ test "ci init parse: github/gitlab valid, no args unchanged, globals compatible"
     ci_test_parse_init_ci(["mw", "init", "--ci", "gitlab-refresh"]),
     Some("gitlab-refresh"),
   )
-  // Global flags before/after the subcommand still parse.
   assert_eq(
     ci_test_parse_init_ci(["mw", "--json", "init", "--ci", "github"]),
     Some("github"),
@@ -69,7 +64,6 @@ test "ci init parse: github/gitlab valid, no args unchanged, globals compatible"
     ci_test_parse_init_ci(["mw", "init", "--verbose", "--ci", "gitlab"]),
     Some("gitlab"),
   )
-  // No --ci keeps the old unit variant.
   match @cli.parse_args(["mw", "init"]) {
     Ok(@cli.Command::Init) => ()
     _ => abort("expected Init without --ci")
@@ -425,7 +419,6 @@ test "ci init is idempotent: existing CI file and scaffold files are not overwri
     ci_test_file(files, ".moonwiki/pricing.toml") is Some(_),
     msg="other init templates still written",
   )
-  // A second run of the same command skips everything and keeps content bytes.
   let (io2, out2, _err2) = @cli.capturing_stdio()
   let second = @cli.run_init_ci_fake(fs, io2, "github")
   assert_eq(@cli.exit_code_of(second), 0)

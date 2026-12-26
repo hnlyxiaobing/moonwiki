@@ -1,7 +1,3 @@
-// End-to-end fixture for ADR-012 §E: a repository with every deterministic
-// signal is planned into all thirteen DocKinds, generated offline, and passes
-// `mw validate --strict`.
-
 ///|
 fn dk_bytes(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
@@ -41,9 +37,6 @@ fn dk_emb_caps() -> @spi.EmbeddingCapabilities {
 }
 
 ///|
-/// Repository that carries every deterministic planner signal: a workspace
-/// architecture seed, an aggregate layer, an entry package, an `sdk` package, a
-/// plain module, and one path per documentation-signal kind.
 fn dk_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     dk_file("moon.mod", "name = \"demo\"\n"),

@@ -1,11 +1,3 @@
-// Whitebox tests for the MCP stdio server (ADR-065): protocol layer and the
-// read-only search/read/coverage tools. All fixtures are in-memory fakes:
-// zero model calls, zero network, zero real disk access.
-
-// ---------------------------------------------------------------------------
-// Shared fixtures / helpers (unique wmcp_ prefix: whitebox files share target)
-// ---------------------------------------------------------------------------
-
 ///|
 fn wmcp_utf8(s : String) -> Array[Byte] {
   @encoding/utf8.encode(s).to_array()
@@ -293,10 +285,6 @@ fn wmcp_index_flags(args : Array[String]) -> IndexFlags {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Protocol layer
-// ---------------------------------------------------------------------------
-
 ///|
 test "wmcp initialize negotiates protocol version and reports serverInfo" {
   let (session, _model) = wmcp_session()
@@ -458,11 +446,9 @@ test "wmcp protocol errors use JSON-RPC codes, echo ids and skip batches" {
   assert_eq(err.length(), 0)
   assert_eq(out.length(), 24)
   wmcp_assert_all_json(out)
-  // -32700 parse error, id null
   let r0 = wmcp_parse(out[0])
   assert_eq(wmcp_error_code(r0), -32700)
   assert_eq(wmcp_id_json(r0), "null")
-  // batch rejected
   let r1 = wmcp_parse(out[1])
   assert_eq(wmcp_error_code(r1), -32600)
   assert_eq(wmcp_id_json(r1), "null")
@@ -470,30 +456,24 @@ test "wmcp protocol errors use JSON-RPC codes, echo ids and skip batches" {
     wmcp_error_message(r1).contains("batch"),
     msg="batch rejection explains boundary",
   )
-  // invalid jsonrpc echoes id
   let r2 = wmcp_parse(out[2])
   assert_eq(wmcp_error_code(r2), -32600)
   assert_eq(wmcp_num(r2, "id"), "2")
-  // missing method echoes string id
   let r3 = wmcp_parse(out[3])
   assert_eq(wmcp_error_code(r3), -32600)
   assert_eq(wmcp_str(r3, "id"), "x")
-  // unknown method
   let r4 = wmcp_parse(out[4])
   assert_eq(wmcp_error_code(r4), -32601)
   assert_eq(wmcp_num(r4, "id"), "3")
-  // number id echoed byte-identically (4.5), null id echoed
   let r5 = wmcp_parse(out[5])
   assert_eq(wmcp_num(r5, "id"), "4.5")
   assert_true(wmcp_has(r5, "result"), msg="ping succeeds")
   let r6 = wmcp_parse(out[6])
   assert_eq(wmcp_id_json(r6), "null")
   assert_true(wmcp_has(r6, "result"), msg="null id request gets reply")
-  // unknown tool
   let r7 = wmcp_parse(out[7])
   assert_eq(wmcp_error_code(r7), -32602)
   assert_true(wmcp_error_message(r7).contains("unknown tool"))
-  // invalid params cases
   let expected_ids : Array[String] = [
     "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
   ]
@@ -508,14 +488,12 @@ test "wmcp protocol errors use JSON-RPC codes, echo ids and skip batches" {
     )
     idx = idx + 1
   }
-  // oversized line -> -32700 id null, then next ping still served
   let r_overlong = wmcp_parse(out[20])
   assert_eq(wmcp_error_code(r_overlong), -32700)
   assert_eq(wmcp_id_json(r_overlong), "null")
   let r_ping = wmcp_parse(out[21])
   assert_eq(wmcp_num(r_ping, "id"), "18")
   assert_true(wmcp_has(r_ping, "result"), msg="stream continues after too-long")
-  // invalid utf8 -> -32700 id null, next ping still served
   let r_utf8 = wmcp_parse(out[22])
   assert_eq(wmcp_error_code(r_utf8), -32700)
   assert_eq(wmcp_id_json(r_utf8), "null")
@@ -550,10 +528,6 @@ test "wmcp json parser roundtrips and rejects malformed input" {
   assert_true(parse_mcp_json("") is Err(_), msg="empty rejected")
   assert_true(parse_mcp_json("{} trailing") is Err(_), msg="trailing rejected")
 }
-
-// ---------------------------------------------------------------------------
-// Tool: search
-// ---------------------------------------------------------------------------
 
 ///|
 test "wmcp search matches CLI hit_details and handles limits/empty/fallback" {
@@ -599,19 +573,16 @@ test "wmcp search matches CLI hit_details and handles limits/empty/fallback" {
     ] {
     assert_true(wmcp_has(first_hit, key), msg="hit field present: " + key)
   }
-  // Empty result is a success with zero hits.
   let r2 = wmcp_parse(out[1])
   assert_true(!wmcp_is_error(r2), msg="empty result is not a tool error")
   let t2 = wmcp_parse(wmcp_tool_text(r2))
   assert_eq(wmcp_arr(t2, "hit_details").length(), 0)
   assert_eq(wmcp_num(t2, "hits"), "0")
-  // Limit 1 caps hits; limit 50 accepted.
   let r3 = wmcp_parse(out[2])
   let t3 = wmcp_parse(wmcp_tool_text(r3))
   assert_true(wmcp_arr(t3, "hit_details").length() <= 1, msg="limit 1")
   let r4 = wmcp_parse(out[3])
   assert_true(!wmcp_is_error(r4), msg="limit 50 accepted")
-  // Consistency: CLI `mw search --json` hit_details equals MCP search hits.
   let (cio, cout, _cerr) = capturing_stdio()
   let (cli_outcome, _lines) = run_search_json_capture(
     wmcp_search_flags(["mw", "search", "alpha", ".", "--json"]),
@@ -626,10 +597,7 @@ test "wmcp search matches CLI hit_details and handles limits/empty/fallback" {
     mcp_json_encode(wmcp_get(t1, "hit_details")),
   )
   assert_eq(wmcp_str(cli_obj, "index_source"), "prebuilt")
-  // No model calls for search.
   assert_eq(model.recorded_count(), 0)
-  // Memory fallback when the prebuilt index is absent: fixed warning, same
-  // hit_details as CLI `mw search --json` on the same fixture.
   let (fs2, _files2, _dirs2) = fake_file_system()
   let (mio, mout, merr) = wmcp_serve(
     default_mcp_config(),
@@ -701,10 +669,6 @@ test "wmcp search keeps stdout clean while repository config warnings go to stde
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// Tool: read
-// ---------------------------------------------------------------------------
-
 ///|
 fn wmcp_read_fixture() -> (
   FakeFileSystem,
@@ -756,7 +720,6 @@ test "wmcp read returns slices with default window, truncation and bounds" {
   assert_eq(err.length(), 0)
   assert_eq(out.length(), 9)
   wmcp_assert_all_json(out)
-  // Default 120-line window from a 150-line file.
   let r1 = wmcp_parse(out[0])
   assert_true(!wmcp_is_error(r1), msg="default read succeeds")
   let t1 = wmcp_parse(wmcp_tool_text(r1))
@@ -769,14 +732,12 @@ test "wmcp read returns slices with default window, truncation and bounds" {
   assert_true(text1.has_prefix("line 1\nline 2"), msg="starts at line 1")
   assert_true(text1.has_suffix("line 120"), msg="ends at line 120")
   assert_true(!text1.contains("line 121"), msg="line 121 omitted")
-  // Explicit slice.
   let t2 = wmcp_parse(wmcp_tool_text(wmcp_parse(out[1])))
   assert_eq(wmcp_num(t2, "start_line"), "2")
   assert_eq(wmcp_num(t2, "end_line"), "4")
   assert_eq(wmcp_num(t2, "total_lines"), "5")
   assert_true(!wmcp_bool(t2, "truncated"), msg="explicit slice not truncated")
   assert_eq(wmcp_str(t2, "text"), "line 2\nline 3\nline 4")
-  // 400-line cap truncation.
   let t3 = wmcp_parse(wmcp_tool_text(wmcp_parse(out[2])))
   assert_eq(wmcp_num(t3, "start_line"), "1")
   assert_eq(wmcp_num(t3, "end_line"), "400")
@@ -784,12 +745,10 @@ test "wmcp read returns slices with default window, truncation and bounds" {
   assert_true(wmcp_bool(t3, "truncated"), msg="range over 400 lines truncated")
   let text3 = wmcp_str(t3, "text")
   assert_eq(text3.split("\n").collect().length(), 400)
-  // start only -> 120-line default window clamped to EOF.
   let t4 = wmcp_parse(wmcp_tool_text(wmcp_parse(out[3])))
   assert_eq(wmcp_num(t4, "start_line"), "2")
   assert_eq(wmcp_num(t4, "end_line"), "5")
   assert_true(!wmcp_bool(t4, "truncated"), msg="clamped to EOF not truncated")
-  // Out-of-range start line -> isError, no JSON-RPC error.
   let r5 = wmcp_parse(out[4])
   assert_true(wmcp_is_error(r5), msg="beyond EOF is tool error")
   assert_true(!wmcp_has(r5, "error"), msg="tool error is not JSON-RPC error")
@@ -797,11 +756,9 @@ test "wmcp read returns slices with default window, truncation and bounds" {
     wmcp_tool_text(r5).contains("beyond the end"),
     msg="actionable text",
   )
-  // File over 2 MiB -> isError.
   let r6 = wmcp_parse(out[5])
   assert_true(wmcp_is_error(r6), msg="oversized file rejected")
   assert_true(wmcp_tool_text(r6).contains("2 MiB"), msg="size limit mentioned")
-  // Output byte cap truncation.
   let t7 = wmcp_parse(wmcp_tool_text(wmcp_parse(out[6])))
   assert_true(wmcp_bool(t7, "truncated"), msg="output cap truncates")
   assert_eq(wmcp_num(t7, "end_line"), "1")
@@ -811,7 +768,6 @@ test "wmcp read returns slices with default window, truncation and bounds" {
     msg="output stays within byte cap",
   )
   assert_true(text7.length() > 0, msg="some prefix returned")
-  // Wiki artifacts are readable without being in chunks.jsonl.
   let r8 = wmcp_parse(out[7])
   assert_true(!wmcp_is_error(r8), msg="wiki markdown readable")
   let t8 = wmcp_parse(wmcp_tool_text(r8))
@@ -913,7 +869,6 @@ test "wmcp read with missing or corrupt chunks gives actionable errors" {
   assert_true(msg1.contains("wiki/"), msg="hint mentions wiki artifacts")
   let r2 = wmcp_parse(out[1])
   assert_true(!wmcp_is_error(r2), msg="wiki artifact still readable")
-  // Corrupt chunks.jsonl.
   let (fs2, files2, _dirs2) = fake_file_system()
   files2.push((".moonwiki/index/chunks.jsonl", "not json\n"))
   files2.push(("README.md", "hello\n"))
@@ -932,10 +887,6 @@ test "wmcp read with missing or corrupt chunks gives actionable errors" {
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// Tool: coverage
-// ---------------------------------------------------------------------------
 
 ///|
 test "wmcp coverage summarizes coverage.json or reports actionable errors" {
@@ -964,7 +915,6 @@ test "wmcp coverage summarizes coverage.json or reports actionable errors" {
   assert_eq(wmcp_num(t, "graph_analyzed_code_ratio_bps"), "8333")
   assert_true(!wmcp_bool(t, "scope_contracted"), msg="scope_contracted")
   assert_true(!wmcp_has(t, "analyzed_files"), msg="list fields omitted")
-  // Missing coverage.json.
   let (fs2, _files2, _dirs2) = fake_file_system()
   let (outcome2, out2, _err2) = wmcp_serve(
     default_mcp_config(),
@@ -980,7 +930,6 @@ test "wmcp coverage summarizes coverage.json or reports actionable errors" {
     msg2.contains("wiki/coverage.json") && msg2.contains("mw generate"),
     msg="missing coverage actionable: " + msg2,
   )
-  // Corrupt coverage.json.
   let (fs3, files3, _dirs3) = fake_file_system()
   files3.push(("wiki/coverage.json", "{broken"))
   let (outcome3, out3, _err3) = wmcp_serve(
@@ -996,7 +945,6 @@ test "wmcp coverage summarizes coverage.json or reports actionable errors" {
     wmcp_tool_text(r3).contains("not valid JSON"),
     msg="corrupt coverage actionable",
   )
-  // Non-object coverage.json.
   let (fs4, files4, _dirs4) = fake_file_system()
   files4.push(("wiki/coverage.json", "[1,2,3]"))
   let (outcome4, out4, _err4) = wmcp_serve(
@@ -1014,10 +962,6 @@ test "wmcp coverage summarizes coverage.json or reports actionable errors" {
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// Zero-write / zero-model contract + config validation
-// ---------------------------------------------------------------------------
 
 ///|
 struct WmcpCountingFs {

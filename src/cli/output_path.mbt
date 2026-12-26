@@ -1,29 +1,6 @@
-// `--out` resolution (product-spec §6.2, architecture §9.1).
-//
-// The publish transaction deliberately treats artifact targets as *relative*
-// to a workspace root: `@local.normalize` rejects absolute paths, drive
-// letters, `..` and UNC so a repository (or a model) can never escape the
-// workspace. `--out` is different: it is a user-supplied local output
-// directory, and on Windows the natural spelling is an absolute path such as
-// `C:\Users\me\Downloads\wiki`.
-//
-// Rather than weakening the portable path rules (which also guard the journal
-// and recovery), an absolute `--out` is split into:
-//   * `workspace_root` -- the absolute parent directory, which becomes the
-//     publish-transaction root (clean_root accepts an absolute root), and
-//   * `out` -- the final path segment, still a strictly relative artifact
-//     prefix that goes through `@local.normalize` unchanged.
-// A relative `--out` keeps the historical workspace root ".".
-//
-// Credentials and untrusted repository config never influence this split: the
-// value comes from an explicit CLI flag (or the whitelisted `project.output`
-// repo-config key, which can only narrow a relative output name).
-
 ///|
 pub(all) struct OutputTarget {
-  /// Root the publish transaction and `.moonwiki/state.json` resolve against.
   workspace_root : String
-  /// Relative artifact directory prefix (validated by `@local.normalize`).
   out : String
 }
 
@@ -33,7 +10,6 @@ fn op_is_letter(code : Int32) -> Bool {
 }
 
 ///|
-/// A leading `<ascii-letter>:` is a Windows drive reference.
 fn op_has_drive_prefix(s : String) -> Bool {
   s.length() >= 2 && s.at(1).to_int() == 58 && op_is_letter(s.at(0).to_int())
 }
@@ -59,8 +35,6 @@ fn op_is_reserved(segment : String) -> Bool {
 }
 
 ///|
-/// Validate one portable path segment (mirrors `@local.normalize`'s segment
-/// rules without importing platform from cli).
 fn op_validate_segment(seg : String) -> Result[Unit, String] {
   if seg.length() == 0 {
     return Err("--out must not contain an empty path segment")
@@ -93,8 +67,6 @@ fn op_validate_segment(seg : String) -> Result[Unit, String] {
 }
 
 ///|
-/// Canonicalise a *relative* output path: drop empty / `.` segments and
-/// validate the rest. Absolute roots are handled by [`resolve_output_target`].
 fn op_normalize_relative(s : String) -> Result[String, String] {
   let segments : Array[String] = []
   for raw in s.split("/") {
@@ -123,7 +95,6 @@ fn op_normalize_relative(s : String) -> Result[String, String] {
 }
 
 ///|
-/// Split an absolute path into (parent directory, final segment).
 fn op_split_absolute(s : String) -> Result[(String, String), String] {
   let mut last = -1
   let mut i = 0
@@ -150,9 +121,6 @@ fn op_split_absolute(s : String) -> Result[(String, String), String] {
 }
 
 ///|
-/// Resolve `--out` into a publish workspace root plus a relative output name.
-/// Both `/` and `\` are accepted as separators; UNC and drive-relative paths
-/// are refused with an actionable message.
 pub fn resolve_output_target(raw : String) -> Result[OutputTarget, String] {
   if raw.length() == 0 {
     return Err("--out must not be empty")
@@ -182,16 +150,6 @@ pub fn resolve_output_target(raw : String) -> Result[OutputTarget, String] {
 }
 
 ///|
-/// Resolve `--out` and reject combinations that would render relative source
-/// citations against the wrong repository root.
-///
-/// Relative source links (`--source-links relative`, the default) are
-/// repository-relative paths such as `../../src/a.mbt`; they only denote the
-/// analysed repository when the output directory lives inside it, i.e. when
-/// the resolved workspace root is the current directory (`"."`). An absolute or
-/// otherwise external `--out` has a different parent root, so silently emitting
-/// those links would point at unrelated files; refuse it with exit 2 and name
-/// the two valid alternatives (relative `--out` or `--source-links none|remote`).
 pub fn resolve_output_target_for_source_links(
   raw : String,
   source_links : String?,
@@ -215,8 +173,6 @@ pub fn resolve_output_target_for_source_links(
 }
 
 ///|
-/// Join a workspace root with a relative fs path for the entry-layer reads
-/// (published page index). The artifact targets stay root-relative.
 pub fn op_fs_path(root : String, relative : String) -> String {
   if root == "." || root.length() == 0 {
     relative

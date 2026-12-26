@@ -1,10 +1,3 @@
-// ADR-015: end-to-end coverage of a non-Git local directory through the CLI
-// entries. The fixture repository bytes are copied from the checked-in
-// citation-acceptance repo into a real temp directory WITHOUT a `.git` entry;
-// the model is the offline replay model. Covers generate, update (0 model calls
-// on no change), validate --strict, search, index rebuild and the pre-model
-// rejection of `--source-links remote`.
-
 ///|
 fn ld_parent(path : String) -> String {
   let unified = path.replace_all(old="\\", new="/")
@@ -131,7 +124,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
   let body = ca_cli_trim_end(
     ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
   )
-  // 1. generate (replay model) against the non-git directory.
   let model = CaCliReplayModel::make(body)
   let git_access = match
     @session.make_git_access(
@@ -210,7 +202,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     index_manifest.contains("\"commit_reason\":\"local-directory-no-commit\""),
     msg="index manifest records commit_reason: " + index_manifest,
   )
-  // 2. update with no changes: exits 0 with zero model calls.
   let update_model = CaCliReplayModel::make(body)
   let update_git = match
     @session.make_git_access(
@@ -248,10 +239,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     msg="no-change local update makes zero model calls",
   )
   update_session.close()
-  // 3. validate --strict over the published wiki + state mirrored into the
-  // in-memory FS seam (the CLI validate entry reads pages/state relative to
-  // the workspace root; the snapshot itself is rebuilt from the real non-git
-  // source through the real GitCliAccess session).
   let (fake_fs, fake_files, _fake_dirs) = @cli.fake_file_system()
   fake_files.push((".moonwiki/state.json", state_text))
   ld_copy_tree_to_fake(rfs, fake_files, ws, "wiki", 0)
@@ -291,8 +278,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     msg="strict validate reports is_ok: true: " + ac_dump(vout),
   )
   validate_session.close()
-  // 4. search on the non-git directory with a missing prebuilt index: falls
-  // back to scanning the source snapshot and still returns hits.
   let search_git = match
     @session.make_git_access(
       ld_local_source(src, ""),
@@ -334,7 +319,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     ac_dump(sout).contains("\"hit_details\":["),
     msg="search emits hit_details: " + ac_dump(sout),
   )
-  // 5. index rebuild on the non-git directory.
   let index_git = match
     @session.make_git_access(
       ld_local_source(src, ""),
@@ -374,7 +358,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     rebuilt_manifest.contains("\"commit_reason\":\"local-directory-no-commit\""),
     msg="rebuilt index manifest records commit_reason: " + rebuilt_manifest,
   )
-  // 6. --source-links remote fails before any model call (exit 2).
   let remote_model = CaCliReplayModel::make(body)
   let remote_git = match
     @session.make_git_access(
@@ -420,7 +403,6 @@ test "ADR-015 local non-git directory: generate/update/validate/search/index reb
     ac_dump(rerr).contains("resolved commit"),
     msg="remote rejection explains the missing commit: " + ac_dump(rerr),
   )
-  // update with remote source links is rejected the same way (zero model).
   let (ruio, _ruout, ruer) = @cli.capturing_stdio()
   let reject_update = @cli.run_update_persist_real(
     ld_update_flags([

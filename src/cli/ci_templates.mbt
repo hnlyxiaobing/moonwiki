@@ -1,16 +1,3 @@
-// CI templates rendered by `mw init --ci <template>` (ADR-064 / ADR-066).
-//
-// Templates are embedded string constants (single binary, no runtime data
-// files) and are rendered with the current `CLI_VERSION` so the release
-// archive names, tag and SHA256SUMS lookup always match the binary that
-// wrote them. Validation templates are offline/zero-credential; refresh
-// templates are opt-in and only reference CI secrets by environment variable
-// name (`--token-env`), never embedding credentials.
-//
-// Asset naming mirrors scripts/release.mbtx and .github/workflows/release.yml:
-// tag `v<version>`, archive `mw-<version>-<os>-<arch>.tar.gz|zip`, and
-// `SHA256SUMS` in the standard "<hash>  <filename>" sha256sum format.
-
 ///|
 pub const CI_PATH_GITHUB_VALIDATE : String = ".github/workflows/moonwiki-validate.yml"
 
@@ -24,7 +11,6 @@ pub const CI_PATH_GITHUB_REFRESH : String = ".github/workflows/moonwiki-update.y
 pub const CI_PATH_GITLAB_REFRESH : String = ".gitlab/ci/moonwiki-update.yml"
 
 ///|
-/// Whether `name` is a supported `--ci <template>` value.
 fn ci_template_known(name : String) -> Bool {
   name == "github" ||
   name == "gitlab" ||
@@ -33,7 +19,6 @@ fn ci_template_known(name : String) -> Bool {
 }
 
 ///|
-/// Destination path of a CI template (`None` for unknown template names).
 fn ci_template_path(name : String) -> String? {
   match name {
     "github" => Some(CI_PATH_GITHUB_VALIDATE)
@@ -45,13 +30,11 @@ fn ci_template_path(name : String) -> String? {
 }
 
 ///|
-/// Substitute the compiled CLI version into a template body.
 fn render_ci_version(template : String) -> String {
   template.replace_all(old="{{VERSION}}", new=CLI_VERSION)
 }
 
 ///|
-/// Render a CI template body for `name` (`None` for unknown template names).
 fn render_ci_template(name : String) -> String? {
   match name {
     "github" => Some(render_ci_version(GITHUB_VALIDATE_TEMPLATE))
@@ -63,8 +46,6 @@ fn render_ci_template(name : String) -> String? {
 }
 
 ///|
-/// GitHub Actions validation workflow: offline `mw validate --strict` over the
-/// committed wiki/ on pull requests and pushes. Zero credentials.
 const GITHUB_VALIDATE_TEMPLATE : String = "# MoonWiki CI validation template (GitHub Actions).\n" +
   "#\n" +
   "# Purpose: validate the committed wiki/ on every pull request and push.\n" +
@@ -118,8 +99,6 @@ const GITHUB_VALIDATE_TEMPLATE : String = "# MoonWiki CI validation template (Gi
   "        run: mw validate --strict --out wiki\n"
 
 ///|
-/// GitLab CI validation pipeline: same offline validation as the GitHub
-/// template. Zero credentials; image must provide git/curl/sha256sum/tar.
 const GITLAB_VALIDATE_TEMPLATE : String = "# MoonWiki CI validation template (GitLab CI).\n" +
   "#\n" +
   "# Purpose: validate the committed wiki/ on merge requests and branch pushes.\n" +
@@ -163,8 +142,6 @@ const GITLAB_VALIDATE_TEMPLATE : String = "# MoonWiki CI validation template (Gi
   "      mw validate --strict --out wiki\n"
 
 ///|
-/// GitHub Actions opt-in refresh workflow: scheduled `mw update`, committing
-/// wiki/ and state.json with the workflow's built-in token.
 const GITHUB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitHub Actions, opt-in).\n" +
   "#\n" +
   "# Purpose: on a schedule (or manual dispatch), run `mw update` to refresh\n" +
@@ -253,8 +230,6 @@ const GITHUB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitHub Ac
   "          git push\n"
 
 ///|
-/// GitLab CI opt-in refresh fragment: scheduled `mw update` and push with the
-/// job token (or a masked project access token). Zero embedded credentials.
 const GITLAB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitLab CI, opt-in fragment).\n" +
   "#\n" +
   "# Purpose: on a scheduled pipeline, run `mw update` to refresh wiki/ and\n" +

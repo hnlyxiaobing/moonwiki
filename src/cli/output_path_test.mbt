@@ -1,5 +1,3 @@
-// L0 tests for `--out` resolution (Windows absolute / drive paths).
-
 ///|
 test "--out relative stays a root-relative artifact prefix" {
   let t = unwrap_target(@cli.resolve_output_target("wiki"))

@@ -1,16 +1,3 @@
-// CLI integration tests for ADR-010 §B/§F/§G (WP3): --output-format markdown
-// refusal, rendered-citation audit in validate/--strict, --source-links none
-// audit inference, and the retired workspace-state protocol gate.
-//
-// Offline only: FakeGitAccess, in-memory FakeFileSystem, and a deterministic
-// PageJson model that grounds every page in the request's fenced evidence.
-// Self-contained (`cs_` helpers) so the suite does not depend on other CLI
-// test fixtures.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 fn cs_bytes(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
@@ -50,9 +37,6 @@ fn cs_emb_caps() -> @spi.EmbeddingCapabilities {
 }
 
 ///|
-/// Two packages, each with six single-line eligible sources (package.json plus
-/// five .mbt files), so a module page can cite five distinct sources and the
-/// other package's files stay in the global evidence pool without being cited.
 fn cs_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     cs_file("README.md", "# Demo\n\nOffline citation fixture.\n"),
@@ -135,10 +119,6 @@ fn cs_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// Every required section of every DocKind. The planner may classify the first
-/// package page as Architecture and the second as Module, so the offline model
-/// supplies every required heading: the system template keeps the page's own
-/// skeleton in fixed order and moves the remaining sections into the appendix.
 fn cs_all_required_sections() -> Array[String] {
   [
     "项目概览", "核心组件", "快速开始", "架构概览", "组件边界",
@@ -152,11 +132,6 @@ fn cs_all_required_sections() -> Array[String] {
 }
 
 ///|
-/// Deterministic contract-compliant PageJson. Claims (texts `fact one`..
-/// `fact five`) and a fenced code block with a literal triple-backtick line
-/// sit in the page preamble, where the template preserves them and they still
-/// count for distinct sources; every required section then carries a long
-/// tagged paragraph (`Body <tag> ...`) so a regeneration is observable.
 fn cs_page_json(user : String, tag : String) -> String {
   let bindings = cs_evidence_bindings(user)
   let pad = cs_section_padding()
@@ -178,9 +153,6 @@ fn cs_page_json(user : String, tag : String) -> String {
       "\"]}"
     cited = cited + 1
   }
-  // A fenced code block whose literal text contains a triple-backtick line:
-  // the renderer lengthens the fence to four backticks, and the audit /
-  // resolver inference must not treat the literal line as a fence toggle.
   blocks = blocks +
     ",{\"type\":\"code\",\"language\":\"moonbit\",\"text\":\"pub fn a() -> Int { 1 }\\n```\\nquoted\",\"evidence_ids\":[]}"
   let mut si = 0
@@ -258,10 +230,6 @@ fn cs_open(
     @spi.RecordingEmbeddingProvider::make(cs_emb_caps(), []),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Argument / string helpers
-// ---------------------------------------------------------------------------
 
 ///|
 fn cs_generate_flags(args : Array[String]) -> @cli.GenerateFlags {
@@ -361,7 +329,6 @@ fn cs_find_sub(text : String, needle : String) -> Int32 {
 }
 
 ///|
-/// Distinct citation-shaped links `[label:Lx-Ly](href)` in page order.
 fn cs_collect_citations(page : String) -> Array[String] {
   let out : Array[String] = []
   let n = page.length()
@@ -410,7 +377,6 @@ fn cs_collect_citations(page : String) -> Array[String] {
 }
 
 ///|
-/// Split `[label](href)` into `(label, href)`.
 fn cs_token_parts(token : String) -> (String, String) {
   let mut sep = -1
   let mut j = 1
@@ -437,7 +403,6 @@ fn cs_label_path(label : String) -> String {
 }
 
 ///|
-/// Production-style evidence id for a citation label `path:Lx-Ly`.
 fn cs_evidence_id(label : String) -> String {
   let idx = cs_find_sub(label, ":L")
   if idx < 0 {
@@ -459,7 +424,6 @@ fn[G : @spi.GitAccess, M, E] cs_run_validate(
 }
 
 ///|
-/// Diagnostic page name used by `validate`: paths are out-dir relative.
 fn cs_validate_page_name(page_path : String) -> String {
   if page_path.has_prefix("wiki/") {
     page_path[5:page_path.length()].to_owned()
@@ -469,9 +433,6 @@ fn cs_validate_page_name(page_path : String) -> String {
 }
 
 ///|
-/// Replace the page with an audit-only tamper and assert that strict validate
-/// and plain validate both reject it with exit 6 and the expected citation
-/// code, while links/references/contract keep passing (audit-specific).
 fn[G : @spi.GitAccess, M, E] cs_expect_citation_failure(
   files : Array[(String, String)],
   fs : @cli.FakeFileSystem,
@@ -551,7 +512,6 @@ fn[G : @spi.GitAccess, M, E] cs_expect_citation_failure(
 }
 
 ///|
-/// Generate the clean PageJson wiki into `fs` through `session`.
 fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] cs_generate_clean(
   fs : @cli.FakeFileSystem,
   session : @session.Session[G, M, E],
@@ -567,13 +527,8 @@ fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] cs_generate_clean(
   (@cli.exit_code_of(outcome), out, err)
 }
 
-// ---------------------------------------------------------------------------
-// ADR-010 §B: --output-format markdown is refused before model/artifacts
-// ---------------------------------------------------------------------------
-
 ///|
 test "cs: --output-format markdown exits 2 for generate and update with no model call or artifact" {
-  // generate
   let (fs, files, _dirs) = @cli.fake_file_system()
   let model = cs_model("gen")
   let session = cs_open(cs_git(), model)
@@ -614,7 +569,6 @@ test "cs: --output-format markdown exits 2 for generate and update with no model
   )
   assert_true(!cs_lines_contain(err, "error: internal:"), msg=cs_dump(err))
   session.close()
-  // update
   let (ufs, ufiles, _udirs) = @cli.fake_file_system()
   let umodel = cs_model("upd")
   let usession = cs_open(cs_git(), umodel)
@@ -650,14 +604,8 @@ test "cs: --output-format markdown exits 2 for generate and update with no model
 
 ///|
 test "cs: real generate/update entrypoints refuse markdown before credential or repo errors" {
-  // Remote source + an unset token env var: without the entrypoint preflight,
-  // trusted git access assembly would fail on the missing credential env var
-  // before build options ever reached with_output_format. A dry run keeps any
-  // regression from writing artifacts, running publish recovery or calling a
-  // real model.
   let missing_env = "MOONWIKI_WP3_PRECHECK_TOKEN_DOES_NOT_EXIST"
   let remote = "https://example.invalid/moonwiki/wp3.git"
-  // generate: real defaulted entrypoint.
   let gen_flags = match
     @cli.parse_args([
       "mw", "generate", remote, "--dry-run", "--model", "model-x", "--provider",
@@ -706,8 +654,6 @@ test "cs: real generate/update entrypoints refuse markdown before credential or 
     gen_out.length() == 0,
     msg="generate preflight writes nothing to stdout: " + cs_dump(gen_out),
   )
-  // update: real defaulted entrypoint (recovery is skipped by dry-run and the
-  // preflight returns before any workspace/publish handling).
   let upd_flags = match
     @cli.parse_args([
       "mw", "update", remote, "--dry-run", "--model", "model-x", "--provider", "openai-compatible",
@@ -781,10 +727,6 @@ test "cs: --help documents json-only output, retired markdown and the citation a
   )
 }
 
-// ---------------------------------------------------------------------------
-// ADR-010 §F: clean generate + validate; audit-only tamper rejection
-// ---------------------------------------------------------------------------
-
 ///|
 test "cs: default generate renders verified citations, empty not_run and passes strict validate" {
   let (fs, files, _dirs) = @cli.fake_file_system()
@@ -830,7 +772,6 @@ test "cs: default generate renders verified citations, empty not_run and passes 
     report.contains("\"not_run\":[]"),
     msg="no validation family is not_run: " + report,
   )
-  // strict validate passes
   let (strict_code, strict_out, strict_err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki", "--strict",
   ])
@@ -850,7 +791,6 @@ test "cs: default generate renders verified citations, empty not_run and passes 
     msg=cs_dump(strict_out),
   )
   assert_true(!cs_lines_contain(strict_err, "error:"), msg=cs_dump(strict_err))
-  // plain validate passes
   let (normal_code, normal_out, normal_err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki",
   ])
@@ -904,8 +844,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
     path.length() > 0 && href.length() > 0,
     msg="citation token parsed: " + token,
   )
-  // (a) only the label line range is tampered; href stays the allowlisted
-  // anchor the resolver produced.
   cs_expect_citation_failure(
     files,
     fs,
@@ -915,7 +853,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
     "citation_mismatch",
     "label-range",
   )
-  // (b) label loses its line range while the href keeps the anchor.
   cs_expect_citation_failure(
     files,
     fs,
@@ -925,8 +862,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
     "citation_line_missing",
     "label-no-range",
   )
-  // (c) the claim's inline citation is removed while header/section and the
-  // other claims keep theirs.
   let claim_removed = original.replace_all(
     old="fact one" + token,
     new="fact one",
@@ -935,8 +870,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
   cs_expect_citation_failure(
     files, fs, session, page_path, claim_removed, "citation_missing", "claim-missing",
   )
-  // (c2) every citation is deleted (links stripped, no bare labels left), so
-  // resolver inference falls back to relative and every block is missing.
   let mut stripped = original
   for cite in tokens {
     stripped = stripped.replace_all(old=cite, new="")
@@ -945,7 +878,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
   cs_expect_citation_failure(
     files, fs, session, page_path, stripped, "citation_missing", "all-missing",
   )
-  // (d) a bare evidence id leaks into prose.
   let id = cs_evidence_id(label)
   assert_true(id.contains("#"), msg="evidence id derived from label: " + id)
   cs_expect_citation_failure(
@@ -957,14 +889,11 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
     "citation_id_leaked",
     "leak",
   )
-  // (e) forged citation: a legal allowlisted link to a pool source in the
-  // other package that the page IR never cites.
   let forged = original +
     "\n\n[packages/b/b1.mbt:L1-L1](../../../../packages/b/b1.mbt#L1-L1)\n"
   cs_expect_citation_failure(
     files, fs, session, page_path, forged, "citation_mismatch", "forged-pool",
   )
-  // The --json summary keeps its existing shape and counts the audit failure.
   cs_set_file(
     files,
     page_path,
@@ -1000,7 +929,6 @@ test "cs: strict and plain validate reject audit-only citation tampering with ex
     cs_lines_contain(jout, "\"error_pages\":1"),
     msg="validate json counts the citation-failed page: " + cs_dump(jout),
   )
-  // Restoring the clean page makes strict validate pass again.
   cs_set_file(files, page_path, original)
   let (code, out, err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki", "--strict",
@@ -1060,13 +988,7 @@ test "cs: --source-links none pages keep bare labels and pass strict validate" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// ADR-010 §G: retired workspace-state protocol gate
-// ---------------------------------------------------------------------------
-
 ///|
-/// Rewrite the state's prompt_version token to the retired `page-json@1` token
-/// and return the new state text.
 fn cs_retire_state_token(state_text : String) -> String raise {
   let current = @session.workspace_state_prompt_version
   let old = "\"prompt_version\":\"" + current + "\""
@@ -1095,8 +1017,6 @@ test "cs: retired protocol state regenerates all pages on update and rewrites th
   }
   let retired_state = cs_retire_state_token(state0)
   cs_set_file(files, ".moonwiki/state.json", retired_state)
-  // Update over the retired-protocol state: every planned page must be
-  // regenerated, no_change=false and nothing carried forward.
   let upd_model = cs_model("upd")
   let upd_session = cs_open(cs_git(), upd_model)
   let (io, out, err) = @cli.capturing_stdio()
@@ -1174,7 +1094,6 @@ test "cs: retired protocol state with a manual edit requires --force, then regen
   let page_path = "wiki/architecture/packages/a/a.md"
   let manual = "# Hand edited\n\nMy own review notes.\n"
   cs_set_file(files, page_path, manual)
-  // Without --force: exit 2, zero model calls, manual edit preserved.
   let blocked_model = cs_model("blocked")
   let blocked_session = cs_open(cs_git(), blocked_model)
   let (io1, _out1, err1) = @cli.capturing_stdio()
@@ -1224,8 +1143,6 @@ test "cs: retired protocol state with a manual edit requires --force, then regen
     msg="state is not rewritten on refusal",
   )
   blocked_session.close()
-  // With --force: exit 0, every page regenerated, manual edit overwritten,
-  // state rewritten under the new token.
   let forced_model = cs_model("forced")
   let forced_session = cs_open(cs_git(), forced_model)
   let (io2, out2, err2) = @cli.capturing_stdio()
@@ -1295,7 +1212,6 @@ test "cs: retired protocol state with a manual edit gates generate too" {
   let page_path = "wiki/architecture/packages/a/a.md"
   let manual = "# Hand edited\n\nMy own review notes.\n"
   cs_set_file(files, page_path, manual)
-  // generate without --force is refused before any model call or write.
   let blocked_model = cs_model("blocked")
   let blocked_session = cs_open(cs_git(), blocked_model)
   let (io1, _out1, err1) = @cli.capturing_stdio()
@@ -1325,7 +1241,6 @@ test "cs: retired protocol state with a manual edit gates generate too" {
     msg="manual edit is untouched on refusal",
   )
   blocked_session.close()
-  // generate --force regenerates everything under the new protocol.
   let forced_model = cs_model("forced")
   let forced_session = cs_open(cs_git(), forced_model)
   let (io2, _out2, err2) = @cli.capturing_stdio()
@@ -1374,11 +1289,6 @@ test "cs: retired protocol state with a manual edit gates generate too" {
   )
   forced_session.close()
 }
-
-// ---------------------------------------------------------------------------
-// ADR-016: citation policy persistence, remote links, manual-edit lifecycle,
-// legacy flat layout
-// ---------------------------------------------------------------------------
 
 ///|
 test "cp: --source-base validation rejects credentials, missing/invalid bases with exit 2 and zero model calls" {
@@ -1520,8 +1430,6 @@ test "cp: remote links end-to-end persist base+commit, validate offline strict/d
     msg="state records normalized base + resolved commit: " + state_text,
   )
   assert_true(!state_text.contains("pass"), msg="no credential in state")
-  // Offline validate (default and strict) re-runs the remote audit from the
-  // persisted policy without touching the network.
   let (def_code, _def_out, def_err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki",
   ])
@@ -1547,8 +1455,6 @@ test "cp: remote links end-to-end persist base+commit, validate offline strict/d
     msg="policy present: no fallback warning: " + cs_dump(strict_err),
   )
   session.close()
-  // Mark the page as manually edited (so incremental invalidation triggers)
-  // then update with the same remote policy and --force.
   cs_set_file(
     files,
     "wiki/architecture/packages/a/a.md",
@@ -1603,8 +1509,6 @@ test "cp: remote links end-to-end persist base+commit, validate offline strict/d
   )
   upd_session.close()
 
-  // Non-git local snapshot (commit=None) with remote links fails before any
-  // model call, without fabricating a commit or writing artifacts.
   let (fs2, files2, _dirs2) = @cli.fake_file_system()
   let ng_model = cs_model("ng")
   let ng_session = cs_open(cs_git(), ng_model)
@@ -1665,7 +1569,6 @@ test "cp: manual edit lifecycle preserves edit, validate hints exit 6, update --
   )
   assert_true(tampered != original, msg="tamper applied")
   cs_set_file(files, page_path, tampered)
-  // validate fails with exit 6 and prints the actionable --force hint.
   let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki",
   ])
@@ -1687,7 +1590,6 @@ test "cp: manual edit lifecycle preserves edit, validate hints exit 6, update --
     msg="actionable hint present: " + cs_dump(v_err),
   )
   session.close()
-  // update without --force preserves the manual edit and marks pending.
   let keep_model = cs_model("keep")
   let keep_session = cs_open(cs_git(), keep_model)
   let (io1, _out1, err1) = @cli.capturing_stdio()
@@ -1731,7 +1633,6 @@ test "cp: manual edit lifecycle preserves edit, validate hints exit 6, update --
   ])
   assert_true(v2_code == 6, msg="validate still fails before --force")
   keep_session.close()
-  // update --force regenerates the page and validate/strict pass.
   let forced_model = cs_model("forced2")
   let forced_session = cs_open(cs_git(), forced_model)
   let (io2, _out2, err2) = @cli.capturing_stdio()
@@ -1813,7 +1714,6 @@ test "cp: legacy flat wiki layout warns (never deletes) and records legacy_layou
     coverage.contains("\"legacy_layout_detected\":true"),
     msg="coverage.json records legacy_layout_detected true",
   )
-  // validate and update also warn and keep the file untouched.
   let (v_code, _v_out, v_err) = cs_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki",
   ])

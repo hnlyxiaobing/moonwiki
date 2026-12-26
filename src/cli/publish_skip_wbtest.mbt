@@ -1,5 +1,3 @@
-// Whitebox tests for the ADR-033 Phase 1 publish write-skip optimization.
-
 ///|
 struct CountingFs {
   inner : FakeFileSystem

@@ -1,28 +1,6 @@
-// Repository project-config loading + trust-domain enforcement (task-7,
-// product-spec §6.5, architecture §9.1).
-//
-// The repository .moonwiki.toml is UNTRUSTED input. This module:
-//   * parses the TOML subset MoonWiki documents (sections, key = scalar, inline
-//     string arrays, comments) without any third-party dependency;
-//   * hands the flat list of dotted keys to the app:usecases trust-domain
-//     classifier through the api:session wall, so only whitelisted safe
-//     preferences are honoured;
-//   * drops forbidden keys (model / network / pricing / credential) and unknown
-//     keys with a warning, without ever using their values. A forbidden value is
-//     never copied into the returned config and never printed;
-//   * applies the safe values to the command flags with CLI-precedence
-//     (a value the user set explicitly on the command line always wins).
-//
-// All I/O goes through the injected FileSystem trait so L0 tests stay
-// deterministic. No network, no environment read, no clock.
-
 ///|
-/// Trust-filtered repository config. Numeric limits keep their raw
-/// repository-supplied values here; the assembly layer clamps them to the
-/// built-in safety envelope (a repository may narrow limits, never widen them).
 pub(all) struct RepoConfig {
   present : Bool
-  /// False when a whitelisted key carried an invalid value (doctor reports it).
   valid : Bool
   language : String?
   output : String?
@@ -37,17 +15,10 @@ pub(all) struct RepoConfig {
   require_citations : Bool?
   require_mermaid_check : Bool?
   coverage_warn_below : String?
-  /// Repository-supplied source-citation gate threshold (ADR-017). Only kept
-  /// when it is at least 0.60; lower values are ignored with a warning so a
-  /// repository config can never weaken the gate.
   min_source_citation_ratio : String?
-  /// ADR-014 P-27 semantic filter switches (default false). When explicitly
-  /// true, deterministic narrowing exclude globs are appended to the effective
-  /// inventory excludes (exclude-only; a repository can never widen).
   exclude_tests : Bool?
   exclude_fixtures : Bool?
   exclude_archives : Bool?
-  /// ADR-013 thin-package thresholds from `planner.*` (None = built-in default).
   thin_max_files : Int32?
   thin_max_bytes : Int64?
   applied_keys : Array[String]
@@ -57,17 +28,12 @@ pub(all) struct RepoConfig {
 }
 
 ///|
-/// The repository config path (fixed by product-spec §6.5).
 pub const PROJECT_CONFIG_PATH : String = ".moonwiki.toml"
 
 ///|
-/// The user-maintained price table path (product-spec §6.5 / §10.2). It is a
-/// separate, user-maintained file: a price table or pricing key inside
-/// .moonwiki.toml is never accepted.
 pub const PRICING_CONFIG_PATH : String = ".moonwiki/pricing.toml"
 
 ///|
-/// An empty (absent) repository config.
 pub fn empty_repo_config() -> RepoConfig {
   RepoConfig::{
     present: false,
@@ -98,18 +64,12 @@ pub fn empty_repo_config() -> RepoConfig {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Minimal TOML subset parser (sections + key = scalar / inline string array)
-// ---------------------------------------------------------------------------
-
 ///|
 fn pc_trim(s : String) -> String {
   s.trim().to_owned()
 }
 
 ///|
-/// Drop a trailing # comment while respecting double-quoted strings and
-/// backslash escapes.
 fn pc_strip_comment(line : String) -> String {
   let mut in_quote = false
   let mut escaped = false
@@ -137,7 +97,6 @@ fn pc_strip_comment(line : String) -> String {
 }
 
 ///|
-/// First '=' outside a quoted string, or None.
 fn pc_find_eq(line : String) -> Int32? {
   let mut in_quote = false
   let mut escaped = false
@@ -162,11 +121,7 @@ fn pc_find_eq(line : String) -> Int32? {
 }
 
 ///|
-/// The payload of a double-quoted TOML basic string (minimal unescape of
-/// backslash-quote and backslash-backslash).
 fn pc_unquote(text : String) -> String {
-  // Iterate by Char (not String::at, which yields a UInt16 code unit whose
-  // to_string renders the decimal code point instead of the glyph).
   let mut out = ""
   let mut escaped = false
   for c in text {
@@ -183,7 +138,6 @@ fn pc_unquote(text : String) -> String {
 }
 
 ///|
-/// Split inline array text (already inside []), respecting quoted entries.
 fn pc_array_items(text : String) -> Array[String] {
   let out : Array[String] = []
   let mut in_quote = false
@@ -220,7 +174,6 @@ fn pc_array_items(text : String) -> Array[String] {
 }
 
 ///|
-/// Strip a matching pair of double quotes from an already trimmed value.
 fn pc_strip_quotes(text : String) -> String {
   let n = text.length()
   if n >= 2 && text.at(0).to_int() == 34 && text.at(n - 1).to_int() == 34 {
@@ -231,9 +184,6 @@ fn pc_strip_quotes(text : String) -> String {
 }
 
 ///|
-/// Normalise a TOML value: a quoted string becomes its payload, an inline array
-/// becomes its comma-joined items (the app value-domain validator consumes the
-/// comma-joined spelling), anything else keeps its trimmed literal spelling.
 fn pc_value(text : String) -> String {
   let trimmed = pc_trim(text)
   let n = trimmed.length()
@@ -257,8 +207,6 @@ fn pc_value(text : String) -> String {
 }
 
 ///|
-/// A section header: returns the inner section name (quotes stripped), or None
-/// when the line is not a well-formed single-line header / is a nested table.
 fn pc_section_header(line : String) -> String? {
   let n = line.length()
   if n < 2 || line.at(0) != '[' || line.at(n - 1) != ']' {
@@ -279,10 +227,6 @@ fn pc_is_quoted_key_start(text : String) -> Bool {
 }
 
 ///|
-/// Apply one whitelisted key/value pair to the config. Returns the updated
-/// config (record update; arrays are mutated in place because they are
-/// reference values, struct fields themselves stay immutable) and false when the
-/// value failed the domain check.
 fn pc_apply_value(
   cfg : RepoConfig,
   key : String,
@@ -378,8 +322,6 @@ fn pc_apply_value(
   } else if key == "quality.coverage_warn_below" {
     out = { ..out, coverage_warn_below: Some(value), }
   } else if key == "quality.min_source_citation_ratio" {
-    // ADR-017: a repository config may only strengthen the gate (>= 0.60);
-    // anything lower is ignored with a warning and never weakens the default.
     match @session.parse_citation_ratio_bps(value) {
       Some(bps) =>
         if bps < 6000 {
@@ -397,7 +339,6 @@ fn pc_apply_value(
       }
     }
   } else if key == "filters.exclude_tests" {
-    // ADR-014 P-27: explicit `false` is a legal override of the false default.
     if value == "true" {
       out = { ..out, exclude_tests: Some(true), }
     } else if value == "false" {
@@ -471,15 +412,8 @@ fn pc_apply_value(
 }
 
 ///|
-/// Parse the repository config text into a trust-filtered RepoConfig.
-///
-/// Line numbers are reported for malformed lines but the line content is never
-/// echoed (a mis-parsed line could otherwise leak a credential value into a
-/// log). Forbidden keys are reported by KEY only.
 pub fn parse_project_config(text : String) -> RepoConfig {
   let base = { ..empty_repo_config(), present: true, }
-  // Array fields are reference values: pushing to `warnings` mutates the array
-  // shared with the final config value, so immutable struct fields stay final.
   let warnings = base.warnings
   let keys : Array[String] = []
   let values : Array[String] = []
@@ -533,8 +467,6 @@ pub fn parse_project_config(text : String) -> RepoConfig {
     keys.push(full)
     values.push(pc_value(line[pos + 1:].to_owned()))
   }
-  // Trust-domain scan (app:usecases through the api wall): only whitelisted
-  // safe / narrowing keys survive; forbidden and unknown keys are dropped.
   let scan = @session.scan_repo_config_keys(keys)
   for warning in scan.warnings {
     warnings.push(warning)
@@ -552,7 +484,6 @@ pub fn parse_project_config(text : String) -> RepoConfig {
     applied_keys: scan.applied,
     ignored_trust_keys: ignored_trust,
   }
-  // Apply the whitelisted values in file order (duplicates already warned).
   let mut i = 0
   while i < keys.length() {
     let key = keys[i]
@@ -635,17 +566,11 @@ fn pc_parse_int64(text : String) -> Int64? {
 }
 
 ///|
-/// Read and parse the repository config through the injected file system. A
-/// missing file is not an error (the config is optional); an unreadable file is
-/// reported as a warning and treated as absent.
 pub fn[FS : FileSystem] load_project_config(fs : FS) -> RepoConfig {
   load_project_config_at(fs, PROJECT_CONFIG_PATH)
 }
 
 ///|
-/// Same as [load_project_config] but for an explicit config path (used by the
-/// read-only workspace commands to read each member's own untrusted
-/// `.moonwiki.toml` under its member root, ADR-067).
 pub fn[FS : FileSystem] load_project_config_at(
   fs : FS,
   path : String,
@@ -665,13 +590,7 @@ pub fn[FS : FileSystem] load_project_config_at(
   }
 }
 
-// ---------------------------------------------------------------------------
-// CLI-precedence application of safe values
-// ---------------------------------------------------------------------------
-
 ///|
-/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_tests`.
-/// Exclude-only: these patterns can only remove files, never widen a run.
 let filter_exclude_tests_patterns : Array[String] = [
   "tests/**", "test/**", "**/tests/**", "**/test/**", "**/__tests__/**", "**/*_test.mbt",
   "**/*_test.go", "**/*.test.js", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.js",
@@ -679,13 +598,11 @@ let filter_exclude_tests_patterns : Array[String] = [
 ]
 
 ///|
-/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_fixtures`.
 let filter_exclude_fixtures_patterns : Array[String] = [
   "testdata/**", "**/testdata/**", "fixtures/**", "**/fixtures/**", "**/__fixtures__/**",
 ]
 
 ///|
-/// ADR-014 P-27 deterministic narrowing globs for `filters.exclude_archives`.
 let filter_exclude_archives_patterns : Array[String] = [
   "docs/tasks/**", "archive/**", "**/archive/**", "archives/**", "**/archives/**",
 ]
@@ -701,9 +618,6 @@ fn pc_push_unique(items : Array[String], value : String) -> Unit {
 }
 
 ///|
-/// The effective inventory excludes for a repository config: configured
-/// excludes followed by the deterministic narrowing globs of every enabled
-/// P-27 semantic filter switch, deduplicated in stable order.
 fn repo_effective_excludes(cfg : RepoConfig) -> Array[String] {
   let out : Array[String] = []
   for pattern in cfg.exclude_globs {
@@ -728,10 +642,6 @@ fn repo_effective_excludes(cfg : RepoConfig) -> Array[String] {
 }
 
 ///|
-/// Empty/effective inventory narrowing inputs of a repository config:
-/// `(include_globs, effective_excludes, max_files_raw, max_bytes_raw)`.
-/// Numeric values are raw repository values so the caller clamps them with
-/// `clamp_inventory_flags` (a repository may narrow, never widen).
 pub fn repo_config_inventory_parts(
   cfg : RepoConfig,
 ) -> (Array[String], Array[String], Int32, Int32) {
@@ -744,10 +654,6 @@ pub fn repo_config_inventory_parts(
 }
 
 ///|
-/// Apply the trust-filtered repository config to generate flags. CLI-explicit
-/// values (lang_set / out_set) always win; scope is only taken from the config
-/// when the user passed no --scope. Inventory narrowing is stored raw and
-/// clamped by the assembly layer.
 pub fn apply_repo_config_to_generate_flags(
   f : GenerateFlags,
   cfg : RepoConfig,
@@ -792,10 +698,6 @@ pub fn apply_repo_config_to_generate_flags(
 }
 
 ///|
-/// Convert a repository-supplied MiB limit into bytes for the frozen Int32
-/// inventory DTO. Values that would overflow are saturated to the Int32 ceiling
-/// (the clamp step then narrows them back to the 1 GiB default with a warning),
-/// so no silent truncation to a *smaller* limit can happen.
 fn repo_size_mib_to_bytes(mib : Int32) -> Int32 {
   if mib <= 0 {
     0
@@ -807,8 +709,6 @@ fn repo_size_mib_to_bytes(mib : Int32) -> Int32 {
 }
 
 ///|
-/// Apply the trust-filtered repository config to update flags (same precedence
-/// rules; update has no output directory of its own).
 pub fn apply_repo_config_to_update_flags(
   f : UpdateFlags,
   cfg : RepoConfig,
@@ -847,8 +747,6 @@ pub fn apply_repo_config_to_update_flags(
 }
 
 ///|
-/// Report the trust-domain / parse warnings of a repository config on stderr.
-/// Warnings never contain a forbidden value (the scan reports keys only).
 pub fn report_project_config_warnings(cfg : RepoConfig, io : Stdio) -> Unit {
   for warning in cfg.warnings {
     io.err("warning: config: " + warning)
@@ -856,27 +754,18 @@ pub fn report_project_config_warnings(cfg : RepoConfig, io : Stdio) -> Unit {
 }
 
 ///|
-/// Default inventory limits (product-spec §6.5): 50_000 files.
 pub const DEFAULT_MAX_FILES : Int32 = 50000
 
 ///|
-/// Default inventory byte limit (1 GiB, product-spec §6.5).
 pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824L
 
 ///|
-/// `--allow-large-repo` file-count ceiling. Only the explicit CLI flag may widen
-/// the default limit (architecture §9.1: repository config can only narrow).
 pub const ALLOW_LARGE_REPO_MAX_FILES : Int32 = 1_000_000
 
 ///|
-/// `--allow-large-repo` byte ceiling (the Int32 maximum representable by the
-/// frozen `@spi.InventoryPolicy` DTO, ~2 GiB).
 pub const ALLOW_LARGE_REPO_MAX_BYTES : Int32 = 2_147_483_647
 
 ///|
-/// Clamp the raw repository-supplied inventory limits to the built-in safety
-/// envelope and emit a warning per clamped value. Used by the assembly layer
-/// before the flags reach the generate options.
 pub fn clamp_inventory_flags(
   files : Int32,
   bytes : Int32,
@@ -902,13 +791,7 @@ pub fn clamp_inventory_flags(
   (clamped_files, clamped_bytes_i32)
 }
 
-// ===========================================================================
-// config list | get | set (task-7 safe keys + trust-domain refusal)
-// ===========================================================================
-
 ///|
-/// The settable/getable safe repository-config keys, in display order
-/// (product-spec §6.5 safe subset; trust-domain restricted keys are never here).
 let config_key_order : Array[String] = [
   "project.language", "project.output", "project.max_pages", "repository.include",
   "repository.exclude", "repository.max_files", "repository.max_size_mib", "monorepo.scope",
@@ -943,8 +826,6 @@ fn join_comma(items : Array[String]) -> String {
 }
 
 ///|
-/// The effective value of one safe key: the trust-filtered repository config
-/// value when present, the documented default otherwise.
 fn config_effective_value(cfg : RepoConfig, key : String) -> String {
   if key == "project.language" {
     match cfg.language {
@@ -1049,10 +930,6 @@ fn config_effective_value(cfg : RepoConfig, key : String) -> String {
 }
 
 ///|
-/// `config list | get | set | pricing`. The repo `.moonwiki.toml` is the only
-/// file touched by list/get/set; forbidden trust-domain keys (base_url /
-/// api_key_env / proxy / CA / provider / model / pricing) are refused with exit
-/// code 2 on write. Safe values are domain-checked with the app:usecases rules.
 pub fn[FS : FileSystem] run_config(
   f : ConfigFlags,
   fs : FS,
@@ -1167,7 +1044,6 @@ pub fn[FS : FileSystem] run_config(
           return c
         }
       }
-      // Trust-domain redline: never write these into the repository config.
       let kind = @session.config_key_kind(k)
       if kind == "forbidden" {
         let hint = if user_config_key_known(k) {
@@ -1237,20 +1113,13 @@ pub fn[FS : FileSystem] run_config(
   }
 }
 
-// ===========================================================================
-// doctor: environment diagnosis (product-spec §6.1)
-// ===========================================================================
-
 ///|
-/// Credential environment variables doctor checks for PRESENCE only. The value
-/// is never read into this function, stored, or printed.
 let doctor_token_envs : Array[String] = [
   "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_OPENAI_API_KEY",
   "GITHUB_TOKEN", "MOONWIKI_TOKEN",
 ]
 
 ///|
-/// Detect the platform from the conventional environment (entry zone only).
 fn doctor_platform() -> String {
   match @env.get_env_var("OS") {
     Some(os) => if os == "Windows_NT" { "windows" } else { "posix" }
@@ -1259,7 +1128,6 @@ fn doctor_platform() -> String {
 }
 
 ///|
-/// True when the array contains the value (small helper for doctor output).
 fn has_string(items : Array[String], value : String) -> Bool {
   for item in items {
     if item == value {
@@ -1270,7 +1138,6 @@ fn has_string(items : Array[String], value : String) -> Bool {
 }
 
 ///|
-/// Encode a string array as a JSON array literal (doctor diagnostics).
 fn json_array_strings(items : Array[String]) -> String {
   let mut out = "["
   let mut first = true
@@ -1286,13 +1153,6 @@ fn json_array_strings(items : Array[String]) -> String {
 }
 
 ///|
-/// Environment diagnosis (product-spec §6.1): git repository presence, project
-/// config validity + trust filtering, price table status, credential env-var
-/// PRESENCE (never the value), workspace writability probe, platform and cwd.
-///
-/// The decision logic (what is a failing vs warning check) lives in
-/// app:usecases and is reached through the api:session wall; this runner only
-/// collects primitive facts and formats them. Failures map to exit code 2.
 pub fn[FS : FileSystem] run_doctor(
   f : DoctorFlags,
   fs : FS,
@@ -1313,10 +1173,6 @@ pub fn[FS : FileSystem] run_doctor(
       token_missing.push(name)
     }
   }
-  // Writability probe: creating the tool directory is the least invasive
-  // portable check (idempotent, inside the tool's own namespace). Capacity /
-  // free-space reporting is not exposed by the entry-zone FileSystem trait (a
-  // documented limitation).
   let workspace_writable = match fs.mkdir_p(".moonwiki") {
     Ok(_) => true
     Err(_) => false
@@ -1349,9 +1205,6 @@ pub fn[FS : FileSystem] run_doctor(
     cwd,
   }
   let report = @session.diagnose_environment(input)
-  // Surface repository-config warnings (for example ADR-017's ignored
-  // below-0.60 citation gate ratio) so doctor diagnoses a weakened-attempt
-  // config without ever echoing forbidden values.
   report_project_config_warnings(cfg, io)
   let effective_min_ratio = config_effective_value(
     cfg, "quality.min_source_citation_ratio",
@@ -1414,8 +1267,6 @@ pub fn[FS : FileSystem] run_doctor(
     io.out("planner.thin_max_files: " + effective_thin_max_files)
     io.out("planner.thin_max_bytes: " + effective_thin_max_bytes)
     for check in report.checks {
-      // The git repository presence already has its compatibility line above
-      // when it passes; a failure is printed with its actionable message.
       if check.name == "git_repository" && check.status == "ok" {
         continue
       }

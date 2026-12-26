@@ -1,37 +1,13 @@
-// User-level trusted configuration (product-spec §6.2 defaults, architecture
-// §9.1 trust boundary).
-//
-// The repository `.moonwiki.toml` is UNTRUSTED: it is cloned, committed and
-// reviewed, so provider / base URL / proxy / credential keys are deliberately
-// rejected there. But a real command line needs a *persistent* trusted source
-// for those values, otherwise `mw generate <url>` (the documented quick start)
-// can never work without repeating `--model --base-url --token-env` on every
-// run, and `--token-env` has no "inferred by platform" default at all.
-//
-// This module owns the other half of the trust boundary: a config file under
-// the user's home directory, outside any repository. It stores ONLY
-// non-secret settings plus the NAME of the environment variable holding the
-// token. The token value is never read here and never written to the file,
-// argv, a URL, a log line or a report; the api assembly boundary still reads
-// it from the named variable (see api/session/assembly_trusted.mbt).
-//
-// I/O goes through the injected FileSystem trait so L0 tests stay offline.
-
 ///|
-/// User-level config file, relative to the user's home directory.
 pub const USER_CONFIG_RELATIVE : String = ".moonwiki/config.toml"
 
 ///|
-/// Keys accepted in the user-level trusted config. `model.token_env` is an
-/// environment variable NAME, never a credential value.
 let user_config_keys : Array[String] = [
   "model.provider", "model.model", "model.base_url", "model.token_env", "model.max_output_tokens",
   "model.response_timeout_ms",
 ]
 
 ///|
-/// The user's home directory, normalised to forward slashes. `USERPROFILE` is
-/// the Windows spelling; `HOME` covers POSIX. `None` when neither is set.
 pub fn user_home() -> String? {
   let raw = match @env.get_env_var("USERPROFILE") {
     Some(v) => v
@@ -53,8 +29,6 @@ pub fn user_home() -> String? {
 }
 
 ///|
-/// Absolute path of the user-level trusted config, or `None` when no home
-/// directory can be determined.
 pub fn user_config_path() -> String? {
   match user_home() {
     Some(home) => Some(home + "/" + USER_CONFIG_RELATIVE)
@@ -63,7 +37,6 @@ pub fn user_config_path() -> String? {
 }
 
 ///|
-/// Directory holding the user-level trusted config.
 fn user_config_dir() -> String? {
   match user_home() {
     Some(home) => Some(home + "/.moonwiki")
@@ -72,7 +45,6 @@ fn user_config_dir() -> String? {
 }
 
 ///|
-/// Resolved user-level trusted settings.
 pub struct UserConfig {
   present : Bool
   path : String
@@ -101,14 +73,11 @@ pub fn empty_user_config() -> UserConfig {
 }
 
 ///|
-/// Concrete-FakeFileSystem seam for blackbox tests (an executable package does
-/// not export its trait impls to blackbox test targets).
 pub fn load_user_config_fake(fs : FakeFileSystem) -> UserConfig {
   load_user_config(fs)
 }
 
 ///|
-/// Read one `model.*` key from the user config text.
 fn user_get(text : String, name : String) -> String? {
   match toml_get(text, "model", name) {
     Some(raw) => {
@@ -124,9 +93,6 @@ fn user_get(text : String, name : String) -> String? {
 }
 
 ///|
-/// Load the user-level trusted config through the injected file system.
-/// A missing file is a normal "no user config" state; an unreadable file is
-/// reported as a warning rather than aborting the run.
 pub fn[FS : FileSystem] load_user_config(fs : FS) -> UserConfig {
   let path = match user_config_path() {
     Some(p) => p
@@ -155,9 +121,6 @@ pub fn[FS : FileSystem] load_user_config(fs : FS) -> UserConfig {
 }
 
 ///|
-/// Candidate token variable names for the platform-inferred default
-/// (product-spec §6.2: `--token-env` defaults to "inferred by platform").
-/// Only the NAME is inferred; the value is never read here.
 pub fn infer_token_env() -> String {
   let candidates : Array[String] = [
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "MOONWIKI_API_KEY", "ANTHROPIC_API_KEY",
@@ -173,10 +136,6 @@ pub fn infer_token_env() -> String {
 }
 
 ///|
-/// Resolve the token env NAME with precedence:
-/// explicit CLI flag > user-level trusted config > platform inference.
-/// The returned Bool says whether the name came from the CLI: only then may it
-/// be reused as a remote-git credential (legacy single-credential behaviour).
 fn resolved_token_env(
   explicit : String,
   explicit_flag : Bool,
@@ -193,8 +152,6 @@ fn resolved_token_env(
 }
 
 ///|
-/// Fill generate flags from the user-level trusted config. Every CLI-explicit
-/// value wins (CLI > user config > built-in defaults).
 pub fn apply_user_config_to_generate_flags(
   f : GenerateFlags,
   cfg : UserConfig,
@@ -251,7 +208,6 @@ pub fn apply_user_config_to_generate_flags(
 }
 
 ///|
-/// Fill update flags from the user-level trusted config (same precedence).
 pub fn apply_user_config_to_update_flags(
   f : UpdateFlags,
   cfg : UserConfig,
@@ -308,7 +264,6 @@ pub fn apply_user_config_to_update_flags(
 }
 
 ///|
-/// Read the user-level config text (empty when absent).
 fn[FS : FileSystem] read_user_config_text(fs : FS) -> Result[String, FsError] {
   let path = match user_config_path() {
     Some(p) => p
@@ -322,7 +277,6 @@ fn[FS : FileSystem] read_user_config_text(fs : FS) -> Result[String, FsError] {
 }
 
 ///|
-/// Persist one `model.*` key in the user-level trusted config.
 pub fn[FS : FileSystem] write_user_config_value(
   fs : FS,
   name : String,
@@ -348,7 +302,6 @@ pub fn[FS : FileSystem] write_user_config_value(
 }
 
 ///|
-/// True when `key` is a permitted user-level trusted key.
 pub fn user_config_key_known(key : String) -> Bool {
   for known in user_config_keys {
     if known == key {
@@ -359,7 +312,6 @@ pub fn user_config_key_known(key : String) -> Bool {
 }
 
 ///|
-/// `mw config --user ...`: read/write the user-level trusted config.
 pub fn[FS : FileSystem] run_config_user(
   f : ConfigFlags,
   fs : FS,
@@ -447,7 +399,6 @@ pub fn[FS : FileSystem] run_config_user(
     }
     return Ok
   }
-  // set
   let k = match f.key {
     Some(s) => s
     None => {
@@ -480,7 +431,6 @@ pub fn[FS : FileSystem] run_config_user(
     report_outcome(c, io)
     return c
   }
-  // A token value must never be persisted: only the NAME of the variable.
   if k == "model.token_env" && (v.has_prefix("sk-") || v.contains(" ")) {
     let c = ArgError(
       "model.token_env takes an environment variable NAME, never a token value",

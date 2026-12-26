@@ -1,6 +1,3 @@
-// L3 validation gate CLI tests: --strict parse/exit behavior and a positive
-// strict run over a freshly generated PageJson wiki. Offline only.
-
 ///|
 fn vl3_bytes(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
@@ -115,8 +112,6 @@ fn vl3_contract_padding() -> String {
 }
 
 ///|
-/// Per-section filler so every required heading carries enough body text for
-/// the largest kind minimum after templating.
 fn vl3_section_padding() -> String {
   let mut out = ""
   let mut i = 0
@@ -128,9 +123,6 @@ fn vl3_section_padding() -> String {
 }
 
 ///|
-/// Every required section of every DocKind, so a generated fixture page is
-/// complete (no renderer placeholder paragraphs) whichever kind its output
-/// path maps to.
 fn vl3_all_required_sections() -> Array[String] {
   [
     "项目概览", "核心组件", "快速开始", "架构概览", "组件边界",
@@ -177,8 +169,6 @@ fn vl3_json_page(user : String) -> String {
 }
 
 ///|
-/// A page that cites five sources and is long enough but fills none of the
-/// required sections, so the renderer injects placeholder paragraphs.
 fn vl3_placeholder_page(user : String) -> String {
   let bindings = vl3_evidence_bindings(user)
   let mut blocks = "{\"type\":\"heading\",\"level\":1,\"text\":\"Overview\"}," +
@@ -248,8 +238,6 @@ impl @spi.ModelProvider for Vl3JsonModel with fn[T : @spi.CancellationToken] com
 }
 
 ///|
-/// Offline provider whose pages are valid PageIr but leave every required
-/// section unfilled, so the renderer emits placeholder paragraphs.
 struct Vl3PlaceholderModel {
   caps : @spi.ModelCapabilities
 }
@@ -493,8 +481,6 @@ test "validate --strict reports page contract failures with exit 6" {
 }
 
 ///|
-/// Replace the body of one H2 section with a renderer placeholder paragraph so
-/// `validate --strict` sees a shell page (ADR-012 §D).
 fn vl3_shellify(markdown : String, section : String) -> String {
   let marker = "\n## " + section + "\n"
   match markdown.find(marker) {
@@ -515,8 +501,6 @@ fn vl3_shellify(markdown : String, section : String) -> String {
 }
 
 ///|
-/// Replace one section's paragraph text inside a PageIr JSON sidecar with a
-/// renderer placeholder, keeping headings, claims and citations intact.
 fn vl3_shellify_ir(ir_json : String, section : String) -> String {
   let heading = "\"level\":2,\"text\":\"" + section + "\""
   match ir_json.find(heading) {
@@ -547,9 +531,6 @@ fn vl3_shellify_ir(ir_json : String, section : String) -> String {
 
 ///|
 test "validate --strict fails a shell page with exit 6" {
-  // ADR-012 §D: generate no longer publishes the shell page; strict validation
-  // still refuses a shell page that exists on disk (for example after a manual
-  // edit), while normal validation stays advisory.
   let session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     vl3_git(),
@@ -584,9 +565,6 @@ test "validate --strict fails a shell page with exit 6" {
     files[index].1.contains("待补充：快速开始"),
     msg="fixture rewrote the section body",
   )
-  // Strict contract validation is IR-backed: make the sidecar itself a shell
-  // page (placeholder in one required section) while keeping its citations, so
-  // references stay consistent and only the contract family blocks.
   let mut j = 0
   while j < files.length() {
     if files[j].0.has_prefix(".moonwiki/ir/") {
@@ -594,7 +572,6 @@ test "validate --strict fails a shell page with exit 6" {
     }
     j = j + 1
   }
-  // Normal validation accepts the shell page (advisory)...
   let (io1, out1, err1) = @cli.capturing_stdio()
   let normal = @cli.run_validate_fake(
     ac_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
@@ -611,7 +588,6 @@ test "validate --strict fails a shell page with exit 6" {
       " err=" +
       ac_dump(err1),
   )
-  // ...while strict mode fails with the contract finding.
   let (io2, out2, err2) = @cli.capturing_stdio()
   let strict = @cli.run_validate_fake(
     ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
@@ -640,7 +616,6 @@ test "validate --strict fails a shell page with exit 6" {
   assert_true(ac_lines_contain(out2, "is_ok: false"), msg=ac_dump(out2))
   assert_true(ac_lines_contain(out2, "error_pages: 1"), msg=ac_dump(out2))
   session.close()
-  // Default generate withholds the shell page instead of publishing it.
   let shell_session = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
     vl3_git(),
@@ -679,9 +654,6 @@ test "validate --strict fails a shell page with exit 6" {
 
 ///|
 test "validate --strict reports contract_missing_system_diagram with exit 6" {
-  // ADR-008 C2 / ADR-014: an Architecture page whose anchored section
-  // `架构概览` has no evidence-bearing Mermaid diagram fails strict validation
-  // with exit 6 and the contract diagnostic family.
   let session = vl3_session()
   let (fs, files, _dirs) = @cli.fake_file_system()
   let body = "# Architecture\n\n**目录**\n\n- Architecture\n  - 架构概览\n  - 组件边界\n  - 依赖方向\n  - 关键流程\n\nBody.\n"
@@ -818,8 +790,6 @@ test "validate --strict reports a page whose sections are out of order" {
 }
 
 ///|
-/// Six-source fixture whose single top-level scope is planned as an
-/// Architecture page (ADR-027 compact contract tests).
 fn vl3_arch_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = []
   let mut i = 0
@@ -978,8 +948,6 @@ test "ADR-027 validate --strict honors the persisted compact contract" {
     !ac_lines_contain(err2, "error: contract:"),
     msg="no contract error on compact page: " + ac_dump(err2),
   )
-  // Removing the persisted compact floor restores the full 8000-char contract:
-  // the same 6016-char page must fail strict validation.
   let (fs2, files2, _dirs2) = @cli.fake_file_system()
   for pair in files {
     files2.push(

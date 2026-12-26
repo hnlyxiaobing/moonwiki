@@ -1,6 +1,3 @@
-// L0 tests for ADR-037 timeout layering, trusted timeout config precedence,
-// startup visibility and model-profile preflight warnings.
-
 ///|
 fn timeout_generate_flags(args : Array[String]) -> @cli.GenerateFlags {
   match @cli.parse_args(args) {
@@ -28,8 +25,6 @@ test "ADR-037 default response timeout is 300s, CLI and config can override" {
       assert_true(ms == 45_000, msg="CLI timeout wins, got " + ms.to_string())
     Err(msg) => abort("cli timeout error: " + msg)
   }
-  // Trusted user config supplies the default when --timeout-ms is absent; an
-  // explicit CLI value still wins.
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push((uc_user_path(), "[model]\nresponse_timeout_ms = \"120000\"\n"))
   let (io, _out, _err) = @cli.capturing_stdio()
@@ -55,8 +50,6 @@ test "ADR-037 default response timeout is 300s, CLI and config can override" {
 
 ///|
 test "ADR-037 invalid timeout values are rejected with exit 2" {
-  // A leading-dash negative value is rejected by the parser before this
-  // point (covered by the config range tests); these reach model assembly.
   for bad in ["0", "abc", "600001"] {
     let flags = timeout_generate_flags([
       "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://127.0.0.1:9/v1",
@@ -71,8 +64,6 @@ test "ADR-037 invalid timeout values are rejected with exit 2" {
         )
     }
   }
-  // A syntactically valid `--timeout-ms` parser result still rejects out of
-  // range values through the config path (model.response_timeout_ms).
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push((uc_user_path(), "[model]\nresponse_timeout_ms = \"600001\"\n"))
   let (io, _out, _err) = @cli.capturing_stdio()
@@ -184,8 +175,6 @@ test "ADR-037 trusted config timeout appears in the startup line" {
     str_contains(status[0], "profile=deepseek-v4.1-flash-1214[unverified]"),
     msg="config timeout visible at startup: " + status[0],
   )
-  // 120000 is below the safe 300000 default, so the generic preflight warning
-  // is emitted too (non-fatal).
   let mut warned = false
   for line in err {
     if str_contains(line, "below the safe generation default") {

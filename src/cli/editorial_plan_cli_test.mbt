@@ -1,6 +1,3 @@
-// ADR-023 CLI tests: --planning/--replan parsing, invalid value handling,
-// .moonwiki/plan.json persistence, report summary and zero-model-call reuse.
-
 ///|
 fn edc_plan_json() -> String {
   "{\"schema\":\"moonwiki-editorial-plan@1\",\"decisions\":[" +
@@ -49,7 +46,6 @@ test "ADR-023 CLI: --planning and --replan parse for generate and update" {
   let du = u4_update_flags(["mw", "update", "."])
   assert_true(du.planning == "deterministic", msg="update planning default")
   assert_true(!du.replan, msg="update replan default false")
-  // Invalid value is a lexical pass and a boundary argument error (exit 2).
   let bad = ac_generate_flags(["mw", "generate", ".", "--planning", "bogus"])
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
@@ -118,7 +114,6 @@ test "ADR-023 CLI: generate writes plan.json and report summary; update reuses i
   )
   session.close()
 
-  // No-change update with --planning llm reuses plan.json: zero model calls.
   let model2 = @spi.RecordingModelProvider::make(ac_caps(), [])
   let git2 = ac_fixture_git()
   let session2 = @session.Session::open(
@@ -152,7 +147,6 @@ test "ADR-023 CLI: generate writes plan.json and report summary; update reuses i
   )
   session2.close()
 
-  // --replan ignores the persisted plan and makes one planning call.
   let model3 = @spi.RecordingModelProvider::make(ac_caps(), [
     ac_resp(edc_plan_json(), 120, 40),
   ])

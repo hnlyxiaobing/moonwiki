@@ -1,6 +1,3 @@
-// Nested document-tree output layout, nested SUMMARY navigation and
-// depth-aware source citation links (L1-4 / L2-7). Offline only.
-
 ///|
 fn tree_layout_json_file(path : String, text : String) -> @spi.FakeFile {
   @spi.FakeFile::{ path, content: vl3_bytes(text), }

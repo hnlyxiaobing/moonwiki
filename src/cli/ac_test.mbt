@@ -1,16 +1,3 @@
-// End-to-end acceptance tests for `mw generate` / `mw index rebuild` /
-// `mw search` / `mw validate` (task-10: AC-1/2/3/5/6/7/10, all offline).
-//
-// Every test uses the injectable seam: a scripted `@spi.FakeGitAccess` snapshot
-// (no real repository, no network, no DNS), a recording model provider (no real
-// model), the in-memory `FakeFileSystem` (no real disk writes) and captured
-// stdio. Run ids and `generated_at` are fixed constants in the cli, so the
-// output is deterministic across machines and repetitions.
-
-// ---------------------------------------------------------------------------
-// Fixture helpers (unique `ac_` prefix: blackbox test files share one target)
-// ---------------------------------------------------------------------------
-
 ///|
 fn ac_bytes(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
@@ -63,16 +50,6 @@ fn ac_resp(
 }
 
 ///|
-/// A three-package fixture repository: `packages/a`, `packages/b` and
-/// `packages/c`, so the deterministic plan yields three pages (package roots
-/// are non-empty page identities; a manifest at the repository root is avoided
-/// because the frozen reporting contract rejects a blank page id).
-///
-/// ADR-019 C0 migration: FakeGitAccess empty-language entries (for example
-/// `.json`) are now chunked as `text` instead of dropped, so each package also
-/// carries an extra `.mbt` source to keep the ADR-017 source-citation ratio
-/// above 60% while packages stay below five eligible files (the page-scoped
-/// `sources_waived` exemption still applies naturally).
 fn ac_fixture_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
@@ -91,10 +68,6 @@ fn ac_fixture_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// A legacy Markdown scripted page body (kept as the compat fixture under
-/// ADR-010: `LjCompatModel` converts it to a contract-compliant PageJson page
-/// grounded in the request evidence). Still used directly by the validate
-/// tests that seed hand-written wiki pages without a PageIr sidecar.
 fn ac_page(index : Int32) -> String {
   "# Page " +
   index.to_string() +
@@ -114,8 +87,6 @@ fn ac_script(count : Int32) -> Array[@spi.ModelResponse] {
 }
 
 ///|
-/// A script where every page response settles a large token usage so a
-/// `--max-tokens` cap is exceeded after a few pages (AC-5).
 fn ac_budget_script(count : Int32) -> Array[@spi.ModelResponse] {
   let script : Array[@spi.ModelResponse] = []
   let mut i : Int32 = 0
@@ -127,10 +98,6 @@ fn ac_budget_script(count : Int32) -> Array[@spi.ModelResponse] {
 }
 
 ///|
-/// Open the standard AC fixture session. ADR-010 retires the Markdown output
-/// protocol, so the legacy Markdown script is adapted to PageJson by
-/// `LjCompatModel`; tests that hold the inner RecordingModelProvider can still
-/// observe recorded call counts.
 fn ac_session() -> @session.Session[
   @spi.FakeGitAccess,
   LjCompatModel,
@@ -247,9 +214,6 @@ fn ac_lines_contain(lines : Array[String], needle : String) -> Bool {
 }
 
 ///|
-/// True when `page` contains at least one resolver-shaped citation link:
-/// `[path:Lx-Ly](<prefix>path#Lx-Ly)` (label and anchor both carry the line
-/// range). Escaped model text (`\]\(`) is never treated as a link opener.
 fn ac_has_sourced_citation(page : String) -> Bool {
   for raw in page.split("\n") {
     let line = raw.to_owned()
@@ -309,8 +273,6 @@ fn ac_has_sourced_citation(page : String) -> Bool {
 }
 
 ///|
-/// True when a rendered page leaks a bare `#Lx-Ly` anchor outside an unescaped
-/// citation link target `](...)` (ADR-010 §C: no bare evidence ids in output).
 fn ac_has_bare_line_ref(page : String) -> Bool {
   for raw in page.split("\n") {
     let line = raw.to_owned()
@@ -372,8 +334,6 @@ fn ac_has_file(files : Array[(String, String)], path : String) -> Bool {
 }
 
 ///|
-/// Count generated page files under `out_dir` (`.md`, excluding SUMMARY/wiki
-/// and the coverage report, which is not a page).
 fn ac_page_file_count(
   files : Array[(String, String)],
   out_dir : String,
@@ -413,10 +373,6 @@ fn ac_page_files(
   out
 }
 
-// ---------------------------------------------------------------------------
-// AC-1: multi-page Wiki + navigation + report, citations and Mermaid valid
-// ---------------------------------------------------------------------------
-
 ///|
 test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   let session = ac_session()
@@ -433,10 +389,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
       " err=" +
       ac_dump(err),
   )
-  // Product-spec §5.2 mandates a "content may be insufficient" warning when the
-  // plan has fewer than six pages; this fixture is a small repository, so that
-  // one warning is expected and every other diagnostic is not. The retired
-  // Markdown-fallback warning must never appear under the PageJson protocol.
   let mut unexpected = 0
   let mut saw_insufficient = false
   for line in err {
@@ -465,7 +417,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
     Some(content) => content
     None => abort("SUMMARY.md is missing (navigation)")
   }
-  // One navigation link per written page.
   let mut links = 0
   for line in summary.split("\n") {
     if line.trim().has_prefix("- [") {
@@ -485,10 +436,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
     msg="report has schema_version",
   )
   assert_true(ac_str_contains(report, "\"partial\":false"), msg="full run")
-  // ADR-010 §C: every evidence-bearing block renders a resolver-generated
-  // citation with a line range (label `path:Lx-Ly`, href `...#Lx-Ly`), pages
-  // carry the cited-files header and per-section source lines, and no bare
-  // evidence id / bare `#Lx-Ly` token leaks into the rendered text.
   let mut cited = false
   let mut mermaid = false
   let mut header_sources = false
@@ -519,7 +466,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
     msg="no bare evidence id or bare #Lx-Ly anchor in rendered pages",
   )
   assert_true(mermaid, msg="Mermaid fence present")
-  // `mw validate` accepts the generated wiki (exit 0).
   let validate_flags = ac_validate_flags([
     "mw", "validate", ".", "--out", "wiki",
   ])
@@ -530,10 +476,6 @@ test "AC-1: offline generate writes multi-page wiki, nav and report.json" {
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// AC-3: single-file mode
-// ---------------------------------------------------------------------------
 
 ///|
 test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid" {
@@ -551,7 +493,6 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
   }
   assert_true(ac_str_contains(merged, "# MoonWiki"), msg="single file title")
   assert_true(ac_str_contains(merged, "## Contents"), msg="TOC present")
-  // Every written page body is included in the single file.
   let page_files = ac_page_files(files, "wiki")
   assert_true(page_files.length() >= 3, msg="multi-page source")
   for content in page_files {
@@ -560,8 +501,6 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
       msg="single file contains every page body verbatim",
     )
   }
-  // ADR-010 §C: merged pages keep resolver-generated line-range citations and
-  // per-section source lines, without leaking a bare `#Lx-Ly` token.
   assert_true(
     ac_has_sourced_citation(merged),
     msg="single file preserves line-range source citations",
@@ -582,16 +521,11 @@ test "AC-3: --single-file emits wiki.md with TOC, all pages, citations, Mermaid"
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// AC-2: fake token injection succeeds; logs/report never contain the token
-// ---------------------------------------------------------------------------
-
 ///|
 test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
   let token_env = "MOONWIKI_TEST_AC2_TOKEN"
   let secret = "sk-ac2-secret-9f8e7d"
   @env.set_env_var(token_env, secret)
-  // 1. The api assembly boundary reads the token into memory.
   let settings = @session.ProviderSettings::make(
     @session.ProviderKind::OpenAiCompatible,
     "model-x",
@@ -613,7 +547,6 @@ test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
     !ac_str_contains(dispatcher.describe(), "sk-ac2"),
     msg="credential prefix absent from the assembly description",
   )
-  // 2. A full offline run over a fake token: no log line or artifact carries it.
   let session = ac_session()
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, out, err) = @cli.capturing_stdio()
@@ -631,8 +564,6 @@ test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
       msg="artifact " + path + " has no token",
     )
   }
-  // 3. The cli redaction helper keeps only the last four characters.
-  // "sk-ac2-secret-9f8e7d" ends with "8e7d".
   assert_true(
     @cli.redact_secret(secret) == "***8e7d",
     msg="cli redaction keeps the tail",
@@ -640,10 +571,6 @@ test "AC-2: fake token is injected at assembly and never leaks to logs/report" {
   @env.unset_env_var(token_env)
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// AC-5: budget cap -> exit 5, finished pages kept, report written
-// ---------------------------------------------------------------------------
 
 ///|
 test "AC-5: budget cap stops via exit 5, keeps finished pages, writes report" {
@@ -673,10 +600,6 @@ test "AC-5: budget cap stops via exit 5, keeps finished pages, writes report" {
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// AC-6: BM25 chunks.jsonl + manifest + mw search hit; --embed is a v0.2 error
-// ---------------------------------------------------------------------------
 
 ///|
 test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
@@ -723,7 +646,6 @@ test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
     ac_str_contains(manifest, "\"chunk_count\":"),
     msg="manifest records chunk count",
   )
-  // `mw search` hits the indexed content.
   let (search_outcome, _lines) = @cli.run_search_json_capture(
     ac_search_flags(["mw", "search", "demo", ".", "--json"]),
     fs,
@@ -731,7 +653,6 @@ test "AC-6: BM25 chunks.jsonl fields complete, manifest bm25, search hits" {
     io,
   )
   assert_true(@cli.exit_code_of(search_outcome) == 0, msg="search exits 0")
-  // `--embed` is rejected deterministically as a v0.2 feature (exit 2).
   let embed_flags = ac_generate_flags([
     "mw", "generate", ".", "--out", "wiki2", "--model", "model-x", "--embed",
   ])
@@ -767,7 +688,6 @@ test "AC-6: index rebuild writes chunks.jsonl + manifest without a model call" {
     ac_has_file(files, ".moonwiki/index/manifest.json"),
     msg="manifest written",
   )
-  // ADR-020: the prebuilt BM25 store files are part of the same publish group.
   assert_true(
     ac_has_file(files, ".moonwiki/index/bm25/manifest.json"),
     msg="bm25 manifest written",
@@ -788,7 +708,6 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
   let session = ac_session()
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, _out, err) = @cli.capturing_stdio()
-  // Build into a custom index directory to prove --index is honoured.
   let rebuild = @cli.run_rebuild_index_persist_fake(
     ac_index_flags(["mw", "index", "rebuild", ".", "--index", "custom-index"]),
     session,
@@ -803,8 +722,6 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
     ac_has_file(files, "custom-index/bm25/manifest.json"),
     msg="custom index bm25 manifest written",
   )
-  // Default-index search on the same fs cannot see the custom store: it falls
-  // back to memory with the fixed warning and still exits 0.
   let (io_default, out_default, _err_default) = @cli.capturing_stdio()
   let (default_outcome, _lines) = @cli.run_search_json_capture(
     ac_search_flags(["mw", "search", "demo", ".", "--json"]),
@@ -827,7 +744,6 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
     ),
     msg="fallback warning reported in JSON: " + out_default[0],
   )
-  // `--index custom-index` loads the prebuilt store.
   let (io_custom, out_custom, _err_custom) = @cli.capturing_stdio()
   let (custom_outcome, _lines2) = @cli.run_search_json_capture(
     ac_search_flags([
@@ -869,7 +785,6 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
       msg="hit detail missing " + field + ": " + summary,
     )
   }
-  // Stable output ordering: an identical query yields the identical payload.
   let (io_again, out_again, _err_again) = @cli.capturing_stdio()
   let (again_outcome, _lines3) = @cli.run_search_json_capture(
     ac_search_flags([
@@ -899,7 +814,6 @@ test "ADR-020: corrupt prebuilt store falls back to memory with warning and exit
     io,
   )
   assert_true(@cli.exit_code_of(rebuild) == 0, msg="rebuild exits 0")
-  // Corrupt the bm25 manifest on the fake fs.
   let mut i = 0
   while i < files.length() {
     if files[i].0 == ".moonwiki/index/bm25/manifest.json" {
@@ -930,7 +844,6 @@ test "ADR-020: corrupt prebuilt store falls back to memory with warning and exit
     ),
     msg="fixed fallback warning in JSON: " + out_json[0],
   )
-  // Human-readable mode surfaces the same warning on stderr.
   let (io_human, out_human, err_human) = @cli.capturing_stdio()
   let (human_outcome, _lines2) = @cli.run_search_json_capture(
     ac_search_flags(["mw", "search", "demo", "."]),
@@ -971,7 +884,6 @@ test "ADR-020: generate and update publish bm25 store files in the same group" {
     ac_has_file(files, ".moonwiki/index/bm25/postings.jsonl"),
     msg="generate publishes bm25 postings",
   )
-  // Update re-publishes the same index group.
   let (fs2, files2, _dirs2) = @cli.fake_file_system()
   let (io2, _out2, _err2) = @cli.capturing_stdio()
   let update_flags = match
@@ -998,10 +910,6 @@ test "ADR-020: generate and update publish bm25 store files in the same group" {
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// AC-7: forged citation / bad Mermaid blocked by validate (exit 6)
-// ---------------------------------------------------------------------------
 
 ///|
 test "AC-7: forged citation and bad Mermaid are rejected by validate (exit 6)" {
@@ -1046,8 +954,6 @@ test "validate runs reference checks when a PageIr sidecar is present" {
   let session = ac_session()
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push(("wiki/00-page.md", ac_page(0)))
-  // A sidecar carrying a claim-free PageIr. Its presence makes validate run
-  // reference checks (audit P0-2); the page must NOT be reported unverified.
   files.push(
     (
       ".moonwiki/ir/00-page.json", "{\"schema_version\":1,\"page_id\":\"page\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"body\"}]}",
@@ -1079,12 +985,6 @@ test "validate reports unverified when no PageIr sidecar exists" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// AC-10: provider / proxy / CA / token-env parsing + credential non-leakage
-// (real proxy/CA/intranet end-to-end stays unverified: it needs a live
-// enterprise network and explicit user authorization)
-// ---------------------------------------------------------------------------
-
 ///|
 test "AC-10: provider transport flags parse and credentials never leak" {
   let flags = ac_generate_flags([
@@ -1111,8 +1011,6 @@ test "AC-10: provider transport flags parse and credentials never leak" {
   assert_true(flags.json, msg="json parsed")
   assert_true(flags.single_file, msg="single-file parsed")
   assert_true(flags.verbose, msg="verbose parsed")
-  // Assembly from the parsed flags: no network at construction, credentials in
-  // memory only.
   let token_env = "MOONWIKI_TEST_AC10_TOKEN"
   @env.set_env_var(token_env, "sk-ac10-secret-1234")
   match @cli.model_of_generate_flags(flags) {
@@ -1143,7 +1041,6 @@ test "AC-10: provider transport flags parse and credentials never leak" {
       abort("AC-10 assembly error, exit " + @cli.exit_code_of(c).to_string())
   }
   @env.unset_env_var(token_env)
-  // `--no-proxy` disables the configured proxy for this run.
   let no_proxy_flags = ac_generate_flags([
     "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://llm-gateway.corp/v1",
     "--model", "internal-doc-model", "--proxy", "http://proxy.corp:3128", "--no-proxy",
@@ -1157,7 +1054,6 @@ test "AC-10: provider transport flags parse and credentials never leak" {
     Err(c) =>
       abort("no-proxy assembly error: " + @cli.exit_code_of(c).to_string())
   }
-  // An invalid proxy URL is a configuration error (exit 2), never a silent skip.
   let bad_flags = ac_generate_flags([
     "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://llm-gateway.corp/v1",
     "--model", "m", "--proxy", "not-a-url",
@@ -1168,10 +1064,6 @@ test "AC-10: provider transport flags parse and credentials never leak" {
       assert_true(@cli.exit_code_of(c) == 2, msg="invalid proxy -> exit 2")
   }
 }
-
-// ---------------------------------------------------------------------------
-// Argument parsing / validation of the M2 flag surface
-// ---------------------------------------------------------------------------
 
 ///|
 test "parse: full M2 generate flag surface is accepted and typed" {
@@ -1241,10 +1133,6 @@ test "validation: bad numeric / scope / max-cost values exit 2 without a run" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// --json: machine-parseable, deterministic terminal summary
-// ---------------------------------------------------------------------------
-
 ///|
 test "parse: --no-cache is accepted by generate and update and defaults off" {
   let generate_default = ac_generate_flags(["mw", "generate", "."])
@@ -1295,17 +1183,8 @@ test "generate --json emits NDJSON progress events plus one run_finished line" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// Exit codes: unretryable model failure
-// ---------------------------------------------------------------------------
-
 ///|
 test "all-model-failure surfaces as a diagnosable provider error (exit 7)" {
-  // Empty script: every page's model attempt surfaces ScriptExhausted. The M4
-  // ruling maps an all-failed real run to exit 7 (product-spec §6.4: "模型调用
-  // 失败且无法重试"), not to the internal-error 8 and not to a silent success.
-  // The app-layer publish transaction skips its empty artifact group so the
-  // honest provider failure reaches this mapping.
   let session = ac_session_with(
     @spi.RecordingModelProvider::make(ac_caps(), []),
   )
@@ -1323,9 +1202,6 @@ test "all-model-failure surfaces as a diagnosable provider error (exit 7)" {
       ac_dump(err),
   )
   assert_true(err.length() > 0, msg="failure is reported on stderr")
-  // The all-failed error must carry the actionable model cause, not the
-  // informational "<6 pages" plan warning (regression guard for the masked
-  // error detail found in B3/M4-32).
   assert_true(
     ac_lines_contain(err, "script exhausted"),
     msg="the error detail carries the model failure cause: " + ac_dump(err),

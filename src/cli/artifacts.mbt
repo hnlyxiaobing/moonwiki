@@ -1,39 +1,7 @@
-// Artifact materialization for `mw generate` / `mw index rebuild` (task-10,
-// routed through the durable publish transaction by task-14).
-//
-// The frozen `app:usecases` contract returns page bodies + report DTOs and does
-// no I/O by design, so the entry layer owns the artifact contents. This module
-// only *builds* what the pipeline produced -- it performs no I/O itself:
-//   * one Markdown file per accepted page (plan order, deterministic names);
-//   * `SUMMARY.md` navigation over the accepted pages in plan order;
-//   * `wiki.md` single-file output (`--single-file`) with a table of contents,
-//     every accepted page body and therefore every citation + Mermaid fence;
-//   * `report.json` exactly as `core:reporting` serialized it;
-//   * `.moonwiki/state.json` -- the schema-v1 workspace state (task-2), the
-//     terminal marker of a generation publish (architecture section 7.1): every
-//     page/navigation/report/index artifact is applied before it, so a reader
-//     never sees a state that acknowledges files which are not there yet;
-//   * `.moonwiki/index/chunks.jsonl` + `manifest.json` from the BM25 export.
-//
-// The resulting `@session.PublishArtifact` group is handed to the `FileSystem`
-// publish seam: the production implementation publishes it through
-// `@session.commit_generation_artifacts` (staging -> prepared -> committed ->
-// apply, terminal marker last), the in-memory fake writes it directly. One
-// single group is used for the whole run, so the wiki artifacts, the state
-// marker and the BM25 index are committed or rolled back together.
-//
-// No business rule lives here: ordering comes from the plan (never from DAG
-// completion order), page identity comes from the generated page, and the
-// report blob is written verbatim.
-
 ///|
-/// Workspace-relative directory holding per-page PageIr sidecars. `mw validate`
-/// reads them so reference checks can run against the same IR the page was
-/// rendered from (audit P0-1/P0-2). Repository-relative, like `.moonwiki/state.json`.
 let workspace_ir_dir : String = ".moonwiki/ir"
 
 ///|
-/// One accepted page in navigation order.
 priv struct NavEntry {
   title : String
   file : String
@@ -43,8 +11,6 @@ priv struct NavEntry {
 }
 
 ///|
-/// Extract the first level-1 ATX heading as the page title; fall back to the
-/// page id when the model emitted no heading (never invent a title).
 fn page_title(markdown : String, page_id : String) -> String {
   for raw in markdown.split("\n") {
     let line = raw.trim()
@@ -63,12 +29,6 @@ fn page_title(markdown : String, page_id : String) -> String {
 }
 
 ///|
-/// Deterministic, portable file slug for a plan page id.
-///
-/// The repository root page id becomes `overview`; path separators, dots and
-/// other non-alphanumeric characters collapse into single dashes. The name is
-/// stable for the same plan and contains no path separators, so a page file can
-/// never escape the output directory.
 fn page_slug(page_id : String) -> String {
   if page_id.length() == 0 {
     return "overview"
@@ -98,9 +58,6 @@ fn page_slug(page_id : String) -> String {
 }
 
 ///|
-/// Stable path segments of a plan tree id (`modules/packages/a` ->
-/// `["modules", "packages", "a"]`). Every segment is slug-sanitized so a plan
-/// value can never escape the output directory.
 fn tree_segments(tree_id : String) -> Array[String] {
   let segments : Array[String] = []
   for raw in tree_id.split("/") {
@@ -116,9 +73,6 @@ fn tree_segments(tree_id : String) -> Array[String] {
 }
 
 ///|
-/// Nested output path (relative to `out_dir`) for a tree page:
-/// `<tree_id>/<leaf>.md` (`overview/overview.md`,
-/// `modules/packages/a/a.md`).
 fn tree_page_file(tree_id : String) -> String {
   let segments = tree_segments(tree_id)
   let mut dir = ""
@@ -133,7 +87,6 @@ fn tree_page_file(tree_id : String) -> String {
 }
 
 ///|
-/// PageIr sidecar path (repository-relative) mirroring the nested tree path.
 fn tree_page_ir_file(tree_id : String) -> String {
   let rel = tree_page_file(tree_id)
   let base = rel[0:rel.length() - 3].to_owned()
@@ -141,17 +94,14 @@ fn tree_page_ir_file(tree_id : String) -> String {
 }
 
 ///|
-/// Marker identifying generated same-name directory index pages (L1-4).
 let directory_index_marker : String = "<!-- moonwiki:directory-index -->"
 
 ///|
-/// Whether Markdown content is a generated directory index page.
 pub fn is_directory_index_content(content : String) -> Bool {
   content.has_prefix(directory_index_marker)
 }
 
 ///|
-/// Directory portion of a relative file path (`a/b/c.md` -> `a/b`).
 fn artifact_dir_of(file : String) -> String {
   let mut last = -1
   let mut i = 0
@@ -187,8 +137,6 @@ fn artifact_relative_path(from_dir : String, target : String) -> String {
 }
 
 ///|
-/// Render a deterministic same-name directory index page listing the child
-/// directories (and their index/page files) directly under one output folder.
 fn render_directory_index(
   dir : String,
   children : Array[(String, String)],
@@ -217,15 +165,10 @@ fn render_directory_index(
 }
 
 ///|
-/// Build same-name index pages for intermediate output directories that have
-/// no page of their own (`modules/modules.md`, `modules/packages/packages.md`).
-/// Directories already occupied by a page file are not duplicated.
 fn directory_index_artifacts(
   out_dir : String,
   entries : Array[NavEntry],
 ) -> Array[@session.PublishArtifact] {
-  // Known directories: actual page directories first (plan order), then
-  // intermediate prefixes sorted by path.
   let dir_paths : Array[String] = []
   let dir_files : Array[String] = []
   let dir_titles : Array[String] = []
@@ -277,7 +220,6 @@ fn directory_index_artifacts(
     }
   }
   let artifacts : Array[@session.PublishArtifact] = []
-  // Deterministic path order for intermediate index artifacts.
   let order : Array[Int32] = []
   let mut j = 0
   while j < dir_paths.length() {
@@ -332,12 +274,6 @@ fn directory_index_artifacts(
 }
 
 ///|
-/// Collect the accepted pages in plan order, one artifact per page file.
-///
-/// Paths follow the plan document tree (L1-4): `<tree_id>/<leaf>.md`. The
-/// canonical page id (schema-v1 state) stays stable and is matched against the
-/// generated page; only the on-disk layout is path-style. The PageIr sidecar
-/// mirrors the same nesting under `.moonwiki/ir/`.
 fn artifact_pages(
   out_dir : String,
   report : @session.GenerateReport,
@@ -361,8 +297,6 @@ fn artifact_pages(
           relative: path,
           content: page.markdown,
         })
-        // Audit P0-1/P0-2: persist the strict PageIr next to the page so
-        // `mw validate` can re-run reference checks without the model.
         match page.ir_json {
           Some(ir_json) =>
             artifacts.push(@session.PublishArtifact::{
@@ -385,7 +319,6 @@ fn artifact_pages(
 }
 
 ///|
-/// Nested output path of a canonical page id in a plan tree, if planned.
 fn plan_tree_file_for_page_id(
   tree : Array[@session.PlanTreeEntry],
   page_id : String,
@@ -399,7 +332,6 @@ fn plan_tree_file_for_page_id(
 }
 
 ///|
-/// Index of a published navigation entry with the given tree id, if any.
 fn nav_index_of(entries : Array[NavEntry], tree_id : String) -> Int32? {
   let mut i = 0
   while i < entries.length() {
@@ -412,8 +344,6 @@ fn nav_index_of(entries : Array[NavEntry], tree_id : String) -> Int32? {
 }
 
 ///|
-/// Index of the nearest published ancestor of `entry_index`, walking the plan
-/// tree when an intermediate page is absent from the accepted set.
 fn nav_parent_index(
   entries : Array[NavEntry],
   tree : Array[@session.PlanTreeEntry],
@@ -492,10 +422,6 @@ fn collect_summary_lines(
 }
 
 ///|
-/// Render `SUMMARY.md`: nested navigation reflecting the document tree
-/// (L1-4/L2-7), over accepted pages only and in plan order. Pages whose
-/// parent was not published attach to the nearest published ancestor (or the
-/// root), so every accepted page stays reachable.
 fn render_summary(
   entries : Array[NavEntry],
   tree : Array[@session.PlanTreeEntry],
@@ -516,10 +442,6 @@ fn render_summary(
 }
 
 ///|
-/// Render the single-file `wiki.md`: table of contents + every accepted page.
-///
-/// The TOC lists every page title in plan order; the full page bodies keep
-/// every citation and every Mermaid fence unchanged (product-spec §6.2).
 fn render_single_file(entries : Array[NavEntry]) -> String {
   let mut out = "# MoonWiki\n\n"
   out = out + "## Contents\n\n"
@@ -534,12 +456,6 @@ fn render_single_file(entries : Array[NavEntry]) -> String {
 }
 
 ///|
-/// Build the generate artifact group for one run.
-///
-/// `report.json` is the exact `core:reporting` blob (a dry run has no report
-/// and writes nothing; the caller skips this function for dry runs anyway).
-/// `state_json` is the canonical workspace state the caller built from the same
-/// report; it is appended last because it is the publish terminal marker.
 fn generate_artifacts(
   out_dir : String,
   single_file : Bool,
@@ -571,8 +487,6 @@ fn generate_artifacts(
       })
     None => ()
   }
-  // ADR-023: persist the accepted/reused editorial plan when present. The
-  // schema-v1 state remains the terminal marker and is always applied last.
   match @session.generate_editorial_plan_json(report) {
     Some(content) =>
       artifacts.push(@session.PublishArtifact::{
@@ -581,8 +495,6 @@ fn generate_artifacts(
       })
     None => ()
   }
-  // The schema-v1 workspace state is the terminal marker (architecture section
-  // 7.1): the durable transaction applies it after every other artifact.
   artifacts.push(@session.PublishArtifact::{
     relative: @session.workspace_state_relative,
     content: state_json,
@@ -591,24 +503,11 @@ fn generate_artifacts(
 }
 
 ///|
-/// The terminal marker of a generate publish: `.moonwiki/state.json`
-/// (architecture section 7.1).
-///
-/// The state is the run's durable record and acknowledges every page,
-/// navigation, report and index artifact; the publish transaction always applies
-/// it last. `report.json` and the index `manifest.json` are still produced as
-/// ordinary artifacts.
 fn generate_publish_marker() -> String {
   @session.workspace_state_relative
 }
 
 ///|
-/// Build the BM25 index artifact group (`chunks.jsonl`, the prebuilt
-/// `bm25/*` store files from ADR-020 and the terminal `manifest.json`).
-///
-/// Every caller (`generate`, `update`, `index rebuild`) appends this group to
-/// its publish transaction, so the public chunk records, the prebuilt store and
-/// the manifest marker are committed or rolled back together.
 fn index_artifacts(
   index_dir : String,
   exported : @session.IndexExport,
@@ -634,26 +533,11 @@ fn index_artifacts(
 }
 
 ///|
-/// The terminal marker of an index publish: `manifest.json` is the index commit
-/// marker (architecture §7.2), so it is applied after `chunks.jsonl`.
 fn index_publish_marker(index_dir : String) -> String {
   index_dir + "/manifest.json"
 }
 
-// ---------------------------------------------------------------------------
-// Incremental update artifacts (task-5)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build the page + navigation artifact group of one incremental update.
-///
-/// Pages follow the report's plan order (`report.included`): a regenerated page
-/// carries its new body, a preserved (or manual-edit-preserved) page reuses the
-/// body already published on disk. A page with no body (failed regeneration and
-/// no previous artifact) is not published and stays out of the navigation, so
-/// `SUMMARY.md` never links a missing page (architecture section 6.1, partial
-/// publication). `report.json`, the BM25 index and the schema-v1 state are
-/// appended by the caller (the state is the terminal marker, applied last).
 fn update_artifacts(
   out_dir : String,
   report : @session.IncrementalUpdateReport,
@@ -678,8 +562,6 @@ fn update_artifacts(
         body = Some(page.markdown)
       }
     }
-    // Track the regenerated page IR (if any) so the sidecar can be written;
-    // a preserved page was not regenerated, so it carries no fresh IR.
     let mut page_ir : String? = None
     for page in report.regenerated {
       if page.success && page.page_id == page_id {
@@ -701,7 +583,6 @@ fn update_artifacts(
           relative: out_dir + "/" + file,
           content: markdown,
         })
-        // Audit P0-1/P0-2: persist the regenerated PageIr as a sidecar.
         match page_ir {
           Some(ir_json) =>
             artifacts.push(@session.PublishArtifact::{

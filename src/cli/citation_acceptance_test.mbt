@@ -1,39 +1,3 @@
-// WP4 citation acceptance at the CLI boundary (ADR-010) — offline only.
-//
-// The repository under scripts/testdata/citation_acceptance/repo is read from
-// disk (moon test runs with the module root as cwd), fed into the in-memory
-// FakeGitAccess and answered by the checked-in replay PageJson
-// (replay/overview.json). The rendered page must equal expected/overview.md byte
-// for byte; the expected file and the embedded mirror in
-// src/app/usecases/citation_acceptance_test.mbt are anchored to the same
-// manifest (line count, UTF-8 byte length, checksum) and body checksum.
-//
-// Every scenario is deterministic and offline: fixed run id, fixed
-// generated_at (1970-01-01T00:00:00Z), in-memory FakeFileSystem, captured stdio
-// and a scripted replay model. No clock, network, real provider or temp file.
-//
-// Coverage (8 tests):
-//   * on-disk fixture manifest, default PageJson generate publishing the expected
-//     page (including **代码来源** / **列表来源**), no bare evidence id, report
-//     not_run empty, state prompt token page-json@1+citation-render@1, clean
-//     strict/plain validate exit 0 and a tampered anchor failing with exit 6;
-//   * audit-only tamper cases that keep links/references/contract valid and fail
-//     only the rendered-citation audit (label line mismatch, label without range,
-//     removed claim citation, all citations removed, bare evidence id leak,
-//     forged pool-only citation): strict and plain validate both exit 6 with
-//     "error: citation: overview/overview.md: <code> at <location>: <detail>";
-//   * --output-format markdown: parses lexically but persist runs refuse with
-//     exit 2, the required message and zero model calls / zero artifacts;
-//   * retired protocol state (prompt_version rewritten to page-json@1): update
-//     and generate auto-regenerate without manual edits (warning names both
-//     tokens, state rewritten); a manual edit is refused with exit 2 asking for
-//     --force (zero model calls, manual page and old state preserved), and
-//     --force regenerates and upgrades the state token.
-
-// ---------------------------------------------------------------------------
-// Fixture helpers (unique ca_ prefix: blackbox test files share one target)
-// ---------------------------------------------------------------------------
-
 ///|
 const CA_CLI_BASE : String = "scripts/testdata/citation_acceptance/"
 
@@ -41,13 +5,9 @@ const CA_CLI_BASE : String = "scripts/testdata/citation_acceptance/"
 const CA_CLI_LEDGER_LINK : String = "[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)"
 
 ///|
-// ADR-015: local-directory pages record `commit: "local-directory-no-commit"`
-// instead of the earlier ambiguous `commit: "local"` (body checksum unchanged).
 const CA_CLI_EXPECTED_CHECKSUM : String = "539023231"
 
 ///|
-/// ADR-014: README.md is split on ATX headings, so the cited section is
-/// README.md#L1-L6 (body checksum updated from 245299594).
 const CA_CLI_EXPECTED_BODY_CHECKSUM : String = "716832083"
 
 ///|
@@ -97,7 +57,6 @@ fn ca_cli_count_lines(text : String) -> Int32 {
 }
 
 ///|
-/// Same polynomial checksum as the app-level acceptance test.
 fn ca_cli_checksum(text : String) -> String {
   let mut h : Int64 = 0L
   for c in text {
@@ -229,7 +188,6 @@ fn ca_cli_emb_caps() -> @spi.EmbeddingCapabilities {
 }
 
 ///|
-/// Build the FakeGitAccess snapshot from the on-disk fixture repository.
 fn ca_cli_fixture_git(rfs : @cli.RealFileSystem) -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = []
   for rel in ca_cli_repo_files() {
@@ -243,8 +201,6 @@ fn ca_cli_fixture_git(rfs : @cli.RealFileSystem) -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Replay model: returns the checked-in PageJson response verbatim and counts
-/// calls so tests can prove no model ran on rejected inputs.
 struct CaCliReplayModel {
   caps : @spi.ModelCapabilities
   body : String
@@ -393,9 +349,6 @@ fn ca_cli_state_text(files : Array[(String, String)]) -> String {
 }
 
 ///|
-/// Run the default generate over the fixture through the CLI seam (the model
-/// answers with replay/overview.json). Returns the fake FS files and the model
-/// for follow-up assertions; aborts if generate does not exit 0.
 fn ca_cli_generate_default(
   rfs : @cli.RealFileSystem,
 ) -> (
@@ -429,10 +382,6 @@ fn ca_cli_generate_default(
   }
   (files, model, session, fs, io)
 }
-
-// ---------------------------------------------------------------------------
-// Wave 1 tests
-// ---------------------------------------------------------------------------
 
 ///|
 test "citation acceptance CLI: on-disk fixture and expected page match the fixed manifest" {
@@ -528,8 +477,6 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     leaks.length() == 0,
     msg="no bare evidence id outside legal link targets: " + ca_cli_dump(leaks),
   )
-  // The expected page carries the exact block/section citations and the system
-  // frontmatter (deterministic placeholder timestamp, fixed model/language).
   assert_true(
     page.contains(
       "**图表来源**：[src/ledger.mbt:L12-L18](../../src/ledger.mbt#L12-L18)、[src/entry.mbt:L1-L12](../../src/entry.mbt#L1-L12)",
@@ -562,7 +509,6 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     page.contains("generated_at: \"1970-01-01T00:00:00Z\""),
     msg="generated_at is the deterministic placeholder",
   )
-  // Report and IR sidecar provenance.
   let report = match ca_cli_find(files, "wiki/report.json") {
     Some(text) => text
     None => abort("report.json is missing")
@@ -598,14 +544,11 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     state.pages[0].page_id == "overview",
     msg="state page id is overview",
   )
-  // ADR-010 §G + ADR-013/ADR-014: the page protocol token carries the citation
-  // render contract and structure@2; new state never records an older token.
   assert_true(
     state.prompt_version == "page-json@1+citation-render@1+structure@2",
     msg="state prompt_version records page-json@1+citation-render@1+structure@2, got " +
       state.prompt_version,
   )
-  // Strict validate over the published wiki exits 0.
   let (io2, out2, err2) = @cli.capturing_stdio()
   let strict = @cli.run_validate_fake(
     ca_cli_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
@@ -630,7 +573,6 @@ test "citation acceptance CLI: default generate publishes the expected page and 
     ca_cli_dump(out2).contains("error_pages: 0"),
     msg="strict validate reports zero error pages: " + ca_cli_dump(out2),
   )
-  // Normal validate also passes.
   let (io3, _out3, err3) = @cli.capturing_stdio()
   let normal = @cli.run_validate_fake(
     ca_cli_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
@@ -684,8 +626,6 @@ test "citation acceptance CLI: tampered anchor fails strict validate with exit 6
     ca_cli_dump(err).contains("error:"),
     msg="tampered anchor emits an error diagnostic: " + ca_cli_dump(err),
   )
-  // The anchor tamper also trips the rendered-citation audit and the link
-  // allowlist; both strict and plain validate must report the citation code.
   assert_true(
     ca_cli_lines_contain(err, "error: citation: overview/overview.md:"),
     msg="tampered anchor emits a citation diagnostic: " + ca_cli_dump(err),
@@ -720,10 +660,6 @@ test "citation acceptance CLI: tampered anchor fails strict validate with exit 6
   )
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// Wave 2b helpers: audit-only tampering, retired protocol state, formatting
-// ---------------------------------------------------------------------------
 
 ///|
 const CA_CLI_CLAIM_PREFIX : String = "Ledger 的公开算术入口位于第 12 至 18 行"
@@ -784,8 +720,6 @@ fn ca_cli_rejoin_lines(lines : Array[String]) -> String {
 }
 
 ///|
-/// Replace the first occurrence of `old` on the first line containing
-/// `line_contains`; abort when the anchor or token is missing.
 fn ca_cli_replace_in_line(
   markdown : String,
   line_contains : String,
@@ -828,7 +762,6 @@ fn ca_cli_update_flags(args : Array[String]) -> @cli.UpdateFlags {
 }
 
 ///|
-/// Rewrite the state prompt token to an arbitrary historical token.
 fn ca_cli_rewrite_state_token(state_text : String, token : String) -> String {
   let current = @session.workspace_state_prompt_version
   let old = "\"prompt_version\":\"" + current + "\""
@@ -846,7 +779,6 @@ fn ca_cli_rewrite_state_token(state_text : String, token : String) -> String {
 }
 
 ///|
-/// Rewrite the state prompt token to the retired page-json@1 token.
 fn ca_cli_retire_state_token(state_text : String) -> String {
   ca_cli_rewrite_state_token(state_text, "page-json@1")
 }
@@ -877,9 +809,6 @@ fn[G : @spi.GitAccess, M, E] ca_cli_run_validate(
 }
 
 ///|
-/// Replace the acceptance page with an audit-only tamper and assert that both
-/// strict and plain validate exit 6 with `error: citation: <page>: <code>`,
-/// while links / references / contract / mermaid / frontmatter keep passing.
 fn[G : @spi.GitAccess, M, E] ca_cli_expect_citation_failure(
   files : Array[(String, String)],
   fs : @cli.FakeFileSystem,
@@ -958,17 +887,12 @@ fn[G : @spi.GitAccess, M, E] ca_cli_expect_citation_failure(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Wave 2b tests: audit-only tampering, json-only CLI, retired state gate
-// ---------------------------------------------------------------------------
-
 ///|
 test "citation acceptance CLI: audit-only tampering fails strict and plain validate with exit 6" {
   let rfs = @cli.real_file_system()
   let (files, _gen_model, session, fs, _io) = ca_cli_generate_default(rfs)
   let original = ca_cli_page_text(files)
   let claim_prefix = CA_CLI_CLAIM_PREFIX
-  // (1) only the label line range is wrong; the href stays the allowlisted #L12-L18.
   let label_mismatch = ca_cli_replace_in_line(
     original,
     claim_prefix,
@@ -979,7 +903,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, label_mismatch, "citation_mismatch", "label-line-mismatch",
   )
-  // (2) the label loses its line range while the href keeps #L12-L18.
   let label_no_range = ca_cli_replace_in_line(
     original,
     claim_prefix,
@@ -990,7 +913,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, label_no_range, "citation_line_missing", "label-no-range",
   )
-  // (3) the claim inline citation is removed; header/section/other citations stay.
   let claim_removed = ca_cli_replace_in_line(
     original,
     claim_prefix,
@@ -1001,7 +923,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, claim_removed, "citation_missing", "claim-citation-removed",
   )
-  // (4) every citation link is removed from the page.
   let all_removed = ca_cli_strip_citation_links(original)
   assert_true(
     all_removed != original && !all_removed.contains("](../../"),
@@ -1010,7 +931,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, all_removed, "citation_missing", "all-citations-removed",
   )
-  // (5) a bare evidence id leaks into prose (non-fenced, non-link).
   let leak_anchor = "并重新运行完整门禁。"
   assert_true(
     original.contains(leak_anchor),
@@ -1024,8 +944,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, leaked, "citation_id_leaked", "bare-evidence-id",
   )
-  // (6) forged citation to evidence offered in the pool but never cited by the
-  // page IR; the href is allowlisted so links keep passing.
   let forged = original.replace_all(
     old=leak_anchor,
     new=leak_anchor + "[src/ledger.mbt:L1-L11](../../src/ledger.mbt#L1-L11)",
@@ -1034,7 +952,6 @@ test "citation acceptance CLI: audit-only tampering fails strict and plain valid
   ca_cli_expect_citation_failure(
     files, fs, session, forged, "citation_mismatch", "forged-pool-citation",
   )
-  // Restoring the clean page makes strict validate pass again.
   ca_cli_replace_file(files, "wiki/overview/overview.md", original)
   let (code, out, err) = ca_cli_run_validate(fs, session, [
     "mw", "validate", ".", "--out", "wiki", "--strict",
@@ -1059,9 +976,6 @@ test "citation acceptance CLI: --output-format markdown is refused with exit 2 b
   let body = ca_cli_trim_end(
     ca_cli_read(rfs, CA_CLI_BASE + "replay/overview.json"),
   )
-  // The flag value still parses lexically (ca_cli_generate_flags aborts on a
-  // parse error); the persist runner refuses it before any model call/artifact.
-  // generate
   let (gen_session, gen_model) = ca_cli_session(rfs, body)
   let (gfs, gfiles, _gdirs) = @cli.fake_file_system()
   let (gio, _gout, gerr) = @cli.capturing_stdio()
@@ -1107,7 +1021,6 @@ test "citation acceptance CLI: --output-format markdown is refused with exit 2 b
     msg=ca_cli_dump(gerr),
   )
   gen_session.close()
-  // update
   let (upd_session, upd_model) = ca_cli_session(rfs, body)
   let (ufs, ufiles, _udirs) = @cli.fake_file_system()
   let (uio, _uout, uerr) = @cli.capturing_stdio()
@@ -1177,7 +1090,6 @@ test "citation acceptance CLI: old-protocol state auto-regenerates all pages on 
     ".moonwiki/state.json",
     ca_cli_retire_state_token(state0),
   )
-  // update over the retired state without manual edits: warn + regenerate all pages.
   let (upd_session, upd_model) = ca_cli_session(rfs, body)
   let (uio, uout, uerr) = @cli.capturing_stdio()
   let upd = @cli.run_update_persist_fake(
@@ -1230,7 +1142,6 @@ test "citation acceptance CLI: old-protocol state auto-regenerates all pages on 
     msg="retired token is gone from state: " + state1,
   )
   upd_session.close()
-  // generate over a retired state without manual edits: warn + regenerate.
   ca_cli_replace_file(
     files,
     ".moonwiki/state.json",
@@ -1303,7 +1214,6 @@ test "citation acceptance CLI: old-protocol manual edit requires --force on upda
   )
   let manual = "# Hand edited\n\nMy own review notes for the Ledger demo.\n"
   ca_cli_replace_file(files, "wiki/overview/overview.md", manual)
-  // Without --force: exit 2 before any model call; manual edit and old state stay.
   let (blocked_session, blocked_model) = ca_cli_session(rfs, body)
   let (bio, _bout, berr) = @cli.capturing_stdio()
   let blocked = @cli.run_update_persist_fake(
@@ -1350,7 +1260,6 @@ test "citation acceptance CLI: old-protocol manual edit requires --force on upda
     msg="state is not rewritten on refusal: " + state_blocked,
   )
   blocked_session.close()
-  // With --force: exit 0, page regenerated, manual edit overwritten, new token.
   let (forced_session, forced_model) = ca_cli_session(rfs, body)
   let (fio, fout, ferr) = @cli.capturing_stdio()
   let forced = @cli.run_update_persist_fake(
@@ -1401,10 +1310,6 @@ test "citation acceptance CLI: old-protocol manual edit requires --force on upda
 
 ///|
 test "citation acceptance CLI: pre-C2 combined protocol state upgrades and gates manual edits" {
-  // ADR-013/ADR-014: the previous combined token
-  // `page-json@1+citation-render@1` is treated exactly like any other retired
-  // protocol token (auto-regenerate without manual edits; exit 2 with manual
-  // edits unless --force).
   let rfs = @cli.real_file_system()
   let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
   let body = ca_cli_trim_end(
@@ -1426,7 +1331,6 @@ test "citation acceptance CLI: pre-C2 combined protocol state upgrades and gates
     ".moonwiki/state.json",
     ca_cli_rewrite_state_token(state0, old_token),
   )
-  // Without manual edits: warning + full regeneration under the new token.
   let (upd_session, upd_model) = ca_cli_session(rfs, body)
   let (uio, _uout, uerr) = @cli.capturing_stdio()
   let upd = @cli.run_update_persist_fake(
@@ -1470,7 +1374,6 @@ test "citation acceptance CLI: pre-C2 combined protocol state upgrades and gates
     msg="state upgraded to the new token: " + state1,
   )
   upd_session.close()
-  // Manual edit under the retired token: exit 2 without --force, no model call.
   let (files2, _gen_model2, gen_session2, fs2, _gen_io2) = ca_cli_generate_default(
     rfs,
   )
@@ -1546,7 +1449,6 @@ test "citation acceptance CLI: pre-C2 combined protocol state upgrades and gates
     msg="forced run records the new token: " + state_forced,
   )
   forced_session.close()
-  // generate over the pre-C2 combined token without manual edits: warn + regenerate.
   ca_cli_replace_file(
     files2,
     ".moonwiki/state.json",
@@ -1617,7 +1519,6 @@ test "citation acceptance CLI: old-protocol manual edit gates generate too" {
   )
   let manual = "# Hand edited\n\nMy own review notes for the Ledger demo.\n"
   ca_cli_replace_file(files, "wiki/overview/overview.md", manual)
-  // generate without --force is refused before any model call or write.
   let (blocked_session, blocked_model) = ca_cli_session(rfs, body)
   let (bio, _bout, berr) = @cli.capturing_stdio()
   let blocked = @cli.run_generate_persist_fake(
@@ -1655,7 +1556,6 @@ test "citation acceptance CLI: old-protocol manual edit gates generate too" {
     msg="manual edit is untouched on generate refusal",
   )
   blocked_session.close()
-  // generate --force regenerates everything under the new protocol.
   let (forced_session, forced_model) = ca_cli_session(rfs, body)
   let (fio, _fout, ferr) = @cli.capturing_stdio()
   let forced = @cli.run_generate_persist_fake(

@@ -1,8 +1,3 @@
-// ADR-019 C0 end-to-end CLI regression: a real temporary directory containing
-// 24 unknown-extension `.txt` files (plus mixed extensions) must rebuild a
-// complete index (`partial=false`, files_indexed == files_eligible) whose
-// chunks carry the deterministic `text` language instead of being skipped.
-
 ///|
 test "C0 cli index rebuild includes unknown-extension txt files as text" {
   let rfs = @cli.real_file_system()

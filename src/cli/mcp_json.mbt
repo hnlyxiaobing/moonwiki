@@ -1,12 +1,4 @@
-// Minimal strict JSON reader/writer for the MCP stdio protocol (ADR-065).
-//
-// cli may only depend on api:session + api:spi (plus the stdlib env/encoding
-// packages), so this package keeps its own RFC 8259 reader instead of importing
-// core. Object key order is preserved and duplicate keys are rejected; numbers
-// keep their raw source token so JSON-RPC request ids echo byte-identically.
-
 ///|
-/// A parsed JSON value.
 priv enum McpJson {
   JNull
   JBool(Bool)
@@ -17,14 +9,12 @@ priv enum McpJson {
 }
 
 ///|
-/// Cursor over the raw input text (offsets are UTF-16 code units).
 priv struct McpJsonParser {
   text : String
   mut pos : Int32
 }
 
 ///|
-/// Current code unit, or None at end of input.
 fn McpJsonParser::peek(self : McpJsonParser) -> Int32? {
   if self.pos < self.text.length() {
     Some(self.text.at(self.pos).to_int())
@@ -34,13 +24,11 @@ fn McpJsonParser::peek(self : McpJsonParser) -> Int32? {
 }
 
 ///|
-/// Format a syntax diagnostic with the current offset.
 fn McpJsonParser::syntax(self : McpJsonParser, detail : String) -> String {
   detail + " at offset " + self.pos.to_string()
 }
 
 ///|
-/// Skip JSON whitespace.
 fn McpJsonParser::skip_whitespace(self : McpJsonParser) -> Unit {
   let mut running = true
   while running {
@@ -57,13 +45,11 @@ fn McpJsonParser::skip_whitespace(self : McpJsonParser) -> Unit {
 }
 
 ///|
-/// True when code is an ASCII decimal digit.
 fn mcp_is_digit_code(code : Int32) -> Bool {
   code >= 48 && code <= 57
 }
 
 ///|
-/// Value of one ASCII hex digit, or -1.
 fn mcp_hex_value(code : Int32) -> Int32 {
   if code >= 48 && code <= 57 {
     code - 48
@@ -77,12 +63,9 @@ fn mcp_hex_value(code : Int32) -> Int32 {
 }
 
 ///|
-/// Maximum container nesting depth accepted by the reader (bounds recursion on
-/// adversarial input; the protocol shape is shallow).
 let mcp_json_max_depth : Int32 = 64
 
 ///|
-/// Parse one JSON value at the cursor.
 fn McpJsonParser::parse_value(
   self : McpJsonParser,
   depth : Int32,
@@ -114,7 +97,6 @@ fn McpJsonParser::parse_value(
 }
 
 ///|
-/// Parse a JSON literal keyword and advance past it.
 fn McpJsonParser::parse_literal(
   self : McpJsonParser,
   word : String,
@@ -133,7 +115,6 @@ fn McpJsonParser::parse_literal(
 }
 
 ///|
-/// Parse a JSON number and keep its exact source token.
 fn McpJsonParser::parse_number(self : McpJsonParser) -> Result[McpJson, String] {
   let start = self.pos
   match self.peek() {
@@ -199,7 +180,6 @@ fn McpJsonParser::parse_number(self : McpJsonParser) -> Result[McpJson, String] 
 }
 
 ///|
-/// Parse a JSON string, decoding the standard escape sequences.
 fn McpJsonParser::parse_string(self : McpJsonParser) -> Result[String, String] {
   self.pos = self.pos + 1
   let mut out = ""
@@ -234,7 +214,6 @@ fn McpJsonParser::parse_string(self : McpJsonParser) -> Result[String, String] {
 }
 
 ///|
-/// Decode one escape sequence; the cursor is just past the backslash.
 fn McpJsonParser::parse_escape(self : McpJsonParser) -> Result[String, String] {
   match self.peek() {
     None => Err(self.syntax("unterminated escape"))
@@ -266,7 +245,6 @@ fn McpJsonParser::parse_escape(self : McpJsonParser) -> Result[String, String] {
 }
 
 ///|
-/// Decode a `\uXXXX` escape (including a surrogate pair) into one character.
 fn McpJsonParser::parse_unicode_escape(
   self : McpJsonParser,
 ) -> Result[String, String] {
@@ -305,7 +283,6 @@ fn McpJsonParser::parse_unicode_escape(
 }
 
 ///|
-/// Read exactly four hex digits as a UTF-16 code unit.
 fn McpJsonParser::parse_hex4(self : McpJsonParser) -> Result[Int32, String] {
   let mut value = 0
   let mut i = 0
@@ -327,7 +304,6 @@ fn McpJsonParser::parse_hex4(self : McpJsonParser) -> Result[Int32, String] {
 }
 
 ///|
-/// Parse a JSON array.
 fn McpJsonParser::parse_array(
   self : McpJsonParser,
   depth : Int32,
@@ -374,7 +350,6 @@ fn McpJsonParser::parse_array(
 }
 
 ///|
-/// Parse a JSON object, rejecting duplicate keys.
 fn McpJsonParser::parse_object(
   self : McpJsonParser,
   depth : Int32,
@@ -447,7 +422,6 @@ fn McpJsonParser::parse_object(
 }
 
 ///|
-/// Parse one complete JSON document; trailing non-whitespace is rejected.
 fn parse_mcp_json(text : String) -> Result[McpJson, String] {
   let parser = McpJsonParser::{ text, pos: 0, }
   parser.skip_whitespace()
@@ -463,8 +437,6 @@ fn parse_mcp_json(text : String) -> Result[McpJson, String] {
 }
 
 ///|
-/// Look up one object field (`None` when absent or when the value is not an
-/// object).
 fn mcp_obj_get(value : McpJson, key : String) -> McpJson? {
   match value {
     JObject(fields) => {
@@ -480,8 +452,6 @@ fn mcp_obj_get(value : McpJson, key : String) -> McpJson? {
 }
 
 ///|
-/// Serialize a parsed JSON value back to compact JSON (numbers keep their raw
-/// token, strings are re-escaped canonically, field order is preserved).
 fn mcp_json_encode(value : McpJson) -> String {
   match value {
     JNull => "null"
@@ -511,8 +481,6 @@ fn mcp_json_encode(value : McpJson) -> String {
 }
 
 ///|
-/// Parse a non-negative Int32 from a JSON number token (`1`, `42`); fractions,
-/// exponents, signs and overflow are rejected.
 fn mcp_json_uint(value : McpJson) -> Int32? {
   match value {
     JNumber(raw) => {

@@ -1,5 +1,3 @@
-// Blackbox tests for the public `mw mcp` CLI surface and test seam (ADR-065).
-
 ///|
 fn mcpb_mcp_flags(args : Array[String]) -> @cli.McpFlags {
   match @cli.parse_args(args) {

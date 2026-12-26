@@ -1,9 +1,3 @@
-// Whitebox L0/L1 tests for the read-only multi-repository workspace feature
-// (ADR-067): manifest/config validation, cross-member deterministic search,
-// ADR-042 coverage aggregation and MCP workspace mode. All fixtures are
-// in-memory fakes: zero model calls, zero network, zero writes to member
-// artifacts.
-
 ///|
 const WSX_COV_A : String = "{\"schema_version\":1,\"eligible\":10,\"analyzed\":8,\"skipped\":1,\"uncovered\":1,\"indexed\":9,\"documented\":7,\"graph_analyzed\":8,\"eligible_code\":6,\"eligible_supported_code\":5,\"analyzed_ratio_bps\":8000}"
 
@@ -43,9 +37,6 @@ fn wsx_session(
 }
 
 ///|
-/// Add a micro member fixture: source files under `member_root`, a
-/// deterministic exported BM25 index + chunks under `member_root/.moonwiki/index`,
-/// a wiki artifact and an optional coverage.json.
 fn wsx_add_member(
   files : Array[(String, String)],
   dirs : Array[String],
@@ -122,9 +113,6 @@ fn wsx_shared_sources() -> Array[(String, String)] {
 }
 
 ///|
-/// Workspace `ws`: alpha + beta have identical indexed sources (equal BM25
-/// scores for tie-break checks); gamma's directory exists but has no index,
-/// no wiki output and no coverage.json (partial/degraded/missing member).
 fn wsx_search_fixture() -> (
   FakeFileSystem,
   Array[(String, String)],
@@ -198,10 +186,6 @@ fn wsx_run_coverage(
   (outcome, out, err)
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
 ///|
 test "wsx parse: workspace search/coverage flags and limit boundaries" {
   let s = wsx_search_flags([
@@ -245,10 +229,6 @@ test "wsx parse: workspace search/coverage flags and limit boundaries" {
   assert_eq(ok_mcp.workspace, Some("ws"))
 }
 
-// ---------------------------------------------------------------------------
-// Workspace search
-// ---------------------------------------------------------------------------
-
 ///|
 test "wsx search aggregates members deterministically with member field, limit and partial warnings" {
   let (fs, files, _dirs) = wsx_search_fixture()
@@ -287,10 +267,8 @@ test "wsx search aggregates members deterministically with member field, limit a
     warnings_text.contains("wiki output not found"),
     msg=warnings_text,
   )
-  // Stderr carries diagnostics for the human channel even in --json mode.
   let err_text = err.join("\n")
   assert_true(err_text.contains("warning: workspace:"), msg=err_text)
-  // hit_details carry member + all single-repo search hit fields.
   let hits = wmcp_arr(obj, "hit_details")
   assert_true(hits.length() > 0, msg="hits exist")
   assert_eq(wmcp_num(obj, "hits"), hits.length().to_string())
@@ -305,7 +283,6 @@ test "wsx search aggregates members deterministically with member field, limit a
     let m = wmcp_str(hit, "member")
     assert_true(m == "alpha" || m == "beta", msg="only indexed members hit")
   }
-  // Equal score/path/start_line tie-break: alpha precedes beta.
   let mut alpha_readme = -1
   let mut beta_readme = -1
   let mut idx = 0
@@ -325,12 +302,10 @@ test "wsx search aggregates members deterministically with member field, limit a
     alpha_readme >= 0 && beta_readme >= 0 && alpha_readme < beta_readme,
     msg="tie-break member id asc: alpha before beta",
   )
-  // Same query twice -> byte-identical stdout and stderr.
   let (outcome2, out2, err2) = wsx_run_search(flags, fs, session)
   assert_eq(exit_code_of(outcome2), 0)
   assert_eq(out2[0], out[0])
   assert_eq(err2.join("\n"), err_text)
-  // Limit truncation.
   let limited = wsx_search_flags([
     "mw", "workspace", "search", "sharedtoken", "--workspace", "ws", "--limit", "1",
     "--json",
@@ -340,7 +315,6 @@ test "wsx search aggregates members deterministically with member field, limit a
   let lobj = wmcp_parse(lout[0])
   assert_eq(wmcp_num(lobj, "limit"), "1")
   assert_eq(wmcp_arr(lobj, "hit_details").length(), 1)
-  // Empty result is success with zero hits.
   let empty_flags = wsx_search_flags([
     "mw", "workspace", "search", "zzzznotfound", "--workspace", "ws", "--json",
   ])
@@ -349,7 +323,6 @@ test "wsx search aggregates members deterministically with member field, limit a
   let eobj = wmcp_parse(eout[0])
   assert_eq(wmcp_num(eobj, "hits"), "0")
   assert_eq(wmcp_arr(eobj, "hit_details").length(), 0)
-  // Human output mentions member and stays on stdout; warnings on stderr.
   let human = wsx_search_flags([
     "mw", "workspace", "search", "sharedtoken", "--workspace", "ws",
   ])
@@ -362,7 +335,6 @@ test "wsx search aggregates members deterministically with member field, limit a
     msg=htext,
   )
   assert_true(herr.join("\n").contains("partial"), msg=herr.join("\n"))
-  // Read-only and zero model: no files/dirs written, no model requests.
   assert_eq(files.length(), snapshot_len)
   assert_eq(model.recorded_count(), 0)
   session.close()
@@ -450,8 +422,6 @@ test "wsx search applies each member's .moonwiki.toml narrowing and reports forb
       "api_key_env = \"TOP_SECRET_ENV\"\n",
     ),
   )
-  // Source files supplied through the session snapshot (config narrowing
-  // bypasses the prebuilt fast path so the exclude glob is evaluated).
   let snapshot_files : Array[(String, String)] = [
     ("README.md", "# Alpha\nvisibletoken\n"),
     ("src/a.mbt", "pub fn visibletoken() -> Int { 1 }\n"),
@@ -489,7 +459,6 @@ test "wsx search applies each member's .moonwiki.toml narrowing and reports forb
     !herr_text.contains("TOP_SECRET_ENV"),
     msg="forbidden values never echoed",
   )
-  // Non-excluded file is still searchable.
   let visible_flags = wsx_search_flags([
     "mw", "workspace", "search", "visibletoken", "--workspace", "we", "--json",
   ])
@@ -529,7 +498,6 @@ test "wsx manifest config validation fails with exit 2 for unsafe or bad manifes
     assert_eq(out.length(), 0)
     assert_true(err.length() > 0, msg="error diagnostic for " + case.0)
   }
-  // Missing manifest directory/file -> exit 2.
   let (fs0, _f0, _d0) = fake_file_system()
   let flags0 = wsx_search_flags([
     "mw", "workspace", "search", "q", "--workspace", "nope", "--json",
@@ -541,7 +509,6 @@ test "wsx manifest config validation fails with exit 2 for unsafe or bad manifes
     err0.join("\n").contains("workspace manifest not found"),
     msg=err0.join("\n"),
   )
-  // Direct manifest file path (--workspace <file>) resolves the parent root.
   let (fs1, files1, dirs1) = fake_file_system()
   files1.push(("wf/custom.toml", "[[member]]\nid = \"alpha\"\npath = \"a\"\n"))
   wsx_add_member(files1, dirs1, "wf/a", wsx_shared_sources(), Some(WSX_COV_A))
@@ -606,15 +573,10 @@ test "wsx manifest unknown and trust keys are ignored with warnings by key only"
     err.join("\n").contains("warning: workspace:"),
     msg="manifest warnings on stderr",
   )
-  // The safe member still aggregates normally.
   let obj = wmcp_parse(text)
   assert_eq(wmcp_num(obj, "eligible"), "10")
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// Workspace coverage
-// ---------------------------------------------------------------------------
 
 ///|
 fn wsx_coverage_fixture() -> (
@@ -647,7 +609,6 @@ fn wsx_coverage_fixture() -> (
     Some(WSX_COV_B),
   )
   dirs.push("wc/repos/gamma")
-  // delta directory intentionally absent.
   (fs, files, dirs)
 }
 
@@ -704,7 +665,6 @@ test "wsx coverage aggregates with ADR-042 denominator, lists missing members an
   assert_eq(wmcp_num(obj, "graph_analyzed_ratio_bps"), "7333")
   assert_eq(wmcp_num(obj, "eligible_code"), "16")
   assert_eq(wmcp_num(obj, "eligible_supported_code"), "14")
-  // 22 / 16 = 13750, never 22 / 14 (supported subset = 15714).
   assert_eq(wmcp_num(obj, "graph_analyzed_code_ratio_bps"), "13750")
   assert_true(
     !text.contains("15714"),
@@ -730,7 +690,6 @@ test "wsx coverage aggregates with ADR-042 denominator, lists missing members an
     err_text.contains("member gamma: coverage.json not found"),
     msg=err_text,
   )
-  // Determinism: second run byte-identical.
   let (io2, out2, err2) = capturing_stdio()
   let outcome2 = run_workspace_coverage(
     wsx_coverage_flags([
@@ -742,7 +701,6 @@ test "wsx coverage aggregates with ADR-042 denominator, lists missing members an
   assert_eq(exit_code_of(outcome2), 0)
   assert_eq(out2[0], out[0])
   assert_eq(err2.join("\n"), err_text)
-  // Human summary.
   let (hio, hout, herr) = capturing_stdio()
   let ho = run_workspace_coverage(
     wsx_coverage_flags(["mw", "workspace", "coverage", "--workspace", "wc"]),
@@ -755,7 +713,6 @@ test "wsx coverage aggregates with ADR-042 denominator, lists missing members an
   assert_true(htext.contains("missing_members: delta, gamma"), msg=htext)
   assert_true(htext.contains("graph_analyzed_code_ratio_bps: 13750"), msg=htext)
   assert_true(herr.join("\n").contains("member gamma"), msg=herr.join("\n"))
-  // Read-only.
   assert_eq(counting.writes[0], 0)
   assert_eq(counting.mkdirs[0], 0)
   assert_eq(counting.publishes[0], 0)
@@ -771,7 +728,6 @@ test "wsx coverage omits target code ratio when an included member lacks eligibl
       "wcode/.moonwiki-workspace.toml", "[[member]]\nid = \"a\"\npath = \"a\"\n[[member]]\nid = \"b\"\npath = \"b\"\n",
     ),
   )
-  // a has eligible_code; b lacks it.
   files.push(("wcode/a/wiki/coverage.json", WSX_COV_A))
   files.push(("wcode/b/wiki/coverage.json", WSX_COV_NO_CODE))
   dirs.push("wcode/a")
@@ -830,10 +786,6 @@ test "wsx coverage with no aggregatable members fails exit 2 and lists missing" 
   assert_true(err_text.contains("ghost"), msg=err_text)
 }
 
-// ---------------------------------------------------------------------------
-// MCP workspace mode
-// ---------------------------------------------------------------------------
-
 ///|
 test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/read" {
   let (fs, _files, _dirs) = wsx_search_fixture()
@@ -858,14 +810,12 @@ test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/r
   assert_eq(err.length(), 0)
   assert_eq(out.length(), 6)
   wmcp_assert_all_json(out)
-  // tools/list read schema requires member in workspace mode.
   let tools_obj = wmcp_parse(out[1])
   let list_text = mcp_json_encode(wmcp_get(tools_obj, "result"))
   assert_true(
     list_text.contains("\"member\""),
     msg="read schema mentions member",
   )
-  // Search: hits carry member and match CLI workspace search hit_details.
   let search_resp = wmcp_parse(out[2])
   assert_true(!wmcp_is_error(search_resp), msg="workspace search ok")
   let search_payload = wmcp_parse(wmcp_tool_text(search_resp))
@@ -886,7 +836,6 @@ test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/r
     mcp_json_encode(wmcp_get(cli_obj, "hit_details")),
     mcp_json_encode(wmcp_get(search_payload, "hit_details")),
   )
-  // Coverage: aggregated JSON equals CLI workspace coverage JSON.
   let cov_resp = wmcp_parse(out[3])
   assert_true(!wmcp_is_error(cov_resp), msg="workspace coverage ok")
   let cov_text = wmcp_tool_text(cov_resp)
@@ -901,7 +850,6 @@ test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/r
   )
   assert_eq(exit_code_of(co), 0)
   assert_eq(co_out[0], cov_text)
-  // Read: source and wiki artifact both scoped to member alpha.
   let read_src = wmcp_parse(out[4])
   assert_true(!wmcp_is_error(read_src), msg="member source read ok")
   let src_payload = wmcp_parse(wmcp_tool_text(read_src))
@@ -924,11 +872,8 @@ test "wsx mcp workspace read rejects unknown members, escapes, protected and uni
   let (fs, _files, _dirs) = wsx_search_fixture()
   let (session, _model) = wmcp_session()
   let lines = wmcp_lines([
-    // missing member argument -> JSON-RPC invalid params
     wmcp_call("1", "read", "{\"path\":\"src/a.mbt\"}"),
-    // unknown member -> tool error
     wmcp_call("2", "read", "{\"member\":\"nope\",\"path\":\"src/a.mbt\"}"),
-    // traversal / absolute / protected paths rejected
     wmcp_call(
       "3", "read", "{\"member\":\"alpha\",\"path\":\"../beta/README.md\"}",
     ),
@@ -937,11 +882,9 @@ test "wsx mcp workspace read rejects unknown members, escapes, protected and uni
       "5", "read", "{\"member\":\"alpha\",\"path\":\".moonwiki/state.json\"}",
     ),
     wmcp_call("6", "read", "{\"member\":\"alpha\",\"path\":\".git/config\"}"),
-    // path exists in beta only, not in alpha's index whitelist
     wmcp_call(
       "7", "read", "{\"member\":\"alpha\",\"path\":\"src/betaonly.mbt\"}",
     ),
-    // wrong member id type / empty member -> invalid params
     wmcp_call("8", "read", "{\"member\":\"\",\"path\":\"README.md\"}"),
     wmcp_call("9", "read", "{\"member\":123,\"path\":\"README.md\"}"),
   ])
@@ -955,7 +898,6 @@ test "wsx mcp workspace read rejects unknown members, escapes, protected and uni
   assert_eq(err.length(), 0)
   assert_eq(out.length(), 9)
   wmcp_assert_all_json(out)
-  // 1: JSON-RPC invalid params, not a tool result.
   let r1 = wmcp_parse(out[0])
   assert_true(wmcp_has(r1, "error"), msg="missing member is invalid params")
   assert_eq(wmcp_error_code(r1), -32602)
@@ -963,7 +905,6 @@ test "wsx mcp workspace read rejects unknown members, escapes, protected and uni
     wmcp_error_message(r1).contains("'member'"),
     msg=wmcp_error_message(r1),
   )
-  // 2-7: tool errors (isError), no JSON-RPC error.
   for idx in 1..<7 {
     let r = wmcp_parse(out[idx])
     assert_true(wmcp_is_error(r), msg="rejected read idx " + idx.to_string())
@@ -973,7 +914,6 @@ test "wsx mcp workspace read rejects unknown members, escapes, protected and uni
       msg=wmcp_tool_text(r),
     )
   }
-  // 8-9: empty/non-string member -> invalid params.
   for idx in 7..<9 {
     let r = wmcp_parse(out[idx])
     assert_true(
@@ -1009,7 +949,6 @@ test "wsx mcp workspace coverage isError when no member is aggregatable and inva
     wmcp_tool_text(r).contains("no workspace member coverage artifacts"),
     msg=wmcp_tool_text(r),
   )
-  // Invalid workspace manifest at startup -> exit 2 ArgError, no protocol output.
   let (fs2, files2, _dirs2) = fake_file_system()
   files2.push(
     (
@@ -1025,7 +964,6 @@ test "wsx mcp workspace coverage isError when no member is aggregatable and inva
   assert_eq(exit_code_of(o2), 2)
   assert_eq(out2.length(), 0)
   assert_true(err2.length() > 0, msg="manifest error on stderr")
-  // Single-repo MCP read still rejects the extra member argument.
   let (fs3, _files3, _dirs3) = fake_file_system()
   let (o3, out3, err3) = wmcp_serve(
     default_mcp_config(),

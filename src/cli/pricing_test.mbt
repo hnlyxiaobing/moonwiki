@@ -1,7 +1,3 @@
-// L0 tests for the user-maintained price table commands (task-7,
-// product-spec §6.5 / §10.2). Blackbox: @cli.* + the in-memory FakeFileSystem;
-// no network, no model, no real disk.
-
 ///|
 fn pt_table_of(load : @cli.PricingLoad) -> @session.PricingTable {
   match load.table {
@@ -86,7 +82,6 @@ test "incomplete / invalid price rows are dropped with warnings" {
     msg="invalid amount row dropped",
   )
   assert_true(load2.warnings.length() >= 1, msg="invalid amount warns")
-  // Unknown keys are reported but never fail the whole table.
   let unknown_key = "[models.\"m\"]\ninput_usd_per_million = 1\noutput_usd_per_million = 1\ncolor = \"red\"\n"
   let load3 = @cli.parse_pricing_toml("p", unknown_key)
   assert_true(load3.warnings.length() >= 1, msg="unknown key warns")
@@ -145,7 +140,6 @@ test "config pricing init scaffolds the table and is idempotent" {
     any_contains(out, "initialized user price table"),
     msg="init stdout",
   )
-  // Second init never overwrites and says so explicitly.
   let (io2, out2, _err2) = @cli.capturing_stdio()
   let second = @cli.run_config_pricing_fake(
     must_config(["mw", "config", "pricing", "init"]),
@@ -175,7 +169,6 @@ test "config pricing set writes, replaces and keeps the table usable" {
     fs,
     io,
   )
-  // Add a new model.
   let (io1, out1, _e1) = @cli.capturing_stdio()
   let set1 = @cli.run_config_pricing_fake(
     must_config(["mw", "config", "pricing", "set", "model-a", "0.15", "0.60"]),
@@ -192,7 +185,6 @@ test "config pricing set writes, replaces and keeps the table usable" {
     pt_micros_of(pt_table_of(load1), "model-a") == 150_000L,
     msg="price persisted exactly",
   )
-  // Replace the same model: exactly one row remains.
   let (io2, _out2, _e2) = @cli.capturing_stdio()
   let set2 = @cli.run_config_pricing_fake(
     must_config(["mw", "config", "pricing", "set", "model-a", "1", "2"]),
@@ -210,7 +202,6 @@ test "config pricing set writes, replaces and keeps the table usable" {
     pt_micros_of(table2, "model-a") == 1_000_000L,
     msg="replaced value persisted",
   )
-  // Add a second model; list shows both.
   let (io3, _out3, _e3) = @cli.capturing_stdio()
   let _ = @cli.run_config_pricing_fake(
     must_config(["mw", "config", "pricing", "set", "model-b", "0.5", "0.5"]),
@@ -243,8 +234,6 @@ test "config pricing set refuses invalid prices / model names (exit 2)" {
     ["mw", "config", "pricing", "set", "m", "1.1234567", "1"],
     ["mw", "config", "pricing", "set", "m", "1e3", "1"],
   ]
-  // A negative amount starts with '-' and is a lexical arg error (exit 2) at
-  // the parser, so it can never reach the price parser.
   match @cli.parse_args(["mw", "config", "pricing", "set", "m", "-1", "1"]) {
     Err(_) => ()
     Ok(_) => abort("negative price is a lexical arg error")
@@ -257,7 +246,6 @@ test "config pricing set refuses invalid prices / model names (exit 2)" {
       msg="invalid pricing set -> exit 2: " + args[5],
     )
   }
-  // Parsing rejects a set without the three positionals.
   match @cli.parse_args(["mw", "config", "pricing", "set", "m", "1"]) {
     Err(_) => ()
     Ok(_) => abort("pricing set without output price must be a parse error")
@@ -282,7 +270,6 @@ test "config pricing list without a table is an actionable error (exit 2)" {
     pc_err_contains(err, "pricing init"),
     msg="error points at config pricing init",
   )
-  // run_config dispatches the pricing action the same way.
   let (io2, _out2, _err2) = @cli.capturing_stdio()
   let via_config = @cli.run_config_fake(
     must_config(["mw", "config", "pricing", "list"]),

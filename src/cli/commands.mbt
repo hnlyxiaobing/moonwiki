@@ -1,17 +1,4 @@
-// Command execution: translate a parsed Command into a Session facade call and
-// a classified CliOutcome. This layer owns NO business rules -- it only builds
-// DTOs from parsed flags (through the @session re-export wall), drives the
-// Session facade, and formats human-readable output. Exit-code translation is
-// delegated to exit_codes.mbt (the sole owner of that mapping).
-
 ///|
-/// Output sink abstraction so the command runner is testable: main wires the
-/// real stdout/stderr, tests capture into arrays. In --json mode (M2) `out`
-/// carries ONLY NDJSON lines; `err` carries every diagnostic; `status` carries
-/// the human progress milestone lines (plan §2.3: a third channel so progress
-/// lines can never pollute the "stderr carries only warnings/errors" AC
-/// assertions). In production `err` and `status` both go to stderr with
-/// different semantics; tests capture them separately.
 pub struct Stdio {
   out : (String) -> Unit
   err : (String) -> Unit
@@ -34,15 +21,9 @@ fn Stdio::status(self : Stdio, s : String) -> Unit {
 }
 
 ///|
-/// Flush libc stdout (native stub). `println` is block-buffered when stdout is
-/// a pipe or file; flushing after each line keeps `--json` NDJSON progress
-/// events streaming to consumers such as the VS Code client.
 extern "c" fn mw_cli_flush_stdout() -> Unit = "moonwiki_cli_flush_stdout"
 
 ///|
-/// Build a `Stdio` whose `out` writer flushes after every line. Tests inject a
-/// recording flush so the per-line flush wiring is covered without touching the
-/// process stdout.
 pub fn stdio_with_flush(
   out : (String) -> Unit,
   err : (String) -> Unit,
@@ -70,12 +51,6 @@ pub fn real_stdio() -> Stdio {
 }
 
 ///|
-/// Capture sink for L0 tests: returns the Stdio plus the two backing arrays so
-/// tests can read what was written. (Blackbox tests of an executable package
-/// cannot construct Stdio / flags directly, so these builders expose them.)
-/// The human progress status lines are swallowed here so the historical AC
-/// assertions ("stderr carries exactly one warning") stay intact; tests of the
-/// status channel itself use [capturing_stdio_with_status].
 pub fn capturing_stdio() -> (Stdio, Array[String], Array[String]) {
   let out : Array[String] = []
   let err : Array[String] = []
@@ -88,9 +63,6 @@ pub fn capturing_stdio() -> (Stdio, Array[String], Array[String]) {
 }
 
 ///|
-/// Capture sink with an independent status channel (plan SF-01): tests of the
-/// human progress renderer assert `status` separately from `err`, so a
-/// progress line can never be mistaken for a warning.
 pub fn capturing_stdio_with_status() -> (
   Stdio,
   Array[String],
@@ -109,8 +81,6 @@ pub fn capturing_stdio_with_status() -> (
 }
 
 ///|
-/// Offline-safe generate flags: dry-run (no file writes, no model call) against
-/// a local source. Used by L0 e2e tests.
 pub fn dry_generate_flags(source : String) -> GenerateFlags {
   GenerateFlags::{
     source: Some(source),
@@ -185,13 +155,11 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
 }
 
 ///|
-/// Generate flags with no source -- triggers the arg-error path (exit 2).
 pub fn no_source_generate_flags() -> GenerateFlags {
   GenerateFlags::{ ..dry_generate_flags("/tmp/repo"), source: None, }
 }
 
 ///|
-/// Offline-safe update flags (dry-run).
 pub fn dry_update_flags(source : String) -> UpdateFlags {
   UpdateFlags::{
     source: Some(source),
@@ -262,11 +230,6 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
 const CLI_VERSION : String = "0.3.0"
 
 ///|
-/// Deterministic `generated_at` placeholder for every artifact this build
-/// renders. The product does not read a clock (reproducible bytes are a v0.1
-/// requirement); `report.json` therefore records this fixed value instead of a
-/// real timestamp. Documented as a known deviation in the README and
-/// `docs/project-status.md`.
 const DETERMINISTIC_GENERATED_AT : String = "1970-01-01T00:00:00Z"
 
 ///|
@@ -281,9 +244,6 @@ fn make_control() -> @session.RunControl[
 }
 
 ///|
-/// Public test builder for the default (non-json) progress control. Blackbox
-/// tests of the executable package cannot construct RunControl directly, so
-/// they obtain one through this builder.
 pub fn default_control() -> @session.RunControl[
   @spi.RecordingProgressSink,
   @spi.FakeCancellationToken,
@@ -300,7 +260,6 @@ fn is_remote(root : String) -> Bool {
 }
 
 ///|
-/// `Some(value)` for a non-empty flag value, `None` otherwise.
 fn non_empty(value : String) -> String? {
   if value.length() == 0 {
     None
@@ -318,9 +277,6 @@ fn build_source(
 }
 
 ///|
-/// Build the `Source` value object, applying the `--branch` / `--tag` /
-/// `--commit` selectors to a remote source. A local directory ignores those
-/// selectors (the worktree is the snapshot; the git adapter resolves it).
 fn build_source_spec(
   root : String,
   subdir : String,
@@ -354,20 +310,11 @@ fn build_source_spec(
 }
 
 ///|
-/// Default inventory policy (product-spec §6.5 defaults: 50 000 files, 1 GiB).
-/// Zero-model commands (index / search / validate) use the built-in defaults:
-/// the repository config may narrow them only for the generation commands, and
-/// the narrowing is applied through the generate flags (see below).
 fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
   build_policy_value([], [], 50000, 1_073_741_824)
 }
 
 ///|
-/// Inventory policy for read-only commands (validate/search/index rebuild):
-/// load the untrusted repository `.moonwiki.toml` through the injected file
-/// system and apply its trust-filtered narrowing (include/exclude, semantic
-/// filters, max files/bytes), exactly like generate/update. The repository may
-/// only narrow the built-in defaults; CLI work is zero-model.
 fn[FS : FileSystem] build_repo_inventory_policy(
   fs : FS,
   io : Stdio,
@@ -394,24 +341,15 @@ fn cli_push_unique(items : Array[String], value : String) -> Unit {
 }
 
 ///|
-/// Inventory policy for a generate/update run: the trust-filtered, clamped
-/// repository-config narrowing is applied on top of the built-in defaults
-/// (architecture §9.1: a repository may narrow, never widen).
 fn build_generate_inventory_policy(
   f : GenerateFlags,
 ) -> Result[@spi.InventoryPolicy, CliOutcome] {
   let max_files = if f.cfg_max_files > 0 { f.cfg_max_files } else { 50000 }
-  // The frozen @spi.InventoryPolicy carries Int32 byte limits; the resolved
-  // value was already clamped to the built-in 1 GiB default, so it fits.
   let max_bytes = if f.cfg_max_size_bytes > 0 {
     f.cfg_max_size_bytes
   } else {
     1_073_741_824
   }
-  // CLI `--include` / `--exclude` are trusted explicit values (architecture
-  // §9.1): they may widen the default include set, unlike repository config.
-  // ADR-014 P-27: repository-config semantic filter globs already flow into
-  // `cfg_exclude` from the apply step; merging is deduplicated in stable order.
   let includes : Array[String] = []
   for pattern in f.cfg_include {
     cli_push_unique(includes, pattern)
@@ -430,8 +368,6 @@ fn build_generate_inventory_policy(
 }
 
 ///|
-/// Test-only: expose the effective inventory policy built from generate flags
-/// (the real production policy construction, ADR-014 P-27 assertions).
 pub fn build_generate_inventory_policy_fake(
   f : GenerateFlags,
 ) -> Result[@spi.InventoryPolicy, CliOutcome] {
@@ -439,8 +375,6 @@ pub fn build_generate_inventory_policy_fake(
 }
 
 ///|
-/// Test-only: expose the effective inventory policy built from update flags
-/// (update shares the generate policy construction).
 pub fn build_update_inventory_policy_fake(
   f : UpdateFlags,
 ) -> Result[@spi.InventoryPolicy, CliOutcome] {
@@ -448,7 +382,6 @@ pub fn build_update_inventory_policy_fake(
 }
 
 ///|
-/// Build an InventoryPolicy value and map its error into the CLI outcome.
 fn build_policy_value(
   include_globs : Array[String],
   exclude_globs : Array[String],
@@ -471,8 +404,6 @@ fn build_policy_value(
 
 ///|
 fn resolve_model(flag : String) -> String {
-  // No implicit default model (product-spec 搂10.1): an absent --model stays
-  // empty and is rejected only when a real model call is about to be made.
   flag
 }
 
@@ -486,7 +417,6 @@ fn resolve_provider(flag : String) -> String {
 }
 
 ///|
-/// Parse a decimal Int64 (no sign); Err on empty / non-digit.
 fn parse_int64(s : String) -> Result[Int64, String] {
   if s.length() == 0 {
     return Err("expected an integer")
@@ -502,7 +432,6 @@ fn parse_int64(s : String) -> Result[Int64, String] {
 }
 
 ///|
-/// Parse a non-negative USD amount into integer cents (`3.5` -> 350).
 fn parse_usd_cents(s : String) -> Result[Int64, String] {
   if s.length() == 0 {
     return Err("expected a USD amount")
@@ -554,8 +483,6 @@ fn build_generate_options(
 }
 
 ///|
-/// Parse a repository-config coverage ratio ("0.9", "1") into a Double in
-/// [0, 1]; invalid or absent values fall back to the documented default.
 fn parse_coverage_ratio(raw : String?, fallback : Double) -> Double {
   match raw {
     None => fallback
@@ -598,12 +525,6 @@ fn parse_coverage_ratio(raw : String?, fallback : Double) -> Double {
 }
 
 ///|
-/// Resolve the ADR-017 source-citation gate threshold in basis points.
-/// An explicit CLI `--min-source-citation-ratio` wins over the repository
-/// `quality.min_source_citation_ratio`; absent defaults to 6000 (60%) and `0`
-/// explicitly disables the gate. Invalid CLI values are argument errors
-/// (exit 2); invalid repository values were already rejected/ignored by the
-/// config layer and fall back to the default.
 fn resolve_min_source_citation_ratio_bps(
   f : GenerateFlags,
 ) -> Result[Int32, String] {
@@ -629,12 +550,6 @@ fn resolve_min_source_citation_ratio_bps(
 }
 
 ///|
-/// Validate and sanitize `--source-base <url>` (ADR-016).
-///
-/// Requires an absolute http/https URL with a non-empty host, no userinfo
-/// credentials (`user:pass@`), no query or fragment (which could carry
-/// tokens), and strips trailing `/`. Diagnostics never echo the raw value so a
-/// credential embedded by mistake cannot leak to stderr/logs.
 fn sanitize_source_base(raw : String) -> Result[String, String] {
   if raw.length() == 0 {
     return Err("invalid --source-base: must be an absolute http(s) URL")
@@ -697,9 +612,6 @@ fn sanitize_source_base(raw : String) -> Result[String, String] {
 }
 
 ///|
-/// Apply the M2 budget / scope / source-link flags on top of the base options.
-/// The primitive flag strings are converted by the api boundary, never here
-/// (the cli must not construct app/core policy values itself).
 fn build_generate_options_for_source(
   f : GenerateFlags,
   run_id : String,
@@ -759,7 +671,6 @@ fn build_generate_options_for_source(
     },
     coverage_warn_below: parse_coverage_ratio(f.cfg_coverage_warn_below, 0.9),
   }
-  // ADR-023 planning mode (default deterministic; llm is opt-in).
   match f.planning {
     "deterministic" | "llm" => ()
     _ =>
@@ -771,7 +682,6 @@ fn build_generate_options_for_source(
     Ok(o) => opts = o
     Err(e) => return Err(SessionFailed(e))
   }
-  // ADR-033 Phase 3 generator mode (default llm keeps every existing path).
   match f.generator {
     "llm" | "hybrid" | "deterministic" => ()
     _ =>
@@ -789,12 +699,6 @@ fn build_generate_options_for_source(
   if f.generator == "deterministic" {
     opts = { ..opts, model_name: "deterministic", provider: "deterministic", }
   }
-  // Hard caps (product-spec §6.2/§6.5/§10.2):
-  //   * --max-tokens is always available and does not depend on a price table;
-  //   * --max-cost requires a user-maintained price table. The table is loaded
-  //     by the assembly layer into the flags (f.price_per_1k); when it is absent
-  //     the cost cap is refused deterministically (exit 2) with an actionable
-  //     "run mw config pricing init" hint instead of being silently ignored.
   let mut max_tokens : Int64 = 0L
   let mut max_cost_cents : Int64 = 0L
   let mut price_per_1k : Double = 0.0
@@ -836,16 +740,10 @@ fn build_generate_options_for_source(
   opts = @session.with_cost_budget(
     opts, max_tokens, max_cost_cents, price_per_1k,
   )
-  // Page-count cap: `--max-pages` wins over `project.max_pages`; "auto" (or no
-  // value) keeps the automatic policy, and core:plan clamps everything to the
-  // 30-page hard cap.
   match requested_max_pages(f) {
     Ok(cap) => opts = @session.with_max_pages(opts, cap)
     Err(message) => return Err(ArgError(message))
   }
-  // Thin-package thresholds (ADR-013): CLI flags win over repository config;
-  // absent/0 keeps the built-in defaults (1 file / 4096 bytes). Out-of-range
-  // values are argument errors (exit 2).
   let thin_max_files = match resolve_thin_max_files(f) {
     Ok(value) => value
     Err(message) => return Err(ArgError(message))
@@ -855,9 +753,6 @@ fn build_generate_options_for_source(
     Err(message) => return Err(ArgError(message))
   }
   opts = @session.with_thin_thresholds(opts, thin_max_files, thin_max_bytes)
-  // Per-page output budget override (ADR-012 §A). 0/absent keeps the
-  // deterministic DocKind+evidence derivation; explicit values must be
-  // positive and at most the documented hard upper bound.
   match f.max_output_tokens {
     Some(raw) =>
       match parse_int64(raw) {
@@ -871,11 +766,9 @@ fn build_generate_options_for_source(
       }
     None => ()
   }
-  // Force include / exclude package filters compose on top of --scope.
   opts = @session.with_package_filters(opts, f.packages, f.exclude_packages)
   match f.scope {
     Some(spec) => {
-      // product-spec §5.6: --scope all needs the explicit large-repo opt-in.
       match @session.scope_all_requires_allow_large(spec, f.allow_large_repo) {
         Some(message) => return Err(ArgError(message))
         None => ()
@@ -887,9 +780,6 @@ fn build_generate_options_for_source(
     }
     None => ()
   }
-  // ADR-016: `--source-base` is an explicit trusted parameter for
-  // `--source-links remote`; a missing base or a non-remote combination fails
-  // before any model call (exit 2).
   let source_base = match f.source_base {
     Some(raw) =>
       match sanitize_source_base(raw) {
@@ -940,9 +830,6 @@ fn build_generate_options_for_source(
 }
 
 ///|
-/// Resolve the requested page cap from `--max-pages` (CLI wins) and
-/// `project.max_pages`. `Ok(0)` means "auto"; an invalid value is an
-/// argument error (exit 2).
 fn requested_max_pages(f : GenerateFlags) -> Result[Int32, String] {
   let raw = match f.max_pages {
     Some(value) => Some(value)
@@ -973,9 +860,6 @@ fn requested_max_pages(f : GenerateFlags) -> Result[Int32, String] {
 }
 
 ///|
-/// Resolve the thin-package max-files threshold (ADR-013): CLI wins over the
-/// repository config; absent keeps `0` (= built-in default 1). Valid range
-/// `0..=8`; anything else is an argument error (exit 2).
 fn resolve_thin_max_files(f : GenerateFlags) -> Result[Int32, String] {
   match f.thin_max_files {
     Some(raw) =>
@@ -1002,9 +886,6 @@ fn resolve_thin_max_files(f : GenerateFlags) -> Result[Int32, String] {
 }
 
 ///|
-/// Resolve the thin-package max-bytes threshold (ADR-013): CLI wins over the
-/// repository config; absent keeps `0` (= built-in default 4096). Valid range
-/// `4096..=65536`; anything else is an argument error (exit 2).
 fn resolve_thin_max_bytes(f : GenerateFlags) -> Result[Int64, String] {
   match f.thin_max_bytes {
     Some(raw) =>
@@ -1031,10 +912,6 @@ fn resolve_thin_max_bytes(f : GenerateFlags) -> Result[Int64, String] {
 }
 
 ///|
-/// Print the deterministic warnings that belong to the entry layer before a
-/// run starts: a clamped page cap. `--scope changed` is no longer degraded to
-/// `auto` (ADR-015): it routes to the real incremental engine and its state
-/// gate reports errors instead of a degradation warning.
 fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
   match requested_max_pages(f) {
     Ok(cap) =>
@@ -1052,16 +929,11 @@ fn warn_page_cap_and_scope(f : GenerateFlags, io : Stdio) -> Unit {
 }
 
 ///|
-/// Print the filtered warnings through the single stderr emitter (plan SF-04:
-/// every terminal path prints each actionable warning exactly once; sensitive
-/// finding lines are InternalOnly and never reach the terminal).
 fn print_warnings(warnings : Array[String], verbose : Bool, io : Stdio) -> Unit {
   emit_warnings(warnings, verbose, io)
 }
 
 ///|
-/// The one-line next-step hint appended to a terminal summary (plan G3).
-/// Empty string when there is nothing actionable to add.
 fn generate_next_hint(
   dry_run : Bool,
   accepted : Int32,
@@ -1083,11 +955,6 @@ fn generate_next_hint(
 }
 
 ///|
-/// Human terminal summary for a generate run. Old stdout keys are preserved
-/// verbatim (scripts parse `key: value`); the additive `elapsed` /
-/// `output` / `next` lines come from the presentation clock only and are
-/// never written into artifacts. Warnings are NOT printed here: the caller
-/// emits them exactly once through [print_warnings].
 fn print_generate_summary(
   report : @session.GenerateReport,
   io : Stdio,
@@ -1128,8 +995,6 @@ fn print_generate_summary(
 }
 
 ///|
-/// Human terminal summary for the legacy update run (same additive rules as
-/// [print_generate_summary]; warnings are emitted by the caller exactly once).
 fn print_update_summary(
   report : @session.UpdateReport,
   io : Stdio,
@@ -1176,14 +1041,6 @@ fn report_outcome(c : CliOutcome, io : Stdio) -> Unit {
 }
 
 ///|
-/// Drive `generate` against an injected session and progress control. Generic
-/// so L0 tests can supply offline fakes AND a capturing progress sink; main
-/// supplies the default session via run_generate_defaulted and either the
-/// default control or a JsonProgressSink for --json.
-///
-/// The optional `clock` measures the wall-time `elapsed` line of the terminal
-/// summary (presentation only, never persisted). Without a clock the summary
-/// keeps the historical shape (no `elapsed` line).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1201,8 +1058,6 @@ pub fn[
     Some(c) => Some((c.now_ms)())
     None => None
   }
-  // Startup feedback (plan G1): the first human status line goes out before
-  // any blocking I/O (this includes the snapshot stage of a dry run).
   let startup_model = resolve_model(f.model)
   let effective_timeout_ms = match effective_generate_timeout_ms(f) {
     Ok(ms) => ms
@@ -1257,9 +1112,6 @@ pub fn[
         requested_max_pages(f) is Ok(0),
         f.dry_run,
       )
-      // Warnings are filtered ONCE here: the terminal and the JSON
-      // run_finished carry the same actionable list; the exit-code
-      // classification above always saw the raw list (red line, plan §10.3).
       let visible = visible_warnings(report.warnings, f.verbose)
       let elapsed_ms : Int64? = match (clock, started_ms) {
         (Some(c), Some(started)) => Some((c.now_ms)() - started)
@@ -1313,8 +1165,6 @@ pub fn[
 }
 
 ///|
-/// [`run_generate_clocked`] without a presentation clock (offline test shape;
-/// the summary omits the `elapsed` line).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1331,10 +1181,6 @@ pub fn[
 }
 
 ///|
-/// Drive `update`. The frozen v2 contract exposes no previous-state loader, so
-/// the baseline snapshot is obtained from a zero-model `rebuild_index` over the
-/// same source; true incremental update from persisted state is a documented
-/// deviation pending a contract addition (report.md).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1445,7 +1291,6 @@ pub fn[
 }
 
 ///|
-/// [`run_update_clocked`] without a presentation clock (offline test shape).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1462,21 +1307,11 @@ pub fn[
 }
 
 ///|
-
-///|
-/// ADR-015: `--scope changed` selects the real incremental engine. The CLI
-/// flags are mapped field-by-field onto `UpdateFlags` (including the
-/// config-resolved fields); `scope` stays `Some("changed")` so the update
-/// persistence path applies its trusted-state gate.
 fn is_generate_scope_changed(f : GenerateFlags) -> Bool {
   f.scope == Some("changed")
 }
 
 ///|
-/// ADR-015 preconditions for routing a generate invocation to incremental.
-/// Incremental artifacts always use the depth-1 `wiki` layout, so a custom
-/// `--out` or `--single-file` cannot be honoured; refuse before any model call
-/// or artifact write with an actionable message.
 fn scope_changed_generate_precheck(
   f : GenerateFlags,
   workspace_root : String?,
@@ -1517,10 +1352,6 @@ fn scope_changed_generate_precheck(
 }
 
 ///|
-/// Convert generate flags to the equivalent update flags (ADR-015 routing).
-/// Every `UpdateFlags` field is mapped; generate-only CLI filters
-/// (`--include`/`--exclude`/`--max-pages`) are folded into the equivalent
-/// config fields so the resulting inventory policy and page cap match.
 fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
   let cfg_include = f.cfg_include.copy()
   for pattern in f.include_globs {
@@ -1673,13 +1504,6 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
   }
 }
 
-// --- main-path helpers: open the default (local, offline) session and run ---
-//
-// The default session's concrete type names platform provider types
-// (GitCliAccess / Recording*Provider) that cli must not import. The type is
-// therefore inferred on a local `let` binding (no top-level return annotation
-// needed); the generic runners close over whatever it resolves to.
-
 ///|
 fn[G, M, E] close_session(session : @session.Session[G, M, E]) -> Unit {
   let _ = session.close()
@@ -1687,15 +1511,11 @@ fn[G, M, E] close_session(session : @session.Session[G, M, E]) -> Unit {
 
 ///|
 pub fn run_generate_defaulted(f : GenerateFlags, io : Stdio) -> Int32 {
-  // Real assembly path (task-10): trusted provider/git settings from flags,
-  // planning + generation + artifact persistence.
   run_generate_cli(f, io)
 }
 
 ///|
 pub fn run_update_defaulted(f : UpdateFlags, io : Stdio) -> Int32 {
-  // Real assembly path: the state-v1 driven incremental update with
-  // transactional artifact materialization (AC-4, task-5).
   run_update_cli(f, io)
 }
 
@@ -1809,16 +1629,7 @@ pub fn print_usage(io : Stdio) -> Unit {
   )
 }
 
-// ===========================================================================
-// --json progress control
-// ===========================================================================
-
 ///|
-/// Build a RunControl that serializes every RunEvent to one NDJSON line on
-/// `out` (stdout in production). The sink writes synchronously so key events
-/// (usage / budget / terminal) can never be silently dropped. Without a clock
-/// the events serialize with `ts: null` (the offline test shape); production
-/// uses [make_json_control_clocked].
 fn make_json_control(
   out : (String) -> Unit,
 ) -> @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken] {
@@ -1829,9 +1640,6 @@ fn make_json_control(
 }
 
 ///|
-/// Production JSON control: every event carries an injected wall-clock
-/// `timestamp_ns` (architecture §5.5 / plan G5) and a defensively monotonic
-/// `seq`.
 fn make_json_control_clocked(
   out : (String) -> Unit,
   clock : RunClock,
@@ -1843,8 +1651,6 @@ fn make_json_control_clocked(
 }
 
 ///|
-/// Test builder: returns a json control plus the array capturing every NDJSON
-/// line written, so L0 tests can assert the --json contract.
 pub fn capturing_json_control() -> (
   @session.RunControl[JsonProgressSink, @spi.FakeCancellationToken],
   Array[String],
@@ -1853,18 +1659,6 @@ pub fn capturing_json_control() -> (
   let out = fn(s : String) { lines.push(s) }
   (make_json_control(out), lines)
 }
-
-// ===========================================================================
-// Test-only entry points
-//
-// An executable package does NOT export its own trait impls to blackbox test
-// targets, so the tests cannot satisfy `FS : FileSystem` with FakeFileSystem
-// or `P : ProgressSink` with JsonProgressSink directly (those impls live in
-// this package). These wrappers live in package source -- where the impls ARE
-// in scope -- take FakeFileSystem concretely and build the json sink
-// internally, then return the captured NDJSON lines. They also keep the
-// impls referenced so `moon check -d` does not flag them as dead code.
-// ===========================================================================
 
 ///|
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_json_capture(
@@ -1923,8 +1717,6 @@ pub fn[G : @spi.GitAccess, M, E] run_validate_fake(
 }
 
 ///|
-/// Test-only: run `search` against the real file system (for example a
-/// non-git local directory workspace). Uses the default control (no model).
 pub fn[G : @spi.GitAccess, M, E] run_search_real(
   f : SearchFlags,
   session : @session.Session[G, M, E],
@@ -1935,10 +1727,6 @@ pub fn[G : @spi.GitAccess, M, E] run_search_real(
 }
 
 ///|
-/// Test-only entry point for the persisting generate runner: an executable
-/// package does not export its `FileSystem` impl to blackbox tests, so the
-/// wrapper lives here (where the impl is in scope) and takes `FakeFileSystem`
-/// concretely with the default progress control (offline, deterministic).
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
@@ -1949,8 +1737,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_fake(
 }
 
 ///|
-/// Test-only entry point for the persisting generate runner with the `--json`
-/// progress sink captured (NDJSON events + the terminal `run_finished` line).
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_capture_fake(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
@@ -1962,9 +1748,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_json_
 }
 
 ///|
-/// Test-only entry point for the incremental update persist runner (same reason
-/// as `run_generate_persist_fake`): blackbox tests cannot name the package's
-/// `FileSystem` impl.
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_fake(
   f : UpdateFlags,
   session : @session.Session[G, M, E],
@@ -1975,8 +1758,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_fake(
 }
 
 ///|
-/// Test-only: the incremental update persist runner against a real workspace
-/// root, through the durable publish transaction.
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_real(
   f : UpdateFlags,
   session : @session.Session[G, M, E],
@@ -1988,8 +1769,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_update_persist_real(
 }
 
 ///|
-/// Test-only entry point for the persisting `index rebuild` runner (same reason
-/// as `run_generate_persist_fake`).
 pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(
   f : IndexFlags,
   session : @session.Session[G, M, E],
@@ -1999,17 +1778,7 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_fake(
   run_rebuild_index_persist(f, session, fs, io, make_control())
 }
 
-// ===========================================================================
-// Test-only durable-publish entry points (task-14)
-//
-// Blackbox tests cannot call the package's `FileSystem` impls, so the real
-// durable-transaction path is exposed through concrete-`RealFileSystem`
-// wrappers; the workspace root is explicit so a test can point the transaction
-// at a temporary directory instead of the repository.
-// ===========================================================================
-
 ///|
-/// Test-only: the real `index rebuild` runner against a workspace root.
 pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_real(
   f : IndexFlags,
   session : @session.Session[G, M, E],
@@ -2028,7 +1797,6 @@ pub fn[G : @spi.GitAccess, M, E] run_rebuild_index_persist_real(
 }
 
 ///|
-/// Test-only: the real `generate` runner against a workspace root.
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_real(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
@@ -2040,8 +1808,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_real(
 }
 
 ///|
-/// Test-only: run the pre-write workspace recovery through the real seam
-/// (the same call `generate` / `index rebuild` / `update` make).
 pub fn recover_workspace_real(root : String, io : Stdio) -> CliOutcome {
   match recover_workspace_seam(real_file_system(), root, io) {
     Ok(_) => Ok
@@ -2050,7 +1816,6 @@ pub fn recover_workspace_real(root : String, io : Stdio) -> CliOutcome {
 }
 
 ///|
-/// Test-only: create a directory through the real file system.
 pub fn real_fs_mkdir_p(fs : RealFileSystem, path : String) -> Bool {
   match FileSystem::mkdir_p(fs, path) {
     Ok(_) => true
@@ -2059,7 +1824,6 @@ pub fn real_fs_mkdir_p(fs : RealFileSystem, path : String) -> Bool {
 }
 
 ///|
-/// Test-only: write a file through the real file system.
 pub fn real_fs_write(
   fs : RealFileSystem,
   path : String,
@@ -2072,14 +1836,11 @@ pub fn real_fs_write(
 }
 
 ///|
-/// Test-only: whether a path exists through the real file system.
 pub fn real_fs_exists(fs : RealFileSystem, path : String) -> Bool {
   FileSystem::exists(fs, path)
 }
 
 ///|
-/// Test-only: read a file through the real file system (`None` when missing or
-/// unreadable).
 pub fn real_fs_read(fs : RealFileSystem, path : String) -> String? {
   match FileSystem::read_file(fs, path) {
     Ok(content) => Some(content)
@@ -2088,7 +1849,6 @@ pub fn real_fs_read(fs : RealFileSystem, path : String) -> String? {
 }
 
 ///|
-/// Test-only: list a directory through the real file system (empty on failure).
 pub fn real_fs_list_dir(fs : RealFileSystem, path : String) -> Array[String] {
   match FileSystem::list_dir(fs, path) {
     Ok(names) => names
@@ -2128,13 +1888,7 @@ pub fn run_doctor_fake(
   run_doctor(f, fs, io)
 }
 
-// ===========================================================================
-// Shared helpers for the M2 commands
-// ===========================================================================
-
 ///|
-/// Resolve a (possibly absent) source flag + subdir into a Source. Absent
-/// source defaults to "." so index/search/validate work against the cwd.
 fn source_of(
   flag : String?,
   subdir : String,
@@ -2147,10 +1901,6 @@ fn source_of(
 }
 
 ///|
-/// Map an entry-layer fs error to a CLI outcome. All map to exit 2: a missing
-/// wiki dir / unreadable page / invalid path is an invocation/input problem
-/// from the CLI's perspective (documented in report.md; IoError could
-/// alternatively be exit 8 but keeping the surface uniform).
 fn fs_error_to_outcome(e : FsError) -> CliOutcome {
   match e {
     NotFound => ArgError("path not found")
@@ -2160,20 +1910,13 @@ fn fs_error_to_outcome(e : FsError) -> CliOutcome {
 }
 
 ///|
-/// Report an fs error to stderr and return its outcome.
 fn fs_fail(e : FsError, io : Stdio) -> CliOutcome {
   let c = fs_error_to_outcome(e)
   report_outcome(c, io)
   c
 }
 
-// ===========================================================================
-// index rebuild
-// ===========================================================================
-
 ///|
-/// Drive `index rebuild` against an injected session + control. Zero model,
-/// zero network (architecture 搂6.3).
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -2241,21 +1984,10 @@ pub fn[
 
 ///|
 pub fn run_rebuild_index_defaulted(f : IndexFlags, io : Stdio) -> Int32 {
-  // Real assembly path (task-10): writes `.moonwiki/index/chunks.jsonl` +
-  // `manifest.json` (AC-6). Zero model calls.
   run_rebuild_index_cli(f, io)
 }
 
-// ===========================================================================
-// search
-// ===========================================================================
-
 ///|
-/// Read the three prebuilt BM25 store files under `<index_dir>/bm25/` through
-/// the injected file system (ADR-020). Any missing or unreadable file is simply
-/// omitted; the caller still passes the resulting list (possibly empty) to the
-/// search use case so it emits the fixed fallback warning and rebuilds from
-/// source. Keys use the `bm25/`-prefixed spelling accepted by the store parser.
 fn[FS : FileSystem] read_prebuilt_index_files(
   fs : FS,
   index_dir : String,
@@ -2272,7 +2004,6 @@ fn[FS : FileSystem] read_prebuilt_index_files(
 }
 
 ///|
-/// Encode a string array as a JSON array literal (CLI presentation helper).
 fn search_json_string_array(items : Array[String]) -> String {
   let mut out = "["
   let mut first = true
@@ -2287,10 +2018,6 @@ fn search_json_string_array(items : Array[String]) -> String {
 }
 
 ///|
-/// Full `search --json` run_finished payload (ADR-020): keeps the existing
-/// summary fields and adds the stable-ordered hit details, `index_source`
-/// (`prebuilt` / `memory`) and `warnings`. The legacy numeric count is emitted
-/// as `hits` (backward compatible) while `hit_details` is the additive array.
 fn search_finished_json_with_details(
   run_id : String,
   query : String,
@@ -2316,9 +2043,6 @@ fn search_finished_json_with_details(
 }
 
 ///|
-/// Serialize the stable-ordered `hit_details` array shared by `mw search
-/// --json` and the MCP `search` tool (ADR-065), so both surfaces emit
-/// byte-identical hit objects.
 fn search_hit_details_json(report : @session.SearchReport) -> String {
   let mut hits_json = "["
   let mut first = true
@@ -2344,9 +2068,6 @@ fn search_hit_details_json(report : @session.SearchReport) -> String {
 }
 
 ///|
-/// Drive `search` against an injected session + file system + control. BM25
-/// over the snapshot's chunk index or the prebuilt store under
-/// `<index_dir>/bm25/`; zero model, zero network.
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -2451,18 +2172,7 @@ pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
   exit_code_of(outcome)
 }
 
-// ===========================================================================
-// validate
-// ===========================================================================
-
 ///|
-/// Look up the PageIr JSON sidecar recorded for a page file, if any.
-
-///|
-/// The recorded page-scope dependency count for a validated page's IR identity
-/// (ADR-013): state `deps` are the exact scoped eligible files (split child =
-/// subdirectory + shared files; split parent = everything except split-out
-/// subdirectories). Returns `None` when no matching state entry exists.
 fn find_page_ir(ir_by_page : Array[(String, String)], name : String) -> String? {
   for pair in ir_by_page {
     if pair.0 == name {
@@ -2473,10 +2183,6 @@ fn find_page_ir(ir_by_page : Array[(String, String)], name : String) -> String? 
 }
 
 ///|
-/// Navigation/aggregate artifacts are not content pages: they carry no
-/// frontmatter and no PageIr sidecar. `validate` still allows links to them,
-/// but page-level reference/frontmatter checks (including `--strict`) apply
-/// only to wiki content pages.
 fn is_validate_auxiliary(name : String, content : String) -> Bool {
   name == "SUMMARY.md" ||
   name == "coverage.md" ||
@@ -2485,8 +2191,6 @@ fn is_validate_auxiliary(name : String, content : String) -> Bool {
 }
 
 ///|
-/// Number of path segments in a relative path (`""` -> 0, `wiki` -> 1,
-/// `wiki/modules/a` -> 3).
 fn validate_path_depth(path : String) -> Int32 {
   let normalized = path.replace_all(old="\\", new="/")
   let mut depth : Int32 = 0
@@ -2501,9 +2205,6 @@ fn validate_path_depth(path : String) -> Int32 {
 }
 
 ///|
-/// Number of directory segments above a relative file path
-/// (`overview/overview.md` -> 1, `modules/packages/a/a.md` -> 3,
-/// `page.md` -> 0).
 fn validate_file_dir_depth(name : String) -> Int32 {
   let mut last = -1
   let mut i = 0
@@ -2521,17 +2222,6 @@ fn validate_file_dir_depth(name : String) -> Int32 {
 }
 
 ///|
-/// Drive `validate` against an injected session + control + file system.
-///
-/// The frozen v2 contract exposes `ValidateOptions` but not the
-/// `ValidatePageInput` record type by name, so the page array is built with
-/// record literals whose type is inferred from the `pages` field's expected
-/// type (verified by the compile probe; see report.md). The snapshot is
-/// obtained from a zero-model `rebuild_index` and carries the rebuilt chunk
-/// evidence pool, so reference checks run (audit P0-2). Each page also loads its
-/// PageIr sidecar from `.moonwiki/ir/<page-base>.json` when present; a page
-/// without a sidecar is reported `unverified`, never silently passed.
-/// `!report.is_ok` maps to exit 6 via `classify_validate_outcome`.
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -2546,10 +2236,6 @@ pub fn[
   io : Stdio,
   rc : @session.RunControl[P, C],
 ) -> CliOutcome {
-  // ADR-017: validate the source-citation gate threshold before any snapshot
-  // work so an invalid CLI value is an entry error (exit 2). An explicit CLI
-  // value wins; otherwise the persisted citation policy (ADR-016) supplies the
-  // threshold; otherwise the default 6000 (60%).
   let cli_min_ratio_bps : Int32? = match f.min_source_citation_ratio {
     Some(raw) =>
       match @session.parse_citation_ratio_bps(raw) {
@@ -2564,9 +2250,6 @@ pub fn[
       }
     None => None
   }
-  // ADR-016: validate reads the persisted citation policy so the rendered
-  // citation audit and the strict ratio gate use the policy the pages were
-  // generated with instead of guessing from page shape.
   let mut state_exists = false
   let mut state_policy : @session.WorkspaceCitationPolicy? = None
   let mut state_pages : Array[@session.WorkspaceStatePage] = []
@@ -2589,8 +2272,6 @@ pub fn[
       "citation policy missing in state; inferred resolver from page shape; regenerate or update state",
     )
   }
-  // ADR-016: detect (never delete/migrate) a legacy flat layout in the output
-  // directory and surface a visible warning.
   match legacy_layout_warning(fs, f.out, ".") {
     Some(warning) => {
       io.err("warning: " + warning)
@@ -2620,7 +2301,6 @@ pub fn[
       return c
     }
   }
-  // Rebuild a snapshot so source-line / reference checks can run (zero model).
   let index_report = match
     session.rebuild_index(
       @session.IndexOptions::{
@@ -2637,10 +2317,7 @@ pub fn[
     }
   }
   let snap = index_report.snapshot
-  // Source-link allowlist: every eligible path in the same snapshot. A link
-  // outside it is a forged/model-created citation and blocks (exit 6).
   let allowed = @session.eligible_paths_of_index(index_report)
-  // Read wiki pages from the output directory (nested tree layout included).
   let files = match fs.list_dir(f.out) {
     Ok(_) => list_files_recursive(fs, f.out)
     Err(NotFound) => {
@@ -2653,15 +2330,10 @@ pub fn[
   }
   let page_pairs : Array[(String, String)] = []
   let ir_by_page : Array[(String, String)] = []
-  // Citation links are rendered relative to each page directory; collect the
-  // distinct depths present in this output directory and allowlist all of
-  // them (runtime prefix stems from the default one-segment `--out` root).
   let out_depth = validate_path_depth(f.out)
   let citation_depths : Array[Int32] = []
   for (name, content) in files {
     if name.has_suffix(".md") {
-      // Intra-wiki navigation links (SUMMARY.md -> page files) are legitimate
-      // allowed targets alongside the source evidence paths.
       allowed.push(name)
       if !is_validate_auxiliary(name, content) {
         page_pairs.push((name, content))
@@ -2676,8 +2348,6 @@ pub fn[
         if !seen_depth {
           citation_depths.push(page_dir_depth)
         }
-        // Audit P0-2: load the PageIr sidecar written by generate/update so the
-        // reference validator can check the same IR the page was rendered from.
         let base = name[0:name.length() - 3].to_owned()
         match fs.read_file(workspace_ir_dir + "/" + base + ".json") {
           Ok(json) => ir_by_page.push((name, json))
@@ -2710,11 +2380,6 @@ pub fn[
       }
     }
   }
-  // ADR-010 §F: re-run the rendered-citation audit over every content page
-  // that carries a parseable PageIr sidecar. Default validate and --strict
-  // both run it; a failure blocks with exit 6 and a citation diagnostic.
-  // Pages without a sidecar are already handled by the unverified/contract
-  // paths (default: unverified; --strict: exit 6).
   let citation_errors : Array[String] = []
   let citation_failed_pages : Array[String] = []
   for pair in page_pairs {
@@ -2740,10 +2405,6 @@ pub fn[
       None => ()
     }
   }
-  // ADR-016 manual-edit lifecycle hint: when a citation audit failure hits a
-  // page whose on-disk body no longer matches any recorded generated hash, the
-  // user most likely edited it by hand; point at the supported recovery path
-  // (an extra hint line; `error: citation:` lines stay unchanged).
   let mut manual_edit_suspected = false
   if citation_errors.length() > 0 && state_pages.length() > 0 {
     let recorded_hashes : Array[String] = []
@@ -2771,10 +2432,6 @@ pub fn[
       }
     }
   }
-  // ADR-017 strict aggregate gate: re-run the source-citation-ratio check over
-  // content pages with a parseable IR sidecar using the same calibre as
-  // generate/update (tree-path DocKind + page-scoped evidence pool + snapshot).
-  // Default (non-strict) validate behaviour is unchanged.
   let strict_gate_failed = if f.strict {
     let gate_paths : Array[String] = []
     let gate_irs : Array[String] = []
@@ -2803,19 +2460,12 @@ pub fn[
   } else {
     false
   }
-  // Product-spec §8.3: Mermaid fence validation and rendered frontmatter
-  // shape validation now run inside the validate use case and are merged into
-  // its report. The entry layer only formats diagnostics and enforces
-  // `--strict` acceptance (no unverified pages, no warnings, no missing or
-  // malformed frontmatter).
   let opts = @session.ValidateOptions::{
     run_id: "moonwiki-validate",
     pages: page_pairs.map(fn(p) {
       { page_id: p.0, markdown: p.1, ir_json: find_page_ir(ir_by_page, p.0), }
     }),
     snapshot: Some(snap),
-    // The rebuilt chunk evidence pool makes reference checks run for pages
-    // that carry a PageIr sidecar (audit P0-2).
     evidence: index_report.evidence,
     allowed_paths: allowed,
   }
@@ -2852,9 +2502,6 @@ pub fn[
               strict_frontmatter_errors.push(pair.0 + ": " + detail)
             }
           }
-          // Strict mode also enforces the page contract on content pages that
-          // carry a parseable PageIr sidecar (the same IR the page rendered
-          // from). Pages without a sidecar already fail strict as unverified.
           match find_page_ir(ir_by_page, pair.0) {
             Some(ir_json) => {
               let available = @session.available_sources_from_state(
@@ -2883,9 +2530,6 @@ pub fn[
                     index_report.evidence,
                   )
               }
-              // Additive strict rule: non-blocking contract warnings (renderer
-              // placeholder sections) also fail `--strict`, so a half-empty
-              // page is never reported as strictly complete.
               let contract_warnings = match available {
                 Some(count) =>
                   @session.page_contract_warnings_with_available_sources(
@@ -3040,18 +2684,7 @@ pub fn[FS : FileSystem] run_validate_defaulted(
   exit_code_of(outcome)
 }
 
-// ===========================================================================
-// init
-// ===========================================================================
-
 ///|
-/// Safe project-level config scaffold (product-spec §6.5 / §10.1).
-///
-/// Trust-domain redline (architecture §9.1): the repository `.moonwiki.toml`
-/// must NEVER carry base_url / api_key_env / proxy / CA / provider / model /
-/// pricing; those come from user-level trusted config or CLI flags. The template
-/// therefore contains safe preferences only and does NOT preselect an implicit
-/// default model (product-spec §10.1).
 const INIT_TOML : String = "# MoonWiki project config (repository-level safe preferences).\n" +
   "#\n" +
   "# Provider / model / base_url / api_key_env / proxy / ca_bundle / pricing are\n" +
@@ -3081,32 +2714,17 @@ const INIT_TOML : String = "# MoonWiki project config (repository-level safe pre
   "min_source_citation_ratio = 0.6\n"
 
 ///|
-/// Suggested ignore entries for the user-maintained / generated MoonWiki files.
-/// `mw init` writes this as `.moonwiki/.gitignore` AND prints it as a suggestion
-/// (it never edits an existing repository `.gitignore`).
-///
-/// Product-spec §5.2: `wiki/` and `.moonwiki/state.json` are meant to be
-/// committed; `.moonwiki/cache/` is never committed and `.moonwiki/index/` is
-/// optional. Only the user-maintained price table and transient temp files are
-/// ignored here.
 const INIT_GITIGNORE : String = "# MoonWiki user-maintained / generated files.\n" +
   "# The price table is user-maintained: never commit prices or credentials.\n" +
   "pricing.toml\n" +
   "*.tmp\n"
 
 ///|
-/// Scaffold `.moonwiki.toml`, `.moonwiki/pricing.toml` and
-/// `.moonwiki/.gitignore`. Idempotent: an existing file is never overwritten and
-/// the command reports the skip explicitly. All writes go through the injected
-/// FileSystem so L0 tests are deterministic.
 pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
   run_init_impl(fs, io, None)
 }
 
 ///|
-/// `mw init --ci <template>`: the existing idempotent scaffold plus one CI
-/// template file (ADR-066). Unknown template names are argument errors; the
-/// existing files and output are unchanged when `--ci` is absent.
 pub fn[FS : FileSystem] run_init_ci(
   fs : FS,
   io : Stdio,
@@ -3138,7 +2756,6 @@ fn[FS : FileSystem] run_init_impl(
   let written : Array[String] = []
   let skipped : Array[String] = []
   let mut failure : CliOutcome? = None
-  // .moonwiki.toml
   if fs.exists(PROJECT_CONFIG_PATH) {
     skipped.push(PROJECT_CONFIG_PATH)
   } else {
@@ -3147,7 +2764,6 @@ fn[FS : FileSystem] run_init_impl(
       Ok(_) => written.push(PROJECT_CONFIG_PATH)
     }
   }
-  // .moonwiki/pricing.toml (user-maintained price table template, spec §6.5)
   match failure {
     Some(_) => ()
     None =>
@@ -3160,7 +2776,6 @@ fn[FS : FileSystem] run_init_impl(
         }
       }
   }
-  // .moonwiki/.gitignore (suggestion, scoped to the tool directory)
   match failure {
     Some(_) => ()
     None =>
@@ -3173,7 +2788,6 @@ fn[FS : FileSystem] run_init_impl(
         }
       }
   }
-  // Optional CI template (`--ci <template>`); idempotent like the files above.
   match ci {
     Some(template) =>
       match failure {
@@ -3277,13 +2891,7 @@ fn[FS : FileSystem] run_init_impl(
   Ok
 }
 
-// ===========================================================================
-// config (list / get / set)  --  tiny TOML reader/writer, entry-zone only
-// ===========================================================================
-
 ///|
-/// Slice `s` by character position. Iterates by `Char` (not `String::at`, whose
-/// `UInt16.to_string` renders the decimal code point) so the slice keeps glyphs.
 fn sub(s : String, start : Int32, end : Int32) -> String {
   let mut out = ""
   let mut i = 0
@@ -3297,7 +2905,6 @@ fn sub(s : String, start : Int32, end : Int32) -> String {
 }
 
 ///|
-/// `String::at` returns a UTF-16 code unit (`UInt16`), not `Char`.
 fn is_space(c : UInt16) -> Bool {
   c == ' ' || c == '\t' || c == '\r'
 }
@@ -3373,7 +2980,6 @@ fn join_lines(lines : Array[String]) -> String {
 }
 
 ///|
-/// Read `key` under `[section]` from a TOML document; None if absent.
 fn toml_get(text : String, section : String, key : String) -> String? {
   let mut cur = ""
   for raw in split_lines(text) {
@@ -3400,7 +3006,6 @@ fn toml_get(text : String, section : String, key : String) -> String? {
 }
 
 ///|
-/// Split `section.key` into `(section, key)`; None when there is no dot.
 fn split_key(key : String) -> (String, String)? {
   let n = key.length()
   let mut i = 0
@@ -3436,7 +3041,6 @@ fn is_int(s : String) -> Bool {
 }
 
 ///|
-/// Format a scalar for TOML: bools and ints bare, everything else quoted.
 fn format_scalar(v : String) -> String {
   if v == "true" || v == "false" || is_int(v) {
     v
@@ -3446,9 +3050,6 @@ fn format_scalar(v : String) -> String {
 }
 
 ///|
-/// Rewrite `key = <raw toml value>` under `[section]`, inserting the section /
-/// key if absent. Lines are otherwise preserved verbatim. The caller formats the
-/// TOML value (scalar or inline array) so the writer stays syntax-agnostic.
 fn toml_set(
   text : String,
   section : String,
@@ -3498,7 +3099,6 @@ fn toml_set(
 }
 
 ///|
-/// Format a comma-separated list as a TOML inline string array.
 fn format_toml_array(value : String) -> String {
   let mut out = "["
   let mut first = true
@@ -3518,14 +3118,11 @@ fn format_toml_array(value : String) -> String {
 }
 
 ///|
-/// True when the key is stored as a TOML inline array.
 fn config_is_array_key(key : String) -> Bool {
   key == "repository.include" || key == "repository.exclude"
 }
 
 ///|
-/// Display a stored TOML value: inline arrays are shown comma-joined, quoted
-/// scalars without their quotes.
 fn config_display_value(raw : String) -> String {
   let n = raw.length()
   if n >= 2 && raw.at(0) == '[' && raw.at(n - 1) == ']' {
@@ -3551,7 +3148,6 @@ fn config_display_value(raw : String) -> String {
 }
 
 ///|
-/// Strip one matching pair of double quotes from an already trimmed string.
 fn strip_quotes_str(text : String) -> String {
   let n = text.length()
   if n >= 2 && text.at(0) == '"' && text.at(n - 1) == '"' {
@@ -3578,14 +3174,6 @@ fn[FS : FileSystem] write_config_text(
   fs.write_file(".moonwiki.toml", text)
 }
 
-// ===========================================================================
-// task-7 test/fake seam wrappers
-//
-// An executable package does not export its own trait impls to blackbox test
-// targets, so these concrete-FakeFileSystem wrappers live in package source
-// where the impl is in scope (same pattern as the existing *_fake runners).
-// ===========================================================================
-
 ///|
 pub fn run_config_pricing_fake(
   f : ConfigFlags,
@@ -3609,8 +3197,6 @@ pub fn load_pricing_table_fake(
 }
 
 ///|
-/// Resolve the trusted generate context (repo config + price table) against the
-/// in-memory file system, for L0 assertions on the trust filtering.
 pub fn resolve_generate_trusted_flags_fake(
   f : GenerateFlags,
   fs : FakeFileSystem,
@@ -3620,7 +3206,6 @@ pub fn resolve_generate_trusted_flags_fake(
 }
 
 ///|
-/// Resolve the trusted update context against the in-memory file system.
 pub fn resolve_update_trusted_flags_fake(
   f : UpdateFlags,
   fs : FakeFileSystem,
@@ -3630,9 +3215,6 @@ pub fn resolve_update_trusted_flags_fake(
 }
 
 ///|
-/// Persisting generate runner with the trusted project context resolved from the
-/// in-memory file system first (the production assembly does the same against
-/// the real file system). Used by the pricing -> --max-cost -> exit 5 e2e test.
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_context_fake(
   f : GenerateFlags,
   session : @session.Session[G, M, E],
@@ -3644,9 +3226,6 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_
 }
 
 ///|
-/// Parse and clamp the opt-in `--concurrency` flag (ADR-029): absent = 1
-/// serial, values 2..4 opt in, values above 4 clamp to 4, non-integers and
-/// non-positive values are argument errors (exit 2).
 fn resolve_concurrency_flag(raw : String?) -> Result[Int32, String] {
   match raw {
     None => Ok(1)
@@ -3671,8 +3250,6 @@ fn resolve_concurrency_flag(raw : String?) -> Result[Int32, String] {
 }
 
 ///|
-/// Test-only: resolve the effective `--concurrency` option for generate flags
-/// through the real option builder (default 1, clamp >4 to 4, invalid = Err).
 pub fn build_generate_options_concurrency_fake(
   f : GenerateFlags,
 ) -> Result[Int32, String] {
@@ -3687,8 +3264,6 @@ pub fn build_generate_options_concurrency_fake(
 }
 
 ///|
-/// Test-only: resolve the effective `--concurrency` option for update flags
-/// through the real option builder.
 pub fn build_update_options_concurrency_fake(
   f : UpdateFlags,
 ) -> Result[Int32, String] {

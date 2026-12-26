@@ -1,16 +1,3 @@
-// L0 tests for src/cli (M1): exit-code mapping full coverage, param parsing,
-// and generate/update end-to-end against an offline fake session.
-//
-// Blackbox: cli symbols are referenced as @cli.* (unqualified self-package
-// references trigger [0025] under `moon check -d`). cli is an executable
-// package, so its types are read-only here: tests construct only library
-// types (@session.* / @spi.*) and read fields of values returned from cli
-// (like eval_test does); flag/sink construction goes through @cli builder fns.
-// Every provider is an spi fake -- no network, no real model, no clock.
-// `abort` is only used in fixture helpers for unreachable-in-test failures.
-
-// --- fixture helpers -------------------------------------------------------
-
 ///|
 fn[T] must_spi(r : Result[T, @spi.SpiError], ctx : String) -> T {
   match r {
@@ -87,15 +74,6 @@ fn spi(s : @spi.SpiError) -> @session.UseCaseError {
 fn code_of(o : @cli.CliOutcome) -> Int32 {
   @cli.exit_code_of(o)
 }
-
-// --- exit-code mapping (product-spec §6.4: 0/2/3/4/5/6/7/8) -----------------
-//
-// Each exit code has at least one fixture. UseCaseError variants whose payload
-// is a core-typed error (Model/Inventory/Document/Runner/Graph/Retrieval/
-// Context/Change/Reporting) cannot be constructed here, but the codes they map
-// to (2/3/6/8) are covered by other constructible fixtures; the mapping itself
-// is compile-verified by the exhaustive `match` in exit_codes.mbt (a missing
-// arm would fail `moon check -d`).
 
 ///|
 test "exit code 0 on success" {
@@ -220,8 +198,6 @@ test "exit code 8 on internal / cancelled errors" {
   assert_true(f(se(spi(@spi.SpiError::Sink("x")))) == 8, msg="Spi Sink -> 8")
 }
 
-// --- param parsing ----------------------------------------------------------
-
 ///|
 test "parse: version and help" {
   match @cli.parse_args(["mw", "--version"]) {
@@ -336,8 +312,6 @@ test "parse: value that looks like a flag is rejected" {
   }
 }
 
-// --- end-to-end: generate / update against a fake session -------------------
-
 ///|
 test "generate e2e (dry-run) succeeds offline and exits 0" {
   let (session, model) = fake_session()
@@ -351,9 +325,6 @@ test "generate e2e (dry-run) succeeds offline and exits 0" {
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run generate -> exit 0")
   assert_true(model.recorded_count() == 0, msg="dry-run makes no model call")
-  // Product-spec §5.2 mandates a "content may be insufficient" warning when the
-  // plan has fewer than six pages; this fixture is a small repository, so that
-  // one warning is expected and every other diagnostic is not.
   let mut unexpected = 0
   for line in err {
     if !str_contains(line, "content may be insufficient") &&
@@ -392,10 +363,7 @@ test "update e2e (dry-run) drives the facade and exits 0" {
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run update -> exit 0")
 }
 
-// --- M2 helpers -------------------------------------------------------------
-
 ///|
-/// Naive substring check (no stdlib dependency on an uncertain method name).
 fn str_contains(haystack : String, needle : String) -> Bool {
   let n = needle.length()
   let h = haystack.length()
@@ -451,8 +419,6 @@ fn trim_str(s : String) -> String {
 }
 
 ///|
-/// True if a single (already trimmed) TOML line assigns one of the
-/// trust-domain-forbidden keys. Comment lines and section headers are ignored.
 fn line_assigns_forbidden(line : String, forbidden : Array[String]) -> Bool {
   if line.length() == 0 || line.has_prefix("#") || line.has_prefix("[") {
     return false
@@ -466,8 +432,6 @@ fn line_assigns_forbidden(line : String, forbidden : Array[String]) -> Bool {
 }
 
 ///|
-/// True if `content` assigns a trust-domain-forbidden key (base_url,
-/// api_key_env, proxy, pricing) on any non-comment, non-section line.
 fn assigns_forbidden(content : String) -> Bool {
   let forbidden : Array[String] = [
     "base_url", "api_key_env", "proxy", "pricing",
@@ -533,8 +497,6 @@ fn must_generate(args : Array[String]) -> @cli.GenerateFlags {
     _ => abort("expected Generate")
   }
 }
-
-// --- M2 param parsing -------------------------------------------------------
 
 ///|
 test "parse: init accepts no args and --json" {
@@ -632,8 +594,6 @@ test "parse: --json accepted before and after subcommand" {
   assert_true(g.json, msg="json after subcommand")
 }
 
-// --- M2 end-to-end: local commands (in-memory fs) ---------------------------
-
 ///|
 test "init scaffolds safe config files (exit 0)" {
   let (fs, files, dirs) = @cli.fake_file_system()
@@ -683,12 +643,10 @@ test "config list / get / set round-trip on fake fs" {
   files.push(
     (".moonwiki.toml", "[project]\nlanguage = \"en\"\noutput = \"docs\"\n"),
   )
-  // list (text)
   let (io1, out1, _e1) = @cli.capturing_stdio()
   let _ = @cli.run_config_fake(must_config(["mw", "config", "list"]), fs, io1)
   assert_true(any_contains(out1, "project.language = en"), msg="list language")
   assert_true(any_contains(out1, "project.output = docs"), msg="list output")
-  // get
   let (io2, out2, _e2) = @cli.capturing_stdio()
   let _ = @cli.run_config_fake(
     must_config(["mw", "config", "get", "project.language"]),
@@ -696,7 +654,6 @@ test "config list / get / set round-trip on fake fs" {
     io2,
   )
   assert_true(out2.length() == 1 && out2[0] == "en", msg="get language")
-  // set
   let (io3, _o3, _e3) = @cli.capturing_stdio()
   let _ = @cli.run_config_fake(
     must_config(["mw", "config", "set", "project.language", "fr"]),
@@ -722,7 +679,6 @@ test "config set refuses forbidden trust-domain keys (exit 2)" {
     io,
   )
   assert_true(@cli.exit_code_of(outcome) == 2, msg="forbidden key -> exit 2")
-  // file must be untouched
   assert_true(files.length() == 0, msg="no write on refusal")
   assert_true(any_contains(err, "refusing"), msg="error reported")
 }
@@ -761,8 +717,6 @@ test "doctor --json emits a single json object" {
   assert_true(str_contains(out[0], "\"offline\":true"), msg="offline flag")
 }
 
-// --- M2 end-to-end: validate (exit 6 contract) ------------------------------
-
 ///|
 test "validate clean pages exit 0" {
   let (fs, files, _dirs) = @cli.fake_file_system()
@@ -796,15 +750,8 @@ test "validate broken internal link exits 6" {
     @cli.exit_code_of(outcome) == 6,
     msg="broken link validate -> exit 6",
   )
-  // Non-json validate writes the page breakdown (including error_pages) to
-  // stdout; diagnostics/warnings go to stderr.
   assert_true(any_contains(out, "error_pages"), msg="diagnostic emitted")
 }
-
-// --- M2 end-to-end: --json NDJSON contract ----------------------------------
-//
-// In --json mode stdout carries NDJSON only; model usage / stage / terminal
-// events must not be dropped and a final run_finished summary must be emitted.
 
 ///|
 test "generate --json emits event lines plus a run_finished summary" {
@@ -818,10 +765,8 @@ test "generate --json emits event lines plus a run_finished summary" {
   session.close()
   assert_true(@cli.exit_code_of(outcome) == 0, msg="dry-run json -> exit 0")
   assert_true(model.recorded_count() == 0, msg="dry-run no model call")
-  // progress events were captured as NDJSON (at least a stage/start event)
   assert_true(lines.length() > 0, msg="progress events not dropped")
   assert_true(any_contains(lines, "\"kind\""), msg="event lines have kind")
-  // final run_finished summary went to stdout
   assert_true(out.length() == 1, msg="exactly one summary line on stdout")
   assert_true(
     str_contains(out[0], "\"kind\":\"run_finished\""),
@@ -835,11 +780,6 @@ test "generate --json emits event lines plus a run_finished summary" {
 }
 
 ///|
-/// The pipeline does not currently emit a Usage RunEvent in the offline fake
-/// (upstream never constructs RunEventPayload::Usage), but the CLI's --json
-/// sink must serialize and forward one the moment it appears. Verify the NDJSON
-/// serialization contract for a usage payload directly; the generate test above
-/// proves the sink forwards every event it receives without dropping any.
 test "usage RunEvent serializes to NDJSON (never dropped when emitted)" {
   let usage = must_spi(@spi.Usage::make(100, 50, 150), "usage make")
   let event = must_spi(
@@ -909,7 +849,6 @@ test "search --json emits run_finished with the query" {
     msg="command search",
   )
   assert_true(str_contains(out[0], "\"query\":\"the\""), msg="query echoed")
-  // ADR-020 additive fields are present even without a prebuilt index.
   assert_true(
     str_contains(out[0], "\"index_source\":\"memory\""),
     msg="index_source present: " + out[0],
@@ -957,10 +896,6 @@ test "validate --json emits run_finished with exit_status 6 on issues" {
   )
 }
 
-// ===========================================================================
-// task-7: init idempotency / typed config refusal / doctor / price table wiring
-// ===========================================================================
-
 ///|
 test "init is idempotent: existing files are never overwritten" {
   let (fs, files, _dirs) = @cli.fake_file_system()
@@ -983,7 +918,6 @@ test "init is idempotent: existing files are never overwritten" {
     }
   }
   assert_true(preserved, msg="existing .moonwiki.toml untouched")
-  // The other templates are still written, and the .gitignore suggestion is in.
   let mut wrote_pricing = false
   let mut wrote_gitignore = false
   for (path, _content) in files {
@@ -1023,7 +957,6 @@ test "config set refuses every restricted trust-domain key (exit 2)" {
       msg="restricted key refusal names the trust domain: " + key,
     )
   }
-  // The file was never modified by a refused write.
   for (path, content) in files {
     if path == ".moonwiki.toml" {
       assert_true(
@@ -1109,8 +1042,6 @@ test "doctor exits 0 in a git repository and 2 outside one" {
   assert_true(any_contains(out2, "git_repo: yes"), msg="git check line")
 }
 
-// --- price table -> --max-cost hard cap (exit 5) ---------------------------
-
 ///|
 fn budget_fixture_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
@@ -1126,8 +1057,6 @@ fn budget_fixture_git() -> @spi.FakeGitAccess {
       path: "packages/a/src/a.mbt",
       content: @encoding/utf8.encode("pub fn a() -> Int { 1 }\n").to_array(),
     },
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so each
-    // package carries an extra source file to keep the ADR-017 gate above 60%.
     @spi.FakeFile::{
       path: "packages/a/src/a_extra.mbt",
       content: @encoding/utf8.encode("pub fn a_extra() -> Int { 11 }\n").to_array(),
@@ -1183,10 +1112,6 @@ fn budget_script(n : Int32) -> Array[@spi.ModelResponse] {
 }
 
 ///|
-/// 10 USD per million tokens (both directions) => 0.01 USD per 1k tokens.
-/// One page's actual usage is 100k tokens => 100 cents; --max-cost 1.5 caps at
-/// 150 cents, so the second settled page already exceeds it and the third
-/// attempt is refused by the ledger (graceful stop, exit 5).
 fn budget_session() -> (
   @session.Session[
     @spi.FakeGitAccess,
@@ -1404,8 +1329,6 @@ test "legacy PageJson compat wrapper preserves recording and script observabilit
 
 ///|
 test "generate and update reject --output-format markdown with exit 2 before any work" {
-  // ADR-010 §B: Markdown is only a rendering product of PageJson. The CLI must
-  // reject the retired protocol before a model call or any artifact write.
   let (session, model) = fake_session()
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (io, out, err) = @cli.capturing_stdio()

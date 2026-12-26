@@ -1,8 +1,5 @@
-// Warning classification / single-render tests (plan §9.4, cli row).
-
 ///|
 test "classify_warning separates actionable, verbose and internal lines" {
-  // Actionable: budget / scope / plan / page failure warnings.
   match @cli.classify_warning("budget exhausted: page (tokens)") {
     @cli.Actionable => ()
     _ => abort("budget warning must stay actionable")
@@ -16,7 +13,6 @@ test "classify_warning separates actionable, verbose and internal lines" {
     @cli.Actionable => ()
     _ => abort("page failure must stay actionable")
   }
-  // VerboseOnly: pricing/config provenance diagnostics.
   match @cli.classify_warning("pricing: using .moonwiki/pricing.toml") {
     @cli.VerboseOnly => ()
     _ => abort("pricing provenance is verbose-only")
@@ -25,8 +21,6 @@ test "classify_warning separates actionable, verbose and internal lines" {
     @cli.VerboseOnly => ()
     _ => abort("config provenance is verbose-only")
   }
-  // ADR-026: recovery details and info-level scan/coverage notes stay in the
-  // report and --verbose output, not the default warning stream.
   match
     @cli.classify_warning(
       "src/cli: truncated-output at max_output_tokens=4250; retrying once with compact completeness",
@@ -69,7 +63,6 @@ test "classify_warning separates actionable, verbose and internal lines" {
     @cli.Actionable => ()
     _ => abort("warn-level sensitive summary stays actionable")
   }
-  // InternalOnly: per-finding sensitive lines (current and old shapes).
   match
     @cli.classify_warning(
       "sensitive kind=access_token evidence=ev-1 path=src/a.mbt offset=12",
@@ -153,7 +146,6 @@ test "the verbose sensitive aggregate line carries counts only" {
     !str_contains(err[0], "evidence="),
     msg="no finding detail: " + err[0],
   )
-  // No scan / zero findings -> silent.
   @cli.emit_sensitive_verbose_line(None, io)
   @cli.emit_sensitive_verbose_line(Some((0, [])), io)
   assert_true(err.length() == 1, msg="silent when absent or zero")

@@ -1,27 +1,9 @@
-// File-system access for the CLI entry layer. The MoonBit core stdlib ships no
-// `fs` package, and cli must not import platform (the dependency audit enforces
-// cli -> only api/session + api/spi), so the entry layer performs its own tiny
-// native I/O through stub.c. This file owns the MoonBit side: the extern
-// declarations, the frame decoding, and a `FileSystem` trait so L0 tests can
-// inject an in-memory fake instead of touching real disk.
-//
-// All failures are `Result` (never panic): invalid UTF-8 / IO errors map to
-// FsError, which the command runners translate to an exit code. No business
-// rules live here.
-
 ///|
-/// File-system error surfaced by the entry layer. The mapping to an exit code
-/// lives in the command runners (which fold it into CliOutcome); this enum is
-/// pure and fully constructible from L0 tests.
 pub enum FsError {
   NotFound
   IoError
   InvalidPath
 }
-
-// ---------------------------------------------------------------------------
-// Native externs (stub.c). Bytes args are borrowed; returns are owned.
-// ---------------------------------------------------------------------------
 
 ///|
 #borrow(path)
@@ -47,10 +29,6 @@ extern "c" fn mw_cli_fs_exists(path : Bytes, path_len : Int32) -> Int32 = "moonw
 ///|
 #borrow(path)
 extern "c" fn mw_cli_fs_mkdir_p(path : Bytes, path_len : Int32) -> Int32 = "moonwiki_cli_fs_mkdir_p"
-
-// ---------------------------------------------------------------------------
-// Frame decoding
-// ---------------------------------------------------------------------------
 
 ///|
 fn i32_at(bytes : Bytes, offset : Int32) -> Int32 {
@@ -81,7 +59,6 @@ fn decode_text(bytes : Bytes) -> Result[String, FsError] {
 }
 
 ///|
-/// The native frame for read_file / list_dir is [i32 status][i32 len][payload].
 fn decode_text_frame(frame : Bytes) -> Result[String, FsError] {
   if frame.length() < 8 {
     return Err(IoError)
@@ -139,52 +116,27 @@ fn decode_names_frame(frame : Bytes) -> Result[Array[String], FsError] {
   }
 }
 
-// ---------------------------------------------------------------------------
-// FileSystem trait + real / fake impls
-// ---------------------------------------------------------------------------
-
 ///|
-/// Entry-layer view of the pre-write workspace recovery (task-14).
-///
-/// The api recovery entry returns a session-level view whose evidence/action
-/// fields name `app:runner` types; the cli must not import app, so this seam
-/// only forwards the diagnostics the entry layer needs to surface.
 pub(all) struct PublishRecoveryView {
-  /// Human-readable recovery diagnostics (empty for a clean workspace).
   warnings : Array[String]
 }
 
 ///|
-/// Entry-layer receipt of one transactional artifact publish (task-14).
 pub(all) struct PublishReceipt {
-  /// Human-readable publish diagnostics (deferred cleanup, auto-recovery).
   warnings : Array[String]
 }
 
 ///|
-/// The file-system boundary used by the local CLI commands (init / config /
-/// validate / doctor) and by the durable artifact publish. Declared as a plain
-/// `pub trait` because both impls live in this package; tests inject the fake,
-/// main injects the real one.
 pub trait FileSystem {
   fn read_file(Self, String) -> Result[String, FsError]
   fn write_file(Self, String, String) -> Result[Unit, FsError]
   fn list_dir(Self, String) -> Result[Array[String], FsError]
   fn exists(Self, String) -> Bool
   fn mkdir_p(Self, String) -> Result[Unit, FsError]
-  /// Recover an interrupted publish transaction of `root` before writing any
-  /// artifact (task-14). The real implementation goes through the api recovery
-  /// entry (workspace lock, journal inspection, shared recovery policy); the
-  /// in-memory fake is a deterministic no-op so offline tests never touch disk.
   fn recover_publish(Self, String) -> Result[
     PublishRecoveryView,
     @session.SessionError,
   ]
-  /// Publish a group of artifacts transactionally; `state_relative` is the
-  /// terminal marker applied after every other artifact (task-14). The real
-  /// implementation goes through the api durable transaction (staging ->
-  /// prepared -> committed -> apply -> done); the in-memory fake writes the
-  /// files directly so the offline e2e tests stay deterministic.
   fn publish_artifacts(
     Self,
     String,
@@ -192,10 +144,6 @@ pub trait FileSystem {
     Array[@session.PublishArtifact],
     String,
   ) -> Result[PublishReceipt, @session.SessionError]
-  /// Read and validate the persisted `.moonwiki/state.json` of `root` before a
-  /// run publishes over it (task-2). `Ok(None)` means a fresh workspace; an
-  /// unusable existing state is an explicit session error carrying the rebuild
-  /// path, so the entry layer never silently overwrites it.
   fn read_workspace_state(Self, String) -> Result[
     @session.WorkspaceState?,
     @session.SessionError,
@@ -203,7 +151,6 @@ pub trait FileSystem {
 }
 
 ///|
-/// Production file system backed by the native stub.
 pub struct RealFileSystem {}
 
 ///|
@@ -296,12 +243,6 @@ impl FileSystem for RealFileSystem with fn publish_artifacts(
 }
 
 ///|
-/// Read the persisted workspace state through the api read entry.
-///
-/// The api entry maps a corrupt/unreadable state to an explicit
-/// `InvalidInput` error with the rebuild path (never a silent rewrite); the cli
-/// surfaces exactly that error so the entry layer adds no second copy of the
-/// policy.
 impl FileSystem for RealFileSystem with fn read_workspace_state(
   self : RealFileSystem,
   root : String,
@@ -311,9 +252,6 @@ impl FileSystem for RealFileSystem with fn read_workspace_state(
 }
 
 ///|
-/// In-memory file system for deterministic L0 tests. The backing arrays are
-/// returned alongside the instance so blackbox tests can inspect what was
-/// written (they cannot construct or read cli-private fields directly).
 pub struct FakeFileSystem {
   files : Array[(String, String)]
   dirs : Array[String]
@@ -457,13 +395,7 @@ impl FileSystem for FakeFileSystem with fn list_dir(
   Ok(names)
 }
 
-// ---------------------------------------------------------------------------
-// Transactional publish seam for the in-memory fake (task-14)
-// ---------------------------------------------------------------------------
-
 ///|
-/// The parent directory of a forward-slash relative path (`None` for a
-/// top-level file).
 fn parent_relative(path : String) -> String? {
   let mut last_separator = -1
   let mut index = 0
@@ -481,18 +413,11 @@ fn parent_relative(path : String) -> String? {
 }
 
 ///|
-/// The in-memory fake cannot fail a publish in practice (it never touches real
-/// disk); this keeps the seam total without inventing a filesystem error
-/// taxonomy for test-only code.
 fn fake_publish_error() -> @session.SessionError {
   @session.SessionError::InvalidInput("in-memory file system publish failed")
 }
 
 ///|
-/// The offline fake performs no recovery work: the tests must stay
-/// deterministic and must not inspect or repair the developer machine's real
-/// workspace. Recovery integration is covered by the api-level tests and by the
-/// cli test that drives the real seam over a temporary directory.
 impl FileSystem for FakeFileSystem with fn recover_publish(
   self : FakeFileSystem,
   root : String,
@@ -503,10 +428,6 @@ impl FileSystem for FakeFileSystem with fn recover_publish(
 }
 
 ///|
-/// The offline fake writes the artifacts into its in-memory file table in the
-/// caller's order (which puts the terminal marker last), so the existing
-/// end-to-end assertions on written files stay byte-identical while the
-/// production path goes through the durable transaction.
 impl FileSystem for FakeFileSystem with fn publish_artifacts(
   self : FakeFileSystem,
   root : String,
@@ -535,10 +456,6 @@ impl FileSystem for FakeFileSystem with fn publish_artifacts(
 }
 
 ///|
-/// Every regular file under `root`, recursively, as `(relative_path, content)`
-/// sorted by relative path. Empty/missing roots yield an empty array. Used by
-/// nested wiki layouts (`<tree_id>/<leaf>.md`) for validation and incremental
-/// page discovery.
 fn[FS : FileSystem] list_files_recursive(
   fs : FS,
   root : String,
@@ -584,10 +501,6 @@ fn[FS : FileSystem] collect_files_recursive(
 }
 
 ///|
-/// The offline fake reads the state it published into its own in-memory table
-/// (the fake workspace is rooted at the artifact-relative paths, so `root` is
-/// not prefixed). The parse/validation itself is the production api decoder:
-/// the fake only replaces the file-system access, never the schema rule.
 impl FileSystem for FakeFileSystem with fn read_workspace_state(
   self : FakeFileSystem,
   root : String,
@@ -600,8 +513,6 @@ impl FileSystem for FakeFileSystem with fn read_workspace_state(
         Err(e) => Err(@session.workspace_state_error_to_session(e))
       }
     Err(NotFound) => Ok(None)
-    // The in-memory fake never produces an IO/InvalidPath error on a read of a
-    // non-existent entry; keep the seam total and conservative anyway.
     Err(_) => Ok(None)
   }
 }

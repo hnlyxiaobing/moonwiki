@@ -1,20 +1,3 @@
-// Offline compatibility matrix for `--generator llm|hybrid|deterministic`
-// (ADR-035). No network and no real model: the citation-acceptance fixture is
-// served by scripted/recording providers over FakeGitAccess + FakeFileSystem.
-//
-// Matrix coverage:
-//   * v0.1.9 llm state (no generator/slot_schema_version) and explicit
-//     `--generator llm` produce byte-identical state/report/page;
-//   * default llm generate/update/validate/validate --strict/--dry-run/--force
-//     keep the state schema v1, protocol token and default bytes;
-//   * llm -> hybrid -> deterministic -> llm and hybrid/deterministic no-change
-//     `update --scope changed`;
-//   * manual-edit protection and `--force` on generator mode switches and on
-//     `generate --generator llm` from a hybrid state;
-//   * retired protocol tokens (`page-json@1+citation-render@1`, `page-json@1`,
-//     `markdown-fallback@1`) with/without manual edits for update and generate,
-//     including the `--scope changed` refusal and the `--force` upgrade.
-
 ///|
 fn gc_find_file(files : Array[(String, String)], path : String) -> String? {
   for (candidate, content) in files {
@@ -415,8 +398,6 @@ test "generator compat: default and explicit llm are byte-identical and legacy s
     msg="legacy llm state decodes additive fields as None",
   )
   session1.close()
-  // v0.1.9 state shape is exactly this llm state (no generator fields): a
-  // no-change update makes zero model calls and keeps state/page bytes.
   let (session2, model2) = gc_empty_llm_session()
   let (code2, out2, err2) = gc_run_update(
     gc_update_flags([
@@ -437,7 +418,6 @@ test "generator compat: default and explicit llm are byte-identical and legacy s
   )
   let after_update = gc_snapshot(files1)
   session2.close()
-  // validate / --strict never write and pass on the legacy state pages.
   let (session3, model3) = gc_empty_llm_session()
   let (vcode, vout, verr) = gc_run_validate(
     gc_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
@@ -460,7 +440,6 @@ test "generator compat: default and explicit llm are byte-identical and legacy s
     msg="validate leaves every artifact byte untouched",
   )
   session3.close()
-  // dry-run generate/update write nothing and never call the model.
   let (session4, model4) = gc_empty_llm_session()
   let (dcode, dout, derr) = gc_run_generate(
     gc_generate_flags([
@@ -486,8 +465,6 @@ test "generator compat: default and explicit llm are byte-identical and legacy s
     msg="dry-run never writes artifacts",
   )
   session4.close()
-  // explicit --generator llm + --no-cache matches the default bytes byte for
-  // byte (kill switch equivalence; no cache hooks in the fake seam).
   let (fs2, files2, _dirs2) = @cli.fake_file_system()
   let (session5, model5) = gc_llm_session(body, 1)
   let (code5, out5, err5) = gc_run_generate(
@@ -507,8 +484,6 @@ test "generator compat: default and explicit llm are byte-identical and legacy s
     msg="explicit --generator llm bytes equal the default run",
   )
   session5.close()
-  // legacy llm state + manual edit + --force regenerates (model call) and
-  // keeps the current protocol/state schema.
   gc_set_file(files1, "wiki/overview/overview.md", "# Hand edit before force\n")
   let (session6, model6) = gc_llm_session(body, 1)
   let (fcode, fout, ferr) = gc_run_update(
@@ -539,7 +514,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
   )
   let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
   let (fs, files, _dirs) = @cli.fake_file_system()
-  // 1. llm baseline
   let (s_llm, m_llm) = gc_llm_session(body, 1)
   let (c0, o0, e0) = gc_run_generate(
     gc_generate_flags([
@@ -554,7 +528,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
   let llm_page = gc_page_text(files)
   assert_true(llm_page == expected, msg="llm page matches expected")
   s_llm.close()
-  // 2. llm -> hybrid (clean page regenerates, state/report additive fields)
   let (s_hyb, m_hyb) = gc_hybrid_session()
   let (c1, o1, e1) = gc_run_update(
     gc_update_flags([
@@ -595,8 +568,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
     msg="hybrid report has generation summary",
   )
   s_hyb.close()
-  // 2b. same-mode hybrid no-change update and update --scope changed are
-  // zero-model and preserve state/page bytes.
   let (s_hyb2, m_hyb2) = gc_hybrid_session()
   let (c2, o2, e2) = gc_run_update(
     gc_update_flags([
@@ -634,7 +605,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
   )
   let snap_hyb = gc_snapshot(files)
   s_hyb2.close()
-  // validate / --strict on the hybrid page (same gates as llm).
   let (s_val, m_val) = gc_hybrid_session()
   let (v1, vo1, ve1) = gc_run_validate(
     gc_validate_flags(["mw", "validate", ".", "--out", "wiki"]),
@@ -651,7 +621,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
   assert_true(m_val.recorded_count() == 0, msg="validate is zero-model")
   assert_true(gc_snapshot(files) == snap_hyb, msg="validate writes nothing")
   s_val.close()
-  // 3. hybrid -> deterministic (zero model, zero token, no fallback)
   let (s_det, m_det) = gc_det_session()
   let (c4, o4, e4) = gc_run_update(
     gc_update_flags([
@@ -684,7 +653,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
     msg="deterministic report generation summary",
   )
   s_det.close()
-  // validate / --strict on the deterministic page (same gates as llm).
   let det_state_before_validate = gc_state_text(files)
   let det_page_before_validate = gc_page_text(files)
   let (s_dval, m_dval) = gc_det_session()
@@ -707,7 +675,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
     msg="det validate writes nothing",
   )
   s_dval.close()
-  // same-mode deterministic update --scope changed is zero-model/no-op.
   let det_state_text_before = gc_state_text(files)
   let det_page_before = gc_page_text(files)
   let (s_det2, m_det2) = gc_det_session()
@@ -727,7 +694,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
     msg="deterministic scope-changed no-op preserves state/page bytes",
   )
   s_det2.close()
-  // 4. deterministic -> llm (kill switch / default mode restores llm)
   let (s_llm2, m_llm2) = gc_llm_session(body, 1)
   let (c6, o6, e6) = gc_run_update(
     gc_update_flags([
@@ -758,8 +724,6 @@ test "generator compat: llm/hybrid/deterministic mode switches and scope-changed
     msg="llm report has no generation/slot_fallback fields",
   )
   s_llm2.close()
-  // 5. legacy-shape decode: stripping additive fields from a hybrid state still
-  // decodes as an old llm state (additive compatibility direction).
   let stripped = gc_remove_all(
     gc_remove_all(hyb_state_text, ",\"generator\":\"hybrid\""),
     ",\"slot_schema_version\":1",
@@ -794,7 +758,6 @@ test "generator compat: manual edits are preserved across mode switches and --fo
   )
   gc_assert_ok(c0, o0, e0, "llm baseline")
   s0.close()
-  // manual edit + mode switch llm -> hybrid without --force
   gc_set_file(files, "wiki/overview/overview.md", manual)
   let (s1, m1) = gc_hybrid_session()
   let (c1, o1, e1) = gc_run_update(
@@ -829,7 +792,6 @@ test "generator compat: manual edits are preserved across mode switches and --fo
     msg="preserved manual page is pending",
   )
   s1.close()
-  // --force on the same mode switch overwrites the manual edit.
   let (s2, m2) = gc_hybrid_session()
   let (c2, o2, e2) = gc_run_update(
     gc_update_flags([
@@ -855,7 +817,6 @@ test "generator compat: manual edits are preserved across mode switches and --fo
     msg="forced update records generated status",
   )
   s2.close()
-  // manual edit on hybrid state + switch to llm without --force -> preserved.
   gc_set_file(files, "wiki/overview/overview.md", manual)
   let (s3, m3) = gc_llm_session(body, 1)
   let (c3, o3, e3) = gc_run_update(
@@ -880,7 +841,6 @@ test "generator compat: manual edits are preserved across mode switches and --fo
     msg="hybrid->llm report marks manual_edit_preserved",
   )
   s3.close()
-  // --force llm regenerates and restores the llm page.
   let (s4, m4) = gc_llm_session(body, 1)
   let (c4, o4, e4) = gc_run_update(
     gc_update_flags([
@@ -898,8 +858,6 @@ test "generator compat: manual edits are preserved across mode switches and --fo
     msg="forced llm update removes additive generator field",
   )
   s4.close()
-  // manual edit on llm state + switch to deterministic: preserved; --force
-  // deterministic regenerates with zero model calls.
   gc_set_file(files, "wiki/overview/overview.md", manual)
   let (s5, m5) = gc_det_session()
   let (c5, o5, e5) = gc_run_update(
@@ -956,7 +914,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
   let current = @session.workspace_state_prompt_version
   let manual = "# Hand edited old protocol\n\nManual content that must be protected.\n"
   for token in gc_old_tokens() {
-    // fresh baseline llm workspace
     let (fs, files, _dirs) = @cli.fake_file_system()
     let (s0, _) = gc_llm_session(body, 1)
     let (c0, o0, e0) = gc_run_generate(
@@ -972,7 +929,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
     let state_current = gc_state_text(files)
     let old_state = ca_cli_rewrite_state_token(state_current, token)
     gc_set_file(files, ".moonwiki/state.json", old_state)
-    // update unmodified: auto-regenerate + warning naming old/new token.
     let (s1, m1) = gc_llm_session(body, 1)
     let (c1, o1, e1) = gc_run_update(
       gc_update_flags([
@@ -1005,8 +961,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
       msg="state upgraded to current token for " + token,
     )
     s1.close()
-    // manual edit + retired token: update and generate refuse with exit 2
-    // before any model call; page and old state stay byte-identical.
     gc_set_file(files, ".moonwiki/state.json", old_state)
     gc_set_file(files, "wiki/overview/overview.md", manual)
     let snap = gc_snapshot(files)
@@ -1056,7 +1010,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
       gc_snapshot(files) == snap,
       msg="retired generate+manual leaves page and old state intact " + token,
     )
-    // --scope changed refuses a retired state (not a trustworthy mapping base).
     let (ccode, _cout, cerr) = gc_run_update(
       gc_update_flags([
         "mw", "update", ".", "--model", "model-x", "--provider", "openai-compatible",
@@ -1079,7 +1032,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
       msg="retired scope changed leaves state intact for " + token,
     )
     s2.close()
-    // --force updates: overwrite manual edit, upgrade token, warn retired.
     let (s3, m3) = gc_llm_session(body, 1)
     let (c3, o3, e3) = gc_run_update(
       gc_update_flags([
@@ -1108,8 +1060,6 @@ test "generator compat: retired protocol tokens keep the update/generate --force
       msg="forced state upgraded " + token,
     )
     s3.close()
-    // generate path with manual edit + retired state: exit 2 without --force,
-    // --force regenerates and upgrades.
     gc_set_file(files, ".moonwiki/state.json", old_state)
     gc_set_file(files, "wiki/overview/overview.md", manual)
     let snap2 = gc_snapshot(files)
@@ -1162,7 +1112,6 @@ test "generator compat: generate --generator llm from hybrid state preserves man
   let expected = ca_cli_read(rfs, CA_CLI_BASE + "expected/overview.md")
   let manual = "# Hand edited hybrid page\n\nKeep this note.\n"
   let (fs, files, _dirs) = @cli.fake_file_system()
-  // generate a hybrid baseline
   let (sh, mh) = gc_hybrid_session()
   let (ch, oh, eh) = gc_run_generate(
     gc_generate_flags([
@@ -1179,9 +1128,6 @@ test "generator compat: generate --generator llm from hybrid state preserves man
     msg="hybrid baseline state",
   )
   sh.close()
-  // manual edit + generate --generator llm (no force): llm generation runs
-  // (model once) but the on-disk manual page is preserved with a warning and
-  // the state is rewritten as llm without additive fields.
   gc_set_file(files, "wiki/overview/overview.md", manual)
   let (sl, ml) = gc_llm_session(body, 1)
   let (cl, ol, el) = gc_run_generate(
@@ -1210,7 +1156,6 @@ test "generator compat: generate --generator llm from hybrid state preserves man
     msg="llm report after generate has no generation field",
   )
   sl.close()
-  // --force overwrites the manual edit with the llm page.
   let (sl2, ml2) = gc_llm_session(body, 1)
   let (cl2, ol2, el2) = gc_run_generate(
     gc_generate_flags([

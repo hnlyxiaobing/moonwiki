@@ -1,7 +1,3 @@
-// Whitebox tests for per-line stdout flushing (NDJSON streaming to consumers
-// such as the VS Code client). `println` is block-buffered when stdout is a
-// pipe, so the CLI flushes stdout after each `out` line.
-
 ///|
 test "stdio_with_flush flushes after every out line and preserves channel order" {
   let events : Array[String] = []

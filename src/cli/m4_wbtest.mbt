@@ -1,5 +1,3 @@
-// Whitebox M4 CLI tests: in-package so read-only flag structs can be built.
-
 ///|
 fn m4_caps() -> @spi.ModelCapabilities {
   @spi.ModelCapabilities::{
@@ -36,8 +34,6 @@ test "M4 exit 4: repository-limit rejection maps to the limits exit code" {
   )
   let (fs, files, _dirs) = fake_file_system()
   let (io, _out, _err) = capturing_stdio()
-  // The default fake has three files; a one-file limit must reject the run at
-  // the inventory stage, before any model call.
   let flags = GenerateFlags::{
     ..dry_generate_flags("."),
     dry_run: false,
@@ -59,9 +55,6 @@ test "M4 exit 4: repository-limit rejection maps to the limits exit code" {
 }
 
 ///|
-/// `--max-output-tokens` is a read-only flag struct field, so the negative
-/// value (unreachable through the parser: a leading dash reads as a flag) is
-/// exercised here rather than in the blackbox suite.
 test "whitebox: negative --max-output-tokens is an arg error (exit 2)" {
   let git = match @spi.FakeGitAccess::default() {
     Ok(g) => g
@@ -99,7 +92,6 @@ test "whitebox: negative --max-output-tokens is an arg error (exit 2)" {
 }
 
 ///|
-/// Build generation options from flags; returns the threshold or the outcome.
 fn m4_gate_bps(f : GenerateFlags) -> Result[Int32, CliOutcome] {
   match build_generate_options(f, "run-gate", "2026-01-01T00:00:00Z") {
     Ok(opts) => Ok(opts.min_source_citation_ratio_bps)
@@ -110,12 +102,10 @@ fn m4_gate_bps(f : GenerateFlags) -> Result[Int32, CliOutcome] {
 ///|
 test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
   let base = dry_generate_flags("/tmp/repo")
-  // Default threshold is 6000 bps (60%).
   match m4_gate_bps(base) {
     Ok(bps) => assert_eq(bps, 6_000)
     Err(_) => abort("default gate options rejected")
   }
-  // Explicit CLI value wins (0.8 -> 8000 bps; 0 disables).
   match m4_gate_bps({ ..base, min_source_citation_ratio: Some("0.8"), }) {
     Ok(bps) => assert_eq(bps, 8_000)
     Err(_) => abort("0.8 gate options rejected")
@@ -124,12 +114,10 @@ test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
     Ok(bps) => assert_eq(bps, 0)
     Err(_) => abort("0 gate options rejected")
   }
-  // Repository-config value applies when the CLI flag is absent.
   match m4_gate_bps({ ..base, cfg_min_source_citation_ratio: Some("0.9"), }) {
     Ok(bps) => assert_eq(bps, 9_000)
     Err(_) => abort("config gate options rejected")
   }
-  // CLI value always wins over the repository config.
   match
     m4_gate_bps({
       ..base,
@@ -139,7 +127,6 @@ test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
     Ok(bps) => assert_eq(bps, 0)
     Err(_) => abort("CLI precedence options rejected")
   }
-  // Invalid values (above 1, negative, non-numeric) are arg errors (exit 2).
   for bad in ["1.5", "-0.1", "abc", ""] {
     match m4_gate_bps({ ..base, min_source_citation_ratio: Some(bad), }) {
       Err(c) =>
@@ -153,7 +140,6 @@ test "whitebox: ADR-017 --min-source-citation-ratio plumbing and precedence" {
 }
 
 ///|
-/// Build generation options and return (thin_max_files, thin_max_bytes).
 fn m4_thin_thresholds(f : GenerateFlags) -> Result[(Int32, Int64), CliOutcome] {
   match build_generate_options(f, "run-thin", "2026-01-01T00:00:00Z") {
     Ok(opts) => Ok((opts.thin_max_files, opts.thin_max_bytes))
@@ -164,7 +150,6 @@ fn m4_thin_thresholds(f : GenerateFlags) -> Result[(Int32, Int64), CliOutcome] {
 ///|
 test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
   let base = dry_generate_flags("/tmp/repo")
-  // Defaults keep 0/0 (built-in defaults 1 file / 4096 bytes).
   match m4_thin_thresholds(base) {
     Ok(pair) => {
       assert_eq(pair.0, 0)
@@ -172,7 +157,6 @@ test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
     }
     Err(_) => abort("default thin options rejected")
   }
-  // Explicit CLI values pass through.
   match
     m4_thin_thresholds({
       ..base,
@@ -185,7 +169,6 @@ test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
     }
     Err(_) => abort("explicit thin options rejected")
   }
-  // Repository config applies when the CLI flags are absent.
   match
     m4_thin_thresholds({
       ..base,
@@ -198,7 +181,6 @@ test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
     }
     Err(_) => abort("config thin options rejected")
   }
-  // CLI flags always win over the repository config.
   match
     m4_thin_thresholds({
       ..base,
@@ -213,7 +195,6 @@ test "whitebox: ADR-013 thin thresholds plumbing and precedence" {
     }
     Err(_) => abort("CLI precedence thin options rejected")
   }
-  // Out-of-range / non-numeric values are argument errors (exit 2).
   for bad in ["9", "-1", "abc", ""] {
     match m4_thin_thresholds({ ..base, thin_max_files: Some(bad), }) {
       Err(c) =>

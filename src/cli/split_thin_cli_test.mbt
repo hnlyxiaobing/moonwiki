@@ -1,7 +1,3 @@
-// CLI end-to-end tests for thick-package splitting (ADR-013) and configurable
-// thin thresholds: flag parsing, config whitelist/value domain, thin behavior
-// and validate --strict over a thick fixture.
-
 ///|
 fn st_bytes(text : String) -> Array[Byte] {
   @encoding/utf8.encode(text).to_array()
@@ -64,8 +60,6 @@ fn st_thick_git() -> @spi.FakeGitAccess {
     st_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     st_file("a-arch/README.md", "# Arch\n\nArchitecture seed package.\n"),
     st_file("a-arch/a.mbt", st_body("arch")),
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so
-    // extra source files keep the ADR-017 source-citation ratio above 60%.
     st_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
     st_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
     st_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
@@ -175,7 +169,6 @@ test "CLI thick split generate, navigation and strict validation" {
       " err=" +
       ac_dump(err),
   )
-  // Parent page and four split children are materialized under the tree layout.
   assert_true(
     st_contains_file(files, "wiki/modules/packages/thick/thick.md"),
     msg="parent package page written",
@@ -189,7 +182,6 @@ test "CLI thick split generate, navigation and strict validation" {
       msg="split child page written: " + seg,
     )
   }
-  // No duplicate page id in the persisted workspace state.
   let state = st_state_text(files)
   let mut count = 0
   let marker = "\":{\"status\":"
@@ -219,7 +211,6 @@ test "CLI thick split generate, navigation and strict validation" {
       msg="state records identity " + identity,
     )
   }
-  // SUMMARY nests the child pages under the parent page.
   let summary = st_file_text(files, "wiki/SUMMARY.md")
   assert_true(
     summary.contains("thick/thick.md"),
@@ -233,7 +224,6 @@ test "CLI thick split generate, navigation and strict validation" {
     summary.contains("   - ["),
     msg="child pages are nested one level below their parent: " + summary,
   )
-  // Intermediate directory indexes exist and point at their children.
   let modules_index = st_file_text(files, "wiki/modules/modules.md")
   assert_true(
     modules_index.contains("packages/packages.md"),
@@ -244,7 +234,6 @@ test "CLI thick split generate, navigation and strict validation" {
     packages_index.contains("thick/thick.md"),
     msg="packages directory index links thick: " + packages_index,
   )
-  // Strict validation passes with the persisted state.
   let (io2, out2, err2) = @cli.capturing_stdio()
   let strict = @cli.run_validate_fake(
     ac_validate_flags(["mw", "validate", ".", "--out", "wiki", "--strict"]),
@@ -271,8 +260,6 @@ fn st_thin_git() -> @spi.FakeGitAccess {
     st_file("a-arch/package.json", "{\"name\":\"a-arch\"}\n"),
     st_file("a-arch/README.md", "# Arch\n"),
     st_file("a-arch/a.mbt", "pub fn arch() -> Int { 1 }\n"),
-    // ADR-019 C0 fixture migration: extra sources keep the ADR-017 ratio
-    // above 60% now that JSON chunks are retained.
     st_file("a-arch/arch_extra1.mbt", "pub fn arch_extra1() -> Int { 1 }\n"),
     st_file("a-arch/arch_extra2.mbt", "pub fn arch_extra2() -> Int { 2 }\n"),
     st_file("a-arch/arch_extra3.mbt", "pub fn arch_extra3() -> Int { 3 }\n"),
@@ -285,7 +272,6 @@ fn st_thin_git() -> @spi.FakeGitAccess {
 
 ///|
 test "CLI --thin-max-files changes end-to-end planning" {
-  // Default thresholds: packages/small has 3 eligible files -> dedicated page.
   let inner_default = @spi.RecordingModelProvider::make(st_caps(), st_script(4))
   let session_default = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
@@ -316,7 +302,6 @@ test "CLI --thin-max-files changes end-to-end planning" {
     msg="small package gets a dedicated page under defaults",
   )
   session_default.close()
-  // --thin-max-files 3 makes the 3-file small package thin (merged).
   let inner_thin = @spi.RecordingModelProvider::make(st_caps(), st_script(4))
   let session_thin = @session.Session::open(
     @session.SessionConfig::make("model-x", "openai-compatible", "en"),
@@ -370,13 +355,11 @@ test "CLI thin flags parse and config whitelist/value domain" {
       )
     _ => abort("update thin flags parse")
   }
-  // Parser rejects a flag-shaped value as missing value.
   match @cli.parse_args(["mw", "generate", ".", "--thin-max-files", "-1"]) {
     Err(e) =>
       assert_true(e.contains("--thin-max-files"), msg="parser names flag: " + e)
     Ok(_) => abort("flag-shaped thin value must be rejected at parse")
   }
-  // Repository config keys are safe whitelist entries.
   let cfg = @cli.parse_project_config(
     "planner.thin_max_files = 2\nplanner.thin_max_bytes = 8192\n",
   )
@@ -390,12 +373,10 @@ test "CLI thin flags parse and config whitelist/value domain" {
     cfg.applied_keys.contains("planner.thin_max_bytes"),
     msg="planner keys applied via whitelist",
   )
-  // Invalid values are rejected and mark the config invalid.
   let bad = @cli.parse_project_config(
     "planner.thin_max_files = 9\nplanner.thin_max_bytes = 1000\n",
   )
   assert_true(!bad.valid, msg="out-of-range planner values invalid")
-  // Trust domain: base_url / api_key_env / proxy / CA / pricing remain forbidden.
   let trust = @cli.parse_project_config(
     "base_url = \"http://evil\"\napi_key_env = \"X\"\nproxy = \"http://p\"\nca_bundle = \"ca.pem\"\npricing = 1\nplanner.thin_max_files = 2\n",
   )
@@ -412,7 +393,6 @@ test "CLI thin flags parse and config whitelist/value domain" {
     trust.thin_max_files == Some(2),
     msg="safe planner key still applies beside forbidden keys",
   )
-  // config set / get / list round-trips the planner keys.
   let (fs, _files, _dirs) = @cli.fake_file_system()
   let (io1, out1, err1) = @cli.capturing_stdio()
   let list = @cli.run_config_fake(
@@ -449,7 +429,6 @@ test "CLI thin flags parse and config whitelist/value domain" {
     out2.length() == 1 && out2[0] == "8192",
     msg="get returns configured value: " + ac_dump(out2) + ac_dump(err1),
   )
-  // Out-of-range config sets are refused with exit 2.
   for
     pair in [
       ("planner.thin_max_files", "9"),

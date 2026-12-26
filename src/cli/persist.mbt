@@ -1,36 +1,4 @@
-// Persisting command runners for `mw generate` / `mw index rebuild` (task-10,
-// wired through the durable publish transaction by task-14).
-//
-// `run_generate` in commands.mbt drives the Session facade only (kept unchanged
-// for the existing L0 tests). These `*_persist` runners add the entry-layer
-// obligations on top:
-//   * recover an interrupted publish transaction of the workspace BEFORE any
-//     artifact is written (warnings surfaced on stderr, exit-code mapping
-//     unchanged);
-//   * read and validate the previous `.moonwiki/state.json` before any work
-//     (a corrupt state stops the command with the explicit rebuild path and is
-//     never silently overwritten);
-//   * build the wiki pages, navigation, single-file output, `report.json`, the
-//     schema-v1 workspace state `.moonwiki/state.json` (task-2) and the BM25
-//     index (`chunks.jsonl` + `manifest.json`, AC-6) as one artifact group;
-//   * publish that group transactionally through the `FileSystem` seam, so the
-//     production path uses the durable transaction (terminal marker last, no
-//     half files, crash-recoverable) while the offline `FakeFileSystem` path
-//     stays byte-identical and deterministic;
-//   * keep the run outcome (exit code) classification exactly as before.
-//
-// The e2e tests inject a `Session` over a scripted `GitAccess` / recording model
-// plus the in-memory `FakeFileSystem`, so everything here is offline and
-// deterministic (fixed run id, fixed generated_at, no clock, no network).
-
 ///|
-/// Emit the generate/update-terminal output for a persisted run: the NDJSON
-/// `run_finished` summary in `--json` mode, the human summary otherwise.
-///
-/// Warnings are emitted exactly once here, through the shared filtered
-/// emitter (plan SF-04: the caller never prints warnings again). The
-/// `run_finished.warnings` list is the same filtered list so the JSON
-/// channel and stderr stay consistent. `elapsed_ms` is presentation-only.
 fn emit_generate_output(
   f : GenerateFlags,
   report : @session.GenerateReport,
@@ -76,19 +44,7 @@ fn emit_generate_output(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Recovery / publish seams (task-14)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Recover an interrupted publish of `root` before any artifact write.
-///
-/// The api recovery entry acquires the workspace lock (an active writer makes
-/// this fail instead of interleaving), inspects the journal and executes the
-/// shared recovery policy. Recovered-situation and full-rebuild diagnostics are
-/// warnings on stderr; a failure to recover stops the command (it is not safe
-/// to publish into an unknown state) and keeps the existing exit-code mapping
-/// (`SessionFailed` -> the `SessionError` table).
 fn[FS : FileSystem] recover_workspace_seam(
   fs : FS,
   root : String,
@@ -109,12 +65,6 @@ fn[FS : FileSystem] recover_workspace_seam(
 }
 
 ///|
-/// Read the persisted workspace state before a run writes anything.
-///
-/// A corrupt/unreadable state is a configuration error carrying the explicit
-/// rebuild path: the command stops before spending any model budget and never
-/// silently overwrites the file (the api read entry owns the decision and the
-/// wording). `None` means a fresh workspace.
 fn[FS : FileSystem] read_previous_state_seam(
   fs : FS,
   root : String,
@@ -131,11 +81,9 @@ fn[FS : FileSystem] read_previous_state_seam(
 }
 
 ///|
-/// Workspace-relative persisted editorial plan path (ADR-023).
 const EDITORIAL_PLAN_FILE : String = ".moonwiki/plan.json"
 
 ///|
-/// Resolve the persisted plan path against the workspace root.
 fn editorial_plan_path(root : String) -> String {
   if root.length() == 0 || root == "." {
     EDITORIAL_PLAN_FILE
@@ -147,10 +95,6 @@ fn editorial_plan_path(root : String) -> String {
 }
 
 ///|
-/// Attach a persisted `.moonwiki/plan.json` as the reuse candidate when the
-/// run requested `--planning llm` and not `--replan`. A missing file is
-/// normal; a corrupt/unusable file is a warning and is ignored so the planner
-/// re-plans (never silently trusts a malformed file).
 fn[FS : FileSystem] attach_previous_plan(
   fs : FS,
   workspace_root : String,
@@ -189,11 +133,6 @@ fn[FS : FileSystem] attach_previous_plan(
 }
 
 ///|
-/// Publish one artifact group through the durable transaction.
-///
-/// A deferred cleanup or an automatic pre-publish recovery is surfaced as a
-/// warning; a publish failure is reported on stderr and maps through the
-/// existing `SessionFailed` exit-code table (internal, exit 8).
 fn[FS : FileSystem] publish_artifacts_seam(
   fs : FS,
   root : String,
@@ -202,17 +141,11 @@ fn[FS : FileSystem] publish_artifacts_seam(
   state_relative : String,
   io : Stdio,
 ) -> Result[Unit, CliOutcome] {
-  // Defensive entry-layer invariant: a publish group is built by the artifact
-  // materializer and always contains the terminal marker. Publishing nothing
-  // would silently claim success, so it is an internal error (exit 8) instead.
   if artifacts.length() == 0 {
     let outcome = Internal("no artifacts to publish")
     report_outcome(outcome, io)
     return Err(outcome)
   }
-  // ADR-033 Phase 1 P0: skip writing artifacts whose bytes are already exactly
-  // on disk (unchanged pages/coverage/report) while always keeping the state
-  // terminal marker and all hash/manual-edit/--force semantics upstream.
   let pending : Array[@session.PublishArtifact] = []
   for artifact in artifacts {
     if artifact.relative == state_relative {
@@ -242,22 +175,7 @@ fn[FS : FileSystem] publish_artifacts_seam(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Report provenance seam (product-spec §10.2)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Attach the user price-table provenance the assembly layer already used to
-/// resolve `price_per_1k`, so `report.json` names the table and its update
-/// time (product-spec §10.2: "报告中会注明价格表来源与更新时间").
-///
-/// The table is read again through the injected FileSystem because the report
-/// contract is assembled in app:usecases (which performs no I/O) and the
-/// resolved flags carry only the numeric price. The rule mirrors the assembly
-/// layer exactly: provenance is recorded only when a price row for the run's
-/// model exists, because a table without that row never prices the run and must
-/// not be claimed in the report. Read warnings are not re-printed here (the
-/// assembly layer already reported them once).
 fn[FS : FileSystem] with_pricing_provenance(
   fs : FS,
   options : @session.GenerateOptions,
@@ -278,15 +196,7 @@ fn[FS : FileSystem] with_pricing_provenance(
   }
 }
 
-// ---------------------------------------------------------------------------
-// generate
-// ---------------------------------------------------------------------------
-
 ///|
-/// Credential-free display form of a source for the startup status line: a
-/// remote URL drops any userinfo segment (`scheme://user:pass@host/path` ->
-/// `scheme://host/path`); a local path is shown as given. The credential
-/// itself never enters argv/logs, and the status line must not reintroduce it.
 fn display_source(root : String) -> String {
   let scheme_pos = find_substring(root, "://")
   match scheme_pos {
@@ -299,7 +209,6 @@ fn display_source(root : String) -> String {
       while i < root.length() {
         let c = root.at(i).to_int()
         if c == 47 && at < 0 {
-          // first '/' ends the authority without an '@'
           slash = i
           break
         }
@@ -309,8 +218,6 @@ fn display_source(root : String) -> String {
         i = i + 1
       }
       if at >= 0 && (slash >= root.length() || slash > at) {
-        // userinfo present in the authority: show scheme + "..." + rest
-        // without echoing the credential segment.
         slice_string(root, 0, auth_start) +
         slice_string(root, at + 1, root.length())
       } else {
@@ -321,8 +228,6 @@ fn display_source(root : String) -> String {
 }
 
 ///|
-/// Credential-free display form of a source value object (the canonical
-/// locator the api layer validated).
 fn display_source_of(source : @spi.Source) -> String {
   match source.url() {
     Some(url) => display_source(url)
@@ -335,17 +240,11 @@ fn display_source_of(source : @spi.Source) -> String {
 }
 
 ///|
-/// Emit the startup status line (plan G1: before any blocking I/O) and the
-/// CLI-owned stage milestone lines. All no-ops when the human channel is
-/// disabled (`--json` implies off; `--no-progress` explicit).
 fn progress_enabled(f : GenerateFlags) -> Bool {
   !f.json && !f.no_progress
 }
 
 ///|
-/// Drive `generate` and materialize its artifacts (wiki pages, `SUMMARY.md`,
-/// optional `wiki.md`, `report.json`, BM25 index files) in the current working
-/// directory, which is the workspace root.
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -364,10 +263,6 @@ pub fn[
 }
 
 ///|
-/// [`run_generate_persist`] with an explicit workspace root (the directory the
-/// artifact-relative paths and the publish transaction are resolved against).
-/// The production cli uses the current working directory; tests use a
-/// temporary directory so the real durable transaction can be exercised offline.
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -387,10 +282,6 @@ pub fn[
 }
 
 ///|
-/// [`run_generate_persist_at`] with an injected presentation clock. The clock
-/// feeds the human status milestone lines and the terminal summary's
-/// `elapsed` line only; nothing clock-derived is ever persisted (app/core
-/// stay deterministic).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -407,10 +298,6 @@ pub fn[
   workspace_root : String,
   clock : RunClock?,
 ) -> CliOutcome {
-  // ADR-015: `--scope changed` is a real incremental scope, never a silent
-  // `auto` fallback. Route the invocation through the same state-v1
-  // incremental engine as `mw update`, refusing incompatible output layouts
-  // before any session work or artifact write.
   if is_generate_scope_changed(f) {
     match scope_changed_generate_precheck(f, None) {
       Some(c) => {
@@ -447,8 +334,6 @@ pub fn[
       }
     }
   }
-  // SPEC-6 ruling: M2 ships BM25 only. `--embed` is rejected deterministically
-  // (exit 2) instead of silently producing a bm25 index under a vector flag.
   if f.embed {
     let c = ArgError(
       "--embed is a v0.2 feature (unverified); M2 ships the BM25 index only",
@@ -465,9 +350,6 @@ pub fn[
       return c
     }
   }
-  // Startup feedback (plan G1): the first human status line goes out before
-  // any blocking I/O (workspace recovery, state read, remote clone, model
-  // call). The source display is credential-free.
   let startup_model = resolve_model(opts.model_name)
   let effective_timeout_ms = match effective_generate_timeout_ms(f) {
     Ok(ms) => ms
@@ -489,9 +371,6 @@ pub fn[
       ")",
     )
   }
-  // Product-spec §10.2: `report.json` names the price table that priced the
-  // run. A dry run performs no model call and writes nothing, so it skips the
-  // extra trusted read.
   let opts = if f.dry_run { opts } else { with_pricing_provenance(fs, opts) }
   let opts = attach_previous_plan(
     fs,
@@ -504,9 +383,6 @@ pub fn[
   let run_id = opts.run_id
   let source = opts.source
   let inventory_policy = opts.inventory_policy
-  // ADR-016: detect (never delete/migrate) a legacy flat layout in the output
-  // directory and surface a visible warning; the flag is recorded in
-  // report.json / coverage.json.
   let mut legacy_detected = false
   if !f.dry_run {
     match legacy_layout_warning(fs, f.out, workspace_root) {
@@ -517,8 +393,6 @@ pub fn[
       None => ()
     }
   }
-  // A dry run promises "no writes": it neither publishes nor repairs, and it
-  // has no use for the previous state baseline.
   let mut previous_state : @session.WorkspaceState? = None
   if !f.dry_run {
     status_line("[workspace] preparing workspace")
@@ -526,19 +400,11 @@ pub fn[
       Ok(_) => ()
       Err(c) => return c
     }
-    // Read the baseline before spending budget: a corrupt state stops here with
-    // the explicit rebuild path instead of being silently overwritten later.
     match read_previous_state_seam(fs, workspace_root, io) {
       Ok(state) => previous_state = state
       Err(c) => return c
     }
   }
-  // ADR-010 §G: a state written under a retired protocol token (for example
-  // `page-json@1` or `markdown-fallback@1`) must never be carried forward
-  // silently. Without --force, manual edits would be preserved under the old
-  // contract: that is a configuration error reported before any model call or
-  // artifact write. Otherwise generate already regenerates every page; the
-  // warning makes the protocol upgrade explicit.
   match previous_state {
     Some(previous) =>
       if previous.prompt_version != @session.workspace_state_prompt_version {
@@ -571,18 +437,9 @@ pub fn[
         requested_max_pages(f) is Ok(0),
         f.dry_run,
       )
-      // A real (non-dry) run where every planned page failed on the model is an
-      // unretryable model failure (product-spec 搂6.4 exit 7), not a "successful
-      // partial" run: the frozen use case keeps failed pages as placeholders to
-      // preserve finished work, so the entry layer maps the all-failed case.
-      // Only an otherwise-Ok outcome is upgraded; scope/budget outcomes keep
-      // their own exit codes (4/5).
       match outcome {
         Ok =>
           if !f.dry_run && accepted == 0 && report.plan.included_count > 0 {
-            // The app layer appends per-page failure reasons AFTER the plan
-            // warnings, so the LAST warning carries the actionable model
-            // cause (the first may be the informational "<6 pages" note).
             let detail = if report.warnings.length() > 0 {
               report.warnings[report.warnings.length() - 1]
             } else {
@@ -599,10 +456,6 @@ pub fn[
       let mut artifact_failure : CliOutcome? = None
       if !f.dry_run {
         status_line("[publish] writing artifacts")
-        // Build the schema-v1 workspace state from the same report the artifacts
-        // come from. A builder failure is internal (the report is a frozen
-        // contract) and must stop the publish instead of writing a state that
-        // cannot be justified.
         let state_result = match
           @session.citation_policy_from_options(
             opts,
@@ -627,10 +480,6 @@ pub fn[
         }
         match state_result {
           Ok(state) => {
-            // --force semantics, aligned with update: when a previous state
-            // exists, a page whose on-disk body no longer matches
-            // last_generated_hash is a manual edit. Without --force it is
-            // preserved (with a warning) instead of being overwritten.
             let preserved : Array[(String, String)] = []
             match previous_state {
               Some(previous) =>
@@ -679,9 +528,6 @@ pub fn[
               state.to_json(),
               legacy_detected,
             )
-            // Replace generated bodies with the preserved manual edits.
-            // The target path follows the new nested tree layout, so an old
-            // flat workspace still migrates manual edits into the nested file.
             let plan_tree = @session.generate_plan_tree(report)
             for pair in preserved {
               let (page_id, body) = pair
@@ -711,9 +557,6 @@ pub fn[
                 None => ()
               }
             }
-            // coverage.md / coverage.json / .moonwiki/scope.json are rendered
-            // from the same Coverage + ScopeManifest values (architecture
-            // §5.6). A rendering failure stops before any publish.
             let coverage_bundle = match
               @session.coverage_artifacts(
                 opts,
@@ -741,11 +584,7 @@ pub fn[
               relative: ".moonwiki/scope.json",
               content: @session.coverage_artifacts_scope_json(coverage_bundle),
             })
-            // The state is the publish terminal marker (architecture 7.1).
             let marker = generate_publish_marker()
-            // BM25 index side product (AC-6). A failure to export is surfaced as
-            // a warning; the generate outcome is not silently upgraded to
-            // success.
             let index_options = @session.IndexOptions::{
               run_id,
               source,
@@ -800,13 +639,7 @@ pub fn[
   }
 }
 
-// ---------------------------------------------------------------------------
-// index rebuild
-// ---------------------------------------------------------------------------
-
 ///|
-/// Drive `index rebuild` and materialize `.moonwiki/index/{chunks.jsonl,
-/// manifest.json}` through the BM25 export facade (AC-6). Zero model calls.
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -825,8 +658,6 @@ pub fn[
 }
 
 ///|
-/// [`run_rebuild_index_persist`] with an explicit workspace root (same seam as
-/// [`run_generate_persist_at`]).
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -920,18 +751,7 @@ pub fn[
   }
 }
 
-// ---------------------------------------------------------------------------
-// update (incremental, AC-4)
-// ---------------------------------------------------------------------------
-
 ///|
-/// One published wiki page candidate found in the output directory.
-///
-/// The incremental path locates an already-published page by its deterministic
-/// slug suffix (the ordinal prefix depends on the current plan order), so a page
-/// whose order shifted is still recognised. An ambiguous match (two files with
-/// the same slug suffix) yields no candidate: the page is then regenerated
-/// instead of guessing which file is the real artifact.
 fn[FS : FileSystem] published_page_index(
   fs : FS,
   out_dir : String,
@@ -941,17 +761,12 @@ fn[FS : FileSystem] published_page_index(
   let files = list_files_recursive(fs, fs_dir)
   let out : Array[(String, String)] = []
   for (rel, _content) in files {
-    // The label stays out-dir-relative so it matches the nested artifact
-    // target (for example `modules/packages/a/a.md`).
     out.push((rel, out_dir + "/" + rel))
   }
   out
 }
 
 ///|
-/// New-layout relative path suffix for a canonical page id: the tree layout
-/// nests pages under `modules/`/`architecture/`, so only the package path
-/// tail (`<page_id>/<leaf>.md`) is derivable from the stable canonical id.
 fn canonical_page_path_suffix(page_id : String) -> String {
   if page_id.length() == 0 || page_id == "overview" {
     return "overview/overview.md"
@@ -977,9 +792,6 @@ fn canonical_page_path_suffix(page_id : String) -> String {
 }
 
 ///|
-/// The unique published file path of one page, or None when it is missing or
-/// ambiguous. New nested layout paths win over legacy flat `NN-<slug>.md`
-/// files, so a workspace that still has old flat artifacts migrates cleanly.
 fn published_page_path(
   index : Array[(String, String)],
   page_id : String,
@@ -1008,8 +820,6 @@ fn published_page_path(
 }
 
 ///|
-/// The content digest of the page artifact currently on disk (manual-edit
-/// detection base). None when the artifact is missing or ambiguous.
 fn[FS : FileSystem] published_page_hash(
   fs : FS,
   index : Array[(String, String)],
@@ -1027,7 +837,6 @@ fn[FS : FileSystem] published_page_hash(
 }
 
 ///|
-/// The body of the page artifact currently on disk. None when missing.
 fn[FS : FileSystem] published_page_body(
   fs : FS,
   index : Array[(String, String)],
@@ -1045,8 +854,6 @@ fn[FS : FileSystem] published_page_body(
 }
 
 ///|
-/// Whether Markdown content carries MoonWiki frontmatter markers
-/// (`generated_at:` / `sources:`) inside a leading frontmatter block.
 fn has_moonwiki_frontmatter(content : String) -> Bool {
   let lines = content.split("\n").collect()
   if lines.length() == 0 || lines[0].trim().to_owned() != "---" {
@@ -1067,10 +874,6 @@ fn has_moonwiki_frontmatter(content : String) -> Bool {
 }
 
 ///|
-/// Top-level legacy flat-layout content pages found directly under `out_dir`
-/// (ADR-016). Auxiliary artifacts (`SUMMARY.md`, `coverage.md`, `wiki.md`,
-/// directory index pages) and non-Markdown files are excluded. The files are
-/// never deleted or migrated; the caller only warns.
 fn[FS : FileSystem] legacy_flat_layout_files(
   fs : FS,
   out_dir : String,
@@ -1107,8 +910,6 @@ fn[FS : FileSystem] legacy_flat_layout_files(
 }
 
 ///|
-/// Detect a legacy flat `wiki/` layout and return the user-visible warning
-/// (or `None` when clean). Never deletes or migrates anything.
 fn[FS : FileSystem] legacy_layout_warning(
   fs : FS,
   out_dir : String,
@@ -1129,10 +930,6 @@ fn[FS : FileSystem] legacy_layout_warning(
 }
 
 ///|
-/// Manual-edit page ids among a persisted state's pages: a page whose current
-/// on-disk artifact digest differs from its recorded `last_generated_hash`
-/// (the same manual-edit base the preservation logic uses). A page without a
-/// recorded hash or without an on-disk artifact is not a manual edit.
 fn[FS : FileSystem] state_manual_edit_pages(
   fs : FS,
   state : @session.WorkspaceState,
@@ -1154,17 +951,6 @@ fn[FS : FileSystem] state_manual_edit_pages(
 }
 
 ///|
-/// ADR-010 §G state-protocol gate for the persisting generate/update paths.
-///
-/// A previous workspace state whose `prompt_version` differs from
-/// `@session.workspace_state_prompt_version` (for example `page-json@1` or
-/// `markdown-fallback@1`) was produced before the citation-render contract
-/// and must never be carried forward silently:
-///   * manual edits that would otherwise be preserved under the retired
-///     protocol are a configuration error (exit 2) unless `--force` is
-///     passed, reported before any model call or artifact write;
-///   * otherwise every page is regenerated under the current protocol and a
-///     warning names the old and new tokens.
 fn state_protocol_gate(
   retired_prompt_version : String,
   manual_edit_pages : Array[String],
@@ -1202,11 +988,6 @@ fn state_protocol_gate(
 }
 
 ///|
-/// Print the human summary of one incremental update run. Orphan warnings are
-/// printed here because the app layer records them only as report data; the
-/// other warnings (including manual-edit preservation) come from the report's
-/// warning list and are emitted by the caller exactly once through the
-/// filtered emitter (plan SF-04: no double printing).
 fn print_incremental_update_summary(
   report : @session.IncrementalUpdateReport,
   io : Stdio,
@@ -1246,8 +1027,6 @@ fn print_incremental_update_summary(
 }
 
 ///|
-/// Drive `update` with the incremental, state-v1 driven engine and materialize
-/// its artifacts through the durable publish transaction (state last).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1266,10 +1045,6 @@ pub fn[
 }
 
 ///|
-/// [`run_update_persist`] with an explicit workspace root (the directory the
-/// artifact-relative paths, the state file and the publish transaction are
-/// resolved against). The production cli uses the current working directory;
-/// tests use a temporary directory.
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1289,8 +1064,6 @@ pub fn[
 }
 
 ///|
-/// [`run_update_persist_at`] with an injected presentation clock (same
-/// semantics as [`run_generate_persist_at_clocked`]).
 pub fn[
   G : @spi.GitAccess,
   M : @spi.ModelProvider,
@@ -1348,8 +1121,6 @@ pub fn[
     base,
     io,
   )
-  // Startup feedback (plan G1): before any blocking I/O (recovery, state
-  // read, remote clone, model call).
   let update_startup_model = resolve_model(base.model_name)
   let update_timeout_ms = match effective_update_timeout_ms(f) {
     Ok(ms) => ms
@@ -1377,19 +1148,11 @@ pub fn[
       None => ()
     }
   }
-  // A dry run promises "no writes": it keeps the historical zero-write,
-  // zero-model behaviour and never advances the state. `--scope changed` is
-  // the exception for the state gate: ADR-015 requires the same trusted-state
-  // / dependency-mapping checks on a dry run, so it runs the incremental
-  // preparation path without publishing anything.
   if f.dry_run && !scope_changed {
     return run_update(f, session, io, rc)
   }
-  // Product-spec §10.2: the incremental update report names the price table
-  // that priced it (same seam as generate). A dry run writes nothing.
   let base = if f.dry_run { base } else { with_pricing_provenance(fs, base) }
   let out_dir = "wiki"
-  // ADR-016: legacy flat layout is detected and warned about, never deleted.
   let mut legacy_detected = false
   if !f.dry_run {
     match legacy_layout_warning(fs, out_dir, workspace_root) {
@@ -1405,15 +1168,11 @@ pub fn[
       Err(c) => return c
     }
   }
-  // A corrupt / future-major state stops here with the explicit rebuild path
-  // (exit 2) and is never silently overwritten.
   let previous_state = match read_previous_state_seam(fs, workspace_root, io) {
     Ok(state) => state
     Err(c) => return c
   }
   if scope_changed {
-    // ADR-015: `--scope changed` is a real incremental scope; a missing state
-    // is an explicit error (exit 2), never a silent full rebuild.
     match previous_state {
       None => {
         let c = ArgError(
@@ -1436,8 +1195,6 @@ pub fn[
     }
   }
   let published = published_page_index(fs, out_dir, workspace_root)
-  // The manual-edit base is the artifact currently on disk, so it must be read
-  // before the run (the run may overwrite it).
   let current_hashes : Array[(String, String?)] = []
   let mut retired_protocol = false
   match previous_state {
@@ -1450,13 +1207,6 @@ pub fn[
           ),
         )
       }
-      // ADR-010 §G: a state written under a retired protocol token must never
-      // be used as an incremental baseline. Manual edits cannot be preserved
-      // under the retired protocol without --force (exit 2, before any model
-      // call or artifact write); otherwise every planned page is regenerated
-      // under the current protocol via fresh options while previous_state
-      // still feeds the last_complete_commit provenance. ADR-015: under
-      // `--scope changed` a retired state is not a trustworthy mapping base.
       if state.prompt_version != @session.workspace_state_prompt_version {
         if scope_changed {
           let c = ArgError(
@@ -1498,8 +1248,6 @@ pub fn[
       SessionFailed(e)
     }
     Ok(report) => {
-      // ADR-015: a `--scope changed` dry run reports the incremental plan and
-      // validation result but writes no artifacts and advances no state.
       if f.dry_run {
         let outcome = classify_generate_outcome_with_policy(
           report.partial,
@@ -1545,8 +1293,6 @@ pub fn[
         }
         return outcome
       }
-      // 1. Next workspace state (schema v1) from the run's provenance plus
-      //    the persisted citation policy (ADR-016).
       let citation_policy = match
         @session.citation_policy_from_options(
           base,
@@ -1581,8 +1327,6 @@ pub fn[
           return failure
         }
       }
-      // 2. Page + navigation artifacts: regenerated pages carry the new body,
-      //    preserved pages reuse the body already on disk.
       let preserved_ids : Array[String] = []
       for page_id in report.preserved {
         preserved_ids.push(page_id)
@@ -1601,7 +1345,6 @@ pub fn[
         }
       }
       let artifacts = update_artifacts(out_dir, report, preserved_bodies)
-      // 3. report.json (the update statistics).
       match
         @session.incremental_report_json_with_legacy_layout(
           report, legacy_detected,
@@ -1613,8 +1356,6 @@ pub fn[
           })
         None => ()
       }
-      // 3b. coverage.md / coverage.json / .moonwiki/scope.json (same Coverage
-      //     + ScopeManifest rendering as generate; deterministic bytes).
       let coverage_bundle = match
         @session.coverage_artifacts_for_update(
           base,
@@ -1642,7 +1383,6 @@ pub fn[
         relative: ".moonwiki/scope.json",
         content: @session.coverage_artifacts_scope_json(coverage_bundle),
       })
-      // 4. BM25 index side product (zero model calls).
       let index_options = @session.IndexOptions::{
         run_id: base.run_id,
         source: base.source,
@@ -1660,8 +1400,6 @@ pub fn[
           }
         Err(e) => io.err("warning: BM25 index export failed: " + e.message())
       }
-      // ADR-023: persist the accepted editorial plan when one was produced or
-      // reused; deterministic/fallback runs leave existing files untouched.
       match @session.incremental_update_editorial_plan_json(report) {
         Some(content) =>
           artifacts.push(@session.PublishArtifact::{
@@ -1670,7 +1408,6 @@ pub fn[
           })
         None => ()
       }
-      // 5. The schema-v1 state is the terminal marker (applied last).
       artifacts.push(@session.PublishArtifact::{
         relative: @session.workspace_state_relative,
         content: state.to_json(),
@@ -1687,7 +1424,6 @@ pub fn[
         Ok(_) => ()
         Err(c) => return c
       }
-      // 6. Outcome classification + terminal output.
       let mut outcome = classify_generate_outcome_with_policy(
         report.partial,
         report.warnings,
@@ -1697,14 +1433,9 @@ pub fn[
         requested_max_pages(generate_flags_of_update(f)) is Ok(0),
         f.dry_run,
       )
-      // Every attempted regeneration failed: an unretryable model failure
-      // (product-spec section 6.4), not a silent "partial success".
       if report.failed.length() > 0 &&
         report.regenerated_count() == 0 &&
         report.manual_preserved.length() == 0 {
-        // Per-page failure reasons are appended last, so the LAST warning
-        // carries the actionable model cause (the first may be an
-        // informational plan note).
         let detail = if report.warnings.length() > 0 {
           report.warnings[report.warnings.length() - 1]
         } else {

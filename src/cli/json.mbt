@@ -1,18 +1,3 @@
-// --json NDJSON output (architecture §5.5; product-spec §6.2). In --json mode
-// stdout carries ONLY NDJSON lines: one per RunEvent plus a final `run_finished`
-// summary line. Diagnostics and warnings go to stderr. Model usage, budget,
-// page-terminal, validation, error and run/stage-terminal events must never be
-// dropped -- the sink writes synchronously so a failed/blocked write is visible
-// to the caller (emit returns Result) rather than silently swallowed.
-//
-// No business rules live here: this is pure presentation of events the pipeline
-// already produced. JSON is built by hand (no stdlib json dependency) so the
-// shape is fully under the CLI's control and testable.
-
-// ---------------------------------------------------------------------------
-// Tiny JSON string builder
-// ---------------------------------------------------------------------------
-
 ///|
 fn hex2(code : Int32) -> String {
   let digits : Array[String] = [
@@ -22,12 +7,6 @@ fn hex2(code : Int32) -> String {
 }
 
 ///|
-/// Escape a string for embedding inside a JSON string literal. Control bytes
-/// are emitted as `\u00XX` so the output is always valid JSON.
-///
-/// Iterates by `Char` (not `String::at`, which yields the UTF-16 code unit as
-/// `UInt16` whose `to_string` is the decimal code point) so each printable
-/// character is rendered as its glyph.
 fn json_escape(s : String) -> String {
   let mut out = ""
   for c in s {
@@ -46,16 +25,11 @@ fn json_escape(s : String) -> String {
 }
 
 ///|
-/// Encode a string as a JSON string literal (with surrounding quotes). Exposed
-/// for the local commands' small --json result objects.
 pub fn json_string(s : String) -> String {
   "\"" + json_escape(s) + "\""
 }
 
 ///|
-/// Build a JSON object from already-encoded (key, value) pairs. Exposed so the
-/// local commands (config / doctor) can emit small result objects in --json
-/// mode without re-implementing escaping.
 pub fn json_object(pairs : Array[(String, String)]) -> String {
   let mut out = "{"
   let mut first = true
@@ -71,8 +45,6 @@ pub fn json_object(pairs : Array[(String, String)]) -> String {
 }
 
 ///|
-/// Encode a bool as a JSON literal. Exposed for the local commands' small
-/// --json result objects.
 pub fn json_bool(b : Bool) -> String {
   if b {
     "true"
@@ -96,14 +68,7 @@ fn json_string_array(items : Array[String]) -> String {
   out
 }
 
-// ---------------------------------------------------------------------------
-// RunEvent -> NDJSON
-// ---------------------------------------------------------------------------
-
 ///|
-/// Serialize one progress event to a single NDJSON line (no trailing newline --
-/// the sink / writer adds it). The payload variant determines the inner object;
-/// unknown shapes degrade to their kind string so consumers never crash.
 pub fn ndjson_of_event(event : @spi.RunEvent) -> String {
   ndjson_of_event_with(
     event.kind(),
@@ -115,8 +80,6 @@ pub fn ndjson_of_event(event : @spi.RunEvent) -> String {
 }
 
 ///|
-/// [`ndjson_of_event`] with explicit sequence/timestamp overrides used by the
-/// sinks (clock injection + defensive renumbering).
 fn ndjson_of_event_with(
   kind : String,
   run_id : String,
@@ -158,13 +121,7 @@ fn ndjson_of_event_with(
   ])
 }
 
-// ---------------------------------------------------------------------------
-// Final run_finished summaries (primitive fields only)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Final summary for generate / update (architecture §5.5: run_finished carries
-/// the result summary: cost, exit status, partial flags).
 pub fn generate_finished_json(
   run_id : String,
   command : String,
@@ -197,9 +154,6 @@ pub fn generate_finished_json(
 }
 
 ///|
-/// Final generate/update summary with the additive ADR-015 scope fields
-/// (`scope_contracted`, `listed_packages`). The historical twelve-argument
-/// shape stays byte-identical for existing callers.
 pub fn generate_finished_json_with_scope(
   run_id : String,
   command : String,
@@ -236,7 +190,6 @@ pub fn generate_finished_json_with_scope(
 }
 
 ///|
-/// Final summary for validate.
 pub fn validate_finished_json(
   run_id : String,
   is_ok : Bool,
@@ -258,9 +211,6 @@ pub fn validate_finished_json(
 }
 
 ///|
-/// Final summary for validate with additive `warnings` (ADR-016: legacy state
-/// fallback / legacy layout warnings). The historical six-argument shape stays
-/// byte-identical for existing callers.
 pub fn validate_finished_json_with_warnings(
   run_id : String,
   is_ok : Bool,
@@ -284,7 +234,6 @@ pub fn validate_finished_json_with_warnings(
 }
 
 ///|
-/// Final summary for search.
 pub fn search_finished_json(
   run_id : String,
   query : String,
@@ -304,7 +253,6 @@ pub fn search_finished_json(
 }
 
 ///|
-/// Final summary for index rebuild.
 pub fn index_finished_json(
   run_id : String,
   chunk_count : Int32,
@@ -323,36 +271,14 @@ pub fn index_finished_json(
   ])
 }
 
-// ---------------------------------------------------------------------------
-// JsonProgressSink: writes every RunEvent as one NDJSON line to `out`.
-// ---------------------------------------------------------------------------
-
 ///|
-/// A `ProgressSink` that serializes each event to NDJSON and writes it to the
-/// supplied `out` function (stdout in production, a capturing array in tests).
-/// Writes are synchronous so a slow consumer applies back-pressure directly and
-/// a failed write surfaces as `Err(Sink)` -- key events can never be silently
-/// dropped.
-///
-/// Presentation-layer obligations (architecture §5.5, plan SF-02/G5):
-///   * `clock` injects the wall time into `timestamp_ns` (ns, from an injected
-///     ms clock) so JSON consumers can compute elapsed time and detect a stuck
-///     process. Tests keep `None` (the app layer never reads a clock).
-///   * `last_seq` renumbers defensively: events arriving out of order or with
-///     a stale sequence (multi-source runs, e.g. the index export facade after
-///     the generate use case) still serialize as strictly monotonic `seq` per
-///     run. In-order input passes through unchanged, so existing event shapes
-///     are unaffected.
 pub struct JsonProgressSink {
   out : (String) -> Unit
-  /// Optional injected clock (ms); `None` keeps `ts: null` (offline tests).
   clock : (() -> Int64)?
-  /// Highest sequence emitted so far for this run (-1 = none yet).
   mut last_seq : Int32
 }
 
 ///|
-/// Production sink: injects the wall clock. Used by the assembly layer.
 pub fn JsonProgressSink::make_clocked(
   out : (String) -> Unit,
   clock : () -> Int64,
@@ -361,7 +287,6 @@ pub fn JsonProgressSink::make_clocked(
 }
 
 ///|
-/// Offline/test sink: no clock (events serialize with `ts: null`).
 pub fn JsonProgressSink::make(out : (String) -> Unit) -> JsonProgressSink {
   JsonProgressSink::{ out, clock: None, last_seq: -1, }
 }
@@ -371,8 +296,6 @@ impl @spi.ProgressSink for JsonProgressSink with fn emit(
   self : JsonProgressSink,
   event : @spi.RunEvent,
 ) -> Result[Unit, @spi.SpiError] {
-  // Defensive sequence renumbering (plan §6.2: same run_id must never show a
-  // duplicate or regressing `seq`).
   let incoming = event.sequence()
   let seq = if incoming <= self.last_seq { self.last_seq + 1 } else { incoming }
   self.last_seq = seq

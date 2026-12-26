@@ -1,38 +1,11 @@
-// User-maintained price table: parsing, scaffolding and mutation (task-7,
-// product-spec §6.5 / §10.2).
-//
-// The table is a SEPARATE user-maintained file (.moonwiki/pricing.toml by
-// default). It is not the untrusted repository .moonwiki.toml: a pricing key in
-// the repository config is always ignored (see project_config.mbt). This module
-// never ships or guesses a price: an absent table / model is a deterministic
-// error, and the CLI tells the user to run "mw config pricing init".
-//
-// Schema (product-spec §6.5, the user-visible spelling):
-//
-//   updated_at = "1780000000000"            # optional provenance (epoch ms)
-//   [models."<model-name>"]
-//   input_usd_per_million = 0.15
-//   output_usd_per_million = 0.60
-//
-// Internally prices are integer micro-USD per million tokens (exact); the CLI
-// prints them back as USD so the documented schema stays authoritative.
-//
-// All I/O goes through the injected FileSystem trait; no network, no model call.
-
 ///|
-/// Result of loading the user price table.
 pub(all) struct PricingLoad {
-  /// True when a price-table file exists at the requested path.
   present : Bool
-  /// Parsed table (None when absent / unreadable).
   table : @session.PricingTable?
   warnings : Array[String]
 }
 
 ///|
-/// The documented price-table template (product-spec §6.5 schema). Safe to
-/// commit? NO -- the header says the file is user-maintained and should be kept
-/// out of version control (mw init adds it to the .gitignore suggestion).
 pub fn pricing_template() -> String {
   let mut out = "# MoonWiki user-maintained price table (product-spec §6.5).\n"
   out = out + "#\n"
@@ -55,8 +28,6 @@ pub fn pricing_template() -> String {
 }
 
 ///|
-/// The parent directory of a forward-slash relative path (None for a top-level
-/// file).
 fn pricing_parent_dir(path : String) -> String? {
   let mut last = -1
   let mut i = 0
@@ -74,7 +45,6 @@ fn pricing_parent_dir(path : String) -> String? {
 }
 
 ///|
-/// The model name of a [models."<name>"] header, or None for any other section.
 fn pricing_section_model(line : String) -> String? {
   let n = line.length()
   if n < 2 || line.at(0) != '[' || line.at(n - 1) != ']' {
@@ -89,8 +59,6 @@ fn pricing_section_model(line : String) -> String? {
 }
 
 ///|
-/// Parsed rows of a price table (order preserved). Prices are micro-USD per
-/// million tokens; a row is only kept when both prices are present and valid.
 priv struct PricingRows {
   updated_at : String
   names : Array[String]
@@ -104,9 +72,6 @@ fn pricing_rows_new() -> PricingRows {
 }
 
 ///|
-/// Parse the price-table text into rows. The parser accepts the documented
-/// subset (section headers, key = scalar, comments); malformed lines produce a
-/// warning (line number only, never the content) and are skipped.
 fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
   let rows = pricing_rows_new()
   let warnings : Array[String] = []
@@ -203,8 +168,6 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
       }
     }
   }
-  // Drop incomplete rows (a model needs both prices to be usable) so a
-  // half-configured table can never produce a wrong budget.
   let complete_names : Array[String] = []
   let complete_inputs : Array[Int64] = []
   let complete_outputs : Array[Int64] = []
@@ -233,7 +196,6 @@ fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
 }
 
 ///|
-/// Build a PricingTable from parsed rows (validating every row).
 fn pricing_table_of(
   source : String,
   rows : PricingRows,
@@ -252,12 +214,9 @@ fn pricing_table_of(
 }
 
 ///|
-/// Parse price-table text for a given provenance path.
 pub fn parse_pricing_toml(path : String, text : String) -> PricingLoad {
   let (rows, warnings) = pricing_parse_rows(text)
   let table = pricing_table_of(path, rows)
-  // Duplicate model blocks make lookups ambiguous: warn explicitly (the lookup
-  // helper returns None for duplicates instead of guessing one price).
   let names = @session.pricing_model_names(table)
   let mut i = 0
   while i < names.length() {
@@ -278,8 +237,6 @@ pub fn parse_pricing_toml(path : String, text : String) -> PricingLoad {
 }
 
 ///|
-/// Load the user price table through the injected file system. A missing file is
-/// not an error (present = false); an unreadable file is reported as a warning.
 pub fn[FS : FileSystem] load_pricing_table(
   fs : FS,
   path : String,
@@ -301,9 +258,6 @@ pub fn[FS : FileSystem] load_pricing_table(
 }
 
 ///|
-/// Render a canonical price table (used by "config pricing set"). The render is
-/// deterministic: a fixed header, the provenance line, then one block per model
-/// in the caller order.
 fn render_pricing_table(rows : PricingRows) -> String {
   let mut out = "# MoonWiki user-maintained price table (product-spec §6.5).\n" +
     "# Keep this file out of version control. Prices are USD per one million tokens.\n" +
@@ -327,8 +281,6 @@ fn render_pricing_table(rows : PricingRows) -> String {
 }
 
 ///|
-/// Validate a model id before it is written into a TOML table header. Rejects
-/// quotes / control characters so a model name can never inject TOML.
 pub fn validate_pricing_model_name(model : String) -> Result[Unit, String] {
   if model.length() == 0 {
     return Err("model name must not be empty")
@@ -344,13 +296,7 @@ pub fn validate_pricing_model_name(model : String) -> Result[Unit, String] {
   Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// "mw config pricing init | set | list"
-// ---------------------------------------------------------------------------
-
 ///|
-/// Scaffold the user price table. Never overwrites an existing file (idempotent
-/// init with an explicit message).
 fn[FS : FileSystem] pricing_init(
   f : ConfigFlags,
   fs : FS,
@@ -387,7 +333,6 @@ fn[FS : FileSystem] pricing_init(
 }
 
 ///|
-/// Add or replace one model price row and refresh the provenance timestamp.
 fn[FS : FileSystem] pricing_set(
   f : ConfigFlags,
   fs : FS,
@@ -484,8 +429,6 @@ fn[FS : FileSystem] pricing_set(
 }
 
 ///|
-/// Parse the existing table for mutation. A malformed existing file is an
-/// error here (overwriting it silently would destroy user data).
 fn pricing_existing_rows(text : String) -> Result[PricingRows, String] {
   if text.length() == 0 {
     return Ok(pricing_rows_new())
@@ -501,7 +444,6 @@ fn pricing_existing_rows(text : String) -> Result[PricingRows, String] {
 }
 
 ///|
-/// Replace the row of an existing model or append a new one (stable order).
 fn pricing_upsert_rows(
   rows : PricingRows,
   model : String,
@@ -516,7 +458,6 @@ fn pricing_upsert_rows(
   while i < rows.names.length() {
     if rows.names[i] == model {
       if replaced {
-        // Drop a duplicate block so the resulting table is unambiguous.
         i = i + 1
         continue
       }
@@ -540,7 +481,6 @@ fn pricing_upsert_rows(
 }
 
 ///|
-/// List the parsed price table (source, provenance, one line per model).
 fn[FS : FileSystem] pricing_list(
   f : ConfigFlags,
   fs : FS,
@@ -659,7 +599,6 @@ fn report_cli_outcome(c : CliOutcome, io : Stdio) -> CliOutcome {
 }
 
 ///|
-/// Run one "config pricing" subcommand (init / set / list).
 pub fn[FS : FileSystem] run_config_pricing(
   f : ConfigFlags,
   fs : FS,

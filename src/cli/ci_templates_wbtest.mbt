@@ -1,6 +1,3 @@
-// Whitebox tests for CI template rendering (ADR-066): every template embeds
-// the compiled CLI_VERSION at render time and carries no literal credentials.
-
 ///|
 fn ci_wb_render(name : String) -> String {
   match render_ci_template(name) {

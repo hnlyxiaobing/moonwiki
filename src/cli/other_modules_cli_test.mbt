@@ -1,7 +1,3 @@
-// End-to-end CLI tests for ADR-015: default coverage contraction writes the
-// deterministic other-modules index page, report/coverage scope fields, keeps
-// exit 4 without --allow-partial, and passes strict validate.
-
 ///|
 fn omc_package_files(name : String, readme : String) -> Array[@spi.FakeFile] {
   [
@@ -18,8 +14,6 @@ fn omc_package_files(name : String, readme : String) -> Array[@spi.FakeFile] {
       "packages/" + name + "/src/" + name + "_b.mbt",
       "pub fn " + name + "_b() -> Int { 2 }\n",
     ),
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so two
-    // more source files keep the ADR-017 source-citation ratio above 60%.
     ac_file(
       "packages/" + name + "/src/" + name + "_c.mbt",
       "pub fn " + name + "_c() -> Int { 3 }\n",
@@ -181,8 +175,6 @@ test "ADR-015 CLI: contraction generates the index page, report/coverage fields 
     !ac_str_contains(scope_json, ".moonwiki/other-modules"),
     msg="scope.json does not treat the synthetic index as a package",
   )
-  // --allow-partial accepts the contracted scope (exit 0) and strict validate
-  // accepts the published workspace including the synthetic index page.
   let (session2, model2) = omc_session(files)
   let (fs2, published2, _dirs2) = @cli.fake_file_system()
   let (io2, _out2, err2) = @cli.capturing_stdio()

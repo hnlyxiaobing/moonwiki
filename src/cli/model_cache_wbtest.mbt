@@ -1,5 +1,3 @@
-// Whitebox tests for --no-cache flag conversion across generate/update routes.
-
 ///|
 test "--no-cache survives generate-scope-changed and update flag conversion" {
   let generate_flags = GenerateFlags::{

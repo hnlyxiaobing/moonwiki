@@ -1,6 +1,3 @@
-// Whitebox L0 tests for --reasoning-effort CLI parsing, flag conversion and
-// model assembly boundary (ADR-043). No network calls.
-
 ///|
 test "generate and update parse valid --reasoning-effort and default to empty" {
   for level in ["none", "minimal", "low", "medium", "high"] {
@@ -52,8 +49,6 @@ test "--reasoning-effort survives generate/update conversion and dry-run default
 ///|
 test "model_of_generate_flags rejects non-OpenAI or invalid explicit effort and accepts OpenAI override" {
   let base = dry_generate_flags(".")
-  // Explicit flag is dry_run-agnostic at model assembly; model_of_generate_flags
-  // builds a real ModelDispatcher without performing network I/O.
   let non_openai = GenerateFlags::{
     ..base,
     provider: "anthropic",
@@ -75,8 +70,6 @@ test "model_of_generate_flags rejects non-OpenAI or invalid explicit effort and 
   }
   match model_of_generate_flags(openai_ok) {
     Ok(dispatcher) => {
-      // Cache identity payload carries the effective override, distinct from
-      // the profile default "low" (verified in api/session whitebox tests).
       let _ = dispatcher.cache_identity()
       assert_eq(dispatcher.describe().length() > 0, true)
     }

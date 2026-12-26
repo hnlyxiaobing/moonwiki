@@ -1,7 +1,3 @@
-// L0 tests for repository project-config loading + trust-domain enforcement
-// (task-7, architecture §9.1). Blackbox: cli symbols are referenced as @cli.*;
-// the in-memory FakeFileSystem keeps everything deterministic (no real disk).
-
 ///|
 fn pc_contains(items : Array[String], value : String) -> Bool {
   for item in items {
@@ -23,8 +19,6 @@ fn pc_err_contains(lines : Array[String], needle : String) -> Bool {
 }
 
 ///|
-/// A repository config combining safe preferences with five malicious
-/// trust-domain classes, so one fixture covers the whole filtering contract.
 fn malicious_repo_config() -> String {
   "[project]\n" +
   "language = \"en\"\n" +
@@ -70,7 +64,6 @@ test "parse_project_config honours safe keys and drops 5 trust-domain classes" {
   assert_true(cfg.max_size_mib == 512, msg="max_size_mib parsed")
   assert_true(cfg.scope == Some("auto"), msg="scope parsed")
   assert_true(cfg.allow_partial == Some(true), msg="allow_partial parsed")
-  // The five malicious classes are dropped and named by KEY.
   let forbidden : Array[String] = [
     "model.base_url", "model.api_key_env", "model.model", "network.proxy", "project.pricing",
   ]
@@ -84,7 +77,6 @@ test "parse_project_config honours safe keys and drops 5 trust-domain classes" {
     cfg.warnings.length() >= 5,
     msg="every dropped key produces a warning",
   )
-  // Values of forbidden keys are never echoed (no leak into logs).
   for warning in cfg.warnings {
     assert_true(
       !str_contains(warning, "evil.example") &&
@@ -111,7 +103,6 @@ test "safe repository config is applied to generate flags with CLI precedence" {
   )
   assert_true(resolved.cfg_include.length() == 1, msg="include narrowing kept")
   assert_true(err.length() >= 5, msg="trust warnings surfaced on stderr")
-  // No trust warning leaks a forbidden value.
   for line in err {
     assert_true(
       !str_contains(line, "AWS_SECRET") &&
@@ -120,7 +111,6 @@ test "safe repository config is applied to generate flags with CLI precedence" {
       msg="stderr never echoes a forbidden value: " + line,
     )
   }
-  // Explicit CLI values win over the repository config.
   let explicit = must_generate([
     "mw", "generate", "/tmp/repo", "--lang", "fr", "--out", "custom",
   ])
@@ -218,7 +208,6 @@ test "monorepo.scope all and disabling quality checks are refused" {
 
 ///|
 test "ADR-017 quality.min_source_citation_ratio may only strengthen the gate" {
-  // 0.8 is accepted and resolved into the flags.
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push((".moonwiki.toml", "[quality]\nmin_source_citation_ratio = 0.8\n"))
   let cfg = @cli.parse_project_config(
@@ -241,8 +230,6 @@ test "ADR-017 quality.min_source_citation_ratio may only strengthen the gate" {
   )
   assert_true(err.length() == 0, msg="no warnings for an accepted value")
 
-  // Below 0.60 is ignored with a warning (repository config cannot weaken the
-  // gate) and leaves the field empty so the built-in default (0.6) applies.
   let weak = @cli.parse_project_config(
     "[quality]\nmin_source_citation_ratio = 0.5\n",
   )
@@ -259,7 +246,6 @@ test "ADR-017 quality.min_source_citation_ratio may only strengthen the gate" {
   }
   assert_true(warned, msg="below 0.60 warning surfaced")
 
-  // Values outside [0, 1] are invalid and mark the config invalid for doctor.
   let bad = @cli.parse_project_config(
     "[quality]\nmin_source_citation_ratio = 1.5\n",
   )
@@ -340,10 +326,6 @@ test "ADR-017 doctor surfaces the effective gate ratio and config warning" {
     msg="doctor surfaces the ignored below-0.60 warning",
   )
 }
-
-// ---------------------------------------------------------------------------
-// ADR-014 P-27: semantic filter switches (trusted whitelist surface)
-// ---------------------------------------------------------------------------
 
 ///|
 let p27_tests_patterns : Array[String] = [
@@ -428,8 +410,6 @@ fn pc_same_strings(a : Array[String], b : Array[String]) -> Bool {
 }
 
 ///|
-/// Fixture repository with one product package and one file in each semantic
-/// filter directory (`tests/`, `fixtures/`, `docs/tasks/`).
 fn pc_filter_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
@@ -460,8 +440,6 @@ fn pc_filter_git() -> @spi.FakeGitAccess {
 }
 
 ///|
-/// Eligible repository paths from a real (fake-git) index rebuild under the
-/// supplied inventory policy: an inventory-manifest end-to-end check.
 fn pc_eligible_under_policy(policy : @spi.InventoryPolicy) -> Array[String] {
   let source = match @session.make_local_source(".", "") {
     Ok(s) => s
@@ -516,8 +494,6 @@ test "P-27 parse_project_config reads filter switches true/false and rejects oth
     msg="filter keys are not ignored",
   )
 
-  // Non-boolean values are rejected, mark the config invalid for doctor and
-  // are never applied.
   let bad = @cli.parse_project_config(
     "[filters]\nexclude_tests = \"yes\"\nexclude_fixtures = 1\nexclude_archives = \"\"\n",
   )
@@ -540,8 +516,6 @@ test "P-27 parse_project_config reads filter switches true/false and rejects oth
     msg="invalid filter value warning is actionable",
   )
 
-  // Forbidden trust-domain keys remain forbidden even under [filters]; their
-  // values are never echoed.
   let trust = @cli.parse_project_config(
     "[filters]\nbase_url = \"http://evil.example\"\napi_key_env = \"SECRET_ENV\"\nexclude_tests = true\n",
   )
@@ -562,7 +536,6 @@ test "P-27 parse_project_config reads filter switches true/false and rejects oth
 
 ///|
 test "P-27 filter switches append deterministic narrow excludes for generate and update" {
-  // Generate: repository exclude + filters.exclude_tests=true.
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push(
     (
@@ -591,9 +564,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
     !pc_contains(resolved.cfg_exclude, "docs/tasks/**"),
     msg="disabled filter switches add nothing",
   )
-  // Filters never touch connection/credential fields: compare with the
-  // absent-config baseline (an empty token_env may be platform-inferred in
-  // both cases from the process environment).
   let (fs_base, _files_base, _dirs_base) = @cli.fake_file_system()
   let (io_base, _out_base, _err_base) = @cli.capturing_stdio()
   let base_resolved = @cli.resolve_generate_trusted_flags_fake(
@@ -609,7 +579,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
     msg="filters never provide connection/credential settings",
   )
 
-  // CLI --exclude merges with the config excludes without duplicates.
   let cli_flags = must_generate([
     "mw", "generate", "/tmp/repo", "--exclude", "vendor/**", "--exclude", "dist/**",
   ])
@@ -630,7 +599,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
     msg="semantic patterns reach the inventory policy",
   )
 
-  // Explicit false is a legal override and adds no semantic pattern.
   let (fs_false, files_false, _dirs_false) = @cli.fake_file_system()
   files_false.push(
     (
@@ -649,7 +617,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
     msg="explicit false adds no exclude patterns",
   )
 
-  // Update: the same repository config applies to update flags and its policy.
   let (io4, _out4, _err4) = @cli.capturing_stdio()
   let resolved_update = @cli.resolve_update_trusted_flags_fake(
     pc_must_update(["mw", "update", "/tmp/repo"]),
@@ -668,7 +635,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
     msg="update inventory policy excludes tests",
   )
 
-  // Determinism: repeated resolution produces the same exclude list.
   let (io5, _out5, _err5) = @cli.capturing_stdio()
   let resolved_again = @cli.resolve_generate_trusted_flags_fake(
     must_generate(["mw", "generate", "/tmp/repo"]),
@@ -683,8 +649,6 @@ test "P-27 filter switches append deterministic narrow excludes for generate and
 
 ///|
 test "P-27 filter switches actually exclude files end-to-end (default off, explicit false off)" {
-  // P-22: default flags build an inventory policy with empty include/exclude
-  // (the core default assertion lives in core/inventory/policy_test.mbt).
   let (fs0, _files0, _dirs0) = @cli.fake_file_system()
   let (io0, _out0, err0) = @cli.capturing_stdio()
   let flags0 = @cli.resolve_generate_trusted_flags_fake(
@@ -711,7 +675,6 @@ test "P-27 filter switches actually exclude files end-to-end (default off, expli
     msg="archived task included by default",
   )
 
-  // Explicit false keeps the default inclusion behaviour.
   let (fs_false, files_false, _dirs_false) = @cli.fake_file_system()
   files_false.push(
     (
@@ -739,7 +702,6 @@ test "P-27 filter switches actually exclude files end-to-end (default off, expli
     msg="explicit false keeps archives",
   )
 
-  // All three true: excluded from the inventory manifest entirely.
   let (fs_all, files_all, _dirs_all) = @cli.fake_file_system()
   files_all.push(
     (
@@ -788,8 +750,6 @@ test "P-27 filter switches actually exclude files end-to-end (default off, expli
     msg="archived task excluded when exclude_archives=true",
   )
 
-  // Update: a repository config with exclude_tests=true narrows the update
-  // inventory policy the same way (tests excluded, others still included).
   let (fs_u, files_u, _dirs_u) = @cli.fake_file_system()
   files_u.push((".moonwiki.toml", "[filters]\nexclude_tests = true\n"))
   let (io_u, _out_u, err_u) = @cli.capturing_stdio()
@@ -833,7 +793,6 @@ test "P-27 config list/get/set and doctor surface the filter switches" {
     pc_contains(out_list, "filters.exclude_archives = false"),
     msg="list shows false defaults for the filter switches",
   )
-  // set true / false / invalid
   let (io_set, _out_set, _err_set) = @cli.capturing_stdio()
   let set_ok = @cli.run_config_fake(
     must_config(["mw", "config", "set", "filters.exclude_tests", "true"]),
@@ -890,7 +849,6 @@ test "P-27 config list/get/set and doctor surface the filter switches" {
     msg="file stores exclude_fixtures=false",
   )
 
-  // Doctor surfaces the effective switches (human + json).
   let (dfs, dfiles, _ddirs) = @cli.fake_file_system()
   dfiles.push((".git", ""))
   dfiles.push(
@@ -919,6 +877,5 @@ test "P-27 config list/get/set and doctor surface the filter switches" {
     str_contains(djout[0], "\"exclude_archives\":true"),
     msg="doctor json surfaces the effective filter switches",
   )
-  // Keep `files` referenced (the fs array is the FakeFileSystem backing store).
   assert_true(files.length() >= 0, msg="fs files readable")
 }

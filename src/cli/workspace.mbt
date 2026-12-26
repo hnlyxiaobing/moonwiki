@@ -1,12 +1,3 @@
-// Read-only multi-repository workspace commands (ADR-067).
-//
-// This file is entry-layer orchestration only: it locates/reads the untrusted
-// workspace manifest and member artifacts through the injected file system,
-// calls the pure aggregation rules re-exported by api:session (core/workspace),
-// drives the existing per-member `Session::search`, and formats output.
-// Nothing is written to any member artifact and no workspace state file or
-// joint wiki is ever produced. Zero model, zero network, deterministic.
-
 ///|
 fn workspace_normalize_root(root : String) -> String {
   let replaced = root.replace_all(old="\\", new="/")
@@ -54,7 +45,6 @@ fn workspace_join(root : String, rel : String) -> String {
 }
 
 ///|
-/// Join id lists for human-readable summaries.
 fn workspace_join_ids(items : Array[String]) -> String {
   if items.length() == 0 {
     return "(none)"
@@ -79,9 +69,6 @@ fn workspace_print_warnings(warnings : Array[String], io : Stdio) -> Unit {
 }
 
 ///|
-/// Locate and parse a workspace manifest. `requested` is either a directory
-/// containing `.moonwiki-workspace.toml` or a manifest file path; returns
-/// `(workspace_root, manifest)`. Errors map to exit 2 at the caller.
 fn[FS : FileSystem] workspace_load_manifest(
   fs : FS,
   requested : String,
@@ -138,10 +125,6 @@ fn[FS : FileSystem] workspace_load_manifest(
 }
 
 ///|
-/// Load a member's own untrusted `.moonwiki.toml` (same safe narrowing as
-/// single-repo read-only commands). Member config warnings are collected with
-/// a member-id prefix (never echoed values; the shared parser reports key
-/// names only).
 fn[FS : FileSystem] workspace_member_config(
   fs : FS,
   member_id : String,
@@ -156,10 +139,6 @@ fn[FS : FileSystem] workspace_member_config(
 }
 
 ///|
-/// Whether a member repository config declares any inventory narrowing
-/// (include/exclude, semantic filters or max files/bytes). When true the
-/// prebuilt-index fast path (which does not evaluate the inventory policy) is
-/// bypassed so the member's narrowing genuinely applies (ADR-067).
 fn workspace_config_narrows(cfg : RepoConfig) -> Bool {
   if cfg.include_globs.length() > 0 || cfg.exclude_globs.length() > 0 {
     return true
@@ -218,11 +197,6 @@ priv struct WorkspaceSearchExecution {
 }
 
 ///|
-/// Execute a cross-member search: each member is searched independently via
-/// the existing single-repo search path (its own prebuilt index and its own
-/// narrowing policy); a missing member directory/index/wiki only warns and
-/// marks the result partial. The pure merge/sort/limit rule lives in
-/// core/workspace via `@session.merge_workspace_hits`.
 fn[G : @spi.GitAccess, M, E, FS : FileSystem] workspace_search_execute(
   fs : FS,
   session : @session.Session[G, M, E],
@@ -362,9 +336,6 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] workspace_search_execute(
 }
 
 ///|
-/// Stable-ordered cross-member `hit_details` array shared by `mw workspace
-/// search --json` and the workspace MCP `search` tool. Fields mirror the
-/// single-repo hit object and add `member` first.
 fn workspace_hit_details_json(
   hits : Array[@session.WorkspaceSearchHit],
 ) -> String {
@@ -416,8 +387,6 @@ fn workspace_search_finished_json(
 }
 
 ///|
-/// Drive `workspace search` against an injected session + file system. Zero
-/// model, zero network, read-only for every member artifact.
 pub fn[G : @spi.GitAccess, M, E, FS : FileSystem] run_workspace_search(
   f : WorkspaceSearchFlags,
   fs : FS,
@@ -519,9 +488,6 @@ priv struct WorkspaceCoverageExecution {
 }
 
 ///|
-/// Read every member's `<out>/coverage.json`. Missing directories, missing
-/// files and corrupt artifacts are excluded from the sums and listed in
-/// missing_members with a warning; they never abort the other members.
 fn[FS : FileSystem] workspace_coverage_execute(
   fs : FS,
   ws_root : String,
@@ -579,11 +545,6 @@ fn[FS : FileSystem] workspace_coverage_execute(
 }
 
 ///|
-/// Deterministic JSON for aggregated coverage. Keeps the frozen coverage.json
-/// field names/semantics, lists included/missing members explicitly and states
-/// the ADR-042 denominator rule; `graph_analyzed_code_ratio_bps` is emitted
-/// only with `eligible_code` and is never computed over
-/// `eligible_supported_code`.
 fn workspace_coverage_json(
   summary : @session.WorkspaceCoverageSummary,
   warnings : Array[String],
@@ -635,8 +596,6 @@ fn workspace_coverage_json(
 }
 
 ///|
-/// Drive `workspace coverage` against an injected file system. Read-only,
-/// zero model, zero network.
 pub fn[FS : FileSystem] run_workspace_coverage(
   f : WorkspaceCoverageFlags,
   fs : FS,

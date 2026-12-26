@@ -1,47 +1,17 @@
-// Human progress status channel (§6.1 channel split, generate-status-feedback
-// plan SF-01/SF-03). This is presentation-layer only:
-//
-//   * the app/core layers stay clock-free and deterministic; every elapsed /
-//     ETA value here is computed from an injected `RunClock`;
-//   * the human channel is a milestone-line renderer on `Stdio.status`
-//     (stderr in production): no ANSI, no cursor control, single lines,
-//     bounded output (phase + page + retry + rate-limited index metrics);
-//   * `--json` keeps the machine channel (`JsonProgressSink`) and never
-//     renders these lines; `--no-progress` suppresses the human renderer;
-//   * ETA follows the plan §7.2 honesty rules: no completed-page sample means
-//     `remaining: estimating`, never a fabricated number; clock fallbacks
-//     render `unknown`, never negative values.
-//
-// The sink re-derives nothing from the event payloads except the stable
-// `key=value` retry text produced by app:usecases/retry.mbt; a malformed text
-// degrades to an unparsed display, never a crash.
-
-// ---------------------------------------------------------------------------
-// Clock
-// ---------------------------------------------------------------------------
-
 ///|
-/// Native monotonic-ish elapsed read (stub.c). Only the entry layer reads a
-/// clock; nothing derived from it is ever persisted.
 extern "c" fn mw_cli_now_ms() -> Int64 = "moonwiki_cli_now_ms"
 
 ///|
-/// Injectable clock for the presentation layer: production wires the native
-/// read, tests wire a deterministic fake.
 pub struct RunClock {
   now_ms : () -> Int64
 }
 
 ///|
-/// The production clock (native stub).
 pub fn RunClock::real() -> RunClock {
   RunClock::{ now_ms: fn() { mw_cli_now_ms() }, }
 }
 
 ///|
-/// A deterministic test clock starting at `start` ms, plus an advance closure
-/// (delta in ms). Tests assert elapsed/ETA formatting against advanced values
-/// instead of sleeping.
 pub fn fake_clock(start : Int64) -> (RunClock, (Int64) -> Unit) {
   let t : Array[Int64] = [start]
   let clock = RunClock::{ now_ms: fn() { t[0] }, }
@@ -49,12 +19,7 @@ pub fn fake_clock(start : Int64) -> (RunClock, (Int64) -> Unit) {
   (clock, advance)
 }
 
-// ---------------------------------------------------------------------------
-// Formatting helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// `m:ss` for durations under an hour, `h:mm:ss` above. Never negative.
 fn format_elapsed(ms : Int64) -> String {
   let total = if ms < 0L { 0L } else { ms / 1000L }
   let s = total % 60L
@@ -70,8 +35,6 @@ fn format_elapsed(ms : Int64) -> String {
 }
 
 ///|
-/// Approximate remaining duration: integer seconds under a minute, `XmYYs`
-/// above (plan §6.3 examples: `remaining ~1m48s`). Never negative.
 fn format_remaining(ms : Int64) -> String {
   let total = if ms < 0L { 0L } else { (ms + 999L) / 1000L }
   if total < 60L {
@@ -85,7 +48,6 @@ fn format_remaining(ms : Int64) -> String {
 }
 
 ///|
-/// A page/step duration shown as seconds with one decimal (`12.4s`).
 fn format_seconds(ms : Int64) -> String {
   let tenth = if ms < 0L { 0L } else { (ms + 50L) / 100L }
   let whole = tenth / 10L
@@ -94,8 +56,6 @@ fn format_seconds(ms : Int64) -> String {
 }
 
 ///|
-/// Truncate an over-long page id for display only: middle ellipsis keeps the
-/// head and tail recognizable without flooding one line.
 fn truncate_label(id : String, max : Int32) -> String {
   if max < 8 || id.length() <= max {
     return id
@@ -114,9 +74,6 @@ fn truncate_label(id : String, max : Int32) -> String {
 }
 
 ///|
-/// Extract one `key=value` token value from the stable retry event text
-/// (`page=<id> attempt=<n> delay_ms=<d> class=<token>`). The value ends at the
-/// next ` key=` boundary or end of text; `None` when the key is absent.
 fn retry_kv(text : String, key : String) -> String? {
   let needle = " " + key + "="
   let start = match find_substring(text, needle) {
@@ -131,7 +88,6 @@ fn retry_kv(text : String, key : String) -> String? {
   let mut end = text.length()
   let mut j = start
   while j < text.length() {
-    // The next token boundary is a space followed by `word=`.
     if text.at(j).to_int() == 32 && j + 1 < text.length() {
       let mut k = j + 1
       let mut is_key = false
@@ -157,7 +113,6 @@ fn retry_kv(text : String, key : String) -> String? {
 }
 
 ///|
-/// Find the first occurrence of `needle` in `s` (character/code-unit index).
 fn find_substring(s : String, needle : String) -> Int32? {
   if needle.length() == 0 || needle.length() > s.length() {
     return None
@@ -182,8 +137,6 @@ fn find_substring(s : String, needle : String) -> Int32? {
 }
 
 ///|
-/// Slice `s` by code-unit range (display only; retry keys/ids are ASCII-safe
-/// paths, and an over-long value degrades to a truncated label).
 fn slice_string(s : String, start : Int32, end : Int32) -> String {
   let mut out = ""
   let mut i = 0
@@ -196,44 +149,26 @@ fn slice_string(s : String, start : Int32, end : Int32) -> String {
   out
 }
 
-// ---------------------------------------------------------------------------
-// HumanProgressSink
-// ---------------------------------------------------------------------------
-
 ///|
-/// Milestone-line renderer implementing `@spi.ProgressSink` for the human
-/// status channel. Stateful across one run (current phase, page totals and
-/// the last page-duration samples feeding the ETA), constructed per run.
 pub struct HumanProgressSink {
   status : (String) -> Unit
   clock : RunClock
   started_ms : Int64
-  /// Current phase label (last `generate.phase.start` / `update.phase.start`).
   mut phase : String
-  /// Total planned pages; 0 = unknown (no numeric ETA is ever shown).
   mut pages_total : Int32
-  /// 1-based index of the page currently running (from `page.start` order).
   mut page_index : Int32
-  /// Label of the page currently running (display-truncated at emit time).
   mut page_id : String
-  /// Pages finished (done or failed) — the ETA sample denominator.
   mut pages_finished : Int32
-  /// Last page-duration samples (ms), capped at 3.
   mut samples : Array[Int64]
-  /// Wall time of the current page start (for `done in X.Xs`).
   mut page_started_ms : Int64
-  /// Whether a `page.start` was seen for the currently running page.
   mut page_started : Bool
-  /// Total eligible files reported by the index export (for `F/T`).
   mut files_total : Int32
 }
 
 ///|
-/// Maximum page-duration samples kept for the ETA average (plan §7.2: last 3).
 const ETA_SAMPLE_WINDOW : Int32 = 3
 
 ///|
-/// Upper display bound for one status line's page label.
 const STATUS_LABEL_MAX : Int32 = 48
 
 ///|
@@ -416,8 +351,6 @@ impl @spi.ProgressSink for HumanProgressSink with fn emit(
         }
         _ => ()
       }
-    // generate.start / update.start are covered by the CLI startup line;
-    // sensitive.findings metrics are verbose/JSON-only and stay silent here.
     _ => ()
   }
   Ok(())
@@ -481,15 +414,11 @@ fn HumanProgressSink::on_metric(
         ")",
       )
     }
-    // sensitive_findings_* metrics are intentionally silent on the human
-    // channel (verbose gets one aggregate line at the end).
     _ => ()
   }
 }
 
 ///|
-/// Record one page wall-duration sample (success or failure — both cost the
-/// same wall time) and keep the window bounded.
 fn HumanProgressSink::record_sample(
   self : HumanProgressSink,
   ms : Int64,
@@ -511,8 +440,6 @@ fn HumanProgressSink::record_sample(
 }
 
 ///|
-/// The remaining-suffix for a page line, following plan §7.2: no sample yet
-/// means `remaining: estimating`; all pages finished means no suffix at all.
 fn HumanProgressSink::remaining_suffix(self : HumanProgressSink) -> String {
   if self.pages_total <= 0 || self.samples.length() == 0 {
     return ", remaining: estimating"
@@ -530,8 +457,6 @@ fn HumanProgressSink::remaining_suffix(self : HumanProgressSink) -> String {
 }
 
 ///|
-/// `[phase] page k/N: <id><delta> (elapsed E, remaining R)` with the unknown
-/// total omitted (never a fabricated N).
 fn HumanProgressSink::page_line(
   self : HumanProgressSink,
   delta : String,
@@ -558,8 +483,6 @@ fn HumanProgressSink::page_line(
 }
 
 ///|
-/// Render a `delay_ms` value as a human wait duration; a malformed value
-/// degrades to the raw token (never a crash).
 fn parse_ms_label(raw : String) -> String {
   match parse_int64(raw) {
     Ok(ms) => if ms >= 1000L { format_remaining(ms) } else { raw + "ms" }
@@ -567,15 +490,7 @@ fn parse_ms_label(raw : String) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Control assembly
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build a RunControl that renders every progress event as a human milestone
-/// line on the status channel (stderr in production). `--no-progress` keeps
-/// the old silent `RecordingProgressSink` instead; `--json` uses
-/// `JsonProgressSink` and never this sink.
 pub fn make_human_control(
   status : (String) -> Unit,
   clock : RunClock,
@@ -587,11 +502,6 @@ pub fn make_human_control(
 }
 
 ///|
-/// Test-only deterministic renderer: for each `(advance_ms, event)` step the
-/// injected advance closure moves the fake clock first and then the event is
-/// rendered. Returns the milestone lines (an executable package does not
-/// export its trait impls to blackbox tests, so direct `sink.emit` is not
-/// reachable from them).
 pub fn human_sink_render_steps(
   clock : RunClock,
   advance : (Int64) -> Unit,
@@ -610,11 +520,6 @@ pub fn human_sink_render_steps(
 }
 
 ///|
-/// Test-only entry for the human-channel e2e shape: an executable package does
-/// not export its trait impls to blackbox tests, so this wrapper builds the
-/// `FakeFileSystem`-based human control internally. The milestone lines go to
-/// the SAME status channel as the runner's own startup/workspace/publish
-/// lines (the caller's `io.status`), so a test reads one merged stream.
 pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_human_fake(
   f : GenerateFlags,
   session : @session.Session[G, M, E],

@@ -1,20 +1,3 @@
-// CLI-level security gate tests (task-1, architecture §9.3 / product-spec §12).
-//
-//   * `mw validate` rejects malicious model output (raw HTML, forged citation,
-//     restricted Mermaid) with exit 6 and writes no files;
-//   * a traversal `--out` is rejected by the real write-out layer (durable
-//     publish transaction) and escapes nothing;
-//   * a NUL-bearing model page is withheld as malformed PageJson (ADR-010) so
-//     bad provider content never reaches disk and is never persisted.
-//
-// All fixtures are offline: scripted @spi fakes, in-memory FakeFileSystem for
-// validate, and a fixed system temp directory for the real publish path (no
-// network, no real model, no clock).
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 fn sec_cli_temp_is_absolute(path : String) -> Bool {
   if path.has_prefix("/") {
@@ -39,7 +22,6 @@ fn sec_cli_temp_fallback() -> String {
 }
 
 ///|
-/// A deterministic temp directory for the real-publish security cases.
 fn sec_cli_temp_root(name : String) -> String {
   let candidates = ["TEMP", "TMPDIR", "TMP"]
   let mut base = ""
@@ -75,10 +57,6 @@ fn sec_cli_parent(path : String) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 1. validate rejects malicious model output (exit 6, no writes)
-// ---------------------------------------------------------------------------
-
 ///|
 test "cli validate rejects raw HTML, forged citation and restricted Mermaid" {
   let session = ac_session()
@@ -111,10 +89,6 @@ test "cli validate rejects raw HTML, forged citation and restricted Mermaid" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// 2. Traversal --out is rejected by the real write-out layer
-// ---------------------------------------------------------------------------
-
 ///|
 test "cli generate rejects a traversal --out and escapes nothing" {
   let root = sec_cli_temp_root("moonwiki-task1-cli-traversal")
@@ -144,13 +118,7 @@ test "cli generate rejects a traversal --out and escapes nothing" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// 3. NUL-bearing provider content is withheld before publication
-// ---------------------------------------------------------------------------
-
 ///|
-/// Recursively verify no persisted file under `dir` contains a NUL byte
-/// (returns the offending path, or the empty string when clean).
 fn sec_cli_nul_path_under(
   fs : @cli.RealFileSystem,
   dir : String,
@@ -177,11 +145,6 @@ fn sec_cli_nul_path_under(
 
 ///|
 test "cli generate never persists NUL-bearing model content" {
-  // ADR-010 §A: the only publish path is strict PageJson. A NUL-bearing model
-  // body is JSON-escaped by the test adapter and then rejected by the PageJson
-  // parser (control character), so the page is withheld as malformed JSON; an
-  // all-withheld run is an unretryable model failure (exit 7), publishes no
-  // page artifact and never persists NUL content.
   let root = sec_cli_temp_root("moonwiki-task1-cli-nul-pagejson")
   let fs = @cli.real_file_system()
   assert_true(
@@ -236,15 +199,8 @@ test "cli generate never persists NUL-bearing model content" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// 4. Real file-system reads reject non-regular files without aborting
-// ---------------------------------------------------------------------------
-
 ///|
 test "cli real file system rejects reading a directory" {
-  // Regression: on ext4, fopen() succeeds on a directory and fseek/ftell
-  // reports LONG_MAX; the native read stub must return a clean error instead
-  // of feeding an int32-truncated size into fread().
   let root = sec_cli_temp_root("moonwiki-real-fs-read-dir")
   let fs = @cli.real_file_system()
   assert_true(

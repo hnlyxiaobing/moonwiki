@@ -1,7 +1,3 @@
-// ADR-015 P1-2b CLI end-to-end tests for `--scope changed`: real incremental
-// semantics routed through the same state-v1 engine as `mw update`, explicit
-// failures on missing/corrupt/unmappable state, and layout preconditions.
-
 ///|
 fn p2b_update_flags(args : Array[String]) -> @cli.UpdateFlags {
   match @cli.parse_args(args) {
@@ -20,8 +16,6 @@ fn p2b_git(
     ac_file("README.md", "# Demo\n\nA demo repository used offline.\n"),
     ac_file("packages/a/package.json", "{\"name\":\"a\"}"),
     ac_file("packages/a/src/a.mbt", a_content),
-    // ADR-019 C0 fixture migration: JSON chunks are no longer dropped, so each
-    // package carries an extra source file to keep the ADR-017 gate above 60%.
     ac_file("packages/a/src/a_extra.mbt", "pub fn a_extra() -> Int { 11 }\n"),
     ac_file("packages/b/package.json", "{\"name\":\"b\"}"),
     ac_file("packages/b/src/b.mbt", "pub fn b() -> Int { 2 }\n"),
@@ -134,22 +128,16 @@ fn p2b_replace_first(text : String, needle : String, repl : String) -> String {
 }
 
 ///|
-/// Rewrite a valid state so its `pages` object is empty. `complete` becomes
-/// false so the document stays schema-valid and still represents a state with
-/// no recorded pages.
 fn p2b_empty_pages_state(text : String) -> String {
   let base = p2b_replace_first(text, "\"complete\":true", "\"complete\":false")
   let marker = "\"pages\":{"
   match p2b_find_substring(base, marker) {
-    Some(pos) =>
-      // `pages` is the last field in the canonical JSON: drop the object body.
-      base[:pos].to_owned() + "\"pages\":{}}"
+    Some(pos) => base[:pos].to_owned() + "\"pages\":{}}"
     None => abort("state JSON has no pages field")
   }
 }
 
 ///|
-/// Rewrite a valid state so every page's recorded `deps` array is empty.
 fn p2b_empty_deps_state(text : String) -> String {
   let mut out = ""
   let n = text.length()
@@ -196,7 +184,6 @@ test "ADR-015 P1-2b: --scope changed without trusted state is exit 2, zero calls
     "mw", "generate", ".", "--model", "model-x", "--provider", "openai-compatible",
     "--scope", "changed",
   ]
-  // generate --scope changed: missing state.
   let (fs, files, _dirs) = @cli.fake_file_system()
   let (session, model) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -223,7 +210,6 @@ test "ADR-015 P1-2b: --scope changed without trusted state is exit 2, zero calls
     msg="actionable state hint: " + ac_dump(err),
   )
   session.close()
-  // update --scope changed: missing state.
   let (ufs, ufiles, _udirs) = @cli.fake_file_system()
   let (usession, umodel) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -253,7 +239,6 @@ test "ADR-015 P1-2b: --scope changed without trusted state is exit 2, zero calls
     msg="update gives the actionable state hint: " + ac_dump(uerr),
   )
   usession.close()
-  // generate --scope changed --dry-run: same gate, still no writes/calls.
   let (dfs, dfiles, _ddirs) = @cli.fake_file_system()
   let (dsession, dmodel) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -322,7 +307,6 @@ test "ADR-015 P1-2b: repository monorepo.scope=changed routes generate to increm
 ///|
 test "ADR-015 P1-2b: --scope changed with no changes performs zero model calls and keeps artifacts byte-identical" {
   let (fs, files, _dirs) = @cli.fake_file_system()
-  // 1. Establish the workspace with a normal full generate.
   let (gen_session, gen_model) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
     ac_script(6),
@@ -348,7 +332,6 @@ test "ADR-015 P1-2b: --scope changed with no changes performs zero model calls a
   gen_session.close()
   let state_before = p2b_state_text(files)
   let pages_before = p2b_page_snapshot(files)
-  // 2. generate --scope changed immediately: no change, 0 model calls.
   let (s1, m1) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
     [],
@@ -383,7 +366,6 @@ test "ADR-015 P1-2b: --scope changed with no changes performs zero model calls a
     msg="generate --scope changed no-change keeps page bytes identical",
   )
   s1.close()
-  // 3. update --scope changed immediately: same 0-call no-change behaviour.
   let (s2, m2) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
     [],
@@ -424,7 +406,6 @@ test "ADR-015 P1-2b: --scope changed with no changes performs zero model calls a
 test "ADR-015 P1-2b: generate and update --scope changed regenerate only the affected page identically and pass strict validate" {
   let initial_a = "export function a() { return 1; }\n"
   let changed_a = "export function a() { return 9; }\n"
-  // Two identical workspaces established by a full generate.
   let (fs_gen, files_gen, _dirs_gen) = @cli.fake_file_system()
   let (fs_upd, files_upd, _dirs_upd) = @cli.fake_file_system()
   let (g0, _gm0) = p2b_session(p2b_git(initial_a, []), ac_script(6))
@@ -459,7 +440,6 @@ test "ADR-015 P1-2b: generate and update --scope changed regenerate only the aff
     msg="upd workspace exits 0, err=" + ac_dump(err_u0),
   )
   u0.close()
-  // One package file changes in both workspaces.
   let (g1, gm1) = p2b_session(p2b_git(changed_a, []), ac_script(2))
   let (io_g1, out_g1, err_g1) = @cli.capturing_stdio()
   let gen1 = @cli.run_generate_persist_fake(
@@ -520,7 +500,6 @@ test "ADR-015 P1-2b: generate and update --scope changed regenerate only the aff
     msg="update reports the same delta: " + ac_dump(out_u1),
   )
   u1.close()
-  // Same correctness contract: identical states and page bytes on both paths.
   assert_true(
     p2b_state_text(files_gen) == p2b_state_text(files_upd),
     msg="generate and update --scope changed publish identical state",
@@ -529,7 +508,6 @@ test "ADR-015 P1-2b: generate and update --scope changed regenerate only the aff
     p2b_page_snapshot(files_gen) == p2b_page_snapshot(files_upd),
     msg="generate and update --scope changed publish identical pages",
   )
-  // validate --strict passes on the incrementally updated workspace.
   let (vs, _vm) = p2b_session(p2b_git(changed_a, []), [])
   let (vio, vout, verr) = @cli.capturing_stdio()
   let validated = @cli.run_validate_fake(
@@ -553,7 +531,6 @@ test "ADR-015 P1-2b: generate and update --scope changed regenerate only the aff
 ///|
 test "ADR-015 P1-2b: corrupt, empty-pages and dependency-less states fail the --scope changed gate" {
   let changed_a = "export function a() { return 9; }\n"
-  // 1. Corrupt state: exit 2, no model call, file preserved.
   let (cfs, cfiles, _cdirs) = @cli.fake_file_system()
   cfiles.push((".moonwiki/state.json", "{ not json"))
   let (cs, cm) = p2b_session(p2b_git(changed_a, []), ac_script(3))
@@ -580,7 +557,6 @@ test "ADR-015 P1-2b: corrupt, empty-pages and dependency-less states fail the --
     msg="corrupt state left untouched for diagnosis",
   )
   cs.close()
-  // 2. Empty-pages state: exit 2, no model call, no silent full generation.
   let (efs, efiles, _edirs) = @cli.fake_file_system()
   let (es0, _em0) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -632,7 +608,6 @@ test "ADR-015 P1-2b: corrupt, empty-pages and dependency-less states fail the --
     msg="empty-pages state is not silently replaced by a full generation",
   )
   es.close()
-  // 3. Dependency-less state: exit 2 with the mapping hint, no model call.
   let (dfs, dfiles, _ddirs) = @cli.fake_file_system()
   let (ds0, _dm0) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -695,7 +670,6 @@ test "ADR-015 P1-2b: --scope changed refuses non-default --out and --single-file
     "mw", "generate", ".", "--model", "model-x", "--provider", "openai-compatible",
     "--scope", "changed",
   ]
-  // --out wiki/v2 (incremental layout is fixed at --out wiki).
   let (ofs, ofiles, _odirs) = @cli.fake_file_system()
   let (os, om) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),
@@ -729,7 +703,6 @@ test "ADR-015 P1-2b: --scope changed refuses non-default --out and --single-file
     msg="the error names --scope changed: " + ac_dump(oerr),
   )
   os.close()
-  // --single-file with --scope changed.
   let (sfs, sfiles, _sdirs) = @cli.fake_file_system()
   let (ss, sm) = p2b_session(
     p2b_git("export function a() { return 1; }\n", []),

@@ -1,17 +1,10 @@
-// Argument parsing (product-spec §6.1/§6.2/§6.3/§6.5). Pure: returns a Command
-// or an error string; the caller maps the error to exit code 2. No business
-// rules live here -- only lexical parsing and the usage text.
-
 ///|
-/// Parsed CLI invocation.
 pub enum Command {
   Version
   Help
   Generate(GenerateFlags)
   Update(UpdateFlags)
   Init
-  /// `mw init --ci <template>` (ADR-066); the payload is a validated template
-  /// name (`github`, `gitlab`, `github-refresh`, `gitlab-refresh`).
   InitCi(String)
   Validate(ValidateFlags)
   Search(SearchFlags)
@@ -24,11 +17,8 @@ pub enum Command {
 }
 
 ///|
-/// Flags for `workspace search <query>` (ADR-067, additive read-only).
 pub struct WorkspaceSearchFlags {
   query : String
-  /// `--workspace <path>`: workspace directory (default `.`) containing
-  /// `.moonwiki-workspace.toml`, or a manifest file path.
   workspace : String?
   limit : Int32
   json : Bool
@@ -36,7 +26,6 @@ pub struct WorkspaceSearchFlags {
 }
 
 ///|
-/// Flags for `workspace coverage` (ADR-067, additive read-only).
 pub struct WorkspaceCoverageFlags {
   workspace : String?
   json : Bool
@@ -44,12 +33,6 @@ pub struct WorkspaceCoverageFlags {
 }
 
 ///|
-/// Flags for `generate` (product-spec §6.2).
-///
-/// M2 (task-10) adds the provider / transport / budget / output flags. The
-/// budget, scope and source-link *string* values are validated and converted to
-/// core policy values at the api boundary (`@session.GenerateOptions::with_*`),
-/// never in this parser: arg parsing is lexical only.
 pub struct GenerateFlags {
   source : String?
   out : String
@@ -58,34 +41,21 @@ pub struct GenerateFlags {
   model : String
   provider : String
   token_env : String
-  /// True when `--token-env` was given explicitly (or came from the user-level
-  /// trusted config). A merely platform-inferred name must not be reused as a
-  /// remote-git credential: that would send a model API key to GitHub.
   token_env_explicit : Bool
-  /// `--source-token-env`: credential env var used only for remote git
-  /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
-  /// credential behaviour, documented in README).
   source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
   ca_bundle : String
-  /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
   timeout_ms : String?
-  /// Optional `--concurrency <n>` opt-in model-page concurrency (ADR-029;
-  /// absent = 1 serial, values above 4 clamp to 4).
   concurrency : String?
   api_version : String
   deployment : String
   json : Bool
   verbose : Bool
-  /// `--no-progress`: suppress the human milestone status lines (stderr).
-  /// Warnings/errors and the terminal summary are unaffected. `--json`
-  /// implies the human channel is off.
   no_progress : Bool
   allow_partial : Bool
   force : Bool
-  /// `--no-cache`: disable the user-level model response cache for this run.
   no_cache : Bool
   single_file : Bool
   embed : Bool
@@ -96,89 +66,41 @@ pub struct GenerateFlags {
   commit_ref : String
   max_pages : String?
   max_tokens : String?
-  /// Optional `--max-output-tokens <n>` per-page model output budget override
-  /// (0/absent = derive from the page contract and language; ADR-022).
   max_output_tokens : String?
-  /// Optional `--reasoning-effort <level>` (`none|minimal|low|medium|high`;
-  /// openai-compatible only, ADR-043). Empty = model profile / provider default.
   reasoning_effort : String
-  /// `--strict-quality`: enforce completeness (length/section/source/diagram)
-  /// and the aggregate source-citation-ratio gate; default is advisory
-  /// (ADR-022). Hard trust/structural gates are always enforced.
   strict_quality : Bool
-  /// `--planning deterministic|llm` (ADR-023; default deterministic).
   planning : String
-  /// `--generator llm|hybrid|deterministic` (ADR-033 Phase 3; default llm).
   generator : String
-  /// `--replan`: ignore a persisted `.moonwiki/plan.json` and re-run the
-  /// editorial planner (only meaningful with `--planning llm`).
   replan : Bool
-  /// Optional `--min-source-citation-ratio <0..1>` aggregate source citation
-  /// gate threshold (ADR-017; absent = 0.6 default, 0 = disabled).
   min_source_citation_ratio : String?
-  /// Optional `--thin-max-files <0..8>` / `--thin-max-bytes <4096..65536>`
-  /// thin-package thresholds (ADR-013).
   thin_max_files : String?
   thin_max_bytes : String?
   max_cost : String?
   scope : String?
   source_links : String?
-  /// `--source-base <url>`: trusted absolute http(s) base for remote source
-  /// links (ADR-016); only valid with `--source-links remote`. Validated and
-  /// sanitized at the api boundary; credentials are rejected and never echoed.
   source_base : String?
-  /// `--output-format <json>`: lexical only, validated at the api boundary.
-  /// Default and only publishable protocol is PageIr JSON; `markdown` is
-  /// rejected there (ADR-010 §B) because Markdown exists only as the rendering
-  /// product of PageJson.
   output_format : String
-  /// Repeatable `--include <glob>` (inventory include patterns).
   include_globs : Array[String]
-  /// Repeatable `--exclude <glob>` (inventory exclude patterns).
   exclude_globs : Array[String]
-  /// Repeatable `--package <glob>` (force-include scope packages).
   packages : Array[String]
-  /// Repeatable `--exclude-package <glob>` (force-exclude scope packages).
   exclude_packages : Array[String]
-  /// `--allow-large-repo`: explicit opt-in that widens the default repository
-  /// limits and unlocks `--scope all` (product-spec §5.6).
   allow_large_repo : Bool
-  /// True when \`--lang\` appeared on the command line. The repository
-  /// \`.moonwiki.toml\` may supply a safe default language only when the CLI did
-  /// not (CLI > repo-config precedence, architecture §9.1).
   lang_set : Bool
-  /// True when \`--out\` appeared on the command line (same precedence rule).
   out_set : Bool
-  /// Resolved trust-filtered repository-config narrowing (empty = built-in
-  /// defaults). Filled by the cli assembly layer, never by the parser.
   cfg_include : Array[String]
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
-  /// Resolved `project.max_pages` from the repository config ("auto" or a
-  /// positive integer). The CLI flag wins when both are present.
   cfg_max_pages : String?
-  /// Resolved safe quality settings from the trust-filtered repository config
-  /// (None = built-in default). Filled by the cli assembly layer.
   cfg_max_deep_packages : Int32?
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
-  /// Resolved `quality.min_source_citation_ratio` from the repository config
-  /// (None = built-in default; CLI flag wins). Filled by the assembly layer.
   cfg_min_source_citation_ratio : String?
-  /// Resolved `planner.thin_max_files` / `planner.thin_max_bytes` from the
-  /// repository config (None = built-in default; CLI flags win, ADR-013).
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
-  /// Resolved `model.max_output_tokens` from the user-level trusted config
-  /// (declared provider output capability; ADR-022).
   cfg_model_max_output_tokens : String?
-  /// Resolved `model.response_timeout_ms` from the user-level trusted config
-  /// (ADR-037; `--timeout-ms` still takes precedence).
   cfg_model_response_timeout_ms : String?
-  /// Resolved per-1k USD price from the user-maintained price table (None when
-  /// no table/model is configured). Filled by the cli assembly layer.
   price_per_1k : Double?
 }
 
@@ -191,106 +113,63 @@ pub struct UpdateFlags {
   model : String
   provider : String
   token_env : String
-  /// True when `--token-env` was given explicitly (or came from the user-level
-  /// trusted config). A merely platform-inferred name must not be reused as a
-  /// remote-git credential: that would send a model API key to GitHub.
   token_env_explicit : Bool
-  /// `--source-token-env`: credential env var used only for remote git
-  /// (clone/fetch/askpass). Empty means "reuse `--token-env`" (legacy single
-  /// credential behaviour, documented in README).
   source_token_env : String
   base_url : String
   proxy : String
   no_proxy : Bool
   ca_bundle : String
-  /// Optional `--timeout-ms` HTTP request timeout; absent/0 = platform default.
   timeout_ms : String?
-  /// Optional `--concurrency <n>` opt-in model-page concurrency (ADR-029;
-  /// absent = 1 serial, values above 4 clamp to 4).
   concurrency : String?
   api_version : String
   deployment : String
   json : Bool
   verbose : Bool
-  /// `--no-progress`: suppress the human milestone status lines (see
-  /// GenerateFlags). Update shares the same status-channel rules.
   no_progress : Bool
   allow_partial : Bool
   force : Bool
-  /// `--no-cache`: disable the user-level model response cache for this run.
   no_cache : Bool
   subdir : String
   branch : String
   tag : String
   commit_ref : String
   max_tokens : String?
-  /// Optional `--max-output-tokens <n>` (see GenerateFlags).
   max_output_tokens : String?
-  /// Optional `--reasoning-effort <level>` (`none|minimal|low|medium|high`;
-  /// openai-compatible only, ADR-043). Empty = model profile / provider default.
   reasoning_effort : String
-  /// `--strict-quality` (see GenerateFlags; ADR-022).
   strict_quality : Bool
-  /// `--planning deterministic|llm` (see GenerateFlags; ADR-023).
   planning : String
-  /// `--generator llm|hybrid|deterministic` (see GenerateFlags; ADR-033).
   generator : String
-  /// `--replan` (see GenerateFlags; ADR-023).
   replan : Bool
-  /// Optional `--min-source-citation-ratio <0..1>` (see GenerateFlags).
   min_source_citation_ratio : String?
-  /// Optional `--thin-max-files` / `--thin-max-bytes` (see GenerateFlags).
   thin_max_files : String?
   thin_max_bytes : String?
   max_cost : String?
   scope : String?
-  /// `--source-links relative|remote|none` (ADR-016; update shares generate's
-  /// citation policy so it can persist/validate it as well).
   source_links : String?
-  /// `--source-base <url>` (ADR-016; see GenerateFlags).
   source_base : String?
-  /// `--output-format <json>` (lexical; validated at the api boundary; `markdown`
-  /// is rejected there per ADR-010 §B).
   output_format : String
-  /// True when `--lang` appeared on the command line (CLI > repo-config).
   lang_set : Bool
-  /// Repeatable `--package <glob>` (force-include scope packages).
   packages : Array[String]
-  /// Repeatable `--exclude-package <glob>` (force-exclude scope packages).
   exclude_packages : Array[String]
-  /// `--allow-large-repo`: explicit opt-in that widens the default repository
-  /// limits and unlocks `--scope all` (product-spec §5.6).
   allow_large_repo : Bool
-  /// Resolved trust-filtered repository-config narrowing (see GenerateFlags).
   cfg_include : Array[String]
   cfg_exclude : Array[String]
   cfg_max_files : Int32
   cfg_max_size_bytes : Int32
-  /// Resolved `project.max_pages` from the repository config (CLI flag wins).
   cfg_max_pages : String?
   cfg_max_deep_packages : Int32?
   cfg_require_citations : Bool?
   cfg_require_mermaid_check : Bool?
   cfg_coverage_warn_below : String?
-  /// Resolved `quality.min_source_citation_ratio` from the repository config
-  /// (CLI flag wins). Filled by the assembly layer.
   cfg_min_source_citation_ratio : String?
-  /// Resolved `planner.thin_max_files` / `planner.thin_max_bytes` (ADR-013).
   cfg_thin_max_files : Int32?
   cfg_thin_max_bytes : Int64?
-  /// Resolved `model.max_output_tokens` from the user-level trusted config.
   cfg_model_max_output_tokens : String?
-  /// Resolved `model.response_timeout_ms` from the user-level trusted config
-  /// (ADR-037; `--timeout-ms` still takes precedence).
   cfg_model_response_timeout_ms : String?
-  /// Resolved per-1k USD price from the user-maintained price table.
   price_per_1k : Double?
 }
 
 ///|
-/// Flags for `validate [path]`. `out` is the wiki directory to validate
-/// (default `./wiki`); `source` defaults to `.` when absent so a snapshot can
-/// be rebuilt for reference checks.
 pub struct ValidateFlags {
   source : String?
   out : String
@@ -299,16 +178,10 @@ pub struct ValidateFlags {
   verbose : Bool
   subdir : String
   strict : Bool
-  /// Optional `--min-source-citation-ratio <0..1>` gate threshold for
-  /// `--strict` (ADR-017; absent = 0.6 default, 0 = disabled).
   min_source_citation_ratio : String?
 }
 
 ///|
-/// Flags for `search <query> [source]`. `query` is required; `source` defaults
-/// to `.`; `limit` defaults to 10; `index_dir` defaults to `.moonwiki/index`
-/// and controls where the prebuilt BM25 store (`<index_dir>/bm25/`) is read
-/// from (ADR-020).
 pub struct SearchFlags {
   source : String?
   query : String
@@ -316,67 +189,46 @@ pub struct SearchFlags {
   json : Bool
   verbose : Bool
   subdir : String
-  /// `--index <dir>` index directory holding the prebuilt BM25 store (default
-  /// `.moonwiki/index`).
   index_dir : String
 }
 
 ///|
-/// Flags for `index rebuild [source]`.
 pub struct IndexFlags {
   source : String?
   json : Bool
   verbose : Bool
   subdir : String
-  /// `--embed` requests a vector index; M2 rejects it as a v0.2 feature. It is
-  /// parsed (not silently ignored) so the rejection is deterministic.
   embed : Bool
-  /// `--index <dir>` output directory (default `.moonwiki/index`).
   index_dir : String
 }
 
 ///|
-/// Flags for `config <action>`. action ∈ {list, get, set, pricing}.
 pub struct ConfigFlags {
   action : String
   key : String?
   value : String?
   json : Bool
   verbose : Bool
-  /// Sub-action for `config pricing <init|set|list>` (empty otherwise).
   pricing_action : String
-  /// Optional explicit price-table path (default `.moonwiki/pricing.toml`).
   pricing_path : String
-  /// `config pricing set` model id.
   pricing_model : String?
-  /// `config pricing set` input price, USD per million tokens.
   pricing_input : String?
-  /// `config pricing set` output price, USD per million tokens.
   pricing_output : String?
-  /// `--user`: read/write the user-level trusted config instead of the
-  /// repository `.moonwiki.toml` (model/provider/base_url/token-env-name only).
   user : Bool
 }
 
 ///|
-/// Flags for `doctor`.
 pub struct DoctorFlags {
   json : Bool
   verbose : Bool
 }
 
 ///|
-/// Flags for `mcp [source]` (ADR-065): a read-only stdio MCP server.
-/// `source` defaults to `.`, `out` to `wiki`, `index_dir` to
-/// `.moonwiki/index`. No model/provider/credential/network flags exist.
 pub struct McpFlags {
   source : String?
   subdir : String
   out : String
   index_dir : String
-  /// `--workspace <path>`: serve cross-member read-only workspace mode
-  /// (ADR-067). Mutually exclusive with a positional source and with
-  /// --subdir/--out/--index.
   workspace : String?
 }
 
@@ -402,7 +254,6 @@ fn take_value(
 }
 
 ///|
-/// Parse a non-negative Int32; returns Err with a message on bad input.
 fn parse_int32(s : String) -> Result[Int32, String] {
   if s.length() == 0 {
     return Err("expected an integer")
@@ -421,7 +272,6 @@ fn parse_int32(s : String) -> Result[Int32, String] {
 }
 
 ///|
-/// Parse the raw argv (including argv[0] = program path).
 pub fn parse_args(argv : Array[String]) -> Result[Command, String] {
   let n = argv.length()
   let mut i : Int32 = 1
@@ -1244,8 +1094,6 @@ fn parse_init(
   json_in : Bool,
   verbose_in : Bool,
 ) -> Result[Command, String] {
-  // init accepts --json/--verbose for consistency with the global surface
-  // (they do not change its output) and the additive `--ci <template>` flag.
   let _ = (json_in, verbose_in)
   let mut ci : String? = None
   let n = argv.length()
@@ -1494,8 +1342,6 @@ fn parse_config(
   if start >= n {
     return Err("config requires an action: list | get | set | pricing")
   }
-  // Accept leading flags before the action (`mw config --user list`) as well as
-  // after it (`mw config list --user`); both spellings are natural in a shell.
   let mut json = json_in
   let mut verbose = verbose_in
   let mut user = false
@@ -1572,12 +1418,6 @@ fn parse_config(
 }
 
 ///|
-/// Parse \`config pricing <init|set|list> [flags]\` (task-7).
-///
-/// \`set\` takes exactly three positionals: the model id, the input price and the
-/// output price in USD per million tokens (product-spec §6.5 schema). The price
-/// table path defaults to \`.moonwiki/pricing.toml\` and can be overridden with
-/// \`--pricing-path <path>\` for tests / non-default worktrees.
 fn parse_config_pricing(
   argv : Array[String],
   start : Int32,
@@ -1608,8 +1448,6 @@ fn parse_config_pricing(
       }
       i = i + 1
     } else if a == "--user" {
-      // Accepted for flag-parsing consistency; pricing stays a repo-local,
-      // user-maintained table (never a user-level trusted config key).
       ()
     } else if a == "--json" {
       json = true
@@ -1653,17 +1491,12 @@ fn parse_config_pricing(
 }
 
 ///|
-/// Parse `mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]`.
-/// Only these read-only flags exist; model/provider/credential/proxy flags and
-/// every other unknown flag are argument errors (exit 2).
 fn parse_mcp(
   argv : Array[String],
   start : Int32,
   json_in : Bool,
   verbose_in : Bool,
 ) -> Result[Command, String] {
-  // Global --json/--verbose before the subcommand are accepted lexically like
-  // every other command but have no effect on the protocol channel.
   let _ = (json_in, verbose_in)
   let mut source : String? = None
   let mut subdir = ""
@@ -1721,10 +1554,6 @@ fn parse_mcp(
 }
 
 ///|
-/// Parse `workspace search <query> [--workspace <path>] [--limit <n>]
-/// [--json] [--verbose]` and `workspace coverage [--workspace <path>]
-/// [--json] [--verbose]` (ADR-067). Lexical parsing only; manifest validation
-/// and aggregation happen in the command runners via api/session.
 fn parse_workspace(
   argv : Array[String],
   start : Int32,

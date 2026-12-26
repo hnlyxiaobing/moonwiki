@@ -1,5 +1,3 @@
-// Offline L0 tests for the opt-in ADR-029 `--concurrency` CLI surface.
-
 ///|
 fn cli_generate_flags(args : Array[String]) -> @cli.GenerateFlags {
   match @cli.parse_args(args) {

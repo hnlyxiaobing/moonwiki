@@ -1,30 +1,4 @@
-// Entry-layer assembly: build the real `Session` from cli flags (task-10).
-//
-// `cli` may only consume `api:session` + `api:spi`; the concrete model adapter
-// types and the trusted network/git configuration live behind the api factories
-// (`@session.ModelDispatcher`, `@session.make_git_access`, ...). This module
-// turns parsed flags into those trusted settings and opens the Session used by
-// the real (non-test) command paths.
-//
-// Trust boundary (architecture §9.1): the repository `.moonwiki.toml` is
-// loaded ONLY for its whitelisted safe preferences (language / output / scope /
-// narrowing include-exclude-limits) and is filtered by the app:usecases
-// trust-domain classifier: any provider / base URL / proxy / CA / credential /
-// pricing key is ignored with a warning and never used. Provider / base URL /
-// proxy / CA / token settings therefore come only from explicit CLI flags or
-// the user-level trusted config (`~/.moonwiki/config.toml`, cli/user_config.mbt), and the credential itself is read
-// from the environment by the api assembly boundary (`--token-env` names the
-// variable, never the value). A credential therefore never enters argv, a URL, a
-// log line or a report. The user-maintained price table
-// (`.moonwiki/pricing.toml`) is a separate trusted file used only for cost
-// accounting / `--max-cost`.
-//
-// A dry run needs no model: it opens the offline Session (recording fakes) and
-// keeps the existing no-write behavior, while still using the real git access
-// for the snapshot (a remote source may still be cloned, which is expected).
-
 ///|
-/// Build trusted provider settings from the generate/update flags.
 fn model_settings_of_flags(
   provider_flag : String,
   model : String,
@@ -44,8 +18,6 @@ fn model_settings_of_flags(
     Ok(k) => k
     Err(msg) => return Err(ArgError(msg))
   }
-  // Product-spec §10.1: no implicit default model. M2 loads no user-level model
-  // config, so a real run must name the model explicitly.
   if model.length() == 0 {
     return Err(
       ArgError("--model is required for a real run (no built-in default model)"),
@@ -54,25 +26,17 @@ fn model_settings_of_flags(
   let base_url = if base_url_flag.length() > 0 {
     base_url_flag
   } else if provider == "ollama" {
-    // Local Ollama's conventional loopback endpoint; not a model or price
-    // default and overridable with --base-url.
     "http://127.0.0.1:11434"
   } else {
     return Err(ArgError("--base-url is required for provider " + provider))
   }
   let mut network = @session.NetworkSettings::make(base_url)
-  // `--no-proxy` means "this run disables the proxy": ignore the configured
-  // proxy value entirely (the platform transport does not read HTTP_PROXY).
   if !no_proxy && proxy.length() > 0 {
     network = network.with_proxy(proxy)
   }
   if ca_bundle.length() > 0 {
     network = network.with_ca_bundle(ca_bundle)
   }
-  // Response timeout precedence (ADR-037): explicit `--timeout-ms` > trusted
-  // user config `model.response_timeout_ms` > built-in generation default
-  // (300 000 ms). Connect/TLS keeps its short 15 000 ms platform default (capped
-  // by the response timeout). Invalid values are configuration errors (exit 2).
   let effective_timeout = match
     resolve_response_timeout_ms(timeout_ms_flag, cfg_model_response_timeout_ms) {
     Ok(ms) => ms
@@ -111,9 +75,6 @@ fn model_settings_of_flags(
 }
 
 ///|
-/// Resolve the effective response/header/generation timeout (ms) with
-/// precedence: explicit `--timeout-ms` > user config
-/// `model.response_timeout_ms` > built-in generation default (300 000 ms).
 fn resolve_response_timeout_ms(
   timeout_ms_flag : String,
   cfg_model_response_timeout_ms : String,
@@ -154,8 +115,6 @@ fn resolve_response_timeout_ms(
 }
 
 ///|
-/// Effective response timeout for already-resolved generate flags (shared by
-/// startup output and preflight warnings).
 pub fn effective_generate_timeout_ms(
   f : GenerateFlags,
 ) -> Result[Int32, String] {
@@ -172,7 +131,6 @@ pub fn effective_generate_timeout_ms(
 }
 
 ///|
-/// Effective response timeout for already-resolved update flags.
 pub fn effective_update_timeout_ms(f : UpdateFlags) -> Result[Int32, String] {
   resolve_response_timeout_ms(
     match f.timeout_ms {
@@ -187,8 +145,6 @@ pub fn effective_update_timeout_ms(f : UpdateFlags) -> Result[Int32, String] {
 }
 
 ///|
-/// Stable startup/status suffix showing the effective layered timeouts and the
-/// model latency profile (ADR-037).
 pub fn model_timeout_status_fields(
   model : String,
   effective_response_timeout_ms : Int32,
@@ -202,8 +158,6 @@ pub fn model_timeout_status_fields(
 }
 
 ///|
-/// Emit the actionable startup/preflight warning when the effective timeout is
-/// shorter than the model profile recommendation (ADR-037).
 pub fn emit_model_timeout_preflight_warning(
   model : String,
   effective_response_timeout_ms : Int32,
@@ -219,8 +173,6 @@ pub fn emit_model_timeout_preflight_warning(
 }
 
 ///|
-/// Build the concrete model provider from the generate flags (model, provider,
-/// transport, credential env). Adapter construction performs no network I/O.
 pub fn model_of_generate_flags(
   f : GenerateFlags,
 ) -> Result[@session.ModelDispatcher, CliOutcome] {
@@ -228,9 +180,6 @@ pub fn model_of_generate_flags(
 }
 
 ///|
-/// Build the real model dispatcher with optional `--reasoning-effort` override
-/// and an optional non-SPI `reasoning_tokens` tracker fed by the adapter
-/// callback (ADR-043). `model_of_generate_flags` delegates with `None` tracker.
 fn model_of_generate_flags_with_tracker(
   f : GenerateFlags,
   tracker : @session.ReasoningTracker?,
@@ -290,10 +239,6 @@ fn model_of_generate_flags_with_tracker(
 }
 
 ///|
-/// Build the trusted remote-git settings from the flags. `--proxy` /
-/// `--ca-bundle` are reused for the source transport; the credential env is
-/// `--source-token-env` when given (separate source credential, recommended for
-/// private repositories) and falls back to `--token-env` for compatibility.
 fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   let mut remote = @session.RemoteSettings::none()
   if !f.no_proxy && f.proxy.length() > 0 {
@@ -305,9 +250,6 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   let source_token_env = if f.source_token_env.length() > 0 {
     f.source_token_env
   } else if f.token_env_explicit {
-    // Legacy single-credential behaviour applies only to an explicitly named
-    // token variable. A platform-inferred model token name must never be sent
-    // to the remote git host as a credential.
     f.token_env
   } else {
     ""
@@ -319,9 +261,6 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
 }
 
 ///|
-/// Attach the default user-level model response cache to a real Session
-/// unless `--no-cache` was passed. Cache preparation failures are non-fatal:
-/// the run continues without cache and the warning is printed once.
 fn[G, M, E] enable_model_cache_for_run(
   session : @session.Session[G, M, E],
   identity : @session.ModelCacheIdentity,
@@ -341,10 +280,6 @@ fn[G, M, E] enable_model_cache_for_run(
 }
 
 ///|
-/// Attach the default user-level deterministic fact/compile cache to a real
-/// Session unless `--no-cache` was passed (ADR-033 Phase 4). Preparation
-/// failures are non-fatal: the run continues without the cache and the warning
-/// is printed once.
 fn[G, M, E] enable_deterministic_cache_for_run(
   session : @session.Session[G, M, E],
   no_cache : Bool,
@@ -362,33 +297,17 @@ fn[G, M, E] enable_deterministic_cache_for_run(
   }
 }
 
-// ===========================================================================
-// Trusted project context resolution (task-7)
-//
-// The entry layer owns the I/O: it reads the repository config and the user
-// price table through the injected FileSystem, prints trust warnings, and
-// resolves the safe values into the flags (CLI-explicit values always win).
-// The pure trust-domain rules live in app:usecases / api:session.
-// ===========================================================================
-
 ///|
-/// Report a pricing-table resolution problem (never a credential value).
 fn warn_pricing(io : Stdio, message : String) -> Unit {
   io.err("warning: pricing: " + message)
 }
 
 ///|
-/// Resolve the trusted generate context: repository-config safe values (CLI
-/// precedence), inventory narrowing clamp and the user price table price used
-/// for cost accounting / --max-cost.
 pub fn[FS : FileSystem] resolve_generate_trusted_flags(
   f : GenerateFlags,
   fs : FS,
   io : Stdio,
 ) -> GenerateFlags {
-  // User-level trusted config first (model/provider/base_url/token-env NAME),
-  // then the UNTRUSTED repository config for its whitelisted safe preferences.
-  // An explicit CLI flag always wins over either source.
   let user = load_user_config(fs)
   for warning in user.warnings {
     io.err("warning: config: " + warning)
@@ -452,8 +371,6 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(
 }
 
 ///|
-/// Resolve the trusted update context (same rules as generate; update has no
-/// output directory of its own).
 pub fn[FS : FileSystem] resolve_update_trusted_flags(
   f : UpdateFlags,
   fs : FS,
@@ -522,15 +439,6 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
 }
 
 ///|
-/// ADR-010 §B parameter preflight for the real generate/update entrypoints.
-///
-/// The page output protocol is PageJson only: Markdown exists solely as its
-/// rendering product and `--output-format markdown` is retired. This check runs
-/// before any trust-config read, output-path resolution, git access, credential
-/// lookup, workspace recovery or session/model assembly, so the refusal
-/// (exit 2) can neither be pre-empted by a credential/repository error nor
-/// trigger a model call, artifact write or publish recovery. The wording stays
-/// aligned with `@session.with_output_format`.
 fn markdown_output_format_precheck(format : String) -> CliOutcome? {
   if format == "markdown" {
     Some(
@@ -544,18 +452,7 @@ fn markdown_output_format_precheck(format : String) -> CliOutcome? {
 }
 
 ///|
-/// The real `mw generate` path: assemble the Session and drive the persisting
-/// runner. A dry run uses the offline model (no network, no writes) but the
-/// real git access for the snapshot.
-///
-/// Presentation wiring (plan SF-03): `--json` keeps the machine NDJSON channel
-/// with an injected clock (every event carries a `ts`); the human path renders
-/// milestone lines on the status channel unless `--no-progress` suppresses
-/// them. Both clocks are presentation-layer only.
 pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
-  // ADR-010 §B parameter preflight: refuse the retired Markdown output protocol
-  // before any trust-config read, path resolution, git access, credential
-  // lookup, workspace recovery or model/session assembly.
   match markdown_output_format_precheck(f.output_format) {
     Some(c) => {
       report_outcome(c, io)
@@ -564,12 +461,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     None => ()
   }
   let clock = RunClock::real()
-  // Trusted project context first (task-7): repo config safe values with CLI
-  // precedence + trust warnings, then the user price table for --max-cost.
   let f = resolve_generate_trusted_flags(f, real_file_system(), io)
-  // Resolve --out before anything touches the workspace: an absolute (drive)
-  // output directory becomes the publish root, with a strictly relative
-  // artifact prefix so the portable path rules stay intact.
   let (f, workspace_root) = match
     resolve_output_target_for_source_links(f.out, f.source_links) {
     Ok(target) => ({ ..f, out: target.out, }, target.workspace_root)
@@ -587,11 +479,6 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
       return exit_code_of(c)
     }
   }
-  // ADR-015: `--scope changed` (CLI flag or monorepo.scope=changed from the
-  // repository config) is a real incremental scope. Route to the same state-v1
-  // incremental update path as `mw update`, after the trusted flags, output
-  // resolution and argument prechecks have run. Incompatible layouts fail here
-  // (exit 2) before any git access, model session or artifact write.
   if is_generate_scope_changed(f) {
     match scope_changed_generate_precheck(f, Some(workspace_root)) {
       Some(c) => {
@@ -646,8 +533,6 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     close_session(session)
     exit_code_of(outcome)
   } else if f.generator == "deterministic" {
-    // ADR-033 Phase 3: deterministic mode is zero-model and relaxes the
-    // model/provider prechecks (no model_of_generate_flags call).
     let session = @session.Session::open(
       config,
       git_access,
@@ -729,8 +614,6 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
     let session = @session.Session::with_reasoning_tracker(
       session, reasoning_tracker,
     )
-    // Real assembly root: provider-retry backoff uses platform:local's blocking
-    // sleep (app/** never reads a clock or blocks).
     let session = @session.inject_real_sleeper(session)
     let session = enable_model_cache_for_run(
       session,
@@ -774,15 +657,7 @@ pub fn run_generate_cli(f : GenerateFlags, io : Stdio) -> Int32 {
 }
 
 ///|
-/// The real `mw update` path: assemble the Session and drive the incremental,
-/// state-v1 based update runner (AC-4). The runner reads the persisted
-/// workspace state, regenerates only the invalidated pages and publishes the
-/// whole artifact group transactionally (state last). A dry run keeps the
-/// historical zero-write, zero-model behaviour.
 pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
-  // ADR-010 §B parameter preflight: refuse the retired Markdown output protocol
-  // before any trust-config read, path resolution, git access, credential
-  // lookup, workspace recovery or model/session assembly.
   match markdown_output_format_precheck(f.output_format) {
     Some(c) => {
       report_outcome(c, io)
@@ -796,9 +671,6 @@ pub fn run_update_cli(f : UpdateFlags, io : Stdio) -> Int32 {
 }
 
 ///|
-/// [`run_update_cli`] after trusted flags have been resolved and the Markdown
-/// preflight has passed. Shared with the ADR-015 `generate --scope changed`
-/// route so both entry points use the identical incremental pipeline.
 fn run_update_cli_resolved(
   f : UpdateFlags,
   io : Stdio,
@@ -836,12 +708,6 @@ fn run_update_cli_resolved(
     resolve_provider(f.provider),
     f.lang,
   ).with_network(non_empty(f.base_url), non_empty(f.token_env))
-  // Recover an interrupted publish before this run touches the workspace
-  // (task-14). Snapshot recovery happens before the Session is opened so an
-  // unsafe workspace is refused before any provider work; the persist runner
-  // repeats the (idempotent) recovery under the workspace lock before it
-  // stages the incremental artifact group. A dry run keeps its "no writes"
-  // contract.
   if !f.dry_run {
     match recover_workspace_seam(real_file_system(), ".", io) {
       Ok(_) => ()
@@ -855,9 +721,6 @@ fn run_update_cli_resolved(
       @session.make_offline_model(),
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
-    // ADR-015: a `--scope changed` dry run goes through the incremental
-    // persistence runner so the trusted-state gate applies identically (still
-    // zero writes, zero model calls).
     let outcome = if f.scope == Some("changed") {
       if f.json {
         run_update_persist_at(
@@ -904,8 +767,6 @@ fn run_update_cli_resolved(
     close_session(session)
     exit_code_of(outcome)
   } else if f.generator == "deterministic" {
-    // ADR-033 Phase 3: deterministic update is zero-model and relaxes the
-    // model/provider prechecks.
     let session = @session.Session::open(
       config,
       git_access,
@@ -1000,9 +861,6 @@ fn run_update_cli_resolved(
       io,
     )
     let session = enable_deterministic_cache_for_run(session, f.no_cache, io)
-    // Task-5: real incremental update — read the state v1 baseline, regenerate
-    // only the invalidated pages and publish the whole artifact group through
-    // the durable transaction (state last).
     let outcome = if f.json {
       run_update_persist_at(
         f,
@@ -1038,8 +896,6 @@ fn run_update_cli_resolved(
 }
 
 ///|
-/// The real `mw index rebuild` path: assemble a model-free Session and write
-/// the BM25 index artifacts (`chunks.jsonl` + `manifest.json`).
 pub fn run_rebuild_index_cli(f : IndexFlags, io : Stdio) -> Int32 {
   let source = match source_of(f.source, f.subdir) {
     Ok(s) => s

@@ -1,9 +1,9 @@
-# MoonWiki 项目状态（2026-12-25）
+# MoonWiki 项目状态（2026-12-26）
 
 ## 1. 快照
 
 - 当前版本 `0.2.2`（2026-12-25 发布）：mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.2.2` 已验证（`mw --version` → `moonwiki 0.2.2`）；GitHub Release tag `v0.2.2`（release.yml run **51765277889**，三平台归档 + `SHA256SUMS`：macOS `32051f61...f26df`、Windows `d3cd4a9e...1dee0d`、Linux `49576376...7306d`）；包管理清单已用真实 SHA256SUMS 渲染并提交（Homebrew tap `d78dbe57`、Scoop bucket `64dd60c3`；Winget 外部 PR #517036 已按用户要求关闭撤回，详见 ADR-062/063）。上一版 `0.2.1`（2026-12-25 发布）：mooncakes `@0.2.1` 已验证；GitHub Release tag `v0.2.1`（run **51756953852**，macOS 因 hosted runner 容量两次未获取、第三次重试成功；SHA256SUMS：macOS `06996755...aa7ab35`、Windows `271a65b4...f7f79b4`、Linux `95b7f2f3...afd74b7`）。再上一版 `0.2.0`（2026-12-23，run 51482126419）；`0.1.9`（2026-12-21，run 50858414020）。
-- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线升至 `product-spec v1.23`/`system-architecture v2.23`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复、ADR-055～058 确定性检索/覆盖率、ADR-059 R3 结果与 3 回合内最多两次定向修正、ADR-060 R4 全过与 0.2.1 发布）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`0.2.1` 发布前 R4 四臂 `--summarize` exit 0（59/59 硬门过，ledger 84–87）；0.2.2 候选修复（NDJSON 逐行刷新）已合入 main（`3f32b17`），main 开发版推进 `0.2.2`（未发布，`moon.mod`/`CLI_VERSION` 已同步）。
+- 阶段 0（ADR-041～046）后 T1–T5（ADR-047～049）与 ADR-050 已离线落地，受控基线为 `product-spec v1.25`/`system-architecture v2.25`（含 ADR-051 Python/Java 符号子集、ADR-052 六因子评分与微美元成本收缩、ADR-053 Vue SFC `<script>` 符号子集、ADR-054 support judge 证据窗口修复、ADR-055～058 确定性检索/覆盖率、ADR-059 R3 结果与 3 回合内最多两次定向修正、ADR-060 R4 全过与 0.2.1 发布、ADR-061～063 0.2.2 发布验证/NDJSON 逐行刷新/包管理分发与 Winget 撤回、ADR-064 v0.3 规范锚定（MCP Server/CI 模板/多仓库工作区，全部 v0.3 目标未实现））；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行与 G-MODEL=1 及六 `model.*` 可信键不变。`0.2.2` 已发布（2026-12-25，ADR-061/062/063；`moon.mod`/`CLI_VERSION`=0.2.2）。
 - 门禁历史（外部 TEMP）：至本轮各次 `gate.mbtx` 均 PASS（覆盖率棘轮默认 SKIP、依赖审计 25 packages/0 violations），`moon test` 由 2143 升至 **2258 passed/0 failed**（含 2026-12-25 ADR-055/056/057/059；`repair_budget_test.mbt` 新增 2 项）。
 
 ## 2. 已实现
@@ -57,7 +57,7 @@
 - 源码占比/完整性默认 advisory；≥90% 目标分母为 `graph_analyzed/eligible_code`（`graph_analyzed_ratio_bps` 分母仍全 `eligible`，`report.json` 与 `report_hash` 不含新分母）；首轮 S 74.40%/M 91.44%、R2 S 75.28%/M 95.43%、R3 S 98.85%/M 95.43%；离线 deterministic：pinia 98.85%、supabase-js 95.43%、typer 99.08%、etcd 94.13%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%（§4）；consul 因单文件超限未测；L 真实模型与更多语言大仓仍 `unverified`。
 - G-MODEL 默认仍 `--concurrency 1`（多模型/多仓/外网故障等见 §6）：R2/R3/R4 实测 `cost_capped=false`、源码占比 4/4 过 60%（仅 n=1 非统计），attempt 预留仍请求级；per-run ledger 不跨 update 累计；`reasoning_effort` 仅 OpenAI 兼容发送；四轮均零 Length 截断，ADR-050 Length 分流收益 `unverified`；R4 全过（59/59）但 S GLM 墙钟 366.2s 仍超 120s 观察目标；support 非劣 R3/R4 均过。
 - 非 Git 本地目录若把 `out`/`.moonwiki` 放在源目录内，后续快照会纳入这些生成产物（Git 仓库仅跟踪文件不受影响；本轮验收 fixture 观察到，未改分母/过滤契约）。
-- `report.generated_at` 占位/phases=0 为契约保留（ledger `elapsed_ms` 已修并串行验证）；`scope.json.scores` 已写六因子分（ADR-052，默认管线 churn=0 未接 git 历史，真实 token/成本收益 `unverified`）；`vectors.bin`/向量缓存/mkdocs.yml/槽位缓存/跨 update 预算/逐页发布/`--improve`/v0.3 MCP 未实现；`--embed` ADR-049 No-Go，Bedrock 暂缓；VS Code 扩展真实 Extension Host 验收已完成（1.151.1，§4），包管理清单/签名/上架仍待 0.2.2 分发验收（未上架 Marketplace）。
+- `report.generated_at` 占位/phases=0 为契约保留（ledger `elapsed_ms` 已修并串行验证）；`scope.json.scores` 已写六因子分（ADR-052，默认管线 churn=0 未接 git 历史，真实 token/成本收益 `unverified`）；`vectors.bin`/向量缓存/mkdocs.yml/槽位缓存/跨 update 预算/逐页发布/`--improve`/v0.3（MCP/CI 模板/多仓库工作区，ADR-064）均未实现；`--embed` ADR-049 No-Go，Bedrock 暂缓；VS Code 扩展真实 Extension Host 验收已完成（1.151.1，§4），包管理清单/签名/上架仍待 0.2.2 分发验收（未上架 Marketplace）。
 
 ## 6. unverified
 
@@ -74,3 +74,4 @@
 3. **`--embed` 基线（ADR-044/049/055/056/058）**：60 查询 qrels 基线已交付（§4），**裁决 No-Go**：zh R@10=0% 与 path R@1=0% 主因 CJK 词元竞争/无路径加权而非普遍语义短板；不加 `embedding.*` 可信键、不发真实 embedding。ADR-055 已落地确定性路径 BM25+测试/fixture 先验并同集复评（§4）；ADR-056 已加零词面重叠诊断子集；ADR-058 另建 12 条独立查询 holdout，两种 profile 均 0/12。样本仍为同语料、开发者构造、非盲；需真实用户查询样本或更大预注册 holdout 才评估 embedding 的收益与成本。
 4. **0.2.2 功能包（ADR-045/051/052/053/061/062，已发布 2026-12-25）**：VS Code 薄插件真实 Extension Host 验收通过（1.151.1）、NDJSON 逐行刷新（`3f32b17`）、Python/Java/Vue SFC 符号子集、六因子与微美元成本收缩、包管理模板（许可 Apache-2.0）；清单已用真实 SHA256SUMS 渲染并提交自有 Homebrew tap/Scoop bucket（Winget 外部 PR 已按用户要求关闭撤回，ADR-063）；实际安装验证（本机无 brew/scoop/winget）与 macOS 签名/公证（无 Apple 凭据）blocked；六因子/成本收缩/语言子集真实模型收益 `unverified`；Bedrock 暂缓、企业协议仅 spike；G-MODEL 默认保持 `--concurrency 1`。
 5. **分层发布验收（ADR-046）**：硬门=本机+CI 三平台离线 gate、预算内预注册真实目标、本机/loopback 闭环项；AC-2/AC-10/人工盲评/macOS arm64/repowiki 对比保持 `unverified` 挂账不阻塞 `0.2.1`/`0.2.2`。0.2.1 与 0.2.2 均已发布并验证三平台 Release + mooncakes 安装；剩余：包管理器实际安装（Winget 外部提交已撤回，ADR-063）、macOS 签名、后续 5M 剩余 3,914,475 tokens 内的 L 级/新能力真实收益/多仓统计（需独立预注册）、真实账单/人工盲评/企业网络。混合默认切换须另预注册+新 ADR。
+6. **v0.3（0.3.0 起点，ADR-064，全部未实现）**：规范已锚定——MCP Server（`mw mcp` stdio JSON-RPC 2.0，`search`/`read`/`coverage` 只读工具，零模型零网络不读内部 state 不写工作区）、CI 模板（`mw init --ci github|gitlab` 离线校验模板，零凭据、校验 SHA256SUMS）、多仓库工作区（`.moonwiki-workspace.toml` 不可信清单，只读聚合检索/覆盖率，不做联合 Wiki/不改 state v1/不伪造全局 commit）；验收 AC-11～AC-13；均为零模型离线能力，不需要真实模型预算；下一步按序实现 MCP Server。

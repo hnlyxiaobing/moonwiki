@@ -1,12 +1,3 @@
-// mw: thin product-name entry (product-spec §6.1/§6.6).
-//
-// `src/cli` is a library package holding all CLI logic; this executable
-// package exists so `moon build/run src/mw` and
-// `moon install <owner>/<module>/src/mw` produce a binary named `mw` (the
-// implementation package is named `cli` and would otherwise install as
-// `cli`). It is the only product main package, so no main package imports
-// another main package. It contains no logic: argv parsing, dispatch and
-// exit-code mapping stay in cli.
 pkgtype(kind: "executable")
 
 import {

@@ -1,24 +1,3 @@
-// api/session: default assembly root + public Session facade (api:session@v2).
-//
-// api is the single default assembly root (architecture §4.3 / §5.4): this
-// package owns the `Session` runtime lifecycle, exposes a sync facade that
-// reuses the Session runtime across calls, and wires platform:git (GitAccess)
-// + platform:local (path safety) + the real model adapters (task-10) into a
-// concrete Session. It depends only on app + core + api/spi + platform/*; the
-// dependency audit forbids it from importing cli or eval.
-//
-// M2 (task-10) additive imports:
-//   - app:runner                  — BudgetCaps value for cli budget flags
-//   - core/{model,plan,document,retrieval,inventory,reporting}
-//                                 — entry-zone accessors / index export /
-//                                   budget+scope+link policy / mermaid check
-//   - platform/model_* + platform/embedding
-//                                 — the five concrete provider adapters behind
-//                                   the package-private dispatch enum
-//   - moonbitlang/core/env        — the ONLY credential env read (assembly
-//                                   boundary, `--token-env`); never repo config
-//   - moonbitlang/core/encoding/utf8
-//                                 — lossy decode of retrieved file bytes
 import {
   "hnlyxiaobing/moonwiki/src/app/usecases",
   "hnlyxiaobing/moonwiki/src/app/runner",
@@ -40,12 +19,6 @@ import {
   "hnlyxiaobing/moonwiki/src/platform/model_azure",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
-  // Durable publish wiring (additive, task-14):
-  //   - core/async + core/async/fs — the synchronous cli `main` reaches the
-  //     async `WorkspaceTxn`/`recover_root` through `@async.run_async_main`
-  //     (the same bridge `platform:local` uses), and the recovery entry
-  //     observes the publish journal / verifies target digests through the
-  //     public `@local.Journal` + `@local.content_digest_bytes` surface.
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/stdio",

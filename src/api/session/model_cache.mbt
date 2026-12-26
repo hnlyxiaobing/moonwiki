@@ -1,39 +1,13 @@
-// api/session: model response cache identity, record schema, and Session wiring.
-//
-// Architecture §7.3 defines the complete identity key (provider + canonical
-// endpoint + model/revision + complete canonical request + schema + generation
-// parameters + redaction policy version) and puts the disposable cache files
-// under the user's OS cache directory with owner-only permissions. This module
-// owns the identity/record contract and the strict decoder; `platform/local`
-// owns the owner-only storage mechanics; `app/usecases` treats cache hits as
-// an optimization before budget reservation and never bills cached responses
-// twice.
-//
-// Cache contents are untrusted input: they are parsed strictly, checked against
-// the full identity key and an integrity digest, and any mismatch/version/
-// corruption is a warning miss, never an executed instruction or a failed run.
-
 ///|
-/// Cache key/record format major. Changing the identity fields or record shape
-/// requires a new major and makes older entries miss/incompatible.
 pub let model_cache_key_version : String = "moonwiki-model-cache-key@2"
 
 ///|
-/// Cache record schema version stored in each entry.
 pub let model_cache_schema_version : Int32 = 1
 
 ///|
-/// Redaction policy version folded into the identity key. Sensitive evidence is
-/// scanned before the prompt is built; this version invalidates cached
-/// responses whenever the redaction policy changes.
 pub let model_cache_redaction_policy_version : String = "sensitive-scan@1:redact_except_private_key_skip"
 
 ///|
-/// The provider/endpoint identity for the response cache (architecture §7.3).
-///
-/// Fields are private because only the assembly root constructs identities;
-/// no credential or endpoint userinfo can enter this value (the endpoint is
-/// canonicalized from the validated `NetworkConfig`).
 struct ModelCacheIdentity {
   provider : String
   endpoint : String
@@ -43,9 +17,6 @@ struct ModelCacheIdentity {
 }
 
 ///|
-/// Build a cache identity from canonical, credential-free parts.
-/// `reasoning_effort` (optional, ADR-043) is model-visible wire configuration
-/// so different reasoning settings never share a cached response.
 pub fn ModelCacheIdentity::make(
   provider : String,
   endpoint : String,
@@ -87,13 +58,11 @@ pub fn ModelCacheIdentity::make(
 }
 
 ///|
-/// Canonical JSON of one optional string.
 fn mc_json_optional(value : String?) -> String {
   state_json_optional(value)
 }
 
 ///|
-/// Canonical JSON of one optional integer.
 fn mc_json_optional_int(value : Int32?) -> String {
   match value {
     Some(n) => n.to_string()
@@ -102,8 +71,6 @@ fn mc_json_optional_int(value : Int32?) -> String {
 }
 
 ///|
-/// Canonical JSON of one optional double. Request validation already bounded
-/// temperature to [0, 2]; `Double::to_string` is deterministic.
 fn mc_json_optional_double(value : Double?) -> String {
   match value {
     Some(d) => d.to_string()
@@ -112,15 +79,6 @@ fn mc_json_optional_double(value : Double?) -> String {
 }
 
 ///|
-/// The complete canonical identity key for one model request (architecture
-/// §7.3). Includes provider + canonical endpoint + provider parameters +
-/// model/revision + schema + generation parameters + complete canonical
-/// request (messages) + redaction policy version + key/protocol versions.
-///
-/// `request_id` is a transport/correlation identifier (it contains the run id)
-/// and is not model-visible; it is deliberately excluded so identical requests
-/// across runs can hit the cache. Every model-visible field is included in
-/// full (no truncation or hashing).
 fn model_cache_identity_payload(
   identity : ModelCacheIdentity,
   request : @spi.ModelRequest,
@@ -176,9 +134,6 @@ fn model_cache_identity_payload(
 }
 
 ///|
-/// Serialize a provider response into the canonical record body (without the
-/// trailing checksum field). Used both when writing and when verifying an
-/// entry's checksum after strict decoding.
 fn model_cache_record_body(
   identity_key : String,
   response : @spi.ModelResponse,
@@ -204,7 +159,6 @@ fn model_cache_record_body(
 }
 
 ///|
-/// Serialize one cache record with its integrity digest.
 fn model_cache_record_for_response(
   identity_key : String,
   response : @spi.ModelResponse,
@@ -218,14 +172,12 @@ fn model_cache_record_for_response(
 }
 
 ///|
-/// Result of strictly decoding one cache record.
 priv enum ModelCacheDecode {
   Hit(@spi.ModelResponse)
   Invalid(String)
 }
 
 ///|
-/// Require a JSON object with exactly `expected_count` fields.
 fn mc_exact_object(
   value : StateJsonValue,
   expected_count : Int32,
@@ -243,7 +195,6 @@ fn mc_exact_object(
 }
 
 ///|
-/// Require a string field.
 fn mc_string_field(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -256,7 +207,6 @@ fn mc_string_field(
 }
 
 ///|
-/// Require a non-negative integer field.
 fn mc_non_negative_int_field(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -278,7 +228,6 @@ fn mc_non_negative_int_field(
 }
 
 ///|
-/// Require a boolean field.
 fn mc_bool_field(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -291,7 +240,6 @@ fn mc_bool_field(
 }
 
 ///|
-/// Parse the canonical finish-reason token.
 fn mc_parse_finish_reason(text : String) -> @spi.FinishReason? {
   match text {
     "stop" => Some(@spi.FinishReason::Stop)
@@ -308,9 +256,6 @@ fn mc_parse_finish_reason(text : String) -> @spi.FinishReason? {
 }
 
 ///|
-/// Strictly decode and validate a cache record against the expected complete
-/// identity key. Any failure is an invalid/miss result with a fixed reason
-/// (never the file content).
 fn model_cache_decode_record(
   expected_key : String,
   text : String,
@@ -400,8 +345,6 @@ fn model_cache_decode_record(
   if @local.content_digest(body) != checksum {
     return Invalid("checksum mismatch")
   }
-  // A cache hit was already paid for on the original call; return zero usage
-  // so this run's budget ledger/report never bills it again (architecture §7.3).
   let zero_usage = match @spi.Usage::make(0, 0, 0) {
     Ok(value) => value
     Err(_) => return Invalid("zero usage could not be constructed")
@@ -410,7 +353,6 @@ fn model_cache_decode_record(
 }
 
 ///|
-/// Build the cache hooks for one resolved cache root and identity.
 fn model_cache_hooks_for(
   identity : ModelCacheIdentity,
   root : String,
@@ -461,16 +403,6 @@ fn model_cache_hooks_for(
 }
 
 ///|
-/// Attach the user-level model response cache to a Session (additive
-/// `api:session@v2`).
-///
-/// Resolves the default root (`<user cache dir>/moonwiki/model-cache`) when
-/// `cache_root` is `None`, validates/prepares it with owner-only permissions,
-/// and installs cache hooks used by `generate` / `update` /
-/// `update_incremental`. A missing/unusable cache root is an error the caller
-/// can turn into a warning and continue without cache; the cache never changes
-/// plan, index or coverage semantics. This is a synchronous entry; do not call
-/// it from an async context.
 pub fn[G, M, E] Session::with_model_cache(
   self : Session[G, M, E],
   identity : ModelCacheIdentity,
@@ -497,7 +429,6 @@ pub fn[G, M, E] Session::with_model_cache(
 }
 
 ///|
-/// Attach the Session's cache hooks (if enabled) to a use-case Services bundle.
 fn[G, M, E, P] services_with_session_cache(
   session : Session[G, M, E],
   services : @usecases.Services[G, M, E, P],

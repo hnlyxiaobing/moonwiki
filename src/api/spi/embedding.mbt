@@ -1,14 +1,4 @@
 ///|
-/// Embedding SPI DTOs and the `EmbeddingProvider` extension boundary
-/// (architecture §5.4). Vector dimension, when unknown, is expressed as `None`
-/// rather than fabricated; `usage` and `usage_estimated` are always present.
-
-// ---------------------------------------------------------------------------
-// Capabilities / item / batch
-// ---------------------------------------------------------------------------
-
-///|
-/// Declared limits of an embedding provider. Plain data with no invariants.
 #derive(Eq, Debug)
 pub(all) struct EmbeddingCapabilities {
   max_batch_size : Int32
@@ -17,8 +7,6 @@ pub(all) struct EmbeddingCapabilities {
 }
 
 ///|
-/// One normalized content item in an embedding batch. Content is trimmed on
-/// construction and must be non-empty.
 #derive(Eq, Debug)
 pub struct EmbeddingItem {
   content : String
@@ -34,15 +22,11 @@ pub fn EmbeddingItem::make(content : String) -> Result[EmbeddingItem, SpiError] 
 }
 
 ///|
-/// The normalized (trimmed) content.
 pub fn EmbeddingItem::content(self : EmbeddingItem) -> String {
   self.content
 }
 
 ///|
-/// A batch embedding request. `dimensions` is optional: `None` means "use the
-/// model default"; when set it must be >= 1. The batch may be empty at
-/// construction time, but `embed` rejects an empty batch with `EmptyBatch`.
 #derive(Eq, Debug)
 pub struct EmbeddingBatch {
   request_id : String
@@ -107,8 +91,6 @@ pub fn EmbeddingBatch::item_count(self : EmbeddingBatch) -> Int32 {
 }
 
 ///|
-/// Deterministic normalized fingerprint of the batch (no clock, no randomness),
-/// used by Replay to match by the full request.
 pub fn EmbeddingBatch::fingerprint(self : EmbeddingBatch) -> String {
   let mut out = "m=" + self.model
   out = out + "|r=" + opt_s(self.revision)
@@ -125,13 +107,7 @@ pub fn EmbeddingBatch::fingerprint(self : EmbeddingBatch) -> String {
   out
 }
 
-// ---------------------------------------------------------------------------
-// Vector / response
-// ---------------------------------------------------------------------------
-
 ///|
-/// One embedding vector. `dimension` is `None` when the dimension is unknown
-/// (never fabricated as 0); when present it must equal `values.length()`.
 #derive(Eq, Debug)
 pub struct EmbeddingVector {
   values : Array[Double]
@@ -161,21 +137,16 @@ pub fn EmbeddingVector::make(
 }
 
 ///|
-/// Read-only view of the vector values.
 pub fn EmbeddingVector::values(self : EmbeddingVector) -> ArrayView[Double] {
   self.values.clamped_view()
 }
 
 ///|
-/// Known dimension, or `None` when unknown.
 pub fn EmbeddingVector::dimension(self : EmbeddingVector) -> Int32? {
   self.dimension
 }
 
 ///|
-/// A batch embedding response. `vectors` length matches the request item count;
-/// all vectors with a known dimension must agree. `usage` and `usage_estimated`
-/// are always present.
 #derive(Eq, Debug)
 pub struct EmbeddingResponse {
   request_id : String
@@ -234,8 +205,6 @@ pub fn EmbeddingResponse::usage_estimated(self : EmbeddingResponse) -> Bool {
 }
 
 ///|
-/// All known dimensions must be equal; vectors with unknown dimension are
-/// ignored for this check (explicitly unknown, not a mismatch).
 fn known_dimensions(vectors : Array[EmbeddingVector]) -> Result[Unit, SpiError] {
   let mut seen : Int32? = None
   let mut i = 0
@@ -266,24 +235,9 @@ fn opt_s(s : String?) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// EmbeddingProvider trait
-// ---------------------------------------------------------------------------
-
 ///|
-/// The embedding extension boundary. No retry method and no hidden retry policy.
-/// `embed` checks the cancellation token and returns `Err(Cancelled)` instead
-/// of a fabricated response.
-///
-/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
-/// implement it: a plain `pub trait` is readonly and rejects cross-package
-/// `impl` with `[4145]`. The method set and semantics are unchanged.
 pub(open) trait EmbeddingProvider {
-  /// Declared capabilities of this provider/model.
   fn capabilities(Self) -> EmbeddingCapabilities
-  /// Embed one batch. An empty batch is `Err(EmptyBatch)`; expected failures
-  /// are `Err`, never a silent empty success. Generic over the token type
-  /// because MoonBit traits are not first-class types.
   fn[T : CancellationToken] embed(Self, batch : EmbeddingBatch, cancel : T) -> Result[
     EmbeddingResponse,
     SpiError,

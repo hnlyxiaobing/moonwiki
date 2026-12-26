@@ -1,22 +1,3 @@
-// Blackbox L1/L4 security tests for api:session@v2 (task-1).
-//
-// These cover the *write-out* half of architecture §9.3 double rejection and
-// the API-level malicious-output gate:
-//   1. the durable publish transaction rejects traversal / absolute / reserved /
-//      trailing-dot targets and NUL-bearing content BEFORE creating a workspace
-//      (nothing is written anywhere);
-//   2. a pre-existing symlink/reparse point on the target path is not followed;
-//   3. Session::validate rejects forged evidence ids and raw HTML from a model;
-//   4. mermaid_fence_errors rejects click/directive/unsupported charts;
-//   5. mask_secret never reconstructs a credential.
-//
-// Offline and deterministic: fake git/model providers plus real temporary
-// directories; no network, no real model, no clock.
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
 fn sec_artifact(
   relative : String,
@@ -32,16 +13,10 @@ async fn sec_mkdir(path : String) -> Unit {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 1. Write-out path/content rejection (nothing is written)
-// ---------------------------------------------------------------------------
-
 ///|
 async test "publish rejects traversal, absolute, reserved and NUL targets" {
   let work = @fs.tmpdir(prefix="moonwiki-api-security-")
   defer @fs.remove(work, recursive=true, allow_missing=true)
-  // The workspace root deliberately does not exist yet: an invalid publish is
-  // validated before the transaction exists, so it must not create it.
   let root = work + "/workspace"
   let state = ".moonwiki/state.json"
   let cases : Array[(Array[@session.PublishArtifact], String)] = [
@@ -101,17 +76,12 @@ async test "publish rejects traversal, absolute, reserved and NUL targets" {
           msg="invalid publish maps to InvalidInput: " + e.message(),
         )
     }
-    // Rejected before the transaction exists: no workspace, no artifacts.
     assert_false(
       @fs.exists(root),
       msg="a rejected publish must not touch the workspace",
     )
   }
 }
-
-// ---------------------------------------------------------------------------
-// 2. symlink / reparse point on the target path is not followed
-// ---------------------------------------------------------------------------
 
 ///|
 async test "publish refuses to write through a symlink/reparse point" {
@@ -121,8 +91,6 @@ async test "publish refuses to write through a symlink/reparse point" {
   let outside = work + "/outside"
   sec_mkdir(root)
   sec_mkdir(outside)
-  // On Windows this creates an NTFS junction (no admin privilege needed); if
-  // the platform refuses, the fixture cannot run here and is skipped.
   @fs.symlink(target=outside, root + "/wiki") catch {
     _ => return
   }
@@ -142,10 +110,6 @@ async test "publish refuses to write through a symlink/reparse point" {
     msg="nothing may be written outside the workspace",
   )
 }
-
-// ---------------------------------------------------------------------------
-// 3. Malicious model output is rejected by the validate gate
-// ---------------------------------------------------------------------------
 
 ///|
 fn sec_page_code(
@@ -181,8 +145,6 @@ test "validate gate rejects forged evidence ids and raw HTML" {
       ir_json: None,
     },
   ]
-  // Reference validation only runs when an evidence pool is supplied; a single
-  // (non-forged) entry is enough to enable the whitelist check.
   let real_path = match @model.RepoPath::parse("README.md") {
     Ok(p) => p
     Err(e) => abort("fixture path: " + e.message())
@@ -218,10 +180,6 @@ test "validate gate rejects forged evidence ids and raw HTML" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// 4. Restricted Mermaid charts are rejected at the API boundary
-// ---------------------------------------------------------------------------
-
 ///|
 test "mermaid_fence_errors rejects click, directives and unsupported kinds" {
   let rejected : Array[String] = [
@@ -243,10 +201,6 @@ test "mermaid_fence_errors rejects click, directives and unsupported kinds" {
     msg="supported chart accepted",
   )
 }
-
-// ---------------------------------------------------------------------------
-// 5. Credential masking never reconstructs the secret
-// ---------------------------------------------------------------------------
 
 ///|
 test "mask_secret keeps only a non-reconstructable suffix" {

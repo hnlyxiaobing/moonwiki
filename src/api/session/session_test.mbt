@@ -1,15 +1,3 @@
-// Blackbox L0 tests for api:session@v1 (milestone 1: lifecycle + generate).
-//
-// Offline only: every provider is an spi fake (FakeGitAccess /
-// RecordingModelProvider / RecordingEmbeddingProvider / FakeCancellationToken /
-// RecordingProgressSink). No network, no real model, no clock. Assertions
-// cover: open/close idempotency, closed-Session rejection, facade pass-through
-// to app:usecases, and independence of two Sessions.
-
-// ---------------------------------------------------------------------------
-// Fixture helpers (unreachable-error abort is allowed in test fixtures)
-// ---------------------------------------------------------------------------
-
 ///|
 fn[T] must(r : Result[T, @session.SessionError], ctx : String) -> T {
   match r {
@@ -53,12 +41,6 @@ fn model_resp(text : String) -> @spi.ModelResponse {
 }
 
 ///|
-/// Open the shared fixture session with the legacy Markdown script wrapped by
-/// `LjCompatModel`: under ADR-010 the only publishable protocol is PageJson, so
-/// the wrapper converts each scripted prose response into a contract-compliant
-/// PageJson page grounded in the request's evidence headers. The inner
-/// RecordingModelProvider is wrapped by `LjCompatModel`, which forwards the
-/// recording/script observation methods so tests can still assert call counts.
 fn fake_session() -> (
   @session.Session[
     @spi.FakeGitAccess,
@@ -93,9 +75,6 @@ fn base_opts(run_id : String) -> @usecases.GenerateOptions {
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
     "policy",
   )
-  // ADR-010 §B: PageJson is the only publishable protocol; the legacy Markdown
-  // scripts are adapted to PageJson by LjCompatModel rather than requesting the
-  // retired Markdown fallback.
   @usecases.GenerateOptions::default(
     run_id, source, policy, "model-x", "provider-x", "en", "2026-01-01T00:00:00Z",
   )
@@ -123,10 +102,6 @@ fn rc() -> @session.RunControl[
     @spi.FakeCancellationToken::make(),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 ///|
 test "generate passes through to usecases and drives the model" {
@@ -160,13 +135,10 @@ test "generate passes through to usecases and drives the model" {
 test "close is idempotent and rejects operations on a closed session" {
   let (session, _model) = fake_session()
   assert_true(!session.is_closed(), msg="fresh session is open")
-  // First close marks it closed and would cancel any in-flight run.
   session.close()
   assert_true(session.is_closed(), msg="session is closed after close")
-  // Second close is a no-op (idempotent): must not panic or error.
   session.close()
   assert_true(session.is_closed(), msg="still closed after second close")
-  // A closed Session rejects a new operation before touching providers.
   match session.generate(base_opts("run-closed"), rc()) {
     Err(@session.SessionError::Closed(_)) => ()
     Ok(_) => abort("expected Err(Closed) on a closed session")
@@ -181,7 +153,6 @@ test "two sessions are independent: closing one does not affect the other" {
   s1.close()
   assert_true(s1.is_closed(), msg="s1 is closed")
   assert_true(!s2.is_closed(), msg="s2 is unaffected by s1.close")
-  // s2 can still run; s1 cannot.
   let r2 = must(s2.generate(base_opts("run-s2"), rc()), "s2 generate ok")
   assert_true(r2.pages.length() >= 1, msg="s2 produced pages")
   match s1.generate(base_opts("run-s1"), rc()) {
@@ -340,16 +311,11 @@ test "make_local_source rejects path traversal and accepts a safe subdir" {
 
 ///|
 test "default assembly runs offline through platform:git" {
-  // Real local git binary, no network, no model: dry_run reads the snapshot
-  // from the current worktree via GitCliAccess and returns before any model
-  // call. This proves the default wiring (platform:git + spi fakes) runs.
   let session = @session.Session::open_default("m", "p", "en")
   let cwd = match @env.current_dir() {
     Some(s) => s
     None => abort("current_dir unavailable")
   }
-  // Restrict to this package's own directory: small, deterministic, well under
-  // the inventory caps, and guaranteed present in the task worktree.
   let source = must(
     @session.make_local_source(cwd, "src/api/session"),
     "session subdir source",
@@ -375,12 +341,7 @@ test "default assembly runs offline through platform:git" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// api:session@v2: DTO re-export wall + rebuild_index facade
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build IndexOptions for the rebuild_index facade tests (offline fake source).
 fn index_opts(run_id : String) -> @usecases.IndexOptions {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
   let policy = must_spi(
@@ -392,11 +353,6 @@ fn index_opts(run_id : String) -> @usecases.IndexOptions {
 
 ///|
 test "re-exported DTOs are constructible and readable via @session.*" {
-  // The whole point of api:session@v2: a consumer names @session.* (not
-  // @usecases.*) to build options and read report/error fields, so it never
-  // has to import app. Construct + read through the aliases here to lock that
-  // contract (the throwaway only-@session spike is the stronger proof and is
-  // not committed).
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
   let policy = must_spi(
     @spi.InventoryPolicy::make([], [], 100, 1_000_000),
@@ -484,8 +440,6 @@ test "rebuild_index facade short-circuits a pre-cancelled run" {
 
 ///|
 test "default JSON generate sends schema and records page-json state protocol" {
-  // Contract-compliant fixture: five distinct sources plus enough body text
-  // for the Overview minimum (the real page-contract gate is blocking now).
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "README.md",

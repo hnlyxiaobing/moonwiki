@@ -1,5 +1,3 @@
-// Whitebox L0 tests for the ADR-029 worker protocol and credential boundary.
-
 ///|
 fn worker_test_caps() -> @spi.ModelCapabilities {
   @spi.ModelCapabilities::{

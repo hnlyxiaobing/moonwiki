@@ -1,14 +1,4 @@
 ///|
-/// Model SPI DTOs and the `ModelProvider` extension boundary (architecture §5.4).
-/// Providers never retry: a failed `complete` is reported as `Err`, and the
-/// caller (budget / app layer) decides whether to reserve another attempt.
-
-// ---------------------------------------------------------------------------
-// Message
-// ---------------------------------------------------------------------------
-
-///|
-/// The role of a chat message.
 #derive(Eq, Debug)
 pub(all) enum MessageRole {
   System
@@ -28,7 +18,6 @@ pub fn MessageRole::to_string(self : MessageRole) -> String {
 }
 
 ///|
-/// A single chat message. `content` must be non-empty.
 #derive(Eq, Debug)
 pub struct Message {
   role : MessageRole
@@ -63,12 +52,7 @@ pub fn Message::name(self : Message) -> String? {
   self.name
 }
 
-// ---------------------------------------------------------------------------
-// Usage / finish reason / capabilities
-// ---------------------------------------------------------------------------
-
 ///|
-/// Token usage reported by a model or embedding call. All counts are >= 0.
 #derive(Eq, Debug)
 pub struct Usage {
   input_tokens : Int32
@@ -110,7 +94,6 @@ pub fn Usage::total_tokens(self : Usage) -> Int32 {
 }
 
 ///|
-/// Why a model completion ended.
 #derive(Eq, Debug)
 pub(all) enum FinishReason {
   Stop
@@ -132,7 +115,6 @@ pub fn FinishReason::to_string(self : FinishReason) -> String {
 }
 
 ///|
-/// Declared limits of a model provider. Plain data with no invariants.
 #derive(Eq, Debug)
 pub(all) struct ModelCapabilities {
   max_input_tokens : Int32
@@ -142,14 +124,7 @@ pub(all) struct ModelCapabilities {
   supports_structured_output : Bool
 }
 
-// ---------------------------------------------------------------------------
-// ModelRequest / ModelResponse
-// ---------------------------------------------------------------------------
-
 ///|
-/// A complete model completion request. Carries everything needed to reproduce
-/// the call offline (Recording/Replay): request id, model/revision, schema,
-/// language, temperature, max output tokens and the full message list.
 #derive(Eq, Debug)
 pub struct ModelRequest {
   request_id : String
@@ -249,9 +224,6 @@ pub fn ModelRequest::messages(self : ModelRequest) -> ArrayView[Message] {
 }
 
 ///|
-/// A deterministic, normalized fingerprint of the request (no clock, no
-/// randomness). Used by Replay to match a recorded response by the full
-/// normalized request when request-id matching is not desired.
 pub fn ModelRequest::fingerprint(self : ModelRequest) -> String {
   let mut out = "m=" + self.model
   out = out + "|r=" + opt(self.revision)
@@ -283,9 +255,6 @@ pub fn ModelRequest::fingerprint(self : ModelRequest) -> String {
 }
 
 ///|
-/// A model completion response. `usage` and `usage_estimated` are always present
-/// (never dropped); an empty text with `Length` is a valid response, never an
-/// empty success fabricated on error.
 #derive(Eq, Debug)
 pub struct ModelResponse {
   text : String
@@ -332,24 +301,9 @@ fn opt(s : String?) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// ModelProvider trait
-// ---------------------------------------------------------------------------
-
 ///|
-/// The model extension boundary. No `retry` method and no hidden retry policy:
-/// the caller owns attempt budgeting. `complete` checks the cancellation token
-/// and returns `Err(Cancelled)` instead of a fabricated response.
-///
-/// Declared `pub(open)` (api:spi@v2) so downstream `platform/**` adapters can
-/// implement it: a plain `pub trait` is readonly and rejects cross-package
-/// `impl` with `[4145]`. The method set and semantics are unchanged.
 pub(open) trait ModelProvider {
-  /// Declared capabilities of this provider/model.
   fn capabilities(Self) -> ModelCapabilities
-  /// Run one completion. Expected failures (cancel, provider error, ...) are
-  /// `Err`; never a silent empty response. Generic over the token type because
-  /// MoonBit traits are not first-class types.
   fn[T : CancellationToken] complete(Self, request : ModelRequest, cancel : T) -> Result[
     ModelResponse,
     SpiError,

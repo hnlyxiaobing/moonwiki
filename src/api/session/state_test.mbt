@@ -1,34 +1,14 @@
-// Blackbox L0/L1 tests for the persisted workspace state schema v1
-// (architecture sections 7.1 and 7.2, product-spec sections 5.2 and 11.1).
-//
-// Offline only: the builder is exercised through the same spi fakes the session
-// tests use (no network, no real model, no clock), and the read/publish entry
-// cases use the real durable transaction in a system temporary directory. No
-// real process is killed; interrupted transactions are modelled with the
-// platform crash-injection points (that deeper matrix lives in
-// workspace_txn_test.mbt).
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 ///|
-/// A minimal canonical-shaped state document with no pages.
 fn state_min_json() -> String {
   "{\"schema_version\":1,\"commit\":null,\"snapshot_id\":\"snap-1\"," +
   "\"last_complete_commit\":null,\"complete\":false," +
   "\"plan_hash\":\"plan-1\",\"generation_policy_hash\":\"policy-1\"," +
   "\"prompt_version\":\"page-json@1\",\"index_schema\":1," +
-  // ADR-016: canonical state now emits the additive citation_policy member
-  // (null when no policy was recorded); older files without it still decode.
   "\"citation_policy\":null," +
-  // ADR-015: canonical state also emits the additive commit_reason member
-  // (null when the reason is unknown/not recorded); older files still decode.
   "\"commit_reason\":null,\"pages\":{}}"
 }
 
 ///|
-/// Replace the only occurrence of needle with replacement (test fixture only).
 fn state_replace(
   text : String,
   needle : String,
@@ -69,10 +49,6 @@ async fn state_read_opt(dir : String) -> String? {
   Some(@encoding/utf8.decode_lossy(raw))
 }
 
-// ---------------------------------------------------------------------------
-// Contract constants
-// ---------------------------------------------------------------------------
-
 ///|
 test "workspace state contract constants are stable and agree across zones" {
   inspect(@session.workspace_state_relative, content=".moonwiki/state.json")
@@ -85,7 +61,6 @@ test "workspace state contract constants are stable and agree across zones" {
     msg="api and the pure policy pin the same location",
   )
   assert_true(@session.workspace_state_schema_version == 1, msg="schema v1")
-  // ADR-013/ADR-014: the state protocol token also carries structure@2.
   assert_true(
     @session.workspace_state_prompt_version ==
     "page-json@1+citation-render@1+structure@2",
@@ -98,10 +73,6 @@ test "workspace state contract constants are stable and agree across zones" {
   )
   assert_true(@session.workspace_state_index_schema == 1, msg="index schema v1")
 }
-
-// ---------------------------------------------------------------------------
-// Decoder: corruption and versioning
-// ---------------------------------------------------------------------------
 
 ///|
 test "the minimal canonical state document decodes" {
@@ -176,15 +147,11 @@ test "future schema majors are rejected, never reinterpreted" {
 ///|
 test "missing required fields and violated invariants are invalid-field errors" {
   let cases : Array[String] = [
-    // Missing required identity.
     state_replace(state_min_json(), "\"plan_hash\":\"plan-1\",", ""),
     state_replace(state_min_json(), "\"snapshot_id\":\"snap-1\",", ""),
     state_replace(state_min_json(), "\"prompt_version\":\"page-json@1\",", ""),
-    // complete=true with no pages.
     state_replace(state_min_json(), "\"complete\":false", "\"complete\":true"),
-    // A wrong field type.
     state_replace(state_min_json(), "\"complete\":false", "\"complete\":\"no\""),
-    // A wrong index schema.
     state_replace(state_min_json(), "\"index_schema\":1", "\"index_schema\":2"),
   ]
   for text in cases {
@@ -212,7 +179,6 @@ test "page-level invariants are enforced while decoding" {
   }
   assert_true(state.pages.length() == 1, msg="one page")
   assert_true(state.pages[0].last_generated_hash == Some("h1"), msg="hash kept")
-  // Unknown status token.
   let unknown_status = state_replace(
     good, "\"status\":\"generated\"", "\"status\":\"preserved\"",
   )
@@ -222,7 +188,6 @@ test "page-level invariants are enforced while decoding" {
       assert_true(detail.contains("status"), msg=detail)
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
-  // Generated page without its hash.
   let no_hash = state_replace(
     good, "\"last_generated_hash\":\"h1\",\"observed_hash\":\"h1\",", "",
   )
@@ -232,7 +197,6 @@ test "page-level invariants are enforced while decoding" {
       assert_true(detail.contains("last_generated_hash"), msg=detail)
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
-  // Inconsistent pending flag for a generated page.
   let pending = state_replace(
     good, "\"pending_regeneration\":false", "\"pending_regeneration\":true",
   )
@@ -242,8 +206,6 @@ test "page-level invariants are enforced while decoding" {
       assert_true(detail.contains("pending_regeneration"), msg=detail)
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
-  // Dependency order is canonicalized: deps have no semantic order, so an
-  // additively re-ordered list decodes and re-renders sorted by path.
   let unsorted = state_replace(
     good, "\"deps\":[]", "\"deps\":[{\"path\":\"src/b.mbt\",\"hash\":\"hb\"},{\"path\":\"src/a.mbt\",\"hash\":\"ha\"}]",
   )
@@ -267,8 +229,6 @@ test "unknown additive fields are ignored for minor-version compatibility" {
     Ok(state) => state
     Err(e) => fail("additive unknown fields must be ignored: " + e.message())
   }
-  // The canonical re-render drops the unknown field: additive input stays
-  // readable, canonical output stays stable.
   inspect(state.to_json(), content=state_min_json())
 }
 
@@ -287,10 +247,6 @@ test "hash mismatches are detected against the committed content digest" {
     Err(e) => fail("expected HashMismatch, got " + e.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Builder: GenerateReport -> schema v1
-// ---------------------------------------------------------------------------
 
 ///|
 test "a complete generate builds a complete, deterministic canonical state" {
@@ -314,7 +270,6 @@ test "a complete generate builds a complete, deterministic canonical state" {
   assert_true(state.complete, msg="complete run -> complete state")
   assert_true(state.last_complete_commit == None, msg="local dir has no commit")
   assert_true(state.commit == None, msg="local dir has no commit")
-  // ADR-015: the state records the explicit missing-commit reason additively.
   assert_true(
     state.commit_reason == Some("local-directory-no-commit"),
     msg="local dir state records commit_reason=local-directory-no-commit",
@@ -353,13 +308,11 @@ test "a complete generate builds a complete, deterministic canonical state" {
   )
   assert_true(state.pages.length() > 0, msg="pages recorded")
   let json = state.to_json()
-  // Deterministic canonical form: parse -> render is byte-identical.
   let reparsed = match @session.parse_workspace_state(json) {
     Ok(state) => state
     Err(e) => fail("the built state must decode: " + e.message())
   }
   inspect(reparsed.to_json(), content=json)
-  // No machine state / secrets / absolute paths in the committed artifact.
   for
     forbidden in [
       "C:\\", "/home/", "/tmp/", "password", "api_key", "token=", "run-id",
@@ -375,7 +328,6 @@ test "a complete generate builds a complete, deterministic canonical state" {
     json.contains("\"pages\":{"),
     msg="canonical keys present: " + json,
   )
-  // Page provenance is real: generated pages carry their content hash.
   for page in state.pages {
     assert_true(
       page.status == @runner.StatePageStatus::Generated,
@@ -393,8 +345,6 @@ test "a complete generate builds a complete, deterministic canonical state" {
 }
 
 ///|
-/// A multi-package fake repository (root manifest + two packages) so a partial
-/// run can accept some pages and fail others.
 fn state_multi_package_git() -> @spi.FakeGitAccess {
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
@@ -430,8 +380,6 @@ fn state_multi_package_git() -> @spi.FakeGitAccess {
 
 ///|
 test "an incomplete generate records pending pages and keeps the last complete commit" {
-  // One model response for a multi-page plan: the first page succeeds, the rest
-  // fail, so the frozen use case returns a partial report with real provenance.
   let git = state_multi_package_git()
   let model = @spi.RecordingModelProvider::make(model_caps(), [
     model_resp("# Demo\n\nRoot page body"),
@@ -452,7 +400,6 @@ test "an incomplete generate records pending pages and keeps the last complete c
     report.plan.included_count() > report.accepted_count(),
     msg="some planned pages did not get generated",
   )
-  // A previous complete state whose last complete commit must be preserved.
   let previous = @session.WorkspaceState::make(
     1,
     Some("commit-old"),
@@ -537,7 +484,6 @@ test "state maker rejects internal inconsistencies" {
     summary_hash: None,
     compact_min_chars: None,
   }
-  // complete=true with a pending page.
   match
     @session.WorkspaceState::make(
       1,
@@ -556,7 +502,6 @@ test "state maker rejects internal inconsistencies" {
       assert_true(detail.contains("complete"), msg=detail)
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
-  // Duplicate page ids.
   match
     @session.WorkspaceState::make(
       1,
@@ -575,7 +520,6 @@ test "state maker rejects internal inconsistencies" {
       assert_true(detail.contains("duplicate"), msg=detail)
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
-  // Missing snapshot identity.
   match
     @session.WorkspaceState::make(
       1,
@@ -595,10 +539,6 @@ test "state maker rejects internal inconsistencies" {
     Err(e) => fail("expected InvalidField, got " + e.message())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Read entry: real file system
-// ---------------------------------------------------------------------------
 
 ///|
 async test "the read entry returns None on a fresh workspace" {
@@ -622,8 +562,6 @@ async test "the read entry round-trips a published state and rejects corruption"
     Err(e) => fail("reading a valid state failed: " + e.message())
   }
   inspect(state.to_json(), content=state_min_json())
-  // A corrupt state is an explicit error with a rebuild path, and the file is
-  // left untouched for diagnosis.
   state_write(dir, "{ this is not json")
   match @session.read_workspace_state_async(dir) {
     Ok(_) => fail("a corrupt state must not be silently accepted")
@@ -669,10 +607,6 @@ async test "the read entry rejects a future schema major with guidance" {
     Err(e) => fail("expected InvalidInput, got " + e.kind())
   }
 }
-
-// ---------------------------------------------------------------------------
-// Publish wiring: state is the terminal marker and is guarded
-// ---------------------------------------------------------------------------
 
 ///|
 async test "a generate publish writes the state as the last target and reads it back" {
@@ -737,7 +671,6 @@ async test "a corrupt existing state stops a generate publish before it overwrit
     }
     Err(e) => fail("expected InvalidInput, got " + e.kind())
   }
-  // Nothing was published and the corrupt file is preserved for diagnosis.
   assert_false(
     @fs.exists(dir + "/wiki/00-overview.md"),
     msg="no artifact written after the guard",
@@ -757,9 +690,6 @@ async test "a corrupt existing state stops a generate publish before it overwrit
 async test "an index publish keeps the manifest marker and never rewrites the state" {
   let dir = @fs.tmpdir(prefix="moonwiki-state-index-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
-  // A future-major state would block a generate publish, but index rebuild only
-  // refreshes the retrieval index (architecture section 6.3): it must leave the
-  // page-generation state untouched.
   state_write(
     dir,
     state_replace(
@@ -793,13 +723,8 @@ async test "an index publish keeps the manifest marker and never rewrites the st
   }
 }
 
-// ---------------------------------------------------------------------------
-// ADR-016: persisted citation policy
-// ---------------------------------------------------------------------------
-
 ///|
 test "citation policy is additive: old state decodes without it, canonical writer emits null" {
-  // A pre-ADR-016 state has no citation_policy member at all.
   let legacy = state_replace(state_min_json(), "\"citation_policy\":null,", "")
   let state = match @session.parse_workspace_state(legacy) {
     Ok(state) => state
@@ -809,10 +734,7 @@ test "citation policy is additive: old state decodes without it, canonical write
     state.citation_policy == None,
     msg="missing policy decodes to None",
   )
-  // The canonical writer always emits the additive member (null when absent).
   let canonical = state.to_json()
-  // ADR-015 adds the additive `commit_reason` member between citation_policy
-  // and pages, so the canonical sequence now carries both members.
   assert_true(
     canonical.contains(
       ",\"citation_policy\":null,\"commit_reason\":null,\"pages\":{",
@@ -863,7 +785,6 @@ test "citation policy round-trips with a fixed canonical key order" {
     "\"index_schema\":1,\"citation_policy\":{\"mode\":\"remote\"," +
     "\"output_dir_depth\":2,\"remote_base\":\"https://host/org/repo\"," +
     "\"resolved_commit\":\"abc123\",\"min_source_citation_ratio_bps\":7500}," +
-    // ADR-015 additive commit_reason (null when a commit is present).
     "\"commit_reason\":null,\"pages\":{}}"
   inspect(state.to_json(), content=expected)
   let decoded = match @session.parse_workspace_state(expected) {

@@ -1,16 +1,4 @@
 ///|
-/// L0 guard for api:spi@v2 trait openness.
-///
-/// This file is a black-box test package: it only sees this package's public
-/// `.mbti` surface, so every `impl` below is a *cross-package* implementation.
-/// Under api:spi@v1 (plain `pub trait`) each of them failed to compile with
-/// `[4145] Cannot implement trait ... because it is readonly`; api:spi@v2
-/// declares the five SPI traits `pub(open)` so downstream adapters can
-/// implement them. These tests lock that property in and keep the fake
-/// implementations in the main package untouched.
-
-///|
-/// A minimal out-of-package `CancellationToken`.
 struct LocalToken {
   state : Array[Bool]
   cancel_calls : Array[Int32]
@@ -43,7 +31,6 @@ impl @spi.CancellationToken for LocalToken with fn cancel(self : LocalToken) -> 
 }
 
 ///|
-/// A minimal out-of-package `ProgressSink`.
 struct LocalSink {
   seen : Array[String]
 }
@@ -58,7 +45,6 @@ impl @spi.ProgressSink for LocalSink with fn emit(
 }
 
 ///|
-/// A minimal out-of-package `ModelProvider`.
 struct LocalModel {
   caps : @spi.ModelCapabilities
 }
@@ -93,7 +79,6 @@ impl @spi.ModelProvider for LocalModel with fn[T : @spi.CancellationToken] compl
 }
 
 ///|
-/// A minimal out-of-package `EmbeddingProvider`.
 struct LocalEmbedding {
   caps : @spi.EmbeddingCapabilities
 }
@@ -130,7 +115,6 @@ impl @spi.EmbeddingProvider for LocalEmbedding with fn[
 }
 
 ///|
-/// A minimal out-of-package `GitAccess`.
 struct LocalGit {
   snapshot_id : String
 }
@@ -203,11 +187,6 @@ impl @spi.GitAccess for LocalGit with fn churn(
   ignore(window)
   Ok(None)
 }
-
-// ---------------------------------------------------------------------------
-// Trait-bound helpers: `impl` is not promoted to an inherent method, so every
-// call goes through the public trait bound (`@spi.<Trait>::<method>`).
-// ---------------------------------------------------------------------------
 
 ///|
 fn[T : @spi.CancellationToken] token_is_cancelled(token : T) -> Bool {
@@ -304,10 +283,6 @@ fn[G : @spi.GitAccess] git_churn(
 ) -> Result[@spi.ChurnData?, @spi.SpiError] {
   provider.churn(snapshot, window)
 }
-
-// ---------------------------------------------------------------------------
-// L0 cases
-// ---------------------------------------------------------------------------
 
 ///|
 test "api:spi@v2 CancellationToken is implementable out of package" {

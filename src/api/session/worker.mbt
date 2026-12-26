@@ -1,13 +1,3 @@
-// ADR-029 opt-in native multi-process page workers.
-//
-// The worker entry is an internal implementation detail (`mw __worker`): it is
-// launched only by the parent process with an absolute executable path and
-// inherited environment variables. The job payload travels over stdin/stdout
-// JSON; credentials never appear in argv, the payload, files, logs or reports.
-// The parent remains the single authority for planning, DAG scheduling, budget
-// reservation, event sequence allocation and publishing; a worker runs only one
-// synchronous provider completion through the existing provider bridge.
-
 ///|
 const WORKER_SUBCOMMAND : String = "__worker"
 
@@ -57,9 +47,6 @@ priv struct WorkerJob {
 }
 
 ///|
-/// Project trusted ProviderSettings into the credential-free worker config.
-/// Proxy userinfo is split out and carried separately in memory only (passed to
-/// the child via inherited environment variables, never serialized).
 fn worker_config_of_settings(
   settings : ProviderSettings,
   capabilities : @spi.ModelCapabilities,
@@ -96,10 +83,6 @@ fn worker_config_of_settings(
     reasoning_effort: resolve_reasoning_effort(settings),
   }
 }
-
-// ---------------------------------------------------------------------------
-// JSON helpers (strict, content-free protocol errors)
-// ---------------------------------------------------------------------------
 
 ///|
 fn wjson_obj(fields : Array[(String, Json)]) -> Json {
@@ -247,10 +230,6 @@ fn parse_worker_json(text : String) -> Result[Json, String] {
   }
   Ok(value)
 }
-
-// ---------------------------------------------------------------------------
-// Protocol encode/decode
-// ---------------------------------------------------------------------------
 
 ///|
 fn encode_worker_capabilities(caps : @spi.ModelCapabilities) -> Json {
@@ -710,7 +689,6 @@ fn decode_worker_usage(map : Map[String, Json]) -> Result[@spi.Usage, String] {
 }
 
 ///|
-/// Optional non-negative integer `elapsed_ms` from a worker response.
 fn wjson_optional_elapsed_ms(map : Map[String, Json]) -> Result[Int64?, String] {
   match map.get("elapsed_ms") {
     None | Some(Json::Null) => Ok(None)
@@ -725,8 +703,6 @@ fn wjson_optional_elapsed_ms(map : Map[String, Json]) -> Result[Int64?, String] 
 }
 
 ///|
-/// Decode worker response plus optional `reasoning_tokens` (ADR-043 additive)
-/// and `elapsed_ms` (additive; `moonwiki-worker@1` protocol tag unchanged).
 fn decode_worker_response(
   text : String,
 ) -> Result[(Result[@spi.ModelResponse, @spi.SpiError], Int32?, Int64?), String] {
@@ -812,10 +788,6 @@ fn decode_worker_response(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Worker process entry
-// ---------------------------------------------------------------------------
-
 ///|
 fn build_worker_dispatcher(
   config : WorkerProviderConfig,
@@ -867,9 +839,6 @@ fn write_worker_stdout(payload : String) -> Unit {
 }
 
 ///|
-/// Internal `mw __worker` entry (not part of the public CLI surface). Returns
-/// the process exit code: 0 for a protocol response (including provider
-/// errors), 2 for a malformed/unauthorized job.
 pub fn run_worker_main() -> Int32 {
   let expected_auth = match @env.get_env_var(WORKER_AUTH_ENV) {
     Some(value) => value
@@ -916,10 +885,6 @@ pub fn run_worker_main() -> Int32 {
   write_worker_stdout(response)
   0
 }
-
-// ---------------------------------------------------------------------------
-// Parent-side worker pool assembly
-// ---------------------------------------------------------------------------
 
 ///|
 fn is_absolute_executable(path : String) -> Bool {
@@ -1050,9 +1015,6 @@ fn worker_process_error_to_spi(error : @local.ProcessJobError) -> @spi.SpiError 
 }
 
 ///|
-/// Build the parent-side opt-in worker runner for this assembled provider.
-/// Each batch item is an independent native worker process; parent state is
-/// never shared and credential values stay in inherited environment variables.
 pub fn ModelDispatcher::page_worker(
   self : ModelDispatcher,
 ) -> Result[@usecases.PageWorkerRunner, SessionError] {

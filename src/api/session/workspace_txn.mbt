@@ -1,124 +1,32 @@
-// api/session: durable publish transaction + crash-recovery wiring (additive
-// to api:session@v2, task-14).
-//
-// Two responsibilities live here, both at the assembly root:
-//
-//   * `recover_workspace` composes the durable *mechanism* owned by
-//     `platform:local` (`@local.recover_root`) with the pure crash-recovery
-//     *policy* owned by `app:runner` (`@runner.plan_recovery` /
-//     `RecoveryEvidence` / `RecoveryAction`). It observes the publish journal
-//     through the public `@local.Journal` API, describes the observation as
-//     `@runner.RecoveryEvidence`, asks `@runner.plan_recovery` what the resumed
-//     run should do, and then executes that recovery through
-//     `@local.recover_root` (which acquires the workspace lock and refuses an
-//     active writer). The session-level view reports the observed evidence, the
-//     policy action, the executed outcome and the warnings to surface.
-//
-//   * `commit_generation_artifacts` publishes a group of artifacts through
-//     `@local.WorkspaceTxn` (stage -> journal `prepared` -> `committed` ->
-//     apply artifacts, terminal marker LAST -> `done` -> cleanup). A killed
-//     process leaves either the previous version or the committed new version
-//     behind, never a half-written artifact, and the next `recover_workspace`
-//     (or the next publish) completes or rolls it back.
-//
-// Cross-package contracts (documented on purpose, the platform exposes no
-// inspection API and `@runner` already pins the journal milestone tokens):
-//
-//   * the transaction directory is `<root>/.moonwiki/txn` with
-//     `journal.log`, `staging/` and `backup/` -- the layout implemented by
-//     `platform/local/publish_txn.mbt`;
-//   * the journal `prepared` payload is `run_id<TAB>count` followed by one
-//     `relative<TAB>digest<TAB>previous_or_dash` line per target, in apply
-//     order (artifacts first, terminal marker last); digests are the FNV-1a
-//     hex form produced by `@local.content_digest_bytes`;
-//   * the milestone record kinds are the `@runner.journal_token_*` literals.
-//
-// The observation is only a *pre-recovery snapshot*: the workspace lock is
-// taken by `recover_root` after the observation, so a concurrent writer that
-// wins the race either makes `recover_root` fail with a lock error or changes
-// the outcome; in the latter case the executed transaction outcome is
-// authoritative and the view says so in `warnings`.
-//
-// `run_async_main` is the same synchronous bridge `platform:local` uses for its
-// HTTP client: the async functions are the implementation, the synchronous ones
-// are what the synchronous cli `main` calls.
-//
-// The publish transaction takes an explicit `state_relative` *terminal marker*
-// from the caller -- the artifact that must become visible only after every
-// other artifact.
-//
-//   * A complete generate publish passes `.moonwiki/state.json`
-//     (architecture section 7.1): the schema-v1 state is the run's terminal
-//     record, applied after every page, navigation, report and index artifact.
-//     The state target is additionally guarded before staging: an existing
-//     state file that cannot be identified (valid JSON object with a supported
-//     schema major) is a configuration error, never silently overwritten.
-//   * An index rebuild passes the index `manifest.json`: architecture section
-//     7.2 makes the manifest the index commit marker, and index rebuild must
-//     not advance the page-generation state (`state.json` is not written or
-//     touched).
-
-// ---------------------------------------------------------------------------
-// Layout constants (mirrors platform/local/publish_txn.mbt)
-// ---------------------------------------------------------------------------
-
 ///|
-/// The transaction directory below the workspace root.
 const TXN_DIR : String = ".moonwiki/txn"
 
 ///|
-/// The append-only publish journal inside the transaction directory.
 const TXN_JOURNAL_FILE : String = "journal.log"
 
 ///|
-/// The private staging tree inside the transaction directory.
 const TXN_STAGING_DIR : String = "staging"
 
 ///|
-/// The recovery-backup tree inside the transaction directory.
 const TXN_BACKUP_DIR : String = "backup"
 
-// ---------------------------------------------------------------------------
-// Public value types
-// ---------------------------------------------------------------------------
-
 ///|
-/// One artifact to publish: a workspace-relative portable path plus its exact
-/// UTF-8 content.
-///
-/// The relative path follows the platform path rules (no `..`, no absolute
-/// path, no drive letter, no Windows reserved name, ...). Content is normalized
-/// to LF before staging; a NUL byte is rejected rather than written.
 pub(all) struct PublishArtifact {
-  /// Workspace-relative target path, forward-slash separated.
   relative : String
-  /// Exact artifact content (UTF-8; CRLF/CR is normalized to LF on publish).
   content : String
 }
 
 ///|
-/// What the executed recovery pass did, in session terms.
-///
-/// This mirrors `platform:local`'s `RecoveryOutcome` without exposing the
-/// platform enum in the api contract.
 #derive(Eq, Debug)
 pub(all) enum WorkspaceRecoveryOutcome {
-  /// No transaction leftovers were present.
   Clean
-  /// An uncommitted transaction was discarded; the previous version is intact.
   RolledBack
-  /// A committed transaction was completed; the new version is consistent.
   Completed
-  /// A committed transaction could not be completed; the previous version was
-  /// restored.
   Restored
-  /// No consistent version could be established; the scene was preserved and
-  /// the caller must regenerate from scratch.
   FullRebuildRequired(String)
 }
 
 ///|
-/// Compute the stable machine-readable label of a recovery outcome.
 pub fn WorkspaceRecoveryOutcome::label(
   self : WorkspaceRecoveryOutcome,
 ) -> String {
@@ -132,53 +40,26 @@ pub fn WorkspaceRecoveryOutcome::label(
 }
 
 ///|
-/// Session-level view of one workspace recovery pass.
-///
-/// `evidence` is what the assembly root observed in the journal/workspace
-/// *before* recovery; `action` is the pure `@runner.plan_recovery` decision
-/// derived from it; `outcome` is what the durable transaction actually did.
-/// They agree for every reachable state unless the workspace was modified by an
-/// external actor between the observation and the recovery, which is reported
-/// in `warnings`.
 pub(all) struct WorkspaceRecovery {
-  /// The journal milestone observed before recovery.
   milestone : @runner.JournalMilestone
-  /// The verified recovery evidence observed before recovery.
   evidence : @runner.RecoveryEvidence
-  /// The recovery policy action planned from `evidence`.
   action : @runner.RecoveryAction
-  /// What the durable transaction actually did.
   outcome : WorkspaceRecoveryOutcome
-  /// Run id recorded in the interrupted journal (empty when there was none).
   run_id : String
-  /// Number of targets recorded by the interrupted transaction.
   target_count : Int32
-  /// Human-readable diagnostics to surface to the user (never secrets).
   warnings : Array[String]
 }
 
 ///|
-/// Result of one transactional artifact publish.
 pub(all) struct GenerationPublishReport {
-  /// The run id this publish belongs to.
   run_id : String
-  /// Number of published targets (artifacts + terminal marker).
   target_count : Int32
-  /// The terminal marker artifact, always applied last.
   state_relative : String
-  /// The publish is committed and consistent, but cleanup could not finish;
-  /// the next publish/recovery removes the leftovers.
   cleanup_deferred : Bool
-  /// Outcome of the recovery that `WorkspaceTxn::begin` performed before this
-  /// publish started staging.
   recovered : WorkspaceRecoveryOutcome
 }
 
 ///|
-/// The diagnostics a completed publish should surface.
-///
-/// Empty for a normal publish; non-empty when a deferred cleanup must be
-/// reported or when the publish first repaired an interrupted transaction.
 pub fn GenerationPublishReport::warnings(
   self : GenerationPublishReport,
 ) -> Array[String] {
@@ -199,32 +80,17 @@ pub fn GenerationPublishReport::warnings(
   out
 }
 
-// ---------------------------------------------------------------------------
-// Error mapping
-// ---------------------------------------------------------------------------
-
 ///|
-/// Map a platform transaction diagnostic into the session error surface.
-///
-/// Publish/transaction failures are internal-runner conditions (cli exit code
-/// 8 through the existing `UseCaseError::Runner` mapping); they are never
-/// reported as a domain validation result.
 fn publish_error(message : String) -> SessionError {
   UseCase(@usecases.from_runner(@runner.RunnerError::PublishError(message)))
 }
 
 ///|
-/// A corrupt/inconsistent journal was found while inspecting the workspace.
 fn corrupt_journal(detail : String) -> SessionError {
   publish_error("corrupt publish journal: " + detail)
 }
 
-// ---------------------------------------------------------------------------
-// Small path / parsing helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// Join a root with a relative forward-slash path.
 fn join_under(base : String, relative : String) -> String {
   if base.has_suffix("/") || base.has_suffix("\\") {
     base + relative
@@ -234,13 +100,11 @@ fn join_under(base : String, relative : String) -> String {
 }
 
 ///|
-/// The transaction directory of one workspace.
 fn txn_dir_of(root : String) -> String {
   join_under(root, TXN_DIR)
 }
 
 ///|
-/// Split `text` on `separator` into owned strings.
 fn split_owned(text : String, separator : String) -> Array[String] {
   let out : Array[String] = []
   for part in text.split(separator) {
@@ -250,8 +114,6 @@ fn split_owned(text : String, separator : String) -> Array[String] {
 }
 
 ///|
-/// Parse a positive decimal `Int32` count; zero, overflow and garbage are
-/// rejected (mirrors the platform journal decoder).
 fn parse_positive_count(text : String) -> Int32? {
   if text.length() == 0 || text.length() > 9 {
     return None
@@ -275,7 +137,6 @@ fn parse_positive_count(text : String) -> Int32? {
 }
 
 ///|
-/// One target decoded from the journal's `prepared` record.
 priv struct PreparedTarget {
   relative : String
   digest : String
@@ -283,8 +144,6 @@ priv struct PreparedTarget {
 }
 
 ///|
-/// Decode and validate the `prepared` journal payload (the same layout the
-/// platform transaction writes).
 fn decode_prepared(
   payload : String,
 ) -> Result[Array[PreparedTarget], SessionError] {
@@ -321,18 +180,7 @@ fn decode_prepared(
   Ok(targets)
 }
 
-// ---------------------------------------------------------------------------
-// Recovery evidence observation
-// ---------------------------------------------------------------------------
-
 ///|
-/// Zero evidence for the milestones whose counts do not drive the policy.
-///
-/// Before `committed` no target has been touched and the only meaningful
-/// observation is the milestone itself; `plan_recovery` decides those branches
-/// from the milestone alone, so the per-target counts are reported as 0 rather
-/// than asserting something the transaction never claimed. The counts are only
-/// defined for the `committed` milestone and are always verified there.
 fn milestone_evidence(
   milestone : @runner.JournalMilestone,
 ) -> @runner.RecoveryEvidence {
@@ -347,11 +195,6 @@ fn milestone_evidence(
 }
 
 ///|
-/// The digest of a file, or `None` when it does not exist / cannot be read.
-///
-/// An unreadable file can never match an expected digest, so it is treated as
-/// "not applied"; the durable recovery pass itself reports the authoritative
-/// IO diagnostic afterwards.
 async fn digest_or_absent(path : String) -> String? {
   let exists = @fs.exists(path) catch { _ => false }
   if !exists {
@@ -362,8 +205,6 @@ async fn digest_or_absent(path : String) -> String? {
 }
 
 ///|
-/// Observe the `committed` milestone: verify every journal target against the
-/// live targets, the staging tree and the recovery backups.
 async fn observe_committed(
   root : String,
   entries : Array[@local.JournalRecord],
@@ -394,8 +235,6 @@ async fn observe_committed(
     let current = digest_or_absent(join_under(root, target.relative))
     if current == Some(target.digest) {
       applied = applied + 1
-      // A target created by the interrupted transaction has no previous
-      // version: restoring it means removing it, which is always possible.
       let can_restore = match target.previous_digest {
         Some(previous) =>
           match digest_or_absent(join_under(backup_dir, target.relative)) {
@@ -411,9 +250,6 @@ async fn observe_committed(
       Some(target.digest) {
       completable = completable + 1
     } else {
-      // Neither the committed content nor verifiable staged content: report it
-      // as external interference unless the target already holds (or can be
-      // restored to) the previous version.
       let matches_previous = match target.previous_digest {
         Some(previous) =>
           match current {
@@ -438,11 +274,6 @@ async fn observe_committed(
 }
 
 ///|
-/// Observe the pre-recovery state of one workspace as `@runner.RecoveryEvidence`.
-///
-/// Reads only the publish journal (public `@local.Journal` API) plus the
-/// target/staging/backup contents the journal names; it never writes and never
-/// takes the workspace lock (the executing recovery does that).
 async fn observe_recovery_evidence(
   root : String,
 ) -> Result[@runner.RecoveryEvidence, SessionError] {
@@ -467,8 +298,6 @@ async fn observe_recovery_evidence(
   let last = entries[entries.length() - 1]
   let milestone = match @runner.milestone_of_record_kind(last.kind) {
     Ok(Some(value)) => value
-    // `begin`/`target` are known non-milestone records: the transaction never
-    // reached a milestone, so the pending work is uncommitted.
     Ok(None) => @runner.Prepared
     Err(message) => return Err(corrupt_journal(message))
   }
@@ -478,12 +307,7 @@ async fn observe_recovery_evidence(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Recovery entry point
-// ---------------------------------------------------------------------------
-
 ///|
-/// Whether the executed outcome is consistent with the planned policy action.
 fn action_matches_outcome(
   action : @runner.RecoveryAction,
   outcome : WorkspaceRecoveryOutcome,
@@ -514,7 +338,6 @@ fn action_matches_outcome(
 }
 
 ///|
-/// The stable label of a planned recovery action.
 fn action_label(action : @runner.RecoveryAction) -> String {
   match action {
     @runner.DiscardUncommitted => "discard_uncommitted"
@@ -525,7 +348,6 @@ fn action_label(action : @runner.RecoveryAction) -> String {
 }
 
 ///|
-/// Build the user-facing diagnostics for one recovery pass.
 fn recovery_warnings(
   action : @runner.RecoveryAction,
   outcome : WorkspaceRecoveryOutcome,
@@ -579,7 +401,6 @@ fn recovery_warnings(
 }
 
 ///|
-/// Map a platform recovery report into the session recovery view.
 fn recovery_view(
   evidence : @runner.RecoveryEvidence,
   action : @runner.RecoveryAction,
@@ -610,16 +431,6 @@ fn recovery_view(
 }
 
 ///|
-/// Recover one workspace: observe the journal, plan with the shared recovery
-/// policy, then execute through the durable transaction under the workspace
-/// lock.
-///
-/// The workspace lock is acquired by `@local.recover_root`; an active writer
-/// makes the call fail instead of interleaving writes. A corrupt journal is an
-/// explicit `SessionError` and the scene is preserved (nothing is deleted).
-///
-/// This is the asynchronous implementation; the synchronous [`recover_workspace`]
-/// is what the synchronous cli entry point calls.
 pub async fn recover_workspace_async(
   root : String,
 ) -> Result[WorkspaceRecovery, SessionError] {
@@ -636,11 +447,6 @@ pub async fn recover_workspace_async(
 }
 
 ///|
-/// Recover one workspace from a synchronous context (the production cli path).
-///
-/// Blocks on [`recover_workspace_async`] through the same one-shot event-loop
-/// bridge `platform:local` uses for its synchronous HTTP client. Must not be
-/// called from inside an async context.
 pub fn recover_workspace(
   root : String,
 ) -> Result[WorkspaceRecovery, SessionError] {
@@ -659,14 +465,7 @@ pub fn recover_workspace(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Transactional artifact publish
-// ---------------------------------------------------------------------------
-
 ///|
-/// Validate and normalize one publish request before the transaction touches the
-/// disk: portable relative paths, no duplicates, LF-only UTF-8 content and a
-/// terminal marker that is one of the artifacts.
 fn prepare_publish(
   run_id : String,
   artifacts : Array[PublishArtifact],
@@ -732,21 +531,6 @@ fn prepare_publish(
 }
 
 ///|
-/// Publish a group of generation artifacts through the durable transaction.
-///
-/// Every artifact is staged into the private transaction tree first; the
-/// journal then records `prepared` (target list + digests + previous digests)
-/// and `committed` (the durability point) before any target is renamed, and the
-/// `state_relative` terminal marker is always applied *after* every other
-/// artifact. On failure the previous version stays complete (or the scene is
-/// preserved with `FullRebuildRequired`) and this returns a `SessionError`
-/// instead of leaving half-written files.
-///
-/// `WorkspaceTxn::begin` first recovers any interrupted earlier transaction and
-/// acquires the workspace lock; the recovery outcome is exposed in the report.
-///
-/// This is the asynchronous implementation; the synchronous
-/// [`commit_generation_artifacts`] is what the synchronous cli entry point calls.
 pub async fn commit_generation_artifacts_async(
   root : String,
   run_id : String,
@@ -767,11 +551,6 @@ pub async fn commit_generation_artifacts_async(
         InvalidInput("invalid publish state target: " + state_relative),
       )
   }
-  // A generate publish carries the schema-v1 state as its terminal marker: the
-  // existing state file must be identifiable *before* the transaction stages
-  // anything, otherwise a corrupt or future-major state would be silently
-  // overwritten. An index publish keeps its manifest marker and never touches
-  // the page-generation state.
   if marker == @local.workspace_state_relative {
     match state_target_gate(root) {
       Ok(_) => ()
@@ -799,9 +578,6 @@ pub async fn commit_generation_artifacts_async(
       }
     }
   }
-  // `commit` releases the lock on every one of its own error paths; it must not
-  // be followed by `abort`, which would delete the diagnostic scene the
-  // transaction preserves for `FullRebuildRequired`.
   match txn.commit(marker) {
     Ok(report) =>
       Ok(GenerationPublishReport::{
@@ -816,12 +592,6 @@ pub async fn commit_generation_artifacts_async(
 }
 
 ///|
-/// Publish a group of generation artifacts from a synchronous context (the
-/// production cli path).
-///
-/// Blocks on [`commit_generation_artifacts_async`] through the same one-shot
-/// event-loop bridge as [`recover_workspace`]. Must not be called from inside an
-/// async context.
 pub fn commit_generation_artifacts(
   root : String,
   run_id : String,

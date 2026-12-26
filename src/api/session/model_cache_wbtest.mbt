@@ -1,6 +1,3 @@
-// Whitebox L0 tests for api/session model response cache identity, strict
-// record decoding, hooks and Session wiring (architecture §7.3).
-
 ///|
 fn mc_test_identity() -> ModelCacheIdentity {
   match
@@ -70,7 +67,6 @@ test "cache identity includes every model-visible input and provenance factor" {
     "evidence body",
   )
   let base = model_cache_identity_payload(identity, base_request)
-  // request_id is transport-only (contains run id); it must not defeat reuse.
   let other_request_id = mc_test_request(
     "run-2:page",
     "model-x",
@@ -247,7 +243,6 @@ test "cache record round-trips under the full key and rejects tampering/version/
     }
     Invalid(reason) => fail("valid record rejected: " + reason)
   }
-  // Another finish-reason variant round-trips too.
   let other_response = @spi.ModelResponse::make(
     "body",
     @spi.FinishReason::Other("custom"),
@@ -263,12 +258,10 @@ test "cache record round-trips under the full key and rejects tampering/version/
       )
     Invalid(reason) => fail("other finish reason rejected: " + reason)
   }
-  // Wrong identity key.
   match model_cache_decode_record(key + "x", record) {
     Invalid(_) => ()
     _ => fail("record with another identity key must be invalid")
   }
-  // Unsupported schema version.
   let version_tampered = record.replace_all(
     old="\"schema_version\":1",
     new="\"schema_version\":2",
@@ -281,7 +274,6 @@ test "cache record round-trips under the full key and rejects tampering/version/
     Invalid(_) => ()
     _ => fail("unsupported schema version must be invalid")
   }
-  // Content tamper breaks the integrity checksum.
   let content_tampered = record.replace_all(old="中文", new="英文")
   assert_true(
     content_tampered != record,
@@ -291,7 +283,6 @@ test "cache record round-trips under the full key and rejects tampering/version/
     Invalid(_) => ()
     _ => fail("tampered content must be invalid")
   }
-  // Trailing garbage is not valid JSON.
   match model_cache_decode_record(key, record + "x") {
     Invalid(_) => ()
     _ => fail("trailing garbage must be invalid")
@@ -375,7 +366,6 @@ test "cache hooks miss/store/hit zero-cost/conflict/corrupt-fallback end to end"
     }
     _ => fail("stored response must hit")
   }
-  // A second store must conflict and keep the first entry.
   let second = @spi.ModelResponse::make(
     "second response",
     @spi.FinishReason::Stop,
@@ -395,7 +385,6 @@ test "cache hooks miss/store/hit zero-cost/conflict/corrupt-fallback end to end"
       )
     _ => fail("existing entry must remain readable after conflict")
   }
-  // Corrupt the entry; a load must warn and fall back to a miss, not fail.
   let key = model_cache_identity_payload(identity, request)
   let locator = @local.content_digest(key)
   let path = root +

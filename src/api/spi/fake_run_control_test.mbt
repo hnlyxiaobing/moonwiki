@@ -1,6 +1,3 @@
-// Blackbox L0 tests for FakeCancellationToken and RecordingProgressSink
-// (contract: api:spi@v1 §4.3 / §5.5 / §8.1). Offline.
-
 ///|
 test "token starts uncancelled and cancel flips state" {
   let t = @spi.FakeCancellationToken::make()
@@ -34,7 +31,7 @@ test "disposed callbacks do not fire on later cancel" {
   let fires : Array[Int32] = [0]
   let reg = t.on_cancel(fn(_ : Unit) { fires[0] = fires[0] + 1 })
   reg.dispose()
-  reg.dispose() // idempotent: second dispose is a no-op
+  reg.dispose()
   t.cancel()
   assert_true(fires[0] == 0, msg="disposed callback never fired")
 }

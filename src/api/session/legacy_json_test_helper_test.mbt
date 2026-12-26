@@ -1,17 +1,4 @@
-// Test-only PageJson fixture adapter for legacy Markdown model scripts (ADR-010 §B).
-//
-// The legacy CLI/API tests scripted plain Markdown responses. Under ADR-010 the
-// only publishable page protocol is strict PageIr JSON, so this adapter converts a
-// scripted legacy Markdown body into a contract-compliant PageJson page that is
-// grounded in the exact fenced evidence headers of the request it answers. It is
-// test-only (`_test.mbt`) and never part of the product binary.
-
 ///|
-/// JSON-escape a string for embedding inside a PageJson literal.
-///
-/// Quotes, backslashes and C0 controls are escaped; NUL and other control
-/// characters stay escaped (`\u0000`) so the strict parser rejects the page
-/// instead of silently publishing provider content with control bytes.
 fn lj_json_escape(text : String) -> String {
   let mut out = ""
   for c in text {
@@ -36,15 +23,12 @@ fn lj_json_escape(text : String) -> String {
 }
 
 ///|
-/// Lowercase four-hex-digit form of a control code point.
 fn lj_hex4(code : Int32) -> String {
   let digits = "0123456789abcdef"
   let d0 = code / 4096 % 16
   let d1 = code / 256 % 16
   let d2 = code / 16 % 16
   let d3 = code % 16
-  // Slice the digit string (String::at returns a UTF-16 code unit whose
-  // to_string is the decimal code point, not the character).
   digits[d0:d0 + 1].to_owned() +
   digits[d1:d1 + 1].to_owned() +
   digits[d2:d2 + 1].to_owned() +
@@ -52,8 +36,6 @@ fn lj_hex4(code : Int32) -> String {
 }
 
 ///|
-/// Distinct `(evidence_id, path)` pairs from the request's fenced evidence
-/// headers (first id per path wins).
 fn lj_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -89,7 +71,6 @@ fn lj_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// Package root named by the request prompt (empty for the repository root).
 fn lj_page_root(user : String) -> String {
   let prefix = "Generate the wiki page for package: "
   for raw in user.split("\n") {
@@ -102,7 +83,6 @@ fn lj_page_root(user : String) -> String {
 }
 
 ///|
-/// `Page kind:` label carried by the request prompt.
 fn lj_page_kind_label(user : String) -> String {
   let prefix = "Page kind: "
   for raw in user.split("\n") {
@@ -115,11 +95,6 @@ fn lj_page_kind_label(user : String) -> String {
 }
 
 ///|
-/// Required H2 sections for the page kind: parse the prompt's system-enforced
-/// structure contract line (`- Use exactly these H2 sections in this order:
-/// A、B、C。`) so every DocKind (Overview/Module/Testing/Config/... signal
-/// pages) matches the actual contract; fall back to the historical root /
-/// Architecture / Module shapes when the line is absent.
 fn lj_required_sections(user : String) -> Array[String] {
   let marker = "- Use exactly these H2 sections in this order: "
   for raw in user.split("\n") {
@@ -156,7 +131,6 @@ fn lj_required_sections(user : String) -> Array[String] {
 }
 
 ///|
-/// Contract body minimum for the page kind, with a conservative margin.
 fn lj_padding(user : String) -> String {
   let base = if lj_page_root(user).length() == 0 {
     1500
@@ -165,12 +139,10 @@ fn lj_padding(user : String) -> String {
   } else {
     4000
   }
-  // Extra margin covers rendered escaping and heading text differences.
   "x".repeat(base + 2500)
 }
 
 ///|
-/// First H1 of the legacy Markdown body (else the page id).
 fn lj_legacy_title(body : String, page_id : String) -> String {
   for raw in body.split("\n") {
     let line = raw.trim().to_owned()
@@ -189,8 +161,6 @@ fn lj_legacy_title(body : String, page_id : String) -> String {
 }
 
 ///|
-/// Plain prose carried over from the legacy Markdown body (headings and fenced
-/// code are dropped; control characters stay so the parser rejects them).
 fn lj_legacy_paragraph(body : String) -> String {
   let kept : Array[String] = []
   let mut in_fence = false
@@ -226,10 +196,6 @@ fn lj_legacy_paragraph(body : String) -> String {
 }
 
 ///|
-/// Build a contract-compliant PageJson page for `user` from a legacy Markdown
-/// body: H1 + the kind's required H2 sections in order, the legacy prose and
-/// fact claims (up to 8 distinct evidence sources) in the first section, short
-/// paragraphs elsewhere and enough filler to clear the body minimum.
 fn lj_legacy_page_json(user : String, legacy_body : String) -> String {
   let root = lj_page_root(user)
   let page_id = if root.length() == 0 { "overview" } else { root }
@@ -277,8 +243,6 @@ fn lj_legacy_page_json(user : String, legacy_body : String) -> String {
         lj_json_escape(section) +
         " notes.\"}"
     }
-    // ADR-012 §D: spread the filler across every required section so each one
-    // clears the deterministic per-section minimum.
     if per_section_pad.length() > 0 {
       blocks = blocks +
         ",{\"type\":\"paragraph\",\"text\":\"" +
@@ -295,9 +259,6 @@ fn lj_legacy_page_json(user : String, legacy_body : String) -> String {
 }
 
 ///|
-/// Convert one legacy Markdown response for `request`. JSON-shaped bodies are
-/// returned unchanged (malformed/forged-JSON tests keep their intent); an empty
-/// body also stays empty so the strict parser withholds it.
 fn lj_compat_body(request : @spi.ModelRequest, legacy_body : String) -> String {
   let trimmed = legacy_body.trim()
   if trimmed.length() == 0 || trimmed.has_prefix("{") {
@@ -312,9 +273,6 @@ fn lj_compat_body(request : @spi.ModelRequest, legacy_body : String) -> String {
 }
 
 ///|
-/// Test-only wrapper around `RecordingModelProvider` that converts legacy
-/// Markdown responses into PageJson while preserving the inner provider's
-/// recording/script observability.
 struct LjCompatModel {
   inner : @spi.RecordingModelProvider
 }

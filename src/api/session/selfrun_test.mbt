@@ -1,19 +1,4 @@
-// Offline self-run regression on the moonwiki repository itself.
-//
-// Uses the real local GitCliAccess snapshot of the current worktree and an
-// offline dynamic PageJson model provider grounded in each request's fenced
-// evidence (ADR-010: Markdown is retired as an output protocol): no network, no
-// real model, no artifact writes. It locks the self-run contracts over the
-// recognised MoonBit package graph: a multi-page plan (overview plus module
-// pages), per-page evidence headers, honest coverage/validation/version/commit
-// reason, and no fixture or archive files in any rendered context.
-
 ///|
-// ADR-025: mirror the repository's trusted `.moonwiki.toml`
-// (`repository.exclude = [".qoder/**"]`) so the offline self-run tests exercise
-// the same inventory narrowing as a real `mw generate .` run. `.qoder/` holds
-// IDE-generated repowiki artifacts (including a multi-megabyte metadata index)
-// and must never become project evidence.
 fn selfrun_policy() -> @spi.InventoryPolicy {
   must_spi(
     @spi.InventoryPolicy::make([], [".qoder/**"], 20_000, 200_000_000),
@@ -29,9 +14,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   }
   let source = must(@session.make_local_source(cwd, ""), "root source")
   let policy = selfrun_policy()
-  // ADR-010: the only publishable protocol is PageJson; the legacy Markdown
-  // fixture migrates to the dynamic PageJson self-run model (evidence-grounded
-  // Overview/Module pages, contract-compliant).
   let opts = @usecases.GenerateOptions::default(
     "selfrun-phase0", source, policy, "fake-model", "fake-provider", "zh", "2026-12-15T00:00:00Z",
   )
@@ -106,9 +88,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     overview_evidence.evidence_ids().length() > 0,
     msg="root page records selected evidence ids",
   )
-  // ADR-015: on the contracted moonwiki self-run the synthetic other-modules
-  // index page is included without a model call, so the request count equals
-  // the included pages minus that deterministic index page.
   let mut index_included = false
   for plan_page in report.plan.pages() {
     if plan_page.is_other_modules_index() && plan_page.included() {
@@ -180,9 +159,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
   )
   let validation = rendered.validation()
   assert_true(validation.total_errors() == 0L, msg="no validation errors")
-  // ADR-012 §C: a structurally unavoidable small-scope source exemption is
-  // recorded in the page result (`source_exemption`) instead of an advisory
-  // warning, so generate and `validate --strict` agree. No warning may remain.
   assert_true(
     validation.total_warnings() == 0L,
     msg="small scopes carry no unavoidable source warning",
@@ -199,8 +175,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
     rendered.tool_version() == "moonwiki 0.1.7",
     msg="default tool version matches the 0.1.7 release candidate",
   )
-  // ADR-031: a local path that is a Git repository keeps its resolved HEAD
-  // commit instead of degrading to `local-directory-no-commit`.
   match rendered.commit() {
     Some(commit) => {
       assert_true(
@@ -222,7 +196,6 @@ test "offline self-run on moonwiki keeps phase-0 report and coverage honest" {
 }
 
 ///|
-/// Distinct `(path, first evidence id)` pairs from fenced evidence headers.
 fn selfrun_evidence_bindings(user : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for raw in user.split("\n") {
@@ -258,7 +231,6 @@ fn selfrun_evidence_bindings(user : String) -> Array[(String, String)] {
 }
 
 ///|
-/// Page id the prompt asks the model to generate ("overview" for the root).
 fn selfrun_page_id(user : String) -> String {
   let prefix = "Generate the wiki page for package: "
   for raw in user.split("\n") {
@@ -275,7 +247,6 @@ fn selfrun_page_id(user : String) -> String {
 }
 
 ///|
-/// Deterministic filler long enough for every DocKind minimum body length.
 fn selfrun_contract_padding() -> String {
   let mut out = ""
   let mut i = 0
@@ -287,8 +258,6 @@ fn selfrun_contract_padding() -> String {
 }
 
 ///|
-/// Required H2 sections parsed from the page-contract prompt, so the fixture
-/// follows the planner's DocKind (Overview/Module/Layer/Flow/Api/...).
 fn selfrun_prompt_sections(user : String) -> Array[String] {
   let marker = "Use exactly these H2 sections in this order: "
   let fallback : Array[String] = [
@@ -321,9 +290,6 @@ fn selfrun_prompt_sections(user : String) -> Array[String] {
 }
 
 ///|
-/// Build a strict PageIr JSON page citing up to five distinct sources found in
-/// the fenced evidence headers of `user`, filling every required section the
-/// prompt declares with enough deterministic filler.
 fn selfrun_json_page(user : String) -> String {
   let bindings = selfrun_evidence_bindings(user)
   let sections = selfrun_prompt_sections(user)
@@ -371,8 +337,6 @@ fn selfrun_json_page(user : String) -> String {
 }
 
 ///|
-/// Offline provider for the JSON self-run: answers with PageIr JSON grounded
-/// in the request's fenced evidence ids and records the request.
 struct SelfrunJsonModel {
   caps : @spi.ModelCapabilities
   recorded : Array[@spi.ModelRequest]
@@ -420,8 +384,6 @@ impl @spi.ModelProvider for SelfrunJsonModel with fn[T : @spi.CancellationToken]
 }
 
 ///|
-/// Analyze the package graph of the current moonwiki worktree using the real
-/// local Git snapshot and no model/network access.
 fn selfrun_graph() -> @graph.PackageGraph {
   let cwd = match @env.current_dir() {
     Some(s) => s
@@ -609,8 +571,6 @@ test "offline JSON self-run cites five distinct selected sources and checks refe
     page.validation_items.length() == 0,
     msg="overview page needs no validation waiver",
   )
-  // ADR-015: the synthetic other-modules index page is included in the
-  // contracted self-run without a model request.
   let mut index_included = false
   for plan_page in report.plan.pages() {
     if plan_page.is_other_modules_index() && plan_page.included() {

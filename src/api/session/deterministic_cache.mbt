@@ -1,39 +1,19 @@
-// api/session: deterministic fact/compile cache identity, record schema and
-// Session wiring (ADR-033 Phase 4).
-//
-// The deterministic cache stores one compiled deterministic PageIr JSON payload
-// per canonical deterministic input key (`@facts.deterministic_cache_key`).
-// Storage reuses the owner-only user-level cache mechanics of the model
-// response cache (outside the analyzed repository, symlink/reparse rejection,
-// put-if-absent, bounded entry size) under a separate root
-// (`<user cache dir>/moonwiki/deterministic-cache`). Cache contents are
-// untrusted: a strict record decode (exact fields, schema version, expected
-// key, integrity checksum) happens here, and the app layer re-parses the
-// payload with the strict PageIr parser before use. Any mismatch/corruption is
-// a fixed warning miss; the deterministic base is then recompiled normally.
-
 ///|
-/// Deterministic cache record schema version stored in each entry.
 pub let deterministic_cache_schema_version : Int32 = 1
 
 ///|
-/// Fixed warning text for a corrupt/incompatible deterministic cache entry.
 pub let deterministic_cache_corrupt_warning : String = "deterministic cache: corrupt or incompatible entry ignored (miss)"
 
 ///|
-/// Fixed warning text for an unavailable deterministic cache store.
 pub let deterministic_cache_unavailable_warning : String = "deterministic cache: cache unavailable; continuing without cache (miss)"
 
 ///|
-/// Fixed warning text for a put-if-absent conflict.
 pub let deterministic_cache_conflict_warning : String = "deterministic cache: existing entry kept (put-if-absent conflict)"
 
 ///|
-/// Fixed warning text when a deterministic cache store fails.
 pub let deterministic_cache_failed_warning : String = "deterministic cache: could not store compiled base; continuing without cache"
 
 ///|
-/// Serialize the canonical record body (without the trailing checksum field).
 fn deterministic_cache_record_body(key : String, payload : String) -> String {
   "{\"schema_version\":" +
   deterministic_cache_schema_version.to_string() +
@@ -45,7 +25,6 @@ fn deterministic_cache_record_body(key : String, payload : String) -> String {
 }
 
 ///|
-/// Serialize one cache record with its integrity digest.
 fn deterministic_cache_record_for_payload(
   key : String,
   payload : String,
@@ -59,14 +38,12 @@ fn deterministic_cache_record_for_payload(
 }
 
 ///|
-/// Result of strictly decoding one deterministic cache record.
 priv enum DeterministicCacheDecode {
   Hit(String)
   Invalid(String)
 }
 
 ///|
-/// Require a JSON object with exactly `expected_count` fields.
 fn dc_exact_object(
   value : StateJsonValue,
   expected_count : Int32,
@@ -84,7 +61,6 @@ fn dc_exact_object(
 }
 
 ///|
-/// Require a string field.
 fn dc_string_field(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -97,9 +73,6 @@ fn dc_string_field(
 }
 
 ///|
-/// Strictly decode and validate a deterministic cache record against the
-/// expected complete input key. Any failure is an invalid/miss result with a
-/// fixed reason (never the file content).
 fn deterministic_cache_decode_record(
   expected_key : String,
   text : String,
@@ -153,7 +126,6 @@ fn deterministic_cache_decode_record(
 }
 
 ///|
-/// Build deterministic cache hooks for one resolved cache root.
 fn deterministic_cache_hooks_for(
   root : String,
 ) -> @usecases.DeterministicCacheHooks {
@@ -201,15 +173,6 @@ fn deterministic_cache_hooks_for(
 }
 
 ///|
-/// Attach the user-level deterministic fact/compile cache to a Session
-/// (additive `api:session@v2`).
-///
-/// Resolves the default root (`<user cache dir>/moonwiki/deterministic-cache`)
-/// when `cache_root` is `None`, validates/prepares it with the same owner-only
-/// mechanics as the model response cache, and installs hooks used by
-/// generate/update with the `deterministic` and `hybrid` generators. A missing
-/// or unusable root is an error the caller can turn into a warning and continue
-/// without cache; the cache never changes plan, index or coverage semantics.
 pub fn[G, M, E] Session::with_deterministic_cache(
   self : Session[G, M, E],
   cache_root : String?,

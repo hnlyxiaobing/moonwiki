@@ -1,25 +1,4 @@
 ///|
-/// Offline `EmbeddingProvider` test doubles (architecture §5.4 / L0 offline).
-/// No real embedding API is called; responses come from an in-memory script.
-///
-/// Mirrors the model fakes: `RecordingEmbeddingProvider` drains a script and
-/// records every batch; `ReplayEmbeddingProvider` matches a batch by
-/// `request_id` then `fingerprint()` and plays each entry once. Both reject an
-/// empty batch with `EmptyBatch` (the contract requires an explicit error, not
-/// a silent empty success) and honour the cancellation token. Vector dimension
-/// consistency is enforced by `EmbeddingVector::make` / `EmbeddingResponse::make`
-/// when fixtures are built, not re-validated here.
-///
-/// Each operation is an inherent `pub fn` plus a delegating `pub impl
-/// EmbeddingProvider`, so external tests can call `provider.embed(...)` directly
-/// and the fake still satisfies the `T : EmbeddingProvider` bound.
-
-// ---------------------------------------------------------------------------
-// RecordingEmbeddingProvider
-// ---------------------------------------------------------------------------
-
-///|
-/// A scripted, recording `EmbeddingProvider`.
 pub struct RecordingEmbeddingProvider {
   caps : EmbeddingCapabilities
   scripted : Array[EmbeddingResponse]
@@ -28,7 +7,6 @@ pub struct RecordingEmbeddingProvider {
 }
 
 ///|
-/// Build a provider with declared capabilities and a script of responses.
 pub fn RecordingEmbeddingProvider::make(
   caps : EmbeddingCapabilities,
   scripted : Array[EmbeddingResponse],
@@ -37,7 +15,6 @@ pub fn RecordingEmbeddingProvider::make(
 }
 
 ///|
-/// Number of batches recorded so far (all calls, including cancelled/empty).
 pub fn RecordingEmbeddingProvider::recorded_count(
   self : RecordingEmbeddingProvider,
 ) -> Int32 {
@@ -45,7 +22,6 @@ pub fn RecordingEmbeddingProvider::recorded_count(
 }
 
 ///|
-/// Read-only view of recorded batches, in call order.
 pub fn RecordingEmbeddingProvider::recorded_batches(
   self : RecordingEmbeddingProvider,
 ) -> ArrayView[EmbeddingBatch] {
@@ -53,7 +29,6 @@ pub fn RecordingEmbeddingProvider::recorded_batches(
 }
 
 ///|
-/// Number of scripted responses not yet returned.
 pub fn RecordingEmbeddingProvider::scripted_remaining(
   self : RecordingEmbeddingProvider,
 ) -> Int32 {
@@ -110,12 +85,7 @@ pub impl EmbeddingProvider for RecordingEmbeddingProvider with fn[
   RecordingEmbeddingProvider::embed(self, batch, cancel)
 }
 
-// ---------------------------------------------------------------------------
-// ReplayEmbeddingProvider
-// ---------------------------------------------------------------------------
-
 ///|
-/// A batch-keyed replay `EmbeddingProvider`.
 pub struct ReplayEmbeddingProvider {
   caps : EmbeddingCapabilities
   keys : Array[String]
@@ -124,7 +94,6 @@ pub struct ReplayEmbeddingProvider {
 }
 
 ///|
-/// Build an empty replay with declared capabilities.
 pub fn ReplayEmbeddingProvider::make(
   caps : EmbeddingCapabilities,
 ) -> ReplayEmbeddingProvider {
@@ -132,8 +101,6 @@ pub fn ReplayEmbeddingProvider::make(
 }
 
 ///|
-/// Register a response under `key` (typically a `request_id` or an
-/// `EmbeddingBatch::fingerprint()`).
 pub fn ReplayEmbeddingProvider::add(
   self : ReplayEmbeddingProvider,
   key : String,
@@ -145,7 +112,6 @@ pub fn ReplayEmbeddingProvider::add(
 }
 
 ///|
-/// Number of registered entries.
 pub fn ReplayEmbeddingProvider::entry_count(
   self : ReplayEmbeddingProvider,
 ) -> Int32 {

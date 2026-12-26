@@ -1,34 +1,4 @@
-// Entry-zone accessors + pure helpers (additive to api:session@v2, task-10).
-//
-// `cli` must not import `core/**` or `app/**` (dependency audit), yet it has to
-// materialize the wiki/artifact files and validate Mermaid. These additive
-// free functions expose exactly the primitives the entry layer needs:
-//   * plan order as strings (navigation order comes from the plan, never from
-//     DAG completion order — architecture §6.1);
-//   * the contract `report.json` blob produced by `core:reporting` (the cli
-//     writes it verbatim instead of re-inventing the schema);
-//   * snapshot commit / eligible paths (source-link allowlist);
-//   * options mutators for budget / scope / source-link policy (the cli flags
-//     are primitives; the core value types stay constructible only through api);
-//   * Mermaid fence validation (the frozen `validate` use case only checks
-//     links/references, so the entry layer adds the product-spec §8.3 check);
-//   * a credential masking helper used by cli logging.
-//
-// The re-exported usecases DTOs are type aliases, not local types, so MoonBit
-// forbids defining methods on them; every helper here is therefore a plain
-// function taking the value explicitly.
-//
-// None of these functions reads the clock, the network or the environment.
-
-// ---------------------------------------------------------------------------
-// Report accessors
-// ---------------------------------------------------------------------------
-
 ///|
-/// Planned package ids in plan order, restricted to pages the plan included.
-///
-/// Navigation and page numbering follow this order (architecture §6.1: output
-/// order is decided by the plan, not by model/DAG completion order).
 pub fn plan_page_ids(report : GenerateReport) -> Array[String] {
   let out : Array[String] = []
   for page in report.plan.pages() {
@@ -40,28 +10,14 @@ pub fn plan_page_ids(report : GenerateReport) -> Array[String] {
 }
 
 ///|
-/// One planned page entry of the document tree (L1-4): path-style tree id,
-/// parent/children links and catalogued document kind, as plain primitives so
-/// the cli never imports `core/plan` or `core/document`.
 pub(all) struct PlanTreeEntry {
-  /// Canonical page id (`overview` for the repository root, otherwise the
-  /// package root). Kept stable with schema-v1 workspace state.
   page_id : String
-  /// Raw page package root (`""` for the repository root). Matches
-  /// `GenerateReport.pages[i].package_root`.
   package_root : String
-  /// Path-style slug used for the nested output layout (`overview`,
-  /// `architecture/<root>`, `modules/<root>`).
   tree_id : String
-  /// Parent tree id, or `None` for the root overview page.
   parent_id : String?
-  /// Child tree ids in deterministic plan order.
   children : Array[String]
-  /// Catalogued document kind spelling (`overview`, `architecture`, `module`…).
   doc_kind : String
-  /// Whether the page survived budgeting and gets a dedicated page.
   included : Bool
-  /// Whether the package was merged into its parent as a thin package.
   thin : Bool
 }
 
@@ -130,15 +86,11 @@ fn plan_tree_entries_of(plan : @plan.PlanResult) -> Array[PlanTreeEntry] {
 }
 
 ///|
-/// Document tree metadata of every planned page (included and excluded) for a
-/// generate report, in plan order.
 pub fn generate_plan_tree(report : GenerateReport) -> Array[PlanTreeEntry] {
   plan_tree_entries_of(report.plan)
 }
 
 ///|
-/// Document tree metadata of every planned page for an incremental update
-/// report, in plan order.
 pub fn incremental_plan_tree(
   report : IncrementalUpdateReport,
 ) -> Array[PlanTreeEntry] {
@@ -146,15 +98,11 @@ pub fn incremental_plan_tree(
 }
 
 ///|
-/// The snapshot commit of a generate run (`None` for a local directory, never a
-/// fabricated commit).
 pub fn generate_snapshot_commit(report : GenerateReport) -> String? {
   report.snapshot.commit()
 }
 
 ///|
-/// The contract `report.json` blob (product-spec §8.5 / architecture §5.6),
-/// rendered by `core:reporting`. `None` for a dry run (no report is produced).
 pub fn report_json(report : GenerateReport) -> String? {
   match report.report {
     Some(rendered) => Some(rendered.to_json())
@@ -163,8 +111,6 @@ pub fn report_json(report : GenerateReport) -> String? {
 }
 
 ///|
-/// The contract `report.json` blob with the additive `legacy_layout_detected`
-/// flag applied (ADR-016). `None` for a dry run.
 pub fn report_json_with_legacy_layout(
   report : GenerateReport,
   detected : Bool,
@@ -177,9 +123,6 @@ pub fn report_json_with_legacy_layout(
 }
 
 ///|
-/// Build the persisted citation policy from the run options plus the resolved
-/// snapshot commit (ADR-016). Validates and sanitizes through the state schema
-/// (credential-free http(s) base, no trailing slash).
 pub fn citation_policy_from_options(
   options : GenerateOptions,
   resolved_commit : String?,
@@ -200,17 +143,11 @@ pub fn citation_policy_from_options(
 }
 
 ///|
-/// The snapshot commit of an incremental update (None for a local directory).
 pub fn incremental_snapshot_commit(report : IncrementalUpdateReport) -> String? {
   report.snapshot.commit()
 }
 
 ///|
-/// The pre-send sensitive-scan aggregate of a generate run (product-spec
-/// §10.3): the total finding count plus per-kind counts, as plain primitives
-/// so the cli never needs to import `core:reporting`. `None` for a dry run
-/// (no scan ran, no report produced). Counts only — no evidence ids, paths,
-/// offsets or secret values.
 pub fn generate_sensitive_scan(
   report : GenerateReport,
 ) -> (Int32, Array[(String, Int32)])? {
@@ -231,9 +168,6 @@ pub fn generate_sensitive_scan(
 }
 
 ///|
-/// The pre-send sensitive-scan aggregate of an incremental update run (same
-/// primitive shape as [`generate_sensitive_scan`]). `None` when the run
-/// produced no report (dry run / no change) or attached no aggregate.
 pub fn incremental_sensitive_scan(
   report : IncrementalUpdateReport,
 ) -> (Int32, Array[(String, Int32)])? {
@@ -254,8 +188,6 @@ pub fn incremental_sensitive_scan(
 }
 
 ///|
-/// Eligible repository paths in deterministic snapshot order. Used by the cli
-/// as the `validate` source-link allowlist.
 pub fn eligible_paths_of_index(report : IndexReport) -> Array[String] {
   let out : Array[String] = []
   for entry in report.snapshot.entries() {
@@ -267,12 +199,6 @@ pub fn eligible_paths_of_index(report : IndexReport) -> Array[String] {
 }
 
 ///|
-/// Citation hrefs produced by the default `--source-links relative` renderer
-/// (`../path#Lx-Ly`) for every evidence item in `evidence`.
-///
-/// `mw validate` adds these to its link allowlist so generated pages carrying
-/// resolver-produced source links pass validation; any link outside the
-/// allowlist is still a forged/model-created link and blocks.
 pub fn relative_citation_hrefs(
   evidence : Array[@model.Evidence],
 ) -> Array[String] {
@@ -280,12 +206,6 @@ pub fn relative_citation_hrefs(
 }
 
 ///|
-/// Citation hrefs produced by the relative resolver for a page whose output
-/// root sits `out_dir_depth` directories below the repository root and whose
-/// page file directory sits `page_dir_depth` directories below that root.
-///
-/// Uses the same `core:document` depth rule as page rendering so `mw validate`
-/// allowlists exactly the hrefs a nested `--out` generated.
 pub fn relative_citation_hrefs_for_page(
   evidence : Array[@model.Evidence],
   out_dir_depth : Int32,
@@ -296,9 +216,6 @@ pub fn relative_citation_hrefs_for_page(
 }
 
 ///|
-/// Citation hrefs produced by the relative resolver for a page nested `up`
-/// directory levels below the repository root (for example `wiki/` plus the
-/// page tree directory). `up < 1` behaves like one level.
 pub fn relative_citation_hrefs_at_depth(
   evidence : Array[@model.Evidence],
   up : Int32,
@@ -308,8 +225,6 @@ pub fn relative_citation_hrefs_at_depth(
 }
 
 ///|
-/// Resolve every evidence item with the relative resolver carrying `prefix`
-/// and return the deterministic, de-duplicated href list.
 fn citation_hrefs_with_prefix(
   evidence : Array[@model.Evidence],
   prefix : String,
@@ -348,21 +263,11 @@ fn citation_hrefs_with_prefix(
 }
 
 ///|
-/// The snapshot commit of an index rebuild (`None` for a local directory).
 pub fn index_snapshot_commit(report : IndexReport) -> String? {
   report.snapshot.commit()
 }
 
-// ---------------------------------------------------------------------------
-// GenerateOptions mutators (primitives -> core policy values)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Replace the budget caps from cli primitives.
-///
-/// `max_tokens` is a hard total-token cap; `max_cost_cents` is the cost cap in
-/// integer cents. A `0` value means "no cap" (the frozen
-/// `app:runner@v1 BudgetCaps` semantics).
 pub fn with_budget(
   options : GenerateOptions,
   max_tokens : Int64,
@@ -372,18 +277,6 @@ pub fn with_budget(
 }
 
 ///|
-/// Apply the `--scope` spec to the options.
-///
-/// Accepted spellings (product-spec §6.2):
-///   * `auto` / `all` — the reachable graph is planned in full (the product
-///     requires `--allow-large-repo` alongside `all`; the cli enforces that);
-///   * `changed` — degrades to `auto` (no git-diff scope input exists), and the
-///     cli must surface `scope_degradation_warning` so the degradation is
-///     explicit, never silent;
-///   * `packages:<p1,p2,...>` — include list; each entry is an exact package
-///     root or a package glob (`*`, `**`, `?`), expanded deterministically by
-///     `core:plan`;
-///   * `exclude:<p1,p2,...>` — exclude list (same glob semantics).
 pub fn with_scope(
   options : GenerateOptions,
   spec : String,
@@ -403,12 +296,6 @@ pub fn with_scope(
 }
 
 ///|
-/// The explicit warning text for a `--scope changed` degradation, or `None`
-/// when the spec does not degrade.
-///
-/// Product-spec §5.6: `changed` is only meaningful for incremental update;
-/// without a git-diff scope input the planner falls back to `auto`, and that
-/// fallback must be visible to the user (M4-12c: no silent degradation).
 pub fn scope_degradation_warning(spec : String) -> String? {
   if spec == "changed" {
     Some(
@@ -420,9 +307,6 @@ pub fn scope_degradation_warning(spec : String) -> String? {
 }
 
 ///|
-/// `--scope all` requires the explicit `--allow-large-repo` opt-in
-/// (product-spec §5.6). Returns the deterministic usage error text when the
-/// combination is invalid.
 pub fn scope_all_requires_allow_large(
   spec : String,
   allow_large : Bool,
@@ -436,20 +320,10 @@ pub fn scope_all_requires_allow_large(
   }
 }
 
-// ---------------------------------------------------------------------------
-// M4: page cap, package filters and scope classification
-// ---------------------------------------------------------------------------
-
 ///|
-/// The 30-page hard upper bound exported for the entry layer's clamp warning
-/// (the planner itself enforces it in `with_max_pages` / `effective_page_cap`).
 pub const PAGE_HARD_CAP : Int32 = 30
 
 ///|
-/// Set the page-count cap (`--max-pages <n>` / `project.max_pages`).
-///
-/// `0` keeps the automatic policy; a positive value is clamped to the 30-page
-/// hard cap inside `core:plan::effective_page_cap`.
 pub fn with_max_pages(
   options : GenerateOptions,
   requested : Int32,
@@ -458,11 +332,6 @@ pub fn with_max_pages(
 }
 
 ///|
-/// Set the per-page model output budget (`--max-output-tokens <n>`).
-///
-/// `0` keeps the deterministic DocKind/evidence-derived budget (ADR-012 §A);
-/// a positive value overrides it and is clamped by
-/// `core:document.resolve_page_output_token_budget`.
 pub fn with_max_output_tokens(
   options : GenerateOptions,
   requested : Int32,
@@ -471,9 +340,6 @@ pub fn with_max_output_tokens(
 }
 
 ///|
-/// Set the thin-package thresholds (`--thin-max-files` / `--thin-max-bytes`,
-/// ADR-013). `0` keeps the built-in default for each field; callers validate
-/// the documented ranges at the CLI/config boundary.
 pub fn with_thin_thresholds(
   options : GenerateOptions,
   thin_max_files : Int32,
@@ -483,7 +349,6 @@ pub fn with_thin_thresholds(
 }
 
 ///|
-/// Copy one string array onto another (MoonBit arrays have no `+` concat).
 fn append_strings(target : Array[String], extra : Array[String]) -> Unit {
   for item in extra {
     target.push(item)
@@ -491,13 +356,6 @@ fn append_strings(target : Array[String], extra : Array[String]) -> Unit {
 }
 
 ///|
-/// Apply `--package` (force include) and `--exclude-package` (force exclude)
-/// on top of the current scope policy.
-///
-/// The result keeps the base selection (`Auto` when the policy is auto) and
-/// then adds every match of `includes`, followed by removing every match of
-/// `excludes`; exclusion always wins. Empty filter lists leave the options
-/// untouched.
 pub fn with_package_filters(
   options : GenerateOptions,
   includes : Array[String],
@@ -531,9 +389,6 @@ pub fn with_package_filters(
 }
 
 ///|
-/// Whether a use-case error is a repository-limit rejection (file count, total
-/// bytes or single-file size). Product-spec §6.4 maps these to exit code 4,
-/// while other inventory errors (path conflicts, reserved names, …) stay at 3.
 pub fn usecase_error_is_repo_limit(error : UseCaseError) -> Bool {
   match error {
     @usecases.UseCaseError::Inventory(e) =>
@@ -547,16 +402,7 @@ pub fn usecase_error_is_repo_limit(error : UseCaseError) -> Bool {
   }
 }
 
-// ---------------------------------------------------------------------------
-// M4: coverage.md / coverage.json / .moonwiki/scope.json artifacts
-// ---------------------------------------------------------------------------
-
 ///|
-/// The three scope/coverage artifacts rendered from one plan + coverage pair.
-///
-/// `json`/`markdown` come from the same `CoverageSummary`; `scope_json` is the
-/// `ScopeManifest::to_json` blob. None of the three contains a timestamp, so
-/// equal inputs produce byte-identical files.
 pub(all) struct CoverageArtifacts {
   json : String
   markdown : String
@@ -564,27 +410,21 @@ pub(all) struct CoverageArtifacts {
 }
 
 ///|
-/// The deterministic coverage JSON blob (`wiki/coverage.json`).
 pub fn coverage_artifacts_json(self : CoverageArtifacts) -> String {
   self.json
 }
 
 ///|
-/// The deterministic coverage Markdown blob (`wiki/coverage.md`).
 pub fn coverage_artifacts_markdown(self : CoverageArtifacts) -> String {
   self.markdown
 }
 
 ///|
-/// The deterministic scope manifest JSON blob (`.moonwiki/scope.json`).
 pub fn coverage_artifacts_scope_json(self : CoverageArtifacts) -> String {
   self.scope_json
 }
 
 ///|
-/// Canonical package path for the scope manifest. The repository-root package
-/// has an empty internal root; `ScopeManifest` requires non-blank names and `.`
-/// is the conventional stable spelling for the root.
 fn scope_package_path(package_root : String) -> String {
   if package_root.length() == 0 {
     "."
@@ -594,10 +434,6 @@ fn scope_package_path(package_root : String) -> String {
 }
 
 ///|
-/// Render the coverage/scope artifact bundle for a generate or update report.
-///
-/// Deterministic: no clock, no environment, no absolute path. The caller joins
-/// the three blobs into the publish transaction (state stays last).
 pub fn coverage_artifacts(
   options : GenerateOptions,
   report : GenerateReport,
@@ -613,8 +449,6 @@ pub fn coverage_artifacts(
 }
 
 ///|
-/// Render the same bundle for an incremental update report (the update DTO is
-/// distinct from `GenerateReport`, so it gets its own entry point).
 pub fn coverage_artifacts_for_update(
   options : GenerateOptions,
   report : IncrementalUpdateReport,
@@ -630,7 +464,6 @@ pub fn coverage_artifacts_for_update(
 }
 
 ///|
-/// Shared renderer behind both report types.
 fn coverage_artifacts_of(
   plan : @plan.PlanResult,
   coverage : @reporting.CoverageSummary,
@@ -645,14 +478,9 @@ fn coverage_artifacts_of(
   let excluded_reasons : Array[String] = []
   let scores : Array[@reporting.PackageScore] = []
   for page in plan.pages() {
-    // ADR-013: thick-package split children share their parent's package_root
-    // and are not package identities; the scope manifest counts each package
-    // exactly once (the parent page).
     if page.is_split_child() {
       continue
     }
-    // ADR-015: the synthetic other-modules index page is not a package; it is
-    // described by the scope-contraction fields instead of package lists.
     if page.is_other_modules_index() {
       continue
     }
@@ -686,13 +514,8 @@ fn coverage_artifacts_of(
     }
     i = i + 1
   }
-  // Fixture/test/archive manifests are skipped by package recognition; record
-  // them explicitly in the scope explanation instead of dropping them silently.
   for pair in @graph.skipped_package_manifests(snapshot) {
     let fixture_root = scope_package_path(pair.0)
-    // A Testing documentation-signal page may legitimately own this root
-    // (e.g. a repo `tests` module): the root is then already selected and must
-    // not also be listed as excluded.
     let mut already = false
     for existing in selected {
       if existing == fixture_root {
@@ -752,14 +575,10 @@ fn coverage_artifacts_of(
     Ok(value) => Some(value)
     Err(e) => return Err(InvalidInput(e.message()))
   }
-  // ADR-015: scope contraction summary shared with report.json / coverage.md.
   let scope_contracted = @plan.scope_contracted(plan)
   let deep_packages = plan_package_names(@plan.deep_package_roots(plan))
   let thin_packages = plan_package_names(@plan.thin_package_roots(plan))
   let listed_packages = plan_package_names(@plan.listed_package_roots(plan))
-  // When the budget could not fit the index page, listed_packages is empty
-  // but the excluded product packages still get exact inclusion commands in
-  // the coverage.md scope explanation.
   let command_packages = if listed_packages.length() > 0 {
     listed_packages
   } else {
@@ -783,21 +602,16 @@ fn coverage_artifacts_of(
 }
 
 ///|
-/// Whether the plan contracted the default coverage (ADR-015; additive helper
-/// for the CLI dry-run/run_finished output).
 pub fn plan_scope_contracted(plan : @plan.PlanResult) -> Bool {
   @plan.scope_contracted(plan)
 }
 
 ///|
-/// Product package roots listed in the included other-modules index page,
-/// normalized like the report/scope artifacts (`""` -> ".", sorted).
 pub fn plan_listed_packages(plan : @plan.PlanResult) -> Array[String] {
   plan_package_names(@plan.listed_package_roots(plan))
 }
 
 ///|
-/// Normalize raw package-root strings for report/coverage output.
 fn plan_package_names(roots : Array[String]) -> Array[String] {
   let out : Array[String] = []
   for root in roots {
@@ -818,7 +632,6 @@ fn plan_package_names(roots : Array[String]) -> Array[String] {
 }
 
 ///|
-/// Split a comma-separated package list, dropping empty entries.
 fn split_list(text : String) -> Array[String] {
   let out : Array[String] = []
   for part in text.split(",") {
@@ -831,12 +644,6 @@ fn split_list(text : String) -> Array[String] {
 }
 
 ///|
-/// Apply the `--source-links` policy to the options.
-///
-/// `relative` (default) / `remote` / `none` per product-spec §6.2. `remote`
-/// additionally requires a resolved commit + an absolute remote base; the core
-/// validator rejects a remote policy without them, and that rejection surfaces
-/// as a configuration error (exit 2).
 pub fn with_source_links(
   options : GenerateOptions,
   spec : String,
@@ -850,11 +657,6 @@ pub fn with_source_links(
     Ok(m) => m
     Err(e) => return Err(InvalidInput(e.message()))
   }
-  // Fail fast on an unusable policy instead of failing per page later.
-  // ADR-016: CLI remote links resolve the commit from the snapshot after the
-  // options are built, so a remote base without an explicit commit is valid
-  // here as long as the base itself is safe; the app entry still fails closed
-  // when the snapshot has no resolved commit.
   let validation = match commit {
     Some(commit_value) =>
       match remote_base {
@@ -898,14 +700,6 @@ pub fn with_source_links(
 }
 
 ///|
-/// Apply the `--output-format` policy (ADR-010 §B).
-///
-/// PageIr JSON is the only page output protocol: Markdown now exists only as
-/// the rendering product of PageJson and can never be requested as an
-/// unchecked fallback. `markdown` is therefore an input error (CLI exit 2),
-/// rejected before any model call or artifact write; unknown values keep the
-/// core parser's diagnostic. `OutputFormat::parse("markdown")` is retained
-/// for source compatibility and old-state recognition only.
 pub fn with_output_format(
   options : GenerateOptions,
   spec : String,
@@ -926,17 +720,7 @@ pub fn with_output_format(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Mermaid fence validation (product-spec §8.3)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Validate every ```mermaid fenced block in a Markdown page.
-///
-/// Returns one stable error string per rejected/unterminated block (empty when
-/// the page is clean). Only the five v0.1 diagram kinds are accepted; `click`,
-/// directive blocks, callback/href tokens and raw HTML are rejected by
-/// `core:document`, so a bad chart can never be published.
 pub fn mermaid_fence_errors(markdown : String) -> Array[String] {
   let errors : Array[String] = []
   let report = @document.validate_markdown_mermaid(markdown)
@@ -947,7 +731,6 @@ pub fn mermaid_fence_errors(markdown : String) -> Array[String] {
 }
 
 ///|
-/// Stable category label for a validation code (for entry-layer diagnostics).
 fn validation_code_category(code : @document.ValidationCode) -> String {
   match code {
     @document.FactWithoutEvidence
@@ -978,8 +761,6 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
     | @document.ContractAppendixMisplaced
     | @document.ContractSectionTooShort
     | @document.ContractPlaceholderRatio => "contract"
-    // ADR-010 rendered-citation audit codes (additive; WP3 owns the strict
-    // diagnostic path in this file, Lead integration prep for WP1 compile).
     @document.CitationMissing
     | @document.CitationLineMissing
     | @document.CitationMismatch
@@ -988,8 +769,6 @@ fn validation_code_category(code : @document.ValidationCode) -> String {
 }
 
 ///|
-/// One stable diagnostic per blocking error in a `ValidateReport`, formatted
-/// as `<category>: <detail>` (the cli prefixes `error: `).
 pub fn validation_error_messages(report : ValidateReport) -> Array[String] {
   let out : Array[String] = []
   for issue in report.merged.errors() {
@@ -999,8 +778,6 @@ pub fn validation_error_messages(report : ValidateReport) -> Array[String] {
 }
 
 ///|
-/// One stable diagnostic per warning in a `ValidateReport`, formatted as
-/// `<category>: <detail>`.
 pub fn validation_warning_messages(report : ValidateReport) -> Array[String] {
   let out : Array[String] = []
   for issue in report.merged.warnings() {
@@ -1010,10 +787,6 @@ pub fn validation_warning_messages(report : ValidateReport) -> Array[String] {
 }
 
 ///|
-/// Page-scope root derived from an output-tree page path or the IR page id.
-/// `modules/<root>/<leaf>.md` / `architecture/<root>/...` carry the package
-/// root in the tree path; `overview` is the repository root scope; older flat
-/// page names fall back to the IR page id.
 fn contract_page_root(page_path : String, ir_page_id : String) -> String {
   let normalized = page_path.replace_all(old="\\", new="/")
   let mut last_slash = -1
@@ -1046,9 +819,6 @@ fn contract_page_root(page_path : String, ir_page_id : String) -> String {
 }
 
 ///|
-/// Count distinct evidence-usable source paths under `root` in the supplied
-/// evidence pool (fixtures/generated/archive paths are excluded, mirroring
-/// the page-context builder's usable source opportunity).
 fn contract_available_sources(
   evidence : Array[@model.Evidence],
   root : String,
@@ -1079,7 +849,6 @@ fn contract_available_sources(
 }
 
 ///|
-/// Directory part of a page path (`a/b/c.md` -> `a/b`).
 fn contract_page_dir(page_path : String) -> String {
   let normalized = page_path.replace_all(old="\\", new="/")
   let mut last_slash = -1
@@ -1098,7 +867,6 @@ fn contract_page_dir(page_path : String) -> String {
 }
 
 ///|
-/// Strip a trailing `-<digits>` uniquifying suffix.
 fn contract_strip_numeric_suffix(segment : String) -> String? {
   let n = segment.length()
   let mut i = n - 1
@@ -1116,10 +884,6 @@ fn contract_strip_numeric_suffix(segment : String) -> String? {
 }
 
 ///|
-/// Split-child scope `(parent_root, child_segment)` for a page, or `None`.
-/// A split child's IR identity equals its output tree directory and starts
-/// with `modules/` (ADR-013); the real directory is resolved by stripping a
-/// uniquifying numeric suffix when no evidence path lives under the candidate.
 fn contract_split_child_scope(
   page_path : String,
   ir_page_id : String,
@@ -1173,8 +937,6 @@ fn contract_split_child_scope(
 }
 
 ///|
-/// Count distinct evidence paths in a split child's evidence scope: its real
-/// subdirectory plus direct package-root shared files (ADR-013).
 fn contract_split_child_available_sources(
   evidence : Array[@model.Evidence],
   parent_root : String,
@@ -1213,7 +975,6 @@ fn contract_split_child_available_sources(
 }
 
 ///|
-/// Whether a document validation code belongs to the page-contract family.
 fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
   match code {
     @document.ContractMissingSection
@@ -1235,13 +996,6 @@ fn is_page_contract_code(code : @document.ValidationCode) -> Bool {
 }
 
 ///|
-/// Run the page contract for one content page under strict validation.
-///
-/// The document kind is derived deterministically from the output-tree page
-/// path (falling back to the IR page id for legacy flat layouts); source
-/// availability is computed from the page's package-root scope in the evidence
-/// pool so tiny packages are measured against what they can honestly cite.
-/// Returns `None` when the sidecar is not parseable as strict PageIr.
 fn page_contract_report(
   page_path : String,
   markdown : String,
@@ -1288,9 +1042,6 @@ fn page_contract_report(
 }
 
 ///|
-/// The IR page identity recorded in a sidecar JSON, or `None` when the JSON is
-/// not a parseable strict PageIr. Additive helper for the entry layer to match
-/// validated pages with persisted workspace state (ADR-013).
 pub fn ir_page_id_of(ir_json : String) -> String? {
   match @document.PageIr::parse_json(ir_json) {
     Ok(ir) => Some(ir.page_id())
@@ -1299,11 +1050,6 @@ pub fn ir_page_id_of(ir_json : String) -> String? {
 }
 
 ///|
-/// Count the distinct evidence-pool source paths that belong to the validated
-/// page's persisted state dependency scope (ADR-013). This mirrors the
-/// generation-side page-contract `usable_sources` count (distinct evidence
-/// paths in the page scope) for split children and split parents without
-/// changing non-split page strict validation.
 pub fn available_sources_from_state(
   ir_json : String,
   evidence : Array[@model.Evidence],
@@ -1348,10 +1094,6 @@ pub fn available_sources_from_state(
 }
 
 ///|
-/// Contract diagnostics for one content page under strict validation.
-///
-/// Only contract-family blocking findings are returned; frontmatter/link/
-/// Mermaid findings stay with their dedicated validators.
 fn contract_errors_impl(
   page_path : String,
   markdown : String,
@@ -1392,9 +1134,6 @@ pub fn page_contract_errors(
 }
 
 ///|
-/// Contract errors with an explicit page-scope available-source count
-/// (additive, ADR-013). Used by `mw validate --strict` when persisted state
-/// records the exact scoped dependencies of split child/parent pages.
 pub fn page_contract_errors_with_available_sources(
   page_path : String,
   markdown : String,
@@ -1412,10 +1151,6 @@ pub fn page_contract_errors_with_available_sources(
 }
 
 ///|
-/// Contract errors with an explicit page-scope available-source count and the
-/// persisted compact contract floor (additive, ADR-027). Used by
-/// `mw validate --strict` so a page generated with a compact output budget is
-/// re-checked against the same effective contract the prompt declared.
 pub fn page_contract_errors_with_available_sources_and_compact_min(
   page_path : String,
   markdown : String,
@@ -1435,8 +1170,6 @@ pub fn page_contract_errors_with_available_sources_and_compact_min(
 }
 
 ///|
-/// Compact contract floor persisted for the page whose sidecar is `ir_json`
-/// (additive, ADR-027); `None` for full-contract or older state entries.
 pub fn compact_min_chars_from_state(
   ir_json : String,
   state_pages : Array[WorkspaceStatePage],
@@ -1455,13 +1188,6 @@ pub fn compact_min_chars_from_state(
 }
 
 ///|
-/// Non-blocking contract warnings for one content page under strict validation
-/// (additive accessor; `page_contract_errors` keeps its frozen behaviour).
-///
-/// `mw validate --strict` treats these warnings as failures (exit 6) while a
-/// normal generate/validate run only records them, so a page that is complete
-/// except for renderer placeholder sections is published with a warning but
-/// never accepted as strict-valid.
 fn contract_warnings_impl(
   page_path : String,
   markdown : String,
@@ -1496,8 +1222,6 @@ pub fn page_contract_warnings(
 }
 
 ///|
-/// Contract warnings with an explicit page-scope available-source count
-/// (additive, ADR-013).
 pub fn page_contract_warnings_with_available_sources(
   page_path : String,
   markdown : String,
@@ -1515,9 +1239,6 @@ pub fn page_contract_warnings_with_available_sources(
 }
 
 ///|
-/// Strict frontmatter check for a rendered page: the leading frontmatter block
-/// must be present, terminated and valid by shape. Returns one detail string
-/// per issue (empty when the page frontmatter is valid).
 pub fn frontmatter_shape_errors(markdown : String) -> Array[String] {
   let out : Array[String] = []
   let report = @document.validate_rendered_frontmatter_shape(markdown)
@@ -1530,15 +1251,7 @@ pub fn frontmatter_shape_errors(markdown : String) -> Array[String] {
   out
 }
 
-// ---------------------------------------------------------------------------
-// Rendered-citation audit (ADR-010 §F, additive)
-// ---------------------------------------------------------------------------
-
 ///|
-/// True when `text` contains `marker` without a preceding backslash escape.
-///
-/// Used only to classify rendered link labels/hrefs, so model text that the
-/// renderer escaped can never fake a citation shape.
 fn citation_contains_unescaped(text : String, marker : String) -> Bool {
   let n = text.length()
   let m = marker.length()
@@ -1565,8 +1278,6 @@ fn citation_contains_unescaped(text : String, marker : String) -> Bool {
 }
 
 ///|
-/// True when `line[colon:]` starts with the line-range shape
-/// `:L<digits>-L<digits>`.
 fn citation_range_at(line : String, colon : Int32) -> Bool {
   let n = line.length()
   if colon < 0 ||
@@ -1594,13 +1305,6 @@ fn citation_range_at(line : String, colon : Int32) -> Bool {
 }
 
 ///|
-/// Text shape of one rendered body line for resolver inference:
-/// `(has_citation_link, has_bare_label)`.
-///
-/// A citation-shaped link is `[label](target)` whose label carries an
-/// unescaped `:L` or whose target carries an unescaped `#L` (relative,
-/// remote or malformed citation shapes). A bare label is `path:Lstart-Lend`
-/// outside every link span.
 fn citation_line_shape(line : String) -> (Bool, Bool) {
   let n = line.length()
   let spans : Array[(Int32, Int32)] = []
@@ -1680,9 +1384,6 @@ fn citation_line_shape(line : String) -> (Bool, Bool) {
 }
 
 ///|
-/// The fence opening run at the start of a trimmed line:
-/// `(fence_char, run_length)`, or `(0, 0)` when the line does not open a
-/// fenced code block. Mirrors the audit's `build_markdown_view` rule.
 fn citation_fence_open(trimmed : String) -> (Int32, Int32) {
   let n = trimmed.length()
   if n < 3 {
@@ -1703,10 +1404,6 @@ fn citation_fence_open(trimmed : String) -> (Int32, Int32) {
 }
 
 ///|
-/// CommonMark fence closure: only a run of the same fence character with at
-/// least the opening length (and only whitespace after it) closes the fence.
-/// A literal triple-backtick line inside a four-backtick code block therefore
-/// never toggles the fence.
 fn citation_fence_closes(
   trimmed : String,
   fence_char : Int32,
@@ -1732,12 +1429,6 @@ fn citation_fence_closes(
 }
 
 ///|
-/// Rendered body lines of `markdown`: the leading frontmatter block and every
-/// fenced code block are dropped, matching what the citation audit ignores.
-///
-/// Fences are tracked by character and opening length (CommonMark rule), so a
-/// code block whose literal text contains ``` lines (rendered by the system
-/// with a longer fence) never leaks its interior into resolver inference.
 fn citation_body_lines(markdown : String) -> Array[String] {
   let lines : Array[String] = []
   for raw in markdown.split("\n") {
@@ -1755,8 +1446,6 @@ fn citation_body_lines(markdown : String) -> Array[String] {
       }
       fm = fm + 1
     }
-    // An unterminated leading fence is not frontmatter for the audit either:
-    // only a closed block is skipped.
     if close >= 0 {
       i = close + 1
     }
@@ -1786,17 +1475,6 @@ fn citation_body_lines(markdown : String) -> Array[String] {
 }
 
 ///|
-/// Resolver used to audit one rendered page when the workspace does not record
-/// the original `--source-links` policy (state schema v1 has no such field).
-///
-/// ADR-010 §F page shapes:
-///   * only bare `path:Lstart-Lend` labels: `none` (`--source-links none`);
-///   * at least one citation-shaped link: `relative` with the depth-aware
-///     prefix the generator used. Remote links and mixed bare/link pages fail
-///     closed here because the CLI cannot reconstruct a remote base/commit and
-///     cannot audit mixed shapes as clean;
-///   * no citation token at all: `relative` (the audit then reports missing
-///     sources for any IR citation).
 fn citation_audit_resolver_for_page(
   markdown : String,
   out_dir_depth : Int32,
@@ -1825,25 +1503,6 @@ fn citation_audit_resolver_for_page(
 }
 
 ///|
-/// Rendered-citation audit errors for one content page (ADR-010 §F, additive).
-///
-/// Rebuilds the check from the page IR sidecar, the rendered Markdown and the
-/// caller's evidence pool, and returns one stable
-/// `"<code> at <location>: <detail>"` line per blocking finding in the
-/// audit's deterministic order (empty when the page is clean). Warnings are
-/// ignored.
-///
-/// The resolver is inferred from the rendered page
-/// ([citation_audit_resolver_for_page]) because workspace state schema v1 does
-/// not record the original `--source-links` policy; remote links cannot be
-/// reconstructed by the CLI and therefore fail closed as mismatches. An
-/// unparseable IR sidecar returns `[]`: that page is already reported
-/// `unverified` by the reference/frontmatter paths.
-///
-/// `out_dir_depth` is the `--out` depth and `page_dir_depth` the page
-/// file's directory depth below that root, so relative citations are checked
-/// against exactly the prefix the generator rendered with. `page_path` is the
-/// caller's output-tree page identity (the CLI prefixes diagnostics with it).
 pub fn rendered_citation_errors_for_page(
   page_path : String,
   markdown : String,
@@ -1864,11 +1523,6 @@ pub fn rendered_citation_errors_for_page(
 }
 
 ///|
-/// Resolve a `LinkResolver` from the persisted citation policy (ADR-016).
-///
-/// Relative uses the recorded `output_dir_depth` with the page depth rule;
-/// remote uses the recorded credential-free base and resolved commit; none is
-/// plain text. Incomplete coordinates fail closed with `UnsafeLink`.
 fn citation_resolver_for_policy(
   policy : WorkspaceCitationPolicy,
   page_dir_depth : Int32,
@@ -1905,15 +1559,6 @@ fn citation_resolver_for_policy(
 }
 
 ///|
-/// Rendered-citation audit errors for one page under an optional persisted
-/// citation policy (ADR-016).
-///
-/// With a policy the resolver is built from the recorded mode/base/commit and
-/// `output_dir_depth` (no page-shape guessing); an incomplete policy fails
-/// closed as `citation_mismatch` at `workspace-state`. Without a policy (old
-/// state) it falls back to the page-shape inference of
-/// [rendered_citation_errors_for_page]; mixed shapes that cannot be
-/// reconstructed fail closed through the audit's own mismatch rules.
 pub fn rendered_citation_errors_for_page_with_policy(
   page_path : String,
   markdown : String,
@@ -1960,8 +1605,6 @@ pub fn rendered_citation_errors_for_page_with_policy(
 }
 
 ///|
-/// Whether a generated page body still matches the persisted content hash
-/// (manual-edit detection for validate hints, ADR-016).
 pub fn page_matches_recorded_hash(
   markdown : String,
   recorded_hash : String?,
@@ -1972,21 +1615,12 @@ pub fn page_matches_recorded_hash(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Source-citation-ratio gate (ADR-017, additive)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Parse a citation ratio spelling (`0.6`, `1`, `.5`) into basis points
-/// (0..10000); `None` for anything outside `[0, 1]` or non-numeric.
 pub fn parse_citation_ratio_bps(text : String) -> Int32? {
   @usecases.parse_citation_ratio_bps(text)
 }
 
 ///|
-/// Stable diagnostic category of an aggregate citation-gate code (ADR-017):
-/// `citation_source_ratio_low` belongs to the `citation` family, matching the
-/// four rendered-citation audit codes.
 pub fn citation_gate_code_category(code : String) -> String {
   if code == @reporting.CITATION_SOURCE_RATIO_LOW_CODE {
     "citation"
@@ -1996,8 +1630,6 @@ pub fn citation_gate_code_category(code : String) -> String {
 }
 
 ///|
-/// Page-scoped evidence pool for the gate: evidence under the page package
-/// root, excluding skipped fixture/generated/archive paths.
 fn citation_gate_page_evidence(
   evidence : Array[@model.Evidence],
   root : String,
@@ -2019,16 +1651,6 @@ fn citation_gate_page_evidence(
 }
 
 ///|
-/// Aggregate ADR-017 source-citation-ratio gate for `mw validate --strict`.
-///
-/// Rebuilds the generate/update calibre from each content page's parseable
-/// PageIr sidecar, the document kind derived from the output-tree path, the
-/// page-scoped evidence pool (evidence under the page package root, skipped
-/// paths excluded) and the snapshot. Returns `(passed, detail)`: on failure
-/// `detail` is the stable aggregate diagnostic
-/// `citation_source_ratio_low at aggregate: ...` (aggregate numbers only).
-/// `threshold_bps` 0 explicitly disables the gate; pages without a parseable
-/// IR sidecar are skipped here because strict already fails them as unverified.
 pub fn strict_citation_source_ratio_gate(
   page_paths : Array[String],
   ir_jsons : Array[String],
@@ -2083,16 +1705,7 @@ pub fn strict_citation_source_ratio_gate(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Credential masking (log-safe diagnostics)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Mask a credential for log output: only the last four characters are kept.
-///
-/// Short secrets are fully hidden so the mask can never reconstruct them. This
-/// is defence in depth for explicit diagnostics; the normal paths never log a
-/// credential at all (the value only enters in-memory adapter configuration).
 pub fn mask_secret(secret : String) -> String {
   let n = secret.length()
   if n <= 4 {
@@ -2109,51 +1722,25 @@ pub fn mask_secret(secret : String) -> String {
   "***" + tail
 }
 
-// ===========================================================================
-// task-7 additive accessors: pricing / config trust / environment diagnosis
-//
-// The cli may only import api:session + api:spi, and it must not re-implement
-// business rules. These thin functions expose the pure app:usecases helpers
-// (price-table semantics, repository-config trust classification, environment
-// diagnosis) and two additive option mutators. Nothing here performs I/O, reads
-// the environment or reads a clock.
-// ===========================================================================
-
-// ---------------------------------------------------------------------------
-// Repository-config trust scan (architecture §9.1)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Result of scanning the parsed keys of the repository \`.moonwiki.toml\`
-/// (re-exported from app:usecases@v1, task-7).
 pub type ConfigScan = @usecases.ConfigScan
 
 ///|
-/// Classify every parsed repository-config key: safe preferences are honoured,
-/// forbidden / unknown keys are dropped with a warning. The cli parses the TOML
-/// and injects the flat list of dotted keys; it never passes a value of a
-/// forbidden key.
 pub fn scan_repo_config_keys(keys : Array[String]) -> ConfigScan {
   @usecases.scan_repo_config_keys(keys)
 }
 
 ///|
-/// Trust-domain classification of one dotted repository-config key: returns a
-/// primitive kind spelling \`"safe"\` / \`"narrow"\` / \`"forbidden"\` /
-/// \`"unknown"\`. The cli uses it to refuse setting a forbidden/unknown key.
 pub fn config_key_kind(key : String) -> String {
   @usecases.classify_config_key(key).kind
 }
 
 ///|
-/// Actionable reason for the classification of one repository-config key.
 pub fn config_key_reason(key : String) -> String {
   @usecases.classify_config_key(key).reason
 }
 
 ///|
-/// Validate the value domain of one whitelisted repository-config key. The cli
-/// passes the primitive spelling (array items comma-joined).
 pub fn validate_config_value(
   key : String,
   value : String,
@@ -2162,8 +1749,6 @@ pub fn validate_config_value(
 }
 
 ///|
-/// Clamp repository-supplied inventory limits to the built-in safety envelope.
-/// Returns \`(max_files, max_bytes, warnings)\`.
 pub fn narrow_inventory_limits(
   requested_files : Int32,
   requested_bytes : Int64,
@@ -2175,21 +1760,13 @@ pub fn narrow_inventory_limits(
   )
 }
 
-// ---------------------------------------------------------------------------
-// User-maintained price table (product-spec §6.5 / §10.2)
-// ---------------------------------------------------------------------------
-
 ///|
-/// One model price row in integer micro-USD per million tokens (re-exported from
-/// app:usecases@v1, task-7).
 pub type ModelPrice = @usecases.ModelPrice
 
 ///|
-/// A user-maintained price table (re-exported from app:usecases@v1, task-7).
 pub type PricingTable = @usecases.PricingTable
 
 ///|
-/// Build one validated price row (micro-USD per million tokens).
 pub fn make_model_price(
   model : String,
   input_micro_usd_per_million : Int64,
@@ -2201,7 +1778,6 @@ pub fn make_model_price(
 }
 
 ///|
-/// Build a price table from validated rows plus provenance strings.
 pub fn make_pricing_table(
   source : String,
   updated_at : String,
@@ -2211,83 +1787,54 @@ pub fn make_pricing_table(
 }
 
 ///|
-/// Exact-model price lookup (\`None\` for an empty/absent model: no implicit
-/// default model).
 pub fn pricing_find(table : PricingTable, model : String) -> ModelPrice? {
   @usecases.pricing_find(table, model)
 }
 
 ///|
-/// Conservative per-1k USD price for the budget DTO (see the app:usecases
-/// pricing module: the ceiling of input/output is used because the frozen
-/// generate DTO carries one price).
 pub fn pricing_price_per_1k(table : PricingTable, model : String) -> Double? {
   @usecases.pricing_price_per_1k(table, model)
 }
 
 ///|
-/// Model ids in table order.
 pub fn pricing_model_names(table : PricingTable) -> Array[String] {
   @usecases.pricing_model_names(table)
 }
 
 ///|
-/// One-line log-safe provenance: source path, update time and model ids.
 pub fn pricing_provenance(table : PricingTable) -> String {
   @usecases.pricing_provenance(table)
 }
 
 ///|
-/// Parse a decimal USD amount into micro-USD (exact, <= 6 decimals).
 pub fn parse_usd_micros(text : String) -> Result[Int64, String] {
   @usecases.parse_usd_micros(text)
 }
 
 ///|
-/// Render micro-USD per million as a decimal USD string.
 pub fn format_micro_usd(micros : Int64) -> String {
   @usecases.format_micro_usd(micros)
 }
 
 ///|
-/// Convert micro-USD per million tokens into USD per thousand tokens.
 pub fn price_per_1k_of_micro_usd_per_million(
   micro_usd_per_million : Int64,
 ) -> Double {
   @usecases.price_per_1k_of_micro_usd_per_million(micro_usd_per_million)
 }
 
-// ---------------------------------------------------------------------------
-// Environment diagnosis (mw doctor)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Primitive environment facts for \`mw doctor\` (re-exported from
-/// app:usecases@v1, task-7).
 pub type DiagnosticInput = @usecases.DiagnosticInput
 
 ///|
-/// Deterministic environment diagnosis result (re-exported, task-7).
 pub type DiagnosticReport = @usecases.DiagnosticReport
 
 ///|
-/// Evaluate the environment diagnosis. Pure: the cli collects the primitive
-/// facts (including only credential env-var NAMES, never values).
 pub fn diagnose_environment(input : DiagnosticInput) -> DiagnosticReport {
   @usecases.diagnose_environment(input)
 }
 
-// ---------------------------------------------------------------------------
-// Budget + pricing mutator (the --max-cost wiring point)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Apply both hard budget caps and the user price table to the generate
-/// options in one step (task-7). \`max_tokens == 0\` / \`max_cost_cents == 0\`
-/// mean "no cap" (frozen \`app:runner@v1 BudgetCaps\` semantics).
-///
-/// The price comes from the user-maintained table (never from the repository
-/// config); a zero price keeps cost estimates deterministic at zero.
 pub fn with_cost_budget(
   options : GenerateOptions,
   max_tokens : Int64,
@@ -2301,32 +1848,18 @@ pub fn with_cost_budget(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Task-5: incremental update re-exports + page content digest
-// ---------------------------------------------------------------------------
-
 ///|
-/// Inputs for the incremental update use case (additive task-5).
 pub type IncrementalUpdateOptions = @usecases.IncrementalUpdateOptions
 
 ///|
-/// Result of an incremental update (additive task-5).
 pub type IncrementalUpdateReport = @usecases.IncrementalUpdateReport
 
 ///|
-/// Deterministic content digest of one published page body.
-///
-/// This is exactly the digest `.moonwiki/state.json` records as
-/// `last_generated_hash` / `observed_hash`, exposed so the cli entry (which
-/// must not import platform/local) can detect manual page edits:
-/// `disk digest != last_generated_hash`.
 pub fn page_content_digest(markdown : String) -> String {
   @local.content_digest(markdown)
 }
 
 ///|
-/// Build incremental-update options for a fresh workspace (no usable state): the
-/// next run is a full rebuild, every planned page is new.
 pub fn fresh_incremental_update_options(
   base : @usecases.GenerateOptions,
   force : Bool,
@@ -2335,8 +1868,6 @@ pub fn fresh_incremental_update_options(
 }
 
 ///|
-/// The contract `report.json` blob of an incremental update (None only if the
-/// use case produced no rendered report, which a real run never does).
 pub fn incremental_report_json(report : IncrementalUpdateReport) -> String? {
   match report.report {
     Some(rendered) => Some(rendered.to_json())
@@ -2345,8 +1876,6 @@ pub fn incremental_report_json(report : IncrementalUpdateReport) -> String? {
 }
 
 ///|
-/// The incremental update `report.json` blob with the additive
-/// `legacy_layout_detected` flag applied (ADR-016).
 pub fn incremental_report_json_with_legacy_layout(
   report : IncrementalUpdateReport,
   detected : Bool,
@@ -2359,11 +1888,6 @@ pub fn incremental_report_json_with_legacy_layout(
 }
 
 ///|
-/// Citation hrefs for one page resolved under a persisted citation policy
-/// (ADR-016). Used by `mw validate` to build the link allowlist from the
-/// recorded policy instead of guessing: relative uses the recorded
-/// `output_dir_depth` + page depth, remote uses the recorded base + commit,
-/// none yields no hrefs.
 pub fn citation_hrefs_for_policy(
   evidence : Array[@model.Evidence],
   policy : WorkspaceCitationPolicy,

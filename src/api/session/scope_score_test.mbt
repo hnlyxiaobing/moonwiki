@@ -1,6 +1,3 @@
-// Blackbox L0 test that scope.json.scores carries six-factor planner scores
-// instead of the historical page-kind proxy (ADR-052, product-spec §5.6).
-
 ///|
 fn ss_legacy_proxy(kind : @plan.PageKind) -> Int32 {
   match kind {

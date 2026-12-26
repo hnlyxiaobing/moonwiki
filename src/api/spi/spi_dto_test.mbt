@@ -1,9 +1,4 @@
-// Blackbox L0 tests for the api:spi public DTO surface and contract
-// validations (contract: api:spi@v1). No IO, deterministic, offline.
-
 ///|
-/// Unwrap a `Result` or fail the test with the error's message. Shared by every
-/// test file in this package (same package namespace).
 fn[T] must(r : Result[T, @spi.SpiError], ctx : String) -> T {
   match r {
     Ok(v) => v
@@ -75,10 +70,6 @@ fn make_local_source() -> @spi.Source {
   must(@spi.Source::make_local("/tmp/repo", ""), "local source")
 }
 
-// ---------------------------------------------------------------------------
-// Source
-// ---------------------------------------------------------------------------
-
 ///|
 test "Source rejects empty url" {
   match @spi.Source::make_git("", None, None, None, "") {
@@ -99,9 +90,6 @@ test "Source rejects userinfo in url authority" {
 
 ///|
 test "Source rejects scheme-less userinfo before the host" {
-  // For scheme-less urls the authority runs to the first '/' (or '?'/'#');
-  // a ':' before the host stays inside the authority, so any '@' before the
-  // path is userinfo and must be rejected.
   match @spi.Source::make_git("user@host/repo", None, None, None, "") {
     Err(InvalidSource(_)) =>
       assert_true(true, msg="scheme-less userinfo rejected")
@@ -111,8 +99,6 @@ test "Source rejects scheme-less userinfo before the host" {
 
 ///|
 test "Source rejects scheme-less userinfo with a colon before the at sign" {
-  // `user:secret@host/repo`: the colon precedes '@' but both lie before the
-  // first '/', so the authority still contains '@' and must be rejected.
   match @spi.Source::make_git("user:secret@host/repo", None, None, None, "") {
     Err(InvalidSource(m)) =>
       assert_true(m.contains("userinfo"), msg="mentions userinfo")
@@ -122,8 +108,6 @@ test "Source rejects scheme-less userinfo with a colon before the at sign" {
 
 ///|
 test "Source accepts a scheme-less url without userinfo" {
-  // Regression guard: fixing the colon-in-authority scan must not over-reject
-  // legitimate scheme-less host/path urls.
   let s = must(
     @spi.Source::make_git("github.com/x/y.git", None, None, None, ""),
     "scheme-less source",
@@ -189,10 +173,6 @@ test "Source accepts a valid subdir" {
   )
   assert_true(s.subdir() == "pkg", msg="subdir stored")
 }
-
-// ---------------------------------------------------------------------------
-// InventoryPolicy / SnapshotHandle / RunEvent / Message / Usage
-// ---------------------------------------------------------------------------
 
 ///|
 test "InventoryPolicy rejects negative caps" {
@@ -273,10 +253,6 @@ test "role and finish reason to_string" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// ModelRequest / ModelResponse
-// ---------------------------------------------------------------------------
-
 ///|
 test "ModelRequest validates request_id / model / messages" {
   match
@@ -342,10 +318,6 @@ test "ModelResponse carries usage and finish reason" {
   assert_true(resp.usage().total_tokens() == 3, msg="usage present")
   assert_true(!resp.usage_estimated(), msg="not estimated")
 }
-
-// ---------------------------------------------------------------------------
-// Embedding DTOs
-// ---------------------------------------------------------------------------
 
 ///|
 test "EmbeddingItem trims and rejects empty" {
@@ -433,10 +405,6 @@ test "EmbeddingResponse rejects inconsistent known dimensions and empty ids" {
     _ => assert_true(false, msg="expected InvalidArgument")
   }
 }
-
-// ---------------------------------------------------------------------------
-// SpiError message coverage + ManifestStream negative limit
-// ---------------------------------------------------------------------------
 
 ///|
 test "SpiError::message covers every variant with a non-empty string" {

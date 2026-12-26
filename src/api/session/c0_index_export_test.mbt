@@ -1,10 +1,3 @@
-// Blackbox L0 tests for ADR-019 C0 / G-HANDOFF at the session boundary:
-//   * export_index normalises an empty FakeGit language to `text`;
-//   * empty eligible files are recorded as explicit `empty-text` skips with
-//     counts in IndexExport + manifest.json (partial stays truthful);
-//   * export_index applies the same inventory policy as rebuild_index /
-//     generate (user includes/excludes narrowing is no longer dropped).
-
 ///|
 fn c0_session_file(path : String, content : String) -> @spi.FakeFile {
   @spi.FakeFile::{ path, content: @encoding/utf8.encode(content).to_array(), }
@@ -60,7 +53,6 @@ test "C0 export_index marks empty FakeGit language as text and counts skips" {
   assert_eq(exported.skipped_reasons.length(), 1)
   assert_eq(exported.skipped_reasons[0].0, "empty-text")
   assert_eq(exported.skipped_reasons[0].1, 1)
-  // The `.txt` file produced a valid chunk with deterministic `text` language.
   let mut found_txt = false
   for line in exported.chunks_jsonl.split("\n") {
     let text = line.to_owned()
@@ -84,7 +76,6 @@ test "C0 export_index marks empty FakeGit language as text and counts skips" {
     ),
     msg="manifest records explicit skip counts: " + exported.manifest_json,
   )
-  // rebuild_index and export_index agree on counts and skip categories.
   assert_eq(index_report.chunk_count, exported.chunk_count)
   assert_eq(index_report.files_indexed, exported.files_indexed)
   assert_eq(index_report.files_eligible, exported.files_eligible)

@@ -1,5 +1,3 @@
-// Blackbox L0 tests for FakeGitAccess (contract: api:spi@v1 §5.4). Offline.
-
 ///|
 fn bytes_of(s : String) -> Array[Byte] {
   @encoding/utf8.encode(s).to_array()
@@ -42,7 +40,6 @@ test "default fixture materializes three sorted entries" {
   let stream = must(g.manifest(handle), "manifest")
   let paths = collect_manifest(stream)
   assert_true(paths.length() == 3, msg="three entries")
-  // code-unit sorted: README.md (R=82) < docs/b.md (d=100) < src/a.mbt (s=115)
   assert_true(paths[0] == "README.md", msg="first")
   assert_true(paths[1] == "docs/b.md", msg="second")
   assert_true(paths[2] == "src/a.mbt", msg="third")

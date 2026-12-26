@@ -1,6 +1,3 @@
-// Whitebox L0 tests for ADR-043 reasoning effort resolution, cache identity
-// separation and worker IPC additive reasoning fields. No network calls.
-
 ///|
 fn rt_test_settings(kind : ProviderKind, model : String) -> ProviderSettings {
   ProviderSettings::make(
@@ -187,7 +184,6 @@ test "worker config roundtrips reasoning_effort and validates closed set" {
     Ok(decoded) => assert_eq(decoded.reasoning_effort, Some("medium"))
     Err(e) => abort("expected config decode ok: " + e)
   }
-  // Legacy payload without reasoning_effort decodes to None.
   let fresh_map = fn() {
     match encode_worker_config(cfg) {
       Json::Object(m) => m
@@ -222,14 +218,12 @@ test "worker config roundtrips reasoning_effort and validates closed set" {
 ///|
 test "worker response roundtrips reasoning_tokens and guards bounds and types" {
   let response = rt_test_response(4096)
-  // Omitted by default: byte-identical legacy payload shape.
   let plain = encode_worker_response(Ok(response))
   assert_true(!plain.contains("reasoning_tokens"))
   match decode_worker_response(plain) {
     Ok((Ok(_), None, None)) => ()
     _ => abort("plain worker response must decode with None reasoning")
   }
-  // Present and valid (direct labeled arg and optional forwarding).
   let with_rt = encode_worker_response(Ok(response), reasoning_tokens=3773)
   assert_true(with_rt.contains("\"reasoning_tokens\":3773"))
   match decode_worker_response(with_rt) {
@@ -242,12 +236,10 @@ test "worker response roundtrips reasoning_tokens and guards bounds and types" {
     Ok((Ok(_), Some(12), None)) => ()
     _ => abort("forwarded optional reasoning_tokens must roundtrip")
   }
-  // Out-of-range values (> output_tokens or negative) never cross the wire on encode.
   let too_large = encode_worker_response(Ok(response), reasoning_tokens=4097)
   assert_true(!too_large.contains("reasoning_tokens"))
   let negative = encode_worker_response(Ok(response), reasoning_tokens=-1)
   assert_true(!negative.contains("reasoning_tokens"))
-  // Forged inbound payloads: > output_tokens becomes None; negative and wrong type are rejected.
   let forged_bound = "{\"status\":\"ok\",\"text\":\"x\",\"finish_reason\":\"stop\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20,\"total_tokens\":30},\"reasoning_tokens\":21}"
   match decode_worker_response(forged_bound) {
     Ok((Ok(_), None, None)) => ()
@@ -263,7 +255,6 @@ test "worker response roundtrips reasoning_tokens and guards bounds and types" {
     Err(_) => ()
     Ok(_) => abort("non-integer reasoning_tokens must be rejected")
   }
-  // Error responses never carry reasoning_tokens even if supplied.
   let err_json = encode_worker_response(
     Err(@spi.SpiError::Provider("retryable_rate_limit|429|0|rl")),
     reasoning_tokens=10,

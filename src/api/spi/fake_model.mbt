@@ -1,24 +1,4 @@
 ///|
-/// Offline `ModelProvider` test doubles (architecture §5.4 / L0 offline). No
-/// real model API is ever called; responses come from an in-memory script.
-///
-/// `RecordingModelProvider` returns a queued script of responses one per call
-/// and records every request it receives; an exhausted script is an explicit
-/// `ScriptExhausted` error, never a fabricated empty success.
-/// `ReplayModelProvider` matches an incoming request by `request_id` first,
-/// then by the normalized `fingerprint()`, returning the stored response exactly
-/// once; a miss is `ReplayMiss` and a second play of the same entry is
-/// `ReplayConsumed`. Both check the cancellation token before doing any work.
-///
-/// As with `FakeGitAccess`, each operation is an inherent `pub fn` (direct
-/// callable from external tests) plus a delegating `pub impl ModelProvider`.
-
-// ---------------------------------------------------------------------------
-// RecordingModelProvider
-// ---------------------------------------------------------------------------
-
-///|
-/// A scripted, recording `ModelProvider`.
 pub struct RecordingModelProvider {
   caps : ModelCapabilities
   scripted : Array[ModelResponse]
@@ -27,7 +7,6 @@ pub struct RecordingModelProvider {
 }
 
 ///|
-/// Build a provider with declared capabilities and a script of responses.
 pub fn RecordingModelProvider::make(
   caps : ModelCapabilities,
   scripted : Array[ModelResponse],
@@ -36,7 +15,6 @@ pub fn RecordingModelProvider::make(
 }
 
 ///|
-/// Number of requests recorded so far (all calls, including cancelled/exhausted).
 pub fn RecordingModelProvider::recorded_count(
   self : RecordingModelProvider,
 ) -> Int32 {
@@ -44,7 +22,6 @@ pub fn RecordingModelProvider::recorded_count(
 }
 
 ///|
-/// Read-only view of recorded requests, in call order.
 pub fn RecordingModelProvider::recorded_requests(
   self : RecordingModelProvider,
 ) -> ArrayView[ModelRequest] {
@@ -52,7 +29,6 @@ pub fn RecordingModelProvider::recorded_requests(
 }
 
 ///|
-/// Number of scripted responses not yet returned.
 pub fn RecordingModelProvider::scripted_remaining(
   self : RecordingModelProvider,
 ) -> Int32 {
@@ -105,12 +81,7 @@ pub impl ModelProvider for RecordingModelProvider with fn[T : CancellationToken]
   RecordingModelProvider::complete(self, request, cancel)
 }
 
-// ---------------------------------------------------------------------------
-// ReplayModelProvider
-// ---------------------------------------------------------------------------
-
 ///|
-/// A request-keyed replay `ModelProvider`.
 pub struct ReplayModelProvider {
   caps : ModelCapabilities
   keys : Array[String]
@@ -119,7 +90,6 @@ pub struct ReplayModelProvider {
 }
 
 ///|
-/// Build an empty replay with declared capabilities.
 pub fn ReplayModelProvider::make(
   caps : ModelCapabilities,
 ) -> ReplayModelProvider {
@@ -127,9 +97,6 @@ pub fn ReplayModelProvider::make(
 }
 
 ///|
-/// Register a response under `key` (typically a `request_id` or a
-/// `ModelRequest::fingerprint()`). Adding under an already-present key appends a
-/// second entry; the first match wins on replay.
 pub fn ReplayModelProvider::add(
   self : ReplayModelProvider,
   key : String,
@@ -141,7 +108,6 @@ pub fn ReplayModelProvider::add(
 }
 
 ///|
-/// Number of registered entries.
 pub fn ReplayModelProvider::entry_count(self : ReplayModelProvider) -> Int32 {
   self.keys.length()
 }

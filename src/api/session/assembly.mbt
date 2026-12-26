@@ -1,17 +1,4 @@
-// Default assembly (api:session@v1): wire platform:git + platform:local + the
-// spi fakes into a concrete Session.
-//
-// This is the single default assembly root (architecture §4.3). The default
-// model / embedding providers are the offline spi fakes: they surface
-// `ScriptExhausted` if a real model call is attempted without a scripted
-// response, so a default Session runs `dry_run` generation and all
-// zero-model operations (validate / search) without any network. Real provider
-// adapters land in M2; a caller can always `Session::open` with custom
-// providers instead.
-
 ///|
-/// The concrete default Session type: platform:git `GitCliAccess` + the offline
-/// spi fakes. Exported so downstream code (cli, eval) can name it.
 pub type DefaultSession = Session[
   @git.GitCliAccess,
   @spi.RecordingModelProvider,
@@ -39,10 +26,6 @@ fn default_emb_caps() -> @spi.EmbeddingCapabilities {
 }
 
 ///|
-/// Open the default Session (platform:git + spi fakes). The model / provider /
-/// language are recorded in `SessionConfig` for downstream use; the default
-/// model and embedding are offline fakes, so generation requires either
-/// `dry_run` or a custom provider injected via `Session::open`.
 pub fn Session::open_default(
   model_name : String,
   provider : String,
@@ -61,17 +44,10 @@ pub fn Session::open_default(
 }
 
 ///|
-/// Build a safe local `Source` at the assembly boundary: validate `subdir` with
-/// platform:local's path normalizer (defense in depth, alongside spi's own
-/// `RepoPath` check) before handing it to `spi.Source::make_local`. This is the
-/// wiring point that connects platform:local onto the spi Source port.
 pub fn make_local_source(
   workspace_root : String,
   subdir : String,
 ) -> Result[@spi.Source, SessionError] {
-  // An empty subdir means "the whole repository" and is valid for
-  // spi.Source::make_local; platform:local's normalizer targets output paths
-  // and rejects empty, so only validate a non-empty subdir (defense in depth).
   let norm = if subdir.length() == 0 {
     ""
   } else {

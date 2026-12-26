@@ -1,5 +1,3 @@
-// Blackbox L0 tests for the M4 entry-zone accessors (api:session@v2 additive).
-
 ///|
 test "with_package_filters composes force include/exclude onto each scope" {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
@@ -10,7 +8,6 @@ test "with_package_filters composes force include/exclude onto each scope" {
   let base = @session.GenerateOptions::default(
     "run-filters", source, policy, "m", "p", "en", "1970-01-01T00:00:00Z",
   )
-  // Auto + filters -> Filtered([], includes, excludes).
   let auto = @session.with_package_filters(base, ["apps/web"], ["pkg-old"])
   match auto.scope {
     @plan.ScopePolicy::Filtered(b, inc, exc) => {
@@ -20,7 +17,6 @@ test "with_package_filters composes force include/exclude onto each scope" {
     }
     _ => abort("expected Filtered")
   }
-  // IncludeList keeps its base.
   let included = match @session.with_scope(base, "packages:packages/**") {
     Ok(o) => o
     Err(e) => abort("scope: " + e.message())
@@ -36,7 +32,6 @@ test "with_package_filters composes force include/exclude onto each scope" {
     }
     _ => abort("expected Filtered from IncludeList")
   }
-  // No filters is a no-op.
   let same = @session.with_package_filters(base, [], [])
   match same.scope {
     @plan.ScopePolicy::Auto => ()
@@ -102,9 +97,6 @@ test "scope all requires the explicit allow-large-repo opt in" {
 
 ///|
 test "repository-limit errors classify as exit code 4 candidates" {
-  // Drive the real inventory pipeline into its file-count limit; the wrapped
-  // error must be recognised as a repo-limit rejection. The error constructors
-  // are read-only outside core, so this goes through the public pipeline.
   let (session, _) = fake_session()
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
   let tight = must_spi(
@@ -123,7 +115,6 @@ test "repository-limit errors classify as exit code 4 candidates" {
     Err(other) => abort("expected a use-case error, got " + other.kind())
     Ok(_) => abort("a one-file repo limit must reject the run")
   }
-  // A plain input error is not a repo limit (stays exit 2).
   assert_true(
     @session.usecase_error_is_repo_limit(
       @usecases.UseCaseError::InvalidInput("bad"),
@@ -163,7 +154,6 @@ test "coverage artifacts render deterministically from one report" {
     scope_json.contains("\"deep_packages\":"),
     msg="scope.json lists deep packages",
   )
-  // Byte-identical on a second render from the same report (no timestamps).
   let again = match @session.coverage_artifacts(opts, report) {
     Ok(a) => a
     Err(e) => abort("second render: " + e.message())
@@ -252,9 +242,6 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
     json.run_id == base.run_id && json.generated_at == base.generated_at,
     msg="other options preserved",
   )
-  // ADR-010 §B: Markdown is retired as an independent output protocol; the
-  // lexical parser still recognizes it for source/old-state compatibility, but
-  // the policy accessor rejects it before any model call or artifact write.
   match @session.with_output_format(base, "markdown") {
     Err(@session.SessionError::InvalidInput(msg)) => {
       assert_true(
@@ -269,9 +256,6 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
     Ok(_) => abort("markdown must be rejected as an output protocol")
     Err(other) => abort("expected InvalidInput, got " + other.kind())
   }
-  // Compatibility surface: the enum, parser and historical token stay readable
-  // so old state can still be recognized; the current token is the combined
-  // page-json + citation-render protocol.
   match @document.OutputFormat::parse("markdown") {
     Ok(@document.OutputFormat::Markdown) => ()
     Ok(_) => abort("lexical markdown parse must yield Markdown")
@@ -281,8 +265,6 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
     @session.OutputFormat::Markdown.protocol_version() == "markdown-fallback@1",
     msg="historical markdown token preserved for old-state recognition",
   )
-  // ADR-013/ADR-014: protocol includes structure@2; the previous combined token
-  // is historical.
   assert_true(
     @session.OutputFormat::PageJson.protocol_version() ==
     "page-json@1+citation-render@1+structure@2",
@@ -311,8 +293,6 @@ test "with_output_format accepts json, rejects markdown and unknown (ADR-010 §B
 
 ///|
 test "page_contract_errors exposes the additive architecture system-diagram code" {
-  // ADR-008 C2 / ADR-014: contract_missing_system_diagram is part of the
-  // page-contract family exposed by the additive session accessor.
   let ir_json = "{\"schema_version\":1,\"page_id\":\"architecture/demo\"," +
     "\"confidence\":\"high\",\"blocks\":[" +
     "{\"type\":\"heading\",\"level\":1,\"text\":\"Architecture\"}," +
@@ -403,11 +383,6 @@ test "ADR-017 citation gate code category and ratio parser" {
 
 ///|
 test "documentation signal page under tests is not also listed as excluded" {
-  // Regression: `tests/go.mod` (like etcd) is skipped by package recognition
-  // and therefore listed in `skipped_package_manifests`, while the Testing
-  // documentation signal creates a page whose package_root is `tests`. The
-  // scope manifest must keep selected and excluded disjoint instead of failing
-  // with "package both selected and excluded: tests".
   let files : Array[@spi.FakeFile] = [
     @spi.FakeFile::{
       path: "moon.mod.json",

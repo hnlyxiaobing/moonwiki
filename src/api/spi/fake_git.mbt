@@ -1,36 +1,10 @@
 ///|
-/// Offline test double for `GitAccess` (architecture §5.4 / L0 offline).
-///
-/// Materializes snapshots from a fixed template file set; each `prepare`
-/// produces a fresh snapshot id. `manifest` / `read` / `compare` / `churn`
-/// operate on prepared snapshots. There is no real filesystem, network, clock
-/// or randomness: identity strings and content hashes are deterministic.
-///
-/// Mutable state (the prepared-entry list and the id counter) is stored in
-/// array fields. MoonBit passes `self` by value, so a scalar `mut` field would
-/// be mutated on the copy and lost; array contents are shared references and
-/// persist across calls (verified by the package spike).
-///
-/// Each operation is exposed both as an inherent `pub fn` (so external tests
-/// and downstream packages can call `fake.prepare(...)` directly) and as a
-/// `pub impl` of `GitAccess` delegating to it (so the fake satisfies the
-/// `T : GitAccess` bound used by the api assembly).
-
-// ---------------------------------------------------------------------------
-// FakeFile / FakeGitEntry
-// ---------------------------------------------------------------------------
-
-///|
-/// A file in the fake template: a repository-relative path plus raw bytes.
-/// `pub(all)` so tests and downstream packages can build fixtures directly.
 pub(all) struct FakeFile {
   path : String
   content : Array[Byte]
 }
 
 ///|
-/// A prepared snapshot together with its backing bytes and optional outputs.
-/// Internal to the fake; never leaked through the trait surface.
 struct FakeGitEntry {
   id : String
   snapshot : @model.Snapshot
@@ -39,13 +13,7 @@ struct FakeGitEntry {
   churn : ChurnData?
 }
 
-// ---------------------------------------------------------------------------
-// FakeGitAccess
-// ---------------------------------------------------------------------------
-
 ///|
-/// An offline `GitAccess` double. Build one with `default` (a small fixture) or
-/// `make` (a custom file set plus optional compare / churn outputs).
 pub struct FakeGitAccess {
   template_files : Array[FakeFile]
   template_compare : ChangeCandidates?
@@ -55,8 +23,6 @@ pub struct FakeGitAccess {
 }
 
 ///|
-/// Default fixture: a README, a source file and a doc, with compare and churn
-/// outputs pre-populated so downstream callers can exercise every method.
 pub fn FakeGitAccess::default() -> Result[FakeGitAccess, SpiError] {
   let files = [
     FakeFile::{
@@ -80,7 +46,6 @@ pub fn FakeGitAccess::default() -> Result[FakeGitAccess, SpiError] {
 }
 
 ///|
-/// Build a fake from an explicit file set and optional compare / churn outputs.
 pub fn FakeGitAccess::make(
   files : Array[FakeFile],
   compare : ChangeCandidates?,
@@ -96,13 +61,11 @@ pub fn FakeGitAccess::make(
 }
 
 ///|
-/// Number of snapshots prepared so far (test observability).
 pub fn FakeGitAccess::entry_count(self : FakeGitAccess) -> Int32 {
   self.entries.length()
 }
 
 ///|
-/// The prepared snapshot at index `i` (test observability), or `None`.
 pub fn FakeGitAccess::snapshot_at(
   self : FakeGitAccess,
   i : Int32,
@@ -287,10 +250,6 @@ pub impl GitAccess for FakeGitAccess with fn churn(
   FakeGitAccess::churn(self, snapshot, _window)
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
 ///|
 fn find_entry(self : FakeGitAccess, id : String) -> FakeGitEntry? {
   let mut i = 0
@@ -363,8 +322,6 @@ fn fake_file_kind(path : String) -> @model.FileKind {
 
 ///|
 fn fake_language(path : String) -> String {
-  // Mirror platform/git manifest language_of so fake snapshots exercise the
-  // same symbol-graph language families and `text` fallback (ADR-019 C0).
   if path.has_suffix(".mbt") {
     "moonbit"
   } else if path.has_suffix(".md") || path.has_suffix(".markdown") {

@@ -1,23 +1,7 @@
-// L0 tests for the task-10 additive api surface: trusted assembly factories,
-// entry-zone accessors, Mermaid fence validation and BM25 index export.
-//
-// Offline only: every provider is constructed from trusted in-memory settings
-// (no network at construction time), every run uses the spi fakes, and the
-// environment variables used to exercise `--token-env` are set/unset inside the
-// tests. No clock, no DNS, no socket.
-
-// ---------------------------------------------------------------------------
-// Fixtures for the additive surface
-// ---------------------------------------------------------------------------
-
 ///|
 fn am_net(base_url : String) -> @session.NetworkSettings {
   @session.NetworkSettings::make(base_url)
 }
-
-// ---------------------------------------------------------------------------
-// ProviderKind parsing
-// ---------------------------------------------------------------------------
 
 ///|
 test "provider kind parse round-trips every supported spelling" {
@@ -40,10 +24,6 @@ test "provider kind parse round-trips every supported spelling" {
     Ok(_) => abort("unknown provider must be rejected")
   }
 }
-
-// ---------------------------------------------------------------------------
-// Model dispatcher assembly (no network at construction)
-// ---------------------------------------------------------------------------
 
 ///|
 test "model dispatcher builds the five providers from trusted settings" {
@@ -72,7 +52,6 @@ test "model dispatcher builds the five providers from trusted settings" {
     openai.capabilities().max_output_tokens == 0,
     msg="ADR-022: undeclared output capability is unknown (0), not a 2048 cap",
   )
-  // Anthropic allows an unauthenticated in-memory config (gateway scenario).
   match
     @session.ModelDispatcher::make(
       @session.ProviderSettings::make(
@@ -84,7 +63,6 @@ test "model dispatcher builds the five providers from trusted settings" {
     Ok(_) => ()
     Err(e) => abort("anthropic assembly: " + e.message())
   }
-  // Gemini and Azure require an in-memory key; construction must fail cleanly.
   match
     @session.ModelDispatcher::make(
       @session.ProviderSettings::make(
@@ -107,7 +85,6 @@ test "model dispatcher builds the five providers from trusted settings" {
     Ok(_) => abort("azure without a key must be rejected")
     Err(e) => assert_true(e.kind() == "InvalidInput", msg=e.kind())
   }
-  // Ollama is local: no key required.
   match
     @session.ModelDispatcher::make(
       @session.ProviderSettings::make(
@@ -153,7 +130,6 @@ test "credential env is read at the assembly boundary and never rendered" {
     msg="describe must not echo a credential prefix",
   )
   @env.unset_env_var(token_env)
-  // An explicitly requested but missing variable is a configuration error.
   match
     @session.ModelDispatcher::make(
       @session.ProviderSettings::make(
@@ -219,7 +195,6 @@ test "git access selects offline local / system-remote wiring" {
     Ok(_) => ()
     Err(e) => abort("remote git access: " + e.message())
   }
-  // A configured credential env is read at assembly; a missing one is an error.
   let token_env = "MOONWIKI_TEST_GIT_TOKEN"
   @env.set_env_var(token_env, "ghp_test_token_1234")
   match
@@ -243,10 +218,6 @@ test "git access selects offline local / system-remote wiring" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// SessionConfig additive extension
-// ---------------------------------------------------------------------------
-
 ///|
 test "session config keeps the 3-arg default and records trusted network additively" {
   let base = @session.SessionConfig::make("model-x", "openai-compatible", "en")
@@ -265,15 +236,10 @@ test "session config keeps the 3-arg default and records trusted network additiv
     extended.token_env == Some("MOONWIKI_API_KEY"),
     msg="token env NAME recorded (never a value)",
   )
-  // The default assembly still opens with the unchanged 3-arg form.
   let session = @session.Session::open_default("m", "p", "en")
   assert_true(session.config().base_url == None, msg="open_default is offline")
   session.close()
 }
-
-// ---------------------------------------------------------------------------
-// Mermaid fences + credential masking
-// ---------------------------------------------------------------------------
 
 ///|
 test "mermaid fence validation accepts supported diagrams only" {
@@ -312,10 +278,6 @@ test "mask_secret keeps only the last four characters" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Option mutators
-// ---------------------------------------------------------------------------
-
 ///|
 test "with_scope / with_source_links convert primitives and reject bad input" {
   let source = must_spi(@spi.Source::make_local("/tmp/repo", ""), "source")
@@ -351,10 +313,6 @@ test "with_scope / with_source_links convert primitives and reject bad input" {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Report accessors + artifact data
-// ---------------------------------------------------------------------------
-
 ///|
 test "generate report exposes plan order and the contract report.json blob" {
   let (session, model) = fake_session()
@@ -388,10 +346,6 @@ test "generate report exposes plan order and the contract report.json blob" {
   session.close()
 }
 
-// ---------------------------------------------------------------------------
-// BM25 index export
-// ---------------------------------------------------------------------------
-
 ///|
 test "export_index materializes complete BM25 chunk records and manifest" {
   let (session, _model) = fake_session()
@@ -401,7 +355,6 @@ test "export_index materializes complete BM25 chunk records and manifest" {
   assert_true(exported.chunk_count > 0, msg="chunks exported")
   assert_true(exported.files_eligible > 0, msg="eligible files counted")
   assert_true(!exported.partial, msg="clean fake snapshot is complete")
-  // Every product-spec 8.4 field is present on every line.
   let mut lines = 0
   for raw in exported.chunks_jsonl.split("\n") {
     let line = raw.trim().to_owned()
@@ -440,9 +393,6 @@ test "export_index materializes complete BM25 chunk records and manifest" {
 }
 
 ///|
-/// ADR-020: the export carries the prebuilt BM25 store files (deterministic,
-/// parseable back to the same chunk count) and records the additive
-/// `bm25_index` summary in `manifest.json`.
 test "export_index emits deterministic bm25 store files recorded in manifest" {
   let (session, _model) = fake_session()
   let first = must(
@@ -482,7 +432,6 @@ test "export_index emits deterministic bm25 store files recorded in manifest" {
     Err(e) => abort("exported bm25 files must parse: " + e.message())
   }
   assert_eq(parsed.length(), first.chunk_count)
-  // Both exports carry identical store bytes even with different run ids.
   assert_true(
     first.bm25_files[0].1 == second.bm25_files[0].1 &&
     first.bm25_files[1].1 == second.bm25_files[1].1 &&
@@ -492,9 +441,6 @@ test "export_index emits deterministic bm25 store files recorded in manifest" {
 }
 
 ///|
-/// Byte-level guard for the linear JSONL serializer: quotes, backslashes, C0
-/// control characters, CJK and non-BMP text must escape exactly as the
-/// previous `String`-concatenation implementation did.
 test "export_index escapes chunk text like the reference serializer" {
   let tricky = "q\" b\\ t\t c\u{1} nul\u{0} 中文😀"
   let files : Array[@spi.FakeFile] = [
@@ -514,8 +460,6 @@ test "export_index escapes chunk text like the reference serializer" {
   )
   session.close()
   assert_true(exported.chunk_count == 1, msg="one chunk for one file")
-  // Quote -> \", backslash -> \\, tab -> \u0009, 0x01 -> \u0001, NUL ->
-  // \u0000; CJK and the surrogate pair are copied verbatim.
   let expected = "\"text\":\"q\\\" b\\\\ t\\u0009 c\\u0001 nul\\u0000 中文😀\""
   let line = exported.chunks_jsonl.trim().to_owned()
   assert_true(line.contains(expected), msg="escaped text field: " + line)
@@ -525,14 +469,7 @@ test "export_index escapes chunk text like the reference serializer" {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Sleeper injection reaches the retry loop
-// ---------------------------------------------------------------------------
-
 ///|
-/// A model provider that fails the first attempt with a retryable provider
-/// failure and then succeeds; used to prove the facade passes the injected
-/// sleeper into the retry loop.
 struct AmRetryProbe {
   calls : Array[Int32]
 }
@@ -558,8 +495,6 @@ pub impl @spi.ModelProvider for AmRetryProbe with fn[T : @spi.CancellationToken]
   if self.calls[0] == 1 {
     Err(@spi.SpiError::Provider("retryable_rate_limit|429|0|slow down"))
   } else {
-    // A publishable page under ADR-010 must be PageJson; adapt the legacy
-    // body against the request evidence so the retried page validates.
     Ok(model_resp(lj_compat_body(request, "# Page\n\nbody")))
   }
 }

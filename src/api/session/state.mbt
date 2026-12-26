@@ -1,106 +1,33 @@
-// api/session: persisted workspace state schema v1 (architecture section 7.1).
-//
-// Split of responsibilities across the three layers (no duplicated rule owns the
-// same decision twice):
-//
-//   * platform/local/state_file.mbt -- the bounded/safe file read and the
-//     content digest; the atomic *write* is the durable publish transaction,
-//     which applies the state target LAST (architecture section 7.2).
-//   * this module -- the schema contract: v1 types, canonical (deterministic)
-//     JSON, strict decoding with explicit corruption/version diagnostics, the
-//     pure builder from a GenerateReport, and the session-level read entry.
-//   * app/runner/publish.mbt -- the pure policy: what a page disposition means,
-//     when a run may claim complete=true, and whether an existing state may be
-//     used or must be rebuilt explicitly.
-//
-// The file is a *committed* product artifact (product-spec section 5.2), so the
-// canonical form is deterministic: fixed key order (the same order architecture
-// section 7.1 lists), pages and deps sorted by id/path, LF only, no absolute
-// paths, no timestamps, no run ids, no tokens, no proxy/host/PID/lock/journal
-// data. Unknown JSON fields are ignored while decoding so a newer additive minor
-// stays readable; an unknown schema major is an explicit error, never a silent
-// rewrite.
-//
-// Digest note: the repository has no SHA-256 implementation; every hash recorded
-// here is the deterministic FNV-1a 64-bit content digest (16 lowercase hex) the
-// durable transaction and the artifact writers already use. The field names keep
-// the architecture's roles; the concrete algorithm is fixed by schema_version
-// and a future change requires a new major rather than a silent drift.
-
-// ---------------------------------------------------------------------------
-// Contract constants
-// ---------------------------------------------------------------------------
-
 ///|
-/// The workspace-relative location of the generation state file.
-///
-/// Kept as a literal on purpose: platform/local and app/runner pin the same
-/// cross-package contract independently (architecture section 7.1 /
-/// product-spec section 5.2), and the tests assert the three copies agree.
 pub let workspace_state_relative : String = ".moonwiki/state.json"
 
 ///|
-/// The only supported state schema major version.
 pub let workspace_state_schema_version : Int32 = 1
 
 ///|
-/// The page-generation protocol version recorded in state.
-///
-/// The PageIr schema (page-json@1) combined with the rendered-citation
-/// contract (citation-render@1) is the only publishable page protocol
-/// (ADR-010 §G); it is part of the generation-policy hash and every page
-/// fingerprint, so a protocol change invalidates the recorded provenance
-/// without touching the state schema major. Historical tokens
-/// (`page-json@1`, `markdown-fallback@1`) still decode so the CLI can gate
-/// upgrades explicitly, but no new state is ever written with them.
 pub let workspace_state_prompt_version : String = @document.OutputFormat::PageJson.protocol_version()
 
 ///|
-/// The index schema version recorded in state (product-spec section 8.4).
 pub let workspace_state_index_schema : Int32 = @usecases.page_index_schema_version
 
 ///|
-/// Maximum JSON container nesting accepted by the state reader.
-///
-/// The real document is shallow (root object -> pages object -> page object ->
-/// deps array -> dep object); the bound keeps adversarial input from exhausting
-/// the stack. It is enforced when a container is opened.
 const STATE_JSON_MAX_DEPTH : Int32 = 32
 
 ///|
-/// Maximum characters of one identity token (page id, commit, hash, path).
-///
-/// A real token is far shorter; the bound turns a corrupted or hostile file
-/// into an explicit diagnostic instead of unbounded memory use.
 const STATE_TOKEN_MAX_CHARS : Int32 = 1024
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 ///|
-/// Errors returned by the state decoder / builder.
-///
-/// Every expected failure is a Result; decoding never panics and never
-/// rewrites the file it could not understand.
 #derive(Eq, Debug)
 pub(all) enum WorkspaceStateError {
-  /// The bytes are not valid JSON (syntax, duplicate key, trailing text).
   InvalidJson(String)
-  /// The JSON object has no schema_version field.
   MissingSchemaVersion
-  /// The schema major is newer than this build understands.
   FutureSchemaVersion(Int32)
-  /// The schema major is not a known version (only 1 exists).
   InvalidSchemaVersion(Int32)
-  /// A field is missing, has the wrong type or violates a v1 invariant.
   InvalidField(String)
-  /// The bytes do not match the expected committed content digest.
   HashMismatch(String)
 }
 
 ///|
-/// Render a stable, human-readable diagnostic for a state error.
 pub fn WorkspaceStateError::message(self : WorkspaceStateError) -> String {
   match self {
     InvalidJson(detail) => "workspace state is not valid JSON: " + detail
@@ -120,7 +47,6 @@ pub fn WorkspaceStateError::message(self : WorkspaceStateError) -> String {
 }
 
 ///|
-/// Map one decode/validation error to the shared pure state-health vocabulary.
 pub fn workspace_state_error_health(
   error : WorkspaceStateError,
 ) -> @runner.StateHealth {
@@ -139,33 +65,18 @@ pub fn workspace_state_error_health(
 }
 
 ///|
-/// Map a state error to the session error surface with the explicit rebuild path.
-///
-/// A corrupt/unreadable state is a configuration error (product-spec section
-/// 6.4 exit code 2): the user must explicitly rebuild it; the tool never
-/// silently overwrites it. The pure decision table (and the wording) lives in
-/// app/runner so the cli, the api read entry and the adapter tests agree.
 pub fn workspace_state_error_to_session(
   error : WorkspaceStateError,
 ) -> SessionError {
   let reason = match
     @runner.plan_state_gate(workspace_state_error_health(error)) {
     @runner.RebuildRequired(reason) => reason
-    // Proceed is unreachable for an error; keep the mapping total and
-    // conservative (rebuild is always the safe path for unusable state).
     @runner.Proceed => "workspace state cannot be used"
   }
   InvalidInput(@runner.state_rebuild_guidance(reason))
 }
 
-// ---------------------------------------------------------------------------
-// Strict JSON reader (same technique as the page-IR reader in core/document)
-// ---------------------------------------------------------------------------
-
 ///|
-/// A parsed JSON value. Numbers keep their raw token so integer-only fields can
-/// reject fractions and exponents instead of silently truncating them. Object
-/// fields keep their insertion order; duplicate keys are rejected by the parser.
 priv enum StateJsonValue {
   JsonNull
   JsonBool(Bool)
@@ -176,7 +87,6 @@ priv enum StateJsonValue {
 }
 
 ///|
-/// The JSON type name used in diagnostics.
 fn state_json_kind(value : StateJsonValue) -> String {
   match value {
     JsonNull => "null"
@@ -189,14 +99,12 @@ fn state_json_kind(value : StateJsonValue) -> String {
 }
 
 ///|
-/// Cursor over the raw text (offsets are code-unit offsets).
 priv struct StateJsonParser {
   text : String
   mut pos : Int32
 }
 
 ///|
-/// The current code unit, or None at end of input.
 fn StateJsonParser::peek(self : StateJsonParser) -> Int32? {
   if self.pos < self.text.length() {
     Some(self.text.at(self.pos).to_int())
@@ -206,7 +114,6 @@ fn StateJsonParser::peek(self : StateJsonParser) -> Int32? {
 }
 
 ///|
-/// Format a syntax diagnostic with the current offset.
 fn StateJsonParser::syntax(
   self : StateJsonParser,
   detail : String,
@@ -215,7 +122,6 @@ fn StateJsonParser::syntax(
 }
 
 ///|
-/// Skip JSON whitespace.
 fn StateJsonParser::skip_whitespace(self : StateJsonParser) -> Unit {
   let mut running = true
   while running {
@@ -232,13 +138,11 @@ fn StateJsonParser::skip_whitespace(self : StateJsonParser) -> Unit {
 }
 
 ///|
-/// True when code is an ASCII decimal digit.
 fn state_is_digit(code : Int32) -> Bool {
   code >= 48 && code <= 57
 }
 
 ///|
-/// The value of one ASCII hex digit, or -1.
 fn state_hex_value(code : Int32) -> Int32 {
   if code >= 48 && code <= 57 {
     code - 48
@@ -252,7 +156,6 @@ fn state_hex_value(code : Int32) -> Int32 {
 }
 
 ///|
-/// Parse one JSON value at the cursor.
 fn StateJsonParser::parse_value(
   self : StateJsonParser,
   depth : Int32,
@@ -284,7 +187,6 @@ fn StateJsonParser::parse_value(
 }
 
 ///|
-/// Parse a JSON literal keyword and advance past it.
 fn StateJsonParser::parse_literal(
   self : StateJsonParser,
   word : String,
@@ -302,7 +204,6 @@ fn StateJsonParser::parse_literal(
 }
 
 ///|
-/// Parse a JSON number and keep its exact source token.
 fn StateJsonParser::parse_number(
   self : StateJsonParser,
 ) -> Result[StateJsonValue, WorkspaceStateError] {
@@ -370,7 +271,6 @@ fn StateJsonParser::parse_number(
 }
 
 ///|
-/// Parse a JSON string, decoding the standard escape sequences.
 fn StateJsonParser::parse_string(
   self : StateJsonParser,
 ) -> Result[String, WorkspaceStateError] {
@@ -407,7 +307,6 @@ fn StateJsonParser::parse_string(
 }
 
 ///|
-/// Decode one escape sequence; the cursor is just past the backslash.
 fn StateJsonParser::parse_escape(
   self : StateJsonParser,
 ) -> Result[String, WorkspaceStateError] {
@@ -441,7 +340,6 @@ fn StateJsonParser::parse_escape(
 }
 
 ///|
-/// Decode a unicode escape (including a surrogate pair) into one character.
 fn StateJsonParser::parse_unicode_escape(
   self : StateJsonParser,
 ) -> Result[String, WorkspaceStateError] {
@@ -480,7 +378,6 @@ fn StateJsonParser::parse_unicode_escape(
 }
 
 ///|
-/// Read exactly four hex digits as a UTF-16 code unit.
 fn StateJsonParser::parse_hex4(
   self : StateJsonParser,
 ) -> Result[Int32, WorkspaceStateError] {
@@ -504,7 +401,6 @@ fn StateJsonParser::parse_hex4(
 }
 
 ///|
-/// Parse a JSON array. depth counts the containers already open.
 fn StateJsonParser::parse_array(
   self : StateJsonParser,
   depth : Int32,
@@ -551,7 +447,6 @@ fn StateJsonParser::parse_array(
 }
 
 ///|
-/// Parse a JSON object, rejecting duplicate keys.
 fn StateJsonParser::parse_object(
   self : StateJsonParser,
   depth : Int32,
@@ -624,7 +519,6 @@ fn StateJsonParser::parse_object(
 }
 
 ///|
-/// Parse one complete JSON document; trailing non-whitespace input is rejected.
 fn state_parse_json(
   text : String,
 ) -> Result[StateJsonValue, WorkspaceStateError] {
@@ -641,29 +535,18 @@ fn state_parse_json(
   Ok(value)
 }
 
-// ---------------------------------------------------------------------------
-// Canonical JSON writer
-// ---------------------------------------------------------------------------
-
 ///|
-/// One lowercase hexadecimal digit for value in 0..=15.
 fn state_hex_digit(value : Int32) -> String {
   let digits = "0123456789abcdef"
   digits[value:value + 1].to_owned()
 }
 
 ///|
-/// Two lowercase hexadecimal digits for a byte in 0..=255.
 fn state_hex_byte(value : Int32) -> String {
   state_hex_digit(value / 16) + state_hex_digit(value % 16)
 }
 
 ///|
-/// JSON string body escaping (without the surrounding quotes).
-///
-/// The same RFC 8259 rule as the report/index writers: quote, reverse solidus,
-/// newline, carriage return, tab and the remaining C0 controls are escaped; all
-/// other characters are emitted as raw UTF-8 so the canonical bytes are stable.
 fn state_json_escape(text : String) -> String {
   let mut out = ""
   for c in text {
@@ -688,13 +571,11 @@ fn state_json_escape(text : String) -> String {
 }
 
 ///|
-/// A JSON string literal, including the surrounding quotes.
 fn state_json_string(text : String) -> String {
   "\"" + state_json_escape(text) + "\""
 }
 
 ///|
-/// A JSON string literal for an optional value; None becomes null.
 fn state_json_optional(value : String?) -> String {
   match value {
     Some(text) => state_json_string(text)
@@ -703,7 +584,6 @@ fn state_json_optional(value : String?) -> String {
 }
 
 ///|
-/// A JSON boolean literal.
 fn state_json_bool(value : Bool) -> String {
   if value {
     "true"
@@ -712,62 +592,27 @@ fn state_json_bool(value : Bool) -> String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Value types
-// ---------------------------------------------------------------------------
-
 ///|
-/// One declared dependency of a page: a repository-relative source path plus the
-/// content hash observed for it at generation time.
 pub(all) struct WorkspaceStateDependency {
-  /// Repository-relative path (forward slashes, no escape).
   path : String
-  /// Content hash the page was generated from.
   hash : String
 }
 
 ///|
-/// The recorded provenance of one page (architecture section 7.1).
-///
-/// The optional fields are genuinely absent for pages that were never
-/// generated: a failed or pending page has no published artifact, so it carries
-/// no last-generated hash, no observed hash and no summary hash. The hash
-/// fields are opaque deterministic digests (see the module note).
 pub(all) struct WorkspaceStatePage {
-  /// Stable page identity (plan package id, never a file path).
   page_id : String
-  /// What happened to the page in the run that produced this state.
   status : @runner.StatePageStatus
-  /// The snapshot commit the page's content was generated from, when known.
   source_commit : String?
-  /// Hash of the exact page content written last (manual-edit detection base).
   last_generated_hash : String?
-  /// Hash observed on disk when this state was published; equal to
-  /// last_generated_hash for a freshly published page.
   observed_hash : String?
-  /// Full page generation fingerprint recorded for cache/invalidation.
   generation_fingerprint : String?
-  /// Whether the next run must regenerate this page.
   pending_regeneration : Bool
-  /// Declared source dependencies, sorted by path.
   deps : Array[WorkspaceStateDependency]
-  /// Hash of the module summary this page was rendered from, when known.
   summary_hash : String?
-  /// ADR-027: compact body-length floor persisted when a compact output
-  /// budget lowered this page's completeness contract below the full kind
-  /// minimum. Absent for full-contract and older pages.
   compact_min_chars : Int32?
 }
 
 ///|
-/// The persisted citation-link policy of a generation run (ADR-016).
-///
-/// `mode` is the canonical CLI spelling (`relative` / `remote` / `none`);
-/// `output_dir_depth` is the `--out` depth used for relative prefixes;
-/// `remote_base` is a credential-free absolute http(s) URL without a trailing
-/// slash; `resolved_commit` is the snapshot commit (absent for local
-/// directories); `min_source_citation_ratio_bps` is the ADR-017 gate threshold.
-/// Unknown state fields stay ignored; this record is additive.
 #derive(Eq, Debug)
 pub(all) struct WorkspaceCitationPolicy {
   mode : String
@@ -778,12 +623,6 @@ pub(all) struct WorkspaceCitationPolicy {
 }
 
 ///|
-/// Build a validated citation policy record.
-///
-/// Rejects unknown modes, negative/absurd depths, out-of-range ratios,
-/// incomplete remote coordinates (`remote` requires both base and commit),
-/// and any base that carries userinfo, a query/fragment, a non-http(s) scheme
-/// or a trailing slash (the canonical form strips it).
 pub fn WorkspaceCitationPolicy::make(
   mode : String,
   output_dir_depth : Int32,
@@ -805,53 +644,24 @@ pub fn WorkspaceCitationPolicy::make(
 }
 
 ///|
-/// The persisted workspace state, schema version 1 (architecture section 7.1).
-///
-/// Canonical invariant (enforced by make and by the decoder): pages are sorted
-/// by page_id, dependency lists are sorted by path, and every string is a
-/// non-empty clean identifier. complete=false must never be interpreted as
-/// "every page comes from commit"; each page's status/source_commit is the fact.
 pub(all) struct WorkspaceState {
-  /// Schema major version (always 1 for this type).
   schema_version : Int32
-  /// The target/current commit of the run; None for a local-directory source.
   commit : String?
-  /// Additive ADR-015 reason for an absent commit (`local-directory-no-commit`
-  /// when the snapshot source is a local directory). `None` when a commit is
-  /// present, for legacy state files without the field, or when unknown.
   commit_reason : String?
-  /// The inventory snapshot identity the recorded pages were generated from.
   snapshot_id : String
-  /// The last commit at which a complete generation was published.
   last_complete_commit : String?
-  /// Whether every planned page was generated (see app/runner policy).
   complete : Bool
-  /// Deterministic hash of the plan this state was produced from.
   plan_hash : String
-  /// Deterministic hash of the generation policy identity.
   generation_policy_hash : String
-  /// Page-generation protocol version (page-json@1).
   prompt_version : String
-  /// Index schema version recorded with this generation.
   index_schema : Int32
-  /// Citation-link policy recorded by the run that wrote this state
-  /// (ADR-016). `None` for legacy state files written before the field existed.
   citation_policy : WorkspaceCitationPolicy?
-  /// ADR-033 Phase 3 additive generator mode (absent for legacy llm state).
   generator : String?
-  /// ADR-033 Phase 3 additive slot schema version (non-llm modes only).
   slot_schema_version : Int32?
-  /// Per-page provenance, sorted by page_id.
   pages : Array[WorkspaceStatePage]
 }
 
-// ---------------------------------------------------------------------------
-// Validation helpers
-// ---------------------------------------------------------------------------
-
 ///|
-/// Whether text is a clean non-empty identifier: no control characters and a
-/// bounded length.
 fn state_clean_token(text : String) -> Bool {
   if text.length() == 0 || text.length() > STATE_TOKEN_MAX_CHARS {
     return false
@@ -866,11 +676,6 @@ fn state_clean_token(text : String) -> Bool {
 }
 
 ///|
-/// Whether a page id is a safe plan identity (never an absolute/escaping path).
-///
-/// A page id is the planner's package identity (for example "src/app"), not a
-/// filesystem target, so it must simply not look like an absolute path or an
-/// escaping relative path and must not contain control characters.
 fn state_safe_page_id(page_id : String) -> Bool {
   if !state_clean_token(page_id) {
     return false
@@ -883,7 +688,6 @@ fn state_safe_page_id(page_id : String) -> Bool {
   if page_id.length() >= 2 && page_id.at(1).to_int() == 58 {
     let first = page_id.at(0).to_int()
     if (first >= 65 && first <= 90) || (first >= 97 && first <= 122) {
-      // "C:" / "c:" drive prefix.
       return false
     }
   }
@@ -896,7 +700,6 @@ fn state_safe_page_id(page_id : String) -> Bool {
 }
 
 ///|
-/// Validate a repository-relative dependency path and return its normalized form.
 fn state_checked_dep_path(path : String) -> Result[String, WorkspaceStateError] {
   if !state_clean_token(path) {
     return Err(
@@ -916,7 +719,6 @@ fn state_checked_dep_path(path : String) -> Result[String, WorkspaceStateError] 
 }
 
 ///|
-/// Validate one page entry and enforce the v1 per-page invariants.
 fn state_validate_page(
   page : WorkspaceStatePage,
 ) -> Result[Unit, WorkspaceStateError] {
@@ -1065,10 +867,6 @@ fn state_validate_page(
 }
 
 ///|
-/// Whether a string is a normalized, credential-free absolute http(s) base.
-///
-/// Credentials must never enter a URL, log or state artifact (architecture
-/// §9.2), so userinfo, query strings and fragments are rejected.
 fn state_valid_remote_base(base : String) -> Bool {
   if !state_clean_token(base) {
     return false
@@ -1116,7 +914,6 @@ fn state_valid_remote_base(base : String) -> Bool {
 }
 
 ///|
-/// Validate one citation policy record against the schema invariants.
 fn state_validate_citation_policy(
   policy : WorkspaceCitationPolicy,
 ) -> Result[Unit, WorkspaceStateError] {
@@ -1170,7 +967,6 @@ fn state_validate_citation_policy(
 }
 
 ///|
-/// Validate the whole state and normalize it to canonical order.
 pub fn WorkspaceState::make(
   schema_version : Int32,
   commit : String?,
@@ -1316,7 +1112,6 @@ pub fn WorkspaceState::make(
 }
 
 ///|
-/// JSON serialization of the additive citation policy (`null` when absent).
 fn state_citation_policy_json(policy : WorkspaceCitationPolicy?) -> String {
   match policy {
     None => "null"
@@ -1336,13 +1131,6 @@ fn state_citation_policy_json(policy : WorkspaceCitationPolicy?) -> String {
 }
 
 ///|
-/// Render the canonical JSON of one state (architecture section 7.1).
-///
-/// Key order is fixed and equal to the order the architecture lists; pages are
-/// sorted by page_id (already guaranteed by make/decode) and dependencies by
-/// path. The output is LF-only, has no trailing newline and contains no
-/// absolute paths, run ids or timestamps, so equal state always serializes to
-/// byte-equal artifacts.
 pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   let mut out = "{\"schema_version\":" + self.schema_version.to_string()
   out = out + ",\"commit\":" + state_json_optional(self.commit)
@@ -1360,8 +1148,6 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   out = out +
     ",\"citation_policy\":" +
     state_citation_policy_json(self.citation_policy)
-  // Additive ADR-015 member: explicit missing-commit reason (`null` when a
-  // commit is present or the reason is unknown); old state without it decodes.
   out = out + ",\"commit_reason\":" + state_json_optional(self.commit_reason)
   match self.generator {
     Some(value) => out = out + ",\"generator\":" + state_json_string(value)
@@ -1413,12 +1199,7 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   out
 }
 
-// ---------------------------------------------------------------------------
-// Strict decoder (schema validation with explicit diagnostics)
-// ---------------------------------------------------------------------------
-
 ///|
-/// Look up a field in a decoded JSON object.
 fn state_field(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1432,7 +1213,6 @@ fn state_field(
 }
 
 ///|
-/// Require a JSON object and return its fields.
 fn state_object_fields(
   value : StateJsonValue,
   path : String,
@@ -1449,7 +1229,6 @@ fn state_object_fields(
 }
 
 ///|
-/// Decode a required non-empty string field.
 fn state_required_string(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1480,7 +1259,6 @@ fn state_required_string(
 }
 
 ///|
-/// Decode an optional string field (absent or null both mean None).
 fn state_optional_string(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1512,7 +1290,6 @@ fn state_optional_string(
 }
 
 ///|
-/// Decode an optional positive integer field (absent or null mean None).
 fn state_optional_int(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1562,7 +1339,6 @@ fn state_optional_int(
 }
 
 ///|
-/// Decode a required boolean field.
 fn state_required_bool(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1588,7 +1364,6 @@ fn state_required_bool(
 }
 
 ///|
-/// Decode a required non-negative integer field.
 fn state_required_int(
   fields : Array[(String, StateJsonValue)],
   name : String,
@@ -1628,7 +1403,6 @@ fn state_required_int(
 }
 
 ///|
-/// Parse one raw JSON number token as a small non-negative Int32.
 fn state_parse_int(token : String) -> Int32? {
   if token.length() == 0 || token.length() > 9 {
     return None
@@ -1648,7 +1422,6 @@ fn state_parse_int(token : String) -> Int32? {
 }
 
 ///|
-/// Decode one dependency object.
 fn state_decode_dep(
   value : StateJsonValue,
   path : String,
@@ -1673,7 +1446,6 @@ fn state_decode_dep(
 }
 
 ///|
-/// Decode the deps array of one page.
 fn state_decode_deps(
   fields : Array[(String, StateJsonValue)],
   path : String,
@@ -1708,7 +1480,6 @@ fn state_decode_deps(
 }
 
 ///|
-/// Decode one page entry (unknown fields are ignored for additive tolerance).
 fn state_decode_page(
   page_id : String,
   value : StateJsonValue,
@@ -1796,7 +1567,6 @@ fn state_decode_page(
 }
 
 ///|
-/// Decode the additive `citation_policy` field (absent/null -> Ok(None)).
 fn state_decode_citation_policy(
   fields : Array[(String, StateJsonValue)],
 ) -> Result[WorkspaceCitationPolicy?, WorkspaceStateError] {
@@ -1876,7 +1646,6 @@ fn state_decode_citation_policy(
 }
 
 ///|
-/// Decode the pages object.
 fn state_decode_pages(
   fields : Array[(String, StateJsonValue)],
 ) -> Result[Array[WorkspaceStatePage], WorkspaceStateError] {
@@ -1909,12 +1678,6 @@ fn state_decode_pages(
 }
 
 ///|
-/// Decode the root state object into schema-v1 value types.
-///
-/// Unknown fields are ignored (additive minor evolution); a missing
-/// schema_version, an unknown/future major and every violated v1 invariant are
-/// explicit errors. Optional fields may be absent; the writer always emits them
-/// (as null) so the canonical form is unambiguous.
 fn state_decode_root(
   value : StateJsonValue,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
@@ -2034,11 +1797,6 @@ fn state_decode_root(
 }
 
 ///|
-/// Parse canonical or additively-extended state text into v1 value types.
-///
-/// This is the pure decode half of the read path; callers that hold the digest
-/// the publish transaction committed can additionally compare it with
-/// parse_workspace_state_checked.
 pub fn parse_workspace_state(
   text : String,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
@@ -2050,10 +1808,6 @@ pub fn parse_workspace_state(
 }
 
 ///|
-/// Parse state text and verify it against the digest the publish transaction
-/// committed, catching an externally modified/replaced state file
-/// (architecture section 7.2: a hash mismatch is rolled back or requires an
-/// explicit rebuild, never silently accepted).
 pub fn parse_workspace_state_checked(
   text : String,
   expected_digest : String,
@@ -2068,9 +1822,6 @@ pub fn parse_workspace_state_checked(
 }
 
 ///|
-/// Read the schema version of an existing state file without validating the
-/// rest of the document (the publish-entry guard: a file whose version cannot
-/// even be determined must never be overwritten).
 fn state_version_gate(text : String) -> Result[Unit, WorkspaceStateError] {
   let value = match state_parse_json(text) {
     Ok(value) => value
@@ -2106,25 +1857,12 @@ fn state_version_gate(text : String) -> Result[Unit, WorkspaceStateError] {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Builder: GenerateReport -> canonical schema-v1 state
-// ---------------------------------------------------------------------------
-
 ///|
-/// Deterministic projection of the plan result for plan_hash.
-///
-/// The single implementation lives in app:usecases (task-5) so the increment
-/// driver and this state builder can never compute two different plan hashes.
 fn state_plan_projection(report : GenerateReport) -> String {
   @usecases.plan_structural_hash(report.plan)
 }
 
 ///|
-/// Deterministic projection of the generation policy identity.
-///
-/// Model / provider / language changes are not "same generation fingerprint"
-/// (architecture section 6.2 rule 9). The projection and its hash live in
-/// app:usecases next to the per-page fingerprint so both always agree.
 fn state_policy_projection(
   format : @document.OutputFormat,
   model_name : String,
@@ -2138,9 +1876,6 @@ fn state_policy_projection(
 }
 
 ///|
-/// Find the plan page for one package root (projection helper for the state
-/// builder: a page kind / include reason belongs to the page spec, not to the
-/// generated body).
 fn state_find_plan_page(
   plan : @plan.PlanResult,
   page_id : String,
@@ -2154,26 +1889,6 @@ fn state_find_plan_page(
 }
 
 ///|
-/// Build the canonical schema-v1 state for one finished generate run.
-///
-/// Mapping rules (documented so the state is never a fabricated claim):
-///   * complete follows the pure app/runner policy: every included page
-///     accepted, not partial, and the run reached the state-commit phase;
-///   * page status is generated/failed from the report; a failed page published
-///     no artifact, so neither generated nor observed hashes are recorded;
-///   * last_generated_hash/observed_hash are the deterministic content digest of
-///     the exact markdown the entry layer publishes, and
-///     generation_fingerprint is the frozen report's per-page fingerprint;
-///   * source_commit is the snapshot commit for generated pages;
-///   * last_complete_commit carries the previous state's value when this run is
-///     incomplete (a partial run must not erase the last complete fact);
-///   * deps comes from the generated page's own evidence dependencies
-///     (`@usecases.page_dependency_files`, sorted by the state module's string
-///     order); failed pages record no deps instead of fabricated ones. An
-///     incomplete run's previous deps are not carried into a regenerated page.
-///   * planned pages that were never attempted (cancellation) have no report
-///     entry and are therefore absent; complete=false records that the run did
-///     not cover them.
 pub fn generate_workspace_state(
   report : GenerateReport,
   model_name : String,
@@ -2223,11 +1938,6 @@ pub fn generate_workspace_state(
     } else {
       None
     }
-    // Task-5: record the real page dependencies (the eligible files of the
-    // page package root, with the content hashes the generation saw) and the
-    // generation-input fingerprint, so a later update can detect exactly which
-    // pages are stale instead of guessing from git diff. A failed page
-    // published no artifact, so it records no dependency claim.
     let state_deps : Array[WorkspaceStateDependency] = []
     let prim_deps : Array[(String, String)] = []
     let mut kind_token = ""
@@ -2252,9 +1962,6 @@ pub fn generate_workspace_state(
         state_deps.push(WorkspaceStateDependency::{ path: path_text, hash, })
         prim_deps.push((path_text, hash))
       }
-      // The canonical state order for dependency paths is the state module's
-      // string order (the validator and the writer must agree); the snapshot
-      // order is RepoPath order, which can differ for equal-length ties.
       state_deps.sort_by(fn(a, b) { a.path.compare(b.path) })
     }
     let fingerprint = if page.success {
@@ -2299,10 +2006,6 @@ pub fn generate_workspace_state(
       },
     })
   }
-  // The builder feeds only values it can justify from the frozen report
-  // (non-empty snapshot id, clean page ids, statuses it assigned itself); an
-  // invariant failure here is still returned as a Result so the entry layer can
-  // refuse to publish instead of aborting a process that already spent budget.
   let state_generator : String? = if generator_mode
     is @document.GeneratorMode::Llm {
     None
@@ -2339,19 +2042,7 @@ pub fn generate_workspace_state(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Session-level read entry
-// ---------------------------------------------------------------------------
-
 ///|
-/// Read and validate .moonwiki/state.json under a workspace root.
-///
-/// Returns Ok(None) for a fresh workspace. An existing file that cannot be
-/// read/decoded is an explicit configuration error carrying the rebuild path:
-/// the tool never silently overwrites a state it cannot understand.
-///
-/// This is the asynchronous implementation; the synchronous read_workspace_state
-/// is what the synchronous cli entry point calls.
 pub async fn read_workspace_state_async(
   root : String,
 ) -> Result[WorkspaceState?, SessionError] {
@@ -2377,11 +2068,6 @@ pub async fn read_workspace_state_async(
 }
 
 ///|
-/// Read the state from a synchronous context (the production cli path).
-///
-/// Blocks on read_workspace_state_async through the same one-shot event-loop
-/// bridge the recovery/publish entries use. Must not be called from inside an
-/// async context.
 pub fn read_workspace_state(
   root : String,
 ) -> Result[WorkspaceState?, SessionError] {
@@ -2401,13 +2087,6 @@ pub fn read_workspace_state(
 }
 
 ///|
-/// The publish-entry gate for an existing state target.
-///
-/// The durable transaction applies the state target last; before staging, the
-/// publish entry checks that an existing state file at that target can at least
-/// be identified (valid JSON object, known schema major). A state file that
-/// cannot be interpreted is never silently overwritten: it is a configuration
-/// error carrying the explicit rebuild path.
 async fn state_target_gate(root : String) -> Result[Unit, SessionError] {
   let text = match @local.read_state_file(root) {
     Ok(text) => text
@@ -2430,17 +2109,7 @@ async fn state_target_gate(root : String) -> Result[Unit, SessionError] {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Task-5: incremental update <-> workspace state v1 bridge
-// ---------------------------------------------------------------------------
-
 ///|
-/// Build the incremental-update provenance list from a persisted state.
-///
-/// `current_hashes` maps a page id to the content digest of the page artifact
-/// currently on disk (the manual-edit detection base). A page with no on-disk
-/// artifact passes `None`: it is not "preserved" and the incremental update
-/// regenerates it. The api layer reads no disk here; the cli entry owns the I/O.
 pub fn workspace_previous_pages(
   state : WorkspaceState,
   current_hashes : Array[(String, String?)],
@@ -2473,8 +2142,6 @@ pub fn workspace_previous_pages(
 }
 
 ///|
-/// Build the incremental-update options from the persisted state and the
-/// on-disk page hashes. `force` is the `--force` flag (overwrite manual edits).
 pub fn incremental_update_options(
   base : @usecases.GenerateOptions,
   state : WorkspaceState,
@@ -2491,22 +2158,6 @@ pub fn incremental_update_options(
 }
 
 ///|
-/// Build the next workspace state from one finished incremental update.
-///
-/// Mapping rules (documented so the state never makes an unjustified claim):
-///   * `no_change` reuses the previous document verbatim (nothing moved; the
-///     canonical bytes stay identical so a no-change run does not dirty the
-///     committed workspace);
-///   * otherwise `complete` follows the shared app:runner policy over the
-///     current plan, the outcomes recorded by the incremental driver and the
-///     publish phase the use case reached;
-///   * page status is the driver's recorded disposition: generated /
-///     failed / pending (a preserved page is `generated` with its old
-///     provenance, a manual-edit-preserved page is `pending`);
-///   * orphans are simply absent from the new document (their files are never
-///     deleted by the tool);
-///   * dependency lists and the generation fingerprint are the driver's
-///     manifest/fingerprint authority, never re-derived here.
 pub fn workspace_state_from_update(
   report : @usecases.IncrementalUpdateReport,
   previous : WorkspaceState?,
@@ -2559,10 +2210,6 @@ pub fn workspace_state_from_update(
       None => None
     }
   }
-  // A regenerated page's content digest must follow the schema-v1 digest
-  // definition (platform/local), so the api layer recomputes it from the exact
-  // markdown the publish will write. A preserved page has no new body: its
-  // recorded hashes (already in that format) carry forward unchanged.
   let regenerated_bodies : Array[(String, String)] = []
   for page in report.regenerated {
     if page.success {

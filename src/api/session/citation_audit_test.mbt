@@ -1,6 +1,3 @@
-// L0 tests for the ADR-010 §B Markdown refusal and §F rendered-citation
-// audit accessors (additive api:session surface). Offline and deterministic.
-
 ///|
 fn ca_base_options() -> @session.GenerateOptions {
   let source = match @spi.Source::make_local("/tmp/repo", "") {
@@ -44,8 +41,6 @@ fn ca_evidence(
 }
 
 ///|
-/// Five cited evidence items in page scope; `include_extra` adds a sixth pool
-/// source the IR never cites (forged-citation fixture).
 fn ca_pool(include_extra : Bool) -> Array[@model.Evidence] {
   let pool : Array[@model.Evidence] = [
     ca_evidence("packages/a/a1.mbt#L1-L1", "packages/a/a1.mbt", 1, 1),
@@ -61,7 +56,6 @@ fn ca_pool(include_extra : Bool) -> Array[@model.Evidence] {
 }
 
 ///|
-/// A page IR citing every evidence-bearing block kind the audit locates.
 fn ca_page_json() -> String {
   "{\"schema_version\":1,\"page_id\":\"packages/a\",\"confidence\":\"high\",\"blocks\":[" +
   "{\"type\":\"heading\",\"level\":1,\"text\":\"Module A\"}," +
@@ -75,8 +69,6 @@ fn ca_page_json() -> String {
 }
 
 ///|
-/// Rendered frontmatter block; the audit ignores it but resolver inference has
-/// to skip it exactly like the audit does.
 fn ca_frontmatter() -> String {
   "---\n" +
   "title: \"Module A\"\n" +
@@ -109,7 +101,6 @@ fn ca_resolver(mode : @document.SourceLinkMode) -> @document.LinkResolver {
 }
 
 ///|
-/// Render the fixture page (frontmatter + cited body) with `mode`.
 fn ca_render(
   pool : Array[@model.Evidence],
   mode : @document.SourceLinkMode,
@@ -124,8 +115,6 @@ fn ca_render(
 }
 
 ///|
-/// Run the accessor for the nested module page `modules/packages/a/a.md` under
-/// a one-segment `--out` root (`../../../../` relative prefix).
 fn ca_errors(
   markdown : String,
   ir_json : String,
@@ -142,7 +131,6 @@ fn ca_cite_1() -> String {
 }
 
 ///|
-/// Every canonical relative citation token the fixture page renders.
 fn ca_citation_tokens() -> Array[String] {
   [
     "[packages/a/a1.mbt:L1-L1](../../../../packages/a/a1.mbt#L1-L1)", "[packages/a/a2.mbt:L1-L1](../../../../packages/a/a2.mbt#L1-L1)",
@@ -268,11 +256,6 @@ test "ADR-010 F: rendered_citation_errors_for_page accepts clean relative and no
 }
 
 ///|
-/// A page whose code block carries a literal triple-backtick line and a
-/// citation-shaped link inside that fence. The renderer lengthens the fence to
-/// four backticks; resolver inference must skip the whole fence (not toggle on
-/// the literal triple-backtick line) and infer `none` from the page's bare
-/// labels, otherwise a clean none-mode page would be audited as relative.
 fn ca_fence_page_json() -> String {
   "{\"schema_version\":1,\"page_id\":\"packages/a\",\"confidence\":\"high\",\"blocks\":[" +
   "{\"type\":\"heading\",\"level\":1,\"text\":\"Module A\"}," +
@@ -297,8 +280,6 @@ test "ADR-010 F: resolver inference ignores four-backtick fences containing lite
     Err(e) => abort("ca fence render: " + e.message())
   }
   let markdown = ca_frontmatter() + "\n" + body
-  // The renderer must have lengthened the fence, and the fenced link must be
-  // present literally inside it.
   assert_true(
     markdown.contains("````moonbit"),
     msg="four-backtick fence: " + markdown,
@@ -324,7 +305,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
   let pool = ca_pool(false)
   let ir = ca_page_json()
   let relative = ca_render(pool, @document.SourceLinkMode::Relative)
-  // (a) label line range changed, href stays the allowlisted anchor.
   let bad_label = relative.replace_all(
     old=ca_cite_1(),
     new="[packages/a/a1.mbt:L9-L9](../../../../packages/a/a1.mbt#L1-L1)",
@@ -335,7 +315,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     ca_all_prefix(label_errors, "citation_mismatch at "),
     msg="label line-range tamper is a mismatch: " + ca_dump(label_errors),
   )
-  // (b) label and href line ranges are inconsistent (wrong anchor).
   let bad_anchor = relative.replace_all(
     old=ca_cite_1(),
     new="[packages/a/a1.mbt:L1-L1](../../../../packages/a/a1.mbt#L9-L9)",
@@ -345,8 +324,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     ca_all_prefix(anchor_errors, "citation_mismatch at "),
     msg="anchor tamper is a mismatch: " + ca_dump(anchor_errors),
   )
-  // (b2) href anchor replaced by a remote URL: the CLI cannot rebuild a
-  // remote resolver, so the audit fails closed as a mismatch.
   let remote = relative.replace_all(
     old=ca_cite_1(),
     new="[packages/a/a1.mbt:L1-L1](https://github.com/example/repo/abc123/packages/a/a1.mbt#L1-L1)",
@@ -357,8 +334,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     msg="remote link fails closed under relative inference: " +
       ca_dump(remote_errors),
   )
-  // (c) the claim's inline citation is deleted while header/section/other
-  // citations stay valid: per-block visibility reports the missing source.
   let claim_removed = relative.replace_all(
     old="事实一" + ca_cite_1(),
     new="事实一",
@@ -370,8 +345,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     claim_errors[0].has_prefix("citation_missing at blocks[2].evidence_ids[0]:"),
     msg="deleted claim citation is citation_missing: " + ca_dump(claim_errors),
   )
-  // (c2) every citation token is removed: every evidence-bearing block is
-  // missing its visible source.
   let mut stripped = relative
   for token in ca_citation_tokens() {
     stripped = stripped.replace_all(old=token, new="")
@@ -382,7 +355,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     ca_all_prefix(stripped_errors, "citation_missing at "),
     msg="all citations removed => 5 missing blocks: " + ca_dump(stripped_errors),
   )
-  // (d) a bare evidence id leaks into prose outside fences/links.
   let leaked = relative + "\n\nleaked packages/a/a1.mbt#L1-L1 here\n"
   let leak_errors = ca_errors(leaked, ir, pool)
   assert_true(
@@ -392,8 +364,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     ),
     msg="bare evidence id is a leak: " + ca_dump(leak_errors),
   )
-  // (e) forged citation: pool source not cited by the IR, but href matches
-  // the resolver shape.
   let pool_extra = ca_pool(true)
   let forged = relative +
     "\n\n[packages/a/a6.mbt:L1-L1](../../../../packages/a/a6.mbt#L1-L1)\n"
@@ -407,7 +377,6 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     msg="forged pool-but-uncited citation is a mismatch: " +
       ca_dump(forged_errors),
   )
-  // (f) none-mode page with a tampered line range is still a mismatch.
   let none = ca_render(pool, @document.SourceLinkMode::NoLinks)
   let none_bad = none.replace_all(
     old="packages/a/a1.mbt:L1-L1",
@@ -418,13 +387,10 @@ test "ADR-010 F: rendered_citation_errors_for_page reports every tamper shape" {
     ca_all_prefix(none_errors, "citation_mismatch at "),
     msg="none-mode line range tamper is a mismatch: " + ca_dump(none_errors),
   )
-  // An unparseable IR sidecar is left to the unverified/contract paths.
   assert_true(
     ca_errors(relative, "{ not json", pool).length() == 0,
     msg="unparseable IR returns no citation errors",
   )
-  // A page without any citation token infers relative and, with no IR
-  // citation, is clean.
   let empty_ir = "{\"schema_version\":1,\"page_id\":\"p\",\"confidence\":\"high\",\"blocks\":[{\"type\":\"heading\",\"level\":1,\"text\":\"P\"}]}"
   let empty_md = ca_frontmatter() + "\n# P\n\nbody\n"
   assert_true(

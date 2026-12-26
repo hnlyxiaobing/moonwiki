@@ -1,6 +1,3 @@
-// Blackbox L0 tests for RecordingEmbeddingProvider and ReplayEmbeddingProvider
-// (contract: api:spi@v1 §5.4). Offline; no real embedding API called.
-
 ///|
 fn make_emb_item() -> @spi.EmbeddingItem {
   must(@spi.EmbeddingItem::make("hi"), "item")

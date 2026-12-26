@@ -1,6 +1,3 @@
-// Whitebox L0 tests for api/session deterministic fact/compile cache record
-// decoding, hooks and Session wiring (ADR-033 Phase 4).
-
 ///|
 test "deterministic cache record roundtrips and rejects corruption" {
   let record = deterministic_cache_record_for_payload("key-1", "payload-1")
@@ -9,18 +6,15 @@ test "deterministic cache record roundtrips and rejects corruption" {
       assert_true(payload == "payload-1", msg="payload roundtrips")
     Invalid(reason) => fail("valid record rejected: " + reason)
   }
-  // Wrong expected key is an identity mismatch.
   match deterministic_cache_decode_record("key-2", record) {
     Invalid(_) => ()
     Hit(_) => fail("wrong key must not hit")
   }
-  // Tampered payload fails the integrity checksum.
   let tampered = record.replace_all(old="payload-1", new="payload-2")
   match deterministic_cache_decode_record("key-1", tampered) {
     Invalid(reason) => assert_true(reason.contains("checksum"), msg=reason)
     Hit(_) => fail("tampered payload must not hit")
   }
-  // Unsupported schema version is rejected.
   let newer = record.replace_all(
     old="\"schema_version\":1",
     new="\"schema_version\":2",
@@ -29,7 +23,6 @@ test "deterministic cache record roundtrips and rejects corruption" {
     Invalid(_) => ()
     Hit(_) => fail("unsupported schema version must not hit")
   }
-  // Empty payload and malformed JSON are invalid.
   let empty = deterministic_cache_record_for_payload("key-1", "")
   match deterministic_cache_decode_record("key-1", empty) {
     Invalid(_) => ()

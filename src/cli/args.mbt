@@ -10,6 +10,9 @@ pub enum Command {
   Generate(GenerateFlags)
   Update(UpdateFlags)
   Init
+  /// `mw init --ci <template>` (ADR-066); the payload is a validated template
+  /// name (`github`, `gitlab`, `github-refresh`, `gitlab-refresh`).
+  InitCi(String)
   Validate(ValidateFlags)
   Search(SearchFlags)
   Index(IndexFlags)
@@ -1213,21 +1216,40 @@ fn parse_init(
   json_in : Bool,
   verbose_in : Bool,
 ) -> Result[Command, String] {
-  // init carries no structured flags; --json/--verbose are accepted for
-  // consistency with the global surface but do not change its output.
+  // init accepts --json/--verbose for consistency with the global surface
+  // (they do not change its output) and the additive `--ci <template>` flag.
   let _ = (json_in, verbose_in)
+  let mut ci : String? = None
   let n = argv.length()
   let mut i = start
   while i < n {
     let a = argv[i]
     if a == "--json" || a == "--verbose" {
       ()
+    } else if a == "--ci" {
+      match take_value(argv, i, "--ci") {
+        Ok(v) =>
+          if ci_template_known(v) {
+            ci = Some(v)
+          } else {
+            return Err(
+              "invalid --ci template: " +
+              v +
+              " (expected one of github, gitlab, github-refresh, gitlab-refresh)",
+            )
+          }
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else {
       return Err("unknown flag for init: " + a)
     }
     i = i + 1
   }
-  Ok(Init)
+  match ci {
+    Some(template) => Ok(InitCi(template))
+    None => Ok(Init)
+  }
 }
 
 ///|

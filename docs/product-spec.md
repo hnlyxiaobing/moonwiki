@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.26（受控基线，替代 v1.25） |
+| 文档版本 | v1.27（受控基线，替代 v1.26） |
 | 更新日期 | 2026-12-26 |
-| 变更依据 | ADR-001～ADR-065（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v1.21/v2.21；ADR-054 修复 support judge 证据窗口（v2 证据去重 + `excerpt_max_chars` 声明范围 [600,8000]）并生成 R3 预注册草稿（未授权未执行，阈值不变）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go，六 `model.*` 键不变）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据（etcd 94.13%、typer 99.08%、pinia 98.85%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%）；ADR-059 记录 R3 真实复测（ledger 80–83，1,052,091/2,000,000 tokens，`--summarize` exit 3、58/59 硬门过，唯一 fail 为 S GLM 1 页扣留），离线定位为单次定向修正上限并改为每页 3 回合内最多两次定向修正，受控基线升至 v1.22/v2.22；ADR-060 记录 R4 全过（ledger 84–87，1,085,525/2,000,000 tokens，`--summarize` exit 0、59/59 硬门过）并发布 0.2.1，受控基线升至 v1.23/v2.23；ADR-061 记录 0.2.2 发布、官方 VS Code 1.151.1 真实 Extension Host 验收与 NDJSON 逐行刷新修复，受控基线升至 v1.24/v2.24；ADR-062/063 记录 0.2.2 发布验证、包管理分发与 Winget 外部提交撤回；ADR-064 锚定 v0.3 规范（MCP Server/CI 模板/多仓库工作区范围与边界、0.3.0 版本与契约政策、AC-11～AC-13 验收口径、非目标与分层验收，全部标 v0.3 目标（未实现）），受控基线升至 v1.25/v2.25；ADR-065 落地 `mw mcp` 只读 stdio MCP Server（JSON-RPC 2.0 换行分隔、协议版本协商、`search`/`read`/`coverage` 三工具与 `read` 白名单、零模型零网络零写文件、真实 native 管道冒烟），受控基线升至 v1.26/v2.26，CI 模板与多仓库工作区仍为 v0.3 目标未实现） |
+| 变更依据 | ADR-001～ADR-065（见 [decisions.md](decisions.md)；ADR-033/034 同步混合生成 Phase 0–5 落地状态，默认与协议不变；ADR-035 预注册默认切换评测协议并已执行真实评测（关键门槛失败/未验证），裁决不切换、保持默认 `llm`；ADR-037 同步分层超时与 `model.response_timeout_ms` 可信键、启动画像/预检警告、本地 deadline 超时不原样重试与运行级熔断、请求级 attempt 预算预留；ADR-038 落地 opt-in 原生多进程并发：默认串行 `--concurrency 1`、上限 4、仅 llm 生成器，父进程预算/事件/发布权威与零信任 worker，默认生成器仍 `llm`；ADR-039 记录 Windows worker 本地 HTTP 回归与授权真实模型单样本并发对照结果，默认仍串行，多模型/多仓统计仍 `unverified`；ADR-040 发布 v0.2.0 并同步 Phase 2 实测状态（受控基线升至 v1.15/v2.15），失败门槛不因发布改写；ADR-041～046 落实 v0.2.x 版本系列口径、代码图分析覆盖率 ≥90% 口径重挂载、推理/截断非 SPI 诊断治理路线、`--embed` qrels 基线触发与条件性设计、下一 0.2.x 功能包范围裁剪与分层发布验收门槛，未实现项均显式标注；ADR-047～049 落地推理参数与缓存身份 `reasoning_effort`（模型缓存键 `@2`）与 `glm-5.3-flash` 校准默认 `low`、0.2.1 T1–T5 离线实现及受控基线升至 v1.17/v2.17、BM25 qrels 基线建立与 `--embed` 暂不触发向量裁决；ADR-050 落地 compact 同预算盲重试治理与页级 attempt 单调编号并升基线至 v1.18/v2.18；ADR-051 落地 Python/Java 纯 MoonBit 符号与 import 子集并升基线至 v1.19/v2.19；ADR-052 落地六因子选包评分与 planner 微美元成本收缩；ADR-053 落地 Vue SFC `<script>` 符号子集并升基线至 v1.21/v2.21；ADR-054 修复 support judge 证据窗口（v2 证据去重 + `excerpt_max_chars` 声明范围 [600,8000]）并生成 R3 预注册草稿（未授权未执行，阈值不变）；ADR-055～058 落地确定性检索路径/测试先验加权、纯释义诊断子集与独立 holdout（`--embed` 仍 No-Go，六 `model.*` 键不变）、空源文件计入 `graph_analyzed` 及大仓离线覆盖率证据（etcd 94.13%、typer 99.08%、pinia 98.85%、dubbo 99.90%、vite 99.43%、solid 96.96%、trpc 98.90%、moby 98.38%）；ADR-059 记录 R3 真实复测（ledger 80–83，1,052,091/2,000,000 tokens，`--summarize` exit 3、58/59 硬门过，唯一 fail 为 S GLM 1 页扣留），离线定位为单次定向修正上限并改为每页 3 回合内最多两次定向修正，受控基线升至 v1.22/v2.22；ADR-060 记录 R4 全过（ledger 84–87，1,085,525/2,000,000 tokens，`--summarize` exit 0、59/59 硬门过）并发布 0.2.1，受控基线升至 v1.23/v2.23；ADR-061 记录 0.2.2 发布、官方 VS Code 1.151.1 真实 Extension Host 验收与 NDJSON 逐行刷新修复，受控基线升至 v1.24/v2.24；ADR-062/063 记录 0.2.2 发布验证、包管理分发与 Winget 外部提交撤回；ADR-064 锚定 v0.3 规范（MCP Server/CI 模板/多仓库工作区范围与边界、0.3.0 版本与契约政策、AC-11～AC-13 验收口径、非目标与分层验收，全部标 v0.3 目标（未实现）），受控基线升至 v1.25/v2.25；ADR-065 落地 `mw mcp` 只读 stdio MCP Server（JSON-RPC 2.0 换行分隔、协议版本协商、`search`/`read`/`coverage` 三工具与 `read` 白名单、零模型零网络零写文件、真实 native 管道冒烟），受控基线升至 v1.26/v2.26，CI 模板与多仓库工作区仍为 v0.3 目标未实现；ADR-066 落地 `mw init --ci` CI 模板（github/gitlab 离线校验零凭据，github-refresh/gitlab-refresh opt-in 刷新、凭据只经 CI secret→`--token-env`，`CLI_VERSION` 渲染 Release 归档名并按 SHA256SUMS 校验，幂等不覆盖），受控基线升至 v1.27/v2.27，多仓库工作区仍为 v0.3 目标未实现） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.26；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.27；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -274,7 +274,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 
 | 命令 | 作用 |
 |---|---|
-| `mw init` | 写 `.moonwiki.toml`（安全模板）、`.moonwiki/pricing.toml` 与 `.moonwiki/.gitignore`（已存在则跳过）；`--ci github\|gitlab`（**v0.3 目标，未实现**）additive 生成 GitHub Actions / GitLab CI 离线模板（零凭据、下载 Release 二进制并校验 SHA256SUMS；刷新 opt-in 且幂等不覆盖已有文件，模型凭据只经 CI secret→`--token-env` 环境变量名，ADR-064） |
+| `mw init` | 写 `.moonwiki.toml`（安全模板）、`.moonwiki/pricing.toml` 与 `.moonwiki/.gitignore`（已存在则跳过）；`--ci <template>`（**已实现，ADR-066**）additive 生成 CI 模板且不改无参数行为：`github`→`.github/workflows/moonwiki-validate.yml`、`gitlab`→`.gitlab-ci.yml` 为离线校验模板（PR/push 或 MR/push，零凭据，按 `CLI_VERSION` 下载并校验 Release 归档 SHA256SUMS 后运行 `mw --version` 与 `mw validate --strict --out wiki`）；`github-refresh`→`.github/workflows/moonwiki-update.yml`、`gitlab-refresh`→`.gitlab/ci/moonwiki-update.yml` 为 opt-in 刷新模板（schedule、显式 `--provider/--model/--base-url` 占位值、模型凭据只经 CI secret/protected variable→环境变量名 `--token-env MOONWIKI_TOKEN`、job token 提交 `wiki/` 与 `.moonwiki/state.json` 并 `[skip ci]`）；未知模板/标志 exit 2，已存在文件绝不覆盖并报告 skipped |
 | `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与估算，不调用模型 |
 | `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新；输出固定为当前目录 `wiki/` |
 | `mw validate [source]` | 校验链接、Mermaid、frontmatter、引用、渲染引用审计、页面契约与源码引用占比门禁（`--strict` 额外严格条件） |
@@ -375,7 +375,7 @@ mw mcp
 | 退出码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 relative 冲突、`--embed`、`--output-format markdown`、旧协议 state 有人工修改且未 `--force`、`--source-links remote` 缺 base/commit、非法阈值、`--max-cost` 缺价格表、doctor blocking；`mw mcp` 未知标志/远程源/非法 `--out`/`--index`（ADR-065）；**v0.3 目标（未实现，ADR-064）**：workspace 清单重复/越界成员等） |
+| 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 relative 冲突、`--embed`、`--output-format markdown`、旧协议 state 有人工修改且未 `--force`、`--source-links remote` 缺 base/commit、非法阈值、`--max-cost` 缺价格表、doctor blocking；`mw mcp` 未知标志/远程源/非法 `--out`/`--index`（ADR-065）；`mw init --ci` 未知模板/未知标志（ADR-066）；**v0.3 目标（未实现，ADR-064）**：workspace 清单重复/越界成员等） |
 | 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
 | 4 | 超出仓库限制，或显式范围/页数约束导致 Monorepo 规划收缩且未传 `--allow-partial`（auto 页数上限收缩与 `--dry-run` 预览不返回 4） |
 | 5 | 超出成本/token 上限，已保留部分输出 |
@@ -612,7 +612,7 @@ output_usd_per_million = 0.0
 | AC-9 | VS Code 插件 | 命令面板可生成/更新/打开 Wiki，错误可见（**v0.2**） |
 | AC-10 | 企业网络 | 代理 + 自定义 CA 下可 clone 与生成；内网 OpenAI 兼容网关可完成生成；凭据不泄露（真实网络分支 `unverified`） |
 | AC-11 | MCP Server（**已实现**，ADR-065） | `mw mcp` stdio JSON-RPC 2.0：协议握手与版本协商（`2024-11-05`/`2025-03-26`/`2025-06-18`，未知回最新）、`search`/`read`/`coverage` 三工具调用与错误码（-32700/-32600/-32601/-32602，工具失败 `isError=true`）、通知不回包、不支持批量数组；路径安全（拒绝 `..` 逃逸/绝对路径/反斜杠/`.moonwiki/**`/`.git/**`/未索引路径）；stdout 只允许协议消息且逐行 flush；零写文件、零模型、零网络；离线协议/工具/一致性测试与真实 native 管道冒烟通过（见 project-status §4） |
-| AC-12 | CI 模板（**v0.3 目标，未实现**，ADR-064） | `mw init --ci github\|gitlab` 离线黄金断言、幂等不覆盖已有文件、模板无明文凭据；下载资产名与 SHA256SUMS 校验与 `scripts/release.mbtx` 一致；模型凭据只经 CI secret→`--token-env` 环境变量名 |
+| AC-12 | CI 模板（**已实现**，ADR-066） | `mw init --ci github\|gitlab\|github-refresh\|gitlab-refresh` 离线黄金断言：未知值/标志 exit 2、无参数行为不变、幂等不覆盖已有文件并报告 skipped；模板按 `CLI_VERSION` 渲染 Release 归档名与 `SHA256SUMS` 校验（`sha256sum -c SHA256SUMS --ignore-missing`，与 `scripts/release.mbtx` 一致）；校验模板零凭据/无 `secrets.`/无 `sk-` 且运行 `mw validate --strict --out wiki`；刷新模板凭据只经 CI secret→环境变量名 `--token-env MOONWIKI_TOKEN`，token 不进 URL/argv；真实远程 CI 运行 `unverified` |
 | AC-13 | 多仓库工作区（**v0.3 目标，未实现**，ADR-064） | 工作区配置不可信（忽略 provider/凭据键并告警）；重复/越界成员 exit 2；聚合检索排序与 limit 确定性；覆盖率聚合严格沿用 ADR-042 分母口径（严禁用 `eligible_supported_code` 充当 ≥90% 分母）；缺失成员告警 partial；不产生全局 commit；门禁 PASS 且测试数只增不减 |
 
 ---
@@ -739,7 +739,7 @@ output_usd_per_million = 0.0
 | 可观测 | `--json` 输出结构化 NDJSON 事件；人类状态行走 stderr；`report.json` 含 token 与校验/覆盖信息（真实耗时仅终端/事件） |
 | 可访问性 | 生成的 Markdown 使用语义化标题层级、表格有表头、图片有 alt |
 | 国际化 | 中文/英文输出；CLI 帮助英文，错误信息可本地化 |
-| 兼容性 | 索引 schema v1 向后兼容；CLI 参数向后兼容演进（0.2.x 系列补丁号允许含 additive 功能/字段、不含破坏性变更，显式偏离严格 SemVer 补丁语义见 ADR-041）；`api:spi@v2` 冻结；v0.3 系列自 `0.3.0` 起，新增命令/标志均为 additive（`mw mcp` 已实现，ADR-065；CI 模板与多仓库工作区仍为 v0.3 目标未实现，ADR-064） |
+| 兼容性 | 索引 schema v1 向后兼容；CLI 参数向后兼容演进（0.2.x 系列补丁号允许含 additive 功能/字段、不含破坏性变更，显式偏离严格 SemVer 补丁语义见 ADR-041）；`api:spi@v2` 冻结；v0.3 系列自 `0.3.0` 起，新增命令/标志均为 additive（`mw mcp` 已实现，ADR-065；CI 模板已实现，ADR-066；多仓库工作区仍为 v0.3 目标未实现，ADR-064） |
 
 ---
 
@@ -768,12 +768,12 @@ output_usd_per_million = 0.0
 - `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044/049）：BM25 检索相关性 qrels 基线已离线建立（`benchmarks/bm25_qrels.json` 60 查询/6 类型，`src/eval --mode bm25-qrels` 输出 `benchmarks/bm25_qrels_results.json` 与 `benchmarks/bm25_qrels.md`）；基线裁决（ADR-049）为 **`--embed` 暂不触发向量实现**（英文自然语言 R@10=90%、concept/symbol R@10=100%，zh 自然语言 0% 与 path R@1=0% 主因为中文文档词元竞争与无路径字段加权等非语义瓶颈），`vectors.bin`、精确余弦+RRF、OS `moonwiki/embedding-cache` 与 `embedding.*` 四键仍仅为条件预案，当前可信配置仍为六个 `model.*` 键；预案细节为纯 MoonBit 二进制 `vectors.bin` + 精确余弦检索 + RRF、embedding 结果缓存入 OS 缓存目录、用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
 - 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
 
-### v0.3（0.3.0 起点，ADR-064；MCP Server 已实现（ADR-065），CI 模板与多仓库工作区仍为 v0.3 目标（未实现）；零模型离线能力）
+### v0.3（0.3.0 起点，ADR-064；MCP Server（ADR-065）与 CI 模板（ADR-066）已实现，多仓库工作区仍为 v0.3 目标（未实现）；零模型离线能力）
 
 > 系列与契约口径（ADR-064）：`0.3.0` 为 v0.3 系列起点，新增命令/标志均为 additive；`api:spi@v2` 冻结、`api:session@v2` 仅 additive、state v1、PageJson 协议 token、索引 schema v1、可信配置仍六 `model.*` 键、默认 `llm`/串行不变；确定性哈希不得包含时间戳/run ID/事件顺序/估算费用。
 
 - **MCP Server（已实现，ADR-065）**：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]`（默认 `.`/`wiki`/`.moonwiki/index`）为只读 stdio JSON-RPC 2.0（换行分隔、UTF-8、stdout 只允许协议响应且逐行 flush、诊断只走 stderr、EOF exit 0），暴露 `search`/`read`/`coverage` 三个只读工具；只读、零模型、零网络、零写文件、不读 `.moonwiki/` 内部 state、不新增可信配置键；`read` 仅允许索引源码路径或 `<out>/` 下 `.md`/`.json`（默认 120 行/上限 400 行/文件 ≤2 MiB/输出 ≤512 KiB），拒绝绝对路径、`..`、反斜杠、`.moonwiki/**`、`.git/**` 与未索引路径；不支持批量数组/HTTP/SSE/Streamable HTTP/resources/prompts/写工具（非目标）；验收 AC-11（离线测试+真实 native 管道冒烟通过）。
-- **CI 模板（v0.3 目标，未实现）**：通过 additive 方式提供 GitHub Actions 与 GitLab CI 模板（`mw init --ci github|gitlab` 或等效设计）；默认模板只做离线校验（零凭据、下载 Release 二进制并校验 SHA256SUMS）；刷新/更新模板为 opt-in 且幂等不覆盖已有文件；模型凭据只经 CI secret→环境变量名传递（`--token-env`），禁止明文密钥进入仓库或 argv；验收 AC-12。
+- **CI 模板（已实现，ADR-066）**：`mw init --ci <template>` additive（无参数 `mw init` 行为/输出不变）；`github`/`gitlab` 写离线校验模板（`.github/workflows/moonwiki-validate.yml` / `.gitlab-ci.yml`，零凭据、下载 Release 二进制并校验 SHA256SUMS，运行 `mw --version` 与 `mw validate --strict --out wiki`）；`github-refresh`/`gitlab-refresh` 为 opt-in 刷新模板（schedule 触发，`wiki/` 与 `.moonwiki/state.json` 由 job token 提交并 `[skip ci]`）；模型凭据只经 CI secret/protected variable→环境变量名传递（`--token-env MOONWIKI_TOKEN`），显式 `--provider/--model/--base-url` 为待替换占位值，禁止明文密钥进入仓库/argv/URL；已存在文件绝不覆盖并报告 skipped；验收 AC-12。
 - **多仓库工作区（v0.3 目标，未实现）**：工作区清单 `.moonwiki-workspace.toml`（不可信配置，与仓库 `.moonwiki.toml` 同信任级别）列出多个独立本地成员仓库（各自保有 `wiki/` 与 `.moonwiki/index`）；提供只读跨成员聚合检索与覆盖率聚合（`mw workspace search|coverage`）及 MCP workspace 模式；不做联合 Wiki（§3.2 非目标不变）、不改 state v1、不伪造全局 commit、不支持远程成员克隆/跨仓增量更新；验收 AC-13。
 - **非目标（不阻塞 v0.3）**：MCP HTTP/SSE/Streamable HTTP、MCP resources/prompts/写工具、远程成员仓库、联合 Wiki、`--embed`（保持 ADR-049 No-Go）、Marketplace 上架（v1.0）、Bedrock、企业协议 PAC/mTLS/NTLM/Kerberos。
 - **分层验收（ADR-046）**：真实模型/L 级/人工盲评/企业网络等 `unverified` 继续挂账不阻塞 v0.3；v0.3 功能均为零模型离线能力，不需要真实模型预算；门禁 PASS 且测试数只增不减。

@@ -12,6 +12,14 @@ pub const ALLOW_LARGE_REPO_MAX_BYTES : Int32 = 2_147_483_647
 
 pub const ALLOW_LARGE_REPO_MAX_FILES : Int32 = 1_000_000
 
+pub const CI_PATH_GITHUB_REFRESH : String = ".github/workflows/moonwiki-update.yml"
+
+pub const CI_PATH_GITHUB_VALIDATE : String = ".github/workflows/moonwiki-validate.yml"
+
+pub const CI_PATH_GITLAB_REFRESH : String = ".gitlab/ci/moonwiki-update.yml"
+
+pub const CI_PATH_GITLAB_VALIDATE : String = ".gitlab-ci.yml"
+
 pub const DEFAULT_MAX_BYTES : Int64 = 1_073_741_824
 
 pub const DEFAULT_MAX_FILES : Int32 = 50000
@@ -222,6 +230,10 @@ pub fn[G : @spi.GitAccess, M : @spi.ModelProvider, E] run_generate_persist_with_
 
 pub fn[FS : FileSystem] run_init(FS, Stdio) -> CliOutcome
 
+pub fn[FS : FileSystem] run_init_ci(FS, Stdio, String) -> CliOutcome
+
+pub fn run_init_ci_fake(FakeFileSystem, Stdio, String) -> CliOutcome
+
 pub fn run_init_fake(FakeFileSystem, Stdio) -> CliOutcome
 
 pub fn run_main() -> Unit
@@ -321,6 +333,7 @@ pub enum Command {
   Generate(GenerateFlags)
   Update(UpdateFlags)
   Init
+  InitCi(String)
   Validate(ValidateFlags)
   Search(SearchFlags)
   Index(IndexFlags)

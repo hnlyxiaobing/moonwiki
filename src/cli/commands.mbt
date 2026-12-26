@@ -1723,7 +1723,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err(
     "  index rebuild [source]  rebuild the local chunk index (--index <dir> [default .moonwiki/index], --json)",
   )
-  io.err("  init                    scaffold a .moonwiki.toml project config")
+  io.err(
+    "  init                    scaffold a .moonwiki.toml project config (--ci github|gitlab|github-refresh|gitlab-refresh)",
+  )
   io.err("  config <action>         list | get | set project config")
   io.err("  doctor                  offline environment checks")
   io.err(
@@ -2091,6 +2093,15 @@ pub fn real_fs_list_dir(fs : RealFileSystem, path : String) -> Array[String] {
 ///|
 pub fn run_init_fake(fs : FakeFileSystem, io : Stdio) -> CliOutcome {
   run_init(fs, io)
+}
+
+///|
+pub fn run_init_ci_fake(
+  fs : FakeFileSystem,
+  io : Stdio,
+  template : String,
+) -> CliOutcome {
+  run_init_ci(fs, io, template)
 }
 
 ///|
@@ -3083,6 +3094,37 @@ const INIT_GITIGNORE : String = "# MoonWiki user-maintained / generated files.\n
 /// the command reports the skip explicitly. All writes go through the injected
 /// FileSystem so L0 tests are deterministic.
 pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
+  run_init_impl(fs, io, None)
+}
+
+///|
+/// `mw init --ci <template>`: the existing idempotent scaffold plus one CI
+/// template file (ADR-066). Unknown template names are argument errors; the
+/// existing files and output are unchanged when `--ci` is absent.
+pub fn[FS : FileSystem] run_init_ci(
+  fs : FS,
+  io : Stdio,
+  template : String,
+) -> CliOutcome {
+  if !ci_template_known(template) {
+    return report_cli_outcome(
+      ArgError(
+        "invalid --ci template: " +
+        template +
+        " (expected one of github, gitlab, github-refresh, gitlab-refresh)",
+      ),
+      io,
+    )
+  }
+  run_init_impl(fs, io, Some(template))
+}
+
+///|
+fn[FS : FileSystem] run_init_impl(
+  fs : FS,
+  io : Stdio,
+  ci : String?,
+) -> CliOutcome {
   match fs.mkdir_p(".moonwiki") {
     Err(e) => return fs_fail(e, io)
     Ok(_) => ()
@@ -3125,6 +3167,58 @@ pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
         }
       }
   }
+  // Optional CI template (`--ci <template>`); idempotent like the files above.
+  match ci {
+    Some(template) =>
+      match failure {
+        Some(_) => ()
+        None =>
+          match ci_template_path(template) {
+            Some(path) => {
+              match parent_relative(path) {
+                Some(dir) =>
+                  match fs.mkdir_p(dir) {
+                    Err(e) => failure = Some(fs_error_to_outcome(e))
+                    Ok(_) => ()
+                  }
+                None => ()
+              }
+              match failure {
+                Some(_) => ()
+                None =>
+                  if fs.exists(path) {
+                    skipped.push(path)
+                  } else {
+                    match render_ci_template(template) {
+                      Some(content) =>
+                        match fs.write_file(path, content) {
+                          Err(e) => failure = Some(fs_error_to_outcome(e))
+                          Ok(_) => written.push(path)
+                        }
+                      None =>
+                        failure = Some(
+                          ArgError(
+                            "invalid --ci template: " +
+                            template +
+                            " (expected one of github, gitlab, github-refresh, gitlab-refresh)",
+                          ),
+                        )
+                    }
+                  }
+              }
+            }
+            None =>
+              failure = Some(
+                ArgError(
+                  "invalid --ci template: " +
+                  template +
+                  " (expected one of github, gitlab, github-refresh, gitlab-refresh)",
+                ),
+              )
+          }
+      }
+    None => ()
+  }
   match failure {
     Some(c) => return report_cli_outcome(c, io)
     None => ()
@@ -3154,6 +3248,26 @@ pub fn[FS : FileSystem] run_init(fs : FS, io : Stdio) -> CliOutcome {
   io.out(
     "Optional: commit .moonwiki/index/ for CI reuse; never commit .moonwiki/cache/.",
   )
+  match ci {
+    Some(template) =>
+      match ci_template_path(template) {
+        Some(path) => {
+          io.out("")
+          io.out("CI template (" + template + "): " + path)
+          if template.has_suffix("-refresh") {
+            io.out(
+              "Refresh template is opt-in: configure the model secret as a CI variable and replace the placeholder provider/model/base-url values; never commit credentials.",
+            )
+          } else {
+            io.out(
+              "Validation template is offline and needs no credentials: it downloads the verified Release binary and runs mw validate --strict.",
+            )
+          }
+        }
+        None => ()
+      }
+    None => ()
+  }
   Ok
 }
 

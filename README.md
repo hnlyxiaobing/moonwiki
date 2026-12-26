@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-26）**：最新发布 **v0.2.2**（mooncakes + GitHub Releases 三平台；R4 59/59 全过、VS Code 薄插件真实 Extension Host 验收（1.151.1）、NDJSON 逐行刷新、语言子集、六因子/成本收缩、包管理模板）。`--embed` 暂不启动（ADR-049）；默认 `--generator llm`、协议 token、state v1 与串行不变。v0.3：`mw mcp` 只读 MCP stdio Server 已实现（ADR-065）；CI 模板/多仓库工作区未实现。真实账单/人工/企业网络等仍 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-26）**：最新发布 **v0.2.2**（mooncakes + GitHub Releases 三平台；R4 59/59、VS Code 薄插件真实验收、NDJSON 逐行刷新、语言子集、六因子/成本收缩、包管理模板）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变。v0.3：`mw mcp`（ADR-065）与 `mw init --ci` CI 模板（ADR-066）已实现；多仓库工作区未实现。真实账单/人工/企业网络等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
 
 ## 安装
 
@@ -26,6 +26,7 @@ mw search "parse toml" --json                 # 优先预构建 BM25 索引
 mw generate . --scope changed                 # 真实增量（需可信旧 state；输出固定 wiki/）
 mw generate . --dry-run                       # 只预览计划与估算，不调用模型
 mw mcp                                        # 只读 MCP stdio Server（search/read/coverage；零模型零网络零写文件）
+mw init --ci github                           # 生成 CI 校验模板（gitlab/github-refresh/gitlab-refresh；零凭据离线）
 ```
 
 - `--out` 默认 `wiki`（支持嵌套相对路径）；绝对/仓库外路径需 `--source-links none`；`remote` 需显式 `--source-base`+commit；本地 Git 取当前 HEAD，非 Git 本地目录为无 commit 确定性快照（`local-directory-no-commit`），本地路径忽略 revision 选择器。
@@ -38,7 +39,7 @@ mw mcp                                        # 只读 MCP stdio Server（search
 - 上限：50,000 文件 / 1 GiB；单文件读取 2 MiB 仅约束 eligible；跳过二进制/构建/依赖/锁/归档/媒体与 `.github/.dsh/.trae/.qoder`；不跟随 symlink；`--allow-large-repo` 只放宽仓库级上限。
 - 输出：`wiki/`（SUMMARY、overview/architecture/layers/flows/api/modules（厚包拆 `modules/<pkg>/<seg>/`）、`index/other-modules/`、信号页、coverage.md/json、report.json、`--single-file` 的 wiki.md）+ `.moonwiki/`（state.json、scope.json、ir/、index/chunks.jsonl+manifest.json+bm25/、可选 plan.json、txn/）。建议提交 `wiki/`、`state.json`、`ir/`（可选 `plan.json`/`index/`）。
 - 页面/报告：13 DocKind、C2 系统图绑定真实证据、唯一 PageJson（严格 JSON、evidence_id 白名单、渲染审计 4 code）、源码占比 60%（默认 advisory、strict 阻断）、硬门禁扣留坏页；`report.json` 确定性（`generated_at` 占位、`phases` 0），完整参数/退出码见 [docs/operations-and-release.md](docs/operations-and-release.md)。
-- MCP（v0.3 已实现，ADR-065）：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]` 暴露只读 `search`/`read`/`coverage`（stdio JSON-RPC 2.0、零模型零网络零写文件；`read` 仅索引源码路径或 `<out>/` 下 `.md`/`.json`，拒绝 `..`/绝对路径/`.moonwiki/**`/`.git/**`）；CI 模板/多仓库工作区未实现。
+- MCP（v0.3 已实现，ADR-065）：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]` 暴露只读 `search`/`read`/`coverage`（stdio JSON-RPC 2.0、零模型零网络零写文件；`read` 仅索引源码路径或 `<out>/` 下 `.md`/`.json`，拒绝 `..`/绝对路径/`.moonwiki/**`/`.git/**`）；CI 模板已实现（`mw init --ci github|gitlab|github-refresh|gitlab-refresh`，校验零凭据、刷新凭据只经 CI secret）；多仓库工作区未实现。
 
 ## 配置与安全
 

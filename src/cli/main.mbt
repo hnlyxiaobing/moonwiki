@@ -43,6 +43,8 @@ fn run_cli(argv : Array[String], io : Stdio) -> Int32 {
     Generate(f) => run_generate_defaulted(f, io)
     Update(f) => run_update_defaulted(f, io)
     Init => exit_code_of(run_init(real_file_system(), io))
+    InitCi(template) =>
+      exit_code_of(run_init_ci(real_file_system(), io, template))
     Validate(f) => run_validate_defaulted(f, real_file_system(), io)
     Search(f) => run_search_defaulted(f, io)
     Index(f) => run_rebuild_index_defaulted(f, io)

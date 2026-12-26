@@ -13,7 +13,7 @@ description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或�
 - **信任/安全**：仓库 `.moonwiki.toml` 不可信，禁止 provider/model/base_url/api_key_env/proxy/CA/pricing；可信配置仅用户级六个 `model.*` 键（provider/model/base_url/token_env/max_output_tokens/response_timeout_ms）+显式 CLI；凭据只在环境变量/内存，不进 URL/argv/日志/缓存/报告；模型只引用 `evidence_id` 白名单；仓库内容/README/模型输出不可信。
 - **预算/状态**：每次模型/embedding 尝试先 `reserve` 后 `settle`，重试每次独立；失败/取消无 usage 记 unknown；per-run ledger 无全局单例；确定性哈希/报告不含时间戳/run ID/顺序/费用；发布事务最后提交 `state.json` terminal marker。
 - **协议/门禁**：唯一 PageJson token `page-json@1+citation-render@1+structure@2`，10 block 字段表单一真源；markdown 退役 exit 2；渲染审计 4 code `citation_missing/line_missing/mismatch/id_leaked`，validate 与 strict 均复跑；硬门禁（引用/证据、链接、Mermaid、frontmatter、结构/占位空壳）扣留，字数/逐章/来源数/图表数/源码占比默认 advisory（`--strict-quality`/strict 才阻断）；输出预算=契约×语言比例+2400，未知能力非 2048 硬上限；每页最多 3 回合独立记账。
-- **现状**：默认 `--generator llm`/`--planning deterministic`，hybrid/deterministic 默认切换未批准（ADR-035）；G-MODEL opt-in `--concurrency` 默认 1（上限 4、仅 llm，ADR-039）；分层超时/画像/本地不重试/3 次熔断/请求级预留已落地（ADR-037）；`mw mcp`（ADR-065）、`mw init --ci` CI 模板（ADR-066，零明文凭据）与多仓库工作区只读聚合/`mw mcp --workspace`（ADR-067，纯函数在 `src/core/workspace`、不做联合 Wiki/不改 state v1/无全局 commit）已实现；真实模型/L4 全套等 `unverified`（见 project-status）；开发期禁真实 API/网络（真实运行需授权+预算+ledger）。
+- **现状**：默认 `--generator llm`/`--planning deterministic`，hybrid/deterministic 默认切换未批准（ADR-035）；G-MODEL opt-in `--concurrency` 默认 1（上限 4、仅 llm，ADR-039）；分层超时/画像/本地不重试/3 次熔断/请求级预留已落地（ADR-037）；`mw mcp`（ADR-065）、`mw init --ci` CI 模板（ADR-066，零明文凭据）与多仓库工作区只读聚合/`mw mcp --workspace`（ADR-067，纯函数在 `src/core/workspace`、不做联合 Wiki/不改 state v1/无全局 commit）已随 0.3.0 发布；真实模型/L4 全套等 `unverified`（见 project-status）；开发期禁真实 API/网络（真实运行需授权+预算+ledger）。
 
 ## 精简流程与坑位
 

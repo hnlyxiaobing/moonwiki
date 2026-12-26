@@ -4,12 +4,12 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-26）**：最新发布 **v0.2.2**（mooncakes + GitHub Releases 三平台；R4 59/59、VS Code 薄插件真实验收、NDJSON 逐行刷新、语言子集、六因子/成本收缩、包管理模板）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变。v0.3：`mw mcp`（ADR-065）、`mw init --ci` CI 模板（ADR-066）与多仓库工作区只读聚合（`mw workspace search|coverage`、`mw mcp --workspace`，ADR-067）已实现；不做联合 Wiki/不改 state v1/无全局 commit。真实账单/人工/企业网络等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-26）**：最新发布 **v0.3.0**（mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0` + GitHub Releases 三平台 run `51899668664`；MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace`）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变；不做联合 Wiki/不改 state v1/无全局 commit。此前 0.2.2 交付 VS Code 薄插件（Marketplace 未上架）、语言子集、六因子/成本收缩、NDJSON 逐行刷新；真实账单/人工/企业网络等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
 
 ## 安装
 
-- **预编译二进制**（GitHub Releases）：Windows x86_64 / Linux x86_64 / macOS arm64，校验 `SHA256SUMS` 后放入 PATH（macOS Intel 暂不提供）。
-- **Mooncakes**：`moon install hnlyxiaobing/moonwiki/src/mw`；库依赖 `moon add hnlyxiaobing/moonwiki`。
+- **预编译二进制**（GitHub Releases `v0.3.0`）：Windows x86_64 / Linux x86_64 / macOS arm64，校验 `SHA256SUMS` 后放入 PATH（macOS Intel 暂不提供）。
+- **Mooncakes**：`moon install hnlyxiaobing/moonwiki/src/mw@0.3.0`（或省略 `@0.3.0` 取最新）；库依赖 `moon add hnlyxiaobing/moonwiki`。安装后即可使用 `mw mcp`、`mw init --ci ...`、`mw workspace search|coverage`（零模型零网络）。
 
 ## 快速开始
 

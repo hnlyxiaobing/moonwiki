@@ -1,6 +1,6 @@
 # 包管理与分发准备（Homebrew / Scoop / Winget / Marketplace / macOS 签名）
 
-本目录做**仓库内准备与离线渲染**；外部提交均需用户显式授权。2026-12-25 已完成 0.2.2 清单渲染并提交自有 Homebrew tap / Scoop bucket；Winget 外部 PR 已按用户要求关闭撤回（ADR-063），后续不再向外部仓库提交；本机无 brew/scoop/winget 工具，实际安装验证未执行（结果见 §4）。
+本目录做**仓库内准备与离线渲染**；外部提交均需用户显式授权。2026-12-25/26 已完成 0.2.2 与 0.3.0 清单渲染并提交自有 Homebrew tap / Scoop bucket；Winget 外部 PR 已按用户要求关闭撤回（ADR-063），后续不再向外部仓库提交；本机无 brew/scoop/winget 工具，实际安装验证未执行（结果见 §4/§5）。
 
 ## 1. 包管理器清单生成
 
@@ -70,3 +70,10 @@ python -I packaging/render_manifests.py \
   - Scoop bucket：`https://github.com/hnlyxiaobing/scoop-bucket` commit `64dd60c3`（`bucket/moonwiki.json`，0.2.2）。
   - Winget：PR `https://github.com/microsoft/winget-pkgs/pull/517036`（fork commit `13d9b790`，3 清单 `manifests/m/MoonWiki/MoonWiki/0.2.2/`）已于 2026-12-25T10:16:09Z **关闭撤回**（用户未签署 Microsoft CLA，且明确不向其他项目提 PR；fork 分支 `moonwiki-0.2.2` 已删除，fork 仓库保留）；Winget 渠道分发记为 withdrawn/unverified（ADR-063）。
 - 未验证/blocked：本机无 `brew`/`scoop`/`winget` CLI，三渠道实际安装与 `brew audit`/`scoop checkver`/`winget validate` 未执行；Winget 外部提交已撤回；macOS 签名/公证本机无 Apple Developer 凭据与证书，blocked（方案见 §2）；Marketplace 只评估不上架（§3）。
+
+## 5. 0.3.0 实际分发记录（2026-12-26，ADR-068）
+
+- 输入：GitHub Release `v0.3.0`（run 51899668664）的 `SHA256SUMS`：macOS `aac3a456e1f4545aaf07b66c0d16623638d84e3581567eac61d09df32dc7cd29`、Windows `a992d6fbb8419731b6898cc5f92042209c7f7ce9de2c3be2266af0cb39ec552d`、Linux `f3fb316b921a003b146c166c08c7f2c6c584986c2121027b45a2ffddf6873828`。
+- 离线渲染：`python -I packaging/render_manifests.py --self-test` OK；`python -I packaging/render_manifests.py --version 0.3.0 --sha256sums ./SHA256SUMS --out-dir ./dist` 生成 5 清单（许可统一 `Apache-2.0`）。
+- 已提交：Homebrew tap `441dd966`（`Formula/moonwiki.rb`，0.3.0）；Scoop bucket `37bc81f1`（`bucket/moonwiki.json`，0.3.0）；Winget 仅仓库内模板渲染，不向 `microsoft/winget-pkgs` 或其它第三方仓库提交（ADR-063）。
+- 未验证/blocked：本机无 `brew`/`scoop`/`winget`，实际安装与 `brew audit`/`scoop checkver` 未执行；macOS 签名/公证 blocked；Marketplace 只评估不上架。`moon install hnlyxiaobing/moonwiki/src/mw@0.3.0` 安装验证已通过（`mw --version`=`moonwiki 0.3.0`）。

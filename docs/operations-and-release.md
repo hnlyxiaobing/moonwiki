@@ -2,7 +2,8 @@
 
 ## 1. 安装与运行环境
 
-- 平台：Windows x86_64、Linux x86_64、macOS arm64（macOS Intel 暂不提供）；需要系统 `git` 与 `moon 0.1.20261207+`。预编译二进制见 GitHub Releases（校验 SHA256SUMS）；Mooncakes `moon install hnlyxiaobing/moonwiki/src/mw`；库依赖 `moon add hnlyxiaobing/moonwiki`。
+- 平台：Windows x86_64、Linux x86_64、macOS arm64（macOS Intel 暂不提供）；需要系统 `git` 与 `moon 0.1.20261207+`。预编译二进制见 GitHub Releases（当前 `v0.3.0`，校验 SHA256SUMS）；Mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.3.0`（或省略版本取最新）；库依赖 `moon add hnlyxiaobing/moonwiki`。
+- `0.3.0` 安装即用（均零模型零网络、无额外依赖）：`mw mcp [source]`（只读 stdio MCP Server，可加 `--workspace <path>`）、`mw init --ci github|gitlab|github-refresh|gitlab-refresh`、`mw workspace search|coverage [--workspace <path>] [--json]`（需工作区根 `.moonwiki-workspace.toml`，成员各自先有 `wiki/` 与 `.moonwiki/index`）。
 ## 2. 配置与信任域
 
 - 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`）为六个 `model.*` 键：`model.{provider,model,base_url,token_env,max_output_tokens,response_timeout_ms}`；`max_output_tokens` 256..16384，`response_timeout_ms` 1..600000（默认 300000）；`token_env` 只存变量名，拒绝 `sk-`/空格值。优先级：显式 CLI `--timeout-ms` > 用户配置 `model.response_timeout_ms` > 默认 300000 ms；连接/TLS 超时默认 15000 ms（不超过响应超时）。
@@ -53,7 +54,7 @@ mw mcp --workspace .
 
 ## 6. 发布流程（维护者）
 
-- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；最新已发布 `v0.2.2`（2026-12-25，含 ADR-041～063；Release run 51765277889 三平台归档+SHA256SUMS，mooncakes `@0.2.2` 已验证；包管理分发见 project-status/ADR-062/063），上一版 `v0.2.1`（run 51756953852）、`v0.2.0`（run 51482126419）、`v0.1.9`（run 50858414020）。版本系列口径按 ADR-041。
+- 单一版本：`moon.mod version` == `src/cli/commands.mbt` 的 `CLI_VERSION`（gate 检查）；最新已发布 `v0.3.0`（2026-12-26，含 ADR-041～068；Release run 51899668664 三平台归档+SHA256SUMS：macOS `aac3a456...cd29`、Windows `a992d6fb...552d`、Linux `f3fb316b...3828`，mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0`；Homebrew tap `441dd966`/Scoop bucket `37bc81f1` 已更新，Winget 不提交见 ADR-063），上一版 `v0.2.2`（run 51765277889）、`v0.2.1`（run 51756953852）、`v0.2.0`（run 51482126419）、`v0.1.9`（run 50858414020）。版本系列口径按 ADR-041。
 - 步骤：门禁全绿+工作树干净 → 更新版本 → `moon run scripts/release.mbtx -- all`（本地构建/归档/校验，产物 `_build/release/dist/mw-<ver>-<os>-<arch>.zip|tar.gz`+`SHA256SUMS`）→ 推 tag `v<version>`（release.yml 三平台 build+verify、合并 SHA256SUMS `--expect 3` 并自动 `gh release create/upload --clobber`；手动 workflow_dispatch 只上传 artifact）→ mooncakes：`moon publish --dry-run` 后 `moon publish`（需用户授权）。
 - 约束：POSIX 归档 `chmod +x`；Windows runner 已装 MoonBit 时跳过安装；不做签名/notarization、不声明 bit-for-bit 可复现；macOS Intel 不提供；release.mbtx 子命令 build/verify/checksums/all/version/self-test。未验证边界见 project-status.md。
 - macOS runner 容量：GitHub hosted macOS arm64 队列容量紧张，`macos-latest`/`macos-26`/`macos-15` 可能在排队约 15 分钟后以 `The job was not acquired by Runner` 取消 job（拿到 runner 后 gate 约 1m44s，与 Linux/Windows 相当）。缓解：同 ref 取消旧 run；`ci-retry.yml` 仅在全部失败 job 均为未分配 runner（0 steps + annotation）时自动 `gh run rerun --failed`（最多 5 次），普通失败不重试；本地可 `moon run scripts/watch_run.mbtx -- <run-id|tag|latest> --repo hnlyxiaobing/moonwiki`。彻底解决需 self-hosted/第三方 Apple Silicon runner。

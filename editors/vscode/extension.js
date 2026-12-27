@@ -16,6 +16,7 @@ const COMMAND_IDS = [
   'moonwiki.openWiki',
   'moonwiki.showCoverageReport',
   'moonwiki.setModelApiKey',
+  'moonwiki.search',
 ];
 
 function getTokenEnv(context, vscode) {
@@ -92,6 +93,38 @@ async function pickSource(context, vscode, forUpdate) {
     }
   }
   return { source, cwd };
+}
+
+async function pickSearchDirectory(vscode) {
+  const folders = (vscode.workspace.workspaceFolders || []).map((f) => ({
+    label: f.name || f.uri.fsPath,
+    description: '当前工作区目录',
+    source: f.uri.fsPath,
+    cwd: f.uri.fsPath,
+  }));
+  if (folders.length > 0) {
+    const customPathItem = { label: '$(folder) 输入本地目录绝对路径…', value: 'custom-path' };
+    const picked = await vscode.window.showQuickPick(folders.concat([customPathItem]), {
+      title: 'MoonWiki: Search Repository',
+      placeHolder: '选择要检索的本地工作区目录',
+    });
+    if (!picked) return undefined;
+    if (picked.source) return picked.source;
+  }
+  const input = await vscode.window.showInputBox({
+    title: 'MoonWiki: Search Repository 本地目录',
+    prompt: '输入本地目录绝对路径（零模型只读检索）',
+    ignoreFocusOut: true,
+    validateInput: (value) => core.validateLocalDirectory(value) || null,
+  });
+  if (input === undefined) return undefined;
+  const dir = input.trim();
+  const err = core.validateLocalDirectory(dir);
+  if (err) {
+    await vscode.window.showErrorMessage(err);
+    return undefined;
+  }
+  return dir;
 }
 
 async function pickLanguage(vscode) {
@@ -283,7 +316,139 @@ function activate(context, injectedVscode, deps) {
         '未找到覆盖率报告（coverage.md），请先运行 MoonWiki: Generate Wiki',
       );
     }),
-    vscode.commands.registerCommand('moonwiki.setModelApiKey', async () => {
+    vscode.commands.registerCommand('moonwiki.search', async () => {
+    const dir = await pickSearchDirectory(vscode);
+    if (!dir) return undefined;
+    const queryInput = await vscode.window.showInputBox({
+      title: 'MoonWiki: Search Repository',
+      prompt: `输入只读检索查询词（零模型，不调用 API；最多 ${core.SEARCH_QUERY_MAX_CHARS} 字符）`,
+      ignoreFocusOut: true,
+      validateInput: (value) => core.validateSearchQuery(value) || null,
+    });
+    if (queryInput === undefined) return undefined;
+    const queryErr = core.validateSearchQuery(queryInput);
+    if (queryErr) {
+      await vscode.window.showErrorMessage(queryErr);
+      return undefined;
+    }
+    const query = queryInput.trim();
+    let args;
+    try {
+      args = core.buildSearchArgs({ query, limit: core.SEARCH_LIMIT_DEFAULT });
+    } catch (err) {
+      await vscode.window.showErrorMessage(err.message);
+      return undefined;
+    }
+
+    const mwPath = getMwPath(vscode);
+    const searchEnv = core.buildSearchEnv(baseEnv, getTokenEnv(context, vscode));
+    const storedSecret = await context.secrets.get(SECRET_KEY);
+    const redactList = storedSecret ? [storedSecret] : [];
+    const stdoutLines = [];
+    output.appendLine(`[MoonWiki] running ${mwPath} ${args.join(' ')}`);
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'MoonWiki: Search Repository',
+        cancellable: true,
+      },
+      (progress, cancellationToken) =>
+        core.runMwProcess({
+          spawnFn,
+          command: mwPath,
+          args,
+          cwd: dir,
+          baseEnv: searchEnv,
+          tokenEnv: 'DEEPSEEK_API_KEY',
+          apiKey: '',
+          cancellationToken,
+          onLog: (line, isStderr) => {
+            const safe = core.redactSecrets(line, redactList);
+            if (!isStderr) stdoutLines.push(safe);
+            output.appendLine(`${isStderr ? '[stderr]' : '[stdout]'} ${safe}`);
+          },
+        }),
+    );
+
+    if (result.spawnError) {
+      const msg = `MoonWiki 启动 mw 进程失败：${core.redactSecrets(result.spawnError, redactList)}`;
+      output.appendLine(`[error] ${msg}`);
+      await vscode.window.showErrorMessage(msg);
+      return result;
+    }
+    if (result.cancelled) {
+      await vscode.window.showInformationMessage('MoonWiki 检索已取消');
+      return result;
+    }
+    if (result.code !== 0) {
+      const lastLines = result.stderrTail ? result.stderrTail.split('\n').slice(-3).join(' | ') : '';
+      const detail = lastLines
+        ? `；日志尾部：${core.redactSecrets(lastLines, redactList)}`
+        : '';
+      const msg = `MoonWiki 检索失败：${core.describeExitCode(result.code)}${detail}`;
+      output.appendLine(`[error] ${msg}`);
+      await vscode.window.showErrorMessage(msg);
+      return result;
+    }
+
+    const parsed = core.parseSearchOutput(stdoutLines);
+    if (!parsed.ok) {
+      const msg = `MoonWiki 检索失败：无法解析 mw search --json 输出（${parsed.error}）`;
+      output.appendLine(`[error] ${msg}`);
+      await vscode.window.showErrorMessage(msg);
+      return result;
+    }
+    for (const warning of parsed.warnings) {
+      output.appendLine(`[warning] ${warning}`);
+    }
+    if (parsed.hitDetails.length === 0) {
+      await vscode.window.showInformationMessage(`MoonWiki 检索无结果：未找到与“${query}”匹配的条目`);
+      return result;
+    }
+
+    const items = core.buildSearchQuickPickItems(parsed.hitDetails);
+    const picked = await vscode.window.showQuickPick(items, {
+      title: `MoonWiki: Search Repository（${items.length} 条结果）`,
+      placeHolder: '选择结果以打开源文件对应行',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked) return result;
+
+    const absPath = core.resolveWorkspaceFile(dir, picked.hit.path);
+    if (!absPath) {
+      const msg = `MoonWiki 检索结果路径不在工作区内或非法：${String(picked.hit.path || '')}`;
+      output.appendLine(`[error] ${msg}`);
+      await vscode.window.showErrorMessage(msg);
+      return result;
+    }
+    const startLineRaw = Number(picked.hit.start_line);
+    const lineIndex = Number.isInteger(startLineRaw) && startLineRaw > 1 ? startLineRaw - 1 : 0;
+    try {
+      const uri = vscode.Uri.file(absPath);
+      const doc = await vscode.workspace.openTextDocument(uri);
+      let selection;
+      if (typeof vscode.Range === 'function' && typeof vscode.Position === 'function') {
+        const pos = new vscode.Position(lineIndex, 0);
+        selection = new vscode.Range(pos, pos);
+      } else if (typeof vscode.Range === 'function') {
+        selection = new vscode.Range(lineIndex, 0, lineIndex, 0);
+      }
+      const showOptions = selection ? { selection, preview: false } : { preview: false };
+      const editor = await vscode.window.showTextDocument(doc, showOptions);
+      if (editor && selection && typeof editor.revealRange === 'function') {
+        const revealType =
+          vscode.TextEditorRevealType && vscode.TextEditorRevealType.InCenter;
+        editor.revealRange(selection, revealType);
+      }
+    } catch (err) {
+      const msg = `MoonWiki 无法打开源文件：${core.redactSecrets(String(err && err.message ? err.message : err), redactList)}`;
+      output.appendLine(`[error] ${msg}`);
+      await vscode.window.showErrorMessage(msg);
+    }
+    return result;
+  }),
+  vscode.commands.registerCommand('moonwiki.setModelApiKey', async () => {
       const currentModel = context.globalState.get(MODEL_KEY, '');
       const modelInput = await vscode.window.showInputBox({
         title: 'MoonWiki 模型',

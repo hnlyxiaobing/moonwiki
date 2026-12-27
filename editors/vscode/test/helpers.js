@@ -83,12 +83,15 @@ function makeMockVscode(options = {}) {
     warnings: [],
     openedDocs: [],
     shownDocs: [],
+    shownDocOptions: [],
+    revealedRanges: [],
     progressReports: [],
     progressOptions: [],
     outputChannels: [],
     existingFiles: new Set((options.existingFiles || []).map((p) => path.resolve(p))),
     onProgressStart: options.onProgressStart || null,
     lastTokenSource: null,
+    lastEditor: null,
   };
 
   const nextFromQueue = (queue, arg) => {
@@ -97,9 +100,31 @@ function makeMockVscode(options = {}) {
     return typeof head === 'function' ? head(arg) : head;
   };
 
+  class Position {
+    constructor(line, character) {
+      this.line = line;
+      this.character = character;
+    }
+  }
+
+  class Range {
+    constructor(start, endOrStartChar, endLine, endChar) {
+      if (typeof start === 'number') {
+        this.start = new Position(start, endOrStartChar);
+        this.end = new Position(endLine, endChar);
+      } else {
+        this.start = start;
+        this.end = endOrStartChar;
+      }
+    }
+  }
+
   const mock = {
     ProgressLocation: { Notification: 15 },
     ConfigurationTarget: { Global: 1 },
+    TextEditorRevealType: { Default: 0, InCenter: 2, InCenterIfOutsideViewport: 1, AtTop: 3 },
+    Position,
+    Range,
     Uri: {
       file(p) {
         return { scheme: 'file', fsPath: path.resolve(p) };
@@ -189,9 +214,18 @@ function makeMockVscode(options = {}) {
         if (state.onProgressStart) state.onProgressStart(opts, source, progress);
         return task(progress, source.token);
       },
-      async showTextDocument(doc) {
+      async showTextDocument(doc, options) {
         state.shownDocs.push(doc);
-        return {};
+        state.shownDocOptions.push(options || null);
+        const editor = {
+          document: doc,
+          selection: options && options.selection ? options.selection : null,
+          revealRange(range, revealType) {
+            state.revealedRanges.push({ range, revealType });
+          },
+        };
+        state.lastEditor = editor;
+        return editor;
       },
     },
     _state: state,

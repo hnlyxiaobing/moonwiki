@@ -822,9 +822,24 @@ test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/r
   assert_true(wmcp_bool(search_payload, "partial"), msg="gamma partial")
   let hits = wmcp_arr(search_payload, "hit_details")
   assert_true(hits.length() > 0, msg="workspace hits")
+  let hit_fields : Array[String] = [
+    "id", "path", "start_line", "end_line", "score", "heading_path", "snippet", "text",
+    "content_hash", "symbol",
+  ]
   for hit in hits {
     assert_true(wmcp_has(hit, "member"), msg="workspace hit carries member")
     assert_true(wmcp_has(hit, "symbol"), msg="workspace hit carries symbol")
+    for field in hit_fields {
+      assert_true(
+        wmcp_has(hit, field),
+        msg="workspace hit field present: " + field,
+      )
+    }
+    match hit {
+      JObject(fields) =>
+        assert_eq(fields.length(), 11, msg="workspace hit has exact field set")
+      _ => abort("workspace hit must be an object")
+    }
   }
   let (cio, cout, _cerr) = capturing_stdio()
   let cli_flags = wsx_search_flags([

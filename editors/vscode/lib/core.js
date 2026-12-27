@@ -7,6 +7,10 @@ const TOKEN_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LANGUAGES = ['zh', 'en'];
 const GENERATORS = ['llm', 'hybrid', 'deterministic'];
 const SOURCE_LINKS = ['relative', 'remote', 'none'];
+const SEARCH_QUERY_MAX_CHARS = 512;
+const SEARCH_LIMIT_MIN = 1;
+const SEARCH_LIMIT_MAX = 50;
+const SEARCH_LIMIT_DEFAULT = 10;
 
 const EXIT_CODE_MESSAGES = {
   0: '成功',
@@ -152,6 +156,199 @@ function buildUpdateArgs(options) {
   }
   pushOptionalIntFlag(args, '--max-tokens', options.maxTokens, 1, 1_000_000_000);
   return args;
+}
+
+function validateSearchQuery(query) {
+  if (typeof query !== 'string' || query.trim().length === 0) {
+    return '检索词不能为空';
+  }
+  if (hasControlChars(query)) {
+    return '检索词不能包含控制字符';
+  }
+  const trimmed = query.trim();
+  if (trimmed.startsWith('-')) {
+    return '检索词不能以 "-" 开头（防止被解释为命令行参数）';
+  }
+  if (trimmed.length > SEARCH_QUERY_MAX_CHARS) {
+    return `检索词过长（最多 ${SEARCH_QUERY_MAX_CHARS} 字符）`;
+  }
+  return null;
+}
+
+function validateLocalDirectory(dir) {
+  if (typeof dir !== 'string' || dir.trim().length === 0) {
+    return '本地目录路径不能为空';
+  }
+  if (hasControlChars(dir)) {
+    return '本地目录路径不能包含控制字符';
+  }
+  const trimmed = dir.trim();
+  if (trimmed.startsWith('-')) {
+    return '本地目录路径不能以 "-" 开头（防止被解释为命令行参数）';
+  }
+  if (trimmed.includes('://') || trimmed.startsWith('git@')) {
+    return '检索仅支持本地目录，不支持远程 URL';
+  }
+  if (!path.isAbsolute(trimmed)) {
+    return '请输入本地目录的绝对路径';
+  }
+  return null;
+}
+
+function buildSearchArgs(options) {
+  const opts = options || {};
+  const queryErr = validateSearchQuery(opts.query);
+  if (queryErr) throw new Error(queryErr);
+  let limit = SEARCH_LIMIT_DEFAULT;
+  if (opts.limit !== undefined && opts.limit !== null && opts.limit !== '') {
+    const n = Number(opts.limit);
+    if (!Number.isInteger(n) || n < SEARCH_LIMIT_MIN || n > SEARCH_LIMIT_MAX) {
+      throw new Error(
+        `检索 limit 必须是 ${SEARCH_LIMIT_MIN}..${SEARCH_LIMIT_MAX} 的整数`,
+      );
+    }
+    limit = n;
+  }
+  return ['search', opts.query.trim(), '--json', '--limit', String(limit)];
+}
+
+function buildSearchEnv(baseEnv, tokenEnv) {
+  const env = Object.assign({}, baseEnv || {});
+  delete env.DEEPSEEK_API_KEY;
+  if (typeof tokenEnv === 'string' && tokenEnv.length > 0) {
+    delete env[tokenEnv];
+  }
+  return env;
+}
+
+function parseSearchOutput(input) {
+  let lines = [];
+  if (Array.isArray(input)) {
+    lines = input;
+  } else if (typeof input === 'string') {
+    lines = input.split(/\r?\n/);
+  }
+  let found = null;
+  let sawContent = false;
+  let lastProblem = 'missing run_finished JSON';
+  for (const raw of lines) {
+    if (typeof raw !== 'string') continue;
+    const line = raw.trim();
+    if (!line) continue;
+    sawContent = true;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (_) {
+      lastProblem = 'invalid JSON';
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      lastProblem = 'JSON line is not an object';
+      continue;
+    }
+    if (
+      parsed.kind === 'run_finished' ||
+      parsed.command === 'search' ||
+      Array.isArray(parsed.hit_details)
+    ) {
+      found = parsed;
+    } else {
+      lastProblem = 'unexpected JSON event';
+    }
+  }
+  if (!found) {
+    return {
+      ok: false,
+      error: sawContent ? lastProblem : 'empty search output',
+      query: '',
+      hits: 0,
+      hitDetails: [],
+      warnings: [],
+      indexSource: '',
+      partial: false,
+    };
+  }
+  const rawHits = Array.isArray(found.hit_details) ? found.hit_details : [];
+  const hitDetails = [];
+  for (const hit of rawHits) {
+    if (hit && typeof hit === 'object' && !Array.isArray(hit)) {
+      hitDetails.push(hit);
+    }
+  }
+  const warnings = Array.isArray(found.warnings)
+    ? found.warnings.filter((w) => typeof w === 'string')
+    : [];
+  const hitCount =
+    typeof found.hits === 'number' && Number.isFinite(found.hits)
+      ? found.hits
+      : hitDetails.length;
+  return {
+    ok: true,
+    error: null,
+    query: typeof found.query === 'string' ? found.query : '',
+    hits: hitCount,
+    hitDetails,
+    warnings,
+    indexSource: typeof found.index_source === 'string' ? found.index_source : '',
+    partial: found.partial === true,
+  };
+}
+
+function sanitizeSnippet(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function formatSearchHitItem(hit) {
+  const safeHit = hit && typeof hit === 'object' ? hit : {};
+  const relPath = typeof safeHit.path === 'string' ? safeHit.path : '';
+  const startLine = Number(safeHit.start_line);
+  const endLine = Number(safeHit.end_line);
+  const start = Number.isInteger(startLine) && startLine > 0 ? startLine : 0;
+  const end = Number.isInteger(endLine) && endLine >= start ? endLine : start;
+  const symbol = typeof safeHit.symbol === 'string' ? safeHit.symbol.trim() : '';
+  const heading = Array.isArray(safeHit.heading_path)
+    ? safeHit.heading_path
+        .filter((h) => typeof h === 'string' && h.trim().length > 0)
+        .join(' > ')
+    : '';
+  const extras = [];
+  if (symbol) extras.push(`symbol=${symbol}`);
+  if (heading) extras.push(`heading=${heading}`);
+  const snippet = sanitizeSnippet(safeHit.snippet || safeHit.text || '');
+  return {
+    label: `${relPath}:${start}-${end}`,
+    description: extras.join(' | '),
+    detail: snippet.length > 160 ? `${snippet.slice(0, 157)}...` : snippet,
+    hit: safeHit,
+  };
+}
+
+function buildSearchQuickPickItems(hitDetails) {
+  const items = [];
+  for (const hit of Array.isArray(hitDetails) ? hitDetails : []) {
+    items.push(formatSearchHitItem(hit));
+  }
+  return items;
+}
+
+function resolveWorkspaceFile(root, relPath) {
+  if (typeof root !== 'string' || root.trim().length === 0) return null;
+  if (typeof relPath !== 'string' || relPath.length === 0) return null;
+  if (hasControlChars(relPath)) return null;
+  if (relPath.includes('\\')) return null;
+  if (relPath.startsWith('/') || /^[A-Za-z]:/.test(relPath)) return null;
+  const segments = relPath.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') return null;
+    if (seg === '.moonwiki' || seg === '.git') return null;
+  }
+  const rootAbs = path.resolve(root);
+  const abs = path.resolve(rootAbs, ...segments);
+  const rel = path.relative(rootAbs, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return abs;
 }
 
 function buildChildEnv(baseEnv, tokenEnv, apiKey) {
@@ -370,14 +567,26 @@ module.exports = {
   LANGUAGES,
   GENERATORS,
   SOURCE_LINKS,
+  SEARCH_QUERY_MAX_CHARS,
+  SEARCH_LIMIT_MIN,
+  SEARCH_LIMIT_MAX,
+  SEARCH_LIMIT_DEFAULT,
   EXIT_CODE_MESSAGES,
   validateSource,
   validateOutDir,
   validateTokenEnv,
   validateLang,
+  validateSearchQuery,
+  validateLocalDirectory,
   buildGenerateArgs,
   buildUpdateArgs,
+  buildSearchArgs,
+  buildSearchEnv,
   buildChildEnv,
+  parseSearchOutput,
+  formatSearchHitItem,
+  buildSearchQuickPickItems,
+  resolveWorkspaceFile,
   redactSecrets,
   LineSplitter,
   formatProgressEvent,

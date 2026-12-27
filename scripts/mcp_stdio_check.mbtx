@@ -1,0 +1,1046 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/crypto/sha256",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+---
+
+///|
+fn check(cond : Bool, msg : String) -> Unit {
+  if !cond {
+    abort("FAIL: " + msg)
+  }
+}
+
+///|
+fn jget(v : Json, key : String) -> Json? {
+  match v {
+    Json::Object(m) => m.get(key)
+    _ => None
+  }
+}
+
+///|
+fn jreq(v : Json, key : String) -> Json {
+  match jget(v, key) {
+    Some(x) => x
+    None => abort("FAIL: missing JSON field '" + key + "' in " + v.stringify())
+  }
+}
+
+///|
+fn jhas(v : Json, key : String) -> Bool {
+  match jget(v, key) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+fn jstr(v : Json, key : String) -> String {
+  match jget(v, key) {
+    Some(Json::String(s)) => s
+    _ => abort("FAIL: JSON field '" + key + "' is not a string in " + v.stringify())
+  }
+}
+
+///|
+fn jbool(v : Json, key : String) -> Bool {
+  match jget(v, key) {
+    Some(Json::True) => true
+    Some(Json::False) => false
+    _ => abort("FAIL: JSON field '" + key + "' is not a bool in " + v.stringify())
+  }
+}
+
+///|
+fn jint(v : Json, key : String) -> Int64 {
+  match jget(v, key) {
+    Some(Json::Number(n, ..)) => n.to_int64()
+    _ => abort("FAIL: JSON field '" + key + "' is not a number in " + v.stringify())
+  }
+}
+
+///|
+fn jarr(v : Json, key : String) -> Array[Json] {
+  match jget(v, key) {
+    Some(Json::Array(items)) => items
+    _ => abort("FAIL: JSON field '" + key + "' is not an array in " + v.stringify())
+  }
+}
+
+///|
+fn jobj_len(v : Json) -> Int32 {
+  match v {
+    Json::Object(m) => m.length()
+    _ => -1
+  }
+}
+
+///|
+fn parse_json(text : String, label : String) -> Json {
+  let parsed = @json.parse(text) catch {
+    _ => abort("FAIL: " + label + " is not valid JSON: " + text[:300].to_owned())
+  }
+  parsed
+}
+
+///|
+fn rpc_call(id : String, rpc_method : String, params : String) -> String {
+  "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+  id +
+  "\",\"method\":\"" +
+  rpc_method +
+  "\",\"params\":" +
+  params +
+  "}"
+}
+
+///|
+fn tool_call(id : String, tool : String, args_json : String) -> String {
+  "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+  id +
+  "\",\"method\":\"tools/call\",\"params\":{\"name\":\"" +
+  tool +
+  "\",\"arguments\":" +
+  args_json +
+  "}}"
+}
+
+///|
+fn append_str(arr : Array[Byte], text : String) -> Unit {
+  for b in @encoding/utf8.encode(text) {
+    arr.push(b)
+  }
+}
+
+///|
+fn append_line(arr : Array[Byte], text : String) -> Unit {
+  append_str(arr, text)
+  arr.push(b'\n')
+}
+
+///|
+fn append_crlf(arr : Array[Byte], text : String) -> Unit {
+  append_str(arr, text)
+  arr.push(b'\r')
+  arr.push(b'\n')
+}
+
+///|
+fn append_repeat(arr : Array[Byte], byte : Byte, count : Int32) -> Unit {
+  let mut i = 0
+  while i < count {
+    arr.push(byte)
+    i = i + 1
+  }
+}
+
+///|
+fn assert_id(r : Json, expected : String) -> Unit {
+  check(jstr(r, "id") == expected, "id expected '" + expected + "' in " + r.stringify())
+}
+
+///|
+fn assert_id_null(r : Json) -> Unit {
+  check(jhas(r, "id"), "error response has id field")
+  match jget(r, "id") {
+    Some(Json::Null) => ()
+    _ => abort("FAIL: expected id null in " + r.stringify())
+  }
+}
+
+///|
+fn assert_rpc_error(r : Json, code : Int64, contains : String) -> Unit {
+  check(jhas(r, "error"), "expected JSON-RPC error in " + r.stringify())
+  let err = jreq(r, "error")
+  check(
+    jint(err, "code") == code,
+    "expected error code " +
+    code.to_string() +
+    " got " +
+    jint(err, "code").to_string() +
+    " in " +
+    r.stringify(),
+  )
+  let msg = jstr(err, "message")
+  check(
+    msg.contains(contains),
+    "expected error message containing '" + contains + "' got '" + msg + "'",
+  )
+}
+
+///|
+fn assert_rpc_ok(r : Json) -> Json {
+  check(jhas(r, "result"), "expected JSON-RPC result in " + r.stringify())
+  check(!jhas(r, "error"), "unexpected JSON-RPC error in " + r.stringify())
+  jreq(r, "result")
+}
+
+///|
+fn tool_text(r : Json) -> String {
+  let result = jreq(r, "result")
+  let content = jarr(result, "content")
+  check(content.length() == 1, "tool result content must have exactly one item")
+  let item = content[0]
+  check(jstr(item, "type") == "text", "tool content item type must be text")
+  jstr(item, "text")
+}
+
+///|
+fn assert_tool_ok(r : Json, label : String) -> Json {
+  check(jhas(r, "result"), label + ": expected tool result, got " + r.stringify())
+  let result = jreq(r, "result")
+  check(jbool(result, "isError") == false, label + ": expected isError=false")
+  let text = tool_text(r)
+  parse_json(text, label + " tool payload")
+}
+
+///|
+fn assert_tool_error(r : Json, label : String) -> String {
+  check(jhas(r, "result"), label + ": expected tool result error, got " + r.stringify())
+  let result = jreq(r, "result")
+  check(jbool(result, "isError") == true, label + ": expected isError=true")
+  tool_text(r)
+}
+
+///|
+fn assert_hit_fields(hit : Json, with_member : Bool) -> Unit {
+  let keys : Array[String] = [
+    "id", "path", "start_line", "end_line", "score", "heading_path", "snippet",
+    "text", "content_hash", "symbol",
+  ]
+  for key in keys {
+    check(jhas(hit, key), "hit missing field: " + key)
+  }
+  if with_member {
+    check(jhas(hit, "member"), "workspace hit missing member")
+    check(jobj_len(hit) == 11, "workspace hit must have exactly 11 fields")
+  } else {
+    check(!jhas(hit, "member"), "single-repo hit must not have member")
+    check(jobj_len(hit) == 10, "single-repo hit must have exactly 10 fields")
+  }
+}
+
+///|
+fn assert_json_rpc_line(r : Json, line_no : Int32) -> Unit {
+  check(jstr(r, "jsonrpc") == "2.0", "line " + line_no.to_string() + " must be JSON-RPC 2.0")
+  check(jhas(r, "id"), "line " + line_no.to_string() + " missing id")
+  let has_result = jhas(r, "result")
+  let has_error = jhas(r, "error")
+  check(
+    has_result != has_error,
+    "line " + line_no.to_string() + " must have exactly one of result/error",
+  )
+}
+
+///|
+fn parse_stdout_lines(stdout_text : String, expected_count : Int32) -> Array[Json] {
+  let mut text = stdout_text
+  if text.has_suffix("\n") {
+    text = text[:text.length() - 1].to_owned()
+  }
+  check(text.length() > 0, "mcp stdout must not be empty")
+  let out : Array[Json] = []
+  let mut idx = 0
+  for raw in text.split("\n") {
+    let mut line = raw.to_owned()
+    if line.has_suffix("\r") {
+      line = line[:line.length() - 1].to_owned()
+    }
+    check(line.length() > 0, "mcp stdout must not contain blank lines")
+    let parsed = parse_json(line, "stdout line " + idx.to_string())
+    assert_json_rpc_line(parsed, idx)
+    out.push(parsed)
+    idx = idx + 1
+  }
+  check(
+    out.length() == expected_count,
+    "expected " +
+    expected_count.to_string() +
+    " responses, got " +
+    out.length().to_string(),
+  )
+  out
+}
+
+///|
+fn hex_of(bytes : Bytes) -> String {
+  let digits : Array[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e',
+    'f',
+  ]
+  let buf = StringBuilder()
+  for b in bytes {
+    let n = b.to_int()
+    buf.write_char(digits[(n / 16) % 16])
+    buf.write_char(digits[n % 16])
+  }
+  buf.to_string()
+}
+
+///|
+async fn collect_file_hashes(
+  root : String,
+  rel : String,
+  out : Array[(String, String)],
+) -> Unit {
+  let dir = if rel.length() == 0 {
+    root
+  } else {
+    root + "/" + rel
+  }
+  if !@fs.exists(dir) {
+    return
+  }
+  for name in @fs.readdir(dir, sort=true) {
+    let child_rel = if rel.length() == 0 {
+      name
+    } else {
+      rel + "/" + name
+    }
+    let child = root + "/" + child_rel
+    if @fs.kind(child, follow_symlink=false) == @fs.Directory {
+      out.push(("D:" + child_rel, ""))
+      collect_file_hashes(root, child_rel, out)
+    } else {
+      let bytes = @fs.read_binary(child) catch {
+        _ => abort("FAIL: cannot read fixture file " + child)
+      }
+      out.push(("F:" + child_rel, hex_of(@sha256.sum256(bytes))))
+    }
+  }
+}
+
+///|
+async fn snapshot_tree(root : String) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  collect_file_hashes(root, "", out)
+  out
+}
+
+///|
+async fn run_mcp_process(
+  mw_exe : String,
+  args : Array[String],
+  cwd : String,
+  payload : Bytes,
+) -> (Int32, String, String) {
+  let (input, writer) = @process.write_to_process() catch {
+    _ => abort("FAIL: cannot create mcp stdin pipe")
+  }
+  let result_box : Array[@process.ProcessResult?] = [None]
+  @async.with_task_group(async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() {
+      writer.write(payload) catch {
+        _ => ()
+      }
+      writer.close()
+    })
+    let result = @process.run(
+      mw_exe,
+      args,
+      cwd=cwd,
+      stdin=@process.Shared(input),
+      stdout=Collect,
+      stderr=Collect,
+      inherit_env=true,
+      no_console_window=true,
+      accepted_exit_code=fn(_code) { true },
+    ) catch {
+      _ => abort("FAIL: cannot spawn mw mcp: " + mw_exe)
+    }
+    result_box[0] = Some(result)
+  })
+  let result = match result_box[0] {
+    Some(r) => r
+    None => abort("FAIL: mw mcp did not complete")
+  }
+  let code = result.exit_code
+  let stdout_text = result.stdout_text() catch {
+    _ => abort("FAIL: mw mcp stdout is not valid UTF-8")
+  }
+  let stderr_text = result.stderr_text() catch {
+    _ => abort("FAIL: mw mcp stderr is not valid UTF-8")
+  }
+  (code, stdout_text, stderr_text)
+}
+
+///|
+fn assert_no_secret(text : String, marker : String, label : String) -> Unit {
+  check(!text.contains(marker), label + " leaked marker content")
+}
+
+///|
+async fn git_ok(cwd : String, git_args : Array[String]) -> Unit {
+  let env : Map[String, String] = Map([
+    ("GIT_AUTHOR_NAME", "MoonWiki Fixture"),
+    ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+    ("GIT_COMMITTER_NAME", "MoonWiki Fixture"),
+    ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+  ])
+  let res = @process.run(
+    "git",
+    git_args,
+    cwd=cwd,
+    extra_env=env,
+    inherit_env=true,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+    no_console_window=true,
+  ) catch {
+    _ => abort("FAIL: cannot spawn git")
+  }
+  if res.exit_code != 0 {
+    let err = res.stderr_text() catch { _ => "" }
+    abort(
+      "FAIL: git " +
+      git_args.join(" ") +
+      " failed (exit " +
+      res.exit_code.to_string() +
+      "): " +
+      err[:500].to_owned(),
+    )
+  }
+}
+
+///|
+async fn main {
+  let args = @env.args()[1:]
+  let (mw_exe, work_root) = match args {
+    [exe, root] => (exe, root)
+    _ =>
+      fail(
+        "usage: moon run scripts/mcp_stdio_check.mbtx -- <mw-binary> <fresh-work-root>",
+      )
+  }
+  check(
+    @fs.exists(mw_exe),
+    "mw binary not found at " + mw_exe + " (run: moon build --target native src/mw)",
+  )
+  let base = work_root + "/mcp-stdio-" + @async.now().to_string()
+  let ws_root = base + "/workspace"
+  let member_dir = ws_root + "/members/m1"
+  @fs.mkdir(member_dir + "/src", recursive=true) catch {
+    _ => abort("FAIL: cannot create fixture workspace " + member_dir)
+  }
+  @fs.write_text(
+    member_dir + "/moon.mod",
+    "name = \"fixture/mcp-stdio\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\n",
+  )
+  @fs.write_text(
+    member_dir + "/README.md",
+    "# MCP stdio fixture\n\nDeterministic fixture with alpha_token for read-only search checks.\n",
+  )
+  @fs.write_text(
+    member_dir + "/src/a.mbt",
+    "///|\npub fn alpha_one() -> Int {\n  1\n}\n\n///|\npub fn alpha_two() -> Int {\n  2\n}\n",
+  )
+  let marker = "TOP_SECRET_MARKER_NOT_READABLE_123"
+  @fs.write_text(base + "/outside_secret.txt", marker + "\n")
+  @fs.write_text(
+    ws_root + "/.moonwiki-workspace.toml",
+    "[[member]]\nid = \"m1\"\npath = \"members/m1\"\n",
+  )
+  git_ok(member_dir, ["init"])
+  git_ok(member_dir, ["add", "--", "."])
+  git_ok(member_dir, [
+    "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "commit",
+    "--allow-empty", "-m", "fixture baseline",
+  ])
+
+  let gen = @process.run(
+    mw_exe,
+    [
+      "generate",
+      member_dir,
+      "--out",
+      "wiki",
+      "--lang",
+      "en",
+      "--generator",
+      "deterministic",
+      "--planning",
+      "deterministic",
+      "--source-links",
+      "none",
+      "--no-cache",
+      "--no-progress",
+    ],
+    cwd=member_dir,
+    stdin=Inherit,
+    stdout=Collect,
+    stderr=Collect,
+    inherit_env=true,
+    no_console_window=true,
+  ) catch {
+    _ => abort("FAIL: cannot spawn mw generate")
+  }
+  let gen_out = gen.stdout_text() catch { _ => "" }
+  let gen_err = gen.stderr_text() catch { _ => "" }
+  check(
+    gen.exit_code == 0,
+    "fixture generate failed exit=" +
+    gen.exit_code.to_string() +
+    " stderr=" +
+    gen_err[:800].to_owned() +
+    " stdout=" +
+    gen_out[:800].to_owned(),
+  )
+  check(
+    @fs.exists(member_dir + "/wiki/SUMMARY.md"),
+    "generate did not create wiki/SUMMARY.md",
+  )
+  check(
+    @fs.exists(member_dir + "/wiki/coverage.json"),
+    "generate did not create wiki/coverage.json",
+  )
+  check(
+    @fs.exists(member_dir + "/.moonwiki/index/chunks.jsonl"),
+    "generate did not create .moonwiki/index/chunks.jsonl",
+  )
+  check(
+    @fs.exists(member_dir + "/.moonwiki/index/bm25/manifest.json"),
+    "generate did not create .moonwiki/index/bm25/manifest.json",
+  )
+  let before = snapshot_tree(ws_root)
+
+  let req : Array[Byte] = []
+  append_line(req, "")
+  append_crlf(req, "   ")
+  append_line(
+    req,
+    rpc_call(
+      "init-1",
+      "initialize",
+      "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{}}",
+    ),
+  )
+  append_line(req, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+  append_line(req, rpc_call("ping-1", "ping", "{}"))
+  append_line(
+    req,
+    rpc_call(
+      "init-2",
+      "initialize",
+      "{\"protocolVersion\":\"1999-01-01\",\"capabilities\":{}}",
+    ),
+  )
+  append_line(req, rpc_call("init-3", "initialize", "{}"))
+  append_line(req, rpc_call("tools-1", "tools/list", "{}"))
+  append_crlf(
+    req,
+    tool_call("s-hit", "search", "{\"query\":\"alpha_token\"}"),
+  )
+  append_line(
+    req,
+    tool_call("s-none", "search", "{\"query\":\"zzzznotfound\"}"),
+  )
+  append_line(
+    req,
+    tool_call("s-limit1", "search", "{\"query\":\"alpha\",\"limit\":1}"),
+  )
+  append_line(
+    req,
+    tool_call("s-limit50", "search", "{\"query\":\"alpha\",\"limit\":50}"),
+  )
+  append_line(
+    req,
+    tool_call("s-limit0", "search", "{\"query\":\"alpha\",\"limit\":0}"),
+  )
+  append_line(
+    req,
+    tool_call("s-limit51", "search", "{\"query\":\"alpha\",\"limit\":51}"),
+  )
+  append_line(
+    req,
+    tool_call("s-empty", "search", "{\"query\":\"   \"}"),
+  )
+  append_line(
+    req,
+    tool_call(
+      "r-src",
+      "read",
+      "{\"path\":\"src/a.mbt\",\"start_line\":2,\"end_line\":3}",
+    ),
+  )
+  append_line(
+    req,
+    tool_call(
+      "r-wiki-md",
+      "read",
+      "{\"path\":\"wiki/SUMMARY.md\",\"start_line\":1,\"end_line\":3}",
+    ),
+  )
+  append_line(
+    req,
+    tool_call(
+      "r-wiki-json",
+      "read",
+      "{\"path\":\"wiki/coverage.json\",\"start_line\":1,\"end_line\":1}",
+    ),
+  )
+  append_line(
+    req,
+    tool_call("r-dotdot", "read", "{\"path\":\"../outside_secret.txt\"}"),
+  )
+  append_line(
+    req,
+    tool_call("r-abs", "read", "{\"path\":\"C:/Windows/win.ini\"}"),
+  )
+  append_line(req, tool_call("r-posix", "read", "{\"path\":\"/etc/passwd\"}"))
+  append_line(
+    req,
+    tool_call("r-bs", "read", "{\"path\":\"src\\\\a.mbt\"}"),
+  )
+  append_line(
+    req,
+    tool_call("r-mw", "read", "{\"path\":\".moonwiki/state.json\"}"),
+  )
+  append_line(req, tool_call("r-git", "read", "{\"path\":\".git/config\"}"))
+  append_line(req, tool_call("r-unindexed", "read", "{\"path\":\"secret.txt\"}"))
+  append_line(req, tool_call("cov-1", "coverage", "{}"))
+  append_line(req, "{not json")
+  append_line(
+    req,
+    "[{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":\"ping\"}]",
+  )
+  append_line(req, "{\"id\":\"bad-jsonrpc\",\"method\":\"ping\"}")
+  append_line(req, rpc_call("unknown-method", "resources/list", "{}"))
+  append_line(req, tool_call("call-write", "write", "{}"))
+  append_line(
+    req,
+    "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"alpha\"}}}",
+  )
+  append_repeat(req, b'a', 1_048_600)
+  req.push(b'\n')
+  append_line(req, rpc_call("ping-after-long", "ping", "{}"))
+  for b in [b'{', b'"', b'\xff', b'\xfe', b'"', b'}', b'\n'] {
+    req.push(b)
+  }
+  append_line(req, rpc_call("ping-after-utf8", "ping", "{}"))
+  append_str(req, rpc_call("eof-no-newline", "ping", "{}"))
+  let payload = Bytes::from_array(req)
+
+  let (code, stdout_text, stderr_text) = run_mcp_process(
+    mw_exe,
+    ["mcp", member_dir],
+    member_dir,
+    payload,
+  )
+  check(code == 0, "single-repo mw mcp exit=" + code.to_string())
+  check(
+    stderr_text.length() == 0,
+    "single-repo mw mcp stderr must be empty, got: " + stderr_text[:500].to_owned(),
+  )
+  check(
+    !stdout_text.contains(marker),
+    "single-repo mw mcp leaked outside secret marker",
+  )
+  let out = parse_stdout_lines(stdout_text, 33)
+
+  let r0 = assert_rpc_ok(out[0])
+  assert_id(out[0], "init-1")
+  check(
+    jstr(r0, "protocolVersion") == "2025-03-26",
+    "initialize should echo supported protocol version",
+  )
+  let server_info = jreq(r0, "serverInfo")
+  check(jstr(server_info, "name") == "moonwiki", "serverInfo.name")
+  check(jstr(server_info, "version").length() > 0, "serverInfo.version")
+  let r1 = assert_rpc_ok(out[1])
+  assert_id(out[1], "ping-1")
+  check(jobj_len(r1) == 0, "ping result must be empty object")
+  let r2 = assert_rpc_ok(out[2])
+  assert_id(out[2], "init-2")
+  check(
+    jstr(r2, "protocolVersion") == "2025-06-18",
+    "unknown protocol version negotiates latest",
+  )
+  let r3 = assert_rpc_ok(out[3])
+  assert_id(out[3], "init-3")
+  check(
+    jstr(r3, "protocolVersion") == "2025-06-18",
+    "missing protocol version negotiates latest",
+  )
+  let tools_result = assert_rpc_ok(out[4])
+  assert_id(out[4], "tools-1")
+  let tools = jarr(tools_result, "tools")
+  check(tools.length() == 3, "tools/list must expose exactly 3 read-only tools")
+  check(jstr(tools[0], "name") == "search", "tool 0 search")
+  check(jstr(tools[1], "name") == "read", "tool 1 read")
+  check(jstr(tools[2], "name") == "coverage", "tool 2 coverage")
+  let search_schema = jreq(tools[0], "inputSchema")
+  check(jstr(search_schema, "type") == "object", "search schema type")
+  check(jbool(search_schema, "additionalProperties") == false, "search schema closed")
+  let search_props = jreq(search_schema, "properties")
+  check(jhas(search_props, "query"), "search schema query")
+  check(jhas(search_props, "limit"), "search schema limit")
+  let limit_schema = jreq(search_props, "limit")
+  check(jint(limit_schema, "minimum") == 1L, "search limit minimum 1")
+  check(jint(limit_schema, "maximum") == 50L, "search limit maximum 50")
+  check(jint(limit_schema, "default") == 10L, "search limit default 10")
+  let search_required = jarr(search_schema, "required")
+  check(search_required.length() == 1, "search required length")
+  match search_required[0] {
+    Json::String(s) => check(s == "query", "search required query")
+    _ => abort("FAIL: search required must be string")
+  }
+  let read_schema = jreq(tools[1], "inputSchema")
+  check(jbool(read_schema, "additionalProperties") == false, "read schema closed")
+  let read_props = jreq(read_schema, "properties")
+  check(jhas(read_props, "path"), "read schema path")
+  check(jhas(read_props, "start_line"), "read schema start_line")
+  check(jhas(read_props, "end_line"), "read schema end_line")
+  check(!jhas(read_props, "member"), "single-repo read schema omits member")
+  let coverage_schema = jreq(tools[2], "inputSchema")
+  check(jobj_len(jreq(coverage_schema, "properties")) == 0, "coverage schema props empty")
+  check(jarr(coverage_schema, "required").length() == 0, "coverage required empty")
+  check(
+    jbool(coverage_schema, "additionalProperties") == false,
+    "coverage schema closed",
+  )
+
+  let s_hit = assert_tool_ok(out[5], "s-hit")
+  assert_id(out[5], "s-hit")
+  check(jstr(s_hit, "query") == "alpha_token", "search query echo")
+  check(jstr(s_hit, "index_source") == "prebuilt", "search uses prebuilt index")
+  check(jbool(s_hit, "partial") == false, "prebuilt search not partial")
+  let single_hits = jarr(s_hit, "hit_details")
+  check(single_hits.length() > 0, "alpha_token search must hit")
+  check(jint(s_hit, "hits") == single_hits.length().to_int64(), "hits matches hit_details")
+  for hit in single_hits {
+    assert_hit_fields(hit, false)
+  }
+  let first_hit_symbol = jstr(single_hits[0], "symbol")
+  let mut any_nonempty_symbol = first_hit_symbol.length() > 0
+  for hit in single_hits {
+    if jstr(hit, "symbol").length() > 0 {
+      any_nonempty_symbol = true
+    }
+  }
+  check(any_nonempty_symbol, "search hit_details must carry additive symbol")
+
+  let s_none = assert_tool_ok(out[6], "s-none")
+  assert_id(out[6], "s-none")
+  check(
+    jint(s_none, "hits") == 0L,
+    "empty search hits 0: " + s_none.stringify()[:400].to_owned(),
+  )
+  check(jarr(s_none, "hit_details").length() == 0, "empty search hit_details empty")
+
+  let s_limit1 = assert_tool_ok(out[7], "s-limit1")
+  assert_id(out[7], "s-limit1")
+  check(jarr(s_limit1, "hit_details").length() == 1, "limit 1 returns one hit")
+  let s_limit50 = assert_tool_ok(out[8], "s-limit50")
+  assert_id(out[8], "s-limit50")
+  check(jarr(s_limit50, "hit_details").length() >= 1, "limit 50 returns hits")
+
+  assert_id(out[9], "s-limit0")
+  assert_rpc_error(out[9], -32602L, "limit")
+  assert_id(out[10], "s-limit51")
+  assert_rpc_error(out[10], -32602L, "limit")
+  assert_id(out[11], "s-empty")
+  assert_rpc_error(out[11], -32602L, "empty")
+
+  let r_src = assert_tool_ok(out[12], "r-src")
+  assert_id(out[12], "r-src")
+  check(jstr(r_src, "path") == "src/a.mbt", "read source path echo")
+  check(jint(r_src, "start_line") == 2L, "read source start_line")
+  check(jint(r_src, "end_line") == 3L, "read source end_line")
+  check(jbool(r_src, "truncated") == false, "read source not truncated")
+  check(!jhas(r_src, "member"), "single-repo read omits member")
+  check(
+    jstr(r_src, "text").contains("alpha_one"),
+    "read source text has expected line",
+  )
+  let r_wiki_md = assert_tool_ok(out[13], "r-wiki-md")
+  assert_id(out[13], "r-wiki-md")
+  check(jstr(r_wiki_md, "path") == "wiki/SUMMARY.md", "read wiki md path")
+  check(jstr(r_wiki_md, "text").length() > 0, "read wiki md text non-empty")
+  let r_wiki_json = assert_tool_ok(out[14], "r-wiki-json")
+  assert_id(out[14], "r-wiki-json")
+  check(jstr(r_wiki_json, "path") == "wiki/coverage.json", "read wiki json path")
+  check(jstr(r_wiki_json, "text").length() > 0, "read wiki json text non-empty")
+
+  assert_id(out[15], "r-dotdot")
+  let msg_dotdot = assert_tool_error(out[15], "r-dotdot")
+  check(msg_dotdot.contains("access denied"), "dotdot rejected as access denied")
+  assert_no_secret(msg_dotdot, marker, "dotdot rejection")
+  assert_id(out[16], "r-abs")
+  check(
+    assert_tool_error(out[16], "r-abs").contains("access denied"),
+    "absolute path rejected",
+  )
+  assert_id(out[17], "r-posix")
+  check(
+    assert_tool_error(out[17], "r-posix").contains("access denied"),
+    "posix absolute path rejected",
+  )
+  assert_id(out[18], "r-bs")
+  check(
+    assert_tool_error(out[18], "r-bs").contains("access denied"),
+    "backslash path rejected",
+  )
+  assert_id(out[19], "r-mw")
+  check(
+    assert_tool_error(out[19], "r-mw").contains("access denied"),
+    ".moonwiki path rejected",
+  )
+  assert_id(out[20], "r-git")
+  check(
+    assert_tool_error(out[20], "r-git").contains("access denied"),
+    ".git path rejected",
+  )
+  assert_id(out[21], "r-unindexed")
+  let msg_unindexed = assert_tool_error(out[21], "r-unindexed")
+  check(
+    msg_unindexed.contains("not an indexed source file"),
+    "unindexed path rejected",
+  )
+
+  let cov = assert_tool_ok(out[22], "cov-1")
+  assert_id(out[22], "cov-1")
+  check(jstr(cov, "source") == "wiki/coverage.json", "coverage source path")
+  check(jint(cov, "schema_version") == 1L, "coverage schema version")
+  check(jint(cov, "eligible") >= 1L, "coverage eligible present")
+  check(!jhas(cov, "analyzed_files"), "coverage omits list fields")
+
+  assert_id_null(out[23])
+  assert_rpc_error(out[23], -32700L, "parse error")
+  assert_id_null(out[24])
+  assert_rpc_error(out[24], -32600L, "batch")
+  assert_id(out[25], "bad-jsonrpc")
+  assert_rpc_error(out[25], -32600L, "jsonrpc")
+  assert_id(out[26], "unknown-method")
+  assert_rpc_error(out[26], -32601L, "method not found")
+  assert_id(out[27], "call-write")
+  assert_rpc_error(out[27], -32602L, "unknown tool")
+  assert_id_null(out[28])
+  assert_rpc_error(out[28], -32700L, "exceeds maximum length")
+  assert_id(out[29], "ping-after-long")
+  let _ = assert_rpc_ok(out[29])
+  assert_id_null(out[30])
+  assert_rpc_error(out[30], -32700L, "not valid UTF-8")
+  assert_id(out[31], "ping-after-utf8")
+  let _ = assert_rpc_ok(out[31])
+  assert_id(out[32], "eof-no-newline")
+  let _ = assert_rpc_ok(out[32])
+
+  let after_single = snapshot_tree(ws_root)
+  check(
+    before.length() == after_single.length(),
+    "single-repo mcp changed fixture file/dir count",
+  )
+  let mut si = 0
+  while si < before.length() {
+    check(
+      before[si] == after_single[si],
+      "single-repo mcp modified fixture entry " + before[si].0,
+    )
+    si = si + 1
+  }
+
+  let wreq : Array[Byte] = []
+  append_line(
+    wreq,
+    rpc_call("w-init", "initialize", "{\"protocolVersion\":\"2025-06-18\"}"),
+  )
+  append_line(
+    wreq,
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+  )
+  append_line(wreq, rpc_call("w-tools", "tools/list", "{}"))
+  append_line(wreq, tool_call("w-search", "search", "{\"query\":\"alpha\"}"))
+  append_line(wreq, tool_call("w-search-empty", "search", "{\"query\":\"\"}"))
+  append_line(wreq, tool_call("w-coverage", "coverage", "{}"))
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-src",
+      "read",
+      "{\"member\":\"m1\",\"path\":\"src/a.mbt\",\"start_line\":2,\"end_line\":2}",
+    ),
+  )
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-wiki",
+      "read",
+      "{\"member\":\"m1\",\"path\":\"wiki/SUMMARY.md\",\"start_line\":1,\"end_line\":2}",
+    ),
+  )
+  append_line(
+    wreq,
+    tool_call("w-read-nomember", "read", "{\"path\":\"src/a.mbt\"}"),
+  )
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-unknown",
+      "read",
+      "{\"member\":\"ghost\",\"path\":\"src/a.mbt\"}",
+    ),
+  )
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-escape",
+      "read",
+      "{\"member\":\"m1\",\"path\":\"../outside_secret.txt\"}",
+    ),
+  )
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-protected",
+      "read",
+      "{\"member\":\"m1\",\"path\":\".moonwiki/state.json\"}",
+    ),
+  )
+  append_line(
+    wreq,
+    tool_call(
+      "w-read-unindexed",
+      "read",
+      "{\"member\":\"m1\",\"path\":\"secret.txt\"}",
+    ),
+  )
+  append_str(wreq, rpc_call("w-eof", "ping", "{}"))
+  let wp = Bytes::from_array(wreq)
+  let (wcode, wout_text, werr_text) = run_mcp_process(
+    mw_exe,
+    ["mcp", "--workspace", "."],
+    ws_root,
+    wp,
+  )
+  check(wcode == 0, "workspace mw mcp exit=" + wcode.to_string())
+  check(
+    werr_text.length() == 0,
+    "workspace mw mcp stderr must be empty, got: " + werr_text[:500].to_owned(),
+  )
+  check(
+    !wout_text.contains(marker),
+    "workspace mw mcp leaked outside secret marker",
+  )
+  let wout = parse_stdout_lines(wout_text, 13)
+
+  let w_init = assert_rpc_ok(wout[0])
+  assert_id(wout[0], "w-init")
+  check(
+    jstr(w_init, "protocolVersion") == "2025-06-18",
+    "workspace initialize protocol version",
+  )
+  let w_tools_result = assert_rpc_ok(wout[1])
+  assert_id(wout[1], "w-tools")
+  let w_tools = jarr(w_tools_result, "tools")
+  check(w_tools.length() == 3, "workspace tools/list exposes 3 tools")
+  check(jstr(w_tools[0], "name") == "search", "workspace tool search")
+  check(jstr(w_tools[1], "name") == "read", "workspace tool read")
+  check(jstr(w_tools[2], "name") == "coverage", "workspace tool coverage")
+  let w_read_schema = jreq(w_tools[1], "inputSchema")
+  let w_read_props = jreq(w_read_schema, "properties")
+  check(jhas(w_read_props, "member"), "workspace read schema includes member")
+  let w_read_required = jarr(w_read_schema, "required")
+  let mut member_required = false
+  for item in w_read_required {
+    match item {
+      Json::String(s) => if s == "member" {
+        member_required = true
+      }
+      _ => ()
+    }
+  }
+  check(member_required, "workspace read schema requires member")
+
+  let w_search = assert_tool_ok(wout[2], "w-search")
+  assert_id(wout[2], "w-search")
+  check(jstr(w_search, "query") == "alpha", "workspace search query echo")
+  check(jbool(w_search, "partial") == false, "workspace search complete")
+  let w_hits = jarr(w_search, "hit_details")
+  check(w_hits.length() > 0, "workspace search must hit")
+  for hit in w_hits {
+    assert_hit_fields(hit, true)
+    check(jstr(hit, "member") == "m1", "workspace hit member m1")
+  }
+  let w_included = jarr(w_search, "members")
+  check(w_included.length() == 1, "workspace search lists one member")
+  assert_id(wout[3], "w-search-empty")
+  assert_rpc_error(wout[3], -32602L, "empty")
+
+  let w_cov = assert_tool_ok(wout[4], "w-coverage")
+  assert_id(wout[4], "w-coverage")
+  check(jstr(w_cov, "kind") == "workspace_coverage", "workspace coverage kind")
+  let w_cov_included = jarr(w_cov, "included_members")
+  check(w_cov_included.length() == 1, "workspace coverage includes m1")
+  match w_cov_included[0] {
+    Json::String(s) => check(s == "m1", "workspace coverage member m1")
+    _ => abort("FAIL: included_members entry must be string")
+  }
+  check(jarr(w_cov, "missing_members").length() == 0, "workspace coverage no missing")
+  check(jint(w_cov, "eligible") >= 1L, "workspace coverage eligible")
+
+  let w_read_src = assert_tool_ok(wout[5], "w-read-src")
+  assert_id(wout[5], "w-read-src")
+  check(jstr(w_read_src, "member") == "m1", "workspace read echoes member")
+  check(jstr(w_read_src, "path") == "src/a.mbt", "workspace read source path")
+  check(
+    jstr(w_read_src, "text").contains("alpha_one"),
+    "workspace read source text",
+  )
+  let w_read_wiki = assert_tool_ok(wout[6], "w-read-wiki")
+  assert_id(wout[6], "w-read-wiki")
+  check(jstr(w_read_wiki, "member") == "m1", "workspace read wiki member")
+  check(jstr(w_read_wiki, "text").length() > 0, "workspace read wiki text")
+  assert_id(wout[7], "w-read-nomember")
+  assert_rpc_error(wout[7], -32602L, "member")
+  assert_id(wout[8], "w-read-unknown")
+  check(
+    assert_tool_error(wout[8], "w-read-unknown").contains("unknown workspace member"),
+    "workspace read rejects unknown member",
+  )
+  assert_id(wout[9], "w-read-escape")
+  let w_escape_msg = assert_tool_error(wout[9], "w-read-escape")
+  check(w_escape_msg.contains("access denied"), "workspace read rejects escape")
+  assert_no_secret(w_escape_msg, marker, "workspace escape rejection")
+  assert_id(wout[10], "w-read-protected")
+  check(
+    assert_tool_error(wout[10], "w-read-protected").contains("access denied"),
+    "workspace read rejects .moonwiki",
+  )
+  assert_id(wout[11], "w-read-unindexed")
+  check(
+    assert_tool_error(wout[11], "w-read-unindexed").contains(
+      "not an indexed source file",
+    ),
+    "workspace read rejects unindexed path",
+  )
+  assert_id(wout[12], "w-eof")
+  let _ = assert_rpc_ok(wout[12])
+
+  let after_workspace = snapshot_tree(ws_root)
+  check(
+    before.length() == after_workspace.length(),
+    "mcp runs changed fixture file/dir count",
+  )
+  let mut wi = 0
+  while wi < before.length() {
+    check(
+      before[wi] == after_workspace[wi],
+      "mcp runs modified fixture entry " + before[wi].0,
+    )
+    wi = wi + 1
+  }
+
+  println(
+    "PASS: mcp stdio compliance check (single-repo 33 responses, workspace 13 responses, zero writes)",
+  )
+  println("fixture: " + base)
+  @env.exit(0)
+}

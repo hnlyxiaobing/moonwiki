@@ -49,15 +49,15 @@ python -I packaging/render_manifests.py \
 4. **公证与 staple（顺序很重要）**：Apple `stapler staple` 作用于 **Mach-O 可执行文件本身**（不直接 staple `.tar.gz`）。流程：先用 `ditto -c -k --keepParent mw mw-notarize.zip` 压缩签名后的二进制 → `xcrun notarytool submit mw-notarize.zip --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --key "$ASC_KEY_PATH" --wait` → 公证 `Accepted` 后 `xcrun stapler staple ./mw` → 再重新生成发布 `tar.gz` 并更新 `SHA256SUMS`（确保 SHA256 对应的是 stapled 后归档）。只公证不 staple 也可在联网校验通过，但 staple 后离线/首跑更稳。
 5. **验证与回归**：`codesign -dv --verbose=4 mw` 确认 `Authority=Developer ID Application` 与 `flags=0x10000(runtime)`；`spctl -a -vv -t install mw`（或 `spctl -a -t exec -vv mw`）确认 `accepted source=Notarized Developer ID`。验证纳入 CI macOS job，本地方案当前 `unverified`（本机无 Apple 证书与 macOS runner）。
 
-## 3. VS Code Marketplace 上架评估（只评估，不上架）
+## 3. VS Code 扩展打包分发与 Marketplace 上架评估（不上架）
 
-结论：**技术上可打包上架，当前不上架**。扩展源码零第三方依赖、纯 CommonJS、`engines.vscode ^1.85.0`，`package.json` 与入口符合标准扩展结构，`.vscodeignore` 已排除测试文件。
+结论：**本地离线 VSIX 打包与真实 VS Code/类 VS Code 编辑器安装已验证；Marketplace/Open VSX 上架当前不做**。扩展源码零第三方依赖、纯 CommonJS、`engines.vscode ^1.85.0`，`package.json` 许可与仓库一致为 Apache-2.0，`.vscodeignore` 已排除测试文件。
 
-上架前必须完成的清单：
+打包与分发/上架前必须完成的清单：
 
 1. **Publisher 与身份**：注册 VS Code Marketplace publisher（`package.json` 当前 `publisher: "moonwiki"` 为占位，若发布到个人或组织 publisher 需改为真实 publisher ID 并设置 `repository` 字段）；publisher 域名验证可消除扩展列表“未验证”警告；商标/名称 `MoonWiki` 需与既有扩展检索确认无冲突。
-2. **真实 Extension Host 验收**：已在官方 VS Code 1.151.1 真实 Extension Host 中通过（2026-12-25，五命令、SecretStorage 跨重启持久化、`mw` 不在 PATH 报错、真实 `mw` 生成/更新、长任务取消与已有产物保留、NDJSON 逐行刷新；离线 mock 22/22 通过；见 `editors/vscode/README.md` 与 project-status §4）。上架前仍需完成 Marketplace 侧身份/打包审计。
-3. **打包工具与打包审计**：安装官方 `@vscode/vsce` 后执行 `vsce ls`（确认不含测试/无关文件）、`vsce package --no-dependencies` 生成 `.vsix`；`package.json` 需补 `repository`、`icon`（PNG，≥128px，非 SVG）与 `CHANGELOG.md` 才能过 Marketplace 上架质量提示；许可与仓库一致为 Apache-2.0（若单独声明 MIT 需同步补 LICENSE）。
+2. **真实 Extension Host 与安装验收**：官方 VS Code 1.151.1 真实 Extension Host 已通过 2026-12-25 五命令/SecretStorage 跨重启/`mw` 缺失报错/真实生成更新/取消/NDJSON 逐行刷新验收（离线 mock 22/22；见 `editors/vscode/README.md` 与 project-status §4）及 2026-12-27 从已安装离线 VSIX 加载的六命令（含 `moonwiki.search`）激活与检索验收；2026-12-27 在隔离 profile 下官方 VS Code 1.151.1、Qoder CN IDE 1.46.0、Trae CN 1.107.1 均安装并列出 `moonwiki.moonwiki@0.3.0`。上架前仍需完成 Marketplace 侧身份/打包审计。
+3. **离线 VSIX 打包（已实现，ADR-074）与上架工具审计**：`node packaging/package_vsix.js --self-test` 与 `node packaging/package_vsix.js`（或 `editors/vscode` 下 `npm run package`；仅用 Node 内置模块，无需 `npm install`/网络/`@vscode/vsce`）。输出 `packaging/dist/moonwiki-<ver>.vsix`：`extension.vsixmanifest`（Identity/Engine/Apache-2.0 LICENSE 资产）、`[Content_Types].xml`、`extension/package.json`、`extension/extension.js`、`extension/lib/core.js`、`extension/README.md`、`extension/LICENSE.txt`（仓库根 LICENSE 拷贝）；`test/**`/`*.test.js`/`.gitignore` 排除；固定时间戳、无随机字段，可重复构建。Marketplace 上架前仍建议补 `icon`（PNG，≥128px，非 SVG）、`CHANGELOG.md` 并用官方 `@vscode/vsce` 执行 `vsce ls`/`vsce package --no-dependencies` 做上架审计（当前未执行，`unverified`）；许可已与仓库一致为 Apache-2.0。
 4. **隐私与安全声明**：Marketplace 要求扩展说明是否收集遥测或向第三方发送数据。本扩展自身零遥测、零网络请求；但 `mw generate/update` 会把代码证据发送至用户配置的模型 provider（如 DeepSeek/火山方舟），README 必须明确披露这一行为与 API Key 存储位置（VS Code SecretStorage）。`extension.js` 以 `shell:false` 启动 CLI、密钥不进 argv/配置，降低恶意代码审计风险；扩展随仓库 Apache-2.0 许可（若单独声明 MIT 需同步补 LICENSE 并避免与仓库/清单不一致）。
 5. **Open VSX 备选**：如面向 VSCodium/Cursor 用户，可同步评估 Open VSX Registry（Eclipse 账号 + 签署 Publisher Agreement）；同样需用户显式授权后才可发布。
 
@@ -77,3 +77,10 @@ python -I packaging/render_manifests.py \
 - 离线渲染：`python -I packaging/render_manifests.py --self-test` OK；`python -I packaging/render_manifests.py --version 0.3.0 --sha256sums ./SHA256SUMS --out-dir ./dist` 生成 5 清单（许可统一 `Apache-2.0`）。
 - 已提交：Homebrew tap `441dd966`（`Formula/moonwiki.rb`，0.3.0）；Scoop bucket `37bc81f1`（`bucket/moonwiki.json`，0.3.0）；Winget 仅仓库内模板渲染，不向 `microsoft/winget-pkgs` 或其它第三方仓库提交（ADR-063）。
 - 未验证/blocked：本机无 `brew`/`scoop`/`winget`，实际安装与 `brew audit`/`scoop checkver` 未执行；macOS 签名/公证 blocked；Marketplace 只评估不上架。`moon install hnlyxiaobing/moonwiki/src/mw@0.3.0` 安装验证已通过（`mw --version`=`moonwiki 0.3.0`）。
+
+## 6. VSIX 打包与真实编辑器安装记录（2026-12-27，ADR-074）
+
+- 离线打包：`node packaging/package_vsix.js --self-test` OK；`node packaging/package_vsix.js` 生成 `packaging/dist/moonwiki-0.3.0.vsix`（20,741 bytes，SHA-256 `da723f2a84cbcf1f00845c684965234d3194f097eee685e5c71e0d77c13c821b`，7 entries，确定性重复构建字节一致）。
+- 安装验证（隔离 `--extensions-dir`/`--user-data-dir`，未改用户默认 profile）：官方 VS Code 1.151.1（commit `5333c1dd...`）、Qoder CN IDE 1.46.0（commit `44fa1493...`）、Trae CN 1.107.1（commit `a3c9d922...`）均 `--install-extension` exit 0，`--list-extensions --show-versions` 输出 `moonwiki.moonwiki@0.3.0`；解压目录含 `.vsixmanifest`/`package.json`/`extension.js`/`lib/core.js`/`README.md`/`LICENSE.txt`。
+- 真实 Extension Host 冒烟（官方 VS Code 1.151.1，从已安装 VSIX 目录加载）：`moonwiki.moonwiki` found（`.../extensions/moonwiki.moonwiki-0.3.0`），package metadata `0.3.0/Apache-2.0`，真实激活 6 命令全部注册，脚本化 UI 调用 `moonwiki.search` exit 0、QuickPick 项 `src/a.mbt:1-9 symbol=alpha_one`、打开源文件并选中 `start_line`；9/9 检查通过。
+- 未做：Marketplace/Open VSX 账号发布与商店上架；Qoder CN/Trae CN 的 Extension Host 运行激活（仅验证安装与扩展列表）；`vsce` 上架打包审计与图标/CHANGELOG 质量项。

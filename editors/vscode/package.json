@@ -1,10 +1,14 @@
 {
   "name": "moonwiki",
   "displayName": "MoonWiki",
-  "description": "Thin VS Code client for the MoonWiki CLI: generate/update wiki, open wiki and coverage report, manage model API key in SecretStorage.",
+  "description": "Thin VS Code client for the MoonWiki CLI: generate/update wiki, open wiki and coverage report, search repository (zero-model), manage model API key in SecretStorage.",
   "version": "0.3.0",
   "publisher": "moonwiki",
-  "license": "MIT",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hnlyxiaobing/moonwiki"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -17,7 +21,8 @@
     "onCommand:moonwiki.update",
     "onCommand:moonwiki.openWiki",
     "onCommand:moonwiki.showCoverageReport",
-    "onCommand:moonwiki.setModelApiKey"
+    "onCommand:moonwiki.setModelApiKey",
+    "onCommand:moonwiki.search"
   ],
   "contributes": {
     "commands": [
@@ -45,6 +50,11 @@
         "command": "moonwiki.setModelApiKey",
         "title": "Set Model / API Key",
         "category": "MoonWiki"
+      },
+      {
+        "command": "moonwiki.search",
+        "title": "Search Repository",
+        "category": "MoonWiki"
       }
     ],
     "configuration": {
@@ -69,6 +79,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "package": "node ../../packaging/package_vsix.js"
   }
 }

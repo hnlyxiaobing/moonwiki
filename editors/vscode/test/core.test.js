@@ -195,3 +195,150 @@ test('runMwProcess honours cancellation token and kills child process', async ()
   assert.equal(res.cancelled, true);
   assert.equal(childRef.listenerCount('close') >= 0, true);
 });
+
+test('buildSearchArgs builds zero-model CLI args and rejects bad queries/limits', () => {
+  assert.deepEqual(core.buildSearchArgs({ query: ' parse toml ', limit: 5 }), [
+    'search',
+    'parse toml',
+    '--json',
+    '--limit',
+    '5',
+  ]);
+  assert.deepEqual(core.buildSearchArgs({ query: 'alpha' }), [
+    'search',
+    'alpha',
+    '--json',
+    '--limit',
+    '10',
+  ]);
+  assert.equal(core.buildSearchArgs({ query: 'alpha', limit: 1 }).includes('--out'), false);
+  assert.equal(core.buildSearchArgs({ query: 'alpha', limit: 50 })[4], '50');
+  assert.throws(() => core.buildSearchArgs({ query: '' }), /不能为空/);
+  assert.throws(() => core.buildSearchArgs({ query: '   ' }), /不能为空/);
+  assert.throws(() => core.buildSearchArgs({ query: '--limit' }), /-/);
+  assert.throws(() => core.buildSearchArgs({ query: '-x' }), /-/);
+  assert.throws(() => core.buildSearchArgs({ query: 'a\ncmd' }), /控制字符/);
+  assert.throws(() => core.buildSearchArgs({ query: 'a\u0000b' }), /控制字符/);
+  assert.throws(() => core.buildSearchArgs({ query: 'x'.repeat(513) }), /过长/);
+  assert.throws(() => core.buildSearchArgs({ query: 'alpha', limit: 0 }), /1\.\.50/);
+  assert.throws(() => core.buildSearchArgs({ query: 'alpha', limit: 51 }), /1\.\.50/);
+  assert.throws(() => core.buildSearchArgs({ query: 'alpha', limit: 1.5 }), /1\.\.50/);
+  assert.throws(() => core.buildSearchArgs({ query: 'alpha', limit: 'abc' }), /1\.\.50/);
+  const args = core.buildSearchArgs({ query: 'alpha', limit: 10 });
+  assert.equal(args.some((a) => a.includes('sk-') || a.includes('SECRET')), false);
+});
+
+test('buildSearchEnv strips model token env vars and never mutates base env', () => {
+  const base = {
+    PATH: '/usr/bin',
+    DEEPSEEK_API_KEY: 'secret-deepseek-1234',
+    ARK_API_KEY: 'secret-ark-5678',
+  };
+  const env = core.buildSearchEnv(base, 'ARK_API_KEY');
+  assert.equal(env.PATH, '/usr/bin');
+  assert.equal(env.DEEPSEEK_API_KEY, undefined);
+  assert.equal(env.ARK_API_KEY, undefined);
+  assert.equal(base.DEEPSEEK_API_KEY, 'secret-deepseek-1234');
+  assert.equal(base.ARK_API_KEY, 'secret-ark-5678');
+});
+
+test('validateLocalDirectory accepts absolute local dirs and rejects URLs/relative/flags/control chars', () => {
+  const abs = process.platform === 'win32' ? 'D:/work/acme' : '/work/acme';
+  assert.equal(core.validateLocalDirectory(abs), null);
+  assert.match(core.validateLocalDirectory(''), /不能为空/);
+  assert.match(core.validateLocalDirectory('relative/path'), /绝对路径/);
+  assert.match(core.validateLocalDirectory('--bad'), /-/);
+  assert.match(core.validateLocalDirectory('https://example.com/repo.git'), /远程/);
+  assert.match(core.validateLocalDirectory('git@example.com:x/y.git'), /远程/);
+  assert.match(core.validateLocalDirectory('/repo\ncmd'), /控制字符/);
+});
+
+test('parseSearchOutput parses run_finished hit_details with or without symbol and handles bad output', () => {
+  const line = JSON.stringify({
+    kind: 'run_finished',
+    command: 'search',
+    query: 'alpha',
+    hits: 2,
+    hit_details: [
+      {
+        path: 'src/a.mbt',
+        start_line: 3,
+        end_line: 4,
+        heading_path: ['Title'],
+        snippet: 'pub fn alpha()',
+        symbol: 'alpha',
+      },
+      {
+        path: 'README.md',
+        start_line: 1,
+        end_line: 1,
+        heading_path: [],
+        snippet: 'intro',
+      },
+    ],
+    index_source: 'prebuilt',
+    partial: false,
+    warnings: ['w1'],
+  });
+  const parsed = core.parseSearchOutput([line]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.query, 'alpha');
+  assert.equal(parsed.hits, 2);
+  assert.equal(parsed.hitDetails.length, 2);
+  assert.equal(parsed.hitDetails[0].symbol, 'alpha');
+  assert.equal(parsed.hitDetails[1].symbol, undefined);
+  assert.equal(parsed.indexSource, 'prebuilt');
+  assert.deepEqual(parsed.warnings, ['w1']);
+  assert.equal(core.parseSearchOutput(line).ok, true);
+  const empty = core.parseSearchOutput([]);
+  assert.equal(empty.ok, false);
+  assert.match(empty.error, /empty/);
+  const bad = core.parseSearchOutput(['not json']);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /invalid JSON/);
+  const other = core.parseSearchOutput([JSON.stringify({ kind: 'page.done' })]);
+  assert.equal(other.ok, false);
+  assert.match(other.error, /unexpected/);
+});
+
+test('search QuickPick items show path:lines, symbol/heading and snippet safely', () => {
+  const items = core.buildSearchQuickPickItems([
+    {
+      path: 'src/a.mbt',
+      start_line: 10,
+      end_line: 20,
+      symbol: 'alpha',
+      heading_path: ['Title', 'Setup'],
+      snippet: 'pub fn alpha()\n  x + 1',
+    },
+    { path: 'README.md', start_line: 1, end_line: 2, snippet: 'hello' },
+  ]);
+  assert.equal(items[0].label, 'src/a.mbt:10-20');
+  assert.match(items[0].description, /symbol=alpha/);
+  assert.match(items[0].description, /heading=Title > Setup/);
+  assert.match(items[0].detail, /pub fn alpha\(\) x \+ 1/);
+  assert.equal(items[1].label, 'README.md:1-2');
+  assert.equal(items[1].description, '');
+  assert.equal(items[1].detail, 'hello');
+});
+
+test('resolveWorkspaceFile keeps result paths inside the workspace', () => {
+  const root = process.platform === 'win32' ? 'D:/work/acme' : '/work/acme';
+  const resolved = core.resolveWorkspaceFile(root, 'src/a.mbt');
+  assert.equal(resolved, require('node:path').resolve(root, 'src', 'a.mbt'));
+  for (const bad of [
+    '../outside.txt',
+    'src/../../outside.txt',
+    '/etc/passwd',
+    'C:/Windows/win.ini',
+    'src\\a.mbt',
+    '.moonwiki/state.json',
+    '.git/config',
+    './src/a.mbt',
+    'src//a.mbt',
+    '',
+    'bad\u0000path',
+  ]) {
+    assert.equal(core.resolveWorkspaceFile(root, bad), null, `expected rejection: ${bad}`);
+  }
+});

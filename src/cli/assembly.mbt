@@ -721,46 +721,32 @@ fn run_update_cli_resolved(
       @session.make_offline_model(),
       @session.make_offline_embedding(),
     ).with_git_cli_snapshot_metadata(git_access)
-    let outcome = if f.scope == Some("changed") {
-      if f.json {
-        run_update_persist_at(
-          f,
-          session,
-          real_file_system(),
-          io,
-          make_json_control_clocked(io.out, clock),
-          ".",
-        )
-      } else if f.no_progress {
-        run_update_persist_at(
-          f,
-          session,
-          real_file_system(),
-          io,
-          make_control(),
-          ".",
-        )
-      } else {
-        run_update_persist_at_clocked(
-          f,
-          session,
-          real_file_system(),
-          io,
-          make_human_control(io.status, clock),
-          ".",
-          Some(clock),
-        )
-      }
-    } else if f.json {
-      run_update(f, session, io, make_json_control_clocked(io.out, clock))
-    } else if f.no_progress {
-      run_update(f, session, io, make_control())
-    } else {
-      run_update_clocked(
+    let outcome = if f.json {
+      run_update_persist_at(
         f,
         session,
+        real_file_system(),
+        io,
+        make_json_control_clocked(io.out, clock),
+        ".",
+      )
+    } else if f.no_progress {
+      run_update_persist_at(
+        f,
+        session,
+        real_file_system(),
+        io,
+        make_control(),
+        ".",
+      )
+    } else {
+      run_update_persist_at_clocked(
+        f,
+        session,
+        real_file_system(),
         io,
         make_human_control(io.status, clock),
+        ".",
         Some(clock),
       )
     }

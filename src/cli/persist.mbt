@@ -988,10 +988,39 @@ fn state_protocol_gate(
 }
 
 ///|
+fn affected_page_ids_of(
+  report : @session.IncrementalUpdateReport,
+) -> Array[String] {
+  let out : Array[String] = []
+  for page_id in report.included {
+    let mut kept = false
+    for id in report.preserved {
+      if id == page_id {
+        kept = true
+        break
+      }
+    }
+    if !kept {
+      for id in report.manual_preserved {
+        if id == page_id {
+          kept = true
+          break
+        }
+      }
+    }
+    if !kept {
+      out.push(page_id)
+    }
+  }
+  out
+}
+
+///|
 fn print_incremental_update_summary(
   report : @session.IncrementalUpdateReport,
   io : Stdio,
   elapsed_ms : Int64?,
+  dry_run : Bool,
 ) -> Unit {
   io.out("run_id: " + report.run_id)
   io.out("no_change: " + report.no_change.to_string())
@@ -1001,6 +1030,12 @@ fn print_incremental_update_summary(
   io.out("orphans: " + report.orphans.length().to_string())
   io.out("chunks_built: " + report.chunks_built.to_string())
   io.out("partial: " + report.partial.to_string())
+  if dry_run {
+    let affected = affected_page_ids_of(report)
+    if affected.length() > 0 {
+      io.out("affected: " + affected.join(", "))
+    }
+  }
   if report.committed_tokens > 0L {
     io.out(
       "tokens: " +
@@ -1014,7 +1049,9 @@ fn print_incremental_update_summary(
     None => ()
   }
   io.out("output: wiki")
-  if report.regenerated_count() > 0 || report.preserved.length() > 0 {
+  if dry_run {
+    io.out("next: re-run without --dry-run to write files")
+  } else if report.regenerated_count() > 0 || report.preserved.length() > 0 {
     if report.failed.length() > 0 {
       io.out("next: inspect wiki/report.json for failed page reasons")
     } else {
@@ -1126,11 +1163,9 @@ pub fn[
     Ok(ms) => ms
     Err(_) => @session.default_response_timeout_ms()
   }
-  if !f.dry_run || scope_changed {
-    emit_model_timeout_preflight_warning(
-      update_startup_model, update_timeout_ms, io,
-    )
-  }
+  emit_model_timeout_preflight_warning(
+    update_startup_model, update_timeout_ms, io,
+  )
   if progress_enabled(gen_flags) {
     match f.source {
       Some(root) =>
@@ -1147,9 +1182,6 @@ pub fn[
         )
       None => ()
     }
-  }
-  if f.dry_run && !scope_changed {
-    return run_update(f, session, io, rc)
   }
   let base = if f.dry_run { base } else { with_pricing_provenance(fs, base) }
   let out_dir = "wiki"
@@ -1264,7 +1296,7 @@ pub fn[
             report.manual_preserved.length() +
             report.regenerated_count()
           io.out(
-            generate_finished_json_with_scope(
+            update_finished_json_with_scope(
               report.run_id,
               "update",
               exit_code_of(outcome),
@@ -1279,10 +1311,12 @@ pub fn[
               visible,
               @session.plan_scope_contracted(report.plan),
               @session.plan_listed_packages(report.plan),
+              report.no_change,
+              affected_page_ids_of(report),
             ),
           )
         } else {
-          print_incremental_update_summary(report, io, elapsed_now())
+          print_incremental_update_summary(report, io, elapsed_now(), true)
         }
         print_warnings(report.warnings, f.verbose, io)
         if f.verbose {
@@ -1471,7 +1505,7 @@ pub fn[
           ),
         )
       } else {
-        print_incremental_update_summary(report, io, elapsed_now())
+        print_incremental_update_summary(report, io, elapsed_now(), false)
       }
       print_warnings(report.warnings, f.verbose, io)
       if f.verbose {

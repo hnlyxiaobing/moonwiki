@@ -1987,13 +1987,31 @@ pub fn[
     }
     let outcomes : Array[UpdatePageOutcome] = []
     let preserved : Array[String] = []
+    let manual_preserved_now : Array[String] = []
     for info in infos {
-      match find_provenance(options.previous_pages, info.page_id) {
-        Some(prov) => {
-          outcomes.push(preserved_outcome(info, prov))
-          preserved.push(info.page_id)
+      let page_id = info.page_id
+      let prov = find_provenance(options.previous_pages, page_id)
+      if !options.force && id_in_array(manual_edited, page_id) {
+        match prov {
+          Some(p) => outcomes.push(manual_preserved_outcome(info, p))
+          None => outcomes.push(incomplete_outcome(page_id, "pending", None))
         }
-        None => outcomes.push(incomplete_outcome(info.page_id, "pending", None))
+        manual_preserved_now.push(page_id)
+        warnings.push(
+          page_id +
+          ": manual edit preserved; review required (use --force to overwrite)",
+        )
+      } else {
+        match prov {
+          Some(p) =>
+            if !id_in_array(invalidated, page_id) {
+              outcomes.push(preserved_outcome(info, p))
+              preserved.push(page_id)
+            } else {
+              outcomes.push(incomplete_outcome(page_id, "pending", Some(p)))
+            }
+          None => outcomes.push(incomplete_outcome(page_id, "pending", None))
+        }
       }
     }
     let visibility_summary = match package_visibility_summary_of(plan_result) {
@@ -2006,10 +2024,10 @@ pub fn[
         snapshot,
         change_report,
         plan_result,
-        [],
+        invalidated,
         [],
         preserved,
-        [],
+        manual_preserved_now,
         coverage,
         ledger,
         warnings,
@@ -2037,7 +2055,7 @@ pub fn[
       included,
       regenerated: [],
       preserved,
-      manual_preserved: [],
+      manual_preserved: manual_preserved_now,
       failed: [],
       orphans,
       page_outcomes: outcomes,

@@ -310,6 +310,8 @@ pub fn search_finished_json(String, String, Int32, Int32, Bool) -> String
 
 pub fn stdio_with_flush((String) -> Unit, (String) -> Unit, (String) -> Unit, () -> Unit) -> Stdio
 
+pub fn update_finished_json_with_scope(String, String, Int32, Int32, Int32, Int32, Bool, Int64, Int64, Int32, Int32, Array[String], Bool, Array[String], Bool, Array[String]) -> String
+
 pub fn user_config_key_known(String) -> Bool
 
 pub fn user_config_path() -> String?

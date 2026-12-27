@@ -233,6 +233,57 @@ pub fn package_visibility_warnings(plan : PlanResult) -> Array[String] {
 }
 
 ///|
+pub fn plan_page_path_conflict(plan : PlanResult) -> (String, Array[String])? {
+  let paths : Array[String] = []
+  let groups : Array[Array[String]] = []
+  for page in plan.pages() {
+    if !page.included() {
+      continue
+    }
+    let path = @document.page_tree_file(page.tree_page_id())
+    let id = page.page_identity()
+    let mut found = -1
+    let mut i = 0
+    while i < paths.length() {
+      if paths[i] == path {
+        found = i
+        break
+      }
+      i = i + 1
+    }
+    if found >= 0 {
+      let group = groups[found]
+      let mut seen = false
+      for existing in group {
+        if existing == id {
+          seen = true
+          break
+        }
+      }
+      if !seen {
+        group.push(id)
+      }
+    } else {
+      paths.push(path)
+      groups.push([id])
+    }
+  }
+  let mut index = 0
+  while index < paths.length() {
+    if groups[index].length() > 1 {
+      let ids : Array[String] = []
+      for id in groups[index] {
+        ids.push(id)
+      }
+      ids.sort_by(fn(a : String, b : String) -> Int32 { a.compare(b) })
+      return Some((paths[index], ids))
+    }
+    index = index + 1
+  }
+  None
+}
+
+///|
 pub fn doc_tree_warnings(plan : PlanResult) -> Array[String] {
   let out : Array[String] = []
   if plan.included_count() == 0 {

@@ -119,3 +119,22 @@ pub fn from_change(e : @change.ChangeError) -> UseCaseError {
 pub fn from_reporting(e : @reporting.ReportingError) -> UseCaseError {
   Reporting(e)
 }
+
+///|
+fn reject_plan_path_conflict(
+  plan_result : @plan.PlanResult,
+) -> Result[Unit, UseCaseError] {
+  match @plan.plan_page_path_conflict(plan_result) {
+    None => Ok(())
+    Some((path, ids)) =>
+      Err(
+        InvalidInput(
+          "planned page paths conflict after slug normalization: " +
+          path +
+          " (pages: " +
+          ids.join(", ") +
+          ")",
+        ),
+      )
+  }
+}

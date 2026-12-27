@@ -108,3 +108,60 @@ test "page cap: six pages produce no insufficient-content warning" {
     msg="no warning at six or more pages",
   )
 }
+
+///|
+test "plan_page_path_conflict reports slug collisions among included pages" {
+  let (snap, graph) = ss_build(
+    [
+      ("moon.mod", 30, @model.FileKind::Other),
+      ("README.md", 100, @model.FileKind::Documentation),
+      ("foo_bar/moon.pkg", 20, @model.FileKind::Other),
+      ("foo_bar/lib.mbt", 100, @model.FileKind::Source),
+      ("foo-bar/moon.pkg", 20, @model.FileKind::Other),
+      ("foo-bar/lib.mbt", 100, @model.FileKind::Source),
+    ],
+    [
+      ("moon.mod", "name = \"demo\"\n"),
+      ("foo_bar/moon.pkg", ""),
+      ("foo-bar/moon.pkg", ""),
+    ],
+  )
+  let input = @plan.PlanInput::make(
+    snap,
+    graph,
+    @plan.ScopePolicy::Auto,
+    @plan.BudgetLimit::default(),
+    "m",
+  )
+  let result = @plan.plan(input, 4.0, 0.002)
+  match @plan.plan_page_path_conflict(result) {
+    Some((path, ids)) => {
+      assert_eq(path, "modules/foo-bar/foo-bar.md")
+      assert_eq(ids.length(), 2)
+      assert_eq(ids[0], "foo-bar")
+      assert_eq(ids[1], "foo_bar")
+    }
+    None => abort("expected a page path conflict")
+  }
+  let (single_snap, single_graph) = ss_build(
+    [
+      ("moon.mod", 30, @model.FileKind::Other),
+      ("README.md", 100, @model.FileKind::Documentation),
+      ("foo_bar/moon.pkg", 20, @model.FileKind::Other),
+      ("foo_bar/lib.mbt", 100, @model.FileKind::Source),
+    ],
+    [("moon.mod", "name = \"demo\"\n"), ("foo_bar/moon.pkg", "")],
+  )
+  let single_input = @plan.PlanInput::make(
+    single_snap,
+    single_graph,
+    @plan.ScopePolicy::Auto,
+    @plan.BudgetLimit::default(),
+    "m",
+  )
+  let single = @plan.plan(single_input, 4.0, 0.002)
+  assert_true(
+    @plan.plan_page_path_conflict(single) is None,
+    msg="single slug has no conflict",
+  )
+}

@@ -57,7 +57,13 @@ pub fn page_output_language_tokens_per_100_chars(String) -> Int32
 
 pub fn page_output_token_budget(DocKind, Int32) -> Int32
 
+pub fn page_path_slug(String) -> String
+
 pub fn page_preferred_output_tokens(DocKind, String) -> Int32
+
+pub fn page_tree_file(String) -> String
+
+pub fn page_tree_segments(String) -> Array[String]
 
 pub fn parse_generator_mode(String) -> GeneratorMode?
 

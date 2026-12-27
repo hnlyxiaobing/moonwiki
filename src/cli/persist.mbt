@@ -626,11 +626,12 @@ pub fn[
           }
         }
       }
-      emit_generate_output(f, report, outcome, io, elapsed_now())
-      match artifact_failure {
+      let emitted_outcome = match artifact_failure {
         Some(c) => c
         None => outcome
       }
+      emit_generate_output(f, report, emitted_outcome, io, elapsed_now())
+      emitted_outcome
     }
     Err(e) => {
       io.err("error: " + e.message())

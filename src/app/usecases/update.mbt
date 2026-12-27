@@ -104,6 +104,10 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
+  match reject_plan_path_conflict(plan_result) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   let plan_shrunk = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true
@@ -1870,6 +1874,10 @@ pub fn[
     Err(e) => return Err(e)
   }
   let plan_result = planned.plan_result
+  match reject_plan_path_conflict(plan_result) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   let plan_shrunk = match plan_result.outcome() {
     @plan.PlanOutcome::Full => false
     @plan.PlanOutcome::Partial(_) => true

@@ -154,6 +154,10 @@ pub fn page_contract_warnings_with_available_sources(String, String, String, Arr
 
 pub fn page_matches_recorded_hash(String, String?) -> Bool
 
+pub fn page_path_slug(String) -> String
+
+pub fn page_tree_file(String) -> String
+
 pub fn parse_citation_ratio_bps(String) -> Int32?
 
 pub fn parse_editorial_plan_json(String) -> Result[@plan.EditorialPlan, String]

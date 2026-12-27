@@ -131,6 +131,8 @@ pub fn parse_structure_coverage(String) -> StructureCoverage?
 
 pub fn plan(PlanInput, Double, Double) -> PlanResult
 
+pub fn plan_page_path_conflict(PlanResult) -> (String, Array[String])?
+
 pub fn plan_with_editorial(PlanInput, Double, Double, EditorialPlan) -> PlanResult
 
 pub fn scope_contracted(PlanResult) -> Bool

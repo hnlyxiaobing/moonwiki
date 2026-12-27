@@ -714,3 +714,77 @@ test "moon.mod legacy deps syntax and moon.mod.json deps remain unparsed boundar
     msg="legacy json deps do not trigger malformed",
   )
 }
+
+///|
+test "multi-language monorepo resolves internal edges across manifest families" {
+  let paths : Array[String] = [
+    "web/package.json", "ui/package.json", "web/src/index.ts", "crates/app/Cargo.toml",
+    "crates/core/Cargo.toml", "crates/app/src/main.rs", "services/api/go.mod", "services/lib/go.mod",
+    "services/api/main.go", "python/app/pyproject.toml", "python/lib/pyproject.toml",
+    "python/app/main.py", "settings.gradle", "android/app/build.gradle", "android/lib/build.gradle",
+    "mods/app/moon.mod", "mods/lib/moon.mod", "mods/app/src/main.mbt",
+  ]
+  let manifests : Array[@graph.ManifestText] = [
+    test_manifest(
+      "web/package.json", "{\n  \"name\": \"web\",\n  \"dependencies\": {\n    \"ui\": \"workspace:*\"\n  }\n}\n",
+    ),
+    test_manifest("ui/package.json", "{\n  \"name\": \"ui\"\n}\n"),
+    test_manifest(
+      "crates/app/Cargo.toml", "[package]\nname = \"app\"\n\n[dependencies]\ncore-lib = { path = \"../core\" }\n",
+    ),
+    test_manifest("crates/core/Cargo.toml", "[package]\nname = \"core-lib\"\n"),
+    test_manifest(
+      "services/api/go.mod", "module example.com/api\n\ngo 1.21\n\nrequire example.com/lib v1.0.0\n\nreplace example.com/lib => ../lib\n",
+    ),
+    test_manifest("services/lib/go.mod", "module example.com/lib\n\ngo 1.21\n"),
+    test_manifest(
+      "python/app/pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\n  \"requests>=2.28\",\n  { path = \"../lib\" },\n]\n",
+    ),
+    test_manifest("python/lib/pyproject.toml", "[project]\nname = \"lib\"\n"),
+    test_manifest(
+      "settings.gradle", "rootProject.name = 'root'\ninclude ':android:app', ':android:lib'\n",
+    ),
+    test_manifest(
+      "android/app/build.gradle", "dependencies {\n  implementation project(':android:lib')\n}\n",
+    ),
+    test_manifest("android/lib/build.gradle", ""),
+    test_manifest(
+      "mods/app/moon.mod", "name = \"demo/app\"\n\nimport {\n  \"demo/lib@0.1.0\",\n}\n",
+    ),
+    test_manifest("mods/lib/moon.mod", "name = \"demo/lib\"\n"),
+  ]
+  let graph = test_graph(paths, manifests)
+  assert_true(
+    test_roots(graph) ==
+    [
+      "android/app", "android/lib", "crates/app", "crates/core", "mods/app", "mods/lib",
+      "python/app", "python/lib", "services/api", "services/lib", "ui", "web",
+    ],
+    msg="package roots: " + test_roots(graph).join(","),
+  )
+  assert_true(
+    test_edges(graph) ==
+    [
+      "android/app->android/lib", "crates/app->crates/core", "mods/app->mods/lib",
+      "python/app->python/lib", "services/api->services/lib", "web->ui",
+    ],
+    msg="edges: " + test_edges(graph).join(","),
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="all manifests parse cleanly",
+  )
+  assert_true(
+    !has_warning_code(graph, "unresolved_dependency"),
+    msg="no unresolved internal dependencies",
+  )
+  assert_true(
+    warning_message(graph, "external_dependencies").contains("1 external"),
+    msg="only the registry dependency is external: " +
+      warning_message(graph, "external_dependencies"),
+  )
+  assert_true(
+    has_warning_code(graph, "external_dependencies"),
+    msg="external dependency warning present",
+  )
+}

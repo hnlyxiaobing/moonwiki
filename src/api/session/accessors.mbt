@@ -1,4 +1,14 @@
 ///|
+pub fn page_path_slug(text : String) -> String {
+  @document.page_path_slug(text)
+}
+
+///|
+pub fn page_tree_file(tree_id : String) -> String {
+  @document.page_tree_file(tree_id)
+}
+
+///|
 pub fn plan_page_ids(report : GenerateReport) -> Array[String] {
   let out : Array[String] = []
   for page in report.plan.pages() {

@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.33（受控基线，替代 v2.32） |
+| 文档版本 | v2.34（受控基线，替代 v2.33） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
 | 日期 | 2026-12-27 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.33 |
-| 适用版本 | v0.3.0 当前基线；v0.3 按 ADR-064 锚定的三项已随 0.3.0 发布（`mw mcp` ADR-065、`mw init --ci` ADR-066、多仓库工作区 ADR-067；ADR-068），兼顾 v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-074（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
+| 上游依据 | [product-spec.md](product-spec.md) v1.34 |
+| 适用版本 | v0.3.1 当前基线；v0.3 按 ADR-064 锚定的三项随 0.3.0 发布（`mw mcp` ADR-065、`mw init --ci` ADR-066、多仓库工作区 ADR-067；ADR-068），M1–M5 随 0.3.1 发布（ADR-069～077），兼顾 v1.0 演进边界 |
+| 变更依据 | ADR-001～ADR-077（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -435,7 +435,7 @@ flowchart LR
 - 三者默认零网络、零模型调用；`validate` 从持久化 Markdown/frontmatter/IR 侧车和可用快照证据重建校验视图，不能只校验内存 IR。
 - 若缺少对应快照或 IR 侧车，`validate` 可检查结构和内部链接，但必须把源码行号检查标为 `unverified`，不能返回完整通过。
 - `validate` 默认执行链接、Mermaid、frontmatter、引用与渲染引用审计；resolver 优先读取 state `citation_policy`（旧 state 缺字段按形状推断并 warning，混合/不可重建 fail closed）；`--strict` 额外要求 warnings=0、无 unverified、严格 frontmatter、页面契约通过、源码引用占比门禁同口径 exit 6。
-- `search` 优先加载 `.moonwiki/index/bm25/` 预构建索引（通过 manifest/完整性/版本校验），不读取源码；缺失/损坏/不兼容 warning 并回退内存重建，`index_source` 如实标 `prebuilt|memory`；`--json` 保留摘要并 additive 输出 `hit_details`（含查询时按 `symbol_from_parts` 推导的 `symbol`，磁盘 chunks/manifest/bm25 字段与 `content_digest` 不变）、`warnings`；workspace/MCP `hit_details` 同源带 `symbol`；部分索引如实显示 `partial`。
+- `search` 优先加载 `.moonwiki/index/bm25/` 预构建索引（通过 manifest/完整性/版本校验），不读取源码；缺失/损坏/不兼容 warning 并回退内存重建，`index_source` 如实标 `prebuilt|memory`；`--json` 保留摘要并 additive 输出 `hit_details`（含查询时按 `symbol_from_parts` 推导的 `symbol`，磁盘 chunks/manifest/bm25 字段与 `content_digest` 不变）、`warnings`；查询默认按确定性 `field_code` 字段/精确匹配加权排序（历史 `baseline`/`path-code` 诊断 profile 保留，索引字节不变，ADR-076）；workspace/MCP `hit_details` 同源带 `symbol`；部分索引如实显示 `partial`。
 - `index rebuild` 只重建 chunks/manifest/bm25 与索引 manifest，不推进页面生成状态，不调用生成模型；`--embed` 在 v0.1 被拒绝。
 
 ---
@@ -639,8 +639,8 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.3.0 已发布（2026-12-26，run 51899668664；上一版 0.2.2）；**严格验收未全部达标**：Phase 2 单样本 S/M/L 墙钟、M/L 页数、M strict validate 与旧覆盖率口径等未达，repowiki/人工/企业网络/真实私有远端未验证（详见 project-status §4/§6）；后续发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
-| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；v0.3（ADR-064）：MCP Server（已实现，ADR-065）、CI 模板（已实现，ADR-066）、多仓库工作区（已实现，ADR-067） | 0.2.1（质量收敛，R4 59/59 全过）与 0.2.2（VS Code 真实 Extension Host 验收/NDJSON 逐行刷新/语言子集/六因子/包管理模板）已发布；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` ADR-049 No-Go）；v0.3 范围/边界/验收由 ADR-064 锚定，`mw mcp`（ADR-065）、CI 模板（ADR-066）与多仓库工作区（ADR-067）均已随 0.3.0 发布（ADR-068）；真实远程 CI/第三方 MCP 客户端/多仓真实规模/包管理实际安装与 macOS 签名仍 `unverified`/blocked |
+| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.3.0 已发布（2026-12-26，run 51899668664）与 v0.3.1 已发布（2026-12-27，ADR-077；上一版 0.3.0）；**严格验收未全部达标**：Phase 2 单样本 S/M/L 墙钟、M/L 页数、M strict validate 与旧覆盖率口径等未达，repowiki/人工/企业网络/真实私有远端未验证（详见 project-status §4/§6）；后续发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
+| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；v0.3（ADR-064）：MCP Server（已实现，ADR-065）、CI 模板（已实现，ADR-066）、多仓库工作区（已实现，ADR-067）；v0.3.1 M1–M5（ADR-069～076） | 0.2.1（质量收敛，R4 59/59 全过）与 0.2.2（VS Code 真实 Extension Host 验收/NDJSON 逐行刷新/语言子集/六因子/包管理模板）已发布；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` ADR-049/075 No-Go）；v0.3 范围/边界/验收由 ADR-064 锚定，`mw mcp`（ADR-065）、CI 模板（ADR-066）与多仓库工作区（ADR-067）已随 0.3.0 发布（ADR-068）；M1–M5（依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）随 0.3.1 发布（ADR-069～077）；真实远程 CI/第三方 MCP 客户端/多仓真实规模/包管理实际安装与 macOS 签名仍 `unverified`/blocked |
 
 ---
 
@@ -660,7 +660,7 @@ flowchart LR
 | BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；`--embed` 向量混合检索按 ADR-001/044 待 qrels 基线触发（未实现；生成器 hybrid 模式已离线实现，ADR-033） |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
-| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0/0.2.1/0.2.2/0.3.0 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify；macOS hosted runner 容量紧张时需重试），macOS arm64 本地人工复核待做 |
+| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0/0.2.1/0.2.2/0.3.0/0.3.1 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify；macOS hosted runner 容量紧张时需重试），macOS arm64 本地人工复核待做 |
 | 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略 | AC-10 真实网络 `unverified`；PAC/mTLS/NTLM/Kerberos 仅 spike（ADR-045） |
 | VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 已实现（0.2.2 仓库内薄插件；官方 VS Code 1.151.1 真实 Extension Host 验收通过，Marketplace 未上架，ADR-061；ADR-073 新增零模型只读检索 `moonwiki.search`；ADR-074 离线 VSIX 打包并在 VS Code 1.151.1/Qoder CN/Trae CN 安装，官方 VS Code 1.151.1 已安装 VSIX 真实 Extension Host 六命令/搜索通过，Marketplace 未上架） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |
@@ -707,7 +707,7 @@ v2.0 提出的实现前规格问题已按 ADR/实现/v1.1 产品规格处理：
 | SPEC-17 | 本地 Git 仓库路径被按 `Source::is_local()` 误判为 LocalDirectory（report/state/frontmatter/index manifest 记 `commit:null` + `local-directory-no-commit`）；remote branch/tag 解析出的 commit 在 canonical snapshot 丢失；本地路径 revision 选择器被静默忽略 | 已解决（ADR-031）：canonical snapshot 通过 additive Services/Session 解析器缝消费 Git 适配器解析的 commit（不改 `api:spi@v2`）；本地 Git 记录 HEAD，非 Git 本地目录保持无 commit；`--branch/--tag/--commit` 明确仅对 remote URL 生效；product-spec v1.8 / system-architecture v2.8 |
 | SPEC-15 | zh Architecture 在默认/显式 8192 输出预算下进入 compact，提示词同时声明 8000 chars 与 advisory 可接受，生成默认发布但 `mw validate --strict` 仍按完整 8000 chars 拒绝（同一页面一过一拒） | 已解决：ADR-027 统一 compact 有效完整性下限（预算派生 + 50% 地板），prompt/生成门禁/strict 校验共用并持久化 `compact_min_chars`；完整预算/旧 state 仍按完整契约；product-spec v1.6 / system-architecture v2.6 |
 
-仍开放的产品/实现裁决见 product-spec v1.33 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等；v0.3 多仓库工作区范围/边界/验收见 ADR-064/ADR-067）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
+仍开放的产品/实现裁决见 product-spec v1.34 §16 与 project-status §6/§7（真实模型与 L4 基准、G-MODEL 多模型/多仓/更高并发统计与外部故障边界、embedding 向量实现是否重新触发（qrels 基线已建立且 ADR-049 裁决暂不启动）、代码图分析 ≥90% 目标真实仓库验证与断言支持度人工校准、破坏性 page_outcomes 枚举细分、发布收尾等；v0.3 多仓库工作区范围/边界/验收见 ADR-064/ADR-067）；报告计时语义与显式比例口径由 ADR-028 收敛、≥90% 目标承载口径由 ADR-042 调整。
 
 ---
 

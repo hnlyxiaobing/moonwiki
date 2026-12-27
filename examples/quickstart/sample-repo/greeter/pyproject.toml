@@ -1,0 +1,5 @@
+[project]
+name = "greeter"
+version = "0.1.0"
+description = "Quickstart sample package for MoonWiki."
+dependencies = []

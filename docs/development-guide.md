@@ -4,7 +4,8 @@
 
 ## 命令与门禁
 
-- MoonBit `0.1.20261207+`；`preferred_target = native`；产品入口仅 `src/mw`（`src/cli` 是库包）。
+- MoonBit `0.1.20261207+`（本机验证 moon 0.1.20261218 / moonc 1.0.0-rc3+59b6157b9）；`preferred_target = native`；产品入口仅 `src/mw`（`src/cli` 是库包）。
+- 最小可运行示例（离线零模型）：[examples/quickstart/README.md](../examples/quickstart/README.md)（deterministic generate → validate --strict → search --json → index rebuild）。
 - Windows worker/同步 HTTP 桥本机回归（仅 127.0.0.1 mock，无外网）：先 `moon build --target native src/mw`，再 `moon run scripts/worker_windows_regression.mbtx -- <mw.exe 绝对路径> <全新 work-root>`；验证真实 `mw` 父进程 + 多 `mw __worker` 子进程并发、继承凭据、report/state/wiki 与串行一致。
 - 快速迭代：`moon check --deny-warn`、`moon test -p <pkg>`；需要一次跑完“版本/格式/警告/受影响测试/依赖审计/L4”时用 `moon run scripts/gate.mbtx --quick`（只跳过可选覆盖率；测试按变更的 `src/**` 包及其反向依赖闭包裁剪，闭包来自 `moon tree`；契约/工具/夹具变更自动回退全量测试；输出 `[QUICK]`，**不是发布门禁**）。交付前唯一完整门禁：
   ```bash

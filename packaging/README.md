@@ -78,3 +78,8 @@ python -I packaging/render_manifests.py \
 - 安装验证（隔离 `--extensions-dir`/`--user-data-dir`，未改用户默认 profile）：官方 VS Code 1.151.1（commit `5333c1dd...`）、Qoder CN IDE 1.46.0（commit `44fa1493...`）、Trae CN 1.107.1（commit `a3c9d922...`）均 `--install-extension` exit 0，`--list-extensions --show-versions` 输出 `moonwiki.moonwiki@0.3.0`；解压目录含 `.vsixmanifest`/`package.json`/`extension.js`/`lib/core.js`/`README.md`/`LICENSE.txt`。
 - 真实 Extension Host 冒烟（官方 VS Code 1.151.1，从已安装 VSIX 目录加载）：`moonwiki.moonwiki` found（`.../extensions/moonwiki.moonwiki-0.3.0`），package metadata `0.3.0/Apache-2.0`，真实激活 6 命令全部注册，脚本化 UI 调用 `moonwiki.search` exit 0、QuickPick 项 `src/a.mbt:1-9 symbol=alpha_one`、打开源文件并选中 `start_line`；9/9 检查通过。
 - 未做：Marketplace/Open VSX 账号发布与商店上架；Qoder CN/Trae CN 的 Extension Host 运行激活（仅验证安装与扩展列表）；`vsce` 上架打包审计与图标/CHANGELOG 质量项。
+
+## 7. 0.3.1 版本同步与离线打包记录（2026-12-27，ADR-077）
+
+- VSIX：`node packaging/package_vsix.js --self-test` OK；`node packaging/package_vsix.js` 生成 `packaging/dist/moonwiki-0.3.1.vsix`（20,795 bytes，SHA-256 `695abad6a78632a02065dc431ceecdc20afa33839d520675d044484375a99e4d`，7 entries）；扩展代码未变，仅 `package.json` 版本随 CLI 同步 `0.3.1`；`node --test editors/vscode/test/*.test.js` 34/34。
+- 发布与分发：GitHub Release `v0.3.1` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.1` 安装验证与清单渲染结果见 [project-status.md](../docs/project-status.md) §4；Homebrew tap/Scoop bucket 未随本次更新（待显式授权）；Winget 仅仓库内模板，不向第三方仓库提交（ADR-063）。本机无 `brew`/`scoop`/`winget`，实际安装与 `brew audit`/`scoop checkver` 未执行；macOS 签名/公证 blocked。`moon install hnlyxiaobing/moonwiki/src/mw@0.3.1` 安装验证 `moonwiki 0.3.1`。

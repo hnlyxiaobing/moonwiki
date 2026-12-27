@@ -1,4 +1,4 @@
-# MoonWiki 决策索引（ADR-001～076）
+# MoonWiki 决策索引（ADR-001～077）
 
 一行一条；细节查 Git 历史（`git log -- docs/decisions.md`）与对应设计/状态文档。新决策只追加一行；受控基线的规范级变更仍按 ADR-021 升版本。
 
@@ -78,3 +78,4 @@
 - 074 MCP 只读复核与离线 VSIX 打包：复核历史申报书未要求 MCP 写工具，保持只读检索边界；新增 `packaging/package_vsix.js`（零 npm 依赖、确定性、含 LICENSE、排除 test）；验证官方 VS Code 1.151.1/Qoder CN 1.46.0/Trae CN 1.107.1 隔离安装及官方 VS Code 1.151.1 真实 Extension Host 激活 6 命令与 `moonwiki.search`；Marketplace/Open VSX 未上架/unverified；升 v1.33/v2.33。
 - 075 M5-1 检索决策门 No-Go（2026-12-27）：当前 `.moonwiki/index/bm25` 1859 块/`fnv1a32:6d8e83b4` 与 qrels 声明 1710 块/`fnv1a32:5ed9cf6e` 不一致（当前 HEAD 重建 1921 块/`fnv1a32:3bdd251e`；50 个声明行区间中 16 个在当前文件越界），且当前索引含评测 qrels JSON 自匹配污染；现有 60 条构造查询与 12 条同语料非盲 holdout 不代表真实用户，历史 baseline→path-code R@1/5/10 31.67/58.33/65.00%→60.00/78.33/83.33% 与释义子集/holdout 全 0 不足以证明必须 embedding；确定性替代（路径/标题/符号/错误串字段加权、CJK/查询规范化、文档-代码关联、符号图、索引范围）未穷尽；保持 `--embed` 拒绝、六 `model.*` 键、默认 BM25/零网络与 MCP 零模型/零网络，不新增 `embedding.*`/`vectors.bin`/缓存/混合检索；触发条件=真实用户查询或预注册更大独立 holdout 证明显著语义短板且确定性方案不足，并获得用户对独立配置/预算/隐私的明确授权。
 - 076 确定性检索字段加权：`mw search` 改用查询时 `field_code`（路径 BM25 1.0 + 测试/fixture 先验 0.5 + heading 0.5 + 精确路径 6.0 + 精确符号/声明 4.0 + 精确短语 4.0），`baseline`/`path-code` 历史 profile 保持；索引字节/`content_digest`/`api:spi@v2`/MCP 零模型零网络不变；修复仓库 TOML 数组项空格引号解析并在根 `.moonwiki.toml` 排除 `benchmarks/bm25_qrels*` 评测夹具；隔离 HEAD `7856e20` 语料快照（1899 块/`fnv1a32:d42545f9`）路径级诊断 field-code R@1/5/10=80.00/81.67/81.67%、MRR 80.83%（path-code 65.00/78.33/81.67%、70.83%；baseline 21.67/55.00/66.67%、35.74%；qrels 行号仍历史绑定），zh 与 paraphrase/holdout 仍 0，`--embed` 仍 No-Go（ADR-075）。
+- 077 v0.3.1 发布与验证（2026-12-27）：v0.3 系列补丁号承载 M1–M5（ADR-069～076）additive/修复（遵循 ADR-041 系列口径）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行/六 `model.*` 可信键不变；`mw search` 默认排序更新为 `field_code`（历史 `baseline`/`path-code` 诊断 profile 保留），`--structure-coverage` 默认仍 legacy，`--embed` 保持 No-Go（ADR-075/076）；新增最小可运行离线示例 `examples/quickstart`；GitHub Release `v0.3.1` 三平台归档+SHA256SUMS、mooncakes `@0.3.1` 安装验证、离线 VSIX 重打包与门禁/测试证据见 [project-status.md](project-status.md) §4；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）；升 v1.34/v2.34。

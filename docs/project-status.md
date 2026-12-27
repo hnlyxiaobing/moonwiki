@@ -4,10 +4,10 @@
 
 ## 1. 快照
 
-- 最新发布 **v0.3.0**（2026-12-26）：GitHub Release run `51899668664`（三平台归档 + `SHA256SUMS`）、mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.3.0` 安装验证 `moonwiki 0.3.0`；Homebrew tap `441dd966`/Scoop bucket `37bc81f1` 已更新；Winget 不向第三方仓库提交（ADR-063）。上一版 `0.2.2`（run `51765277889`）。
-- 受控基线：`product-spec v1.33` / `system-architecture v2.33`（ADR-001～076，索引见 [decisions.md](decisions.md)）。
-- 当前主线另有未发布的 M1/M2/M3 与 M4 修复（见 §2；均 additive/缺陷修复，默认 `llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1、`api:spi@v2`、串行与 G-MODEL=1、六 `model.*` 可信键不变）；M5-1 embedding 决策门为 No-Go（ADR-075，见 §4/§7）。
-- 最新完整门禁（外部 TEMP）**PASS**：`moon test` **2377 passed / 0 failed**（`src/cli` 296、`src/core/graph` 111、`src/core/plan` 94），`moon fmt --check`、`check --deny-warn`、依赖审计 26 packages/0 violations、L4 离线基准通过；覆盖率棘轮默认 SKIP；`node --test editors/vscode/test/*.test.js` 34/34。
+- 最新发布 **v0.3.1**（2026-12-27）：GitHub Release `v0.3.1`（三平台归档 + `SHA256SUMS`）、mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.3.1` 安装验证 `moonwiki 0.3.1`；承载 M1–M5（ADR-069～076）。上一版 `v0.3.0`（2026-12-26，run `51899668664`；Homebrew tap `441dd966`/Scoop bucket `37bc81f1` 已更新，Winget 不向第三方仓库提交 ADR-063）；更早 `0.2.2`（run `51765277889`）。
+- 受控基线：`product-spec v1.34` / `system-architecture v2.34`（ADR-001～077，索引见 [decisions.md](decisions.md)）。
+- 当前契约不变：默认 `llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1、`api:spi@v2`、串行与 G-MODEL=1、六 `model.*` 可信键；`mw search` 默认排序为查询时 `field_code`（历史 `baseline`/`path-code` 诊断 profile 保留），`--structure-coverage` 默认仍 legacy；M5-1 embedding 决策门为 No-Go（ADR-075，见 §4/§7）；Homebrew/Scoop 清单未随 0.3.1 更新（待外部仓库提交授权）。
+- 最新完整门禁（外部 TEMP）**PASS**：`moon test` **2377 passed / 0 failed**（`src/cli` 296、`src/core/graph` 111、`src/core/plan` 94），`moon fmt --check`、`check --deny-warn`、依赖审计 26 packages/0 violations、L4 离线基准通过；覆盖率棘轮默认 SKIP；`node --test editors/vscode/test/*.test.js` 34/34；`examples/quickstart` 离线示例通过（generate / validate --strict / search / index rebuild）。
 
 ## 2. 已实现
 
@@ -15,10 +15,11 @@
 - **状态/预算/安全**：仓库 `.moonwiki.toml` 不可信白名单；用户级仅六 `model.*` 键；凭据只以环境变量名进入内存；模型/确定性缓存（OS 目录、owner-only、损坏 miss、`--no-cache`）；逐次 reserve/settle 与 unknown 记账；ledger v1/v2/v3；分层超时、画像告警、3 次熔断；opt-in `--concurrency 2..4` 原生 worker（默认 1）。
 - **检索/覆盖率/观测**：预构建 BM25+CJK 索引与 `hit_details`（查询时 additive `symbol`）；查询时 `field_code` 确定性字段/精确匹配加权（路径/标题/精确路径/符号声明/精确短语，索引字节不变，ADR-076）；符号图（MoonBit/JS/TS/Go/Python/Java/Vue SFC 子集）；`report.json`/`coverage.json`/`scope.json` 确定性格式；`graph_analyzed/eligible_code` ≥90% 目标口径；L4 离线基准与 `scripts/gate.mbtx`。
 - **0.3.0 已发布能力**：`mw mcp` 只读 stdio MCP Server（`search`/`read`/`coverage`，零模型零网络零写）；`mw init --ci github|gitlab|github-refresh|gitlab-refresh` 离线模板；多仓库工作区只读聚合（`mw workspace search|coverage`、`mw mcp --workspace`，不可信 `.moonwiki-workspace.toml`）。
-- **未发布 M1（ADR-069）**：pyproject/Gradle/MoonMod 依赖识别子集；`--source-username` 与仅 HTTPS 远程源前置协议错误（SSH/git@/git:///http 拒绝）；search/MCP/workspace `hit_details` additive `symbol`。
-- **未发布 M2（ADR-070～072）**：产物/schema 契约边界 [artifact-contracts.md](artifact-contracts.md) + `docs/schemas/artifacts.schema.json`；真实页面依赖 DAG（Overview→Architecture→module summary producer，环保护/并发等价）；opt-in `--structure-coverage legacy|complete`（默认切换待决策）。
-- **未发布 M3（ADR-073/074）**：VS Code 第 6 命令 `moonwiki.search`（零模型只读检索）；离线 VSIX 打包 `packaging/package_vsix.js`；`scripts/mcp_stdio_check.mbtx`；MCP 保持只读 `search`/`read`/`coverage` 边界。
-- **未发布 M4（本轮）**：`scripts/m4_offline_matrix.mbtx` 离线验收矩阵与回归；计划期拒绝 slug 归一化冲突（`posts`/`_posts` 等冲突在 `generate`/`update` 零模型零写入 exit 2 拒绝，`src/core/document/page_path.mbt`、`plan_page_path_conflict`）；产物发布失败时 `--json` `run_finished.exit_status` 报实际退出码。
+- **0.3.1 新增 M1（ADR-069）**：pyproject/Gradle/MoonMod 依赖识别子集；`--source-username` 与仅 HTTPS 远程源前置协议错误（SSH/git@/git:///http 拒绝）；search/MCP/workspace `hit_details` additive `symbol`。
+- **0.3.1 新增 M2（ADR-070～072）**：产物/schema 契约边界 [artifact-contracts.md](artifact-contracts.md) + `docs/schemas/artifacts.schema.json`；真实页面依赖 DAG（Overview→Architecture→module summary producer，环保护/并发等价）；opt-in `--structure-coverage legacy|complete`（默认切换待决策）。
+- **0.3.1 新增 M3（ADR-073/074）**：VS Code 第 6 命令 `moonwiki.search`（零模型只读检索）；离线 VSIX 打包 `packaging/package_vsix.js`；`scripts/mcp_stdio_check.mbtx`；MCP 保持只读 `search`/`read`/`coverage` 边界。
+- **0.3.1 新增 M4**：`scripts/m4_offline_matrix.mbtx` 离线验收矩阵与回归；计划期拒绝 slug 归一化冲突（`posts`/`_posts` 等冲突在 `generate`/`update` 零模型零写入 exit 2 拒绝，`src/core/document/page_path.mbt`、`plan_page_path_conflict`）；产物发布失败时 `--json` `run_finished.exit_status` 报实际退出码。
+- **0.3.1 新增 M5（ADR-075/076）**：embedding 决策门维持 No-Go；`mw search` 默认查询时 `field_code` 确定性字段加权（路径/标题/精确路径/符号声明/精确短语；索引字节与 `content_digest` 不变），根 `.moonwiki.toml` 排除 `benchmarks/bm25_qrels*` 并修复 TOML 数组项空格引号解析（详见 §4）。
 
 ## 3. 质量优化批次
 
@@ -53,14 +54,14 @@
 - 真实模型多仓/重复样本统计、真实账单与订阅摊销、人工抽样/盲评/一致性、repowiki 对比、逐槽位 ROI、L 级真实模型（后续 5M 未用于 L）、ADR-022/059 真实收益；G-MODEL 多模型/多仓/更高并发与真实外网故障；企业代理+CA/内网网关真实环境。
 - 私有/认证远程 HTTPS 仓库（需 `GITHUB_TOKEN`/`GITLAB_TOKEN`/`GITEE_TOKEN` 与隔离私有测试仓）；真实 CI 远程流水线（`gh` token 无 `workflow` scope、无 GitLab token/runner）与生成模板在远端下载 Release 资产；remote 生成产物 `validate --strict` 复跑（validate 不支持远程源）。
 - 真实大仓依赖解析覆盖；3000+ 索引/Q1 与大页面审计内存/更大规模基准、真实模型性能/延迟；真实故障矩阵（kill/断电/磁盘满/Windows ACL）；`--strict-quality` 默认切换后成本/质量影响。
-- 包管理实际安装（无 brew/scoop/winget）；macOS 签名/公证（无 Apple 凭据）blocked；Marketplace/Open VSX 上架；官方 Microsoft VS Code Host 本轮复跑（当前环境无 VS Code，沿用历史记录）；Qoder CN/Trae CN Host 激活与 Linux/macOS 真实 Host 复验；`vsce` 上架审计与图标/CHANGELOG；第三方 MCP 客户端互操作（未找到无头客户端）。
+- 0.3.1 Homebrew/Scoop 清单未更新（未获外部仓库提交授权）；包管理实际安装（无 brew/scoop/winget）；macOS 签名/公证（无 Apple 凭据）blocked；Marketplace/Open VSX 上架；官方 Microsoft VS Code Host 本轮复跑（当前环境无 VS Code，沿用历史记录）；Qoder CN/Trae CN Host 激活与 Linux/macOS 真实 Host 复验；`vsce` 上架审计与图标/CHANGELOG；第三方 MCP 客户端互操作（未找到无头客户端）。
 
 ## 7. 下一步
 
 1. **真实模型与评测**：新的统计性/对照实验须独立预注册、授权与预算上限；优先补私有远程、真实 CI、企业网络与人工评审证据；L 级/新能力真实收益不得用有限样本宣称达标。
 2. **`--embed`（ADR-049/075 No-Go）**：保持不实现：不加 `embedding.*` 可信键、不启用 `vectors.bin`/embedding 缓存/混合检索、不改 `--embed` 拒绝语义与 MCP 零模型/零网络。重新评估触发条件：获得真实用户查询样本（或经预注册、隔离 qrels 自匹配的更大独立 holdout）证明显著且用户可感知的语义检索短板，且确定性路线（路径/标题/符号/错误串字段加权、CJK 分词/查询规范化、文档-代码关联、符号图、索引范围）已验证不足以弥合；同时需要用户对独立 `embedding.*` 可信配置、费用/预算与隐私边界的明确授权，以及离线可测的 provider/缓存/迁移方案。
-3. **分发与发布**：0.3.0 已完成发布与 Homebrew/Scoop 清单；实际安装/签名/公证/Marketplace 仍 blocked/unverified；Winget 不向第三方提交；G-MODEL 默认保持 `--concurrency 1`。
-4. **未发布主线收口**：M4 路径冲突修复与 JSON 退出码修复随下一受控版本发布；M2-2 `--structure-coverage` 默认仍 legacy，切换前离线评估小仓契约长度/页数/成本并另立 ADR。
+3. **分发与发布**：0.3.1 已完成 GitHub Release 与 mooncakes 发布；Homebrew tap/Scoop bucket 的 0.3.1 清单未更新（外部仓库提交需显式授权）；实际安装/签名/公证/Marketplace 仍 blocked/unverified；Winget 不向第三方提交；G-MODEL 默认保持 `--concurrency 1`。
+4. **下一版本候选**：0.3.1 已收口 M1–M5；M2-2 `--structure-coverage` 默认仍 legacy，切换前离线评估小仓契约长度/页数/成本并另立 ADR；`--embed` 维持 No-Go（ADR-075），重新评估需满足其触发条件。
 5. **v1.0 筹备**：真实基准、索引/CLI 契约冻结评审、VS Code Marketplace 上架（publisher 身份/打包审计/隐私声明）、企业网络兼容矩阵；均按 ADR-021 另立 ADR，不夹带默认协议/state 变更。
 6. **文档治理**：以本索引单一真源为准；删除过时验收台账后，新证据只写本文件 §4/§6 与 `decisions.md`，不再维护多份状态清单。
 7. **检索评测复现性**：根 `.moonwiki.toml` 已排除 `benchmarks/bm25_qrels*` 并修复 TOML 数组解析；后续扩充/重跑 qrels 需重新生成当前快照 digest 与有效行区间，并优先收集真实用户查询样本；未获得代表性样本前保持 `--embed` No-Go。

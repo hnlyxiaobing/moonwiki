@@ -4,12 +4,12 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-27）**：最新发布 **v0.3.0**（mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0` + GitHub Releases 三平台 run `51899668664`；MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace`）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变。当前主线含未发布 M1/M2/M3 与 M4 修复（多语言依赖识别/远程协议与 symbol、产物契约/DAG/opt-in 结构覆盖、VS Code 只读检索与离线 VSIX、MCP stdio 符合性、离线验收矩阵、页面 slug 冲突计划期拒绝与 JSON 失败退出码；默认行为不变）。真实模型统计/账单/人工/企业网络/L 级等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-27）**：最新发布 **v0.3.1**（在 0.3.0 基线的 MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace` 之上，新增 M1–M5：pyproject/Gradle/MoonMod 依赖识别与仅 HTTPS 远程协议前置校验、查询时 `symbol` 与 `field_code` 确定性字段加权检索、产物契约 schema v1 与真实页面依赖 DAG、opt-in `--structure-coverage complete`、VS Code 第 6 命令只读检索与离线 VSIX 打包、MCP stdio 符合性脚本、离线验收矩阵、页面 slug 冲突计划期拒绝；`--embed` 保持 No-Go，默认 `llm`/协议 token/state v1/串行/六 `model.*` 可信键不变）。发布证据见 [docs/project-status.md](docs/project-status.md)；真实模型统计/账单/人工/企业网络/L 级等 `unverified`。
 
 ## 安装
 
-- **预编译二进制**（GitHub Releases `v0.3.0`）：Windows x86_64 / Linux x86_64 / macOS arm64，校验 `SHA256SUMS` 后放入 PATH（macOS Intel 暂不提供）。
-- **Mooncakes**：`moon install hnlyxiaobing/moonwiki/src/mw@0.3.0`（或省略 `@0.3.0` 取最新）；库依赖 `moon add hnlyxiaobing/moonwiki`。安装后即可使用 `mw mcp`、`mw init --ci ...`、`mw workspace search|coverage`（零模型零网络）。
+- **预编译二进制**（GitHub Releases `v0.3.1`）：Windows x86_64 / Linux x86_64 / macOS arm64，校验 `SHA256SUMS` 后放入 PATH（macOS Intel 暂不提供）。
+- **Mooncakes**：`moon install hnlyxiaobing/moonwiki/src/mw@0.3.1`（或省略版本号取最新）；库依赖 `moon add hnlyxiaobing/moonwiki`。安装后即可使用 `mw mcp`、`mw init --ci ...`、`mw workspace search|coverage`（零模型零网络）；VS Code 扩展可离线打包 `node packaging/package_vsix.js`。
 
 ## 快速开始
 
@@ -25,7 +25,7 @@ mw validate --strict                          # 默认与 strict 均含渲染引
 mw search "parse toml" --json                 # 优先预构建 BM25 索引
 mw generate . --scope changed                 # 真实增量（需可信旧 state；输出固定 wiki/）
 mw generate . --dry-run                       # 只预览计划与估算，不调用模型
-mw generate . --structure-coverage complete # opt-in 结构覆盖补偿（缺失 Overview/独立 Architecture/Entry Flow；默认 legacy）
+mw generate . --structure-coverage complete   # opt-in 结构覆盖补偿（缺失 Overview/独立 Architecture/Entry Flow；默认 legacy）
 mw mcp                                        # 只读 MCP stdio Server（search/read/coverage；零模型零网络零写文件）
 mw init --ci github                           # 生成 CI 校验模板（gitlab/github-refresh/gitlab-refresh；零凭据离线）
 mw workspace search "parse toml" --json        # 多仓只读聚合检索（.moonwiki-workspace.toml；hit 带 member）
@@ -37,6 +37,25 @@ mw mcp --workspace .                          # MCP workspace 模式（跨成员
 - 旧协议 state 无人工修改自动重生成+告警，有人工修改需 `--force` 否则 exit 2；`--output-format markdown` 已退役 exit 2。`--generator llm|hybrid|deterministic` 默认 `llm`；`--planning llm` opt-in。
 - 缓存默认开启（OS 缓存目录 `moonwiki/model-cache`；hybrid/deterministic 另有 `moonwiki/deterministic-cache`），`--no-cache` 同时关闭，dry-run 不挂载。
 
+## 示例（最小可运行）
+
+仓库附带可直接运行的离线示例：[examples/quickstart](examples/quickstart/README.md)（最小 Python 样例仓库 + 零模型命令序列）。
+
+```powershell
+$demo = Join-Path $env:TEMP "moonwiki-quickstart"
+Remove-Item -Recurse -Force $demo -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $demo | Out-Null
+Copy-Item -Recurse examples/quickstart/sample-repo "$demo/sample-repo"
+Set-Location $demo
+mw generate sample-repo --generator deterministic --planning deterministic --lang en `
+  --out wiki --source-links none --structure-coverage complete --no-cache
+mw validate sample-repo --strict --out wiki   # exit 0，is_ok: true
+mw search "greeter_fn_0_1" --json --limit 3   # 预构建索引命中 3 条
+mw index rebuild sample-repo --json           # 确定性重建索引
+```
+
+全程零模型、零网络；预期输出、bash 命令与说明见 [examples/quickstart/README.md](examples/quickstart/README.md)。
+
 ## 范围、输出与限制
 
 - 输入：Git URL（`--branch/--tag/--commit` 仅 remote，仅 HTTPS）/本地 Git 仓库/非 Git 本地目录；`--subdir`；monorepo 范围收缩（`--scope auto|all|changed|packages:<glob>|exclude:<glob>`）。
@@ -44,6 +63,12 @@ mw mcp --workspace .                          # MCP workspace 模式（跨成员
 - 输出：`wiki/`（SUMMARY、overview/architecture/layers/flows/api/modules（厚包拆 `modules/<pkg>/<seg>/`）、`index/other-modules/`、信号页、coverage.md/json、report.json、`--single-file` 的 wiki.md）+ `.moonwiki/`（state.json、scope.json、ir/、index/chunks.jsonl+manifest.json+bm25/、可选 plan.json、txn/）。建议提交 `wiki/`、`state.json`、`ir/`（可选 `plan.json`/`index/`）。
 - 页面/报告：13 DocKind、C2 系统图绑定真实证据、唯一 PageJson（严格 JSON、evidence_id 白名单、渲染审计 4 code）、源码占比 60%（默认 advisory、strict 阻断）、硬门禁扣留坏页；`report.json` 确定性（`generated_at` 占位、`phases` 0），完整参数/退出码见 [docs/operations-and-release.md](docs/operations-and-release.md)。
 - MCP（v0.3 已实现，ADR-065）：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]` 暴露只读 `search`/`read`/`coverage`（stdio JSON-RPC 2.0、零模型零网络零写文件；`read` 仅索引源码路径或 `<out>/` 下 `.md`/`.json`，拒绝 `..`/绝对路径/`.moonwiki/**`/`.git/**`）；CI 模板已实现（`mw init --ci github|gitlab|github-refresh|gitlab-refresh`，校验零凭据、刷新凭据只经 CI secret）；多仓库工作区已实现（ADR-067）：`.moonwiki-workspace.toml` 不可信成员清单 + 只读 `mw workspace search|coverage` / `mw mcp --workspace`（跨成员聚合、覆盖率沿用 ADR-042 `eligible_code` 分母、缺成员告警 partial；不做联合 Wiki/不改 state v1/无全局 commit/不写成员产物）。
+
+## 项目结构
+
+- `src/mw`：原生 CLI 入口；`src/cli`：命令解析、校验/检索/MCP 渲染；`src/api/{spi,session}`：冻结的 `api:spi@v2` 与唯一默认组装根 `api:session@v2`。
+- `src/core/**`：纯函数核心（plan/facts/graph/change/context/document/retrieval/reporting/inventory/workspace 等，不访问文件系统/网络/时钟）；`src/app/**`：用例与 runner（仅依赖 core 与 `api/spi`）；`src/platform/**`：Git/本地目录/模型 HTTP/缓存适配器；`src/eval`：离线评测（产品不依赖）。
+- `scripts/`：唯一门禁 `gate.mbtx`、依赖审计、发布与离线验收脚本；`editors/vscode/`：VS Code 薄插件与 `node --test` 测试；`packaging/`：离线 VSIX 与包管理清单打包；`examples/quickstart/`：最小可运行示例；`docs/`：受控基线、设计与状态文档。
 
 ## 配置与安全
 
@@ -56,7 +81,12 @@ mw mcp --workspace .                          # MCP workspace 模式（跨成员
 
 ```bash
 moon run scripts/gate.mbtx   # version sync → fmt --check → check --deny-warn → test → 依赖审计及自测 → L4 基准 → 可选覆盖率
+node --test editors/vscode/test/*.test.js     # VS Code 扩展离线测试（34 项）
+node packaging/package_vsix.js --self-test     # 离线 VSIX 打包自测
+node packaging/package_vsix.js                 # 生成 packaging/dist/moonwiki-<ver>.vsix
 ```
+
+- 完整门禁含 `moon test` 全仓 2,377 项、依赖方向审计（26 packages / 0 violations）、L4 离线基准；示例见 [examples/quickstart](examples/quickstart/README.md)。
 
 - 日常先读 [AGENTS.md](AGENTS.md)（唯一必读入口）；最小范围改动+回归测试；命令/坑位见 [docs/development-guide.md](docs/development-guide.md)。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放 `_build`），不并发运行 `moon`；`moon fmt --check` 必须项目级不带路径。

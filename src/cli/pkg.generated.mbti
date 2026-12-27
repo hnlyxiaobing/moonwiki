@@ -432,6 +432,7 @@ pub struct GenerateFlags {
   strict_quality : Bool
   planning : String
   generator : String
+  structure_coverage : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
@@ -631,6 +632,7 @@ pub struct UpdateFlags {
   strict_quality : Bool
   planning : String
   generator : String
+  structure_coverage : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?

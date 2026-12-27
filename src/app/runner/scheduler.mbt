@@ -185,7 +185,6 @@ pub fn Scheduler::build_from_plan(
     return Err(SchedulerError("write lock must be acquired before build"))
   }
   let mut idx : Int32 = 0
-  let mut root_node : NodeId? = None
   for p in plan.pages() {
     if !p.included() {
       continue
@@ -199,21 +198,14 @@ pub fn Scheduler::build_from_plan(
     }
     self.steps.push(SchedStep::make_step(node_id, root, idx))
     idx = idx + 1
-    if root.length() == 0 && !p.is_split_child() {
-      root_node = Some(node_id)
-    }
   }
-  match root_node {
-    Some(root_n) =>
-      for s in self.steps {
-        if s.node_id() != root_n {
-          match self.dag.add_edge(root_n, s.node_id()) {
-            Ok(_) => ()
-            Err(e) => return Err(e)
-          }
-        }
-      }
-    None => ()
+  for (dependent, dependency) in @plan.page_dependency_edges(plan) {
+    let from_id = node_id_for_page_key(dependent)
+    let to_id = node_id_for_page_key(dependency)
+    match self.dag.add_edge(from_id, to_id) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
   }
   self.built[0] = true
   self.feed.emit("plan_built run=" + self.run_id)

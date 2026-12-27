@@ -121,6 +121,9 @@ pub fn package_visibility(plan : PlanResult) -> PackageVisibility {
   }
   let listed_roots : Array[String] = []
   for page in plan.pages() {
+    if page.is_structure_coverage_page() {
+      continue
+    }
     if !(page.role() is @graph.Product) {
       continue
     }

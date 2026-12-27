@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moonwiki.local/schemas/artifacts.schema.json",
+  "title": "MoonWiki public artifact contract (schema v1)",
+  "description": "Machine-readable minimal field contract for MoonWiki's public JSON/JSONL artifacts. Within schema_version 1 additive fields are allowed, so additionalProperties stays true. Required-field or semantic breaking changes bump schema_version.",
+  "$defs": {
+    "chunk": {
+      "title": "index/chunks.jsonl line (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "id", "path", "start_line", "end_line", "language",
+        "kind", "heading_path", "content_hash", "text"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "language": { "type": "string" },
+        "kind": { "enum": ["code", "doc", "config", "manifest", "other"] },
+        "heading_path": { "type": "array", "items": { "type": "string" } },
+        "content_hash": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" }
+      }
+    },
+    "index_manifest": {
+      "title": "index/manifest.json (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "repo_url", "commit", "generated_at", "file_count",
+        "chunk_count", "languages", "index_mode", "embedding_model", "complete",
+        "bm25_index", "commit_reason", "skipped_files", "skipped_reasons"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "repo_url": { "type": "string", "minLength": 1 },
+        "commit": { "type": ["string", "null"] },
+        "generated_at": { "type": "string", "minLength": 1 },
+        "file_count": { "type": "integer", "minimum": 0 },
+        "chunk_count": { "type": "integer", "minimum": 0 },
+        "languages": { "type": "array", "items": { "type": "string" } },
+        "index_mode": { "enum": ["bm25", "hybrid"] },
+        "embedding_model": { "type": ["string", "null"] },
+        "complete": { "type": "boolean" },
+        "bm25_index": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["format_version", "chunk_count", "files", "complete"],
+              "properties": {
+                "format_version": { "type": "integer", "minimum": 1 },
+                "chunk_count": { "type": "integer", "minimum": 0 },
+                "files": { "type": "array", "items": { "type": "string" } },
+                "complete": { "type": "boolean" }
+              }
+            }
+          ]
+        },
+        "commit_reason": { "type": ["string", "null"] },
+        "skipped_files": { "type": "integer", "minimum": 0 },
+        "skipped_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["reason", "count"],
+            "properties": {
+              "reason": { "type": "string", "minLength": 1 },
+              "count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "bm25_doc": {
+      "title": "index/bm25/docs.jsonl line (private deterministic format_version 1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "id", "path", "start_line", "end_line", "language",
+        "kind", "heading_path", "content_hash", "text", "token_count"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "language": { "type": "string" },
+        "kind": { "type": "string" },
+        "heading_path": { "type": "array", "items": { "type": "string" } },
+        "content_hash": { "type": "string" },
+        "text": { "type": "string" },
+        "token_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "bm25_posting": {
+      "title": "index/bm25/postings.jsonl line (private deterministic format_version 1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["term", "df", "postings"],
+      "properties": {
+        "term": { "type": "string" },
+        "df": { "type": "integer", "minimum": 0 },
+        "postings": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "bm25_manifest": {
+      "title": "index/bm25/manifest.json (private deterministic format_version 1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "format_version", "schema_version", "k1", "b", "token_policy",
+        "chunk_count", "term_count", "content_digest", "complete"
+      ],
+      "properties": {
+        "format_version": { "const": 1 },
+        "schema_version": { "const": 1 },
+        "k1": { "type": "number" },
+        "b": { "type": "number" },
+        "token_policy": {
+          "type": "object",
+          "required": [
+            "min_length", "split_identifiers", "lowercase", "cjk_bigrams",
+            "stop_words"
+          ],
+          "properties": {
+            "min_length": { "type": "integer", "minimum": 0 },
+            "split_identifiers": { "type": "boolean" },
+            "lowercase": { "type": "boolean" },
+            "cjk_bigrams": { "type": "boolean" },
+            "stop_words": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "chunk_count": { "type": "integer", "minimum": 0 },
+        "term_count": { "type": "integer", "minimum": 0 },
+        "content_digest": { "type": "string", "pattern": "^fnv1a32:[0-9a-f]{8}$" },
+        "complete": { "type": "boolean" }
+      }
+    },
+    "coverage": {
+      "title": "coverage.json (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "eligible", "analyzed", "skipped", "uncovered",
+        "skipped_reasons", "skipped_files", "analyzed_files", "indexed",
+        "indexed_files", "uncovered_files", "documented", "documented_files",
+        "graph_analyzed", "graph_analyzed_files"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "eligible": { "type": "integer", "minimum": 0 },
+        "analyzed": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "uncovered": { "type": "integer", "minimum": 0 },
+        "skipped_reasons": { "type": "array" },
+        "skipped_files": { "type": "array" },
+        "analyzed_files": { "type": "array" },
+        "indexed": { "type": "integer", "minimum": 0 },
+        "indexed_files": { "type": "array" },
+        "uncovered_files": { "type": "array" },
+        "documented": { "type": "integer", "minimum": 0 },
+        "documented_files": { "type": "array" },
+        "graph_analyzed": { "type": "integer", "minimum": 0 },
+        "graph_analyzed_files": { "type": "array" }
+      }
+    },
+    "scope": {
+      "title": "scope.json (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "mode", "selected_packages", "excluded_packages",
+        "deep_packages", "thin_packages", "scores", "budget_pages", "contracted"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "mode": { "enum": ["auto", "all", "changed", "packages"] },
+        "selected_packages": { "type": "array", "items": { "type": "string" } },
+        "excluded_packages": { "type": "array" },
+        "deep_packages": { "type": "array", "items": { "type": "string" } },
+        "thin_packages": { "type": "array", "items": { "type": "string" } },
+        "scores": { "type": "array" },
+        "budget_pages": { "type": "integer", "minimum": 0 },
+        "contracted": { "type": "boolean" }
+      }
+    },
+    "report": {
+      "title": "report.json (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "report_hash", "tool_version", "model", "provider",
+        "language", "commit", "snapshot_id", "run_id", "generated_at", "pages",
+        "phases", "usage", "validation", "coverage", "warnings",
+        "warning_groups", "errors", "cost_capped", "partial", "pricing",
+        "sensitive_scan", "package_visibility", "citation_quality", "symbols",
+        "legacy_layout_detected", "commit_reason", "scope_contracted",
+        "deep_packages", "thin_packages", "listed_packages", "usage_accounting"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "report_hash": { "type": "string", "minLength": 1 },
+        "tool_version": { "type": "string" },
+        "model": { "type": "string" },
+        "provider": { "type": "string" },
+        "language": { "type": "string" },
+        "commit": { "type": ["string", "null"] },
+        "snapshot_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "generated_at": { "type": "string" },
+        "pages": { "type": "object" },
+        "phases": { "type": "array" },
+        "usage": { "type": "object" },
+        "validation": { "type": "object" },
+        "coverage": { "$ref": "#/$defs/coverage" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "warning_groups": { "type": "array" },
+        "errors": { "type": "array", "items": { "type": "string" } },
+        "cost_capped": { "type": "boolean" },
+        "partial": { "type": "boolean" },
+        "pricing": { "type": ["object", "null"] },
+        "sensitive_scan": { "type": ["object", "null"] },
+        "package_visibility": { "type": ["object", "null"] },
+        "citation_quality": { "type": ["object", "null"] },
+        "symbols": { "type": ["object", "null"] },
+        "legacy_layout_detected": { "type": "boolean" },
+        "commit_reason": { "type": ["string", "null"] },
+        "scope_contracted": { "type": "boolean" },
+        "deep_packages": { "type": "array", "items": { "type": "string" } },
+        "thin_packages": { "type": "array", "items": { "type": "string" } },
+        "listed_packages": { "type": "array", "items": { "type": "string" } },
+        "usage_accounting": { "type": "object" }
+      }
+    },
+    "state": {
+      "title": ".moonwiki/state.json (schema v1)",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "schema_version", "commit", "snapshot_id", "last_complete_commit",
+        "complete", "plan_hash", "generation_policy_hash", "prompt_version",
+        "index_schema", "citation_policy", "commit_reason", "pages"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "commit": { "type": ["string", "null"] },
+        "snapshot_id": { "type": "string", "minLength": 1 },
+        "last_complete_commit": { "type": ["string", "null"] },
+        "complete": { "type": "boolean" },
+        "plan_hash": { "type": "string" },
+        "generation_policy_hash": { "type": "string" },
+        "prompt_version": { "type": "string" },
+        "index_schema": { "type": "integer", "minimum": 1 },
+        "citation_policy": { "type": ["object", "null"] },
+        "commit_reason": { "type": ["string", "null"] },
+        "generator": { "type": "string" },
+        "slot_schema_version": { "type": "integer", "minimum": 1 },
+        "pages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "status", "source_commit", "last_generated_hash",
+              "observed_hash", "generation_fingerprint",
+              "pending_regeneration", "deps", "summary_hash"
+            ],
+            "properties": {
+              "status": { "type": "string" },
+              "source_commit": { "type": ["string", "null"] },
+              "last_generated_hash": { "type": ["string", "null"] },
+              "observed_hash": { "type": ["string", "null"] },
+              "generation_fingerprint": { "type": ["string", "null"] },
+              "pending_regeneration": { "type": "boolean" },
+              "deps": { "type": "array" },
+              "summary_hash": { "type": ["string", "null"] },
+              "compact_min_chars": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

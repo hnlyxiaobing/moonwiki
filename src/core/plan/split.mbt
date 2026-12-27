@@ -171,6 +171,7 @@ fn thick_split_children(
       role: parent.role(),
       split_segment: Some(group.segment),
       synthetic_index: false,
+      synthetic_structure: false,
       scope_score_bps: parent.scope_score_bps(),
     })
     i = i + 1

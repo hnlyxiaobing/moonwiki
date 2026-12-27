@@ -172,6 +172,7 @@ fn[
     )
     .with_max_deep_packages(options.max_deep_packages)
     .with_thin_thresholds(options.thin_max_files, options.thin_max_bytes)
+    .with_structure_coverage(options.structure_coverage)
 
   match options.planning {
     @plan.PlanningMode::Deterministic => {

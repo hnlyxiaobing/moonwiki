@@ -35,6 +35,24 @@ pub fn with_generator(
 }
 
 ///|
+pub fn with_structure_coverage(
+  options : GenerateOptions,
+  spec : String,
+) -> Result[GenerateOptions, SessionError] {
+  match @plan.parse_structure_coverage(spec) {
+    Some(mode) => Ok({ ..options, structure_coverage: mode, })
+    None =>
+      Err(
+        InvalidInput(
+          "invalid --structure-coverage value: " +
+          spec +
+          " (expected legacy or complete)",
+        ),
+      )
+  }
+}
+
+///|
 pub fn with_previous_editorial_plan(
   options : GenerateOptions,
   plan : @plan.EditorialPlan,

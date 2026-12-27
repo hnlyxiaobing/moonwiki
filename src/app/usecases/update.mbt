@@ -1690,7 +1690,7 @@ fn manual_preserved_outcome(
     last_generated_hash: prov.last_generated_hash,
     observed_hash: prov.current_content_hash,
     generation_fingerprint: prov.generation_fingerprint,
-    deps: prov.deps,
+    deps: dep_strings(info.deps),
     source_commit: prov.source_commit,
   }
 }

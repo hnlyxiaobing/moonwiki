@@ -15,6 +15,9 @@ fn is_excluded_product_package_page(page : PagePlan) -> Bool {
   if page.is_other_modules_index() {
     return false
   }
+  if page.is_structure_coverage_page() {
+    return false
+  }
   if !(page.role() is @graph.Product) {
     return false
   }
@@ -134,6 +137,7 @@ fn build_other_modules_index_page(
         role: @graph.Role::Doc,
         split_segment: None,
         synthetic_index: true,
+        synthetic_structure: false,
         scope_score_bps: 0,
       })
     }
@@ -176,7 +180,7 @@ fn with_other_modules_include_reason(
 pub fn deep_package_roots(plan : PlanResult) -> Array[String] {
   let roots : Array[String] = []
   for page in plan.pages() {
-    if page.is_other_modules_index() {
+    if page.is_other_modules_index() || page.is_structure_coverage_page() {
       continue
     }
     if !(page.role() is @graph.Product) {
@@ -197,7 +201,7 @@ pub fn deep_package_roots(plan : PlanResult) -> Array[String] {
 pub fn thin_package_roots(plan : PlanResult) -> Array[String] {
   let roots : Array[String] = []
   for page in plan.pages() {
-    if page.is_other_modules_index() {
+    if page.is_other_modules_index() || page.is_structure_coverage_page() {
       continue
     }
     if !(page.role() is @graph.Product) {

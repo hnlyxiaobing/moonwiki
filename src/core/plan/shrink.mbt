@@ -203,6 +203,7 @@ fn shrink_detailed(
         role: src.role(),
         split_segment: src.split_segment,
         synthetic_index: src.synthetic_index,
+        synthetic_structure: src.synthetic_structure,
         scope_score_bps: src.scope_score_bps(),
       })
     } else {

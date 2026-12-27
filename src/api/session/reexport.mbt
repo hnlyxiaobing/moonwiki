@@ -41,6 +41,9 @@ pub type IndexMaterialization = @usecases.IndexMaterialization
 pub type GeneratorMode = @document.GeneratorMode
 
 ///|
+pub type StructureCoverage = @plan.StructureCoverage
+
+///|
 pub type UseCaseError = @usecases.UseCaseError
 
 ///|

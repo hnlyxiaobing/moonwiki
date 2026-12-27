@@ -254,6 +254,16 @@ fn plan_with_selection(
     all_plan.push(signal_page)
   }
 
+  if input.structure_coverage() is Complete {
+    for
+      coverage_page in structure_coverage_pages(
+        snapshot, graph, in_scope, arch, entries, all_plan, bpt, prc,
+      ) {
+      plan_depth.push(0)
+      all_plan.push(coverage_page)
+    }
+  }
+
   let taken : Array[String] = []
   for page in all_plan {
     taken.push(page.page_identity())
@@ -434,6 +444,7 @@ fn build_page_plan(
     role: @graph.classify_package_role(root_str),
     split_segment: None,
     synthetic_index: false,
+    synthetic_structure: false,
     scope_score_bps: scope_score_bps_of(score_ctx, snapshot, graph, root),
   }
 }
@@ -502,6 +513,7 @@ fn page_with_tree(
     role: page.role,
     split_segment: page.split_segment,
     synthetic_index: page.synthetic_index,
+    synthetic_structure: page.synthetic_structure,
     scope_score_bps: page.scope_score_bps,
   }
 }

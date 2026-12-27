@@ -72,6 +72,7 @@ pub struct GenerateFlags {
   strict_quality : Bool
   planning : String
   generator : String
+  structure_coverage : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
@@ -141,6 +142,7 @@ pub struct UpdateFlags {
   strict_quality : Bool
   planning : String
   generator : String
+  structure_coverage : String
   replan : Bool
   min_source_citation_ratio : String?
   thin_max_files : String?
@@ -379,6 +381,7 @@ fn parse_generate(
   let mut strict_quality = false
   let mut planning = "deterministic"
   let mut generator = "llm"
+  let mut structure_coverage = "legacy"
   let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
@@ -653,6 +656,12 @@ fn parse_generate(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--structure-coverage" {
+      match take_value(argv, i, "--structure-coverage") {
+        Ok(v) => structure_coverage = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--replan" {
       replan = true
     } else if a == "--allow-partial" {
@@ -717,6 +726,7 @@ fn parse_generate(
     strict_quality,
     planning,
     generator,
+    structure_coverage,
     replan,
     min_source_citation_ratio,
     thin_max_files,
@@ -791,6 +801,7 @@ fn parse_update(
   let mut strict_quality = false
   let mut planning = "deterministic"
   let mut generator = "llm"
+  let mut structure_coverage = "legacy"
   let mut replan = false
   let mut min_source_citation_ratio : String? = None
   let mut thin_max_files : String? = None
@@ -1036,6 +1047,12 @@ fn parse_update(
         Err(e) => return Err(e)
       }
       i = i + 1
+    } else if a == "--structure-coverage" {
+      match take_value(argv, i, "--structure-coverage") {
+        Ok(v) => structure_coverage = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
     } else if a == "--replan" {
       replan = true
     } else if a == "--allow-partial" {
@@ -1092,6 +1109,7 @@ fn parse_update(
     strict_quality,
     planning,
     generator,
+    structure_coverage,
     replan,
     min_source_citation_ratio,
     thin_max_files,

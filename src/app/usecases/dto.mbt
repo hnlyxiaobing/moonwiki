@@ -370,6 +370,7 @@ pub(all) struct GenerateOptions {
   planning : @plan.PlanningMode
   previous_editorial_plan : @plan.EditorialPlan?
   generator : @document.GeneratorMode
+  structure_coverage : @plan.StructureCoverage
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?
@@ -418,6 +419,7 @@ pub fn GenerateOptions::default(
     planning: @plan.PlanningMode::Deterministic,
     previous_editorial_plan: None,
     generator: @document.GeneratorMode::Llm,
+    structure_coverage: @plan.StructureCoverage::Legacy,
     bytes_per_token: 4.0,
     price_per_1k: 0.0,
     pricing_source: None,

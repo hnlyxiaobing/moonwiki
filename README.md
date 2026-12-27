@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-26）**：最新发布 **v0.3.0**（mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0` + GitHub Releases 三平台 run `51899668664`；MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace`）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变；不做联合 Wiki/不改 state v1/无全局 commit。此前 0.2.2 交付 VS Code 薄插件（Marketplace 未上架）、语言子集、六因子/成本收缩、NDJSON 逐行刷新；真实账单/人工/企业网络等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。
+> **状态（2026-12-26）**：最新发布 **v0.3.0**（mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0` + GitHub Releases 三平台 run `51899668664`；MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace`）；`--embed` 暂不启动（ADR-049），默认 `llm`/协议 token/state v1/串行不变；不做联合 Wiki/不改 state v1/无全局 commit。此前 0.2.2 交付 VS Code 薄插件（Marketplace 未上架）、语言子集、六因子/成本收缩、NDJSON 逐行刷新；真实账单/人工/企业网络等 `unverified`，详见 [docs/project-status.md](docs/project-status.md)。当前工作树含未发布 M1/M2（ADR-069～072；M2-2 默认 legacy，`--structure-coverage complete` 为 opt-in），默认行为不变。
 
 ## 安装
 
@@ -25,6 +25,7 @@ mw validate --strict                          # 默认与 strict 均含渲染引
 mw search "parse toml" --json                 # 优先预构建 BM25 索引
 mw generate . --scope changed                 # 真实增量（需可信旧 state；输出固定 wiki/）
 mw generate . --dry-run                       # 只预览计划与估算，不调用模型
+mw generate . --structure-coverage complete  # opt-in 结构覆盖补偿（缺失 Overview/独立 Architecture/Entry Flow；默认 legacy）
 mw mcp                                        # 只读 MCP stdio Server（search/read/coverage；零模型零网络零写文件）
 mw init --ci github                           # 生成 CI 校验模板（gitlab/github-refresh/gitlab-refresh；零凭据离线）
 mw workspace search "parse toml" --json        # 多仓只读聚合检索（.moonwiki-workspace.toml；hit 带 member）

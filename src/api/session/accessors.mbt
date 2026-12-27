@@ -484,6 +484,9 @@ fn coverage_artifacts_of(
     if page.is_other_modules_index() {
       continue
     }
+    if page.is_structure_coverage_page() {
+      continue
+    }
     let path = scope_package_path(page.package_root().to_string())
     match @reporting.PackageScore::make(path, page.scope_score_bps()) {
       Ok(score) => scores.push(score)

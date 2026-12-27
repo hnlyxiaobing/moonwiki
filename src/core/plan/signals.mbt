@@ -270,6 +270,7 @@ fn document_signal_pages(
               role: @graph.classify_path_role(root),
               split_segment: None,
               synthetic_index: false,
+              synthetic_structure: false,
               scope_score_bps: scope_score_bps_of(
                 score_ctx, snapshot, graph, package_root,
               ),

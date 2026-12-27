@@ -252,6 +252,8 @@ pub fn with_scope(@usecases.GenerateOptions, String) -> Result[@usecases.Generat
 
 pub fn with_source_links(@usecases.GenerateOptions, String, String?, String?) -> Result[@usecases.GenerateOptions, SessionError]
 
+pub fn with_structure_coverage(@usecases.GenerateOptions, String) -> Result[@usecases.GenerateOptions, SessionError]
+
 pub fn with_thin_thresholds(@usecases.GenerateOptions, Int32, Int64) -> @usecases.GenerateOptions
 
 pub let workspace_manifest_file : String
@@ -578,6 +580,8 @@ pub using @runner {type RecoveryEvidence}
 pub using @usecases {type SearchOptions}
 
 pub using @usecases {type SearchReport}
+
+pub using @plan {type StructureCoverage}
 
 pub using @usecases {type UpdateOptions}
 

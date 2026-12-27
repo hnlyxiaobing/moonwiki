@@ -121,9 +121,13 @@ pub fn page_cap_clamped(Int32) -> Bool
 
 pub fn page_count_warnings(PlanResult) -> Array[String]
 
+pub fn page_dependency_edges(PlanResult) -> Array[(String, String)]
+
 pub fn parse_editorial_response(String, String, String, Array[EditorialUnit]) -> Result[EditorialPlan, String]
 
 pub fn parse_planning_mode(String) -> PlanningMode?
+
+pub fn parse_structure_coverage(String) -> StructureCoverage?
 
 pub fn plan(PlanInput, Double, Double) -> PlanResult
 
@@ -249,6 +253,7 @@ pub struct PagePlan {
   role : @graph.Role
   split_segment : String?
   synthetic_index : Bool
+  synthetic_structure : Bool
   scope_score_bps : Int32
 }
 pub fn PagePlan::children(Self) -> ArrayView[String]
@@ -265,6 +270,7 @@ pub fn PagePlan::is_architecture(Self) -> Bool
 pub fn PagePlan::is_other_modules_index(Self) -> Bool
 pub fn PagePlan::is_overview(Self) -> Bool
 pub fn PagePlan::is_split_child(Self) -> Bool
+pub fn PagePlan::is_structure_coverage_page(Self) -> Bool
 pub fn PagePlan::make(@graph.PackagePath, PageKind, Int32, Int64, Int64, Bool, String, String?) -> Self
 pub fn PagePlan::package_root(Self) -> @graph.PackagePath
 pub fn PagePlan::page_identity(Self) -> String
@@ -291,6 +297,7 @@ pub struct PlanInput {
   thin_max_files : Int32
   thin_max_bytes : Int64
   churn_counts : Array[(String, Int64)]
+  structure_coverage : StructureCoverage
 }
 pub fn PlanInput::budget(Self) -> BudgetLimit
 pub fn PlanInput::graph(Self) -> @graph.PackageGraph
@@ -299,10 +306,12 @@ pub fn PlanInput::max_deep_packages(Self) -> Int32
 pub fn PlanInput::model_name(Self) -> String
 pub fn PlanInput::scope(Self) -> ScopePolicy
 pub fn PlanInput::snapshot(Self) -> @model.Snapshot
+pub fn PlanInput::structure_coverage(Self) -> StructureCoverage
 pub fn PlanInput::thin_max_bytes(Self) -> Int64
 pub fn PlanInput::thin_max_files(Self) -> Int32
 pub fn PlanInput::with_churn_counts(Self, Array[(String, Int64)]) -> Self
 pub fn PlanInput::with_max_deep_packages(Self, Int32) -> Self
+pub fn PlanInput::with_structure_coverage(Self, StructureCoverage) -> Self
 pub fn PlanInput::with_thin_thresholds(Self, Int32, Int64) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -349,6 +358,13 @@ pub struct ScopeResult {
 }
 pub fn ScopeResult::excluded(Self) -> ArrayView[@graph.PackagePath]
 pub fn ScopeResult::included(Self) -> ArrayView[@graph.PackagePath]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StructureCoverage {
+  Legacy
+  Complete
+}
+pub fn StructureCoverage::to_string(Self) -> String
 
 // Type aliases
 

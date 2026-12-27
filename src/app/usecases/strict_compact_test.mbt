@@ -121,6 +121,7 @@ fn compact_options(
     planning: o.planning,
     previous_editorial_plan: o.previous_editorial_plan,
     generator: o.generator,
+    structure_coverage: o.structure_coverage,
     bytes_per_token: o.bytes_per_token,
     price_per_1k: o.price_per_1k,
     pricing_source: o.pricing_source,

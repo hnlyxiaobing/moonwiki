@@ -121,6 +121,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     strict_quality: false,
     planning: "deterministic",
     generator: "llm",
+    structure_coverage: "legacy",
     replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
@@ -197,6 +198,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     strict_quality: false,
     planning: "deterministic",
     generator: "llm",
+    structure_coverage: "legacy",
     replan: false,
     min_source_citation_ratio: None,
     thin_max_files: None,
@@ -706,6 +708,10 @@ fn build_generate_options_for_source(
   match @session.with_generator(opts, f.generator) {
     Ok(o) => opts = o
     Err(e) => return Err(SessionFailed(e))
+  }
+  match @session.with_structure_coverage(opts, f.structure_coverage) {
+    Ok(o) => opts = o
+    Err(e) => return Err(ArgError(e.message()))
   }
   if f.generator == "deterministic" {
     opts = { ..opts, model_name: "deterministic", provider: "deterministic", }
@@ -1411,6 +1417,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     strict_quality: f.strict_quality,
     planning: f.planning,
     generator: f.generator,
+    structure_coverage: f.structure_coverage,
     replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
@@ -1483,6 +1490,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     strict_quality: f.strict_quality,
     planning: f.planning,
     generator: f.generator,
+    structure_coverage: f.structure_coverage,
     replan: f.replan,
     min_source_citation_ratio: f.min_source_citation_ratio,
     thin_max_files: f.thin_max_files,
@@ -1594,6 +1602,9 @@ pub fn print_usage(io : Stdio) -> Unit {
   )
   io.err(
     "  --generator <llm|hybrid|deterministic>  page generator mode (default llm; hybrid uses deterministic base + narrative slots; deterministic is zero-model)",
+  )
+  io.err(
+    "  --structure-coverage <legacy|complete>  opt-in page structure compensation (default legacy; complete adds deterministic missing Overview/Architecture/Flow pages)",
   )
   io.err(
     "  --replan            ignore .moonwiki/plan.json and re-run the editorial planner (with --planning llm)",

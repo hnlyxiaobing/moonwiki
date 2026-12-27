@@ -39,6 +39,30 @@ pub fn BudgetLimit::unlimited() -> BudgetLimit {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum StructureCoverage {
+  Legacy
+  Complete
+}
+
+///|
+pub fn StructureCoverage::to_string(self : StructureCoverage) -> String {
+  match self {
+    Legacy => "legacy"
+    Complete => "complete"
+  }
+}
+
+///|
+pub fn parse_structure_coverage(spec : String) -> StructureCoverage? {
+  match spec.trim().to_owned() {
+    "legacy" => Some(Legacy)
+    "complete" => Some(Complete)
+    _ => None
+  }
+}
+
+///|
 pub fn BudgetLimit::max_tokens(self : BudgetLimit) -> Int64 {
   self.max_tokens
 }
@@ -103,6 +127,7 @@ pub struct PagePlan {
   role : @graph.Role
   split_segment : String?
   synthetic_index : Bool
+  synthetic_structure : Bool
   scope_score_bps : Int32
 }
 
@@ -154,6 +179,7 @@ pub fn PagePlan::make(
     role: @graph.classify_package_role(root),
     split_segment: None,
     synthetic_index: false,
+    synthetic_structure: false,
     scope_score_bps: 0,
   }
 }
@@ -224,6 +250,11 @@ pub fn PagePlan::is_overview(self : PagePlan) -> Bool {
 }
 
 ///|
+pub fn PagePlan::is_structure_coverage_page(self : PagePlan) -> Bool {
+  self.synthetic_structure
+}
+
+///|
 pub fn PagePlan::parent_id(self : PagePlan) -> String? {
   self.parent_id
 }
@@ -272,6 +303,8 @@ pub fn PagePlan::page_identity(self : PagePlan) -> String {
     self.section_path
   } else if self.is_split_child() {
     self.section_path
+  } else if self.synthetic_structure {
+    self.section_path
   } else {
     let root = self.package_root.to_string()
     if root.length() == 0 {
@@ -311,6 +344,8 @@ pub fn PagePlan::dag_node_key(self : PagePlan) -> String {
     self.package_root.to_string()
   } else if self.is_split_child() {
     "split:" + self.section_path
+  } else if self.synthetic_structure {
+    "section:" + self.section_path
   } else {
     self.package_root.to_string()
   }
@@ -376,6 +411,7 @@ pub struct PlanInput {
   thin_max_files : Int32
   thin_max_bytes : Int64
   churn_counts : Array[(String, Int64)]
+  structure_coverage : StructureCoverage
 }
 
 ///|
@@ -396,6 +432,7 @@ pub fn PlanInput::make(
     thin_max_files: 0,
     thin_max_bytes: 0L,
     churn_counts: [],
+    structure_coverage: Legacy,
   }
 }
 
@@ -463,4 +500,17 @@ pub fn PlanInput::with_churn_counts(
   churn_counts : Array[(String, Int64)],
 ) -> PlanInput {
   { ..self, churn_counts: normalize_churn_counts(churn_counts), }
+}
+
+///|
+pub fn PlanInput::with_structure_coverage(
+  self : PlanInput,
+  mode : StructureCoverage,
+) -> PlanInput {
+  { ..self, structure_coverage: mode, }
+}
+
+///|
+pub fn PlanInput::structure_coverage(self : PlanInput) -> StructureCoverage {
+  self.structure_coverage
 }

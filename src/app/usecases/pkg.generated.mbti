@@ -296,6 +296,7 @@ pub(all) struct GenerateOptions {
   planning : @plan.PlanningMode
   previous_editorial_plan : @plan.EditorialPlan?
   generator : @document.GeneratorMode
+  structure_coverage : @plan.StructureCoverage
   bytes_per_token : Double
   price_per_1k : Double
   pricing_source : String?

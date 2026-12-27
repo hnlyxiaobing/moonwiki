@@ -157,7 +157,7 @@ fn pc_array_items(text : String) -> Array[String] {
       in_quote = true
       current = current + c.to_string()
     } else if c.to_int() == 44 {
-      let item = pc_trim(pc_strip_quotes(current))
+      let item = pc_strip_quotes(pc_trim(current))
       if item.length() > 0 {
         out.push(item)
       }
@@ -166,7 +166,7 @@ fn pc_array_items(text : String) -> Array[String] {
       current = current + c.to_string()
     }
   }
-  let item = pc_trim(pc_strip_quotes(current))
+  let item = pc_strip_quotes(pc_trim(current))
   if item.length() > 0 {
     out.push(item)
   }

@@ -36,11 +36,12 @@ pub fn[
       match @retrieval.parse_bm25_index(files) {
         Ok(index) => {
           let tokens = @retrieval.tokenize(options.query, index.token_policy())
-          let scored = @retrieval.search_weighted(
+          let scored = @retrieval.search_weighted_with_query(
             index,
+            options.query,
             tokens,
             limit,
-            @retrieval.Bm25SearchWeights::path_code(),
+            @retrieval.Bm25SearchWeights::field_code(),
           )
           let hits = search_hits_from_scored(scored)
           emit_progress(
@@ -95,11 +96,12 @@ pub fn[
   let index = build_bm25_index(chunks)
   let partial = skipped > 0
   let tokens = @retrieval.tokenize(options.query, index.token_policy())
-  let scored = @retrieval.search_weighted(
+  let scored = @retrieval.search_weighted_with_query(
     index,
+    options.query,
     tokens,
     limit,
-    @retrieval.Bm25SearchWeights::path_code(),
+    @retrieval.Bm25SearchWeights::field_code(),
   )
   let hits = search_hits_from_scored(scored)
   let warnings : Array[String] = []

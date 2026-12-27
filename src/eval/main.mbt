@@ -101,7 +101,7 @@ fn print_usage() -> Unit {
     "  --qrels-file PATH   qrels JSON for --mode bm25-qrels (default: benchmarks/bm25_qrels.json)",
   )
   eprintln(
-    "  --bm25-profile baseline|path-code  BM25 ranking profile for --mode bm25-qrels (default: baseline)",
+    "  --bm25-profile baseline|path-code|field-code  BM25 ranking profile for --mode bm25-qrels (default: baseline)",
   )
   eprintln("  --markdown          emit Markdown summary for --mode bm25-qrels")
   eprintln(
@@ -274,8 +274,10 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   if markdown && mode != "bm25-qrels" {
     return Err("--markdown is only supported with --mode bm25-qrels")
   }
-  if bm25_profile != "baseline" && bm25_profile != "path-code" {
-    return Err("--bm25-profile must be baseline or path-code")
+  if bm25_profile != "baseline" &&
+    bm25_profile != "path-code" &&
+    bm25_profile != "field-code" {
+    return Err("--bm25-profile must be baseline, path-code or field-code")
   }
   if mode != "bm25-qrels" && bm25_profile != "baseline" {
     return Err("--bm25-profile is only supported with --mode bm25-qrels")

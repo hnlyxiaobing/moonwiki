@@ -60,6 +60,8 @@ test "parse_project_config honours safe keys and drops 5 trust-domain classes" {
   assert_true(cfg.include_globs.length() == 1, msg="include parsed")
   assert_true(cfg.include_globs[0] == "src/**", msg="include entry")
   assert_true(cfg.exclude_globs.length() == 2, msg="exclude parsed")
+  assert_eq(cfg.exclude_globs[0], "vendor/**")
+  assert_eq(cfg.exclude_globs[1], "dist/**")
   assert_true(cfg.max_files == 1000, msg="max_files parsed")
   assert_true(cfg.max_size_mib == 512, msg="max_size_mib parsed")
   assert_true(cfg.scope == Some("auto"), msg="scope parsed")

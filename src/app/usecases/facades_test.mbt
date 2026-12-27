@@ -1065,3 +1065,61 @@ test "diagnose_environment fails without git or a writable workspace" {
   }
   assert_true(saw_trust_warning, msg="ignored trust keys surfaced as a warning")
 }
+
+///|
+test "search field-code ranking boosts exact path and error phrase deterministically" {
+  let files : Array[@spi.FakeFile] = [
+    @spi.FakeFile::{
+      path: "src/core/errors.mbt",
+      content: @encoding/utf8.encode(
+        "pub fn check() -> Unit { fail(\"retry base_delay_ms must be <= max_delay_ms\") }\n",
+      ).to_array(),
+    },
+    @spi.FakeFile::{
+      path: "src/core/other.mbt",
+      content: @encoding/utf8.encode(
+        "pub fn other() -> Unit { retry base delay ms retry base delay ms retry base delay ms }\n",
+      ).to_array(),
+    },
+  ]
+  let git = must_spi(@spi.FakeGitAccess::make(files, None, None), "fake git")
+  let model = CompatModel::make(model_caps(), [])
+  let embedding = @spi.RecordingEmbeddingProvider::make(emb_caps(), [])
+  let progress = @spi.RecordingProgressSink::make()
+  let services = @usecases.Services::make(git, model, embedding, progress)
+  let base = base_options()
+  let token = @spi.FakeCancellationToken::make()
+  let path_opts = @usecases.SearchOptions::{
+    run_id: "run-search-field-path",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "src/core/errors.mbt",
+    limit: 5,
+    prebuilt_index_files: None,
+  }
+  let path_report = must(
+    @usecases.search(services, path_opts, token),
+    "field-code path search ok",
+  )
+  assert_true(path_report.hits.length() >= 1, msg="path query has hits")
+  assert_eq(path_report.hits[0].path, "src/core/errors.mbt")
+  let phrase_opts = @usecases.SearchOptions::{
+    run_id: "run-search-field-phrase",
+    source: base.source,
+    inventory_policy: base.inventory_policy,
+    query: "retry base_delay_ms must be <= max_delay_ms",
+    limit: 5,
+    prebuilt_index_files: None,
+  }
+  let phrase_report = must(
+    @usecases.search(services, phrase_opts, token),
+    "field-code phrase search ok",
+  )
+  assert_true(phrase_report.hits.length() >= 1, msg="phrase query has hits")
+  assert_eq(phrase_report.hits[0].path, "src/core/errors.mbt")
+  assert_true(
+    phrase_report.hits[0].score > 0.0,
+    msg="phrase hit has positive score",
+  )
+  assert_true(model.recorded_count() == 0, msg="search never calls model")
+}

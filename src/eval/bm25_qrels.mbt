@@ -62,7 +62,9 @@ struct Bm25QrelsReport {
 
 ///|
 fn bm25_qrels_profile_label(profile : String) -> String {
-  if profile == "path-code" {
+  if profile == "field-code" {
+    "field-code (path BM25 1.0 + test prior 0.5 + heading/symbol/exact path/error phrase; ADR-076)"
+  } else if profile == "path-code" {
     "path-code (path BM25 weight 1.0 + test/fixture prior 0.5; ADR-055)"
   } else {
     "baseline (text-only BM25; ADR-044)"
@@ -529,7 +531,15 @@ fn evaluate_bm25_qrels_with_profile(
   let paraphrase_metrics : Array[Bm25QrelsMetrics] = []
   for q in queries {
     let tokens = @retrieval.tokenize(q.query, index.token_policy())
-    let scored = if profile == "path-code" {
+    let scored = if profile == "field-code" {
+      @retrieval.search_weighted_with_query(
+        index,
+        q.query,
+        tokens,
+        index.length(),
+        @retrieval.Bm25SearchWeights::field_code(),
+      )
+    } else if profile == "path-code" {
       @retrieval.search_weighted(
         index,
         tokens,
@@ -645,7 +655,7 @@ fn run_bm25_qrels_files_with_profile(
   qrels_text : String,
   profile : String,
 ) -> Result[Bm25QrelsReport, String] {
-  if profile != "baseline" && profile != "path-code" {
+  if profile != "baseline" && profile != "path-code" && profile != "field-code" {
     return Err("unknown bm25 search profile: " + profile)
   }
   let (digest, queries) = match parse_bm25_qrels(qrels_text) {

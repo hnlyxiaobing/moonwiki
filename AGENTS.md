@@ -36,9 +36,9 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-27）
 
-- 最新发布 `0.3.0`（2026-12-26）：Release run `51899668664` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.0` 安装验证；Homebrew tap/Scoop bucket 已更新，Winget 不提交（ADR-063）。受控基线 `product-spec v1.33` / `system-architecture v2.33`（ADR-001～074）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
-- 当前主线（未发布）：M1/M2/M3（ADR-069～074）与 M4 修复（页面 slug 冲突计划期拒绝、JSON 产物失败退出码、离线验收矩阵）；默认 `llm`/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
-- 最新完整门禁 PASS（外部 TEMP）：全仓 **2371 passed/0 failed**、依赖审计 26 packages/0 violations、L4 离线基准通过；Node 测试 34/34。
+- 最新发布 `0.3.0`（2026-12-26）：Release run `51899668664` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.0` 安装验证；Homebrew tap/Scoop bucket 已更新，Winget 不提交（ADR-063）。受控基线 `product-spec v1.33` / `system-architecture v2.33`（ADR-001～076）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
+- 当前主线（未发布）：M1/M2/M3（ADR-069～074）与 M4 修复（页面 slug 冲突计划期拒绝、JSON 产物失败退出码、离线验收矩阵）；M5-1 embedding 决策门 No-Go 与确定性检索字段加权（ADR-075/076）；默认 `llm`/BM25/零网络/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
+- 最新完整门禁 PASS（外部 TEMP）：全仓 **2377 passed/0 failed**、依赖审计 26 packages/0 violations、L4 离线基准通过；Node 测试 34/34。
 - 已发布能力、历史证据、已知限制、`unverified` 与下一步只维护在 [docs/project-status.md](docs/project-status.md)，其他文档不复制状态数字。
 
 ## 按需文档
@@ -51,6 +51,6 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～074，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～076，一行一条） |
 | [docs/artifact-contracts.md](docs/artifact-contracts.md) | 产物/schema 契约边界与版本兼容规则（ADR-070；机器可读 schema `docs/schemas/artifacts.schema.json`） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

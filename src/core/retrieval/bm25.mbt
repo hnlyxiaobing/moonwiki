@@ -53,16 +53,46 @@ pub fn Bm25Params::b(self : Bm25Params) -> Double {
 pub struct Bm25SearchWeights {
   path_weight : Double
   test_penalty : Double
+  heading_weight : Double
+  exact_path_boost : Double
+  exact_symbol_boost : Double
+  exact_phrase_boost : Double
 }
 
 ///|
 pub fn Bm25SearchWeights::baseline() -> Bm25SearchWeights {
-  Bm25SearchWeights::{ path_weight: 0.0, test_penalty: 1.0, }
+  Bm25SearchWeights::{
+    path_weight: 0.0,
+    test_penalty: 1.0,
+    heading_weight: 0.0,
+    exact_path_boost: 0.0,
+    exact_symbol_boost: 0.0,
+    exact_phrase_boost: 0.0,
+  }
 }
 
 ///|
 pub fn Bm25SearchWeights::path_code() -> Bm25SearchWeights {
-  Bm25SearchWeights::{ path_weight: 1.0, test_penalty: 0.5, }
+  Bm25SearchWeights::{
+    path_weight: 1.0,
+    test_penalty: 0.5,
+    heading_weight: 0.0,
+    exact_path_boost: 0.0,
+    exact_symbol_boost: 0.0,
+    exact_phrase_boost: 0.0,
+  }
+}
+
+///|
+pub fn Bm25SearchWeights::field_code() -> Bm25SearchWeights {
+  Bm25SearchWeights::{
+    path_weight: 1.0,
+    test_penalty: 0.5,
+    heading_weight: 0.5,
+    exact_path_boost: 6.0,
+    exact_symbol_boost: 4.0,
+    exact_phrase_boost: 4.0,
+  }
 }
 
 ///|
@@ -73,6 +103,30 @@ pub fn Bm25SearchWeights::path_weight(self : Bm25SearchWeights) -> Double {
 ///|
 pub fn Bm25SearchWeights::test_penalty(self : Bm25SearchWeights) -> Double {
   self.test_penalty
+}
+
+///|
+pub fn Bm25SearchWeights::heading_weight(self : Bm25SearchWeights) -> Double {
+  self.heading_weight
+}
+
+///|
+pub fn Bm25SearchWeights::exact_path_boost(self : Bm25SearchWeights) -> Double {
+  self.exact_path_boost
+}
+
+///|
+pub fn Bm25SearchWeights::exact_symbol_boost(
+  self : Bm25SearchWeights,
+) -> Double {
+  self.exact_symbol_boost
+}
+
+///|
+pub fn Bm25SearchWeights::exact_phrase_boost(
+  self : Bm25SearchWeights,
+) -> Double {
+  self.exact_phrase_boost
 }
 
 ///|
@@ -407,6 +461,55 @@ pub fn search_weighted(
   limit : Int32,
   weights : Bm25SearchWeights,
 ) -> Array[ScoredChunk] {
+  search_weighted_with_query(index, "", query_tokens, limit, weights)
+}
+
+///|
+fn bm25_normalize_phrase(text : String) -> String {
+  let buf = StringBuilder()
+  let mut started = false
+  let mut pending_space = false
+  for c in text {
+    if c.is_whitespace() {
+      if started {
+        pending_space = true
+      }
+    } else {
+      if pending_space {
+        buf.write_char(' ')
+        pending_space = false
+      }
+      buf.write_char(c)
+      started = true
+    }
+  }
+  buf.to_string().to_lower()
+}
+
+///|
+fn bm25_tokens_equal(
+  left : Array[Token],
+  right : Array[Token],
+  left_start : Int32,
+) -> Bool {
+  let mut i = 0
+  while i < right.length() {
+    if left[left_start + i].text() != right[i].text() {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+pub fn search_weighted_with_query(
+  index : Bm25Index,
+  query_text : String,
+  query_tokens : Array[Token],
+  limit : Int32,
+  weights : Bm25SearchWeights,
+) -> Array[ScoredChunk] {
   let out : Array[ScoredChunk] = []
   if limit <= 0 || query_tokens.length() == 0 || index.entries.length() == 0 {
     return out
@@ -447,13 +550,17 @@ pub fn search_weighted(
       position = position + 1
     }
   }
-  if weights.path_weight() > 0.0 {
+  let need_path_field = weights.path_weight() > 0.0 ||
+    weights.exact_path_boost() > 0.0
+  let path_token_arrays : Array[Array[Token]] = []
+  if need_path_field {
     let path_frequencies : Array[Array[TermFrequency]] = []
     let path_lengths : Array[Int32] = []
     let path_df : @hashmap.HashMap[String, Int32] = @hashmap.HashMap([])
     let mut total_path_tokens = 0
     for entry in index.entries {
       let path_tokens = tokenize(entry.chunk().path(), index.token_policy())
+      path_token_arrays.push(path_tokens)
       let frequencies = collect_term_frequencies(path_tokens)
       for frequency in frequencies {
         let term = frequency.term()
@@ -466,7 +573,7 @@ pub fn search_weighted(
       path_lengths.push(path_tokens.length())
       total_path_tokens = total_path_tokens + path_tokens.length()
     }
-    if total_path_tokens > 0 {
+    if weights.path_weight() > 0.0 && total_path_tokens > 0 {
       let average_path_length = total_path_tokens.to_double() / chunk_count
       for token in query_tokens {
         let term = token.text()
@@ -507,6 +614,116 @@ pub fn search_weighted(
           }
           position = position + 1
         }
+      }
+    }
+  }
+  if weights.heading_weight() > 0.0 {
+    let mut position = 0
+    while position < entry_count {
+      let headings = index.entries[position].chunk().heading_path()
+      if headings.length() > 0 {
+        let heading_text = StringBuilder()
+        let mut first_heading = true
+        for heading in headings {
+          if !first_heading {
+            heading_text.write_char(' ')
+          }
+          first_heading = false
+          heading_text.write_string(heading)
+        }
+        let heading_tokens = tokenize(
+          heading_text.to_string(),
+          index.token_policy(),
+        )
+        let heading_set : @hashmap.HashMap[String, Unit] = @hashmap.HashMap([])
+        for token in heading_tokens {
+          heading_set.set(token.text(), ())
+        }
+        let mut matches = 0
+        for token in query_tokens {
+          if heading_set.contains(token.text()) {
+            matches = matches + 1
+          }
+        }
+        if matches > 0 {
+          scores[position] = scores[position] +
+            weights.heading_weight() * matches.to_double()
+        }
+      }
+      position = position + 1
+    }
+  }
+  if weights.exact_path_boost() > 0.0 && query_tokens.length() >= 2 {
+    let query_len = query_tokens.length()
+    let mut position = 0
+    while position < entry_count {
+      let path_tokens = path_token_arrays[position]
+      let path_len = path_tokens.length()
+      if path_len >= query_len &&
+        bm25_tokens_equal(path_tokens, query_tokens, path_len - query_len) {
+        scores[position] = scores[position] + weights.exact_path_boost()
+      }
+      position = position + 1
+    }
+  }
+  if weights.exact_symbol_boost() > 0.0 && query_tokens.length() > 0 {
+    let mut position = 0
+    while position < entry_count {
+      let entry = index.entries[position]
+      let mut matched = false
+      let symbol = entry.chunk().symbol()
+      if symbol.length() > 0 {
+        let symbol_tokens = tokenize(symbol, index.token_policy())
+        if symbol_tokens.length() == query_tokens.length() &&
+          bm25_tokens_equal(symbol_tokens, query_tokens, 0) {
+          matched = true
+        }
+      }
+      if !matched {
+        let mut all_present = true
+        for token in query_tokens {
+          if entry.term_frequency(token.text()) == 0 {
+            all_present = false
+            break
+          }
+        }
+        if all_present {
+          for declared in declared_symbols_from_text(entry.chunk().text()) {
+            let declared_tokens = tokenize(declared, index.token_policy())
+            if declared_tokens.length() == query_tokens.length() &&
+              bm25_tokens_equal(declared_tokens, query_tokens, 0) {
+              matched = true
+              break
+            }
+          }
+        }
+      }
+      if matched {
+        scores[position] = scores[position] + weights.exact_symbol_boost()
+      }
+      position = position + 1
+    }
+  }
+  if weights.exact_phrase_boost() > 0.0 &&
+    query_tokens.length() >= 2 &&
+    query_text.length() > 0 {
+    let needle = bm25_normalize_phrase(query_text)
+    if needle.length() >= 4 {
+      let mut position = 0
+      while position < entry_count {
+        let entry = index.entries[position]
+        let mut all_present = true
+        for token in query_tokens {
+          if entry.term_frequency(token.text()) == 0 {
+            all_present = false
+            break
+          }
+        }
+        if all_present &&
+          bm25_normalize_phrase(entry.chunk().text()).contains(needle) {
+          scores[position] = scores[position] + weights.exact_phrase_boost()
+        }
+        position = position + 1
       }
     }
   }

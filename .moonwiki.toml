@@ -8,5 +8,7 @@
 # narrow the built-in safety defaults; provider/network/pricing keys are not
 # allowed here (trust domain).
 
+# Evaluation query fixtures contain query text; exclude them so benchmark
+# indices never self-match query strings during deterministic retrieval runs.
 [repository]
-exclude = [".qoder/**"]
+exclude = [".qoder/**", "benchmarks/bm25_qrels*"]

@@ -148,6 +148,19 @@ test "bm25-qrels path-code profile is additive, selectable and deterministic" {
     }
     Err(e) => abort("path-code profile failed: " + e)
   }
+  match run_bm25_qrels_files_with_profile(files, qrels, "field-code") {
+    Ok(report) => {
+      assert_eq(report.profile, "field-code")
+      assert_true(report.overall.recall_at_1 > 0.99, msg="field-code path hit")
+      let json = report.to_json()
+      assert_true(json.contains("\"search_profile\":\"field-code\""))
+      assert_eq(json, report.to_json())
+      let md = report.to_markdown()
+      assert_true(md.contains("field-code"))
+      assert_eq(md, report.to_markdown())
+    }
+    Err(e) => abort("field-code profile failed: " + e)
+  }
   match run_bm25_qrels_files_with_profile(files, qrels, "unknown") {
     Err(message) => assert_true(message.contains("unknown bm25 search profile"))
     Ok(_) => abort("unknown profile must be rejected")
@@ -167,7 +180,7 @@ test "bm25-qrels paraphrase subset selects only zero-lexical-overlap NL queries"
     "{\"id\":\"q-overlap\",\"query_type\":\"natural-language-en\",\"query\":\"budget ledger\",\"relevant\":[{\"path\":\"src/auth/budget.mbt\"}]}," +
     "{\"id\":\"q-symbol-pure\",\"query_type\":\"symbol\",\"query\":\"zzz\",\"relevant\":[{\"path\":\"src/wiki/render.mbt\"}]}" +
     "]}"
-  for profile in ["baseline", "path-code"] {
+  for profile in ["baseline", "path-code", "field-code"] {
     match run_bm25_qrels_files_with_profile(files, qrels, profile) {
       Ok(report) => {
         assert_eq(report.paraphrase_query_count, 1)

@@ -594,3 +594,222 @@ test "search_weighted baseline profile equals historical search scores" {
     0,
   )
 }
+
+///|
+test "field_code weights expose deterministic field and exact boosts" {
+  let field = @retrieval.Bm25SearchWeights::field_code()
+  assert_eq(field.path_weight(), 1.0)
+  assert_eq(field.test_penalty(), 0.5)
+  assert_true(field.heading_weight() > 0.0, msg="heading boost")
+  assert_true(field.exact_path_boost() > 0.0, msg="exact path boost")
+  assert_true(field.exact_symbol_boost() > 0.0, msg="exact symbol boost")
+  assert_true(field.exact_phrase_boost() > 0.0, msg="exact phrase boost")
+  for
+    profile in [
+      @retrieval.Bm25SearchWeights::baseline(),
+      @retrieval.Bm25SearchWeights::path_code(),
+    ] {
+    assert_eq(profile.heading_weight(), 0.0)
+    assert_eq(profile.exact_path_boost(), 0.0)
+    assert_eq(profile.exact_symbol_boost(), 0.0)
+    assert_eq(profile.exact_phrase_boost(), 0.0)
+  }
+}
+
+///|
+test "field_code exact path boost ranks the named file first" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk("src/core/parser.mbt", "alpha beta"),
+      fixture_chunk(
+        "src/core/parser_extra.mbt", "alpha alpha alpha alpha alpha",
+      ),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let query = "src/core/parser.mbt"
+  let tokens = fixture_tokens(query)
+  let field = @retrieval.search_weighted_with_query(
+    index,
+    query,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(field.length(), 2)
+  assert_eq(field[0].chunk().path(), "src/core/parser.mbt")
+  assert_true(
+    field[0].score() > field[1].score(),
+    msg="exact path boost must outrank repeated text matches",
+  )
+  let backslash_tokens = fixture_tokens("src\\core\\parser.mbt")
+  let backslash = @retrieval.search_weighted_with_query(
+    index,
+    "src\\core\\parser.mbt",
+    backslash_tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(backslash[0].chunk().path(), "src/core/parser.mbt")
+  let suffix_tokens = fixture_tokens("parser.mbt")
+  let suffix = @retrieval.search_weighted_with_query(
+    index,
+    "parser.mbt",
+    suffix_tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(suffix[0].chunk().path(), "src/core/parser.mbt")
+}
+
+///|
+test "field_code exact symbol boost prefers the declaration chunk" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk(
+        "src/core/decl.mbt", "pub fn tokenize(x : Int) -> Int { x }",
+      ),
+      fixture_chunk(
+        "src/core/other.mbt", "tokenize tokenize tokenize tokenize tokenize",
+      ),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let query = "tokenize"
+  let tokens = fixture_tokens(query)
+  let field = @retrieval.search_weighted_with_query(
+    index,
+    query,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(field[0].chunk().path(), "src/core/decl.mbt")
+  assert_true(
+    field[0].score() > field[1].score(),
+    msg="exact symbol boost must prefer the declaration",
+  )
+  let snake = @retrieval.build_index(
+    [
+      fixture_chunk(
+        "src/core/a.mbt", "pub fn helper() -> Int { 0 }\npub fn parse_bm25_index() -> Int { 1 }",
+      ),
+      fixture_chunk(
+        "src/core/b.mbt", "parse bm25 index parse bm25 index parse bm25 index",
+      ),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let snake_query = "parse_bm25_index"
+  let snake_tokens = fixture_tokens(snake_query)
+  let snake_result = @retrieval.search_weighted_with_query(
+    snake,
+    snake_query,
+    snake_tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(snake_result[0].chunk().path(), "src/core/a.mbt")
+}
+
+///|
+test "field_code exact phrase boost prefers the exact error message" {
+  let index = @retrieval.build_index(
+    [
+      fixture_chunk(
+        "src/core/errors.mbt", "pub fn check() -> Unit { fail(\"retry base_delay_ms must be <= max_delay_ms\") }",
+      ),
+      fixture_chunk(
+        "src/core/other.mbt", "retry base delay ms must be max delay ms retry base delay ms must be max delay ms",
+      ),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let query = "retry base_delay_ms must be <= max_delay_ms"
+  let tokens = fixture_tokens(query)
+  let field = @retrieval.search_weighted_with_query(
+    index,
+    query,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(field[0].chunk().path(), "src/core/errors.mbt")
+  assert_true(
+    field[0].score() > field[1].score(),
+    msg="exact phrase boost must prefer the exact error text",
+  )
+}
+
+///|
+fn fixture_heading_chunk(
+  path : String,
+  headings : Array[String],
+  text : String,
+) -> @retrieval.Chunk {
+  match
+    @retrieval.Chunk::make_checked(
+      fixture_path(path),
+      1,
+      1 + newline_count(text),
+      "markdown",
+      @model.FileKind::Documentation,
+      headings,
+      "sha256:fixture",
+      text,
+    ) {
+    Ok(chunk) => chunk
+    Err(e) => abort("fixture heading chunk invalid: " + e.message())
+  }
+}
+
+///|
+test "field_code heading boost prefers matching headings deterministically" {
+  let index = @retrieval.build_index(
+    [
+      fixture_heading_chunk("docs/a.md", ["Retry Policy"], "body only"),
+      fixture_heading_chunk("docs/b.md", ["Other"], "body only"),
+    ],
+    @retrieval.Bm25Params::default(),
+  )
+  let query = "retry policy"
+  let tokens = fixture_tokens(query)
+  let first = @retrieval.search_weighted_with_query(
+    index,
+    query,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_eq(first.length(), 1)
+  assert_eq(first[0].chunk().path(), "docs/a.md")
+  assert_true(first[0].score() > 0.0, msg="heading-only hit scores")
+  let second = @retrieval.search_weighted_with_query(
+    index,
+    query,
+    tokens,
+    10,
+    @retrieval.Bm25SearchWeights::field_code(),
+  )
+  assert_true(first == second, msg="field_code heading search is deterministic")
+  assert_eq(
+    @retrieval.search_weighted_with_query(
+      index,
+      query,
+      tokens,
+      10,
+      @retrieval.Bm25SearchWeights::path_code(),
+    ).length(),
+    0,
+  )
+  assert_eq(
+    @retrieval.search_weighted_with_query(
+      index,
+      query,
+      tokens,
+      10,
+      @retrieval.Bm25SearchWeights::baseline(),
+    ).length(),
+    0,
+  )
+}

@@ -212,6 +212,22 @@ pub fn Chunk::symbol(self : Chunk) -> String {
 }
 
 ///|
+pub fn declared_symbols_from_text(text : String) -> Array[String] {
+  let out : Array[String] = []
+  for raw in text.split("\n") {
+    let line = raw.trim().to_owned()
+    if line.length() == 0 {
+      continue
+    }
+    match symbol_from_declaration(line) {
+      Some(sym) => if !out.contains(sym) { out.push(sym) }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
 fn retrieval_lower(text : String) -> String {
   let buf = StringBuilder()
   for c in text {

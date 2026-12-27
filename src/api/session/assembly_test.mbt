@@ -540,3 +540,70 @@ test "ADR-022 with_max_output_tokens declares a trusted provider capability" {
     msg="other conservative capabilities remain present",
   )
 }
+
+///|
+test "remote git access validates custom username and never leaks the token" {
+  let remote = must_spi(
+    @spi.Source::make_git(
+      "https://example.invalid/owner/repo.git",
+      None,
+      None,
+      None,
+      "",
+    ),
+    "remote source",
+  )
+  let token_env = "MOONWIKI_TEST_GIT_USERNAME_TOKEN"
+  let secret = "ghp_custom_user_secret_9876"
+  @env.set_env_var(token_env, secret)
+  match
+    @session.make_git_access(
+      remote,
+      @session.RemoteSettings::none()
+      .with_token_env(token_env)
+      .with_username("alice"),
+    ) {
+    Ok(_) => ()
+    Err(e) => {
+      @env.unset_env_var(token_env)
+      abort("custom username rejected: " + e.message())
+    }
+  }
+  match
+    @session.make_git_access(
+      remote,
+      @session.RemoteSettings::none()
+      .with_token_env(token_env)
+      .with_username("bad user"),
+    ) {
+    Ok(_) => {
+      @env.unset_env_var(token_env)
+      abort("invalid username must be rejected")
+    }
+    Err(e) => {
+      let message = e.message()
+      assert_true(message.contains("username"), msg=message)
+      assert_true(!message.contains(secret), msg="token not leaked: " + message)
+    }
+  }
+  match
+    @session.make_git_access(
+      remote,
+      @session.RemoteSettings::none().with_username("bad:user"),
+    ) {
+    Ok(_) => {
+      @env.unset_env_var(token_env)
+      abort("invalid username without token must be rejected")
+    }
+    Err(e) => assert_true(e.message().contains("username"), msg=e.message())
+  }
+  @env.unset_env_var(token_env)
+  assert_true(
+    @session.validate_remote_username("alice") is Ok(_),
+    msg="validator accepts valid username",
+  )
+  assert_true(
+    @session.validate_remote_username("") is Err(_),
+    msg="validator rejects empty username",
+  )
+}

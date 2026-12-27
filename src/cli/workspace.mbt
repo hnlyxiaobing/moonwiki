@@ -358,6 +358,10 @@ fn workspace_hit_details_json(
         ("snippet", json_string(h.snippet)),
         ("text", json_string(h.text)),
         ("content_hash", json_string(h.content_hash)),
+        (
+          "symbol",
+          json_string(@session.search_hit_symbol(h.heading_path, h.text)),
+        ),
       ])
   }
   out + "]"

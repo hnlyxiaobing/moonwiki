@@ -397,3 +397,51 @@ test "selector validation enforces a single revision source" {
     Err(e) => abort("default selector rejected: " + e.message())
   }
 }
+
+///|
+test "custom remote credential username validates and reaches the askpass environment" {
+  match validate_remote_username("alice") {
+    Ok(_) => ()
+    Err(e) => abort("valid username rejected: " + e.message())
+  }
+  match validate_remote_username("") {
+    Ok(_) => abort("empty username must be rejected")
+    Err(e) => assert_true(e.message().contains("username"), msg=e.message())
+  }
+  match validate_remote_username("bad user") {
+    Ok(_) => abort("unsafe username must be rejected")
+    Err(e) => {
+      assert_true(
+        e.message().contains("unsupported character"),
+        msg=e.message(),
+      )
+      assert_true(!e.message().contains("bad user"), msg=e.message())
+    }
+  }
+  let credential = wcredential_ok(
+    RemoteCredential::make("alice", "loopback-secret-1234"),
+  )
+  assert_true(credential.username() == "alice", msg="custom username kept")
+  let config = RemoteGitConfig::make().with_credential(credential)
+  let env = match
+    build_remote_env(config, "/tmp/empty.gitconfig", Some("/tmp/askpass")) {
+    Ok(env) => env
+    Err(e) => abort("remote env: " + e.message())
+  }
+  let mut saw_username = false
+  let mut saw_secret = false
+  for entry in env.overrides() {
+    if entry == REMOTE_ASKPASS_USERNAME_ENV + "=alice" {
+      saw_username = true
+    }
+    if entry == REMOTE_ASKPASS_SECRET_ENV + "=loopback-secret-1234" {
+      saw_secret = true
+    }
+  }
+  assert_true(saw_username, msg="askpass username env carries custom username")
+  assert_true(saw_secret, msg="askpass secret env carries token")
+  assert_true(
+    !remote_askpass_script_source().contains("loopback-secret-1234"),
+    msg="secret never embedded in askpass script",
+  )
+}

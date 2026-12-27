@@ -83,6 +83,8 @@ pub fn serialize_bm25_index(Bm25Index) -> Array[(String, String)]
 
 pub fn span_hit_at_k(Array[Chunk], RelevantSpan, Int32) -> Bool
 
+pub fn symbol_from_parts(Array[String], String) -> String
+
 pub fn symbol_graph_language_supported(String) -> Bool
 
 pub fn tokenize(String, TokenPolicy) -> Array[Token]

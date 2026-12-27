@@ -49,3 +49,8 @@ pub fn aggregate_workspace_coverage(
 ) -> Result[WorkspaceCoverageSummary, String] {
   @workspace.aggregate_workspace_coverage(included, missing_members)
 }
+
+///|
+pub fn search_hit_symbol(heading_path : Array[String], text : String) -> String {
+  @retrieval.symbol_from_parts(heading_path, text)
+}

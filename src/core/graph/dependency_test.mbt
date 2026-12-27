@@ -412,3 +412,305 @@ test "moon.pkg unterminated import block emits a malformed_manifest warning" {
     msg="unterminated block named",
   )
 }
+
+///|
+test "pyproject PEP 621 dependencies count externals across multiline arrays and comments" {
+  let graph = test_graph(["python/a/pyproject.toml"], [
+    test_manifest(
+      "python/a/pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\n  \"requests>=2.28\",\n  'rich[extra] >= 13.0', # ui\n  \"numpy ; python_version >= '3.10'\",\n]\n",
+    ),
+  ])
+  assert_true(test_edges(graph) == [], msg="no internal edge")
+  assert_true(
+    has_warning_code(graph, "external_dependencies"),
+    msg="external warning",
+  )
+  assert_true(
+    warning_message(graph, "external_dependencies").contains("3 external"),
+    msg=warning_message(graph, "external_dependencies"),
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="valid syntax",
+  )
+}
+
+///|
+test "pyproject optional and poetry dependencies deduplicate and keep local path edges" {
+  let graph = test_graph(
+    ["python/a/pyproject.toml", "python/b/pyproject.toml"],
+    [
+      test_manifest(
+        "python/a/pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\n  \"b >= 1.0\",\n  \"requests\",\n]\n\n[project.optional-dependencies]\ndev = [\n  \"pytest>=7\",\n  \"b\",\n]\n\n[tool.poetry.dependencies]\npython = \"^3.11\"\nrequests = \"^2.31\"\nclick = { version = \"^8\", optional = true }\nlocal = { path = \"../b\", develop = true }\n",
+      ),
+      test_manifest("python/b/pyproject.toml", "[project]\nname = \"b\"\n"),
+    ],
+  )
+  assert_true(
+    test_edges(graph) == ["python/a->python/b"],
+    msg="single deduplicated edge",
+  )
+  assert_true(
+    warning_message(graph, "external_dependencies").contains("3 external"),
+    msg=warning_message(graph, "external_dependencies"),
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="valid syntax",
+  )
+}
+
+///|
+test "pyproject absolute path dependencies never fabricate internal edges" {
+  let graph = test_graph(["python/a/pyproject.toml"], [
+    test_manifest(
+      "python/a/pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\n  { path = \"/opt/b\" },\n  \"pkg @ file:///opt/pkg\",\n]\n\n[tool.poetry.dependencies]\nabs = { path = \"C:/deps/abs\" }\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    !has_warning_code(graph, "external_dependencies"),
+    msg="absolute path is not an external registry dependency",
+  )
+  assert_true(
+    !has_warning_code(graph, "unresolved_dependency"),
+    msg="absolute path is ignored, not unresolved",
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="syntax is well formed",
+  )
+}
+
+///|
+test "pyproject self dependency and duplicate external dependencies are neutralized" {
+  let graph = test_graph(["python/a/pyproject.toml"], [
+    test_manifest(
+      "python/a/pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\"a\", \"requests\", \"requests\"]\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="self dependency is dropped")
+  assert_true(
+    warning_message(graph, "external_dependencies").contains("1 external"),
+    msg=warning_message(graph, "external_dependencies"),
+  )
+}
+
+///|
+test "pyproject unterminated dependency array emits malformed_manifest" {
+  let graph = test_graph(["python/a/pyproject.toml"], [
+    test_manifest(
+      "python/a/pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\n  \"requests\",\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge from malformed array")
+  assert_true(
+    has_warning_code(graph, "malformed_manifest"),
+    msg="malformed warning",
+  )
+  assert_true(
+    warning_message(graph, "malformed_manifest").contains(
+      "unterminated dependencies array",
+    ),
+    msg=warning_message(graph, "malformed_manifest"),
+  )
+  assert_true(
+    !has_warning_code(graph, "external_dependencies"),
+    msg="malformed array yields no invented external count",
+  )
+}
+
+///|
+test "pyproject malformed poetry dependency emits malformed_manifest" {
+  let graph = test_graph(["python/a/pyproject.toml"], [
+    test_manifest(
+      "python/a/pyproject.toml", "[tool.poetry.dependencies]\nnot an assignment\n",
+    ),
+  ])
+  assert_true(
+    has_warning_code(graph, "malformed_manifest"),
+    msg="malformed poetry entry",
+  )
+  assert_true(
+    warning_message(graph, "malformed_manifest").contains(
+      "malformed poetry dependency entry",
+    ),
+    msg=warning_message(graph, "malformed_manifest"),
+  )
+}
+
+///|
+test "gradle settings includes resolve project references without making settings a package root" {
+  let graph = test_graph(
+    ["settings.gradle", "app/build.gradle", "lib/build.gradle"],
+    [
+      test_manifest(
+        "settings.gradle", "rootProject.name = 'demo'\ninclude ':app', ':lib'\n",
+      ),
+      test_manifest(
+        "app/build.gradle", "dependencies {\n  implementation project(':lib')\n  api project(':lib')\n  implementation project(':app')\n}\n",
+      ),
+      test_manifest("lib/build.gradle", ""),
+    ],
+  )
+  assert_true(test_roots(graph) == ["app", "lib"], msg="settings is not a node")
+  assert_true(
+    test_edges(graph) == ["app->lib"],
+    msg="deduplicated internal module edge",
+  )
+  assert_true(
+    !has_warning_code(graph, "external_dependencies") &&
+    !has_warning_code(graph, "unresolved_dependency") &&
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="no warnings",
+  )
+}
+
+///|
+test "gradle kotlin dsl nested module includes resolve to slash paths" {
+  let graph = test_graph(
+    [
+      "settings.gradle.kts", "feature/build.gradle.kts", "core/util/build.gradle.kts",
+    ],
+    [
+      test_manifest(
+        "settings.gradle.kts", "rootProject.name = \"demo\"\ninclude(\":feature\", \":core:util\")\n",
+      ),
+      test_manifest(
+        "feature/build.gradle.kts", "dependencies {\n  implementation(project(\":core:util\"))\n}\n",
+      ),
+      test_manifest("core/util/build.gradle.kts", ""),
+    ],
+  )
+  assert_true(test_roots(graph) == ["core/util", "feature"], msg="module roots")
+  assert_true(
+    test_edges(graph) == ["feature->core/util"],
+    msg="nested project reference edge",
+  )
+}
+
+///|
+test "gradle without settings falls back to default root module mapping" {
+  let graph = test_graph(["app/build.gradle", "lib/build.gradle"], [
+    test_manifest(
+      "app/build.gradle", "dependencies {\n  implementation project(':lib')\n}\n",
+    ),
+    test_manifest("lib/build.gradle", ""),
+  ])
+  assert_true(test_edges(graph) == ["app->lib"], msg="default mapping")
+}
+
+///|
+test "gradle conservative boundaries do not fabricate edges" {
+  let complex = test_graph(["client/build.gradle", "lib/build.gradle"], [
+    test_manifest(
+      "client/build.gradle", "dependencies {\n  implementation \"com.example:lib:1.0\"\n  implementation project(projectPath())\n}\n",
+    ),
+    test_manifest("lib/build.gradle", ""),
+  ])
+  assert_true(complex.edge_count() == 0, msg="complex DSL produces no edge")
+  let custom = test_graph(
+    ["settings.gradle", "app/build.gradle", "lib/build.gradle"],
+    [
+      test_manifest(
+        "settings.gradle", "include ':app', ':lib'\nproject(':lib').projectDir = file('custom/lib')\n",
+      ),
+      test_manifest(
+        "app/build.gradle", "dependencies {\n  implementation project(':lib')\n}\n",
+      ),
+      test_manifest("lib/build.gradle", ""),
+    ],
+  )
+  assert_true(custom.edge_count() == 0, msg="custom projectDir is not guessed")
+  let not_included = test_graph(
+    ["settings.gradle", "app/build.gradle", "lib/build.gradle"],
+    [
+      test_manifest("settings.gradle", "include ':app'\n"),
+      test_manifest(
+        "app/build.gradle", "dependencies {\n  implementation project(':lib')\n}\n",
+      ),
+      test_manifest("lib/build.gradle", ""),
+    ],
+  )
+  assert_true(
+    not_included.edge_count() == 0,
+    msg="unlisted project is not fabricated",
+  )
+}
+
+///|
+test "moon.mod imports resolve internal modules and strip version suffixes" {
+  let graph = test_graph(["mods/app/moon.mod", "mods/lib/moon.mod"], [
+    test_manifest(
+      "mods/app/moon.mod", "name = \"demo/app\"\n\nimport {\n  \"demo/lib@0.1.0\",\n}\n",
+    ),
+    test_manifest("mods/lib/moon.mod", "name = \"demo/lib\"\n"),
+  ])
+  assert_true(test_edges(graph) == ["mods/app->mods/lib"], msg="module edge")
+  assert_true(
+    !has_warning_code(graph, "external_dependencies"),
+    msg="internal import is not external",
+  )
+  assert_true(
+    !has_warning_code(graph, "malformed_manifest"),
+    msg="valid import block",
+  )
+}
+
+///|
+test "moon.mod external imports are deduplicated and self imports stay neutral" {
+  let graph = test_graph(["moon.mod"], [
+    test_manifest(
+      "moon.mod", "name = \"demo/root\"\n\nimport {\n  \"moonbitlang/x@0.4.6\",\n  \"moonbitlang/x@0.4.6\",\n  \"moonbitlang/core@0.1.0\",\n  \"demo/root@0.1.0\",\n}\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    warning_message(graph, "external_dependencies").contains("2 external"),
+    msg=warning_message(graph, "external_dependencies"),
+  )
+}
+
+///|
+test "moon.mod malformed import block emits malformed_manifest" {
+  let graph = test_graph(["moon.mod"], [
+    test_manifest(
+      "moon.mod", "name = \"demo/root\"\n\nimport {\n  \"demo/x@0.1.0\"\n",
+    ),
+  ])
+  assert_true(graph.edge_count() == 0, msg="no edge")
+  assert_true(
+    has_warning_code(graph, "malformed_manifest"),
+    msg="malformed warning",
+  )
+  assert_true(
+    warning_message(graph, "malformed_manifest").contains(
+      "unterminated import block",
+    ),
+    msg=warning_message(graph, "malformed_manifest"),
+  )
+}
+
+///|
+test "moon.mod legacy deps syntax and moon.mod.json deps remain unparsed boundaries" {
+  let legacy = test_graph(["moon.mod"], [
+    test_manifest(
+      "moon.mod", "name = \"demo/root\"\ndeps {\n  \"moonbitlang/x\" = \"0.4.6\"\n}\noptions(exclude: [\"testdata\"])\n",
+    ),
+  ])
+  assert_true(legacy.edge_count() == 0, msg="legacy deps not parsed")
+  assert_true(legacy.warnings().length() == 0, msg="no invented warnings")
+  let json_manifest = test_graph(["moon.mod.json"], [
+    test_manifest(
+      "moon.mod.json", "{\n  \"name\": \"demo/root\",\n  \"deps\": {\n    \"moonbitlang/x\": \"0.4.6\"\n  }\n}\n",
+    ),
+  ])
+  assert_true(
+    json_manifest.edge_count() == 0,
+    msg="legacy json deps not parsed",
+  )
+  assert_true(
+    !has_warning_code(json_manifest, "malformed_manifest"),
+    msg="legacy json deps do not trigger malformed",
+  )
+}

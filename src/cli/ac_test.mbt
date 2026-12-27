@@ -777,7 +777,7 @@ test "ADR-020: search --index reads the prebuilt store and --json reports hits" 
   )
   let hit_fields : Array[String] = [
     "\"path\":", "\"start_line\":", "\"end_line\":", "\"score\":", "\"heading_path\":",
-    "\"snippet\":", "\"text\":", "\"content_hash\":",
+    "\"snippet\":", "\"text\":", "\"content_hash\":", "\"symbol\":",
   ]
   for field in hit_fields {
     assert_true(
@@ -843,6 +843,10 @@ test "ADR-020: corrupt prebuilt store falls back to memory with warning and exit
       "\"warnings\":[\"prebuilt index unavailable or incompatible; rebuilt from source\"]",
     ),
     msg="fixed fallback warning in JSON: " + out_json[0],
+  )
+  assert_true(
+    ac_str_contains(out_json[0], "\"symbol\":"),
+    msg="memory fallback hit_details carries symbol: " + out_json[0],
   )
   let (io_human, out_human, err_human) = @cli.capturing_stdio()
   let (human_outcome, _lines2) = @cli.run_search_json_capture(
@@ -1205,6 +1209,83 @@ test "all-model-failure surfaces as a diagnosable provider error (exit 7)" {
   assert_true(
     ac_lines_contain(err, "script exhausted"),
     msg="the error detail carries the model failure cause: " + ac_dump(err),
+  )
+  session.close()
+}
+
+///|
+test "M1-3: search hit_details expose deterministic symbol without changing index bytes" {
+  let session = ac_session()
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  let (io, _out, _err) = @cli.capturing_stdio()
+  let rebuild = @cli.run_rebuild_index_persist_fake(
+    ac_index_flags(["mw", "index", "rebuild", "."]),
+    session,
+    fs,
+    io,
+  )
+  assert_true(@cli.exit_code_of(rebuild) == 0, msg="index rebuild exits 0")
+  let chunks_before = match ac_find(files, ".moonwiki/index/chunks.jsonl") {
+    Some(content) => content
+    None => abort("chunks.jsonl missing")
+  }
+  let manifest_before = match ac_find(files, ".moonwiki/index/manifest.json") {
+    Some(content) => content
+    None => abort("manifest missing")
+  }
+  let bm25_manifest_before = match
+    ac_find(files, ".moonwiki/index/bm25/manifest.json") {
+    Some(content) => content
+    None => abort("bm25 manifest missing")
+  }
+  assert_true(
+    ac_str_contains(bm25_manifest_before, "\"content_digest\":"),
+    msg="bm25 manifest carries content_digest",
+  )
+  assert_true(
+    !ac_str_contains(chunks_before, "\"symbol\":"),
+    msg="disk chunk format does not add symbol",
+  )
+  let (io1, out1, _err1) = @cli.capturing_stdio()
+  let (search1, _lines1) = @cli.run_search_json_capture(
+    ac_search_flags(["mw", "search", "a_index", ".", "--json"]),
+    fs,
+    session,
+    io1,
+  )
+  assert_true(@cli.exit_code_of(search1) == 0, msg="search exits 0")
+  assert_true(
+    ac_str_contains(out1[0], "\"symbol\":\"a_index\""),
+    msg="prebuilt hit_details carries declaration symbol: " + out1[0],
+  )
+  let (io2, out2, _err2) = @cli.capturing_stdio()
+  let (search2, _lines2) = @cli.run_search_json_capture(
+    ac_search_flags(["mw", "search", "a_index", ".", "--json"]),
+    fs,
+    session,
+    io2,
+  )
+  assert_true(@cli.exit_code_of(search2) == 0, msg="repeat search exits 0")
+  assert_eq(out1[0], out2[0], msg="repeated search output is byte-identical")
+  let chunks_after = match ac_find(files, ".moonwiki/index/chunks.jsonl") {
+    Some(content) => content
+    None => abort("chunks.jsonl missing after search")
+  }
+  let manifest_after = match ac_find(files, ".moonwiki/index/manifest.json") {
+    Some(content) => content
+    None => abort("manifest missing after search")
+  }
+  let bm25_manifest_after = match
+    ac_find(files, ".moonwiki/index/bm25/manifest.json") {
+    Some(content) => content
+    None => abort("bm25 manifest missing after search")
+  }
+  assert_eq(chunks_after, chunks_before, msg="chunks.jsonl unchanged")
+  assert_eq(manifest_after, manifest_before, msg="manifest unchanged")
+  assert_eq(
+    bm25_manifest_after,
+    bm25_manifest_before,
+    msg="bm25 manifest/content_digest unchanged",
   )
   session.close()
 }

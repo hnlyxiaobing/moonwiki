@@ -92,6 +92,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     token_env: "",
     token_env_explicit: false,
     source_token_env: "",
+    source_username: "",
     base_url: "",
     proxy: "",
     no_proxy: false,
@@ -171,6 +172,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     token_env: "",
     token_env_explicit: false,
     source_token_env: "",
+    source_username: "",
     base_url: "",
     proxy: "",
     no_proxy: false,
@@ -253,10 +255,12 @@ pub fn default_control() -> @session.RunControl[
 
 ///|
 fn is_remote(root : String) -> Bool {
-  root.has_prefix("http://") ||
-  root.has_prefix("https://") ||
-  root.has_prefix("git@") ||
-  root.has_prefix("ssh://")
+  let lowered = root.to_lower()
+  lowered.has_prefix("http://") ||
+  lowered.has_prefix("https://") ||
+  lowered.has_prefix("git@") ||
+  lowered.has_prefix("ssh://") ||
+  lowered.has_prefix("git://")
 }
 
 ///|
@@ -285,6 +289,13 @@ fn build_source_spec(
   commit_ref : String,
 ) -> Result[@spi.Source, CliOutcome] {
   if is_remote(root) {
+    if !root.to_lower().has_prefix("https://") {
+      return Err(
+        ArgError(
+          "unsupported remote source: only HTTPS remote URLs are supported (for example https://github.com/org/repo.git); SSH (ssh://, git@) and git:// are not supported in this version and require a separate design",
+        ),
+      )
+    }
     match
       @spi.Source::make_git(
         root,
@@ -1375,6 +1386,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     token_env: f.token_env,
     token_env_explicit: f.token_env_explicit,
     source_token_env: f.source_token_env,
+    source_username: f.source_username,
     base_url: f.base_url,
     proxy: f.proxy,
     no_proxy: f.no_proxy,
@@ -1442,6 +1454,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     token_env: f.token_env,
     token_env_explicit: f.token_env_explicit,
     source_token_env: f.source_token_env,
+    source_username: f.source_username,
     base_url: f.base_url,
     proxy: f.proxy,
     no_proxy: f.no_proxy,
@@ -1592,6 +1605,12 @@ pub fn print_usage(io : Stdio) -> Unit {
     "  --no-cache          disable the user-level model response cache for this run",
   )
   io.err("  --subdir <path>     subdirectory inside the source")
+  io.err(
+    "  --source-token-env <ENV>  read the remote Git token from env var NAME (name only; secret stays out of argv and logs)",
+  )
+  io.err(
+    "  --source-username <name>  remote Git HTTPS credential username (default: x-access-token; CLI only, never persisted)",
+  )
   io.err("  --model, --provider override model/provider")
   io.err("  --json              machine-parseable NDJSON output (stdout)")
   io.err("  --verbose           verbose diagnostics (stderr)")
@@ -2062,6 +2081,10 @@ fn search_hit_details_json(report : @session.SearchReport) -> String {
         ("snippet", json_string(h.snippet)),
         ("text", json_string(h.text)),
         ("content_hash", json_string(h.content_hash)),
+        (
+          "symbol",
+          json_string(@session.search_hit_symbol(h.heading_path, h.text)),
+        ),
       ])
   }
   hits_json + "]"

@@ -257,6 +257,9 @@ fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   if source_token_env.length() > 0 {
     remote = remote.with_token_env(source_token_env)
   }
+  if f.source_username.length() > 0 {
+    remote = remote.with_username(f.source_username)
+  }
   remote
 }
 

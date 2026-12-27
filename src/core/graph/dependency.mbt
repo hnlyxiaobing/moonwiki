@@ -3,6 +3,7 @@ priv enum DepRef {
   ByName(String)
   ByRelative(String)
   MoonImport(String)
+  ByRepoPath(String)
 }
 
 ///|
@@ -249,28 +250,666 @@ fn parse_go_dependencies(text : String) -> DepParse {
 }
 
 ///|
-fn parse_pyproject_dependencies(text : String) -> DepParse {
-  let refs : Array[DepRef] = []
-  for line in text.split("\n") {
-    let trimmed = line.trim().to_owned()
-    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+fn strip_toml_comment(line : String) -> String {
+  let n = line.length()
+  let mut i = 0
+  let mut quote = 0
+  while i < n {
+    let code = line.at(i).to_int()
+    if quote != 0 {
+      if quote == 34 && code == 92 {
+        i = i + 2
+        continue
+      }
+      if code == quote {
+        quote = 0
+      }
+    } else if code == 34 || code == 39 {
+      quote = code
+    } else if code == 35 {
+      return line[:i].to_owned()
+    }
+    i = i + 1
+  }
+  line
+}
+
+///|
+fn toml_assignment(line : String) -> (String, String)? {
+  let n = line.length()
+  let mut i = 0
+  let mut quote = 0
+  while i < n {
+    let code = line.at(i).to_int()
+    if quote != 0 {
+      if quote == 34 && code == 92 {
+        i = i + 2
+        continue
+      }
+      if code == quote {
+        quote = 0
+      }
+    } else if code == 34 || code == 39 {
+      quote = code
+    } else if code == 61 {
+      let key = line[:i].trim().to_owned()
+      let value = line[i + 1:].trim().to_owned()
+      return Some((key, value))
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn toml_quoted_string(text : String) -> String? {
+  let n = text.length()
+  if n < 2 {
+    return None
+  }
+  let quote = text.at(0).to_int()
+  if quote != 34 && quote != 39 {
+    return None
+  }
+  let mut i = 1
+  while i < n {
+    let code = text.at(i).to_int()
+    if quote == 34 && code == 92 {
+      i = i + 2
       continue
     }
-    if trimmed.contains("path") {
-      let candidate = match quoted_after(trimmed, "path") {
-        Some(value) => Some(value)
-        None => first_quoted(trimmed)
+    if code == quote {
+      if text[i + 1:].trim().length() == 0 {
+        return Some(text[1:i].to_owned())
       }
-      match candidate {
+      return None
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn toml_key_name(key : String) -> String {
+  let k = key.trim().to_owned()
+  if k.length() >= 2 && (k.at(0).to_int() == 34 || k.at(0).to_int() == 39) {
+    match toml_quoted_string(k) {
+      Some(value) => value
+      None => ""
+    }
+  } else {
+    k
+  }
+}
+
+///|
+fn is_relative_local_path(path : String) -> Bool {
+  let p = path.trim().to_owned()
+  if p.length() == 0 {
+    return false
+  }
+  if p.has_prefix("/") || p.has_prefix("\\") {
+    return false
+  }
+  if p.length() >= 2 && p.at(1).to_int() == 58 {
+    return false
+  }
+  if p.contains("://") {
+    return false
+  }
+  true
+}
+
+///|
+fn dep_ref_key(reference : DepRef) -> String {
+  match reference {
+    ByName(name) => "name:" + name
+    ByRelative(path) => "path:" + path
+    MoonImport(name) => "import:" + name
+    ByRepoPath(path) => "repo:" + path
+  }
+}
+
+///|
+fn push_unique_dep_ref(refs : Array[DepRef], reference : DepRef) -> Unit {
+  let key = dep_ref_key(reference)
+  for existing in refs {
+    if dep_ref_key(existing) == key {
+      return
+    }
+  }
+  refs.push(reference)
+}
+
+///|
+fn is_toml_space_code(code : Int32) -> Bool {
+  code == 32 || code == 9 || code == 10 || code == 13
+}
+
+///|
+fn is_toml_key_char(code : Int32) -> Bool {
+  (code >= 48 && code <= 57) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  code == 45 ||
+  code == 95
+}
+
+///|
+fn collect_toml_balanced_value(
+  lines : Array[String],
+  start : Int32,
+  initial : String,
+  open_code : Int32,
+  close_code : Int32,
+  unterminated_reason : String,
+) -> (String, Int32, String?) {
+  let buf = StringBuilder()
+  let mut line_index = start
+  let mut fragment = initial
+  let mut depth = 0
+  let mut quote = 0
+  let mut malformed : String? = None
+  let mut done = false
+  while !done {
+    buf.write_string(fragment)
+    buf.write_string("\n")
+    let n = fragment.length()
+    let mut j = 0
+    while j < n && !done {
+      let code = fragment.at(j).to_int()
+      if quote != 0 {
+        if quote == 34 && code == 92 {
+          j = j + 2
+          continue
+        }
+        if code == quote {
+          quote = 0
+        }
+      } else if code == 34 || code == 39 {
+        quote = code
+      } else if code == open_code {
+        depth = depth + 1
+      } else if code == close_code {
+        depth = depth - 1
+        if depth <= 0 {
+          done = true
+        } else if depth < 0 {
+          malformed = Some("unexpected closing delimiter in dependency value")
+        }
+      }
+      j = j + 1
+    }
+    if malformed is Some(_) {
+      break
+    }
+    if done {
+      break
+    }
+    if quote != 0 {
+      malformed = Some("unterminated string in dependency value")
+      break
+    }
+    line_index = line_index + 1
+    if line_index >= lines.length() {
+      malformed = Some(unterminated_reason)
+      break
+    }
+    fragment = strip_toml_comment(lines[line_index])
+  }
+  (buf.to_string(), line_index, malformed)
+}
+
+///|
+fn parse_toml_array_items(raw : String) -> (Array[String], String?) {
+  let items : Array[String] = []
+  let n = raw.length()
+  let mut i = 0
+  let mut started = false
+  let mut depth = 0
+  let mut brace_depth = 0
+  let mut quote = 0
+  let mut current = ""
+  let mut malformed : String? = None
+  while i < n {
+    let code = raw.at(i).to_int()
+    let ch = raw[i:i + 1].to_owned()
+    if quote != 0 {
+      current = current + ch
+      if quote == 34 && code == 92 && i + 1 < n {
+        i = i + 1
+        current = current + raw[i:i + 1].to_owned()
+      } else if code == quote {
+        quote = 0
+      }
+      i = i + 1
+      continue
+    }
+    if code == 34 || code == 39 {
+      quote = code
+      current = current + ch
+      i = i + 1
+      continue
+    }
+    if code == 35 {
+      while i < n && raw.at(i).to_int() != 10 {
+        i = i + 1
+      }
+      continue
+    }
+    if !started {
+      if code == 91 {
+        started = true
+        depth = 1
+      }
+      i = i + 1
+      continue
+    }
+    if code == 91 {
+      depth = depth + 1
+      current = current + ch
+      i = i + 1
+      continue
+    }
+    if code == 93 {
+      depth = depth - 1
+      if depth == 0 {
+        let item = current.trim().to_owned()
+        if item.length() > 0 {
+          items.push(item)
+        }
+        i = i + 1
+        break
+      }
+      current = current + ch
+      i = i + 1
+      continue
+    }
+    if code == 123 {
+      brace_depth = brace_depth + 1
+      current = current + ch
+      i = i + 1
+      continue
+    }
+    if code == 125 {
+      brace_depth = brace_depth - 1
+      if brace_depth < 0 {
+        malformed = Some("unexpected closing brace in dependency array")
+        break
+      }
+      current = current + ch
+      i = i + 1
+      continue
+    }
+    if code == 44 && depth == 1 && brace_depth == 0 {
+      let item = current.trim().to_owned()
+      if item.length() > 0 {
+        items.push(item)
+      }
+      current = ""
+      i = i + 1
+      continue
+    }
+    current = current + ch
+    i = i + 1
+  }
+  if quote != 0 {
+    malformed = first_problem(
+      malformed, "unterminated string in dependency array",
+    )
+  }
+  if !started {
+    malformed = first_problem(malformed, "malformed dependency array")
+  } else if depth != 0 {
+    malformed = first_problem(malformed, "unterminated dependency array")
+  }
+  (items, malformed)
+}
+
+///|
+fn inline_table_value_after_key(
+  body : String,
+  after_key : Int32,
+  end : Int32,
+) -> (Bool, String?) {
+  let mut k = after_key
+  while k < end && is_toml_space_code(body.at(k).to_int()) {
+    k = k + 1
+  }
+  if k >= end || body.at(k).to_int() != 61 {
+    return (false, None)
+  }
+  k = k + 1
+  while k < end && is_toml_space_code(body.at(k).to_int()) {
+    k = k + 1
+  }
+  if k >= end {
+    return (true, None)
+  }
+  let quote = body.at(k).to_int()
+  if quote != 34 && quote != 39 {
+    return (true, None)
+  }
+  let value_start = k + 1
+  let mut value_end = value_start
+  while value_end < end {
+    let code = body.at(value_end).to_int()
+    if quote == 34 && code == 92 {
+      value_end = value_end + 2
+      continue
+    }
+    if code == quote {
+      return (true, Some(body[value_start:value_end].to_owned()))
+    }
+    value_end = value_end + 1
+  }
+  (true, None)
+}
+
+///|
+fn inline_table_string_field(body : String, key : String) -> String? {
+  let mut start = 0
+  let mut end = body.length()
+  if end > start && body.at(start).to_int() == 123 {
+    start = start + 1
+  }
+  if end > start && body.at(end - 1).to_int() == 125 {
+    end = end - 1
+  }
+  let mut i = start
+  while i < end {
+    let code = body.at(i).to_int()
+    if code == 34 || code == 39 {
+      let quote = code
+      let token_start = i + 1
+      let mut j = token_start
+      let mut closed = false
+      while j < end {
+        let cj = body.at(j).to_int()
+        if quote == 34 && cj == 92 {
+          j = j + 2
+          continue
+        }
+        if cj == quote {
+          closed = true
+          break
+        }
+        j = j + 1
+      }
+      if !closed {
+        return None
+      }
+      let token = body[token_start:j].to_owned()
+      if token == key {
+        let (matched, value) = inline_table_value_after_key(body, j + 1, end)
+        if matched {
+          return value
+        }
+      }
+      i = j + 1
+      continue
+    }
+    if is_toml_key_char(code) {
+      let token_start = i
+      while i < end && is_toml_key_char(body.at(i).to_int()) {
+        i = i + 1
+      }
+      let token = body[token_start:i].to_owned()
+      if token == key {
+        let (matched, value) = inline_table_value_after_key(body, i, end)
+        if matched {
+          return value
+        }
+      }
+      continue
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn inline_table_path(body : String) -> String? {
+  inline_table_string_field(body, "path")
+}
+
+///|
+fn pyproject_requirement_name(text : String) -> String {
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let code = text.at(i).to_int()
+    let ok = (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code == 45 ||
+      code == 46 ||
+      code == 95
+    if ok {
+      i = i + 1
+    } else {
+      break
+    }
+  }
+  text[:i].trim().to_owned()
+}
+
+///|
+fn requirement_url_token(text : String) -> String {
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let code = text.at(i).to_int()
+    if code <= 32 || code == 59 {
+      break
+    }
+    i = i + 1
+  }
+  text[:i].trim().to_owned()
+}
+
+///|
+fn pyproject_requirement_ref(raw : String) -> DepRef? {
+  let s = raw.trim().to_owned()
+  if s.length() == 0 {
+    return None
+  }
+  if s.has_prefix("./") ||
+    s.has_prefix("../") ||
+    s.has_prefix(".\\") ||
+    s.has_prefix("..\\") {
+    let path = requirement_url_token(s)
+    if is_relative_local_path(path) {
+      return Some(ByRelative(path))
+    }
+    return None
+  }
+  let at = find_char(s, '@')
+  if at > 0 {
+    let left = s[:at].trim().to_owned()
+    let right = s[at + 1:].trim().to_owned()
+    let name = pyproject_requirement_name(left)
+    if right.length() == 0 {
+      if name.length() > 0 {
+        return Some(ByName(name))
+      }
+      return None
+    }
+    let lowered = right.to_lower()
+    if lowered.has_prefix("file://") {
+      return None
+    }
+    if lowered.has_prefix("file:") {
+      let path = requirement_url_token(right[5:].to_owned())
+      if is_relative_local_path(path) {
+        return Some(ByRelative(path))
+      }
+      return None
+    }
+    if name.length() > 0 {
+      Some(ByName(name))
+    } else {
+      None
+    }
+  } else {
+    let name = pyproject_requirement_name(s)
+    if name.length() > 0 {
+      Some(ByName(name))
+    } else {
+      None
+    }
+  }
+}
+
+///|
+fn pyproject_array_items_refs(
+  refs : Array[DepRef],
+  items : Array[String],
+) -> String? {
+  let mut problem : String? = None
+  for item in items {
+    let s = item.trim().to_owned()
+    if s.length() == 0 {
+      continue
+    }
+    let first = s.at(0).to_int()
+    if first == 34 || first == 39 {
+      match toml_quoted_string(s) {
         Some(value) =>
-          if value.has_prefix(".") || value.has_prefix("/") {
-            refs.push(ByRelative(value))
+          match pyproject_requirement_ref(value) {
+            Some(reference) => push_unique_dep_ref(refs, reference)
+            None => ()
+          }
+        None =>
+          problem = first_problem(
+            problem, "malformed dependency string in array",
+          )
+      }
+    } else if first == 123 {
+      match inline_table_path(s) {
+        Some(path) =>
+          if is_relative_local_path(path) {
+            push_unique_dep_ref(refs, ByRelative(path))
           }
         None => ()
       }
+    } else {
+      problem = first_problem(problem, "malformed dependency entry in array")
     }
   }
-  DepParse::{ refs, externals: 0, malformed: None, }
+  problem
+}
+
+///|
+fn parse_pyproject_dependencies(text : String) -> DepParse {
+  let refs : Array[DepRef] = []
+  let mut problem : String? = None
+  let lines : Array[String] = []
+  for raw in text.split("\n") {
+    lines.push(raw.to_owned())
+  }
+  let mut section = ""
+  let mut i = 0
+  while i < lines.length() {
+    let stripped = strip_toml_comment(lines[i])
+    let trimmed = stripped.trim().to_owned()
+    if trimmed.length() == 0 {
+      i = i + 1
+      continue
+    }
+    if trimmed.has_prefix("[") && trimmed.has_suffix("]") {
+      section = trimmed[1:trimmed.length() - 1].trim().to_owned()
+      i = i + 1
+      continue
+    }
+    if section == "project" || section == "project.optional-dependencies" {
+      match toml_assignment(trimmed) {
+        Some((key, value)) => {
+          let is_dependency = if section == "project" {
+            key == "dependencies"
+          } else {
+            true
+          }
+          if is_dependency {
+            if value.has_prefix("[") {
+              let (raw, next_index, malformed) = collect_toml_balanced_value(
+                lines, i, value, 91, 93, "unterminated dependencies array",
+              )
+              match malformed {
+                Some(reason) => problem = first_problem(problem, reason)
+                None =>
+                  match parse_toml_array_items(raw) {
+                    (_, Some(reason)) =>
+                      problem = first_problem(problem, reason)
+                    (items, None) =>
+                      match pyproject_array_items_refs(refs, items) {
+                        Some(reason) => problem = first_problem(problem, reason)
+                        None => ()
+                      }
+                  }
+              }
+              i = next_index + 1
+              continue
+            } else if value.length() == 0 {
+              problem = first_problem(problem, "dependencies value is missing")
+            } else {
+              problem = first_problem(
+                problem, "dependencies must be a TOML array",
+              )
+            }
+          }
+        }
+        None => ()
+      }
+    } else if section == "tool.poetry.dependencies" {
+      match toml_assignment(trimmed) {
+        Some((raw_key, value)) => {
+          let key = toml_key_name(raw_key)
+          if key.length() > 0 && key != "python" {
+            if value.has_prefix("{") {
+              let (raw, next_index, malformed) = collect_toml_balanced_value(
+                lines, i, value, 123, 125, "unterminated poetry dependency table",
+              )
+              match malformed {
+                Some(reason) => problem = first_problem(problem, reason)
+                None =>
+                  match inline_table_path(raw) {
+                    Some(path) =>
+                      if is_relative_local_path(path) {
+                        push_unique_dep_ref(refs, ByRelative(path))
+                      }
+                    None => push_unique_dep_ref(refs, ByName(key))
+                  }
+              }
+              i = next_index + 1
+              continue
+            } else if value.length() == 0 {
+              problem = first_problem(
+                problem, "poetry dependency value is missing",
+              )
+            } else {
+              let first = value.at(0).to_int()
+              if first == 34 || first == 39 {
+                match toml_quoted_string(value) {
+                  Some(_) => push_unique_dep_ref(refs, ByName(key))
+                  None =>
+                    problem = first_problem(
+                      problem, "unterminated string in poetry dependency value",
+                    )
+                }
+              } else {
+                push_unique_dep_ref(refs, ByName(key))
+              }
+            }
+          }
+        }
+        None =>
+          problem = first_problem(problem, "malformed poetry dependency entry")
+      }
+    }
+    i = i + 1
+  }
+  DepParse::{ refs, externals: 0, malformed: problem, }
 }
 
 ///|
@@ -641,6 +1280,499 @@ fn parse_moon_pkg_imports(text : String) -> DepParse {
 }
 
 ///|
+fn strip_moon_mod_version(raw : String) -> String {
+  let at = find_char(raw, '@')
+  if at >= 0 {
+    raw[:at].trim().to_owned()
+  } else {
+    raw.trim().to_owned()
+  }
+}
+
+///|
+fn parse_moon_mod_dependencies(text : String) -> DepParse {
+  let parsed = parse_moon_pkg_imports(text)
+  let refs : Array[DepRef] = []
+  let mut problem = parsed.malformed
+  for reference in parsed.refs {
+    match reference {
+      MoonImport(raw) => {
+        let name = strip_moon_mod_version(raw)
+        if name.length() == 0 {
+          problem = first_problem(
+            problem, "import module name must not be empty",
+          )
+        } else {
+          push_unique_dep_ref(refs, MoonImport(name))
+        }
+      }
+      _ => ()
+    }
+  }
+  DepParse::{ refs, externals: parsed.externals, malformed: problem, }
+}
+
+///|
+priv enum GradleToken {
+  GradleWord(String)
+  GradleString(String)
+  GradleLParen
+  GradleRParen
+  GradleComma
+}
+
+///|
+fn gradle_is_space_code(code : Int32) -> Bool {
+  code == 32 || code == 9 || code == 10 || code == 13
+}
+
+///|
+fn gradle_is_symbol_code(code : Int32) -> Bool {
+  code == 40 ||
+  code == 41 ||
+  code == 123 ||
+  code == 125 ||
+  code == 46 ||
+  code == 58 ||
+  code == 61 ||
+  code == 44 ||
+  code == 59 ||
+  code == 91 ||
+  code == 93 ||
+  code == 34 ||
+  code == 39 ||
+  code == 47
+}
+
+///|
+fn tokenize_gradle(text : String) -> Array[GradleToken] {
+  let tokens : Array[GradleToken] = []
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let code = text.at(i).to_int()
+    if gradle_is_space_code(code) {
+      i = i + 1
+      continue
+    }
+    if code == 47 && i + 1 < n {
+      let next = text.at(i + 1).to_int()
+      if next == 47 {
+        i = i + 2
+        while i < n && text.at(i).to_int() != 10 {
+          i = i + 1
+        }
+        continue
+      }
+      if next == 42 {
+        i = i + 2
+        while i + 1 < n &&
+              !(text.at(i).to_int() == 42 && text.at(i + 1).to_int() == 47) {
+          i = i + 1
+        }
+        if i + 1 < n {
+          i = i + 2
+        } else {
+          i = n
+        }
+        continue
+      }
+    }
+    if code == 34 || code == 39 {
+      let quote = code
+      let start = i + 1
+      let mut j = start
+      let mut closed = false
+      while j < n {
+        let cj = text.at(j).to_int()
+        if cj == 10 || cj == 13 {
+          break
+        }
+        if cj == 92 {
+          j = j + 2
+          continue
+        }
+        if cj == quote {
+          closed = true
+          break
+        }
+        j = j + 1
+      }
+      if closed {
+        tokens.push(GradleString(text[start:j].to_owned()))
+        i = j + 1
+      } else {
+        i = j + 1
+      }
+      continue
+    }
+    if code == 40 {
+      tokens.push(GradleLParen)
+      i = i + 1
+      continue
+    }
+    if code == 41 {
+      tokens.push(GradleRParen)
+      i = i + 1
+      continue
+    }
+    if code == 44 {
+      tokens.push(GradleComma)
+      i = i + 1
+      continue
+    }
+    if gradle_is_symbol_code(code) {
+      i = i + 1
+      continue
+    }
+    let start = i
+    while i < n {
+      let ci = text.at(i).to_int()
+      if gradle_is_space_code(ci) || gradle_is_symbol_code(ci) {
+        break
+      }
+      i = i + 1
+    }
+    if i == start {
+      i = i + 1
+    } else {
+      tokens.push(GradleWord(text[start:i].to_owned()))
+    }
+  }
+  tokens
+}
+
+///|
+fn gradle_valid_segment(seg : String) -> Bool {
+  if seg.length() == 0 || seg == "." || seg == ".." {
+    return false
+  }
+  for c in seg {
+    let code = c.to_int()
+    let ok = (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code == 45 ||
+      code == 46 ||
+      code == 95
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn gradle_normalize_spec(raw : String) -> String? {
+  let s = raw.trim().to_owned()
+  if s.length() == 0 || s.contains("/") || s.contains("\\") {
+    return None
+  }
+  let parts : Array[String] = []
+  let mut seg = ""
+  for c in s {
+    if c == ':' {
+      if seg.length() > 0 {
+        parts.push(seg)
+        seg = ""
+      }
+    } else {
+      seg = seg + c.to_string()
+    }
+  }
+  if seg.length() > 0 {
+    parts.push(seg)
+  }
+  if parts.length() == 0 {
+    return None
+  }
+  let mut out = ""
+  for part in parts {
+    if !gradle_valid_segment(part) {
+      return None
+    }
+    out = out + ":" + part
+  }
+  Some(out)
+}
+
+///|
+fn gradle_module_dir(spec : String) -> String {
+  let mut out = ""
+  let mut first = true
+  for raw in spec.split(":") {
+    let seg = raw.to_owned()
+    if seg.length() == 0 {
+      continue
+    }
+    if !first {
+      out = out + "/"
+    }
+    out = out + seg
+    first = false
+  }
+  out
+}
+
+///|
+priv struct GradleSettings {
+  includes : Array[String]
+  uncertain : Bool
+}
+
+///|
+fn parse_gradle_settings(text : String) -> GradleSettings {
+  let tokens = tokenize_gradle(text)
+  let includes : Array[String] = []
+  let mut uncertain = false
+  let n = tokens.length()
+  let mut i = 0
+  while i < n {
+    match tokens[i] {
+      GradleWord(word) =>
+        if word == "projectDir" {
+          uncertain = true
+          i = i + 1
+        } else if word == "include" {
+          i = i + 1
+          if i < n {
+            match tokens[i] {
+              GradleLParen => {
+                i = i + 1
+                while i < n {
+                  match tokens[i] {
+                    GradleRParen => {
+                      i = i + 1
+                      break
+                    }
+                    GradleString(s) => {
+                      match gradle_normalize_spec(s) {
+                        Some(spec) =>
+                          if !contains_string(includes, spec) {
+                            includes.push(spec)
+                          }
+                        None => ()
+                      }
+                      i = i + 1
+                    }
+                    _ => i = i + 1
+                  }
+                }
+              }
+              GradleString(_) => {
+                let mut expecting = true
+                while i < n {
+                  match tokens[i] {
+                    GradleString(s) =>
+                      if expecting {
+                        match gradle_normalize_spec(s) {
+                          Some(spec) =>
+                            if !contains_string(includes, spec) {
+                              includes.push(spec)
+                            }
+                          None => ()
+                        }
+                        expecting = false
+                        i = i + 1
+                      } else {
+                        break
+                      }
+                    GradleComma =>
+                      if expecting {
+                        break
+                      } else {
+                        expecting = true
+                        i = i + 1
+                      }
+                    _ => break
+                  }
+                }
+              }
+              _ => i = i + 1
+            }
+          }
+        } else {
+          i = i + 1
+        }
+      _ => i = i + 1
+    }
+  }
+  GradleSettings::{ includes, uncertain, }
+}
+
+///|
+fn parse_gradle_project_refs(text : String) -> Array[String] {
+  let tokens = tokenize_gradle(text)
+  let specs : Array[String] = []
+  let n = tokens.length()
+  let mut i = 0
+  while i < n {
+    match tokens[i] {
+      GradleWord(word) =>
+        if word == "project" {
+          let has_paren = if i + 1 < n {
+            match tokens[i + 1] {
+              GradleLParen => true
+              _ => false
+            }
+          } else {
+            false
+          }
+          if has_paren {
+            let mut depth = 0
+            let mut j = i + 1
+            let mut found : String? = None
+            let mut finished = false
+            while j < n && !finished {
+              match tokens[j] {
+                GradleLParen => {
+                  depth = depth + 1
+                  j = j + 1
+                }
+                GradleRParen => {
+                  depth = depth - 1
+                  j = j + 1
+                  if depth == 0 {
+                    finished = true
+                  }
+                }
+                GradleString(s) => {
+                  let already = match found {
+                    Some(_) => true
+                    None => false
+                  }
+                  if !already && s.has_prefix(":") {
+                    found = Some(s)
+                  }
+                  j = j + 1
+                }
+                _ => j = j + 1
+              }
+            }
+            match found {
+              Some(raw) =>
+                match gradle_normalize_spec(raw) {
+                  Some(spec) =>
+                    if !contains_string(specs, spec) {
+                      specs.push(spec)
+                    }
+                  None => ()
+                }
+              None => ()
+            }
+            i = j
+          } else {
+            i = i + 1
+          }
+        } else {
+          i = i + 1
+        }
+      _ => i = i + 1
+    }
+  }
+  specs
+}
+
+///|
+fn parse_gradle_dependencies(
+  text : String,
+  settings_root : String,
+  settings_text : String?,
+) -> DepParse {
+  let specs = parse_gradle_project_refs(text)
+  let refs : Array[DepRef] = []
+  if specs.length() > 0 {
+    match settings_text {
+      Some(settings) => {
+        let info = parse_gradle_settings(settings)
+        if !info.uncertain {
+          for spec in specs {
+            if contains_string(info.includes, spec) {
+              let dir = gradle_module_dir(spec)
+              if dir.length() > 0 {
+                let target = if settings_root.length() == 0 {
+                  dir
+                } else {
+                  settings_root + "/" + dir
+                }
+                push_unique_dep_ref(refs, ByRepoPath(target))
+              }
+            }
+          }
+        }
+      }
+      None =>
+        for spec in specs {
+          let dir = gradle_module_dir(spec)
+          if dir.length() > 0 {
+            push_unique_dep_ref(refs, ByRepoPath(dir))
+          }
+        }
+    }
+  }
+  DepParse::{ refs, externals: 0, malformed: None, }
+}
+
+///|
+fn gradle_settings_for(
+  root : String,
+  texts : ArrayView[ManifestText],
+) -> (String, String?) {
+  let current = split_path(root)
+  let names : Array[String] = ["settings.gradle", "settings.gradle.kts"]
+  let mut found_root = ""
+  let mut found : String? = None
+  let mut running = true
+  while running {
+    let dir = join_path(current)
+    let mut combined : String? = None
+    for name in names {
+      let path = if dir.length() == 0 { name } else { dir + "/" + name }
+      match find_manifest_text(texts, path) {
+        Some(content) =>
+          combined = match combined {
+            None => Some(content)
+            Some(existing) => Some(existing + "\n" + content)
+          }
+        None => ()
+      }
+    }
+    match combined {
+      Some(content) => {
+        found_root = dir
+        found = Some(content)
+        running = false
+      }
+      None =>
+        if current.length() == 0 {
+          running = false
+        } else {
+          current.pop() |> ignore
+        }
+    }
+  }
+  (found_root, found)
+}
+
+///|
+fn parse_candidate_dependencies(
+  candidate : Candidate,
+  text : String,
+  texts : ArrayView[ManifestText],
+) -> DepParse {
+  match candidate.kind {
+    Gradle => {
+      let (settings_root, settings_text) = gradle_settings_for(
+        candidate.root,
+        texts,
+      )
+      parse_gradle_dependencies(text, settings_root, settings_text)
+    }
+    _ => parse_dependencies(candidate.kind, text)
+  }
+}
+
+///|
 fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
   match kind {
     Npm => parse_json_dependencies(text, NpmDialect)
@@ -648,9 +1780,9 @@ fn parse_dependencies(kind : ManifestKind, text : String) -> DepParse {
     GoMod => parse_go_dependencies(text)
     Pyproject => parse_pyproject_dependencies(text)
     Maven => parse_maven_dependencies(text)
-    Gradle => DepParse::{ refs: [], externals: 0, malformed: None, }
+    Gradle => parse_gradle_dependencies(text, "", None)
     Csproj => parse_csproj_dependencies(text)
-    MoonMod => DepParse::{ refs: [], externals: 0, malformed: None, }
+    MoonMod => parse_moon_mod_dependencies(text)
     MoonPkg => parse_moon_pkg_imports(text)
     Composer => {
       let parsed = parse_json_dependencies(text, ComposerDialect)
@@ -891,6 +2023,11 @@ fn resolve_dep(
           Unresolved
         }
       }
+    ByRepoPath(path) =>
+      match match_package(path, roots) {
+        Some(root) => if root == from_root { SelfRef } else { Target(root) }
+        None => Unresolved
+      }
   }
 }
 
@@ -925,7 +2062,7 @@ fn build_edges(
     let node = nodes[i]
     match find_manifest_text(texts, candidate.manifest_path) {
       Some(text) => {
-        let parsed = parse_dependencies(candidate.kind, text)
+        let parsed = parse_candidate_dependencies(candidate, text, texts)
         match parsed.malformed {
           Some(reason) =>
             warnings.push(MalformedManifest(candidate.manifest_path, reason))

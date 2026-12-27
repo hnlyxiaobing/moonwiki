@@ -189,12 +189,11 @@ pub fn Chunk::heading_path(self : Chunk) -> Array[String] {
 }
 
 ///|
-pub fn Chunk::symbol(self : Chunk) -> String {
-  let heads = self.heading_path
-  if heads.length() > 0 {
-    return heads[heads.length() - 1]
+pub fn symbol_from_parts(heading_path : Array[String], text : String) -> String {
+  if heading_path.length() > 0 {
+    return heading_path[heading_path.length() - 1]
   }
-  for raw in self.text.split("\n") {
+  for raw in text.split("\n") {
     let line = raw.trim().to_owned()
     if line.length() == 0 {
       continue
@@ -205,6 +204,11 @@ pub fn Chunk::symbol(self : Chunk) -> String {
     }
   }
   ""
+}
+
+///|
+pub fn Chunk::symbol(self : Chunk) -> String {
+  symbol_from_parts(self.heading_path, self.text)
 }
 
 ///|

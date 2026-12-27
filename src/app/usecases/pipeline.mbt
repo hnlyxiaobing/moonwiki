@@ -448,6 +448,14 @@ fn[G, M, E, P] canonical_snapshot_for_services(
 }
 
 ///|
+fn is_gradle_settings_path(path : String) -> Bool {
+  path == "settings.gradle" ||
+  path == "settings.gradle.kts" ||
+  path.has_suffix("/settings.gradle") ||
+  path.has_suffix("/settings.gradle.kts")
+}
+
+///|
 fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_manifest_texts(
   git : G,
   handle : @spi.SnapshotHandle,
@@ -462,7 +470,7 @@ fn[G : @spi.GitAccess, C : @spi.CancellationToken] collect_manifest_texts(
     let path_str = entry.path().to_string()
     let kind = @graph.ManifestKind::from_path(path_str)
     match kind {
-      None => continue
+      None => if is_gradle_settings_path(path_str) { () } else { continue }
       Some(_) => ()
     }
     match check_cancel(cancel) {

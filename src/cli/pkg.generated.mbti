@@ -403,6 +403,7 @@ pub struct GenerateFlags {
   token_env : String
   token_env_explicit : Bool
   source_token_env : String
+  source_username : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -605,6 +606,7 @@ pub struct UpdateFlags {
   token_env : String
   token_env_explicit : Bool
   source_token_env : String
+  source_username : String
   base_url : String
   proxy : String
   no_proxy : Bool

@@ -214,6 +214,8 @@ pub fn scope_all_requires_allow_large(String, Bool) -> String?
 
 pub fn scope_degradation_warning(String) -> String?
 
+pub fn search_hit_symbol(Array[String], String) -> String
+
 pub fn strict_citation_source_ratio_gate(Array[String], Array[String], Array[@model.Evidence], @model.Snapshot, Int32) -> (Bool, String)
 
 pub fn update_editorial_plan_json(@usecases.UpdateReport) -> String?
@@ -221,6 +223,8 @@ pub fn update_editorial_plan_json(@usecases.UpdateReport) -> String?
 pub fn usecase_error_is_repo_limit(@usecases.UseCaseError) -> Bool
 
 pub fn validate_config_value(String, String) -> Result[Unit, String]
+
+pub fn validate_remote_username(String) -> Result[Unit, SessionError]
 
 pub fn validation_error_messages(@usecases.ValidateReport) -> Array[String]
 

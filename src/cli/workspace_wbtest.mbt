@@ -276,7 +276,7 @@ test "wsx search aggregates members deterministically with member field, limit a
     for
       key in [
         "member", "id", "path", "start_line", "end_line", "score", "heading_path",
-        "snippet", "text", "content_hash",
+        "snippet", "text", "content_hash", "symbol",
       ] {
       assert_true(wmcp_has(hit, key), msg="hit field present: " + key)
     }
@@ -824,6 +824,7 @@ test "wsx mcp workspace: initialize, tools/list and aggregated search/coverage/r
   assert_true(hits.length() > 0, msg="workspace hits")
   for hit in hits {
     assert_true(wmcp_has(hit, "member"), msg="workspace hit carries member")
+    assert_true(wmcp_has(hit, "symbol"), msg="workspace hit carries symbol")
   }
   let (cio, cout, _cerr) = capturing_stdio()
   let cli_flags = wsx_search_flags([

@@ -70,3 +70,58 @@ test "long code files split on symbol boundaries instead of midpoint" {
     Err(e) => assert_true(false, msg=e.message())
   }
 }
+
+///|
+test "symbol_from_parts follows heading, declaration, unicode and multiline rules" {
+  assert_eq(
+    @retrieval.symbol_from_parts(["Title", "Setup"], "content"),
+    "Setup",
+  )
+  assert_eq(
+    @retrieval.symbol_from_parts(["标题", "配置"], "正文"),
+    "配置",
+  )
+  assert_eq(
+    @retrieval.symbol_from_parts(
+      [],
+      "\n// header\n\npub fn compute_total(x : Int) -> Int {\n  x\n}\n",
+    ),
+    "compute_total",
+  )
+  assert_eq(@retrieval.symbol_from_parts([], "plain paragraph\nmore text"), "")
+  assert_eq(
+    @retrieval.symbol_from_parts([], "pub fn 计算() -> Int {\n}"),
+    "计算() -> Int {",
+  )
+  let code_input = fixture_input(
+    "src/demo.mbt",
+    @model.FileKind::Source,
+    "// header\npub fn compute_total(x : Int) -> Int {\n  x\n}\n",
+  )
+  match @retrieval.chunk_file(code_input, @retrieval.ChunkPolicy::default()) {
+    Ok(chunks) => {
+      assert_true(chunks.length() == 1, msg="small file one chunk")
+      assert_eq(
+        chunks[0].symbol(),
+        @retrieval.symbol_from_parts(chunks[0].heading_path(), chunks[0].text()),
+      )
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+  let doc_input = fixture_input(
+    "docs/guide.md",
+    @model.FileKind::Documentation,
+    "# Title\n\n## Setup\n\ncontent\n",
+  )
+  match @retrieval.chunk_file(doc_input, @retrieval.ChunkPolicy::default()) {
+    Ok(chunks) => {
+      assert_true(chunks.length() == 2, msg="two section chunks")
+      assert_eq(
+        chunks[1].symbol(),
+        @retrieval.symbol_from_parts(chunks[1].heading_path(), chunks[1].text()),
+      )
+      assert_eq(chunks[1].symbol(), "Setup")
+    }
+    Err(e) => assert_true(false, msg=e.message())
+  }
+}

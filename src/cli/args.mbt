@@ -43,6 +43,7 @@ pub struct GenerateFlags {
   token_env : String
   token_env_explicit : Bool
   source_token_env : String
+  source_username : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -115,6 +116,7 @@ pub struct UpdateFlags {
   token_env : String
   token_env_explicit : Bool
   source_token_env : String
+  source_username : String
   base_url : String
   proxy : String
   no_proxy : Bool
@@ -254,6 +256,17 @@ fn take_value(
 }
 
 ///|
+fn validate_source_username_flag(v : String) -> Result[String, String] {
+  if v.length() == 0 {
+    return Err("--source-username requires a non-empty value")
+  }
+  match @session.validate_remote_username(v) {
+    Ok(_) => Ok(v)
+    Err(e) => Err("--source-username: " + e.message())
+  }
+}
+
+///|
 fn parse_int32(s : String) -> Result[Int32, String] {
   if s.length() == 0 {
     return Err("expected an integer")
@@ -340,6 +353,7 @@ fn parse_generate(
   let mut token_env = ""
   let mut token_env_explicit = false
   let mut source_token_env = ""
+  let mut source_username = ""
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
@@ -433,6 +447,16 @@ fn parse_generate(
     } else if a == "--source-token-env" {
       match take_value(argv, i, "--source-token-env") {
         Ok(v) => source_token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-username" {
+      match take_value(argv, i, "--source-username") {
+        Ok(v) =>
+          match validate_source_username_flag(v) {
+            Ok(name) => source_username = name
+            Err(e) => return Err(e)
+          }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -664,6 +688,7 @@ fn parse_generate(
     token_env,
     token_env_explicit,
     source_token_env,
+    source_username,
     base_url,
     proxy,
     no_proxy,
@@ -744,6 +769,7 @@ fn parse_update(
   let mut token_env = ""
   let mut token_env_explicit = false
   let mut source_token_env = ""
+  let mut source_username = ""
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
@@ -828,6 +854,16 @@ fn parse_update(
     } else if a == "--source-token-env" {
       match take_value(argv, i, "--source-token-env") {
         Ok(v) => source_token_env = v
+        Err(e) => return Err(e)
+      }
+      i = i + 1
+    } else if a == "--source-username" {
+      match take_value(argv, i, "--source-username") {
+        Ok(v) =>
+          match validate_source_username_flag(v) {
+            Ok(name) => source_username = name
+            Err(e) => return Err(e)
+          }
         Err(e) => return Err(e)
       }
       i = i + 1
@@ -1031,6 +1067,7 @@ fn parse_update(
     token_env,
     token_env_explicit,
     source_token_env,
+    source_username,
     base_url,
     proxy,
     no_proxy,

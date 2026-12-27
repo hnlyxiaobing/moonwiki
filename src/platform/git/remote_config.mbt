@@ -116,10 +116,9 @@ struct RemoteCredential {
 }
 
 ///|
-pub fn RemoteCredential::make(
+pub fn validate_remote_username(
   username : String,
-  secret : String,
-) -> Result[RemoteCredential, @spi.SpiError] {
+) -> Result[Unit, @spi.SpiError] {
   if username.length() == 0 {
     return Err(@spi.InvalidArgument("credential username is empty"))
   }
@@ -134,6 +133,18 @@ pub fn RemoteCredential::make(
         "credential username contains an unsupported character",
       ),
     )
+  }
+  Ok(())
+}
+
+///|
+pub fn RemoteCredential::make(
+  username : String,
+  secret : String,
+) -> Result[RemoteCredential, @spi.SpiError] {
+  match validate_remote_username(username) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
   }
   if secret.length() == 0 {
     return Err(@spi.InvalidArgument("credential secret is empty"))

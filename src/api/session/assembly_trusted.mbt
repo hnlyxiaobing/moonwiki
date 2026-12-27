@@ -728,12 +728,30 @@ pub fn RemoteSettings::with_username(
 }
 
 ///|
+pub fn validate_remote_username(
+  username : String,
+) -> Result[Unit, SessionError] {
+  match @git.validate_remote_username(username) {
+    Ok(_) => Ok(())
+    Err(e) => Err(provider_error(e))
+  }
+}
+
+///|
 pub fn make_git_access(
   source : @spi.Source,
   remote : RemoteSettings,
 ) -> Result[@git.GitCliAccess, SessionError] {
   if source.is_local() {
     return Ok(@git.GitCliAccess::system())
+  }
+  match remote.username {
+    Some(username) =>
+      match @git.validate_remote_username(username) {
+        Ok(_) => ()
+        Err(e) => return Err(provider_error(e))
+      }
+    None => ()
   }
   let mut config = @git.RemoteGitConfig::make()
   match remote.proxy {

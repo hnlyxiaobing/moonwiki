@@ -1448,3 +1448,39 @@ test "ADR-022 auto-cap contraction and dry-run preview do not fail" {
     msg="budget exhaustion keeps exit 5",
   )
 }
+
+///|
+test "parse: --source-username accepts valid values for generate and update and rejects bad ones" {
+  match @cli.parse_args(["mw", "generate", ".", "--source-username", "alice"]) {
+    Ok(@cli.Command::Generate(f)) => {
+      assert_eq(f.source_username, "alice")
+      assert_true(f.source == Some("."), msg="local source parsed")
+    }
+    Err(e) => abort("generate parse failed: " + e)
+    _ => abort("expected Generate")
+  }
+  match
+    @cli.parse_args([
+      "mw", "update", ".", "--source-username", "gitlab-ci-token",
+    ]) {
+    Ok(@cli.Command::Update(f)) => {
+      assert_eq(f.source_username, "gitlab-ci-token")
+      assert_true(f.source == Some("."), msg="local source parsed")
+    }
+    Err(e) => abort("update parse failed: " + e)
+    _ => abort("expected Update")
+  }
+  for
+    args in [
+      ["mw", "generate", ".", "--source-username", ""],
+      ["mw", "generate", ".", "--source-username", "bad user"],
+      ["mw", "update", ".", "--source-username", "bad:user"],
+      ["mw", "generate", ".", "--source-username"],
+      ["mw", "update", ".", "--source-username", "--json"],
+    ] {
+    assert_true(
+      @cli.parse_args(args) is Err(_),
+      msg="expected parse error for " + args.join(" "),
+    )
+  }
+}

@@ -569,10 +569,14 @@ test "wmcp search matches CLI hit_details and handles limits/empty/fallback" {
   for
     key in [
       "id", "path", "start_line", "end_line", "score", "heading_path", "snippet",
-      "text", "content_hash",
+      "text", "content_hash", "symbol",
     ] {
     assert_true(wmcp_has(first_hit, key), msg="hit field present: " + key)
   }
+  assert_true(
+    wmcp_str(first_hit, "symbol").length() > 0,
+    msg="mcp single-repo hit carries symbol",
+  )
   let r2 = wmcp_parse(out[1])
   assert_true(!wmcp_is_error(r2), msg="empty result is not a tool error")
   let t2 = wmcp_parse(wmcp_tool_text(r2))

@@ -1,6 +1,6 @@
 # MoonWiki 现行生成设计
 
-实现速览；状态/限制见 [project-status.md](project-status.md)，契约见受控基线，精确行为以源码/测试为准。受控基线旧章节号（§5.7、§5.10–§5.13 等）对应本文主题段落，历史细节查 Git。
+实现速览；状态/限制见 [project-status.md](project-status.md)，契约见受控基线，精确行为以源码/测试为准。
 
 ## 流水线与页面模型
 
@@ -24,6 +24,8 @@ source（remote URL/本地 Git/非 Git 目录）→ Snapshot（过滤/路径安�
 - **生成器模式（ADR-033，默认仍 `llm`）**：`--generator llm|hybrid|deterministic`；`deterministic` 零模型/预算/网络并放开模型预检；`hybrid` = `PageFacts`+确定性底座+受限槽位 LLM、单响应逐槽位解析回退/至多 1 次减槽重试（独立 reserve/settle）、`slot_fallback`/warning、≥4 页且 ≥5000bps 自动降级 deterministic、禁第二套块 schema、全门禁；缓存与 report/state additive 字段（`generation`/`slot_fallback`、`generator`/`slot_schema_version`）；真实质量/默认切换 `unverified`（ADR-035 未批准）。
 - **包图与依赖边（ADR-069）**：`ManifestKind` 12 类与包根发现不变；`settings.gradle(.kts)` 仅由 `collect_manifest_texts` 补充为 `ManifestText`（不成为包根）；`pyproject.toml` 解析 PEP 621 `[project].dependencies`/`[project.optional-dependencies]` 与 `[tool.poetry.dependencies]`（多行数组/引号/版本约束/注释/内联表 path；相对 path 保留、绝对路径与绝对 `file://` 忽略；外部依赖走 `external_dependencies`；重复去重/自依赖 neutral；坏语法 `malformed_manifest`；不解析 poetry group/PEP 735/三引号等）；Gradle 保守解析 `include` 与 `project(':...')`/`project(path: '...')` 内部模块引用（默认 `:a:b -> a/b`；`projectDir`/复杂 Groovy/Kotlin DSL/字符串 GAV 依赖保守跳过，不伪造边）；`moon.mod` 解析 `import { "module@version" }` 内部边/外部计数（旧 `deps {}` 与 `moon.mod.json` `deps` 不解析）；`requirements.txt`/`Pipfile`/`setup.py`/`poetry.lock` 未实现。
 
+- **页面路径冲突（M4）**：`generate`/`update` 在计划期用 `plan_page_path_conflict` 检查 slug 归一化后的页面路径冲突（如不同包根映射到同一 `modules/<slug>/<slug>.md`），冲突则 exit 2 且零模型/零写入（错误含冲突路径与页面 ID，不自动改名）；写出层保留二次拒绝；`--json` 产物失败时 `run_finished.exit_status` 报实际退出码。
+
 ## 证据、校验、缓存与观测
 
 - **证据/切块**：页作用域选择+Q1 作用域 BM25；G-BULK 本地 Git `cat-file --batch` 预取（256 oid/4MiB raw/64MiB 缓存/2MiB 单文件/30s 超时，超限回退逐文件）；G-HANDOFF 共用 snapshot/语言归一/ChunkPolicy；文档按 ATX `#`–`######` 切块（围栏不误判、超限回退行/字节、行覆盖连续）；未知语言归一 `text`；符号/引用图支持 MoonBit/JS/TS/Go/Python/Java/Vue SFC 子集（Python 缩进、Java 花括号、Vue 仅 `<script>`/`<script setup>`；歧义/通配导入不伪造）；符号图进 report `symbols`/`core/facts`/`graph_analyzed`（`eligible_code` 分母不变）。
@@ -37,7 +39,7 @@ source（remote URL/本地 Git/非 Git 目录）→ Snapshot（过滤/路径安�
 - **缓存**：模型缓存 OS `moonwiki/model-cache`（`moonwiki-model-cache-key@2` 含 provider/endpoint/Azure/model/revision/schema/language/temperature/max_output_tokens/`reasoning_effort`/messages/协议脱敏版本，排 request_id；与 `@1` 隔离；owner-only、拒 symlink/reparse、checksum、put-if-absent、损坏 miss，命中 reserve 前零 usage）；确定性缓存 `moonwiki/deterministic-cache`（PageFacts 全字段+语言+结构/协议键，≤16MiB，命中仍重解析过门禁）；`--no-cache` 双关、dry-run 不挂；embedding/槽位缓存未实现。
 - **观测/产物**：状态行 stderr/`--json` NDJSON（ts/seq）/完成摘要与告警单点一次/敏感扫描聚合计数。`real_stdio` 每行 `out` 后经 native stub `moonwiki_cli_flush_stdout` 调 `fflush(stdout)`（`stdio_with_flush` 可注入，`stdio_flush_wbtest.mbt` 覆盖），确保管道下 NDJSON 逐行到达（ADR-061）。`report.json` 确定性（generated_at 占位/phases 0；hash 不含计时/run_id/费用/`reasoning_diagnostics`/coverage 新分母；`manual_edit_preserved` 非空才输出）；ledger v1/v2/v3，`record_model_run.mbtx` 只追加不记凭据。证据选择由 `ensure_source_code_diversity` 在 `top_k`/`max_chars` 内确定性补去重源码（步数≤64、不挤锚点），prompt 要求 distinct 与源码占比均 ≥60%。索引写 `chunks.jsonl`+`manifest.json`+`bm25/{manifest,docs,postings}.jsonl`（search 优先预构建、损坏回退，CJK 单字+bigram，`--json` additive `hit_details`（含查询时 `symbol`，磁盘索引字节/`content_digest` 不变）/`index_source`/`warnings`）；`--embed` exit 2。
 
-## 覆盖率分母、离线验收工具与检索基线（0.2.1）
+## 覆盖率分母、离线验收工具与检索基线
 
 - **代码图分析覆盖率字段（ADR-042/048/057）**：`build_coverage` 用 `CoverageSummary::with_code_denominators(eligible_code, eligible_supported_code)`（校验 `0 <= supported <= code <= eligible`）；`coverage.json/md` additive 输出 `eligible_code`（`is_source_code_path` 判定，**≥90% 目标分母**）、`eligible_supported_code`（`symbol_graph_language_supported` 子集，仅参考）与 `graph_analyzed_code_ratio_bps`（分母 0 时为 0）；默认 `code_denominators=None` 不输出；不进 `report.json` 的 `coverage` 与 `report_hash`。ADR-057：`empty-text` 且 supported 的 eligible 源文件也作为空文本 `SymbolFile` 交 graph（`build_symbol_graph_from_chunks_with_extra_files`，0 符号、`files_parsed` 计 1），仍保留 chunk/index 跳过与 `eligible_code` 分母。
 - **loopback 本地验收工具 `scripts/local_acceptance_check.mbtx`**：`moon run scripts/local_acceptance_check.mbtx -- <mw.exe> <工作根>`；仅用 stdlib 内置 `127.0.0.1` OpenAI 兼容 mock（假 token `local-acceptance-token`），不访问真实模型、不写真实 ledger；输出 `<工作根>/local_acceptance_report.json`（`mode=loopback-mock`/`real_model_evidence=false`，全过才 `all_passed=true`）。夹具 4 包×50 `.mbt`=200 文件，覆盖基线/无变化/人工保留/1%/5%/20%/429 恢复/持续 500（`partial=true`）/非白名单泄漏（exit 7、0 泄漏）；PowerShell `PeakWorkingSet64` 测主进程 RSS。实测见 project-status §4，仅本机 mock 闭环。

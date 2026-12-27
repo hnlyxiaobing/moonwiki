@@ -36,7 +36,10 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-27）
 
-最新已发布 `0.3.0`（2026-12-26，ADR-041～068；Release run 51899668664 三平台归档+SHA256SUMS、mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0`、Homebrew tap `441dd966`/Scoop bucket `37bc81f1`）；上一版 `0.2.2`（51765277889）、`0.2.1`（51756953852）、`0.2.0`（51482126419）。受控基线 `product-spec v1.33`/`system-architecture v2.33`（ADR-001～074；ADR-069 M1 依赖识别/远程用户名与协议错误/search additive `symbol`；ADR-070 M2-3 产物/schema 契约边界文档 `docs/artifact-contracts.md`+`docs/schemas/artifacts.schema.json`（保留内部确定性格式/契约测试/否决 SQLite 迁移）；ADR-071 M2-1 真实页面依赖 DAG（`page_dependency_edges`，Overview→Architecture→module summary producer，环保护/并发 1/2/4 字节一致）；ADR-072 M2-2 opt-in `--structure-coverage legacy|complete`（默认 legacy 不变，补缺失 Overview/独立 Architecture/Entry Flow，受 max-pages/shrink/可见性去重/state 迁移/manual/--force/orphan 约束，默认切换待决策）；v0.3.0 发布：ADR-065 `mw mcp`、ADR-066 `mw init --ci` CI 模板、ADR-067 多仓库工作区只读聚合与 `mw mcp --workspace`、ADR-068 发布与验证；ADR-073 M3 VS Code 只读检索 `moonwiki.search`、MCP 只读边界与 `scripts/mcp_stdio_check.mbtx`；ADR-074 MCP 只读复核（申报书未要求写工具）、离线 VSIX 打包 `packaging/package_vsix.js` 与真实 VS Code 1.151.1/Qoder CN/Trae CN 安装及官方 VS Code 已安装 VSIX Host 激活验证，`src/cli` 290 tests、`src/core/plan` 93、`src/core/retrieval` 184、`src/api/session` 114、`src/app/usecases` 260、`src/app/runner` 102、全仓 2363 tests）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。0.2.2 交付 VS Code 薄插件（真实 Extension Host/NDJSON 逐行刷新，Marketplace 未上架；0.3.0 `package.json` 同步 0.3.0、代码未变；当前工作树 M3 扩展 6 命令 + 离线 VSIX 打包，`package.json` 许可 Apache-2.0，真实编辑器安装已验证但仍未上架 Marketplace）、语言子集/六因子成本收缩/包管理模板（Winget 撤回、安装与 macOS 签名 blocked）。大仓覆盖率、R1–R4（R4 59/59、后续 5M 剩余 3,914,475）、`--embed` No-Go 及 unverified 见 `docs/project-status.md`；默认 `llm`/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
+- 最新发布 `0.3.0`（2026-12-26）：Release run `51899668664` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.0` 安装验证；Homebrew tap/Scoop bucket 已更新，Winget 不提交（ADR-063）。受控基线 `product-spec v1.33` / `system-architecture v2.33`（ADR-001～074）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
+- 当前主线（未发布）：M1/M2/M3（ADR-069～074）与 M4 修复（页面 slug 冲突计划期拒绝、JSON 产物失败退出码、离线验收矩阵）；默认 `llm`/协议 token/state v1/串行/G-MODEL=1/六 `model.*` 键不变。
+- 最新完整门禁 PASS（外部 TEMP）：全仓 **2371 passed/0 failed**、依赖审计 26 packages/0 violations、L4 离线基准通过；Node 测试 34/34。
+- 已发布能力、历史证据、已知限制、`unverified` 与下一步只维护在 [docs/project-status.md](docs/project-status.md)，其他文档不复制状态数字。
 
 ## 按需文档
 

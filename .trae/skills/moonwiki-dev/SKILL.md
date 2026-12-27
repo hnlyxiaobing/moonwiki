@@ -1,6 +1,6 @@
 ---
 name: moonwiki-dev
-description: MoonWiki（d:\MoonBit\moonwiki，MoonBit CLI）开发、评审或发布改动时使用。速查依赖/信任/协议/预算红线、精简流程与门禁坑位；第一入口是根 AGENTS.md。
+description: MoonWiki（MoonBit CLI）开发、评审或发布改动时使用。速查依赖/信任/协议/预算红线、精简流程与门禁坑位；第一入口是根 AGENTS.md。
 ---
 
 # MoonWiki 开发规则（精简技能）

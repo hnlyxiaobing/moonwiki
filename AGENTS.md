@@ -36,7 +36,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 ## 当前快照（2026-12-27）
 
-- 最新发布 `0.3.1`（2026-12-27）：GitHub Release `v0.3.1` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.1` 安装验证；承载 M1–M5（ADR-069～076：依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。受控基线 `product-spec v1.34` / `system-architecture v2.34`（ADR-001～077）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
+- 最新发布 `0.3.1`（2026-12-27）：GitHub Release `v0.3.1`（run `52122297547`，attempt 4）三平台归档 + `SHA256SUMS`、mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`；承载 M1–M5（ADR-069～076：依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。受控基线 `product-spec v1.34` / `system-architecture v2.34`（ADR-001～077）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
 - 默认 `llm`/BM25/零网络/协议 token/state v1/`api:spi@v2`/串行/G-MODEL=1/六 `model.*` 键不变；`mw search` 默认排序 `field_code`（历史 `baseline`/`path-code` 保留），`--structure-coverage` 默认 legacy。
 - 最新完整门禁 PASS（外部 TEMP）：全仓 **2377 passed/0 failed**、依赖审计 26 packages/0 violations、L4 离线基准通过；Node 测试 34/34；`examples/quickstart` 离线示例通过。
 - 已发布能力、历史证据、已知限制、`unverified` 与下一步只维护在 [docs/project-status.md](docs/project-status.md)，其他文档不复制状态数字。

@@ -70,163 +70,6 @@ fn pc_trim(s : String) -> String {
 }
 
 ///|
-fn pc_strip_comment(line : String) -> String {
-  let mut in_quote = false
-  let mut escaped = false
-  let mut out = ""
-  for c in line {
-    if in_quote {
-      out = out + c.to_string()
-      if escaped {
-        escaped = false
-      } else if c.to_int() == 92 {
-        escaped = true
-      } else if c.to_int() == 34 {
-        in_quote = false
-      }
-    } else if c.to_int() == 34 {
-      in_quote = true
-      out = out + c.to_string()
-    } else if c.to_int() == 35 {
-      break
-    } else {
-      out = out + c.to_string()
-    }
-  }
-  out
-}
-
-///|
-fn pc_find_eq(line : String) -> Int32? {
-  let mut in_quote = false
-  let mut escaped = false
-  let mut i = 0
-  for c in line {
-    if in_quote {
-      if escaped {
-        escaped = false
-      } else if c.to_int() == 92 {
-        escaped = true
-      } else if c.to_int() == 34 {
-        in_quote = false
-      }
-    } else if c.to_int() == 34 {
-      in_quote = true
-    } else if c.to_int() == 61 {
-      return Some(i)
-    }
-    i = i + 1
-  }
-  None
-}
-
-///|
-fn pc_unquote(text : String) -> String {
-  let mut out = ""
-  let mut escaped = false
-  for c in text {
-    if escaped {
-      out = out + c.to_string()
-      escaped = false
-    } else if c.to_int() == 92 {
-      escaped = true
-    } else {
-      out = out + c.to_string()
-    }
-  }
-  out
-}
-
-///|
-fn pc_array_items(text : String) -> Array[String] {
-  let out : Array[String] = []
-  let mut in_quote = false
-  let mut escaped = false
-  let mut current = ""
-  for c in text {
-    if in_quote {
-      current = current + c.to_string()
-      if escaped {
-        escaped = false
-      } else if c.to_int() == 92 {
-        escaped = true
-      } else if c.to_int() == 34 {
-        in_quote = false
-      }
-    } else if c.to_int() == 34 {
-      in_quote = true
-      current = current + c.to_string()
-    } else if c.to_int() == 44 {
-      let item = pc_strip_quotes(pc_trim(current))
-      if item.length() > 0 {
-        out.push(item)
-      }
-      current = ""
-    } else {
-      current = current + c.to_string()
-    }
-  }
-  let item = pc_strip_quotes(pc_trim(current))
-  if item.length() > 0 {
-    out.push(item)
-  }
-  out
-}
-
-///|
-fn pc_strip_quotes(text : String) -> String {
-  let n = text.length()
-  if n >= 2 && text.at(0).to_int() == 34 && text.at(n - 1).to_int() == 34 {
-    pc_unquote(text[1:n - 1].to_owned())
-  } else {
-    text
-  }
-}
-
-///|
-fn pc_value(text : String) -> String {
-  let trimmed = pc_trim(text)
-  let n = trimmed.length()
-  if n == 0 {
-    return ""
-  }
-  if trimmed.at(0) == '[' && trimmed.at(n - 1) == ']' {
-    let items = pc_array_items(trimmed[1:n - 1].to_owned())
-    let mut out = ""
-    let mut first = true
-    for item in items {
-      if !first {
-        out = out + ","
-      }
-      first = false
-      out = out + item
-    }
-    return out
-  }
-  pc_strip_quotes(trimmed)
-}
-
-///|
-fn pc_section_header(line : String) -> String? {
-  let n = line.length()
-  if n < 2 || line.at(0) != '[' || line.at(n - 1) != ']' {
-    return None
-  }
-  let inner = pc_trim(line[1:n - 1].to_owned())
-  for c in inner {
-    if c == '[' || c == ']' {
-      return None
-    }
-  }
-  Some(pc_strip_quotes(inner))
-}
-
-///|
-fn pc_is_quoted_key_start(text : String) -> Bool {
-  text.length() > 0 && text.at(0).to_int() == 34
-}
-
-///|
 fn pc_apply_value(
   cfg : RepoConfig,
   key : String,
@@ -412,60 +255,183 @@ fn pc_apply_value(
 }
 
 ///|
+fn pc_entry_shape(key : String) -> String {
+  if key == "project.language" ||
+    key == "project.output" ||
+    key == "monorepo.scope" {
+    "string"
+  } else if key == "project.max_pages" {
+    "max_pages"
+  } else if key == "repository.include" || key == "repository.exclude" {
+    "string_array"
+  } else if key == "repository.max_files" ||
+    key == "repository.max_size_mib" ||
+    key == "monorepo.max_deep_packages" ||
+    key == "planner.thin_max_files" ||
+    key == "planner.thin_max_bytes" {
+    "integer"
+  } else if key == "monorepo.allow_partial" ||
+    key == "quality.require_citations" ||
+    key == "quality.require_mermaid_check" ||
+    key == "filters.exclude_tests" ||
+    key == "filters.exclude_fixtures" ||
+    key == "filters.exclude_archives" {
+    "boolean"
+  } else if key == "quality.coverage_warn_below" ||
+    key == "quality.min_source_citation_ratio" {
+    "ratio"
+  } else {
+    "unknown"
+  }
+}
+
+///|
+fn pc_apply_typed_entry(
+  out : RepoConfig,
+  key : String,
+  entry : @session.TomlEntryView,
+) -> (RepoConfig, Bool) {
+  let shape = pc_entry_shape(key)
+  if shape == "string_array" {
+    if entry.kind != "array" {
+      let next = out
+      next.warnings.push(
+        "invalid value for " +
+        key +
+        ": " +
+        key +
+        " must be an array of repository-relative glob strings",
+      )
+      return (next, false)
+    }
+    let items = match entry.strings {
+      Some(values) => values
+      None => {
+        let next = out
+        next.warnings.push(
+          "invalid value for " +
+          key +
+          ": " +
+          key +
+          " must be an array of repository-relative glob strings",
+        )
+        return (next, false)
+      }
+    }
+    for item in items {
+      match @session.validate_config_value(key, item) {
+        Err(message) => {
+          let next = out
+          next.warnings.push("invalid value for " + key + ": " + message)
+          return (next, false)
+        }
+        Ok(_) => ()
+      }
+    }
+    if key == "repository.include" {
+      ({ ..out, include_globs: items, }, true)
+    } else {
+      ({ ..out, exclude_globs: items, }, true)
+    }
+  } else if shape == "integer" {
+    if entry.kind != "integer" {
+      let next = out
+      next.warnings.push(
+        "invalid value for " + key + ": " + key + " must be an integer",
+      )
+      return (next, false)
+    }
+    match @session.validate_config_value(key, entry.text) {
+      Err(message) => {
+        let next = out
+        next.warnings.push("invalid value for " + key + ": " + message)
+        (next, false)
+      }
+      Ok(_) => pc_apply_value(out, key, entry.text)
+    }
+  } else if shape == "boolean" {
+    if entry.kind != "boolean" {
+      let next = out
+      next.warnings.push(
+        "invalid value for " + key + ": " + key + " must be true or false",
+      )
+      return (next, false)
+    }
+    match @session.validate_config_value(key, entry.text) {
+      Err(message) => {
+        let next = out
+        next.warnings.push("invalid value for " + key + ": " + message)
+        (next, false)
+      }
+      Ok(_) => pc_apply_value(out, key, entry.text)
+    }
+  } else if shape == "string" || shape == "max_pages" || shape == "ratio" {
+    let kind_ok = if shape == "string" {
+      entry.kind == "string"
+    } else if shape == "max_pages" {
+      entry.kind == "string" || entry.kind == "integer"
+    } else {
+      entry.kind == "string" || entry.kind == "float" || entry.kind == "integer"
+    }
+    if !kind_ok {
+      let next = out
+      next.warnings.push(
+        "invalid value for " +
+        key +
+        ": expected " +
+        (if shape == "string" {
+          "a string"
+        } else if shape == "max_pages" {
+          "'auto' or a positive integer"
+        } else {
+          "a ratio in [0, 1]"
+        }),
+      )
+      return (next, false)
+    }
+    match @session.validate_config_value(key, entry.text) {
+      Err(message) => {
+        let next = out
+        next.warnings.push("invalid value for " + key + ": " + message)
+        (next, false)
+      }
+      Ok(_) => pc_apply_value(out, key, entry.text)
+    }
+  } else {
+    let value = match entry.kind {
+      "array" => ""
+      _ => entry.text
+    }
+    match @session.validate_config_value(key, value) {
+      Err(message) => {
+        let next = out
+        next.warnings.push("invalid value for " + key + ": " + message)
+        (next, false)
+      }
+      Ok(_) => pc_apply_value(out, key, value)
+    }
+  }
+}
+
+///|
 pub fn parse_project_config(text : String) -> RepoConfig {
   let base = { ..empty_repo_config(), present: true, }
   let warnings = base.warnings
+  let entries = match @session.parse_toml_entries(text) {
+    Ok(values) => values
+    Err(message) => {
+      warnings.push("invalid TOML ignored (" + message + ")")
+      return { ..base, warnings, }
+    }
+  }
   let keys : Array[String] = []
-  let values : Array[String] = []
-  let mut section = ""
-  let mut line_no = 0
-  for raw in text.split("\n") {
-    line_no = line_no + 1
-    let line = pc_trim(pc_strip_comment(raw.to_owned()))
-    if line.length() == 0 {
-      continue
+  for entry in entries {
+    let full = if entry.section.length() == 0 {
+      entry.key
+    } else {
+      entry.section + "." + entry.key
     }
-    let mut is_header = false
-    match pc_section_header(line) {
-      Some(name) => {
-        section = name
-        is_header = true
-      }
-      None => ()
-    }
-    if is_header {
-      continue
-    }
-    let eq = pc_find_eq(line)
-    let pos = match eq {
-      Some(p) => p
-      None => -1
-    }
-    if pos < 0 {
-      warnings.push(
-        "invalid TOML line " +
-        line_no.to_string() +
-        " ignored (expected [section] or key = value)",
-      )
-      continue
-    }
-    let raw_key = pc_trim(line[0:pos].to_owned())
-    if raw_key.length() == 0 {
-      warnings.push(
-        "invalid TOML line " + line_no.to_string() + " ignored (empty key)",
-      )
-      continue
-    }
-    let key = pc_strip_quotes(raw_key)
-    if key.length() == 0 || pc_is_quoted_key_start(key) {
-      warnings.push(
-        "invalid TOML line " + line_no.to_string() + " ignored (empty key)",
-      )
-      continue
-    }
-    let full = if section.length() == 0 { key } else { section + "." + key }
     keys.push(full)
-    values.push(pc_value(line[pos + 1:].to_owned()))
   }
   let scan = @session.scan_repo_config_keys(keys)
   for warning in scan.warnings {
@@ -485,25 +451,17 @@ pub fn parse_project_config(text : String) -> RepoConfig {
     ignored_trust_keys: ignored_trust,
   }
   let mut i = 0
-  while i < keys.length() {
+  while i < entries.length() {
+    let entry = entries[i]
     let key = keys[i]
-    let value = values[i]
     i = i + 1
     if !repo_config_key_applied(scan.applied, key) {
       continue
     }
-    match @session.validate_config_value(key, value) {
-      Err(message) => {
-        out.warnings.push("invalid value for " + key + ": " + message)
-        out = { ..out, valid: false, }
-      }
-      Ok(_) => {
-        let (next, ok) = pc_apply_value(out, key, value)
-        out = next
-        if !ok {
-          out = { ..out, valid: false, }
-        }
-      }
+    let (next, ok) = pc_apply_typed_entry(out, key, entry)
+    out = next
+    if !ok {
+      out = { ..out, valid: false, }
     }
   }
   out
@@ -568,6 +526,112 @@ fn pc_parse_int64(text : String) -> Int64? {
 ///|
 pub fn[FS : FileSystem] load_project_config(fs : FS) -> RepoConfig {
   load_project_config_at(fs, PROJECT_CONFIG_PATH)
+}
+
+///|
+fn[FS : FileSystem] merge_ca_bundle_with_system(
+  fs : FS,
+  custom_path : String,
+  io : Stdio,
+) -> String {
+  let custom = match fs.read_file(custom_path) {
+    Ok(content) => content
+    Err(_) => return custom_path
+  }
+  if custom.trim().length() == 0 {
+    return custom_path
+  }
+  let candidates : Array[String] = []
+  match @env.get_env_var("SSL_CERT_FILE") {
+    Some(path) =>
+      if path.trim().length() > 0 {
+        candidates.push(path.trim().to_owned())
+      }
+    None => ()
+  }
+  for
+    path in [
+      "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
+      "/etc/ssl/cert.pem", "/usr/local/etc/openssl/cert.pem", "/opt/homebrew/etc/openssl@3/cert.pem",
+    ] {
+    let mut seen = false
+    for existing in candidates {
+      if existing == path {
+        seen = true
+      }
+    }
+    if !seen {
+      candidates.push(path)
+    }
+  }
+  let mut system_text = ""
+  for path in candidates {
+    match fs.read_file(path) {
+      Ok(content) =>
+        if content.contains("BEGIN CERTIFICATE") {
+          system_text = content
+          break
+        }
+      Err(_) => ()
+    }
+  }
+  if system_text.length() == 0 {
+    return custom_path
+  }
+  let merged = system_text + "\n" + custom
+  let mut temp_dir = env_first_nonempty(["TEMP", "TMP", "TMPDIR"])
+  if temp_dir.length() == 0 {
+    temp_dir = "/tmp"
+  }
+  let normalized_dir = temp_dir.replace_all(old="\\", new="/")
+  let hash = @session.page_content_digest(merged)
+  let target = normalized_dir + "/moonwiki-ca-merged-" + hash + ".pem"
+  match fs.write_file(target, merged) {
+    Ok(_) => target
+    Err(_) => {
+      io.err(
+        "warning: cannot write merged CA bundle; using the provided --ca-bundle path only",
+      )
+      custom_path
+    }
+  }
+}
+
+///|
+pub fn[FS : FileSystem] warn_repo_config_location(
+  fs : FS,
+  source : String,
+  io : Stdio,
+) -> Unit {
+  if source.length() == 0 || source.contains("://") || source.has_prefix("git@") {
+    return
+  }
+  let normalized = source.replace_all(old="\\", new="/")
+  let mut root = normalized
+  while root.length() > 1 && root.at(root.length() - 1) == '/' {
+    root = root[:root.length() - 1].to_owned()
+  }
+  if root == "." || root.length() == 0 {
+    return
+  }
+  let source_config = root + "/" + PROJECT_CONFIG_PATH
+  if !fs.exists(source_config) {
+    return
+  }
+  let cwd_present = fs.exists(PROJECT_CONFIG_PATH)
+  if cwd_present {
+    io.err(
+      "warning: config: repository config is read from ./.moonwiki.toml in the current working directory, not from " +
+      source_config +
+      "; the source-root file is ignored",
+    )
+  } else {
+    io.err(
+      "warning: config: found " +
+      source_config +
+      " but repository config is only read from ./.moonwiki.toml in the current working directory; the source-root file is ignored",
+    )
+  }
 }
 
 ///|
@@ -639,6 +703,19 @@ fn repo_effective_excludes(cfg : RepoConfig) -> Array[String] {
     }
   }
   out
+}
+
+///|
+pub fn repo_config_narrows(cfg : RepoConfig) -> Bool {
+  if cfg.include_globs.length() > 0 || cfg.exclude_globs.length() > 0 {
+    return true
+  }
+  if cfg.exclude_tests == Some(true) ||
+    cfg.exclude_fixtures == Some(true) ||
+    cfg.exclude_archives == Some(true) {
+    return true
+  }
+  cfg.max_files > 0 || cfg.max_size_mib > 0
 }
 
 ///|
@@ -1116,7 +1193,7 @@ pub fn[FS : FileSystem] run_config(
 ///|
 let doctor_token_envs : Array[String] = [
   "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_OPENAI_API_KEY",
-  "GITHUB_TOKEN", "MOONWIKI_TOKEN",
+  "DEEPSEEK_API_KEY", "MOONWIKI_API_KEY", "GITHUB_TOKEN", "MOONWIKI_TOKEN",
 ]
 
 ///|
@@ -1164,17 +1241,32 @@ pub fn[FS : FileSystem] run_doctor(
   for warning in pricing.warnings {
     io.err("warning: pricing: " + warning)
   }
+  let user_cfg = load_user_config(fs)
+  let token_names : Array[String] = []
+  for name in doctor_token_envs {
+    pc_push_unique(token_names, name)
+  }
+  match user_cfg.token_env {
+    Some(name) => if name.length() > 0 { pc_push_unique(token_names, name) }
+    None => ()
+  }
   let token_present : Array[String] = []
   let token_missing : Array[String] = []
-  for name in doctor_token_envs {
+  for name in token_names {
     if @env.get_env_var(name) != None {
       token_present.push(name)
     } else {
       token_missing.push(name)
     }
   }
+  let moonwiki_dir_existed = fs.exists(".moonwiki")
   let workspace_writable = match fs.mkdir_p(".moonwiki") {
-    Ok(_) => true
+    Ok(_) => {
+      if !moonwiki_dir_existed {
+        let _ = fs.remove_dir(".moonwiki")
+      }
+      true
+    }
     Err(_) => false
   }
   let cwd = match @env.current_dir() {

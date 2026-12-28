@@ -362,3 +362,40 @@ test "aggregate_workspace_coverage handles missing code denominators and zero el
   assert_eq(zero.graph_analyzed_code_ratio_bps, Some(0))
   assert_eq(zero.analyzed_ratio_bps, 0)
 }
+
+///|
+test "manifest string escapes support unicode and reject unknown escapes and bad literals" {
+  let parsed = match
+    @workspace.parse_workspace_manifest(
+      "[[member]]\nid = \"m\"\npath = \"\\u0072eps/a\"\nout = 'wiki'\nindex = \".moonwiki/index\"\n",
+    ) {
+    Ok(manifest) => manifest
+    Err(e) => abort("valid manifest rejected: " + e)
+  }
+  assert_eq(parsed.members.length(), 1)
+  assert_eq(parsed.members[0].path, "reps/a")
+  assert_eq(parsed.members[0].out, "wiki")
+  let literal = match
+    @workspace.parse_workspace_manifest(
+      "[[member]]\nid = 'm'\npath = 'r\\x'\nout = \"wiki\"\nindex = \".moonwiki/index\"\n",
+    ) {
+    Ok(manifest) => manifest
+    Err(e) => abort("literal string manifest rejected: " + e)
+  }
+  assert_eq(literal.members[0].path, "r/x")
+  for
+    text in [
+      "[[member]]\nid = \"m\"\npath = \"r\\q\"\nout = \"wiki\"\nindex = \".moonwiki/index\"\n",
+      "[[member]]\nid = \"m\"\npath = \"\\u12\"\nout = \"wiki\"\nindex = \".moonwiki/index\"\n",
+      "[[member]]\nid = \"m\"\npath = \"\\uD800\"\nout = \"wiki\"\nindex = \".moonwiki/index\"\n",
+    ] {
+    match @workspace.parse_workspace_manifest(text) {
+      Ok(_) => abort("invalid manifest accepted: " + text)
+      Err(message) =>
+        assert_true(
+          message.contains("invalid workspace manifest line"),
+          msg=message,
+        )
+    }
+  }
+}

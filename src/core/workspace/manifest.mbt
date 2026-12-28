@@ -21,11 +21,6 @@ pub(all) struct WorkspaceManifest {
 }
 
 ///|
-fn ws_trim(s : String) -> String {
-  s.trim().to_owned()
-}
-
-///|
 fn ws_ascii_lower(s : String) -> String {
   let buf = StringBuilder()
   for c in s {
@@ -47,152 +42,6 @@ fn ws_push_unique(items : Array[String], value : String) -> Unit {
     }
   }
   items.push(value)
-}
-
-///|
-fn ws_strip_comment(line : String) -> String {
-  let mut in_quote = 0
-  let mut escaped = false
-  let mut out = ""
-  for c in line {
-    let code = c.to_int()
-    if in_quote != 0 {
-      out = out + c.to_string()
-      if escaped {
-        escaped = false
-      } else if code == 92 {
-        escaped = true
-      } else if code == in_quote {
-        in_quote = 0
-      }
-    } else if code == 34 || code == 39 {
-      in_quote = code
-      out = out + c.to_string()
-    } else if code == 35 {
-      break
-    } else {
-      out = out + c.to_string()
-    }
-  }
-  out
-}
-
-///|
-fn ws_find_eq(line : String) -> Int32? {
-  let mut in_quote = 0
-  let mut escaped = false
-  let mut i = 0
-  for c in line {
-    let code = c.to_int()
-    if in_quote != 0 {
-      if escaped {
-        escaped = false
-      } else if code == 92 && in_quote == 34 {
-        escaped = true
-      } else if code == in_quote {
-        in_quote = 0
-      }
-    } else if code == 34 || code == 39 {
-      in_quote = code
-    } else if code == 61 {
-      return Some(i)
-    }
-    i = i + 1
-  }
-  None
-}
-
-///|
-fn ws_parse_value(raw : String) -> Result[(String, Bool), String] {
-  let s = ws_trim(raw)
-  if s.length() == 0 {
-    return Err("missing value")
-  }
-  let first = s.at(0).to_int()
-  if first == 34 {
-    if s.length() < 2 || s.at(s.length() - 1).to_int() != 34 {
-      return Err("unterminated string literal")
-    }
-    let buf = StringBuilder()
-    let last = s.length() - 1
-    let mut i = 1
-    while i < last {
-      let code = s.at(i).to_int()
-      if code == 92 {
-        i = i + 1
-        if i >= last {
-          return Err("unterminated escape sequence in string literal")
-        }
-        let esc = s.at(i).to_int()
-        if esc == 110 {
-          buf.write_char('\n')
-        } else if esc == 116 {
-          buf.write_char('\t')
-        } else if esc == 114 {
-          buf.write_char('\r')
-        } else if esc == 34 {
-          buf.write_char('"')
-        } else if esc == 92 {
-          buf.write_char('\\')
-        } else {
-          buf.write_char(s.at(i).to_int().unsafe_to_char())
-        }
-      } else if code == 34 {
-        return Err("malformed string literal")
-      } else {
-        buf.write_char(s.at(i).to_int().unsafe_to_char())
-      }
-      i = i + 1
-    }
-    return Ok((buf.to_string(), true))
-  }
-  if first == 39 {
-    if s.length() < 2 || s.at(s.length() - 1).to_int() != 39 {
-      return Err("unterminated literal string")
-    }
-    let inner = s[1:s.length() - 1].to_owned()
-    for c in inner {
-      if c.to_int() == 39 {
-        return Err("malformed literal string")
-      }
-    }
-    return Ok((inner, true))
-  }
-  Ok((s, false))
-}
-
-///|
-fn ws_parse_key(raw : String) -> Result[String, String] {
-  let s = ws_trim(raw)
-  if s.length() == 0 {
-    return Err("missing key")
-  }
-  let first = s.at(0).to_int()
-  if first == 34 || first == 39 {
-    match ws_parse_value(s) {
-      Ok((text, quoted)) =>
-        if quoted && text.length() > 0 {
-          Ok(text)
-        } else {
-          Err("invalid quoted key")
-        }
-      Err(e) => Err(e)
-    }
-  } else {
-    for c in s {
-      let code = c.to_int()
-      let ok = (code >= 65 && code <= 90) ||
-        (code >= 97 && code <= 122) ||
-        (code >= 48 && code <= 57) ||
-        code == 95 ||
-        code == 45 ||
-        code == 46
-      if !ok {
-        return Err("invalid key syntax")
-      }
-    }
-    Ok(s)
-  }
 }
 
 ///|
@@ -377,172 +226,122 @@ pub fn parse_workspace_manifest(
   let mut mode = "root"
   let mut section = ""
   let mut seen : Array[String] = []
-  let mut line_no = 0
-  for raw in text.split("\n") {
-    line_no = line_no + 1
-    let line = ws_trim(ws_strip_comment(raw.to_owned()))
-    if line.length() == 0 {
-      continue
-    }
-    if line.at(0).to_int() == 91 {
-      if line.length() >= 4 && line.at(1).to_int() == 91 {
-        if !line.has_suffix("]]") {
-          return Err(
-            "invalid workspace manifest line " +
-            line_no.to_string() +
-            ": malformed table header",
-          )
-        }
-        let inner = ws_trim(line[2:line.length() - 2].to_owned())
-        if inner.length() == 0 ||
-          inner.contains_char('[') ||
-          inner.contains_char(']') {
-          return Err(
-            "invalid workspace manifest line " +
-            line_no.to_string() +
-            ": malformed table header",
-          )
-        }
-        if inner == "member" {
-          builders.push(WsMemberBuilder::{
-            id: None,
-            path: None,
-            out: None,
-            index: None,
-          })
-          mode = "member"
-          section = ""
+  let doc = match @toml.parse_toml_document(text) {
+    Ok(d) => d
+    Err(e) =>
+      return Err(
+        "invalid workspace manifest line " +
+        e.line.to_string() +
+        ": " +
+        e.message,
+      )
+  }
+  for item in doc.items {
+    match item {
+      @toml.TomlTableItem(table) => {
+        if table.array_table {
+          if table.name == "member" {
+            builders.push(WsMemberBuilder::{
+              id: None,
+              path: None,
+              out: None,
+              index: None,
+            })
+            mode = "member"
+            section = ""
+          } else {
+            mode = "other"
+            section = table.name
+            ws_push_unique(
+              warnings,
+              "ignored unknown workspace table: [[" + table.name + "]]",
+            )
+          }
         } else {
           mode = "other"
-          section = inner
-          ws_push_unique(
-            warnings,
-            "ignored unknown workspace table: [[" + inner + "]]",
-          )
+          section = table.name
         }
         seen = []
-      } else {
-        if !line.has_suffix("]") {
-          return Err(
-            "invalid workspace manifest line " +
-            line_no.to_string() +
-            ": malformed table header",
-          )
-        }
-        let inner = ws_trim(line[1:line.length() - 1].to_owned())
-        if inner.length() == 0 ||
-          inner.contains_char('[') ||
-          inner.contains_char(']') {
-          return Err(
-            "invalid workspace manifest line " +
-            line_no.to_string() +
-            ": malformed table header",
-          )
-        }
-        mode = "other"
-        section = inner
-        seen = []
       }
-      continue
-    }
-    let eq_pos = match ws_find_eq(line) {
-      Some(p) => p
-      None =>
-        return Err(
-          "invalid workspace manifest line " +
-          line_no.to_string() +
-          ": expected key = value",
-        )
-    }
-    let key = match ws_parse_key(line[0:eq_pos].to_owned()) {
-      Ok(k) => k
-      Err(e) =>
-        return Err(
-          "invalid workspace manifest line " + line_no.to_string() + ": " + e,
-        )
-    }
-    let raw_value = line[eq_pos + 1:].to_owned()
-    let value_parsed = match ws_parse_value(raw_value) {
-      Ok(v) => v
-      Err(e) =>
-        return Err(
-          "invalid workspace manifest line " + line_no.to_string() + ": " + e,
-        )
-    }
-    for prior in seen {
-      if prior == key {
-        return Err(
-          "invalid workspace manifest line " +
-          line_no.to_string() +
-          ": duplicate key '" +
-          key +
-          "'",
-        )
-      }
-    }
-    seen.push(key)
-    if mode == "member" {
-      let builder = builders[builders.length() - 1]
-      if key == "id" || key == "path" || key == "out" || key == "index" {
-        let value = match value_parsed {
-          (v, true) => v
-          (_, false) =>
+      @toml.TomlEntryItem(entry) => {
+        let key = entry.key
+        let line_no = entry.line
+        for prior in seen {
+          if prior == key {
             return Err(
               "invalid workspace manifest line " +
               line_no.to_string() +
-              ": member." +
+              ": duplicate key '" +
               key +
-              " must be a quoted string",
+              "'",
             )
+          }
         }
-        if key == "id" {
-          builder.id = Some(value)
-        } else if key == "path" {
-          builder.path = Some(value)
-        } else if key == "out" {
-          builder.out = Some(value)
+        seen.push(key)
+        if mode == "member" {
+          let builder = builders[builders.length() - 1]
+          if key == "id" || key == "path" || key == "out" || key == "index" {
+            let value = match entry.value.string_value() {
+              Some(v) => v
+              None =>
+                return Err(
+                  "invalid workspace manifest line " +
+                  line_no.to_string() +
+                  ": member." +
+                  key +
+                  " must be a quoted string",
+                )
+            }
+            if key == "id" {
+              builder.id = Some(value)
+            } else if key == "path" {
+              builder.path = Some(value)
+            } else if key == "out" {
+              builder.out = Some(value)
+            } else {
+              builder.index = Some(value)
+            }
+            ws_push_unique(applied_keys, "member." + key)
+          } else {
+            let full = "member." + key
+            if ws_key_forbidden(key) {
+              ws_push_unique(ignored_trust_keys, full)
+              ws_push_unique(
+                warnings,
+                "ignored forbidden workspace config key: " +
+                full +
+                " (provider/model/credentials/network/pricing are not allowed in workspace manifests)",
+              )
+            } else {
+              ws_push_unique(ignored_keys, full)
+              ws_push_unique(
+                warnings,
+                "ignored unknown workspace config key: " + full,
+              )
+            }
+          }
         } else {
-          builder.index = Some(value)
+          let full = if mode == "root" || section.length() == 0 {
+            key
+          } else {
+            section + "." + key
+          }
+          if ws_key_forbidden(key) {
+            ws_push_unique(ignored_trust_keys, full)
+            ws_push_unique(
+              warnings,
+              "ignored forbidden workspace config key: " +
+              full +
+              " (provider/model/credentials/network/pricing are not allowed in workspace manifests)",
+            )
+          } else {
+            ws_push_unique(ignored_keys, full)
+            ws_push_unique(
+              warnings,
+              "ignored unknown workspace config key: " + full,
+            )
+          }
         }
-        ws_push_unique(applied_keys, "member." + key)
-      } else {
-        let full = "member." + key
-        if ws_key_forbidden(key) {
-          ws_push_unique(ignored_trust_keys, full)
-          ws_push_unique(
-            warnings,
-            "ignored forbidden workspace config key: " +
-            full +
-            " (provider/model/credentials/network/pricing are not allowed in workspace manifests)",
-          )
-        } else {
-          ws_push_unique(ignored_keys, full)
-          ws_push_unique(
-            warnings,
-            "ignored unknown workspace config key: " + full,
-          )
-        }
-      }
-    } else {
-      let full = if mode == "root" || section.length() == 0 {
-        key
-      } else {
-        section + "." + key
-      }
-      if ws_key_forbidden(key) {
-        ws_push_unique(ignored_trust_keys, full)
-        ws_push_unique(
-          warnings,
-          "ignored forbidden workspace config key: " +
-          full +
-          " (provider/model/credentials/network/pricing are not allowed in workspace manifests)",
-        )
-      } else {
-        ws_push_unique(ignored_keys, full)
-        ws_push_unique(
-          warnings,
-          "ignored unknown workspace config key: " + full,
-        )
       }
     }
   }

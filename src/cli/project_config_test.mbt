@@ -881,3 +881,133 @@ test "P-27 config list/get/set and doctor surface the filter switches" {
   )
   assert_true(files.length() >= 0, msg="fs files readable")
 }
+
+///|
+test "BUG-019: project config parses typed TOML literals, comma globs and rejects type mismatches" {
+  let cfg = @cli.parse_project_config(
+    "[project]\noutput = 'docs/wiki'\nlanguage = \"en\"\n" +
+    "[repository]\ninclude = ['src/a,b/**', \"lib/**\"]\nexclude = ['*.gen.ts']\nmax_files = 42\n",
+  )
+  assert_true(cfg.valid, msg="valid typed TOML accepted")
+  assert_eq(cfg.output, Some("docs/wiki"))
+  assert_eq(cfg.language, Some("en"))
+  assert_eq(cfg.include_globs, ["src/a,b/**", "lib/**"])
+  assert_eq(cfg.exclude_globs, ["*.gen.ts"])
+  assert_eq(cfg.max_files, 42)
+  let bad_cases : Array[String] = [
+    "[project]\noutput = 123\n", "[project]\nmax_pages = true\n", "[repository]\ninclude = \"src/**\"\n",
+    "[repository]\nmax_files = \"10\"\n", "[quality]\nrequire_citations = \"true\"\n",
+  ]
+  for text in bad_cases {
+    let parsed = @cli.parse_project_config(text)
+    assert_false(
+      parsed.valid,
+      msg="invalid TOML type must mark config invalid: " + text,
+    )
+    assert_true(
+      parsed.warnings.length() > 0,
+      msg="invalid type produces a warning: " + text,
+    )
+  }
+  let numeric_output = @cli.parse_project_config("[project]\noutput = 123\n")
+  assert_true(numeric_output.output == None, msg="numeric output is ignored")
+}
+
+///|
+test "BUG-024: doctor includes inferred and user-configured token env names and cleans its probe dir" {
+  let (fs, files, dirs) = @cli.fake_file_system()
+  files.push((".git", ""))
+  let user_path = match @cli.user_config_path() {
+    Some(path) => path
+    None => abort("user config path unavailable in test environment")
+  }
+  files.push(
+    (
+      user_path,
+      "[model]\nprovider = \"openai-compatible\"\nmodel = \"model-x\"\n" +
+      "base_url = \"https://api.example.invalid/v1\"\n" +
+      "token_env = \"MOONWIKI_CUSTOM_TEST_TOKEN\"\n",
+    ),
+  )
+  let custom_env = "MOONWIKI_CUSTOM_TEST_TOKEN"
+  let api_env = "DEEPSEEK_API_KEY"
+  let saved_custom = @env.get_env_var(custom_env)
+  let saved_api = @env.get_env_var(api_env)
+  @env.set_env_var(custom_env, "custom-secret-value")
+  @env.set_env_var(api_env, "deepseek-secret-value")
+  let (io, out, err) = @cli.capturing_stdio()
+  let outcome = @cli.run_doctor_fake(
+    must_doctor(["mw", "doctor", "--json"]),
+    fs,
+    io,
+  )
+  assert_eq(
+    @cli.exit_code_of(outcome),
+    0,
+    msg="doctor json exits 0: " + ac_dump(err),
+  )
+  for line in out {
+    assert_true(
+      !line.contains("custom-secret-value") &&
+      !line.contains("deepseek-secret-value"),
+      msg="doctor never prints credential values",
+    )
+  }
+  assert_true(
+    out.length() == 1 && out[0].contains("\"MOONWIKI_CUSTOM_TEST_TOKEN\""),
+    msg="user-level token_env name listed: " + ac_dump(out),
+  )
+  assert_true(
+    out.length() == 1 && out[0].contains("\"DEEPSEEK_API_KEY\""),
+    msg="inferred DEEPSEEK_API_KEY node listed: " + ac_dump(out),
+  )
+  let mut left_dir = false
+  for d in dirs {
+    if d == ".moonwiki" {
+      left_dir = true
+    }
+  }
+  assert_false(left_dir, msg="doctor removes the probe .moonwiki directory")
+  match saved_custom {
+    Some(v) => @env.set_env_var(custom_env, v)
+    None => @env.unset_env_var(custom_env)
+  }
+  match saved_api {
+    Some(v) => @env.set_env_var(api_env, v)
+    None => @env.unset_env_var(api_env)
+  }
+}
+
+///|
+test "RISK-04: source-root config file warns when only CWD config is read" {
+  let (fs, files, _dirs) = @cli.fake_file_system()
+  files.push(("/tmp/repo/.moonwiki.toml", "[project]\noutput = \"docs\"\n"))
+  let (io, _out, err) = @cli.capturing_stdio()
+  let resolved = @cli.resolve_generate_trusted_flags_fake(
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io,
+  )
+  assert_true(resolved.out == "wiki", msg="source-root config is not applied")
+  let err_text = err.join("\n")
+  assert_true(
+    err_text.contains("config: found") &&
+    err_text.contains("/tmp/repo/.moonwiki.toml") &&
+    err_text.contains("current working directory"),
+    msg="warning names source path and CWD semantics: " + err_text,
+  )
+  files.push((".moonwiki.toml", "[project]\nlanguage = \"fr\"\n"))
+  let (io2, _out2, err2) = @cli.capturing_stdio()
+  let resolved2 = @cli.resolve_generate_trusted_flags_fake(
+    @cli.dry_generate_flags("/tmp/repo"),
+    fs,
+    io2,
+  )
+  assert_eq(resolved2.lang, "fr", msg="CWD config still applies")
+  let err2_text = err2.join("\n")
+  assert_true(
+    err2_text.contains("ignored") &&
+    err2_text.contains("/tmp/repo/.moonwiki.toml"),
+    msg="warning reports both config locations: " + err2_text,
+  )
+}

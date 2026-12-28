@@ -1,0 +1,65 @@
+// Generated file, DON'T EDIT IT
+package "hnlyxiaobing/moonwiki/src/core/toml"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn parse_toml_document(String) -> Result[TomlDocument, TomlError]
+
+pub fn parse_toml_value(String) -> Result[TomlValue, TomlError]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct TomlDocument {
+  items : Array[TomlItem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TomlEntry {
+  line : Int32
+  section : String
+  array_table : Bool
+  key : String
+  value : TomlValue
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TomlError {
+  line : Int32
+  message : String
+}
+pub fn TomlError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TomlItem {
+  TomlTableItem(TomlTable)
+  TomlEntryItem(TomlEntry)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TomlTable {
+  line : Int32
+  name : String
+  array_table : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TomlValue {
+  TomlString(String)
+  TomlInt(String)
+  TomlFloat(String)
+  TomlBool(Bool)
+  TomlArray(Array[TomlValue])
+}
+pub fn TomlValue::array_strings(Self) -> Array[String]?
+pub fn TomlValue::kind(Self) -> String
+pub fn TomlValue::scalar_text(Self) -> String?
+pub fn TomlValue::string_value(Self) -> String?
+
+// Type aliases
+
+// Traits

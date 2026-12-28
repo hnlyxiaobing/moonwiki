@@ -45,17 +45,22 @@ fn pricing_parent_dir(path : String) -> String? {
 }
 
 ///|
-fn pricing_section_model(line : String) -> String? {
-  let n = line.length()
-  if n < 2 || line.at(0) != '[' || line.at(n - 1) != ']' {
-    return None
-  }
-  let inner = pc_trim(line[1:n - 1].to_owned())
+fn pricing_section_model(section : String) -> String? {
+  let inner = pc_trim(section)
   if !inner.has_prefix("models.") {
     return None
   }
   let rest = pc_trim(inner[7:].to_owned())
-  Some(pc_strip_quotes(rest))
+  let n = rest.length()
+  if n >= 2 &&
+    (
+      (rest.at(0) == '"' && rest.at(n - 1) == '"') ||
+      (rest.at(0) == '\'' && rest.at(n - 1) == '\'')
+    ) {
+    Some(rest[1:n - 1].to_owned())
+  } else {
+    Some(rest)
+  }
 }
 
 ///|
@@ -75,95 +80,93 @@ fn pricing_rows_new() -> PricingRows {
 fn pricing_parse_rows(text : String) -> (PricingRows, Array[String]) {
   let rows = pricing_rows_new()
   let warnings : Array[String] = []
+  let events = match @session.parse_toml_events(text) {
+    Ok(values) => values
+    Err(message) => {
+      warnings.push("invalid pricing TOML ignored (" + message + ")")
+      return (rows, warnings)
+    }
+  }
   let mut section_model : String? = None
   let mut row_index : Int32 = -1
   let mut updated_at = ""
   let has_input : Array[Bool] = []
   let has_output : Array[Bool] = []
-  let mut line_no = 0
-  for raw in text.split("\n") {
-    line_no = line_no + 1
-    let line = pc_trim(pc_strip_comment(raw.to_owned()))
-    if line.length() == 0 {
-      continue
-    }
-    let header = line.length() >= 2 &&
-      line.at(0) == '[' &&
-      line.at(line.length() - 1) == ']'
-    if header {
-      match pricing_section_model(line) {
-        Some(model) => {
-          section_model = Some(model)
-          rows.names.push(model)
-          rows.inputs.push(0L)
-          rows.outputs.push(0L)
-          has_input.push(false)
-          has_output.push(false)
-          row_index = row_index + 1
-        }
-        None => {
+  for event in events {
+    match event {
+      @session.TomlTableViewItem(table) =>
+        if table.array_table {
           section_model = None
           row_index = -1
-        }
-      }
-      continue
-    }
-    let pos = match pc_find_eq(line) {
-      Some(p) => p
-      None => -1
-    }
-    if pos < 0 {
-      warnings.push(
-        "invalid pricing line " +
-        line_no.to_string() +
-        " ignored (expected [models.\"name\"] or key = value)",
-      )
-      continue
-    }
-    let raw_key = pc_trim(line[0:pos].to_owned())
-    let key = pc_strip_quotes(raw_key)
-    let value = pc_value(line[pos + 1:].to_owned())
-    match section_model {
-      None =>
-        if key == "updated_at" {
-          updated_at = value
-        } else if key == "schema" || key == "version" {
-          ()
         } else {
-          warnings.push("unknown pricing key ignored: " + key)
-        }
-      Some(model) => {
-        if row_index < 0 || row_index >= rows.names.length() {
-          continue
-        }
-        if key == "input_usd_per_million" {
-          match @session.parse_usd_micros(value) {
-            Ok(micros) => {
-              rows.inputs[row_index] = micros
-              has_input[row_index] = true
+          match pricing_section_model(table.name) {
+            Some(model) => {
+              section_model = Some(model)
+              rows.names.push(model)
+              rows.inputs.push(0L)
+              rows.outputs.push(0L)
+              has_input.push(false)
+              has_output.push(false)
+              row_index = row_index + 1
             }
-            Err(_) =>
-              warnings.push(
-                "invalid input_usd_per_million for model " +
-                model +
-                " (expected a non-negative decimal USD amount)",
-              )
-          }
-        } else if key == "output_usd_per_million" {
-          match @session.parse_usd_micros(value) {
-            Ok(micros) => {
-              rows.outputs[row_index] = micros
-              has_output[row_index] = true
+            None => {
+              section_model = None
+              row_index = -1
             }
-            Err(_) =>
-              warnings.push(
-                "invalid output_usd_per_million for model " +
-                model +
-                " (expected a non-negative decimal USD amount)",
-              )
           }
-        } else {
-          warnings.push("unknown key ignored in price block for model " + model)
+        }
+      @session.TomlEntryViewItem(entry) => {
+        let key = entry.key
+        let value = match entry.kind {
+          "array" => ""
+          _ => entry.text
+        }
+        match section_model {
+          None =>
+            if entry.section.length() == 0 && key == "updated_at" {
+              updated_at = value
+            } else if entry.section.length() == 0 &&
+              (key == "schema" || key == "version") {
+              ()
+            } else {
+              warnings.push("unknown pricing key ignored: " + key)
+            }
+          Some(model) => {
+            if row_index < 0 || row_index >= rows.names.length() {
+              continue
+            }
+            if key == "input_usd_per_million" {
+              match @session.parse_usd_micros(value) {
+                Ok(micros) => {
+                  rows.inputs[row_index] = micros
+                  has_input[row_index] = true
+                }
+                Err(_) =>
+                  warnings.push(
+                    "invalid input_usd_per_million for model " +
+                    model +
+                    " (expected a non-negative decimal USD amount)",
+                  )
+              }
+            } else if key == "output_usd_per_million" {
+              match @session.parse_usd_micros(value) {
+                Ok(micros) => {
+                  rows.outputs[row_index] = micros
+                  has_output[row_index] = true
+                }
+                Err(_) =>
+                  warnings.push(
+                    "invalid output_usd_per_million for model " +
+                    model +
+                    " (expected a non-negative decimal USD amount)",
+                  )
+              }
+            } else {
+              warnings.push(
+                "unknown key ignored in price block for model " + model,
+              )
+            }
+          }
         }
       }
     }

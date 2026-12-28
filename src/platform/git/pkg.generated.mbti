@@ -44,7 +44,6 @@ pub struct GitCliAccess {
   counter : Array[Int32]
   remote : RemoteGitConfig?
   warnings : Array[String]
-  remote_counter : Array[Int32]
 }
 pub fn GitCliAccess::churn(Self, @spi.SnapshotHandle, String) -> Result[@spi.ChurnData?, @spi.SpiError]
 pub fn GitCliAccess::compare(Self, @spi.SnapshotHandle, @spi.SnapshotHandle) -> Result[@spi.ChangeCandidates?, @spi.SpiError]

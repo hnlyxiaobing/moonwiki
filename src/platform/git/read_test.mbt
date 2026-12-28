@@ -109,7 +109,7 @@ test "read refuses ineligible paths such as symlinks" {
 }
 
 ///|
-test "cat-file failure maps to a redacted provider error" {
+test "cat-file failure maps to a redacted source error" {
   let steps = prepare_steps("commit-1")
   steps.push(
     fail_step(
@@ -120,6 +120,10 @@ test "cat-file failure maps to a redacted provider error" {
   match access.read(handle, "src/a.mbt", 10) {
     Ok(_) => assert_true(false, msg="cat-file failure must fail")
     Err(e) => {
+      assert_true(
+        e is @spi.InvalidSource(_),
+        msg="source error variant: " + e.message(),
+      )
       assert_true(e.message().contains("cat-file failed"), msg=e.message())
       assert_true(!e.message().contains("pw@"), msg=e.message())
       assert_true(

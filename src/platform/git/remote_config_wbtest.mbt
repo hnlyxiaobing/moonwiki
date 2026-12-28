@@ -214,7 +214,7 @@ test "classify_remote_failure reads the token out of either SpiError variant" {
 }
 
 ///|
-test "hardened remote environment policy drops loader, proxy and python state" {
+test "hardened remote environment policy drops loader and python state but keeps proxy variables" {
   let policy = git_remote_environment_policy()
   let prefixes = policy.prefixes()
   let mut saw_git = false
@@ -235,7 +235,10 @@ test "hardened remote environment policy drops loader, proxy and python state" {
     if prefix == "PYTHON" {
       saw_python = true
     }
-    if prefix == "HTTPS_PROXY" || prefix == "HTTP_PROXY" {
+    if prefix == "HTTPS_PROXY" ||
+      prefix == "HTTP_PROXY" ||
+      prefix == "https_proxy" ||
+      prefix == "http_proxy" {
       saw_proxy = true
     }
   }
@@ -243,7 +246,10 @@ test "hardened remote environment policy drops loader, proxy and python state" {
   assert_true(saw_ld, msg="LD_ dropped")
   assert_true(saw_dyld, msg="DYLD_ dropped")
   assert_true(saw_python, msg="PYTHON dropped")
-  assert_true(saw_proxy, msg="ambient proxy dropped")
+  assert_true(
+    !saw_proxy,
+    msg="proxy variables are inherited so git respects HTTP(S)_PROXY/NO_PROXY",
+  )
   let overrides = policy.overrides()
   let mut prompt_off = false
   let mut no_system = false

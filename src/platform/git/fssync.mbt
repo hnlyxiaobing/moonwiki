@@ -150,6 +150,80 @@ fn fs_measure_tree(path : String) -> Result[TreeUsage, @spi.SpiError] {
 }
 
 ///|
+#borrow(parent, prefix)
+extern "c" fn moonwiki_fs_unique_dir(
+  parent : Bytes,
+  parent_len : Int32,
+  prefix : Bytes,
+  prefix_len : Int32,
+) -> Bytes = "moonwiki_fs_unique_dir"
+
+///|
+#borrow(path)
+extern "c" fn moonwiki_fs_lock_acquire(path : Bytes, path_len : Int32) -> Bytes = "moonwiki_fs_lock_acquire"
+
+///|
+#borrow(token)
+extern "c" fn moonwiki_fs_lock_release(
+  token : Bytes,
+  token_len : Int32,
+) -> Int32 = "moonwiki_fs_lock_release"
+
+///|
+priv struct CacheLock {
+  token : Bytes
+}
+
+///|
+fn fs_make_unique_dir(
+  parent : String,
+  prefix : String,
+) -> Result[String, @spi.SpiError] {
+  let pb = @encoding/utf8.encode(parent)
+  let kb = @encoding/utf8.encode(prefix)
+  let frame = moonwiki_fs_unique_dir(pb, pb.length(), kb, kb.length())
+  if frame.length() < 8 || i32_at_frame(frame, 0) != FS_OK {
+    return Err(
+      make_remote_failure(
+        CacheUnavailable,
+        "cannot allocate a unique temporary directory under " + parent,
+      ),
+    )
+  }
+  let len = i32_at_frame(frame, 4)
+  if len < 0 || 8 + len > frame.length() {
+    return Err(
+      make_remote_failure(
+        CacheUnavailable,
+        "unique directory allocation returned a truncated frame",
+      ),
+    )
+  }
+  let raw = frame.clamped_view(start=8, end=8 + len).to_owned()
+  Ok(@encoding/utf8.decode_lossy(raw))
+}
+
+///|
+fn fs_lock_acquire(path : String) -> Result[CacheLock, @spi.SpiError] {
+  let pb = @encoding/utf8.encode(path)
+  let frame = moonwiki_fs_lock_acquire(pb, pb.length())
+  if frame.length() < 16 || i32_at_frame(frame, 0) != FS_OK {
+    return Err(
+      make_remote_failure(
+        CacheUnavailable,
+        "cannot acquire the cross-process cache lock " + path,
+      ),
+    )
+  }
+  Ok(CacheLock::{ token: frame, })
+}
+
+///|
+fn fs_lock_release(lock : CacheLock) -> Unit {
+  let _ = moonwiki_fs_lock_release(lock.token, lock.token.length())
+}
+
+///|
 fn i32_at_frame(bytes : Bytes, offset : Int32) -> Int32 {
   let b0 = bytes[offset].to_int()
   let b1 = bytes[offset + 1].to_int()

@@ -447,8 +447,8 @@ pub fn git_environment_policy() -> (Array[String], Array[String]) {
 pub fn git_remote_environment_policy() -> GitEnvPolicy {
   GitEnvPolicy::{
     prefixes: [
-      "GIT_", "LD_", "DYLD_", "PYTHON", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
-      "NO_PROXY", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "SSH_ASKPASS",
+      "GIT_", "LD_", "DYLD_", "PYTHON", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+      "SSH_ASKPASS",
     ],
     overrides: [
       "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1",

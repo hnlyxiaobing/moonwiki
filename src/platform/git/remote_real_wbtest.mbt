@@ -571,7 +571,7 @@ fn restore_env_vars(names : Array[String], previous : Array[String?]) -> Unit {
 }
 
 ///|
-test "remote children cannot observe dangerous inherited variables" {
+test "remote children inherit proxy variables but not dangerous loader/python state" {
   let names = [
     "LD_LIBRARY_PATH", "PYTHONPATH", "HTTPS_PROXY", "GIT_TERMINAL_PROMPT",
   ]
@@ -602,7 +602,12 @@ test "remote children cannot observe dangerous inherited variables" {
     Ok(output) =>
       match output.stdout_text() {
         Ok(text) => {
-          assert_true(!text.contains("moonwiki-poison"), msg=text)
+          assert_true(!text.contains("moonwiki-poison-loader"), msg=text)
+          assert_true(!text.contains("moonwiki-poison-python"), msg=text)
+          assert_true(
+            text.contains("moonwiki-poison-proxy"),
+            msg="ambient proxy is inherited for git subprocesses: " + text,
+          )
           assert_true(text.contains("0"), msg="prompt disabled: " + text)
           assert_true(
             text.contains("https:file"),

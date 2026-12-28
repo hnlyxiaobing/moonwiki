@@ -1550,6 +1550,134 @@ done:
   }
 }
 
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_fs_unique_dir(moonbit_bytes_t parent,
+                                       int32_t parent_len,
+                                       moonbit_bytes_t prefix,
+                                       int32_t prefix_len) {
+  moonbit_bytes_t r = moonbit_make_bytes_raw(8);
+  put_i32(r + 0, MW_FS_ERROR);
+  put_i32(r + 4, 0);
+  if (parent_len <= 0 || prefix_len <= 0 || parent_len + prefix_len > 4000) {
+    return r;
+  }
+  char pbuf[4096];
+  char kbuf[256];
+  if (parent_len >= (int32_t)sizeof(pbuf) ||
+      prefix_len >= (int32_t)sizeof(kbuf)) {
+    return r;
+  }
+  memcpy(pbuf, parent, (size_t)parent_len);
+  pbuf[parent_len] = '\0';
+  memcpy(kbuf, prefix, (size_t)prefix_len);
+  kbuf[prefix_len] = '\0';
+  static LONG counter = 0;
+  static const char hex[] = "0123456789abcdef";
+  char pathbuf[4096];
+  int32_t path_len = 0;
+  for (int attempt = 0; attempt < 256; attempt++) {
+    LONG seq = InterlockedIncrement(&counter);
+    uint64_t rnd = GetTickCount64() ^
+                   ((uint64_t)(uint32_t)GetCurrentProcessId() << 21) ^
+                   ((uint64_t)(uint32_t)seq * 2654435761ULL);
+    int n;
+    if (attempt == 0) {
+      n = snprintf(pathbuf, sizeof(pathbuf), "%s/%s-1", pbuf, kbuf);
+    } else {
+      n = snprintf(pathbuf, sizeof(pathbuf), "%s/%s-%u-%ld-%08x", pbuf,
+                   kbuf, (unsigned)GetCurrentProcessId(), (long)seq,
+                   (unsigned)(rnd & 0xffffffffu));
+    }
+    if (n <= 0 || n >= (int32_t)sizeof(pathbuf)) {
+      return r;
+    }
+    WCHAR *w = mw_utf8_to_utf16((const uint8_t *)pathbuf, n);
+    if (w == NULL) {
+      return r;
+    }
+    BOOL ok = CreateDirectoryW(w, NULL);
+    DWORD err = ok ? 0 : GetLastError();
+    free(w);
+    if (ok) {
+      path_len = n;
+      break;
+    }
+    if (err != ERROR_ALREADY_EXISTS) {
+      return r;
+    }
+  }
+  if (path_len <= 0) {
+    return r;
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw(8 + path_len);
+  put_i32(out + 0, MW_FS_OK);
+  put_i32(out + 4, path_len);
+  memcpy(out + 8, pathbuf, (size_t)path_len);
+  return out;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_fs_lock_acquire(moonbit_bytes_t path,
+                                         int32_t path_len) {
+  moonbit_bytes_t r = moonbit_make_bytes_raw(16);
+  put_i32(r + 0, MW_FS_ERROR);
+  put_i32(r + 4, 0);
+  put_i64(r + 8, 0);
+  WCHAR *w = mw_utf8_to_utf16(path, path_len);
+  if (w == NULL) {
+    return r;
+  }
+  HANDLE h = CreateFileW(
+      w, GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  free(w);
+  if (h == INVALID_HANDLE_VALUE) {
+    return r;
+  }
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof(ov));
+  int locked = 0;
+  for (int tries = 0; tries < 30000; tries++) {
+    if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1,
+                   0, &ov)) {
+      locked = 1;
+      break;
+    }
+    DWORD err = GetLastError();
+    if (err == ERROR_LOCK_VIOLATION) {
+      Sleep(20);
+      continue;
+    }
+    break;
+  }
+  if (!locked) {
+    CloseHandle(h);
+    return r;
+  }
+  put_i32(r + 0, MW_FS_OK);
+  put_i64(r + 8, (int64_t)(intptr_t)h);
+  return r;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_fs_lock_release(moonbit_bytes_t token, int32_t token_len) {
+  if (token_len < 16) {
+    return MW_FS_ERROR;
+  }
+  int64_t raw = 0;
+  memcpy(&raw, token + 8, sizeof(raw));
+  HANDLE h = (HANDLE)(intptr_t)raw;
+  if (h == NULL || h == INVALID_HANDLE_VALUE) {
+    return MW_FS_ERROR;
+  }
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof(ov));
+  (void)UnlockFileEx(h, 0, 1, 0, &ov);
+  CloseHandle(h);
+  return MW_FS_OK;
+}
+
 #else
 
 /* ------------------------------------------------------------------------- */
@@ -2469,6 +2597,124 @@ done:
     mw_buf_free(&err);
     return r;
   }
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_fs_unique_dir(moonbit_bytes_t parent,
+                                       int32_t parent_len,
+                                       moonbit_bytes_t prefix,
+                                       int32_t prefix_len) {
+  moonbit_bytes_t r = moonbit_make_bytes_raw(8);
+  put_i32(r + 0, MW_FS_ERROR);
+  put_i32(r + 4, 0);
+  if (parent_len <= 0 || prefix_len <= 0 || parent_len + prefix_len > 4000) {
+    return r;
+  }
+  char pbuf[4096];
+  char kbuf[256];
+  if (parent_len >= (int32_t)sizeof(pbuf) ||
+      prefix_len >= (int32_t)sizeof(kbuf)) {
+    return r;
+  }
+  memcpy(pbuf, parent, (size_t)parent_len);
+  pbuf[parent_len] = '\0';
+  memcpy(kbuf, prefix, (size_t)prefix_len);
+  kbuf[prefix_len] = '\0';
+  static int32_t counter = 0;
+  char pathbuf[4096];
+  int32_t path_len = 0;
+  for (int attempt = 0; attempt < 256; attempt++) {
+    int32_t seq = __sync_add_and_fetch(&counter, 1);
+    struct timespec ts;
+    (void)clock_gettime(CLOCK_REALTIME, &ts);
+    uint64_t rnd = ((uint64_t)ts.tv_sec << 32) ^
+                   (uint64_t)ts.tv_nsec ^
+                   ((uint64_t)(uint32_t)getpid() << 16) ^
+                   ((uint64_t)(uint32_t)seq * 2654435761ULL);
+    int n;
+    if (attempt == 0) {
+      n = snprintf(pathbuf, sizeof(pathbuf), "%s/%s-1", pbuf, kbuf);
+    } else {
+      n = snprintf(pathbuf, sizeof(pathbuf), "%s/%s-%ld-%d-%08llx", pbuf,
+                   kbuf, (long)getpid(), (int)seq,
+                   (unsigned long long)(rnd & 0xffffffffu));
+    }
+    if (n <= 0 || n >= (int32_t)sizeof(pathbuf)) {
+      return r;
+    }
+    if (mkdir(pathbuf, 0700) == 0) {
+      path_len = n;
+      break;
+    }
+    if (errno != EEXIST) {
+      return r;
+    }
+  }
+  if (path_len <= 0) {
+    return r;
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw(8 + path_len);
+  put_i32(out + 0, MW_FS_OK);
+  put_i32(out + 4, path_len);
+  memcpy(out + 8, pathbuf, (size_t)path_len);
+  return out;
+}
+
+MOONBIT_FFI_EXPORT
+moonbit_bytes_t moonwiki_fs_lock_acquire(moonbit_bytes_t path,
+                                         int32_t path_len) {
+  moonbit_bytes_t r = moonbit_make_bytes_raw(16);
+  put_i32(r + 0, MW_FS_ERROR);
+  put_i32(r + 4, 0);
+  put_i64(r + 8, 0);
+  if (path_len <= 0) {
+    return r;
+  }
+  char *p = (char *)malloc((size_t)path_len + 1);
+  if (p == NULL) {
+    return r;
+  }
+  memcpy(p, path, (size_t)path_len);
+  p[path_len] = '\0';
+  int fd = open(p, O_RDWR | O_CREAT, 0600);
+  free(p);
+  if (fd < 0) {
+    return r;
+  }
+  struct flock fl;
+  memset(&fl, 0, sizeof(fl));
+  fl.l_type = F_WRLCK;
+  fl.l_whence = SEEK_SET;
+  fl.l_start = 0;
+  fl.l_len = 0;
+  for (;;) {
+    if (fcntl(fd, F_SETLKW, &fl) == 0) {
+      break;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+    close(fd);
+    return r;
+  }
+  put_i32(r + 0, MW_FS_OK);
+  put_i64(r + 8, (int64_t)fd);
+  return r;
+}
+
+MOONBIT_FFI_EXPORT
+int32_t moonwiki_fs_lock_release(moonbit_bytes_t token, int32_t token_len) {
+  if (token_len < 16) {
+    return MW_FS_ERROR;
+  }
+  int64_t raw = 0;
+  memcpy(&raw, token + 8, sizeof(raw));
+  int fd = (int)raw;
+  if (fd < 0) {
+    return MW_FS_ERROR;
+  }
+  close(fd);
+  return MW_FS_OK;
 }
 
 #endif

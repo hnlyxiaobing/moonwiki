@@ -222,20 +222,17 @@ fn remote_command_failure(
 
 ///|
 fn allocate_remote_slot(
-  self : GitCliAccess,
   cache_root : String,
-) -> (String, String) {
-  let mut slot = self.remote_counter[0] + 1
-  self.remote_counter[0] = slot
-  let mut run_dir = cache_root + "/run-" + slot.to_string()
-  let mut tmp_dir = cache_root + "/tmp/clone-" + slot.to_string()
-  while fs_exists(run_dir) || fs_exists(tmp_dir) {
-    slot = slot + 1
-    self.remote_counter[0] = slot
-    run_dir = cache_root + "/run-" + slot.to_string()
-    tmp_dir = cache_root + "/tmp/clone-" + slot.to_string()
+) -> Result[(String, String), @spi.SpiError] {
+  let run_dir = match fs_make_unique_dir(cache_root, "run") {
+    Ok(path) => path
+    Err(e) => return Err(e)
   }
-  (run_dir, tmp_dir)
+  let tmp_dir = match fs_make_unique_dir(cache_root + "/tmp", "clone") {
+    Ok(path) => path
+    Err(e) => return Err(e)
+  }
+  Ok((run_dir, tmp_dir))
 }
 
 ///|
@@ -578,7 +575,6 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
     Err(e) => return Err(e)
   }
   let secrets = secret_values(config)
-  let (run_dir, tmp_dir) = allocate_remote_slot(self, cache_root)
   match fs_ensure_dir(cache_root) {
     Ok(_) => ()
     Err(e) => return Err(e)
@@ -591,8 +587,13 @@ fn[T : @spi.CancellationToken] GitCliAccess::prepare_remote(
     Ok(_) => ()
     Err(e) => return Err(e)
   }
-  match fs_ensure_dir(run_dir) {
-    Ok(_) => ()
+  let cache_lock = match fs_lock_acquire(repo_dir + ".lock") {
+    Ok(lock) => lock
+    Err(e) => return Err(e)
+  }
+  defer fs_lock_release(cache_lock)
+  let (run_dir, tmp_dir) = match allocate_remote_slot(cache_root) {
+    Ok(pair) => pair
     Err(e) => return Err(e)
   }
   defer fs_remove_tree(run_dir)

@@ -16,7 +16,6 @@ pub struct GitCliAccess {
   counter : Array[Int32]
   remote : RemoteGitConfig?
   warnings : Array[String]
-  remote_counter : Array[Int32]
 }
 
 ///|
@@ -27,7 +26,6 @@ pub fn GitCliAccess::make(runner : GitRunner) -> GitCliAccess {
     counter: [0],
     remote: None,
     warnings: [],
-    remote_counter: [0],
   }
 }
 
@@ -47,7 +45,6 @@ pub fn GitCliAccess::with_remote(
     counter: [0],
     remote: Some(config),
     warnings: [],
-    remote_counter: [0],
   }
 }
 
@@ -86,7 +83,8 @@ pub fn GitCliAccess::resolved_commit(
     Some(p) =>
       match p.commit {
         Some(commit) => Ok(commit)
-        None => Err(@spi.Provider("local directory snapshot has no commit"))
+        None =>
+          Err(@spi.InvalidSource("local directory snapshot has no commit"))
       }
     None => Err(@spi.SnapshotNotFound(snapshot.snapshot_id()))
   }
@@ -151,6 +149,18 @@ pub fn[T : @spi.CancellationToken] GitCliAccess::prepare(
         None => ()
       }
       if local_git_marker_exists(repo_dir) {
+        let detail = git_err.message()
+        if detail.contains("Needed a single revision") ||
+          detail.contains("unknown revision") ||
+          detail.contains("ambiguous argument") ||
+          detail.contains("bad revision") ||
+          detail.contains("not a valid object name") {
+          return Err(
+            @spi.InvalidSource(
+              "git repository has no commits yet; commit once or point mw at a non-git directory",
+            ),
+          )
+        }
         return Err(git_err)
       }
       if source.branch() != None ||
@@ -298,7 +308,7 @@ fn resolve_commit_revision(
     Err(e) => return Err(e)
   }
   if commit.length() == 0 {
-    return Err(@spi.Provider("git rev-parse returned no commit"))
+    return Err(@spi.InvalidSource("git rev-parse returned no commit"))
   }
   Ok(commit)
 }
@@ -326,7 +336,9 @@ fn[T : @spi.CancellationToken] snapshot_from_commit(
     return Err(git_error("git ls-tree", listing))
   }
   if listing.stdout_truncated() {
-    return Err(@spi.Provider("git ls-tree output exceeded the capture limit"))
+    return Err(
+      @spi.InvalidSource("git ls-tree output exceeded the capture limit"),
+    )
   }
   let text = match trim_listing_text(listing) {
     Ok(t) => t
@@ -472,7 +484,9 @@ pub fn GitCliAccess::read(
     return Err(git_error("git cat-file", content))
   }
   if content.stdout_truncated() && byte_limit >= CAPTURE_LIMIT {
-    return Err(@spi.Provider("git cat-file output exceeded the capture limit"))
+    return Err(
+      @spi.InvalidSource("git cat-file output exceeded the capture limit"),
+    )
   }
   if !content.stdout_truncated() {
     let _ = blob_cache_store(prepared.cache, blob.oid, content.stdout())
@@ -545,11 +559,11 @@ fn git_error(operation : String, output : GitCommandOutput) -> @spi.SpiError {
     Err(_) => ""
   }
   if stderr.length() == 0 {
-    @spi.Provider(
+    @spi.InvalidSource(
       operation + " failed with exit code " + output.exit_code().to_string(),
     )
   } else {
-    @spi.Provider(operation + " failed: " + stderr)
+    @spi.InvalidSource(operation + " failed: " + stderr)
   }
 }
 

@@ -121,6 +121,7 @@ pub enum HttpConfigError {
   InvalidTimeout(Int32)
   InvalidConnectTimeout(Int32)
   InvalidApiKeyEnv(String)
+  InvalidNoProxy(String)
 }
 pub fn HttpConfigError::message(Self) -> String
 
@@ -227,13 +228,16 @@ pub fn NetworkConfig::describe(Self) -> String
 pub fn NetworkConfig::has_proxy_password(Self) -> Bool
 pub fn NetworkConfig::has_proxy_username(Self) -> Bool
 pub fn NetworkConfig::new(String) -> Result[Self, HttpConfigError]
+pub fn NetworkConfig::no_proxy(Self) -> String?
 pub fn NetworkConfig::proxy(Self) -> String?
+pub fn NetworkConfig::proxy_for_url(Self, String) -> String?
 pub fn NetworkConfig::proxy_password(Self) -> String?
 pub fn NetworkConfig::proxy_username(Self) -> String?
 pub fn NetworkConfig::timeout_ms(Self) -> Int32
 pub fn NetworkConfig::with_api_key_env(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_ca_bundle(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_connect_timeout_ms(Self, Int32) -> Result[Self, HttpConfigError]
+pub fn NetworkConfig::with_no_proxy(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy(Self, String) -> Result[Self, HttpConfigError]
 pub fn NetworkConfig::with_proxy_password(Self, String) -> Self
 pub fn NetworkConfig::with_proxy_username(Self, String) -> Self
@@ -336,6 +340,7 @@ pub(all) enum TxnFault {
   FailBackupWrite
   FailJournalPrepared
   FailJournalCommitted
+  FailJournalDone
   FailApplyRename(Int32)
   FailStateRename
   CrashDuringStaging

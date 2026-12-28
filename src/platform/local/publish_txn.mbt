@@ -46,6 +46,7 @@ pub(all) enum TxnFault {
   FailBackupWrite
   FailJournalPrepared
   FailJournalCommitted
+  FailJournalDone
   FailApplyRename(Int32)
   FailStateRename
   CrashDuringStaging
@@ -66,6 +67,7 @@ pub fn TxnFault::all() -> Array[TxnFault] {
     FailBackupWrite,
     FailJournalPrepared,
     FailJournalCommitted,
+    FailJournalDone,
     FailApplyRename(0),
     FailApplyRename(1),
     FailStateRename,
@@ -255,6 +257,13 @@ pub async fn WorkspaceTxn::begin(
       lock.release()
       return Err(e)
     }
+  }
+  match recovery_report.outcome {
+    FullRebuildRequired(reason) => {
+      lock.release()
+      return Err(FullRebuildRequired(reason))
+    }
+    _ => ()
   }
   let staging_dir = join_path(txn_dir, "staging")
   let backup_dir = join_path(txn_dir, "backup")
@@ -572,12 +581,27 @@ pub async fn WorkspaceTxn::commit(
     crash(self)
     return Err(SimulatedCrash("crash before the done journal record"))
   }
-  match journal.append("done", self.run_id) {
-    Ok(_) => ()
-    Err(e) => {
-      release(self)
-      return Err(Io(e.message()))
+  let done_result = if self.fault is FailJournalDone {
+    Some(
+      "injected publish transaction fault: done journal record (simulated disk full)",
+    )
+  } else {
+    match journal.append("done", self.run_id) {
+      Ok(_) => None
+      Err(e) => Some(e.message())
     }
+  }
+  match done_result {
+    Some(_) => {
+      release(self)
+      return Ok(CommitReport::{
+        outcome: CleanupDeferred,
+        run_id: self.run_id,
+        target_count: ordered.length(),
+        state_relative: state_normalized,
+      })
+    }
+    None => ()
   }
   if self.fault is CrashDuringCleanup {
     crash(self)

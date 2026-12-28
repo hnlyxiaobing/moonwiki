@@ -902,3 +902,39 @@ test "ADR-027 state round-trips compact_min_chars and rejects non-positive value
     Err(_) => ()
   }
 }
+
+///|
+test "workspace state serializes additive single_file only when set" {
+  let base = match @session.parse_workspace_state(state_min_json()) {
+    Ok(state) => state
+    Err(e) => fail("minimal state must decode: " + e.message())
+  }
+  assert_true(base.single_file is None, msg="single_file defaults absent")
+  assert_false(
+    base.to_json().contains("single_file"),
+    msg="absent flag is never written",
+  )
+  let text = state_replace(
+    state_min_json(),
+    "\"commit_reason\":null,",
+    "\"commit_reason\":null,\"single_file\":true,",
+  )
+  let parsed = match @session.parse_workspace_state(text) {
+    Ok(state) => state
+    Err(e) => fail("single_file state must decode: " + e.message())
+  }
+  assert_true(parsed.single_file == Some(true), msg="flag decoded")
+  assert_true(
+    parsed.to_json().contains("\"single_file\":true"),
+    msg="flag round-trips",
+  )
+  let bad = state_replace(
+    state_min_json(),
+    "\"commit_reason\":null,",
+    "\"commit_reason\":null,\"single_file\":\"yes\",",
+  )
+  match @session.parse_workspace_state(bad) {
+    Err(_) => ()
+    Ok(_) => fail("non-boolean single_file must be rejected")
+  }
+}

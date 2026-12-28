@@ -230,6 +230,7 @@ fn txn_fault_label(fault : @local.TxnFault) -> String {
     @local.FailBackupWrite => "FailBackupWrite"
     @local.FailJournalPrepared => "FailJournalPrepared"
     @local.FailJournalCommitted => "FailJournalCommitted"
+    @local.FailJournalDone => "FailJournalDone"
     @local.FailApplyRename(index) =>
       "FailApplyRename(" + index.to_string() + ")"
     @local.FailStateRename => "FailStateRename"

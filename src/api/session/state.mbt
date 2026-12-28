@@ -658,6 +658,7 @@ pub(all) struct WorkspaceState {
   citation_policy : WorkspaceCitationPolicy?
   generator : String?
   slot_schema_version : Int32?
+  single_file : Bool?
   pages : Array[WorkspaceStatePage]
 }
 
@@ -982,6 +983,7 @@ pub fn WorkspaceState::make(
   commit_reason? : String,
   generator? : String,
   slot_schema_version? : Int32,
+  single_file? : Bool,
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   if schema_version != workspace_state_schema_version {
     return Err(FutureSchemaVersion(schema_version))
@@ -1107,6 +1109,7 @@ pub fn WorkspaceState::make(
     citation_policy,
     generator,
     slot_schema_version,
+    single_file,
     pages: sorted,
   })
 }
@@ -1155,6 +1158,10 @@ pub fn WorkspaceState::to_json(self : WorkspaceState) -> String {
   }
   match self.slot_schema_version {
     Some(value) => out = out + ",\"slot_schema_version\":" + value.to_string()
+    None => ()
+  }
+  match self.single_file {
+    Some(value) => out = out + ",\"single_file\":" + state_json_bool(value)
     None => ()
   }
   out = out + ",\"pages\":{"
@@ -1331,6 +1338,32 @@ fn state_optional_int(
               "." +
               name +
               " must be a number or null, found " +
+              state_json_kind(other),
+            ),
+          )
+      }
+  }
+}
+
+///|
+fn state_optional_bool(
+  fields : Array[(String, StateJsonValue)],
+  name : String,
+  path : String,
+) -> Result[Bool?, WorkspaceStateError] {
+  match state_field(fields, name) {
+    None => Ok(None)
+    Some(value) =>
+      match value {
+        JsonNull => Ok(None)
+        JsonBool(flag) => Ok(Some(flag))
+        other =>
+          Err(
+            InvalidField(
+              path +
+              "." +
+              name +
+              " must be a boolean or null, found " +
               state_json_kind(other),
             ),
           )
@@ -1774,6 +1807,11 @@ fn state_decode_root(
     Ok(value) => value
     Err(e) => return Err(e)
   }
+  let single_file = match
+    state_optional_bool(fields, "single_file", "workspace state") {
+    Ok(value) => value
+    Err(e) => return Err(e)
+  }
   let pages = match state_decode_pages(fields) {
     Ok(value) => value
     Err(e) => return Err(e)
@@ -1793,6 +1831,7 @@ fn state_decode_root(
     commit_reason?,
     generator?,
     slot_schema_version?,
+    single_file?,
   )
 }
 
@@ -1889,6 +1928,24 @@ fn state_find_plan_page(
 }
 
 ///|
+fn state_previous_page(
+  previous : WorkspaceState?,
+  page_id : String,
+) -> WorkspaceStatePage? {
+  match previous {
+    Some(state) => {
+      for page in state.pages {
+        if page.page_id == page_id {
+          return Some(page)
+        }
+      }
+      None
+    }
+    None => None
+  }
+}
+
+///|
 pub fn generate_workspace_state(
   report : GenerateReport,
   model_name : String,
@@ -1897,10 +1954,16 @@ pub fn generate_workspace_state(
   previous : WorkspaceState?,
   citation_policy? : WorkspaceCitationPolicy,
   generator? : @document.GeneratorMode,
+  single_file? : Bool,
+  manual_preserved? : Array[(String, String)],
 ) -> Result[WorkspaceState, WorkspaceStateError] {
   let generator_mode = match generator {
     Some(value) => value
     None => @document.GeneratorMode::Llm
+  }
+  let preserved_bodies : Array[(String, String)] = match manual_preserved {
+    Some(values) => values
+    None => []
   }
   let included = report.plan.included_count()
   let accepted = report.accepted_count()
@@ -1909,13 +1972,17 @@ pub fn generate_workspace_state(
     @plan.PlanOutcome::Full => true
     @plan.PlanOutcome::Partial(_) => false
   }
-  let complete = @runner.generation_is_complete(
-    included,
-    accepted,
-    report.partial,
-    plan_full,
-    state_committed,
-  )
+  let complete = if preserved_bodies.length() > 0 {
+    false
+  } else {
+    @runner.generation_is_complete(
+      included,
+      accepted,
+      report.partial,
+      plan_full,
+      state_committed,
+    )
+  }
   let commit = report.snapshot.commit()
   let commit_reason = report.snapshot.commit_reason()
   let last_complete_commit = if complete {
@@ -1928,6 +1995,46 @@ pub fn generate_workspace_state(
   }
   let pages : Array[WorkspaceStatePage] = []
   for page in report.pages {
+    let mut preserved_body : String? = None
+    for pair in preserved_bodies {
+      if pair.0 == page.page_id {
+        preserved_body = Some(pair.1)
+      }
+    }
+    match preserved_body {
+      Some(body) => {
+        let prev = state_previous_page(previous, page.page_id)
+        pages.push(WorkspaceStatePage::{
+          page_id: page.page_id,
+          status: @runner.StatePageStatus::Pending,
+          source_commit: match prev {
+            Some(p) => p.source_commit
+            None => None
+          },
+          last_generated_hash: match prev {
+            Some(p) => p.last_generated_hash
+            None => None
+          },
+          observed_hash: Some(@local.content_digest(body)),
+          generation_fingerprint: match prev {
+            Some(p) => p.generation_fingerprint
+            None => None
+          },
+          pending_regeneration: true,
+          deps: match prev {
+            Some(p) => p.deps
+            None => []
+          },
+          summary_hash: None,
+          compact_min_chars: match prev {
+            Some(p) => p.compact_min_chars
+            None => None
+          },
+        })
+        continue
+      }
+      None => ()
+    }
     let status = if page.success {
       @runner.StatePageStatus::Generated
     } else {
@@ -2039,6 +2146,7 @@ pub fn generate_workspace_state(
     commit_reason?,
     generator?=state_generator,
     slot_schema_version?=state_slot_version,
+    single_file?=if single_file == Some(true) { Some(true) } else { None },
   )
 }
 
@@ -2286,6 +2394,10 @@ pub fn workspace_state_from_update(
   } else {
     Some(@usecases.slot_schema_version())
   }
+  let single_file_inc = match previous {
+    Some(previous_state) => previous_state.single_file
+    None => None
+  }
   WorkspaceState::make(
     workspace_state_schema_version,
     commit,
@@ -2307,5 +2419,6 @@ pub fn workspace_state_from_update(
     commit_reason?,
     generator?=state_generator_inc,
     slot_schema_version?=state_slot_version_inc,
+    single_file?=single_file_inc,
   )
 }

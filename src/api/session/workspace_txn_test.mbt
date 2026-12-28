@@ -141,6 +141,7 @@ fn wtxn_fault_label(fault : @local.TxnFault) -> String {
     @local.FailBackupWrite => "FailBackupWrite"
     @local.FailJournalPrepared => "FailJournalPrepared"
     @local.FailJournalCommitted => "FailJournalCommitted"
+    @local.FailJournalDone => "FailJournalDone"
     @local.FailApplyRename(index) =>
       "FailApplyRename(" + index.to_string() + ")"
     @local.FailStateRename => "FailStateRename"
@@ -165,6 +166,7 @@ fn wtxn_expectation(fault : @local.TxnFault) -> (String, String) {
     @local.CrashAfterApply(_) => ("completed", "v2")
     @local.CrashBeforeStateRename => ("completed", "v2")
     @local.CrashBeforeDone => ("completed", "v2")
+    @local.FailJournalDone => ("completed", "v2")
     @local.CrashDuringCleanup => ("completed", "v2")
     _ => ("previous", "v1")
   }

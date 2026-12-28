@@ -359,3 +359,30 @@ async test "recovery reports a corrupt journal and preserves the scene" {
     }
   }
 }
+
+///|
+async test "journal done write failure commits the new generation as cleanup deferred" {
+  let dir = temp_dir("moonwiki-txn-fail-done-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  txn_seed_old(dir)
+  let tx = txn_begin_or_fail(dir, "run-2", fault=@local.FailJournalDone)
+  txn_stage_generation(tx, "v2")
+  let report = match tx.commit(txn_state_relative) {
+    Ok(value) => value
+    Err(e) =>
+      fail("done write failure must not report commit failure: " + e.message())
+  }
+  assert_true(
+    report.outcome is @local.CleanupDeferred,
+    msg="state is committed and cleanup is deferred",
+  )
+  assert_false(tx.is_active(), msg="lock released after deferred cleanup")
+  txn_assert_new(dir, "v2")
+  let recovered = txn_recover_or_fail(dir)
+  assert_true(
+    recovered.outcome == @local.RecoveryOutcome::Completed,
+    msg="next recovery verifies and completes the committed generation",
+  )
+  txn_assert_new(dir, "v2")
+  txn_assert_no_leftovers(dir)
+}

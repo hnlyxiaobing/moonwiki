@@ -27,6 +27,16 @@ pub(all) enum WorkspaceRecoveryOutcome {
 }
 
 ///|
+pub fn WorkspaceRecovery::full_rebuild_reason(
+  self : WorkspaceRecovery,
+) -> String? {
+  match self.outcome {
+    FullRebuildRequired(reason) => Some(reason)
+    _ => None
+  }
+}
+
+///|
 pub fn WorkspaceRecoveryOutcome::label(
   self : WorkspaceRecoveryOutcome,
 ) -> String {
@@ -566,8 +576,10 @@ pub async fn commit_generation_artifacts_async(
     @local.RolledBack => WorkspaceRecoveryOutcome::RolledBack
     @local.Completed => WorkspaceRecoveryOutcome::Completed
     @local.Restored => WorkspaceRecoveryOutcome::Restored
-    @local.FullRebuildRequired(reason) =>
-      WorkspaceRecoveryOutcome::FullRebuildRequired(reason)
+    @local.FullRebuildRequired(reason) => {
+      txn.abort()
+      return Err(publish_error("full rebuild required: " + reason))
+    }
   }
   for artifact in prepared {
     match txn.stage(artifact.relative, artifact.content) {

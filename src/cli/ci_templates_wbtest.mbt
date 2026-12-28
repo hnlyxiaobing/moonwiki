@@ -72,7 +72,7 @@ test "ci wbtest: refresh templates reference secrets only by variable name" {
       msg="refresh template " + name + " calls mw update",
     )
     assert_true(
-      body.contains("git add -- wiki .moonwiki/state.json"),
+      body.contains("git add -- wiki .moonwiki/state.json .moonwiki/ir"),
       msg="refresh template " + name + " commits wiki and state",
     )
     assert_true(
@@ -89,6 +89,28 @@ test "ci wbtest: refresh templates reference secrets only by variable name" {
   assert_true(
     gitlab.contains("MOONWIKI_TOKEN:?"),
     msg="gitlab refresh requires the protected variable",
+  )
+  assert_true(
+    !gitlab.contains("${CI_JOB_TOKEN}@") && !gitlab.contains(":${CI_JOB_TOKEN}"),
+    msg="gitlab refresh never embeds the job token in a URL",
+  )
+  assert_true(
+    gitlab.contains("git remote set-url") == false,
+    msg="gitlab refresh never rewrites the persisted remote URL with a token",
+  )
+  assert_true(
+    gitlab.contains("GIT_ASKPASS=") &&
+    gitlab.contains("GIT_TERMINAL_PROMPT=0") &&
+    gitlab.contains("git -c credential.helper=") &&
+    gitlab.contains("trap cleanup_askpass EXIT") &&
+    gitlab.contains("rm -f \"${askpass}\""),
+    msg="gitlab refresh uses an ephemeral private askpass helper and cleans it up",
+  )
+  assert_true(
+    ci_wb_render("github-refresh").contains(
+      "git add -- wiki .moonwiki/state.json .moonwiki/ir",
+    ),
+    msg="github refresh commits IR sidecars together with state",
   )
 }
 

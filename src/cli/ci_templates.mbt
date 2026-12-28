@@ -221,13 +221,13 @@ const GITHUB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitHub Ac
   "          set -euo pipefail\n" +
   "          git config user.name \"moonwiki-bot\"\n" +
   "          git config user.email \"moonwiki-bot@users.noreply.github.com\"\n" +
-  "          git add -- wiki .moonwiki/state.json\n" +
+  "          git add -- wiki .moonwiki/state.json .moonwiki/ir\n" +
   "          if git diff --cached --quiet; then\n" +
   "            echo \"No wiki changes to commit.\"\n" +
   "            exit 0\n" +
   "          fi\n" +
   "          git commit -m \"docs: refresh MoonWiki [skip ci]\"\n" +
-  "          git push\n"
+  "          GIT_TERMINAL_PROMPT=0 git push\n"
 
 ///|
 const GITLAB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitLab CI, opt-in fragment).\n" +
@@ -289,11 +289,15 @@ const GITLAB_REFRESH_TEMPLATE : String = "# MoonWiki refresh template (GitLab CI
   "        --token-env MOONWIKI_TOKEN\n" +
   "      git config user.name \"moonwiki-bot\"\n" +
   "      git config user.email \"moonwiki-bot@users.noreply.example.invalid\"\n" +
-  "      git add -- wiki .moonwiki/state.json\n" +
+  "      git add -- wiki .moonwiki/state.json .moonwiki/ir\n" +
   "      if git diff --cached --quiet; then\n" +
   "        echo \"No wiki changes to commit.\"\n" +
   "        exit 0\n" +
   "      fi\n" +
   "      git commit -m \"docs: refresh MoonWiki [skip ci]\"\n" +
-  "      git remote set-url origin \"https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git\"\n" +
-  "      git push origin \"HEAD:${CI_COMMIT_REF_NAME}\"\n"
+  "      askpass=\"$(mktemp)\"\n" +
+  "      chmod 700 \"${askpass}\"\n" +
+  "      cleanup_askpass() { rm -f \"${askpass}\"; }\n" +
+  "      trap cleanup_askpass EXIT\n" +
+  "      printf '%s\\n' '#!/bin/sh' 'printf \"%s\\n\" \"$CI_JOB_TOKEN\"' > \"${askpass}\"\n" +
+  "      GIT_ASKPASS=\"${askpass}\" GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c core.askPass=\"${askpass}\" push \"https://gitlab-ci-token@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git\" \"HEAD:${CI_COMMIT_REF_NAME}\"\n"

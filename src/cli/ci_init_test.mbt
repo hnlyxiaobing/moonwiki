@@ -293,7 +293,7 @@ test "ci init refresh github: opt-in workflow with env-only secret boundary" {
       )
       assert_true(body.contains("mw update ."), msg="refresh calls mw update")
       assert_true(
-        body.contains("git add -- wiki .moonwiki/state.json"),
+        body.contains("git add -- wiki .moonwiki/state.json .moonwiki/ir"),
         msg="refresh commits wiki and state",
       )
       assert_true(body.contains("[skip ci]"), msg="refresh avoids self trigger")
@@ -355,7 +355,7 @@ test "ci init refresh gitlab: opt-in fragment with scheduled update and push" {
       )
       assert_true(body.contains("mw update ."), msg="refresh calls mw update")
       assert_true(
-        body.contains("git add -- wiki .moonwiki/state.json"),
+        body.contains("git add -- wiki .moonwiki/state.json .moonwiki/ir"),
         msg="refresh commits wiki and state",
       )
       assert_true(body.contains("[skip ci]"), msg="refresh avoids self trigger")

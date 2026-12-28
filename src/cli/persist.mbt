@@ -55,7 +55,17 @@ fn[FS : FileSystem] recover_workspace_seam(
       for warning in view.warnings {
         io.err("warning: " + warning)
       }
-      Ok(())
+      match view.full_rebuild_required {
+        Some(reason) => {
+          let outcome = Internal(
+            "publish recovery requires a full rebuild (state preserved): " +
+            reason,
+          )
+          report_outcome(outcome, io)
+          Err(outcome)
+        }
+        None => Ok(())
+      }
     }
     Err(e) => {
       io.err("error: " + e.message())
@@ -456,6 +466,42 @@ pub fn[
       let mut artifact_failure : CliOutcome? = None
       if !f.dry_run {
         status_line("[publish] writing artifacts")
+        let preserved : Array[(String, String)] = []
+        match previous_state {
+          Some(previous) =>
+            if !f.force {
+              let published = published_page_index(fs, f.out, workspace_root)
+              for page in previous.pages {
+                let disk_hash = published_page_hash(
+                  fs,
+                  published,
+                  page.page_id,
+                  workspace_root,
+                )
+                match disk_hash {
+                  Some(hash) =>
+                    match page.last_generated_hash {
+                      Some(expected) =>
+                        if hash != expected {
+                          match
+                            published_page_body(
+                              fs,
+                              published,
+                              page.page_id,
+                              workspace_root,
+                            ) {
+                            Some(body) => preserved.push((page.page_id, body))
+                            None => ()
+                          }
+                        }
+                      None => ()
+                    }
+                  None => ()
+                }
+              }
+            }
+          None => ()
+        }
         let state_result = match
           @session.citation_policy_from_options(
             opts,
@@ -470,6 +516,8 @@ pub fn[
               previous_state,
               citation_policy=policy,
               generator=opts.generator,
+              single_file=f.single_file,
+              manual_preserved=preserved,
             )
           Err(e) =>
             Err(
@@ -480,47 +528,6 @@ pub fn[
         }
         match state_result {
           Ok(state) => {
-            let preserved : Array[(String, String)] = []
-            match previous_state {
-              Some(previous) =>
-                if !f.force {
-                  let published = published_page_index(
-                    fs,
-                    f.out,
-                    workspace_root,
-                  )
-                  for page in previous.pages {
-                    let disk_hash = published_page_hash(
-                      fs,
-                      published,
-                      page.page_id,
-                      workspace_root,
-                    )
-                    match disk_hash {
-                      Some(hash) =>
-                        match page.last_generated_hash {
-                          Some(expected) =>
-                            if hash != expected {
-                              match
-                                published_page_body(
-                                  fs,
-                                  published,
-                                  page.page_id,
-                                  workspace_root,
-                                ) {
-                                Some(body) =>
-                                  preserved.push((page.page_id, body))
-                                None => ()
-                              }
-                            }
-                          None => ()
-                        }
-                      None => ()
-                    }
-                  }
-                }
-              None => ()
-            }
             let artifacts = generate_artifacts(
               f.out,
               f.single_file,
@@ -547,6 +554,22 @@ pub fn[
                     i = i + 1
                   }
                   if replaced {
+                    let base = if file.has_suffix(".md") {
+                      file[0:file.length() - 3].to_owned()
+                    } else {
+                      file
+                    }
+                    let ir_path = workspace_ir_dir + "/" + base + ".json"
+                    let filtered : Array[@session.PublishArtifact] = []
+                    for artifact in artifacts {
+                      if artifact.relative != ir_path {
+                        filtered.push(artifact)
+                      }
+                    }
+                    artifacts.clear()
+                    for artifact in filtered {
+                      artifacts.push(artifact)
+                    }
                     io.err(
                       "warning: preserved manual edit for page " +
                       page_id +
@@ -1393,7 +1416,12 @@ pub fn[
           }
         }
       }
-      let artifacts = update_artifacts(out_dir, report, preserved_bodies)
+      let artifacts = update_artifacts(
+        out_dir,
+        report,
+        preserved_bodies,
+        state.single_file == Some(true),
+      )
       match
         @session.incremental_report_json_with_legacy_layout(
           report, legacy_detected,

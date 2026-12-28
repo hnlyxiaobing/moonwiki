@@ -560,7 +560,23 @@ test "validate --strict fails a shell page with exit 6" {
     i = i + 1
   }
   assert_true(index >= 0, msg="generated overview artifact exists")
+  let old_hash = @session.page_content_digest(files[index].1)
   files[index] = (artifact, vl3_shellify(files[index].1, "快速开始"))
+  let new_hash = @session.page_content_digest(files[index].1)
+  let mut state_index = -1
+  let mut state_scan = 0
+  while state_scan < files.length() {
+    if files[state_scan].0 == ".moonwiki/state.json" {
+      state_index = state_scan
+    }
+    state_scan = state_scan + 1
+  }
+  if state_index >= 0 {
+    files[state_index] = (
+      files[state_index].0,
+      files[state_index].1.replace_all(old=old_hash, new=new_hash),
+    )
+  }
   assert_true(
     files[index].1.contains("待补充：快速开始"),
     msg="fixture rewrote the section body",

@@ -96,6 +96,7 @@ pub fn dry_generate_flags(source : String) -> GenerateFlags {
     base_url: "",
     proxy: "",
     no_proxy: false,
+    allow_insecure_http: false,
     ca_bundle: "",
     timeout_ms: None,
     concurrency: None,
@@ -177,6 +178,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
     base_url: "",
     proxy: "",
     no_proxy: false,
+    allow_insecure_http: false,
     ca_bundle: "",
     timeout_ms: None,
     concurrency: None,
@@ -331,7 +333,24 @@ fn build_inventory_policy() -> Result[@spi.InventoryPolicy, CliOutcome] {
 fn[FS : FileSystem] build_repo_inventory_policy(
   fs : FS,
   io : Stdio,
+  source? : String,
 ) -> Result[@spi.InventoryPolicy, CliOutcome] {
+  match build_repo_policy_and_narrows(fs, io, source?) {
+    Ok(pair) => Ok(pair.0)
+    Err(c) => Err(c)
+  }
+}
+
+///|
+fn[FS : FileSystem] build_repo_policy_and_narrows(
+  fs : FS,
+  io : Stdio,
+  source? : String,
+) -> Result[(@spi.InventoryPolicy, Bool), CliOutcome] {
+  match source {
+    Some(value) => warn_repo_config_location(fs, value, io)
+    None => ()
+  }
   let cfg = load_project_config(fs)
   report_project_config_warnings(cfg, io)
   let (includes, excludes, max_files_raw, max_bytes_raw) = repo_config_inventory_parts(
@@ -340,7 +359,10 @@ fn[FS : FileSystem] build_repo_inventory_policy(
   let (max_files, max_bytes) = clamp_inventory_flags(
     max_files_raw, max_bytes_raw, io,
   )
-  build_policy_value(includes, excludes, max_files, max_bytes)
+  match build_policy_value(includes, excludes, max_files, max_bytes) {
+    Ok(policy) => Ok((policy, repo_config_narrows(cfg)))
+    Err(c) => Err(c)
+  }
 }
 
 ///|
@@ -1396,6 +1418,7 @@ fn update_flags_of_generate(f : GenerateFlags) -> UpdateFlags {
     base_url: f.base_url,
     proxy: f.proxy,
     no_proxy: f.no_proxy,
+    allow_insecure_http: f.allow_insecure_http,
     ca_bundle: f.ca_bundle,
     timeout_ms: f.timeout_ms,
     concurrency: f.concurrency,
@@ -1465,6 +1488,7 @@ fn generate_flags_of_update(f : UpdateFlags) -> GenerateFlags {
     base_url: f.base_url,
     proxy: f.proxy,
     no_proxy: f.no_proxy,
+    allow_insecure_http: f.allow_insecure_http,
     ca_bundle: f.ca_bundle,
     timeout_ms: f.timeout_ms,
     concurrency: f.concurrency,
@@ -2034,6 +2058,71 @@ fn[FS : FileSystem] read_prebuilt_index_files(
 }
 
 ///|
+priv struct PrebuiltIndexInfo {
+  files : Array[(String, String)]
+  complete : Bool
+  manifest_warning : String?
+}
+
+///|
+fn[FS : FileSystem] read_prebuilt_index_info(
+  fs : FS,
+  index_dir : String,
+  narrows : Bool,
+) -> PrebuiltIndexInfo {
+  if narrows {
+    return PrebuiltIndexInfo::{
+      files: [],
+      complete: true,
+      manifest_warning: None,
+    }
+  }
+  let files = read_prebuilt_index_files(fs, index_dir)
+  let mut complete = true
+  let mut warning : String? = None
+  match fs.read_file(index_dir + "/manifest.json") {
+    Ok(text) =>
+      match @session.index_manifest_complete(text) {
+        Ok(flag) => complete = flag
+        Err(_) => {
+          files.clear()
+          warning = Some(
+            "prebuilt index manifest is corrupt; rebuilt from source",
+          )
+        }
+      }
+    Err(NotFound) => ()
+    Err(_) => {
+      files.clear()
+      warning = Some(
+        "prebuilt index manifest is unreadable; rebuilt from source",
+      )
+    }
+  }
+  PrebuiltIndexInfo::{ files, complete, manifest_warning: warning, }
+}
+
+///|
+fn prebuilt_search_truth(
+  report : @session.SearchReport,
+  info : PrebuiltIndexInfo,
+) -> (Bool, Array[String]) {
+  let partial = report.partial ||
+    (report.index_source == "prebuilt" && !info.complete)
+  let warnings = report.warnings.copy()
+  if report.index_source == "prebuilt" && !info.complete {
+    warnings.push(
+      "search index is partial (prebuilt index manifest complete=false)",
+    )
+  }
+  match info.manifest_warning {
+    Some(w) => warnings.push(w)
+    None => ()
+  }
+  (partial, warnings)
+}
+
+///|
 fn search_json_string_array(items : Array[String]) -> String {
   let mut out = "["
   let mut first = true
@@ -2123,24 +2212,37 @@ pub fn[
       return c
     }
   }
-  let policy = match build_repo_inventory_policy(fs, io) {
-    Ok(p) => p
+  let (policy, narrows) = match
+    build_repo_policy_and_narrows(
+      fs,
+      io,
+      source=match f.source {
+        Some(value) => value
+        None => "."
+      },
+    ) {
+    Ok(pair) => pair
     Err(c) => {
       report_outcome(c, io)
       return c
     }
   }
-  let prebuilt = read_prebuilt_index_files(fs, f.index_dir)
+  let prebuilt_info = read_prebuilt_index_info(fs, f.index_dir, narrows)
   let opts = @session.SearchOptions::{
     run_id: "moonwiki-search",
     source,
     inventory_policy: policy,
     query: f.query,
     limit: f.limit,
-    prebuilt_index_files: Some(prebuilt),
+    prebuilt_index_files: if narrows {
+      None
+    } else {
+      Some(prebuilt_info.files)
+    },
   }
   match session.search(opts, rc) {
     Ok(report) => {
+      let (partial, warnings) = prebuilt_search_truth(report, prebuilt_info)
       if f.json {
         io.out(
           search_finished_json_with_details(
@@ -2149,9 +2251,9 @@ pub fn[
             search_hit_details_json(report),
             report.hits.length(),
             report.index_chunk_count,
-            report.partial,
+            partial,
             report.index_source,
-            report.warnings,
+            warnings,
           ),
         )
       } else {
@@ -2175,10 +2277,10 @@ pub fn[
           )
           io.out("  " + h.text)
         }
-        for warning in report.warnings {
+        for warning in warnings {
           io.err("warning: " + warning)
         }
-        if report.partial {
+        if partial {
           io.err("warning: search index is partial")
         }
       }
@@ -2204,6 +2306,24 @@ pub fn run_search_defaulted(f : SearchFlags, io : Stdio) -> Int32 {
   }
   close_session(session)
   exit_code_of(outcome)
+}
+
+///|
+fn validate_find_state_page_for_file(
+  state_pages : Array[@session.WorkspaceStatePage],
+  name : String,
+) -> @session.WorkspaceStatePage? {
+  for page in state_pages {
+    let canonical = canonical_page_path_suffix(page.page_id)
+    if name == canonical || name.has_suffix("/" + canonical) {
+      return Some(page)
+    }
+    let legacy_suffix = "-" + page_slug(page.page_id) + ".md"
+    if name.has_suffix(legacy_suffix) {
+      return Some(page)
+    }
+  }
+  None
 }
 
 ///|
@@ -2356,7 +2476,15 @@ pub fn[
       return c
     }
   }
-  let policy = match build_repo_inventory_policy(fs, io) {
+  let policy = match
+    build_repo_inventory_policy(
+      fs,
+      io,
+      source=match f.source {
+        Some(value) => value
+        None => "."
+      },
+    ) {
     Ok(p) => p
     Err(c) => {
       report_outcome(c, io)
@@ -2430,6 +2558,43 @@ pub fn[
       " (only SUMMARY/index/auxiliary files or no .md pages found); run 'mw generate' first",
       validate_warnings,
     )
+  }
+  let manual_edit_page_names : Array[String] = []
+  let manual_edit_errors : Array[String] = []
+  if state_exists && state_pages.length() > 0 {
+    for pair in page_pairs {
+      let name = pair.0
+      let content = pair.1
+      match validate_find_state_page_for_file(state_pages, name) {
+        Some(page) => {
+          let digest = @session.page_content_digest(content)
+          let mut reason = ""
+          if page.pending_regeneration {
+            reason = "pending_regeneration"
+          } else {
+            match page.last_generated_hash {
+              Some(expected) =>
+                if expected != digest {
+                  reason = "content hash mismatch"
+                }
+              None => ()
+            }
+          }
+          if reason.length() > 0 {
+            manual_edit_page_names.push(name)
+            manual_edit_errors.push(
+              name +
+              " (page '" +
+              page.page_id +
+              "', " +
+              reason +
+              ") has manual edits or is pending regeneration; run 'mw update --force' to regenerate preserved pages",
+            )
+          }
+        }
+        None => ()
+      }
+    }
   }
   for depth in citation_depths {
     let hrefs = match state_policy {
@@ -2645,7 +2810,8 @@ pub fn[
         )
       let effective_ok = report.is_ok &&
         !strict_failed &&
-        citation_errors.length() == 0
+        citation_errors.length() == 0 &&
+        manual_edit_errors.length() == 0
       let outcome = classify_validate_outcome(effective_ok)
       let mut error_pages : Int32 = 0
       for pr in report.page_results {
@@ -2670,6 +2836,11 @@ pub fn[
             bad = true
           }
         }
+        for name in manual_edit_page_names {
+          if name == pr.page_id {
+            bad = true
+          }
+        }
         if bad {
           error_pages = error_pages + 1
         }
@@ -2688,7 +2859,10 @@ pub fn[
       for message in citation_errors {
         io.err("error: citation: " + message)
       }
-      if manual_edit_suspected {
+      for message in manual_edit_errors {
+        io.err("error: manual-edit: " + message)
+      }
+      if manual_edit_suspected || manual_edit_errors.length() > 0 {
         io.err(
           "hint: run mw update --force to regenerate preserved manual pages",
         )
@@ -3012,16 +3186,6 @@ fn find_eq(s : String) -> Int32? {
 }
 
 ///|
-fn strip_quotes(s : String) -> String {
-  let n = s.length()
-  if n >= 2 && s.at(0) == '"' && s.at(n - 1) == '"' {
-    sub(s, 1, n - 1)
-  } else {
-    s
-  }
-}
-
-///|
 fn split_lines(text : String) -> Array[String] {
   let lines : Array[String] = []
   let n = text.length()
@@ -3056,28 +3220,24 @@ fn join_lines(lines : Array[String]) -> String {
 
 ///|
 fn toml_get(text : String, section : String, key : String) -> String? {
-  let mut cur = ""
-  for raw in split_lines(text) {
-    let line = trim(raw)
-    if line.length() == 0 {
-      continue
-    }
-    if line.at(0) == '#' {
-      continue
-    }
-    if line.has_prefix("[") && line.has_suffix("]") {
-      cur = trim(sub(line, 1, line.length() - 1))
-    } else if cur == section {
-      match find_eq(line) {
-        Some(pos) =>
-          if trim(sub(line, 0, pos)) == key {
-            return Some(strip_quotes(trim(sub(line, pos + 1, line.length()))))
+  match @session.parse_toml_entries(text) {
+    Ok(entries) => {
+      for entry in entries {
+        if entry.section == section && entry.key == key {
+          if entry.kind == "array" {
+            match entry.strings {
+              Some(items) => return Some(join_comma(items))
+              None => return Some("")
+            }
+          } else {
+            return Some(entry.text)
           }
-        None => ()
+        }
       }
+      None
     }
+    Err(_) => None
   }
-  None
 }
 
 ///|

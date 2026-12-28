@@ -139,19 +139,6 @@ fn[FS : FileSystem] workspace_member_config(
 }
 
 ///|
-fn workspace_config_narrows(cfg : RepoConfig) -> Bool {
-  if cfg.include_globs.length() > 0 || cfg.exclude_globs.length() > 0 {
-    return true
-  }
-  if cfg.exclude_tests == Some(true) ||
-    cfg.exclude_fixtures == Some(true) ||
-    cfg.exclude_archives == Some(true) {
-    return true
-  }
-  cfg.max_files > 0 || cfg.max_size_mib > 0
-}
-
-///|
 fn workspace_policy_from_config(
   cfg : RepoConfig,
   member_id : String,
@@ -224,7 +211,7 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] workspace_search_execute(
       continue
     }
     let cfg = workspace_member_config(fs, m.id, member_root, warnings)
-    let narrows = workspace_config_narrows(cfg)
+    let narrows = repo_config_narrows(cfg)
     let policy = match workspace_policy_from_config(cfg, m.id, warnings) {
       Ok(p) => p
       Err(msg) => {
@@ -234,13 +221,13 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] workspace_search_execute(
         continue
       }
     }
-    let prebuilt = if narrows {
-      []
-    } else {
-      read_prebuilt_index_files(fs, member_root + "/" + m.index)
-    }
+    let prebuilt_info = read_prebuilt_index_info(
+      fs,
+      member_root + "/" + m.index,
+      narrows,
+    )
     let mut is_degraded = false
-    if !narrows && prebuilt.length() != 3 {
+    if !narrows && prebuilt_info.files.length() != 3 {
       is_degraded = true
       partial = true
       warnings.push(
@@ -280,19 +267,22 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] workspace_search_execute(
       prebuilt_index_files: if narrows {
         None
       } else {
-        Some(prebuilt)
+        Some(prebuilt_info.files)
       },
     }
     match session.search(opts, make_control()) {
       Ok(report) => {
-        if report.partial {
+        let (eff_partial, eff_warnings) = prebuilt_search_truth(
+          report, prebuilt_info,
+        )
+        if eff_partial {
           partial = true
         }
         if !narrows && report.index_source == "memory" {
           partial = true
           is_degraded = true
         }
-        for warning in report.warnings {
+        for warning in eff_warnings {
           warnings.push("member " + m.id + ": " + warning)
         }
         if is_degraded {

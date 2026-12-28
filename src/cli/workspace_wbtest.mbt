@@ -997,3 +997,98 @@ test "wsx mcp workspace coverage isError when no member is aggregatable and inva
   assert_eq(wmcp_error_code(r3), -32602)
   session.close()
 }
+
+///|
+test "wsx search uses member narrowing and prebuilt manifest completeness truth" {
+  let (fs, files, dirs) = fake_file_system()
+  files.push(
+    (
+      "wsx2/.moonwiki-workspace.toml", "[[member]]\nid = \"alpha\"\npath = \"a\"\n",
+    ),
+  )
+  wsx_add_member(files, dirs, "wsx2/a", wsx_shared_sources(), None)
+  let session = wsx_session(wsx_shared_sources())
+  let flags0 = wsx_search_flags([
+    "mw", "workspace", "search", "sharedtoken", "--workspace", "wsx2", "--json",
+  ])
+  let (o0, out0, _e0) = wsx_run_search(flags0, fs, session)
+  assert_eq(exit_code_of(o0), 0, msg=out0.join(" | "))
+  let obj0 = wmcp_parse(out0[0])
+  assert_true(
+    wmcp_arr(obj0, "hit_details").length() >= 2,
+    msg="prebuilt member index includes both source files",
+  )
+  assert_true(
+    !wmcp_bool(obj0, "partial"),
+    msg="complete prebuilt is not partial",
+  )
+  files.push(
+    ("wsx2/a/.moonwiki.toml", "[repository]\nexclude = [\"src/a.mbt\"]\n"),
+  )
+  let flags1 = wsx_search_flags([
+    "mw", "workspace", "search", "sharedtoken", "--workspace", "wsx2", "--json",
+  ])
+  let (o1, out1, _e1) = wsx_run_search(flags1, fs, session)
+  assert_eq(exit_code_of(o1), 0, msg=out1.join(" | "))
+  let obj1 = wmcp_parse(out1[0])
+  let hits1 = wmcp_arr(obj1, "hit_details")
+  assert_true(hits1.length() >= 1, msg="README still hits under narrowing")
+  for hit in hits1 {
+    assert_true(
+      wmcp_str(hit, "path") != "src/a.mbt",
+      msg="excluded member source is not returned",
+    )
+  }
+  assert_true(
+    !wmcp_bool(obj1, "partial"),
+    msg="policy narrowing is not partial",
+  )
+  assert_eq(wmcp_arr(obj1, "degraded_members").length(), 0)
+  let kept_files : Array[(String, String)] = []
+  for pair in files {
+    if pair.0 != "wsx2/a/.moonwiki.toml" {
+      kept_files.push(pair)
+    }
+  }
+  files.clear()
+  for pair in kept_files {
+    files.push(pair)
+  }
+  let manifest_path = "wsx2/a/.moonwiki/index/manifest.json"
+  let mut patched = false
+  let mut i = 0
+  while i < files.length() {
+    if files[i].0 == manifest_path {
+      files[i] = (
+        manifest_path,
+        files[i].1.replace_all(
+          old="\"complete\":true",
+          new="\"complete\":false",
+        ),
+      )
+      patched = true
+    }
+    i = i + 1
+  }
+  assert_true(patched, msg="member outer manifest exists")
+  let (o2, out2, _e2) = wsx_run_search(flags0, fs, session)
+  assert_eq(exit_code_of(o2), 0, msg=out2.join(" | "))
+  let obj2 = wmcp_parse(out2[0])
+  assert_true(
+    wmcp_bool(obj2, "partial"),
+    msg="complete=false marks workspace search partial: " + out2[0],
+  )
+  let warnings = wmcp_arr(obj2, "warnings")
+  let mut saw_partial = false
+  for warning in warnings {
+    match warning {
+      JString(text) =>
+        if text.contains("search index is partial") {
+          saw_partial = true
+        }
+      _ => ()
+    }
+  }
+  assert_true(saw_partial, msg="member partial warning surfaced: " + out2[0])
+  session.close()
+}

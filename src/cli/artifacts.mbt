@@ -494,6 +494,7 @@ fn update_artifacts(
   out_dir : String,
   report : @session.IncrementalUpdateReport,
   preserved_markdown : Array[(String, String)],
+  single_file : Bool,
 ) -> Array[@session.PublishArtifact] {
   let artifacts : Array[@session.PublishArtifact] = []
   let entries : Array[NavEntry] = []
@@ -560,5 +561,11 @@ fn update_artifacts(
     relative: out_dir + "/SUMMARY.md",
     content: render_summary(entries, tree),
   })
+  if single_file {
+    artifacts.push(@session.PublishArtifact::{
+      relative: out_dir + "/wiki.md",
+      content: render_single_file(entries),
+    })
+  }
   artifacts
 }

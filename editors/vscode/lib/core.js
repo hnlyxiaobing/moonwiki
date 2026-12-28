@@ -37,8 +37,8 @@ function validateSource(source) {
   if (source.startsWith('-')) {
     return '仓库路径或 URL 不能以 "-" 开头（防止被解释为命令行参数）';
   }
-  if (source.includes('://') && !/^https:\/\//i.test(source) && !/^ssh:\/\//i.test(source)) {
-    return '远程仓库 URL 仅允许 https:// 或 ssh:// 协议';
+  if (source.includes('://') && !/^https:\/\//i.test(source)) {
+    return '远程仓库 URL 仅支持 https:// 协议（CLI 当前拒绝 ssh://、git:// 与明文 http:// 远程地址）';
   }
   return null;
 }

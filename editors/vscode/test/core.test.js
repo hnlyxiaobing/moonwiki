@@ -49,6 +49,10 @@ test('input validation rejects flag injection, control chars, bad schemes and ba
   assert.throws(() => core.buildGenerateArgs({ source: '--exec=evil' }), /-/);
   assert.throws(() => core.buildGenerateArgs({ source: 'repo\ncmd' }), /控制字符/);
   assert.throws(() => core.buildGenerateArgs({ source: 'http://example.com/r.git' }), /https/);
+  assert.throws(() => core.buildGenerateArgs({ source: 'ssh://git@github.com/o/r.git' }), /https/);
+  assert.throws(() => core.buildGenerateArgs({ source: 'git://github.com/o/r.git' }), /https/);
+  assert.equal(core.validateSource('https://github.com/o/r.git'), null);
+  assert.equal(core.validateSource('/local/path'), null);
   assert.throws(() => core.buildUpdateArgs({ source: '' }), /不能为空/);
   assert.throws(() => core.buildGenerateArgs({ source: '/a', outDir: '--bad' }), /-/);
   assert.throws(() => core.buildGenerateArgs({ source: '/a', lang: 'fr' }), /zh\/en/);

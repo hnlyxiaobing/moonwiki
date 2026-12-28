@@ -289,12 +289,15 @@ function activate(context, injectedVscode, deps) {
     vscode.commands.registerCommand('moonwiki.openWiki', async () => {
       const relOut = getConfiguredOutDir(vscode);
       const candidates = [];
+      // Prefer the directory of the most recently executed Generate/Update:
+      // `mw update` always writes ./wiki even when relOut is a custom dir, so
+      // a stale configured path must not shadow the freshly updated artifact.
+      const lastDir = context.globalState.get(LAST_WIKI_DIR_KEY);
+      if (lastDir) candidates.push(path.join(lastDir, 'SUMMARY.md'));
       for (const f of vscode.workspace.workspaceFolders || []) {
         candidates.push(path.join(f.uri.fsPath, relOut, 'SUMMARY.md'));
         candidates.push(path.join(f.uri.fsPath, 'wiki', 'SUMMARY.md'));
       }
-      const lastDir = context.globalState.get(LAST_WIKI_DIR_KEY);
-      if (lastDir) candidates.push(path.join(lastDir, 'SUMMARY.md'));
       return openExistingFile(
         vscode,
         Array.from(new Set(candidates)),
@@ -304,12 +307,12 @@ function activate(context, injectedVscode, deps) {
     vscode.commands.registerCommand('moonwiki.showCoverageReport', async () => {
       const relOut = getConfiguredOutDir(vscode);
       const candidates = [];
+      const lastDir = context.globalState.get(LAST_WIKI_DIR_KEY);
+      if (lastDir) candidates.push(path.join(lastDir, 'coverage.md'));
       for (const f of vscode.workspace.workspaceFolders || []) {
         candidates.push(path.join(f.uri.fsPath, relOut, 'coverage.md'));
         candidates.push(path.join(f.uri.fsPath, 'wiki', 'coverage.md'));
       }
-      const lastDir = context.globalState.get(LAST_WIKI_DIR_KEY);
-      if (lastDir) candidates.push(path.join(lastDir, 'coverage.md'));
       return openExistingFile(
         vscode,
         Array.from(new Set(candidates)),

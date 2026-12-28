@@ -19,7 +19,7 @@
 
 - **API Key 不经 argv**：通过 `context.secrets`（VS Code SecretStorage）读取；调用子进程时注入环境变量（默认 `DEEPSEEK_API_KEY` 或用户在 Set Model / API Key 中配置的变量名），`args` 中绝不出现密钥值，也不写 `--api-key` 参数或配置文件。`moonwiki.search` 为零模型只读检索，不向子进程注入任何 API Key（并从继承环境中剔除模型 token 变量），不读取 `.moonwiki/state.json`、不复制搜索业务逻辑。
 - **错误可见且日志脱敏**：非零退出码、spawn 失败（如找不到 `mw`）都会弹出包含退出码语义（0/2/3/4/5/6/7/8）与 stderr 摘要的错误提示；OutputChannel 与弹窗前统一将密钥值替换为 `***`。
-- **子进程调用**：固定 `shell: false`、`windowsHide: true`，校验 source 不以 `-` 开头、拒绝非 `https://`/`ssh://` 远程 scheme，防止参数注入。
+- **子进程调用**：固定 `shell: false`、`windowsHide: true`，校验 source 不以 `-` 开头；远程 URL 仅放行 `https://`（与 CLI ADR-069 一致，`ssh://`/`git://`/明文 `http://` 由前端直接拒绝），防止参数注入。
 - **链接与路径契约**：`outDir` 为绝对路径时自动使用 `--source-links none`（与 CLI 默认 `relative` 冲突退码 2 的规则对齐）；`update` 不传 `--out`。
 - **依赖最小**：`package.json` 零第三方运行时/开发依赖，直接用 `node --test` 离线测试。
 

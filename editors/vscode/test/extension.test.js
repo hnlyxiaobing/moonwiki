@@ -219,6 +219,22 @@ test('AC-9 Open Wiki and Show Coverage Report open docs when present and show vi
   assert.equal(allLines.includes('.moonwiki'), false);
 });
 
+test('openWiki prefers the last actually generated/updated directory over configured candidates', async () => {
+  const ws = workspaceFolder('D:/work/acme');
+  const lastSummary = path.resolve('D:/last-run/wiki/SUMMARY.md');
+  const workspaceSummary = path.resolve('D:/work/acme/wiki/SUMMARY.md');
+  const context = makeMockContext({
+    state: { 'moonwiki.lastWikiDir': 'D:/last-run/wiki' },
+  });
+  const vscode = makeMockVscode({
+    workspaceFolders: [ws],
+    existingFiles: [lastSummary, workspaceSummary],
+  });
+  activate(context, vscode);
+  await vscode._state.registered.get('moonwiki.openWiki')();
+  assert.deepEqual(vscode._state.openedDocs, [lastSummary]);
+});
+
 test('AC-9 Set Model / API Key stores key in SecretStorage (not globalState/config/argv) and uses it on later generate', async () => {
   const ws = workspaceFolder('D:/work/acme');
   const summaryPath = path.join('D:/work/acme', 'wiki', 'SUMMARY.md');

@@ -4,7 +4,7 @@
 
 MoonBit 本地 CLI：Git 仓库/本地目录 → 可提交、可增量更新、引用可核查的 Markdown Wiki + BM25 索引。模型只引用系统提供的 `evidence_id`，系统渲染并审计 `path:Lstart-Lend`；页面结构/导航/预算由确定性代码决定；模型尝试先预留后结算；增量以 manifest/指纹为准，无变化 0 次模型调用，人工修改默认保留。
 
-> **状态（2026-12-27）**：最新发布 **v0.3.1**（GitHub Releases 三平台 run `52122297547` + mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`；在 0.3.0 基线的 MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace` 之上，新增 M1–M5：pyproject/Gradle/MoonMod 依赖识别与仅 HTTPS 远程协议前置校验、查询时 `symbol` 与 `field_code` 确定性字段加权检索、产物契约 schema v1 与真实页面依赖 DAG、opt-in `--structure-coverage complete`、VS Code 第 6 命令只读检索与离线 VSIX 打包、MCP stdio 符合性脚本、离线验收矩阵、页面 slug 冲突计划期拒绝；`--embed` 保持 No-Go，默认 `llm`/协议 token/state v1/串行/六 `model.*` 可信键不变）。发布证据见 [docs/project-status.md](docs/project-status.md)；真实模型统计/账单/人工/企业网络/L 级等 `unverified`。
+> **状态（2026-12-28）**：最新发布 **v0.3.1**（GitHub Releases 三平台 run `52122297547` + mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`；在 0.3.0 基线的 MCP Server `mw mcp`、CI 模板 `mw init --ci`、多仓库工作区只读聚合 `mw workspace search|coverage` 与 `mw mcp --workspace` 之上，新增 M1–M5：pyproject/Gradle/MoonMod 依赖识别与仅 HTTPS 远程协议前置校验、查询时 `symbol` 与 `field_code` 确定性字段加权检索、产物契约 schema v1 与真实页面依赖 DAG、opt-in `--structure-coverage complete`、VS Code 第 6 命令只读检索与离线 VSIX 打包、MCP stdio 符合性脚本、离线验收矩阵、页面 slug 冲突计划期拒绝；`--embed` 保持 No-Go，默认 `llm`/协议 token/state v1/串行/六 `model.*` 可信键不变）。2026-12-28 离线审计修复批次（ADR-078，未发布）已收口 TOML 解析收敛、MCP realpath/有界读、search 收窄/partial 如实性、CI askpass+IR、恢复 fail-closed、环境代理/CA 合并/明文 HTTP opt-in/固定温度模型省略 temperature 等 27 BUG + 4 RISK；发布证据见 [docs/project-status.md](docs/project-status.md)；真实模型统计/账单/人工/企业网络/Windows 原生 CA 导出/L 级等 `unverified`。
 
 ## 安装
 
@@ -81,7 +81,7 @@ mw index rebuild sample-repo --json           # 确定性重建索引
 
 ```bash
 moon run scripts/gate.mbtx   # version sync → fmt --check → check --deny-warn → test → 依赖审计及自测 → L4 基准 → 可选覆盖率
-node --test editors/vscode/test/*.test.js     # VS Code 扩展离线测试（34 项）
+node --test editors/vscode/test/*.test.js     # VS Code 扩展离线测试（35 项）
 node packaging/package_vsix.js --self-test     # 离线 VSIX 打包自测
 node packaging/package_vsix.js                 # 生成 packaging/dist/moonwiki-<ver>.vsix
 ```

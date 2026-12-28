@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.34（受控基线，替代 v1.33） |
-| 更新日期 | 2026-12-27 |
-| 变更依据 | ADR-001～ADR-077（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
+| 文档版本 | v1.35（受控基线，替代 v1.34） |
+| 更新日期 | 2026-12-28 |
+| 变更依据 | ADR-001～ADR-078（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.34；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.35；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -278,15 +278,15 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 
 | 命令 | 作用 |
 |---|---|
-| `mw init` | 写 `.moonwiki.toml`（安全模板）、`.moonwiki/pricing.toml` 与 `.moonwiki/.gitignore`（已存在则跳过）；`--ci <template>`（**已实现，ADR-066**）additive 生成 CI 模板且不改无参数行为：`github`→`.github/workflows/moonwiki-validate.yml`、`gitlab`→`.gitlab-ci.yml` 为离线校验模板（PR/push 或 MR/push，零凭据，按 `CLI_VERSION` 下载并校验 Release 归档 SHA256SUMS 后运行 `mw --version` 与 `mw validate --strict --out wiki`）；`github-refresh`→`.github/workflows/moonwiki-update.yml`、`gitlab-refresh`→`.gitlab/ci/moonwiki-update.yml` 为 opt-in 刷新模板（schedule、显式 `--provider/--model/--base-url` 占位值、模型凭据只经 CI secret/protected variable→环境变量名 `--token-env MOONWIKI_TOKEN`、job token 提交 `wiki/` 与 `.moonwiki/state.json` 并 `[skip ci]`）；未知模板/标志 exit 2，已存在文件绝不覆盖并报告 skipped |
+| `mw init` | 写 `.moonwiki.toml`（安全模板）、`.moonwiki/pricing.toml` 与 `.moonwiki/.gitignore`（已存在则跳过）；`--ci <template>`（**已实现，ADR-066**）additive 生成 CI 模板且不改无参数行为：`github`→`.github/workflows/moonwiki-validate.yml`、`gitlab`→`.gitlab-ci.yml` 为离线校验模板（PR/push 或 MR/push，零凭据，按 `CLI_VERSION` 下载并校验 Release 归档 SHA256SUMS 后运行 `mw --version` 与 `mw validate --strict --out wiki`）；`github-refresh`→`.github/workflows/moonwiki-update.yml`、`gitlab-refresh`→`.gitlab/ci/moonwiki-update.yml` 为 opt-in 刷新模板（schedule、显式 `--provider/--model/--base-url` 占位值、模型凭据只经 CI secret/protected variable→环境变量名 `--token-env MOONWIKI_TOKEN`、job token 经临时 `GIT_ASKPASS`（700、trap 清理）与 `GIT_TERMINAL_PROMPT=0` 推送，提交 `wiki/`、`.moonwiki/state.json` 与 `.moonwiki/ir/` 并 `[skip ci]`，token 不进 URL/argv/`.git/config`）；未知模板/标志 exit 2，已存在文件绝不覆盖并报告 skipped |
 | `mw generate <source>` | 生成 Wiki；`--dry-run` 只输出页面计划与估算，不调用模型 |
 | `mw update <source>` | 基于 `.moonwiki/state.json` 的增量更新；输出固定为当前目录 `wiki/` |
-| `mw validate [source]` | 校验链接、Mermaid、frontmatter、引用、渲染引用审计、页面契约与源码引用占比门禁（`--strict` 额外严格条件） |
-| `mw search <query> [source]` | 本地 BM25 检索；优先预构建索引；查询时确定性 `field_code` 字段/精确匹配加权（ADR-076）；`--json` 输出摘要与 `hit_details`（含查询时 `symbol`） |
+| `mw validate [source]` | 校验链接、Mermaid、frontmatter、引用、渲染引用审计、页面契约与源码引用占比门禁（`--strict` 额外严格条件）；存在 state 时检测人工编辑/pending（exit 6，stderr `error: manual-edit` 并提示 `mw update --force`） |
+| `mw search <query> [source]` | 本地 BM25 检索；优先预构建索引，仓库配置收窄时绕过预构建从源重建，外层 manifest `complete=false` 标 `partial`+告警；查询时确定性 `field_code` 字段/精确匹配加权（ADR-076）；`--json` 输出摘要与 `hit_details`（含查询时 `symbol`） |
 | `mw index rebuild [source]` | 仅重建索引（chunks + manifest + bm25），不调用模型、不推进页面状态 |
 | `mw config list/get/set` | 管理仓库安全配置；`--user` 读写用户级可信配置；`config pricing init/set/list` 管理价格表 |
-| `mw doctor` | 离线环境检查：git 仓库、配置信任域、价格表、凭据环境变量存在性、工作区可写性与平台（不检查磁盘容量/模型连通性） |
-| `mw mcp [source]` | **已实现（ADR-065）**：只读 stdio MCP Server（JSON-RPC 2.0 换行分隔、UTF-8、stdout 仅协议响应逐行 flush、诊断走 stderr、EOF exit 0）；`--subdir <path>`、`--out <dir>`（默认 `wiki`）、`--index <dir>`（默认 `.moonwiki/index`）；仅本地源（远程 URL exit 2）、未知/model/provider/token/proxy 标志 exit 2；方法 `initialize`（协商 `2024-11-05`/`2025-03-26`/`2025-06-18`，未知/缺省回最新，`capabilities.tools`+`serverInfo{name:"moonwiki",version:CLI_VERSION}`）、通知不回包、`ping`、`tools/list`、`tools/call`；错误 -32700/-32600/-32601/-32602，工具执行失败 `result.isError=true`；不支持批量数组（-32600）；三工具：`search {query,limit?}`（1..50 默认 10，结果与 `mw search --json` `hit_details` 一致+`index_source`/`index_chunk_count`/`partial`/`warnings`）、`read {path,start_line?,end_line?}`（仅索引源码路径或 `<out>/` 下 `.md`/`.json`；默认 120 行/上限 400 行/文件 ≤2 MiB/输出 ≤512 KiB；拒绝绝对路径、`..`、反斜杠、`.moonwiki/**`、`.git/**` 与未索引路径）、`coverage {}`（`<out>/coverage.json` 标量摘要+`source`）；`--workspace <path>`（ADR-067，已实现）与位置 source/`--subdir`/`--out`/`--index` 互斥（exit 2）：`search` 跨成员聚合（hits 带 `member`）、`coverage` 返回聚合摘要（无可聚合成员 `isError`）、`read` 必带 `member` 且按成员索引 chunks+`<out>/` 白名单限制路径，`tools/list` 的 read schema 在 workspace 模式要求 `member`，单仓模式行为不变；零模型、零网络、零写文件、零缓存、不读 `.moonwiki/` 内部 state、不新增可信配置键 |
+| `mw doctor` | 离线环境检查：git 仓库、配置信任域、价格表、凭据环境变量存在性（含用户级 `model.token_env` 与推断的 `DEEPSEEK_API_KEY` 等，只看存在不读值）、工作区可写性探针（清理新建探针目录）与平台（不检查磁盘容量/模型连通性） |
+| `mw mcp [source]` | **已实现（ADR-065）**：只读 stdio MCP Server（JSON-RPC 2.0 换行分隔、UTF-8、stdout 仅协议响应逐行 flush、诊断走 stderr、EOF exit 0）；`--subdir <path>`、`--out <dir>`（默认 `wiki`）、`--index <dir>`（默认 `.moonwiki/index`）；仅本地源（远程 URL exit 2）、未知/model/provider/token/proxy 标志 exit 2；方法 `initialize`（协商 `2024-11-05`/`2025-03-26`/`2025-06-18`，未知/缺省回最新，`capabilities.tools`+`serverInfo{name:"moonwiki",version:CLI_VERSION}`）、通知不回包、`ping`、`tools/list`、`tools/call`；错误 -32700/-32600/-32601/-32602，工具执行失败 `result.isError=true`；不支持批量数组（-32600）；三工具：`search {query,limit?}`（1..50 默认 10，结果与 `mw search --json` `hit_details` 一致+`index_source`/`index_chunk_count`/`partial`/`warnings`）、`read {path,start_line?,end_line?}`（仅索引源码路径或 `<out>/` 下 `.md`/`.json`；默认 120 行/上限 400 行/文件 ≤2 MiB/输出 ≤512 KiB；拒绝绝对路径、`..`、反斜杠、`.moonwiki/**`、`.git/**` 与未索引路径；读取前 realpath 规范化并拒绝 symlink/junction/前缀兄弟逃逸，2 MiB 限制在 UTF-8 解码前有界读取）、`coverage {}`（`<out>/coverage.json` 标量摘要+`source`）；`--workspace <path>`（ADR-067，已实现）与位置 source/`--subdir`/`--out`/`--index` 互斥（exit 2）：`search` 跨成员聚合（hits 带 `member`）、`coverage` 返回聚合摘要（无可聚合成员 `isError`）、`read` 必带 `member` 且按成员索引 chunks+`<out>/` 白名单限制路径，`tools/list` 的 read schema 在 workspace 模式要求 `member`，单仓模式行为不变；零模型、零网络、零写文件、零缓存、不读 `.moonwiki/` 内部 state、不新增可信配置键 |
 | `mw workspace search <query>` / `mw workspace coverage` | **已实现（ADR-067）**：只读跨成员聚合检索/覆盖率；`--workspace <path>` 指工作区目录（默认 `.`，读 `.moonwiki-workspace.toml`）或清单文件；清单不可信（仅 `[[member]]` 的 `id`/`path` 与可选 `out`（默认 `wiki`）/`index`（默认 `.moonwiki/index`），未知键与 provider/model/base_url/token/凭据/proxy/pricing 等信任域键忽略并按 key 名告警，重复 id/越界/绝对路径/远程 URL/坏 TOML/缺键 exit 2）；成员仓库仍各自保有 `wiki/` 与 `.moonwiki/index` 且 `.moonwiki.toml` 按其自身安全白名单收窄；`search` 逐成员复用 `Session::search` 后按 score 降序、member id/path/start_line 升序合并，`--limit` 默认 10（1..50），`--json` 输出 `run_finished` NDJSON（`run_id="moonwiki-workspace"`，`hit_details` 带 `member` 且其余字段与 `mw search --json` 一致，含 `members`/`missing_members`/`failed_members`/`degraded_members`/`partial`/`warnings`），缺成员目录列 `missing_members`、缺索引列 `degraded_members`、缺 wiki 产物告警并标 partial，不整体失败；`coverage` 聚合各成员 `<out>/coverage.json` 计数并重算比例，显式列 `included_members`/`missing_members` 与口径，目标比例分母固定 `eligible_code`（ADR-042，`eligible_supported_code` 仅信息字段绝不作分母），缺 `eligible_code` 省略该比例并告警，无可聚合成员 exit 2；不做联合 Wiki、不改 state v1、不伪造全局 commit、不读成员内部 state、不写任何成员产物、不支持远程成员克隆/跨仓增量更新 |
 | `mw version` | 版本信息 |
 
@@ -300,7 +300,7 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--out <dir>` | `wiki` | 输出目录；支持嵌套相对路径；绝对/仓库外路径仅配合 `--source-links none`（否则默认 relative 在调用模型前 exit 2） |
 | `--lang <zh\|en>` | `zh` | 输出语言；显式进入提示词 style constraint 与必需章节标题（中文 canonical / 非 zh 用已接受英文 canonical），不只作为请求元数据 |
 | `--output-format <json>` | `json` | 唯一发布协议；`markdown` 已退役，传入 exit 2（模型 0 调用、无产物） |
-| `--single-file` | 关 | 额外生成 `wiki.md` |
+| `--single-file` | 关 | 额外生成 `wiki.md`；state additive 记录 `single_file`，后续 `update` 会同步重写 `wiki.md`（未启用时省略字段） |
 | `--branch` / `--tag` / `--commit` | 默认分支 | 仅对 remote URL 指定版本；本地路径（Git 或非 Git）始终使用工作区当前 HEAD 并忽略修订选择器（ADR-031） |
 | `--subdir <path>` | 无 | 只分析子目录 |
 | `--include` / `--exclude <glob>` | 内置规则 | 追加 inventory 过滤（仅 `generate` CLI） |
@@ -319,7 +319,8 @@ MoonWiki 同时提供 MoonBit 库 API，CLI 是库的第一个消费者；精确
 | `--model` / `--provider` / `--base-url` | 用户配置 | 模型覆盖；provider 支持 openai-compatible / anthropic / gemini / ollama / azure |
 | `--token-env <ENV>` / `--source-token-env <ENV>` | 按平台推断 / 显式 | 模型 / 源凭据环境变量名；只有显式 `--token-env` 才可回退为 git 凭据 |
 | `--source-username <name>` | `x-access-token` | 远程 HTTPS git 凭据用户名；仅 CLI 传入，不写入仓库/用户级配置、不新增可信配置键；经既有 `RemoteCredential` 同规则校验，空值/非法字符 exit 2；仅通用 HTTPS Git URL（无 host 白名单），`ssh://`/`git@`/`git://`/`http://` 前置 exit 2 |
-| `--proxy` / `--no-proxy` / `--ca-bundle` | 环境或配置 | 代理与自定义 CA（当前用户级配置不保存网络键；由 CLI/环境提供） |
+| `--proxy` / `--no-proxy` / `--ca-bundle` | 环境或配置 | 代理与自定义 CA（当前用户级配置不保存网络键）：识别 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`（大小写均支持、小写优先，loopback 默认直连），`--proxy/--no-proxy` 覆盖环境；`--ca-bundle`/`MOONWIKI_CA_BUNDLE` 将自定义 CA 与系统 PEM 根合并追加（不替换；系统根导出不可用时仅保留自定义路径） |
+| `--allow-insecure-http` | 关 | 显式允许对非 loopback 明文 `http://` 发送 bearer 凭据；默认拒绝（exit 2）；loopback `http://` 始终允许；带凭据的明文请求在 stderr 告警 |
 | `--source-links <relative\|remote\|none>` | `relative` | 引用链接形式；`remote` 需显式 `--source-base <http(s) URL>` 与已解析 commit |
 | `--min-source-citation-ratio <0..1>` | 0.6 | 源码引用占比质量阈值；0 禁用；仓库配置只能提高到 ≥0.60；默认告警，`--strict-quality`/`validate --strict` 才阻断 |
 | `--thin-max-files` / `--thin-max-bytes` | 1 / 4096 | thin 包阈值（0..8 / 4096..65536） |
@@ -382,12 +383,12 @@ mw mcp
 |---|---|
 | 0 | 成功 |
 | 2 | 参数或配置错误（含 `--scope all` 缺 `--allow-large-repo`、`--scope changed` 缺可信旧 state、绝对/外部 `--out` 与 relative 冲突、`--embed`、`--output-format markdown`、旧协议 state 有人工修改且未 `--force`、`--source-links remote` 缺 base/commit、非法阈值、`--max-cost` 缺价格表、doctor blocking；`mw mcp` 未知标志/远程源/非法 `--out`/`--index`（ADR-065）；`mw init --ci` 未知模板/未知标志（ADR-066）；`mw mcp --workspace` 与位置 source/`--subdir`/`--out`/`--index` 冲突（ADR-067）；workspace 清单重复 id/path、越界/绝对路径、远程 URL、坏 TOML、缺必需键、空清单，`workspace search --limit` 非法，workspace coverage 无可聚合成员（ADR-067）；非 HTTPS 远程源协议（`ssh://`/`git@`/`git://`/`http://`）与非法/空 `--source-username`（ADR-069）） |
-| 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误） |
+| 3 | 仓库访问失败（网络、权限、Token；含大部分 inventory 错误；本地 git plumbing 失败与未提交 HEAD/unborn HEAD 统一归此，不再报 exit 7） |
 | 4 | 超出仓库限制，或显式范围/页数约束导致 Monorepo 规划收缩且未传 `--allow-partial`（auto 页数上限收缩与 `--dry-run` 预览不返回 4） |
 | 5 | 超出成本/token 上限，已保留部分输出 |
-| 6 | 严格校验失败（引用/渲染引用审计/链接/Mermaid/frontmatter/硬页面契约，或 `--strict-quality` 的完整性/源码占比门禁、`validate --strict`）；默认完整性/源码占比问题仅警告并发布（exit 0） |
+| 6 | 严格校验失败（引用/渲染引用审计/链接/Mermaid/frontmatter/硬页面契约，或 `--strict-quality` 的完整性/源码占比门禁、`validate --strict`、validate 检测到 state 人工编辑/pending）；默认完整性/源码占比问题仅警告并发布（exit 0） |
 | 7 | 模型调用失败且无法重试（含全部页面失败/全部被扣留）；非 Git 本地目录不再走 exit 7 |
-| 8 | 内部错误（含发布事务锁被占用、取消、状态损坏等） |
+| 8 | 内部错误（含发布事务锁被占用、取消、状态损坏、恢复要求全量重建 `FullRebuildRequired` fail-closed（保留现场/state）等） |
 
 ### 6.5 配置文件与信任域
 
@@ -397,7 +398,7 @@ mw mcp
 |---|---|---|
 | CLI flags | 全部参数，优先级最高 | 仓库配置不能放宽安全默认值 |
 | 用户级可信配置 `~/.moonwiki/config.toml`（Windows `%USERPROFILE%\.moonwiki\config.toml`） | 仅 `model.provider` / `model.model` / `model.base_url` / `model.token_env` / `model.max_output_tokens` / `model.response_timeout_ms` | 由 `mw config [list\|get\|set] --user` 读写；只保存 token 环境变量名，拒绝 `sk-` 前缀或含空格值，不保存凭据值；`model.max_output_tokens` 声明 provider 真实输出上限（256..16384）；`model.response_timeout_ms` 声明响应/生成超时（1..600000 ms，默认 300000；显式 `--timeout-ms` 优先） |
-| 仓库内 `.moonwiki.toml`（不可信输入） | 安全白名单键（见下） | `provider`/`model`/`base_url`/`api_key_env`/proxy/CA/pricing 等禁止键被忽略并告警；`mw config set` 写入被拒绝（exit 2） |
+| 仓库内 `.moonwiki.toml`（不可信输入） | 安全白名单键（见下） | `provider`/`model`/`base_url`/`api_key_env`/proxy/CA/pricing 等禁止键被忽略并告警；`mw config set` 写入被拒绝（exit 2）；严格 TOML 子集解析（单/双引号、完整转义、类型化数组、类型不符 `valid=false`+告警）；配置仍从当前工作目录 `./.moonwiki.toml` 读取，当 `<source>/.moonwiki.toml` 同时存在并会被忽略时 stderr 告警并说明生效文件 |
 | 工作区清单 `.moonwiki-workspace.toml`（**已实现，ADR-067**；不可信输入） | 仅 `[[member]]` 的 `id`/`path` 与可选 `out`/`index` 安全键 | 与仓库 `.moonwiki.toml` 同信任级别；provider/model/base_url/token/凭据/网络/价格键被忽略并按 key 名告警且不回显值；重复 id/path、越界/绝对/远程路径、坏 TOML、缺键、空清单 exit 2；不引入新可信配置键，可信配置仍仅六个 `model.*` 键（ADR-067） |
 | 用户维护价格表 `.moonwiki/pricing.toml`（独立可信文件，可显式 `--pricing-path`） | `[models."<model>"]` 的 `input_usd_per_million` / `output_usd_per_million` | 由 `mw config pricing init/set/list` 管理；仓库 `.moonwiki.toml` 中的 pricing 键永不接受 |
 | 环境变量 | `model.token_env` 指定的模型凭据；`--token-env` / `--source-token-env` 指定的源凭据 | 只在内存使用，不进入 URL、argv、日志、缓存键或报告 |
@@ -616,9 +617,9 @@ output_usd_per_million = 0.0
 | AC-7 | 质量校验 | 伪造引用/坏 Mermaid/违反页面契约被 `validate` 或生成门禁拦截 |
 | AC-8 | 跨平台 | Windows/Linux x86_64、macOS arm64 可构建运行（macOS Intel 不提供，见 §6.6） |
 | AC-9 | VS Code 插件 | 命令面板可生成/更新/打开 Wiki、零模型只读检索并在工作区边界内跳转源码行，错误可见；可离线打 VSIX 并安装到真实类 VS Code 编辑器（**v0.2**；检索命令 ADR-073，打包分发 ADR-074；Marketplace 上架非目标） |
-| AC-10 | 企业网络 | 代理 + 自定义 CA 下可 clone 与生成；内网 OpenAI 兼容网关可完成生成；凭据不泄露（真实网络分支 `unverified`） |
-| AC-11 | MCP Server（**已实现**，ADR-065） | `mw mcp` stdio JSON-RPC 2.0：协议握手与版本协商（`2024-11-05`/`2025-03-26`/`2025-06-18`，未知回最新）、`search`/`read`/`coverage` 三工具调用与错误码（-32700/-32600/-32601/-32602，工具失败 `isError=true`）、通知不回包、不支持批量数组；路径安全（拒绝 `..` 逃逸/绝对路径/反斜杠/`.moonwiki/**`/`.git/**`/未索引路径）；stdout 只允许协议消息且逐行 flush；零写文件、零模型、零网络；离线协议/工具/一致性测试与真实 native 管道冒烟通过（见 project-status §4） |
-| AC-12 | CI 模板（**已实现**，ADR-066） | `mw init --ci github\|gitlab\|github-refresh\|gitlab-refresh` 离线黄金断言：未知值/标志 exit 2、无参数行为不变、幂等不覆盖已有文件并报告 skipped；模板按 `CLI_VERSION` 渲染 Release 归档名与 `SHA256SUMS` 校验（`sha256sum -c SHA256SUMS --ignore-missing`，与 `scripts/release.mbtx` 一致）；校验模板零凭据/无 `secrets.`/无 `sk-` 且运行 `mw validate --strict --out wiki`；刷新模板凭据只经 CI secret→环境变量名 `--token-env MOONWIKI_TOKEN`，token 不进 URL/argv；真实远程 CI 运行 `unverified` |
+| AC-10 | 企业网络 | 环境 `HTTP(S)_PROXY/ALL_PROXY/NO_PROXY`（小写优先、loopback 直连）与 `--proxy/--no-proxy`；`--ca-bundle`/`MOONWIKI_CA_BUNDLE` 与系统 PEM 根合并追加；非 loopback 明文 HTTP bearer 默认拒绝（`--allow-insecure-http` 显式 opt-in、loopback 允许、明文带凭据告警）；凭据不泄露（真实网络分支 `unverified`） |
+| AC-11 | MCP Server（**已实现**，ADR-065） | `mw mcp` stdio JSON-RPC 2.0：协议握手与版本协商（`2024-11-05`/`2025-03-26`/`2025-06-18`，未知回最新）、`search`/`read`/`coverage` 三工具调用与错误码（-32700/-32600/-32601/-32602，工具失败 `isError=true`）、通知不回包、不支持批量数组；路径安全（拒绝 `..` 逃逸/绝对路径/反斜杠/`.moonwiki/**`/`.git/**`/未索引路径，并以 realpath 规范化包含性拒绝 symlink/junction/前缀兄弟逃逸；2 MiB 上限在解码前有界读取）；stdout 只允许协议消息且逐行 flush；零写文件、零模型、零网络；离线协议/工具/一致性测试与真实 native 管道冒烟通过（见 project-status §4） |
+| AC-12 | CI 模板（**已实现**，ADR-066） | `mw init --ci github\|gitlab\|github-refresh\|gitlab-refresh` 离线黄金断言：未知值/标志 exit 2、无参数行为不变、幂等不覆盖已有文件并报告 skipped；模板按 `CLI_VERSION` 渲染 Release 归档名与 `SHA256SUMS` 校验（`sha256sum -c SHA256SUMS --ignore-missing`，与 `scripts/release.mbtx` 一致）；校验模板零凭据/无 `secrets.`/无 `sk-` 且运行 `mw validate --strict --out wiki`；刷新模板凭据只经 CI secret→环境变量名 `--token-env MOONWIKI_TOKEN`，job token 经临时 700 `GIT_ASKPASS`+`GIT_TERMINAL_PROMPT=0` 推送且 token 不进 URL/argv/config，提交含 `.moonwiki/ir`；真实远程 CI 运行 `unverified` |
 | AC-13 | 多仓库工作区（**已实现**，ADR-067） | 工作区配置不可信（忽略 provider/凭据键并按 key 名告警且不回显值；不新增可信配置键；成员 `.moonwiki.toml` 自身收窄生效）；重复 id/path、越界/绝对路径、坏 TOML、远程 URL、缺必需键 exit 2；聚合检索排序（score 降序，member id/path/start_line 升序）与 limit（1..50）确定性、两次运行逐字节一致，hits 带 `member`；覆盖率聚合由 core 纯函数计数求和并按聚合和重算比例，严格沿用 ADR-042 `graph_analyzed/eligible_code` 分母（严禁用 `eligible_supported_code` 充当 ≥90% 分母，缺 `eligible_code` 时省略该比例并告警），显式列 included/missing 成员；缺失成员/索引/wiki 告警 partial 不整体失败；`mw mcp --workspace` 的 `search`/`coverage`/`read(member)` 白名单与逃逸拒绝；成员身份仅 id/自身产物，不产生全局 commit、不改 state v1、不读内部 state、零写文件、零模型、零网络；门禁 PASS 且测试数只增不减 |
 
 ---
@@ -637,6 +638,7 @@ output_usd_per_million = 0.0
 | AWS Bedrock | 暂缓（ADR-045） | 未实现；无明确 AWS 使用需求与凭据环境前不列入下一功能包必达项，需要时另立 ADR 提前 |
 
 - `mw init` 询问 provider 与 model 并写入安全模板；**不预置隐式默认模型**。
+- 固定温度模型（`kimi-k3.1-pro`）的请求省略 `temperature` 字段；其余模型仍发送 `0.0`（profile 温度能力元数据 `Configurable|Omitted`，ADR-078）。
 - 提供 `fast`、`balanced`、`quality`、`local` 四个模板作为建议映射，模型名由用户确认写入用户级配置。
 - `--model` 始终可覆盖配置；模型可用性、上下文窗口、价格由使用者负责。
 
@@ -721,9 +723,9 @@ output_usd_per_million = 0.0
 
 采用方案 A：v0.1 支持**代理、自定义 CA、任意 OpenAI 兼容网关**。按 ADR-045，PAC/mTLS/NTLM/Kerberos 在当前里程碑只做 timeboxed spike 与可行性 ADR，**不在 v0.2.x 承诺交付**（模型列表自动发现亦未承诺）；`doctor` 默认保持纯离线。
 
-- **代理**：识别 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`（大小写均支持）；CLI `--proxy`、`--no-proxy`；代理认证优先 `MOONWIKI_PROXY_PASSWORD`，URL 中凭据只用于内存；git clone/fetch 继承同一代理；v0.1 不支持 PAC 自动发现与 NTLM/Kerberos。
-- **自定义 CA**：CLI `--ca-bundle <path>` / `MOONWIKI_CA_BUNDLE`；将额外根证书追加到 TLS 信任链，不替换系统信任库；系统 git 同步 `GIT_SSL_CAINFO`；不提供默认 `--insecure`。
-- **离线模型网关**：任意 OpenAI 兼容 `base_url`（Ollama、vLLM、LiteLLM、企业网关）；无鉴权网关需显式配置；不发送遥测；除用户配置的仓库与模型地址外不发起网络请求。
+- **代理**：识别 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`（大小写均支持、小写优先，`NO_PROXY` 支持后缀/点前缀/端口/通配 `*`，loopback 默认直连）；CLI `--proxy`、`--no-proxy` 覆盖环境；代理认证优先 `MOONWIKI_PROXY_PASSWORD`，URL 中凭据只用于内存；git clone/fetch 子进程继承代理变量且仍剥离危险 loader/python/SSL 注入变量；v0.1 不支持 PAC 自动发现与 NTLM/Kerberos。
+- **自定义 CA**：CLI `--ca-bundle <path>` / `MOONWIKI_CA_BUNDLE`；将额外根证书与导出的系统 PEM 根合并写入临时文件后追加到 TLS 信任链，不替换系统信任库；系统 git 同步 `GIT_SSL_CAINFO`；系统根导出来源为 `SSL_CERT_FILE` 或常见 POSIX 根路径，Windows 原生证书库导出未实现/真实链路 `unverified`；不提供默认 `--insecure`。
+- **离线模型网关**：任意 OpenAI 兼容 `base_url`（Ollama、vLLM、LiteLLM、企业网关）；无鉴权网关需显式配置；非 loopback 明文 `http://` 携带 bearer 凭据默认拒绝（exit 2），需显式 `--allow-insecure-http` 并在 stderr 告警；loopback `http://` 默认允许；不发送遥测；除用户配置的仓库与模型地址外不发起网络请求。
 - **`mw doctor` 边界**：离线检查 git 仓库、配置与信任域、价格表、凭据环境变量是否存在（不读取值）、工作区可写性与平台；**不检查**网关可达性/鉴权/模型列表/磁盘容量（product-spec v1.0 的连通性检查未实现；按 ADR-045 默认 `doctor` 继续保持纯离线，真实网络诊断如后续评估须另立 ADR）。
 - **配置优先级**：CLI 参数 > 用户级可信配置（模型）/ 仓库安全配置（项目与质量收窄）> 内置默认；代理/CA 通过 CLI 或环境变量提供；凭据值不进入仓库配置。
 - **v0.1 明确不支持**：PAC 自动发现、mTLS 客户端证书、代理 NTLM/Kerberos、模型列表自动发现。

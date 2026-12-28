@@ -201,3 +201,19 @@ test "bm25-qrels paraphrase subset selects only zero-lexical-overlap NL queries"
     }
   }
 }
+
+///|
+test "parse_args: --strict-qrels is only accepted with bm25-qrels" {
+  match parse_args(["eval", "--mode", "bm25-qrels", "--strict-qrels"]) {
+    Ok(args) => assert_true(args.strict_qrels, msg="flag parsed")
+    Err(e) => abort("bm25-qrels parse failed: " + e)
+  }
+  match parse_args(["eval", "--mode", "rubric", "--strict-qrels"]) {
+    Ok(_) => abort("expected --strict-qrels to be rejected outside bm25-qrels")
+    Err(e) =>
+      assert_true(
+        e.contains("--strict-qrels"),
+        msg="error names the flag: " + e,
+      )
+  }
+}

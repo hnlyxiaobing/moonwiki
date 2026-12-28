@@ -17,6 +17,7 @@ struct Args {
   qrels_file : String
   markdown : Bool
   bm25_profile : String
+  strict_qrels : Bool
 }
 
 ///|
@@ -105,6 +106,9 @@ fn print_usage() -> Unit {
   )
   eprintln("  --markdown          emit Markdown summary for --mode bm25-qrels")
   eprintln(
+    "  --strict-qrels      fail when qrels content_digest does not match the index (default: warn only)",
+  )
+  eprintln(
     "  --json              emit machine-parseable output (always on for reports)",
   )
   eprintln("  --help              show this help and exit 0")
@@ -142,6 +146,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   let mut qrels_file = "benchmarks/bm25_qrels.json"
   let mut markdown = false
   let mut bm25_profile = "baseline"
+  let mut strict_qrels = false
   let n = argv.length()
   let mut i : Int32 = 1
   while i < n {
@@ -253,6 +258,8 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
       i = i + 1
     } else if a == "--markdown" {
       markdown = true
+    } else if a == "--strict-qrels" {
+      strict_qrels = true
     } else {
       return Err("unknown argument: " + a)
     }
@@ -273,6 +280,9 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
   }
   if markdown && mode != "bm25-qrels" {
     return Err("--markdown is only supported with --mode bm25-qrels")
+  }
+  if strict_qrels && mode != "bm25-qrels" {
+    return Err("--strict-qrels is only supported with --mode bm25-qrels")
   }
   if bm25_profile != "baseline" &&
     bm25_profile != "path-code" &&
@@ -341,6 +351,7 @@ fn parse_args(argv : Array[String]) -> Result[Args, String] {
     qrels_file,
     markdown,
     bm25_profile,
+    strict_qrels,
   })
 }
 
@@ -582,12 +593,28 @@ fn main {
     }
     match
       run_bm25_qrels_files_with_profile(files, qrels_text, args.bm25_profile) {
-      Ok(report) =>
+      Ok(report) => {
+        if report.index_content_digest != report.expected_content_digest {
+          eprintln(
+            "warning: qrels content_digest " +
+            report.expected_content_digest +
+            " does not match index content_digest " +
+            report.index_content_digest +
+            "; qrels results are diagnostic only until the qrels fixture is regenerated for this snapshot",
+          )
+          if args.strict_qrels {
+            eprintln(
+              "error: --strict-qrels requested but the index snapshot does not match the qrels content_digest",
+            )
+            @env.exit(1)
+          }
+        }
         if args.markdown {
           println(report.to_markdown())
         } else {
           println(report.to_json())
         }
+      }
       Err(message) => {
         eprintln("error: " + message)
         @env.exit(1)

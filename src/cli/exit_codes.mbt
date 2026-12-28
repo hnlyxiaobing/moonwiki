@@ -122,6 +122,31 @@ pub fn classify_generate_outcome_with_policy(
 }
 
 ///|
+/// Only an otherwise-Ok update whose every page failed and left no preserved
+/// or manual-preserved page is an all-model-failure (exit 7). Budget partials
+/// stay exit 5, and preserved pages mean the run is not a total failure.
+pub fn update_needs_all_failed_provider(
+  outcome : CliOutcome,
+  dry_run : Bool,
+  failed : Int32,
+  regenerated_success : Int32,
+  preserved : Int32,
+  manual_preserved : Int32,
+) -> Bool {
+  if dry_run {
+    return false
+  }
+  match outcome {
+    Ok =>
+      failed > 0 &&
+      regenerated_success == 0 &&
+      preserved == 0 &&
+      manual_preserved == 0
+    _ => false
+  }
+}
+
+///|
 pub fn classify_validate_outcome(is_ok : Bool) -> CliOutcome {
   if is_ok {
     Ok

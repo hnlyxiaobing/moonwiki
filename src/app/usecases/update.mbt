@@ -2559,6 +2559,7 @@ pub fn[
           let _ = scheduler.dag().mark_settled(node_id)
           breaker.on_non_infrastructure()
           warnings.push("budget exhausted: " + page_id + " (" + msg + ")")
+          regenerated.push(failed_page(page_plan, "budget exhausted"))
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
           emit_progress(
@@ -2572,6 +2573,7 @@ pub fn[
           let _ = scheduler.dag().mark_settled(node_id)
           breaker.on_model_failure(category)
           warnings.push(page_id + ": " + msg)
+          regenerated.push(failed_page(page_plan, msg))
           failed.push(page_id)
           outcomes.push(incomplete_outcome(page_id, "failed", prov))
           emit_progress(
@@ -2728,8 +2730,8 @@ pub fn[
     }
   }
   let failed_count = count_failures(regenerated)
-  let partial = cancelled_run || failed_count > 0 || plan_shrunk
   let cost_capped = cost_capped_plan || runtime_budget_capped
+  let partial = cancelled_run || failed_count > 0 || plan_shrunk || cost_capped
 
   let citation_gate = match
     evaluate_citation_gate(

@@ -1379,6 +1379,20 @@ pub fn[
             )
         }
       }
+      for page_id in report.failed {
+        if !preserved_ids.contains(page_id) {
+          match published_page_body(fs, published, page_id, workspace_root) {
+            Some(body) => {
+              preserved_bodies.push((page_id, body))
+              io.err(
+                "warning: failed page keeps last published artifact (stale): " +
+                page_id,
+              )
+            }
+            None => ()
+          }
+        }
+      }
       let artifacts = update_artifacts(out_dir, report, preserved_bodies)
       match
         @session.incremental_report_json_with_legacy_layout(
@@ -1468,9 +1482,14 @@ pub fn[
         requested_max_pages(generate_flags_of_update(f)) is Ok(0),
         f.dry_run,
       )
-      if report.failed.length() > 0 &&
-        report.regenerated_count() == 0 &&
-        report.manual_preserved.length() == 0 {
+      if update_needs_all_failed_provider(
+          outcome,
+          f.dry_run,
+          report.failed.length(),
+          report.regenerated_count(),
+          report.preserved.length(),
+          report.manual_preserved.length(),
+        ) {
         let detail = if report.warnings.length() > 0 {
           report.warnings[report.warnings.length() - 1]
         } else {

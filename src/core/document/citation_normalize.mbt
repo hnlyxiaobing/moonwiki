@@ -54,39 +54,27 @@ fn cn_is_space_strip_punct(code : Int32) -> Bool {
 
 ///|
 fn cn_cleanup_erased_text(raw : String) -> String {
-  let n = raw.length()
-  let mut collapsed = ""
-  let mut prev_space = false
-  let mut i = 0
-  while i < n {
-    let code = raw.at(i).to_int()
-    if code == 32 {
-      if !prev_space {
-        collapsed = collapsed + " "
-        prev_space = true
-      }
+  // Iterate Unicode scalar values (`Char`) instead of UTF-16 code units:
+  // slicing `raw[i:i+1]` at a surrogate half would silently delete non-BMP
+  // characters such as emoji or CJK Extension-B ideographs. Spaces are
+  // deferred so runs collapse to one and a space directly before punctuation
+  // is dropped, matching the previous two-pass behavior.
+  let out = StringBuilder()
+  let mut pending_space = false
+  for c in raw {
+    if c.to_int() == 32 {
+      pending_space = true
     } else {
-      collapsed = collapsed + raw[i:i + 1].to_owned()
-      prev_space = false
-    }
-    i = i + 1
-  }
-  let m = collapsed.length()
-  let mut out = ""
-  let mut j = 0
-  while j < m {
-    let code = collapsed.at(j).to_int()
-    if code == 32 {
-      let next = if j + 1 >= m { -1 } else { collapsed.at(j + 1).to_int() }
-      if next != -1 && !cn_is_space_strip_punct(next) {
-        out = out + " "
+      if pending_space {
+        if !cn_is_space_strip_punct(c.to_int()) {
+          out.write_char(' ')
+        }
+        pending_space = false
       }
-    } else {
-      out = out + collapsed[j:j + 1].to_owned()
+      out.write_char(c)
     }
-    j = j + 1
   }
-  out.trim().to_owned()
+  out.to_string().trim().to_owned()
 }
 
 ///|

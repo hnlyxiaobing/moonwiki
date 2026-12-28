@@ -463,38 +463,47 @@ fn collect_toml_balanced_value(
 ///|
 fn parse_toml_array_items(raw : String) -> (Array[String], String?) {
   let items : Array[String] = []
-  let n = raw.length()
-  let mut i = 0
   let mut started = false
   let mut depth = 0
   let mut brace_depth = 0
   let mut quote = 0
-  let mut current = ""
+  let mut current = StringBuilder()
   let mut malformed : String? = None
-  while i < n {
-    let code = raw.at(i).to_int()
-    let ch = raw[i:i + 1].to_owned()
+  // Iterate Unicode scalar values. The previous UTF-16-unit slicing turned
+  // surrogate halves into empty strings and silently deleted non-BMP chars.
+  let mut escape_next = false
+  let mut in_comment = false
+  for c in raw {
+    let code = c.to_int()
+    if in_comment {
+      if code == 10 {
+        in_comment = false
+        current.write_char(c)
+      }
+      continue
+    }
     if quote != 0 {
-      current = current + ch
-      if quote == 34 && code == 92 && i + 1 < n {
-        i = i + 1
-        current = current + raw[i:i + 1].to_owned()
+      if escape_next {
+        current.write_char(c)
+        escape_next = false
+        continue
+      }
+      current.write_char(c)
+      if quote == 34 && code == 92 {
+        // Keep the escaped next character verbatim (raw escape preservation).
+        escape_next = true
       } else if code == quote {
         quote = 0
       }
-      i = i + 1
       continue
     }
     if code == 34 || code == 39 {
       quote = code
-      current = current + ch
-      i = i + 1
+      current.write_char(c)
       continue
     }
     if code == 35 {
-      while i < n && raw.at(i).to_int() != 10 {
-        i = i + 1
-      }
+      in_comment = true
       continue
     }
     if !started {
@@ -502,33 +511,28 @@ fn parse_toml_array_items(raw : String) -> (Array[String], String?) {
         started = true
         depth = 1
       }
-      i = i + 1
       continue
     }
     if code == 91 {
       depth = depth + 1
-      current = current + ch
-      i = i + 1
+      current.write_char(c)
       continue
     }
     if code == 93 {
       depth = depth - 1
       if depth == 0 {
-        let item = current.trim().to_owned()
+        let item = current.to_string().trim().to_owned()
         if item.length() > 0 {
           items.push(item)
         }
-        i = i + 1
         break
       }
-      current = current + ch
-      i = i + 1
+      current.write_char(c)
       continue
     }
     if code == 123 {
       brace_depth = brace_depth + 1
-      current = current + ch
-      i = i + 1
+      current.write_char(c)
       continue
     }
     if code == 125 {
@@ -537,23 +541,20 @@ fn parse_toml_array_items(raw : String) -> (Array[String], String?) {
         malformed = Some("unexpected closing brace in dependency array")
         break
       }
-      current = current + ch
-      i = i + 1
+      current.write_char(c)
       continue
     }
     if code == 44 && depth == 1 && brace_depth == 0 {
-      let item = current.trim().to_owned()
+      let item = current.to_string().trim().to_owned()
       if item.length() > 0 {
         items.push(item)
       }
-      current = ""
-      i = i + 1
+      current = StringBuilder()
       continue
     }
-    current = current + ch
-    i = i + 1
+    current.write_char(c)
   }
-  if quote != 0 {
+  if quote != 0 || escape_next {
     malformed = first_problem(
       malformed, "unterminated string in dependency array",
     )

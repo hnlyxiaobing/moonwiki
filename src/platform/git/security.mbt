@@ -62,21 +62,22 @@ pub const MAX_DIAGNOSTIC : Int32 = 512
 
 ///|
 fn sanitize_diagnostic(text : String) -> String {
-  let limit = if text.length() > MAX_DIAGNOSTIC {
-    MAX_DIAGNOSTIC
-  } else {
-    text.length()
-  }
-  let mut out = ""
-  let mut i = 0
-  while i < limit {
-    let c = text.at(i).to_int()
-    if c < 32 || c == 127 {
-      out = out + " "
-    } else {
-      out = out + text[i:i + 1].to_owned()
+  // Bound by Unicode scalar characters and iterate `Char`s: indexing UTF-16
+  // units and slicing `text[i:i+1]` would erase non-BMP characters and could
+  // truncate inside a surrogate pair.
+  let out = StringBuilder()
+  let mut count = 0
+  for c in text {
+    if count >= MAX_DIAGNOSTIC {
+      break
     }
-    i = i + 1
+    let code = c.to_int()
+    if code < 32 || code == 127 {
+      out.write_char(' ')
+    } else {
+      out.write_char(c)
+    }
+    count = count + 1
   }
-  out.trim().to_owned()
+  out.to_string().trim().to_owned()
 }

@@ -176,6 +176,34 @@ test "citation normalize: claim and callout merge ids in deterministic dedup ord
 }
 
 ///|
+test "citation normalize preserves non-BMP characters (emoji, CJK Ext-B) while erasing ids" {
+  let page = cn_t_page(
+    "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"功能很棒 🎉 详见 src/a.mbt#L1-L5 结束 𠮷\",\"evidence_ids\":[\"src/a.mbt#L1-L5\"]}",
+  )
+  let out = @document.normalize_whitelisted_bare_citations(page, [
+    "src/a.mbt#L1-L5",
+  ])
+  match out.blocks()[0] {
+    @document.Block::Claim(c) => {
+      assert_true(
+        c.text().contains("🎉"),
+        msg="emoji surrogate pair must be preserved: " + c.text(),
+      )
+      assert_true(
+        c.text().contains("𠮷"),
+        msg="CJK Extension-B surrogate pair must be preserved: " + c.text(),
+      )
+      assert_true(
+        !c.text().contains("src/a.mbt"),
+        msg="bare evidence id erased from prose: " + c.text(),
+      )
+      assert_eq(cn_t_ids(c.evidence_ids()), ["src/a.mbt#L1-L5"])
+    }
+    _ => abort("block must remain a claim")
+  }
+}
+
+///|
 test "citation normalize: repeated bare id erased everywhere and counted once" {
   let page = cn_t_page(
     "{\"type\":\"claim\",\"kind\":\"fact\",\"text\":\"重复 src/a.mbt#L1-L5 再次出现 src/a.mbt#L1-L5 结束\",\"evidence_ids\":[\"src/a.mbt#L1-L5\"]}," +

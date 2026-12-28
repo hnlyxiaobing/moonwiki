@@ -56,6 +56,32 @@ test "--out refuses unsafe shapes with actionable messages" {
 }
 
 ///|
+test "--out refuses to write into .git and .moonwiki internal directories" {
+  let refused : Array[String] = [
+    ".git", ".git/refs/heads", ".GIT/hooks", "foo/.git/objects", ".moonwiki", ".moonwiki/state.json",
+    "docs/.moonwiki/x", "C:\\ws\\.git\\refs\\heads",
+  ]
+  for raw in refused {
+    match @cli.resolve_output_target(raw) {
+      Ok(_) => abort("internal directory --out must be refused: " + raw)
+      Err(message) =>
+        assert_true(
+          message.contains("forbidden segment"),
+          msg="actionable diagnostic for " + raw + ": " + message,
+        )
+    }
+  }
+  let allowed : Array[String] = [".github/wiki", "docs/wiki", "repo.git/out"]
+  for raw in allowed {
+    match @cli.resolve_output_target(raw) {
+      Ok(_) => ()
+      Err(message) =>
+        abort("legitimate --out must be accepted: " + raw + ": " + message)
+    }
+  }
+}
+
+///|
 test "nested relative --out depth keeps relative source links valid" {
   let t = unwrap_target(@cli.resolve_output_target("wiki/v2"))
   assert_true(t.workspace_root == ".", msg="nested relative out keeps cwd root")

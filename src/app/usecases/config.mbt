@@ -276,6 +276,28 @@ fn config_portable_relative_path(path : String) -> Bool {
 }
 
 ///|
+fn config_output_forbidden_segment(path : String) -> String? {
+  for raw in path.split("/") {
+    let seg = raw.trim().to_owned()
+    if seg.length() == 0 || seg == "." {
+      continue
+    }
+    let upper = seg.to_upper()
+    if upper == ".GIT" {
+      return Some(
+        "project.output must not point inside a .git repository internal directory",
+      )
+    }
+    if upper == ".MOONWIKI" {
+      return Some(
+        "project.output must not point inside the .moonwiki workspace state directory",
+      )
+    }
+  }
+  None
+}
+
+///|
 fn config_safe_array_entry(entry : String) -> Bool {
   if entry.length() == 0 {
     return false
@@ -304,7 +326,10 @@ pub fn validate_config_value(
         "project.output must be a portable workspace-relative path (no absolute path, drive prefix or '..')",
       )
     }
-    return Ok(())
+    match config_output_forbidden_segment(trimmed) {
+      Some(reason) => return Err(reason)
+      None => return Ok(())
+    }
   }
   if key == "project.max_pages" {
     if trimmed == "auto" || config_digits_only(trimmed) {

@@ -121,6 +121,26 @@ fn op_split_absolute(s : String) -> Result[(String, String), String] {
 }
 
 ///|
+fn op_forbidden_managed_segment(seg : String) -> String? {
+  let upper = seg.to_upper()
+  if upper == ".GIT" {
+    return Some(
+      "--out must not point inside a .git repository internal directory (forbidden segment '" +
+      seg +
+      "')",
+    )
+  }
+  if upper == ".MOONWIKI" {
+    return Some(
+      "--out must not point inside the .moonwiki workspace state directory (forbidden segment '" +
+      seg +
+      "')",
+    )
+  }
+  None
+}
+
+///|
 pub fn resolve_output_target(raw : String) -> Result[OutputTarget, String] {
   if raw.length() == 0 {
     return Err("--out must not be empty")
@@ -129,6 +149,16 @@ pub fn resolve_output_target(raw : String) -> Result[OutputTarget, String] {
     return Err("--out must not contain a NUL byte")
   }
   let unified = raw.replace_all(old="\\", new="/")
+  for raw_seg in unified.split("/") {
+    let seg = raw_seg.to_owned()
+    if seg.length() == 0 || op_has_drive_prefix(seg) {
+      continue
+    }
+    match op_forbidden_managed_segment(seg) {
+      Some(message) => return Err(message)
+      None => ()
+    }
+  }
   if unified.has_prefix("//") {
     return Err(
       "--out must not be a UNC path; use a local drive path or a directory name",

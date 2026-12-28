@@ -2256,6 +2256,34 @@ fn validate_file_dir_depth(name : String) -> Int32 {
 }
 
 ///|
+fn emit_validate_no_targets(
+  f : ValidateFlags,
+  io : Stdio,
+  message : String,
+  warnings : Array[String],
+) -> CliOutcome {
+  io.err("error: " + message)
+  if f.json {
+    io.out(
+      validate_finished_json_with_warnings(
+        "moonwiki-validate",
+        false,
+        false,
+        0,
+        1,
+        exit_code_of(ValidationIssues),
+        warnings,
+      ),
+    )
+  } else {
+    io.out("pages: 0")
+    io.out("error_pages: 1")
+    io.out("is_ok: false")
+  }
+  ValidationIssues
+}
+
+///|
 pub fn[
   G : @spi.GitAccess,
   M,
@@ -2354,12 +2382,15 @@ pub fn[
   let allowed = @session.eligible_paths_of_index(index_report)
   let files = match fs.list_dir(f.out) {
     Ok(_) => list_files_recursive(fs, f.out)
-    Err(NotFound) => {
-      io.err(
-        "warning: no wiki directory found at " + f.out + "; nothing to validate",
+    Err(NotFound) =>
+      return emit_validate_no_targets(
+        f,
+        io,
+        "wiki output directory not found: " +
+        f.out +
+        "; run 'mw generate' first or pass the correct --out",
+        validate_warnings,
       )
-      return Ok
-    }
     Err(e) => return fs_fail(e, io)
   }
   let page_pairs : Array[(String, String)] = []
@@ -2389,6 +2420,16 @@ pub fn[
         }
       }
     }
+  }
+  if page_pairs.length() == 0 {
+    return emit_validate_no_targets(
+      f,
+      io,
+      "no Markdown pages to validate under " +
+      f.out +
+      " (only SUMMARY/index/auxiliary files or no .md pages found); run 'mw generate' first",
+      validate_warnings,
+    )
   }
   for depth in citation_depths {
     let hrefs = match state_policy {

@@ -897,6 +897,80 @@ test "validate --json emits run_finished with exit_status 6 on issues" {
 }
 
 ///|
+test "validate with an empty/missing wiki page set fails closed with exit 6" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (session, _model) = fake_session()
+  let (io, out, err) = @cli.capturing_stdio()
+  let outcome = @cli.run_validate_fake(
+    must_validate(["mw", "validate", "--out", "wiki"]),
+    fs,
+    session,
+    io,
+  )
+  session.close()
+  assert_true(
+    @cli.exit_code_of(outcome) == 6,
+    msg="empty wiki must not pass validation",
+  )
+  assert_true(
+    any_contains(err, "no Markdown pages to validate"),
+    msg="actionable empty-page-set diagnostic",
+  )
+  assert_true(any_contains(out, "is_ok: false"), msg="human summary failed")
+}
+
+///|
+test "validate empty wiki --json emits a failed run_finished summary" {
+  let (fs, _files, _dirs) = @cli.fake_file_system()
+  let (session, _model) = fake_session()
+  let (io, out, _err) = @cli.capturing_stdio()
+  let (outcome, _lines) = @cli.run_validate_json_capture(
+    must_validate(["mw", "validate", "--out", "wiki", "--json"]),
+    fs,
+    session,
+    io,
+  )
+  session.close()
+  assert_true(@cli.exit_code_of(outcome) == 6, msg="json missing wiki -> 6")
+  assert_true(out.length() == 1, msg="one summary line")
+  assert_true(
+    str_contains(out[0], "\"exit_status\":6") &&
+    str_contains(out[0], "\"is_ok\":false") &&
+    str_contains(out[0], "\"pages\":0"),
+    msg="json summary reports zero validated pages and failure",
+  )
+}
+
+///|
+test "validate wiki containing only auxiliary pages fails closed" {
+  for extra in [[], ["--strict"]] {
+    let (fs, files, _dirs) = @cli.fake_file_system()
+    files.push(("wiki/SUMMARY.md", "- [Missing](no-such/page.md)\n"))
+    let (session, _model) = fake_session()
+    let (io, out, err) = @cli.capturing_stdio()
+    let args = ["mw", "validate", "--out", "wiki"]
+    for flag in extra {
+      args.push(flag)
+    }
+    let outcome = @cli.run_validate_fake(must_validate(args), fs, session, io)
+    session.close()
+    assert_true(
+      @cli.exit_code_of(outcome) == 6,
+      msg="SUMMARY-only wiki must fail validation (strict=" +
+        extra.length().to_string() +
+        ")",
+    )
+    assert_true(
+      any_contains(err, "no Markdown pages to validate"),
+      msg="empty page set diagnostic (strict=" +
+        extra.length().to_string() +
+        ")",
+    )
+    assert_true(any_contains(out, "pages: 0"), msg="zero pages reported")
+  }
+}
+
+///|
 test "init is idempotent: existing files are never overwritten" {
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push(

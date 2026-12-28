@@ -29,6 +29,7 @@ test "validate/search/index rebuild apply repository exclude narrowing" {
   )
   let (fs, files, _dirs) = @cli.fake_file_system()
   files.push((".moonwiki.toml", "[repository]\nexclude = [\"big/**\"]\n"))
+  files.push(("wiki/good.md", "# Title\n\nAll good here.\n"))
   let source = match @session.make_local_source(src, "") {
     Ok(s) => s
     Err(e) => abort("local source: " + e.message())

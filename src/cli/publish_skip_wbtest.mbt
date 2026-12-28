@@ -81,6 +81,31 @@ impl FileSystem for CountingFs with fn read_workspace_state(
 }
 
 ///|
+impl FileSystem for CountingFs with fn read_file_limited(
+  self : CountingFs,
+  path : String,
+  max_bytes : Int32,
+) -> Result[LimitedText, FsError] {
+  FileSystem::read_file_limited(self.inner, path, max_bytes)
+}
+
+///|
+impl FileSystem for CountingFs with fn real_path(
+  self : CountingFs,
+  path : String,
+) -> Result[String, FsError] {
+  FileSystem::real_path(self.inner, path)
+}
+
+///|
+impl FileSystem for CountingFs with fn remove_dir(
+  self : CountingFs,
+  path : String,
+) -> Result[Unit, FsError] {
+  FileSystem::remove_dir(self.inner, path)
+}
+
+///|
 test "publish seam skips byte-identical artifacts and always keeps state" {
   let (inner, _files, _dirs) = fake_file_system()
   let _ = FileSystem::write_file(inner, "wiki/a.md", "same bytes")
@@ -207,6 +232,31 @@ impl FileSystem for FailingPublishFs with fn read_workspace_state(
   root : String,
 ) -> Result[@session.WorkspaceState?, @session.SessionError] {
   FileSystem::read_workspace_state(self.inner, root)
+}
+
+///|
+impl FileSystem for FailingPublishFs with fn read_file_limited(
+  self : FailingPublishFs,
+  path : String,
+  max_bytes : Int32,
+) -> Result[LimitedText, FsError] {
+  FileSystem::read_file_limited(self.inner, path, max_bytes)
+}
+
+///|
+impl FileSystem for FailingPublishFs with fn real_path(
+  self : FailingPublishFs,
+  path : String,
+) -> Result[String, FsError] {
+  FileSystem::real_path(self.inner, path)
+}
+
+///|
+impl FileSystem for FailingPublishFs with fn remove_dir(
+  self : FailingPublishFs,
+  path : String,
+) -> Result[Unit, FsError] {
+  FileSystem::remove_dir(self.inner, path)
 }
 
 ///|

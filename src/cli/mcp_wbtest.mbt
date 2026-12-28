@@ -1033,7 +1033,7 @@ impl FileSystem for WmcpCountingFs with fn recover_publish(
 ) -> Result[PublishRecoveryView, @session.SessionError] {
   let _ = root
   self.recovers[0] = self.recovers[0] + 1
-  Ok(PublishRecoveryView::{ warnings: [], })
+  Ok(PublishRecoveryView::{ warnings: [], full_rebuild_required: None, })
 }
 
 ///|
@@ -1056,6 +1056,31 @@ impl FileSystem for WmcpCountingFs with fn read_workspace_state(
 ) -> Result[@session.WorkspaceState?, @session.SessionError] {
   let _ = (self, root)
   Ok(None)
+}
+
+///|
+impl FileSystem for WmcpCountingFs with fn read_file_limited(
+  self : WmcpCountingFs,
+  path : String,
+  max_bytes : Int32,
+) -> Result[LimitedText, FsError] {
+  FileSystem::read_file_limited(self.inner, path, max_bytes)
+}
+
+///|
+impl FileSystem for WmcpCountingFs with fn real_path(
+  self : WmcpCountingFs,
+  path : String,
+) -> Result[String, FsError] {
+  FileSystem::real_path(self.inner, path)
+}
+
+///|
+impl FileSystem for WmcpCountingFs with fn remove_dir(
+  self : WmcpCountingFs,
+  path : String,
+) -> Result[Unit, FsError] {
+  FileSystem::remove_dir(self.inner, path)
 }
 
 ///|
@@ -1132,5 +1157,110 @@ test "wmcp config validation rejects remote sources and unsafe dirs" {
     assert_eq(out.length(), 0)
     assert_true(err.length() > 0, msg="arg error diagnostic on stderr")
   }
+  session.close()
+}
+
+///|
+test "wmcp search honors repository narrowing and prebuilt completeness truth" {
+  let (session, model) = wmcp_session()
+  let (fs, files, _dirs) = fake_file_system()
+  let (io, _out, err) = capturing_stdio()
+  let idx = run_rebuild_index_persist_fake(
+    wmcp_index_flags(["mw", "index", "rebuild", "."]),
+    session,
+    fs,
+    io,
+  )
+  assert_eq(exit_code_of(idx), 0, msg=err.join(" | "))
+  let (before_outcome, before_out, before_err) = wmcp_serve(
+    default_mcp_config(),
+    wmcp_lines([wmcp_call("1", "search", "{\"query\":\"alpha\"}")]),
+    fs,
+    session,
+  )
+  assert_eq(exit_code_of(before_outcome), 0)
+  assert_eq(before_err.length(), 0)
+  let before = wmcp_parse(wmcp_tool_text(wmcp_parse(before_out[0])))
+  assert_eq(wmcp_str(before, "index_source"), "prebuilt")
+  assert_true(
+    wmcp_arr(before, "hit_details").length() >= 2,
+    msg="prebuilt index contains both alpha files: " + mcp_json_encode(before),
+  )
+  files.push((".moonwiki.toml", "[repository]\nexclude = [\"src/a.mbt\"]\n"))
+  let (after_outcome, after_out, after_err) = wmcp_serve(
+    default_mcp_config(),
+    wmcp_lines([wmcp_call("2", "search", "{\"query\":\"alpha\"}")]),
+    fs,
+    session,
+  )
+  assert_eq(exit_code_of(after_outcome), 0)
+  let after = wmcp_parse(wmcp_tool_text(wmcp_parse(after_out[0])))
+  assert_eq(
+    wmcp_str(after, "index_source"),
+    "memory",
+    msg="narrowing bypasses the stale prebuilt index: " + mcp_json_encode(after),
+  )
+  let after_hits = wmcp_arr(after, "hit_details")
+  assert_true(after_hits.length() >= 1, msg="visible README still hits")
+  for hit in after_hits {
+    assert_true(
+      wmcp_str(hit, "path") != "src/a.mbt",
+      msg="excluded source file is not returned",
+    )
+  }
+  assert_true(after_err.length() == 0, msg="narrowing is not a warning path")
+  let (fs2, files2, _dirs2) = fake_file_system()
+  let (io2, _out2, err2) = capturing_stdio()
+  let idx2 = run_rebuild_index_persist_fake(
+    wmcp_index_flags(["mw", "index", "rebuild", "."]),
+    session,
+    fs2,
+    io2,
+  )
+  assert_eq(exit_code_of(idx2), 0, msg=err2.join(" | "))
+  let manifest_path = ".moonwiki/index/manifest.json"
+  let mut patched = false
+  let mut i = 0
+  while i < files2.length() {
+    if files2[i].0 == manifest_path {
+      files2[i] = (
+        manifest_path,
+        files2[i].1.replace_all(
+          old="\"complete\":true",
+          new="\"complete\":false",
+        ),
+      )
+      patched = true
+    }
+    i = i + 1
+  }
+  assert_true(patched, msg="outer manifest exists")
+  let (partial_outcome, partial_out, _partial_err) = wmcp_serve(
+    default_mcp_config(),
+    wmcp_lines([wmcp_call("3", "search", "{\"query\":\"alpha\"}")]),
+    fs2,
+    session,
+  )
+  assert_eq(exit_code_of(partial_outcome), 0)
+  let partial = wmcp_parse(wmcp_tool_text(wmcp_parse(partial_out[0])))
+  assert_eq(wmcp_str(partial, "index_source"), "prebuilt")
+  assert_true(
+    wmcp_bool(partial, "partial"),
+    msg="complete=false marks MCP search partial: " + mcp_json_encode(partial),
+  )
+  let warnings = wmcp_arr(partial, "warnings")
+  let mut saw_partial_warning = false
+  for warning in warnings {
+    match warning {
+      JString(text) =>
+        if text.contains("search index is partial") {
+          saw_partial_warning = true
+        }
+      _ => ()
+    }
+  }
+  assert_true(saw_partial_warning, msg="partial warning present")
+  assert_eq(model.recorded_count(), 0, msg="search never calls the model")
+  let _ = (files, before_err)
   session.close()
 }

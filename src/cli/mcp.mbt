@@ -956,33 +956,39 @@ fn[G : @spi.GitAccess, M, E, FS : FileSystem] mcp_tool_search(
     }
     None => ()
   }
-  let policy = match build_repo_inventory_policy(fs, io) {
-    Ok(p) => p
+  let (policy, narrows) = match
+    build_repo_policy_and_narrows(fs, io, source=config.source) {
+    Ok(pair) => pair
     Err(c) => return ToolErr("search is unavailable: " + mcp_outcome_message(c))
   }
   let source = match source_of(Some(config.source), config.subdir) {
     Ok(s) => s
     Err(c) => return ToolErr("search is unavailable: " + mcp_outcome_message(c))
   }
-  let prebuilt = read_prebuilt_index_files(fs, config.index_dir)
+  let prebuilt_info = read_prebuilt_index_info(fs, config.index_dir, narrows)
   let opts = @session.SearchOptions::{
     run_id: "moonwiki-mcp-search",
     source,
     inventory_policy: policy,
     query: args.query,
     limit: args.limit,
-    prebuilt_index_files: Some(prebuilt),
+    prebuilt_index_files: if narrows {
+      None
+    } else {
+      Some(prebuilt_info.files)
+    },
   }
   match session.search(opts, make_control()) {
     Ok(report) => {
+      let (partial, warnings) = prebuilt_search_truth(report, prebuilt_info)
       let payload = json_object([
         ("query", json_string(report.query)),
         ("hits", report.hits.length().to_string()),
         ("hit_details", search_hit_details_json(report)),
         ("index_source", json_string(report.index_source)),
         ("index_chunk_count", report.index_chunk_count.to_string()),
-        ("partial", json_bool(report.partial)),
-        ("warnings", json_string_array(report.warnings)),
+        ("partial", json_bool(partial)),
+        ("warnings", json_string_array(warnings)),
       ])
       ToolOk(payload)
     }
@@ -1046,6 +1052,53 @@ fn mcp_path_rejection(path : String) -> String? {
     }
   }
   None
+}
+
+///|
+#cfg(platform="windows")
+fn mcp_path_compare_key(path : String) -> String {
+  let normalized = path.replace_all(old="\\", new="/").to_upper()
+  let mut end = normalized.length()
+  while end > 1 && normalized.at(end - 1) == '/' {
+    end = end - 1
+  }
+  normalized[:end].to_owned()
+}
+
+///|
+#cfg(not(platform="windows"))
+fn mcp_path_compare_key(path : String) -> String {
+  let normalized = path.replace_all(old="\\", new="/")
+  let mut end = normalized.length()
+  while end > 1 && normalized.at(end - 1) == '/' {
+    end = end - 1
+  }
+  normalized[:end].to_owned()
+}
+
+///|
+fn mcp_path_has_dot_segment(path : String) -> Bool {
+  for raw in path.split("/") {
+    let seg = raw.trim().to_owned()
+    if seg == "." || seg == ".." {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn mcp_path_within_root(candidate : String, root : String) -> Bool {
+  if mcp_path_has_dot_segment(candidate) ||
+    (root != "." && mcp_path_has_dot_segment(root)) {
+    return false
+  }
+  let c = mcp_path_compare_key(candidate)
+  let r = mcp_path_compare_key(root)
+  if r == "." || r.length() == 0 {
+    return !(c.has_prefix("/") || c == ".." || c.has_prefix("../"))
+  }
+  c == r || c.has_prefix(r + "/")
 }
 
 ///|
@@ -1219,9 +1272,35 @@ fn[FS : FileSystem] mcp_read_file_slice(
   fs_path : String,
   member_id : String?,
   fs : FS,
+  allowed_root : String,
 ) -> McpToolOutcome {
-  let content = match fs.read_file(fs_path) {
-    Ok(c) => c
+  let resolved = match fs.real_path(fs_path) {
+    Ok(value) => value
+    Err(NotFound) => return ToolErr("file not found: " + path)
+    Err(InvalidPath) => return ToolErr("access denied: invalid path: " + path)
+    Err(IoError) =>
+      return ToolErr("access denied: cannot resolve path safely: " + path)
+  }
+  let root_resolved = match fs.real_path(allowed_root) {
+    Ok(value) => value
+    Err(_) =>
+      return ToolErr(
+        "access denied: cannot resolve the allowed root for: " + path,
+      )
+  }
+  if !mcp_path_within_root(resolved, root_resolved) {
+    return ToolErr(
+      "access denied: path resolves outside the allowed wiki/source root: " +
+      path,
+    )
+  }
+  let content = match fs.read_file_limited(fs_path, MCP_READ_MAX_FILE_BYTES) {
+    Ok(limited) =>
+      if limited.truncated {
+        return ToolErr("file exceeds the 2 MiB read limit: " + path)
+      } else {
+        limited.text
+      }
     Err(NotFound) => return ToolErr("file not found: " + path)
     Err(InvalidPath) => return ToolErr("access denied: invalid path: " + path)
     Err(IoError) => return ToolErr("file is not readable: " + path)
@@ -1357,7 +1436,19 @@ fn[FS : FileSystem] mcp_tool_read(
             }
         }
       }
-      return mcp_read_file_slice(args, path, fs_path, Some(member_id), fs)
+      let allowed_root = if is_wiki {
+        member_root + "/" + m.out
+      } else {
+        member_root
+      }
+      return mcp_read_file_slice(
+        args,
+        path,
+        fs_path,
+        Some(member_id),
+        fs,
+        allowed_root,
+      )
     }
     None => ()
   }
@@ -1385,7 +1476,14 @@ fn[FS : FileSystem] mcp_tool_read(
         }
     }
   }
-  mcp_read_file_slice(args, path, fs_path, None, fs)
+  let allowed_root = if is_wiki {
+    config.out
+  } else if config.source.length() == 0 {
+    "."
+  } else {
+    config.source
+  }
+  mcp_read_file_slice(args, path, fs_path, None, fs, allowed_root)
 }
 
 ///|

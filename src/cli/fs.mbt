@@ -31,6 +31,22 @@ extern "c" fn mw_cli_fs_exists(path : Bytes, path_len : Int32) -> Int32 = "moonw
 extern "c" fn mw_cli_fs_mkdir_p(path : Bytes, path_len : Int32) -> Int32 = "moonwiki_cli_fs_mkdir_p"
 
 ///|
+#borrow(path)
+extern "c" fn mw_cli_fs_real_path(path : Bytes, path_len : Int32) -> Bytes = "moonwiki_cli_fs_real_path"
+
+///|
+#borrow(path)
+extern "c" fn mw_cli_fs_read_limited(
+  path : Bytes,
+  path_len : Int32,
+  max_bytes : Int32,
+) -> Bytes = "moonwiki_cli_fs_read_limited"
+
+///|
+#borrow(path)
+extern "c" fn mw_cli_fs_remove_dir(path : Bytes, path_len : Int32) -> Int32 = "moonwiki_cli_fs_remove_dir"
+
+///|
 fn i32_at(bytes : Bytes, offset : Int32) -> Int32 {
   let b0 = bytes[offset].to_int()
   let b1 = bytes[offset + 1].to_int()
@@ -117,8 +133,54 @@ fn decode_names_frame(frame : Bytes) -> Result[Array[String], FsError] {
 }
 
 ///|
+pub(all) struct LimitedText {
+  text : String
+  truncated : Bool
+  size : Int64
+}
+
+///|
+fn i64_at(bytes : Bytes, offset : Int32) -> Int64 {
+  let mut value : Int64 = 0L
+  let mut i = 7
+  while i >= 0 {
+    value = (value << 8) | bytes[offset + i].to_int().to_int64()
+    i = i - 1
+  }
+  value
+}
+
+///|
+fn decode_limited_frame(frame : Bytes) -> Result[LimitedText, FsError] {
+  if frame.length() < 8 {
+    return Err(IoError)
+  }
+  let status = i32_at(frame, 0)
+  let len = i32_at(frame, 4)
+  match status_to_error(status) {
+    Err(e) => Err(e)
+    Ok(_) => {
+      if len < 9 || 8 + len > frame.length() {
+        return Err(IoError)
+      }
+      let truncated = frame[8].to_int() != 0
+      let size = i64_at(frame, 9)
+      if truncated {
+        return Ok(LimitedText::{ text: "", truncated: true, size, })
+      }
+      let payload = frame.clamped_view(start=17, end=8 + len).to_owned()
+      match decode_text(payload) {
+        Ok(text) => Ok(LimitedText::{ text, truncated: false, size, })
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+///|
 pub(all) struct PublishRecoveryView {
   warnings : Array[String]
+  full_rebuild_required : String?
 }
 
 ///|
@@ -129,6 +191,9 @@ pub(all) struct PublishReceipt {
 ///|
 pub trait FileSystem {
   fn read_file(Self, String) -> Result[String, FsError]
+  fn read_file_limited(Self, String, Int32) -> Result[LimitedText, FsError]
+  fn real_path(Self, String) -> Result[String, FsError]
+  fn remove_dir(Self, String) -> Result[Unit, FsError]
   fn write_file(Self, String, String) -> Result[Unit, FsError]
   fn list_dir(Self, String) -> Result[Array[String], FsError]
   fn exists(Self, String) -> Bool
@@ -167,6 +232,39 @@ impl FileSystem for RealFileSystem with fn read_file(
   let b = @encoding/utf8.encode(path)
   let frame = mw_cli_fs_read_file(b, b.length())
   decode_text_frame(frame)
+}
+
+///|
+impl FileSystem for RealFileSystem with fn read_file_limited(
+  self : RealFileSystem,
+  path : String,
+  max_bytes : Int32,
+) -> Result[LimitedText, FsError] {
+  let _ = self
+  let b = @encoding/utf8.encode(path)
+  let frame = mw_cli_fs_read_limited(b, b.length(), max_bytes)
+  decode_limited_frame(frame)
+}
+
+///|
+impl FileSystem for RealFileSystem with fn real_path(
+  self : RealFileSystem,
+  path : String,
+) -> Result[String, FsError] {
+  let _ = self
+  let b = @encoding/utf8.encode(path)
+  let frame = mw_cli_fs_real_path(b, b.length())
+  decode_text_frame(frame)
+}
+
+///|
+impl FileSystem for RealFileSystem with fn remove_dir(
+  self : RealFileSystem,
+  path : String,
+) -> Result[Unit, FsError] {
+  let _ = self
+  let b = @encoding/utf8.encode(path)
+  status_to_error(mw_cli_fs_remove_dir(b, b.length()))
 }
 
 ///|
@@ -219,7 +317,11 @@ impl FileSystem for RealFileSystem with fn recover_publish(
 ) -> Result[PublishRecoveryView, @session.SessionError] {
   let _ = self
   match @session.recover_workspace(root) {
-    Ok(view) => Ok(PublishRecoveryView::{ warnings: view.warnings, })
+    Ok(view) =>
+      Ok(PublishRecoveryView::{
+        warnings: view.warnings,
+        full_rebuild_required: view.full_rebuild_reason(),
+      })
     Err(e) => Err(e)
   }
 }
@@ -340,6 +442,82 @@ impl FileSystem for FakeFileSystem with fn read_file(
 }
 
 ///|
+impl FileSystem for FakeFileSystem with fn read_file_limited(
+  self : FakeFileSystem,
+  path : String,
+  max_bytes : Int32,
+) -> Result[LimitedText, FsError] {
+  let content = match FileSystem::read_file(self, path) {
+    Ok(c) => c
+    Err(e) => return Err(e)
+  }
+  let bytes = @encoding/utf8.encode(content)
+  let size = bytes.length().to_int64()
+  if bytes.length() > max_bytes {
+    Ok(LimitedText::{ text: "", truncated: true, size, })
+  } else {
+    Ok(LimitedText::{ text: content, truncated: false, size, })
+  }
+}
+
+///|
+impl FileSystem for FakeFileSystem with fn real_path(
+  self : FakeFileSystem,
+  path : String,
+) -> Result[String, FsError] {
+  let _ = self
+  let normalized = path.replace_all(old="\\", new="/")
+  let absolute = normalized.has_prefix("/")
+  let stack : Array[String] = []
+  for raw in normalized.split("/") {
+    let seg = raw.trim().to_owned()
+    if seg.length() == 0 || seg == "." {
+      continue
+    }
+    if seg == ".." {
+      if stack.length() > 0 && stack[stack.length() - 1] != ".." {
+        let _ = stack.pop()
+      } else if !absolute {
+        stack.push("..")
+      }
+    } else {
+      stack.push(seg)
+    }
+  }
+  let mut out = if absolute { "/" } else { "" }
+  let mut i = 0
+  while i < stack.length() {
+    if i > 0 {
+      out = out + "/"
+    }
+    out = out + stack[i]
+    i = i + 1
+  }
+  if out.length() == 0 {
+    out = "."
+  }
+  Ok(out)
+}
+
+///|
+impl FileSystem for FakeFileSystem with fn remove_dir(
+  self : FakeFileSystem,
+  path : String,
+) -> Result[Unit, FsError] {
+  let kept : Array[String] = []
+  for d in self.dirs {
+    if d != path {
+      kept.push(d)
+    }
+  }
+  self.dirs.clear()
+  for d in kept {
+    self.dirs.push(d)
+  }
+  Ok(())
+}
+
+///|
 impl FileSystem for FakeFileSystem with fn write_file(
   self : FakeFileSystem,
   path : String,
@@ -424,7 +602,7 @@ impl FileSystem for FakeFileSystem with fn recover_publish(
 ) -> Result[PublishRecoveryView, @session.SessionError] {
   let _ = self
   let _ = root
-  Ok(PublishRecoveryView::{ warnings: [], })
+  Ok(PublishRecoveryView::{ warnings: [], full_rebuild_required: None, })
 }
 
 ///|

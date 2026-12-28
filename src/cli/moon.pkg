@@ -5,6 +5,12 @@ import {
   "moonbitlang/core/encoding/utf8" @encoding/utf8,
 }
 
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+} for "wbtest"
+
 options(
   "native-stub": [ "stub.c" ],
 )

@@ -149,7 +149,7 @@ fn ed_json_escape(s : String) -> String {
       out = out + "\\u00"
       let hi = code / 16
       let lo = code % 16
-      out = out + hex[hi:hi + 1].to_owned() + hex[lo:lo + 1].to_owned()
+      out = out + hex[hi:hi + 1].to_owned() + hex[lo:lo + 1].to_owned() // allow-code-unit-slice: ASCII hex table
     } else {
       out = out + c.to_string()
     }

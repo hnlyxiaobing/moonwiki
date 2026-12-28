@@ -701,6 +701,7 @@ async fn main {
   let opts : Map[String, String] = Map([])
   let notes : Array[String] = []
   let positional : Array[String] = []
+  let mut allow_incomplete = false
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -710,6 +711,9 @@ async fn main {
       }
       notes.push(args[i + 1])
       i += 2
+    } else if a == "--allow-incomplete" {
+      allow_incomplete = true
+      i += 1
     } else if a.has_prefix("--") {
       if i + 1 >= args.length() {
         fail("missing value for " + a)
@@ -775,6 +779,29 @@ async fn main {
   let citation_min_ratio = jint(state_policy, "min_source_citation_ratio_bps")
   let output_dir_depth = jint(state_policy, "output_dir_depth")
   let ev = load_events(run_dir)
+  let missing_fields : Array[String] = []
+  if !@fs.exists(run_dir + "/run.stdout.ndjson") {
+    missing_fields.push("run.stdout.ndjson")
+  } else {
+    match ev.exit_status {
+      None => missing_fields.push("run_finished exit_status")
+      Some(_) => ()
+    }
+  }
+  if missing_fields.length() > 0 {
+    let detail = missing_fields.join(", ")
+    if !allow_incomplete {
+      fail(
+        "incomplete model run record: missing " +
+        detail +
+        " under " +
+        run_dir +
+        "; keep run.stdout.ndjson and rerun, or pass --allow-incomplete to record null fields explicitly",
+      )
+    } else {
+      notes.push("incomplete record allowed: missing " + detail)
+    }
+  }
   let validation_cli = validation_logs_json(run_dir)
   let now_ms = match parse_i64_opt(option_opt(opts, "--recorded-at-unix-ms")) {
     Some(v) => v

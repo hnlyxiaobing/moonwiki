@@ -1,7 +1,7 @@
 ///|
 fn hex_digit(value : Int32) -> String {
   let digits = "0123456789abcdef"
-  digits[value:value + 1].to_owned()
+  digits[value:value + 1].to_owned() // allow-code-unit-slice: ASCII hex table
 }
 
 ///|

@@ -1,0 +1,869 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/utf8" @encoding/utf8,
+  "moonbitlang/core/string",
+}
+----
+
+///|
+fn digits_after(text : String, start : Int) -> (Int, Int) {
+  let mut i = start
+  let mut value = 0
+  let mut count = 0
+  while i < text.length() {
+    let c = text.at(i)
+    if c >= '0' && c <= '9' {
+      value = value * 10 + (c.to_int() - '0'.to_int())
+      count += 1
+      i += 1
+    } else {
+      break
+    }
+  }
+  (value, count)
+}
+
+///|
+fn extract_version_after(text : String, marker : String) -> String? {
+  match text.find(marker) {
+    None => None
+    Some(pos) => {
+      let rest = text[pos + marker.length():].to_owned()
+      let mut i = 0
+      while i < rest.length() && rest.at(i) != 'v' {
+        i += 1
+      }
+      if i >= rest.length() {
+        return None
+      }
+      let start = i
+      i += 1
+      while i < rest.length() {
+        let c = rest.at(i)
+        if (c >= '0' && c <= '9') || c == '.' {
+          i += 1
+        } else {
+          break
+        }
+      }
+      let value = rest[start:i].to_owned()
+      if value.length() >= 3 {
+        Some(value)
+      } else {
+        None
+      }
+    }
+  }
+}
+
+///|
+fn extract_doc_version(text : String) -> String? {
+  for line in text.split("\n") {
+    let l = line.to_owned()
+    if l.contains("| 文档版本 |") {
+      return extract_version_after(l, "| 文档版本 |")
+    }
+  }
+  None
+}
+
+///|
+fn parse_adr_ids(decisions : String) -> Array[Int] {
+  let ids : Array[Int] = []
+  for line in decisions.split("\n") {
+    let l = line.trim().to_owned()
+    if l.has_prefix("- ") && l.length() >= 5 {
+      let (value, count) = digits_after(l, 2)
+      if count == 3 && l.at(5) == ' ' {
+        ids.push(value)
+      }
+    }
+  }
+  ids
+}
+
+///|
+fn skip_adr_prefix(text : String, start : Int) -> Int {
+  if start + 4 <= text.length() &&
+    text[start:start + 4].to_owned() == "ADR-" {
+    start + 4
+  } else {
+    start
+  }
+}
+
+///|
+fn extract_adr_header_max(decisions : String) -> Int? {
+  let marker = "ADR-001～"
+  match decisions.find(marker) {
+    None => None
+    Some(pos) => {
+      let start = skip_adr_prefix(decisions, pos + marker.length())
+      let (value, count) = digits_after(decisions, start)
+      if count > 0 {
+        Some(value)
+      } else {
+        None
+      }
+    }
+  }
+}
+
+///|
+fn pad3(n : Int) -> String {
+  if n < 10 {
+    "00" + n.to_string()
+  } else if n < 100 {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn adr_sequence_errors(decisions : String, label : String) -> Array[String] {
+  let errors : Array[String] = []
+  let ids = parse_adr_ids(decisions)
+  let max_id = match extract_adr_header_max(decisions) {
+    Some(v) => v
+    None => {
+      errors.push(label + ": cannot parse ADR header max")
+      return errors
+    }
+  }
+  if ids.length() != max_id {
+    errors.push(
+      label +
+      ": header says ADR-001～" +
+      pad3(max_id) +
+      " but found " +
+      ids.length().to_string() +
+      " ADR entries",
+    )
+  }
+  for i in 0..<ids.length() {
+    let expected = i + 1
+    if ids[i] != expected {
+      errors.push(
+        label +
+        ": ADR entry #" +
+        expected.to_string() +
+        " is numbered " +
+        ids[i].to_string() +
+        " (expected sequential ids)",
+      )
+      break
+    }
+  }
+  if ids.length() > 0 && ids[ids.length() - 1] != max_id {
+    errors.push(
+      label +
+      ": last ADR entry " +
+      ids[ids.length() - 1].to_string() +
+      " does not match header max " +
+      max_id.to_string(),
+    )
+  }
+  errors
+}
+
+///|
+fn adr_ref_errors(text : String, expected_max : Int, label : String) -> Array[String] {
+  let errors : Array[String] = []
+  let marker = "ADR-001～"
+  let mut offset = 0
+  while offset < text.length() {
+    match text[offset:].find(marker) {
+      None => break
+      Some(k) => {
+        let start = skip_adr_prefix(text, offset + k + marker.length())
+        let (value, count) = digits_after(text, start)
+        if count == 0 {
+          errors.push(label + ": unreadable ADR range near ADR-001～")
+          offset = start
+        } else {
+          if value != expected_max {
+            errors.push(
+              label +
+              ": references ADR-001～" +
+              pad3(value) +
+              " but decisions.md ends at ADR-" +
+              pad3(expected_max),
+            )
+          }
+          offset = start + count
+        }
+      }
+    }
+  }
+  errors
+}
+
+///|
+fn count_lines(text : String) -> Int {
+  let parts = text.split("\n").collect()
+  if text.has_suffix("\n") {
+    parts.length() - 1
+  } else {
+    parts.length()
+  }
+}
+
+///|
+fn fixture_checksum(text : String) -> String {
+  let mut h : Int64 = 0L
+  for c in text {
+    h = (h * 131L + (c.to_int() + 128).to_int64()) % 1000000007L
+  }
+  h.to_string()
+}
+
+///|
+fn strip_frontmatter(markdown : String) -> String {
+  if !markdown.has_prefix("---\n") {
+    return markdown
+  }
+  let rest = markdown[4:].to_owned()
+  match rest.find("\n---\n") {
+    Some(pos) => rest[pos + 5:].to_owned()
+    None => rest
+  }
+}
+
+///|
+fn is_ident_char(c : UInt16) -> Bool {
+  (c >= 'a' && c <= 'z') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= '0' && c <= '9') ||
+  c == '_'
+}
+
+///|
+/// Detects `x[i:i+1]`-style UTF-16 code-unit slices that silently drop non-BMP
+/// characters when iterated by code unit.
+fn has_code_unit_slice(s : String) -> Bool {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    if s.at(i) == '[' {
+      let mut j = i + 1
+      while j < n && s.at(j) == ' ' {
+        j += 1
+      }
+      let left_start = j
+      while j < n && is_ident_char(s.at(j)) {
+        j += 1
+      }
+      let left_end = j
+      while j < n && s.at(j) == ' ' {
+        j += 1
+      }
+      if left_end > left_start && j < n && s.at(j) == ':' {
+        j += 1
+        while j < n && s.at(j) == ' ' {
+          j += 1
+        }
+        let right_start = j
+        while j < n && is_ident_char(s.at(j)) {
+          j += 1
+        }
+        let right_end = j
+        let mut same = right_end > right_start &&
+          right_end - right_start == left_end - left_start
+        if same {
+          let mut k = 0
+          while k < left_end - left_start {
+            if s.at(left_start + k) != s.at(right_start + k) {
+              same = false
+              break
+            }
+            k += 1
+          }
+        }
+        if same {
+          while j < n && s.at(j) == ' ' {
+            j += 1
+          }
+          if j < n && s.at(j) == '+' {
+            j += 1
+            while j < n && s.at(j) == ' ' {
+              j += 1
+            }
+            if j < n && s.at(j) == '1' {
+              j += 1
+              while j < n && s.at(j) == ' ' {
+                j += 1
+              }
+              if j < n && s.at(j) == ']' {
+                return true
+              }
+            }
+          }
+        }
+      }
+    }
+    i += 1
+  }
+  false
+}
+
+///|
+fn code_part_of_line(line : String) -> String {
+  let trimmed = line.trim().to_owned()
+  if trimmed.has_prefix("//") {
+    return ""
+  }
+  match trimmed.find("//") {
+    Some(pos) => trimmed[:pos].to_owned()
+    None => trimmed
+  }
+}
+
+///|
+fn find_in_text_from(text : String, marker : String, from : Int) -> Int? {
+  if from >= text.length() {
+    return None
+  }
+  match text[from:].find(marker) {
+    Some(k) => Some(from + k)
+    None => None
+  }
+}
+
+///|
+/// Checks every `path:Lstart-Lend` and `path#Lstart-Lend` marker for a fixture
+/// file against its actual line count.
+fn anchor_errors(
+  text : String,
+  rel : String,
+  max_lines : Int,
+  label : String,
+) -> Array[String] {
+  let errors : Array[String] = []
+  for marker in [rel + ":L", rel + "#L"] {
+    let mut from = 0
+    while true {
+      match find_in_text_from(text, marker, from) {
+        None => break
+        Some(pos) => {
+          let start_pos = pos + marker.length()
+          let (start_line, count) = digits_after(text, start_pos)
+          let mut cursor = start_pos + count
+          if count == 0 {
+            errors.push(label + ": malformed line marker " + marker)
+            from = start_pos
+          } else {
+            let mut end_line = start_line
+            if cursor + 1 < text.length() &&
+              text.at(cursor) == '-' &&
+              text.at(cursor + 1) == 'L' {
+              let (end_value, end_count) = digits_after(text, cursor + 2)
+              if end_count > 0 {
+                end_line = end_value
+                cursor = cursor + 2 + end_count
+              }
+            }
+            if start_line < 1 || end_line < start_line || end_line > max_lines {
+              errors.push(
+                label +
+                ": " +
+                rel +
+                " anchor L" +
+                start_line.to_string() +
+                "-L" +
+                end_line.to_string() +
+                " exceeds file lines " +
+                max_lines.to_string(),
+              )
+            }
+            from = cursor
+          }
+        }
+      }
+    }
+  }
+  errors
+}
+
+///|
+async fn collect_files(base : String, dir : String, rel : String, suffix : String) -> Array[String] {
+  let out : Array[String] = []
+  let root_dir = if dir.is_empty() { base } else { base + "/" + dir }
+  for name in @fs.readdir(root_dir, sort=true) {
+    if name == "_build" || name.has_prefix(".") {
+      continue
+    }
+    let path = root_dir + "/" + name
+    let r = if rel.is_empty() { name } else { rel + "/" + name }
+    match @fs.kind(path, follow_symlink=false) {
+      Directory => {
+        let sub = collect_files(base, if dir.is_empty() { name } else { dir + "/" + name }, r, suffix)
+        for s in sub { out.push(s) }
+      }
+      Regular if suffix.is_empty() || name.has_suffix(suffix) => out.push(r)
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+async fn read_if_exists(path : String) -> String? {
+  if @fs.exists(path) {
+    Some(@fs.read_text(path))
+  } else {
+    None
+  }
+}
+
+///|
+async fn check_docs_sync(root : String) -> Array[String] {
+  let errors : Array[String] = []
+  let decisions = match read_if_exists(root + "/docs/decisions.md") {
+    Some(text) => text
+    None => {
+      errors.push("docs/decisions.md is missing")
+      return errors
+    }
+  }
+  for e in adr_sequence_errors(decisions, "docs/decisions.md") {
+    errors.push(e)
+  }
+  let max_adr = match extract_adr_header_max(decisions) {
+    Some(v) => v
+    None => 0
+  }
+  if max_adr > 0 {
+    for rel in [
+      "AGENTS.md", "README.md", "docs/README.md", "docs/project-status.md",
+      "docs/product-spec.md",
+    ] {
+      match read_if_exists(root + "/" + rel) {
+        Some(text) =>
+          for e in adr_ref_errors(text, max_adr, rel) { errors.push(e) }
+        None => ()
+      }
+    }
+  }
+  let product = match read_if_exists(root + "/docs/product-spec.md") {
+    Some(text) => text
+    None => {
+      errors.push("docs/product-spec.md is missing")
+      return errors
+    }
+  }
+  let system = match read_if_exists(root + "/docs/system-architecture.md") {
+    Some(text) => text
+    None => {
+      errors.push("docs/system-architecture.md is missing")
+      return errors
+    }
+  }
+  let p_ver = match extract_doc_version(product) {
+    Some(v) => v
+    None => {
+      errors.push("docs/product-spec.md: cannot parse 文档版本")
+      ""
+    }
+  }
+  let s_ver = match extract_doc_version(system) {
+    Some(v) => v
+    None => {
+      errors.push("docs/system-architecture.md: cannot parse 文档版本")
+      ""
+    }
+  }
+  if p_ver.length() > 0 {
+    if !system.contains("product-spec.md](product-spec.md) " + p_ver) {
+      errors.push(
+        "docs/system-architecture.md: missing product-spec baseline " + p_ver,
+      )
+    }
+    for rel in ["AGENTS.md", "docs/README.md", "docs/project-status.md"] {
+      match read_if_exists(root + "/" + rel) {
+        Some(text) =>
+          if !text.contains("product-spec " + p_ver) &&
+            !text.contains("受控基线 " + p_ver) {
+            errors.push(rel + ": missing product-spec baseline " + p_ver)
+          }
+        None => ()
+      }
+    }
+  }
+  if s_ver.length() > 0 {
+    if !product.contains("system-architecture.md) " + s_ver) {
+      errors.push(
+        "docs/product-spec.md: missing system-architecture baseline " + s_ver,
+      )
+    }
+    for rel in ["AGENTS.md", "docs/README.md", "docs/project-status.md"] {
+      match read_if_exists(root + "/" + rel) {
+        Some(text) =>
+          if !text.contains("system-architecture " + s_ver) &&
+            !text.contains("受控基线 " + s_ver) {
+            errors.push(
+              rel + ": missing system-architecture baseline " + s_ver,
+            )
+          }
+        None => ()
+      }
+    }
+  }
+  // Volatile gate numbers have a single source: docs/project-status.md.
+  for rel in ["AGENTS.md", "README.md"] {
+    match read_if_exists(root + "/" + rel) {
+      Some(text) =>
+        for forbidden in ["passed/0 failed", "2,377", "2377", "26 packages", "34/34"] {
+          if text.contains(forbidden) {
+            errors.push(
+              rel +
+              ": volatile status number duplicated (" +
+              forbidden +
+              "); keep it in docs/project-status.md only",
+            )
+          }
+        }
+      None => ()
+    }
+  }
+  errors
+}
+
+///|
+async fn check_citation_fixture(root : String) -> Array[String] {
+  let errors : Array[String] = []
+  let base = root + "/scripts/testdata/citation_acceptance"
+  let ledger = match read_if_exists(base + "/repo/src/ledger.mbt") {
+    Some(text) => text
+    None => {
+      errors.push("citation fixture: repo/src/ledger.mbt is missing")
+      return errors
+    }
+  }
+  let ledger_lines = count_lines(ledger)
+  if ledger_lines != 18 {
+    errors.push(
+      "citation fixture: repo/src/ledger.mbt must stay 18 lines, got " +
+      ledger_lines.to_string() +
+      " (comment removal or blank lines shift the L12-L18 evidence span)",
+    )
+  } else {
+    let lines = ledger.split("\n").collect()
+    for i in 0..<11 {
+      if !lines[i].to_owned().trim().has_prefix("//") {
+        errors.push(
+          "citation fixture: repo/src/ledger.mbt line " +
+          (i + 1).to_string() +
+          " must be a comment to preserve the L1-L11 chunk boundary",
+        )
+        break
+      }
+    }
+    if !lines[11].to_owned().has_prefix("pub fn add") {
+      errors.push("citation fixture: repo/src/ledger.mbt line 12 must start pub fn add")
+    }
+    if lines.length() > 15 && !lines[15].to_owned().has_prefix("pub fn double") {
+      errors.push("citation fixture: repo/src/ledger.mbt line 16 must start pub fn double")
+    }
+  }
+  let expected = match read_if_exists(base + "/expected/overview.md") {
+    Some(text) => text
+    None => {
+      errors.push("citation fixture: expected/overview.md is missing")
+      ""
+    }
+  }
+  let replay = match read_if_exists(base + "/replay/overview.json") {
+    Some(text) => text
+    None => {
+      errors.push("citation fixture: replay/overview.json is missing")
+      ""
+    }
+  }
+  if expected.length() > 0 {
+    let lines = count_lines(expected)
+    let bytes = @encoding/utf8.encode(expected).length()
+    let sum = fixture_checksum(expected)
+    let body = fixture_checksum(strip_frontmatter(expected))
+    if lines != 96 {
+      errors.push(
+        "citation fixture: expected/overview.md must be 96 lines, got " +
+        lines.to_string(),
+      )
+    }
+    if bytes != 6252 {
+      errors.push(
+        "citation fixture: expected/overview.md must be 6252 bytes, got " +
+        bytes.to_string(),
+      )
+    }
+    if sum != "539023231" || body != "716832083" {
+      errors.push(
+        "citation fixture: expected/overview.md checksum drifted (got " +
+        sum +
+        "/" +
+        body +
+        ", want 539023231/716832083); regenerate expected page and update mirrors",
+      )
+    }
+    for rel in ["README.md", "EXPECTED.md"] {
+      match read_if_exists(base + "/" + rel) {
+        Some(doc) => {
+          if !doc.contains("539023231") || !doc.contains("716832083") {
+            errors.push(rel + ": documented fixture checksums are stale")
+          }
+          if !doc.contains("96 行/6,252 字节") {
+            errors.push(rel + ": documented fixture line/byte size is stale")
+          }
+        }
+        None => errors.push(rel + " is missing")
+      }
+    }
+    for rel in [
+      "src/cli/citation_acceptance_test.mbt",
+      "src/app/usecases/citation_acceptance_test.mbt",
+    ] {
+      match read_if_exists(root + "/" + rel) {
+        Some(test_src) => {
+          if !test_src.contains("716832083") {
+            errors.push(rel + ": expected body checksum mirror is stale")
+          }
+        }
+        None => errors.push(rel + " is missing")
+      }
+    }
+    match read_if_exists(root + "/src/cli/citation_acceptance_test.mbt") {
+      Some(test_src) =>
+        if !test_src.contains("539023231") {
+          errors.push(
+            "src/cli/citation_acceptance_test.mbt: expected full checksum mirror is stale",
+          )
+        }
+      None => ()
+    }
+  }
+  let fixture_files = collect_files(base + "/repo", "", "", "")
+  let line_counts : Map[String, Int] = Map([])
+  for rel in fixture_files {
+    let text = @fs.read_text(base + "/repo/" + rel)
+    line_counts[rel] = count_lines(text)
+  }
+  for text_entry in [("expected/overview.md", expected), ("replay/overview.json", replay)] {
+    let (label, text) = text_entry
+    if text.length() == 0 {
+      continue
+    }
+    for rel in fixture_files {
+      if rel.has_suffix(".mbt") || rel == "README.md" || rel == "moon.mod" {
+        let max_lines = match line_counts.get(rel) {
+          Some(n) => n
+          None => 0
+        }
+        let seen_messages : Map[String, Bool] = Map([])
+        for e in anchor_errors(text, rel, max_lines, label) {
+          if !seen_messages.contains(e) {
+            seen_messages[e] = true
+            errors.push("citation fixture: " + e)
+          }
+        }
+      }
+    }
+  }
+  errors
+}
+
+///|
+async fn check_qrels_hygiene(root : String) -> Array[String] {
+  let errors : Array[String] = []
+  let config = match read_if_exists(root + "/.moonwiki.toml") {
+    Some(text) => text
+    None => {
+      errors.push(".moonwiki.toml is missing")
+      return errors
+    }
+  }
+  if !config.contains("benchmarks/bm25_qrels") {
+    errors.push(
+      ".moonwiki.toml must exclude benchmarks/bm25_qrels* so eval fixtures cannot self-match in the product index",
+    )
+  }
+  for rel in [
+    "benchmarks/bm25_qrels.json",
+    "benchmarks/bm25_qrels_paraphrase_holdout.json",
+  ] {
+    match read_if_exists(root + "/" + rel) {
+      Some(text) =>
+        if !text.contains("\"schema_version\"") || !text.contains("\"queries\"") {
+          errors.push(rel + ": qrels fixture is malformed or empty")
+        }
+      None => errors.push(rel + " is missing")
+    }
+  }
+  errors
+}
+
+///|
+async fn check_unicode_slices(root : String) -> Array[String] {
+  let errors : Array[String] = []
+  let files = collect_files(root + "/src", "", "", ".mbt")
+  for rel in files {
+    if rel.has_suffix("_test.mbt") || rel.has_suffix("_wbtest.mbt") {
+      continue
+    }
+    let text = @fs.read_text(root + "/src/" + rel)
+    let mut line_no = 0
+    for raw in text.split("\n") {
+      line_no += 1
+      let raw_line = raw.to_owned()
+      if raw_line.contains("allow-code-unit-slice") {
+        continue
+      }
+      let code = code_part_of_line(raw_line)
+      if has_code_unit_slice(code) {
+        errors.push(
+          "src/" +
+          rel +
+          ":" +
+          line_no.to_string() +
+          ": UTF-16 code-unit slice with +1 can drop non-BMP characters; iterate scalar Chars or slice at ASCII boundaries",
+        )
+      }
+    }
+  }
+  errors
+}
+
+///|
+fn print_result(name : String, errors : Array[String]) -> Unit {
+  if errors.is_empty() {
+    println("[PASS] " + name)
+  } else {
+    println("[FAIL] " + name)
+    for e in errors {
+      println("  " + e)
+    }
+  }
+}
+
+///|
+fn self_test() -> Bool {
+  let mut ok = true
+  if !adr_sequence_errors(
+    "# MoonWiki 决策索引（ADR-001～003）\n\n- 001 a\n- 002 b\n- 003 c\n",
+    "fixture",
+  ).is_empty() {
+    println("[FAIL] self-test: valid ADR sequence rejected")
+    ok = false
+  }
+  if adr_sequence_errors(
+    "# MoonWiki 决策索引（ADR-001～004）\n\n- 001 a\n- 002 b\n- 003 c\n",
+    "fixture",
+  ).is_empty() {
+    println("[FAIL] self-test: ADR count mismatch accepted")
+    ok = false
+  }
+  if adr_sequence_errors(
+    "# MoonWiki 决策索引（ADR-001～003）\n\n- 001 a\n- 003 c\n",
+    "fixture",
+  ).is_empty() {
+    println("[FAIL] self-test: ADR gap accepted")
+    ok = false
+  }
+  if !has_code_unit_slice("let x = raw[i:i+1]") ||
+    !has_code_unit_slice("let y = text[i : i + 1]") {
+    println("[FAIL] self-test: code-unit slice not detected")
+    ok = false
+  }
+  if has_code_unit_slice("let z = raw[i:i+10]") ||
+    has_code_unit_slice("let ok = arr[a:b]") {
+    println("[FAIL] self-test: false positive in code-unit slice lint")
+    ok = false
+  }
+  if !code_part_of_line("  // raw[i:i+1] is bad").is_empty() {
+    println("[FAIL] self-test: comment stripping")
+    ok = false
+  }
+  if !code_part_of_line("let x = 1 // raw[i:i+1]").contains("let x = 1") {
+    println("[FAIL] self-test: inline comment stripping")
+    ok = false
+  }
+  let sample = "see src/a.mbt:L1-L3 and src/a.mbt#L2-L2"
+  if !anchor_errors(sample, "src/a.mbt", 3, "fixture").is_empty() {
+    println("[FAIL] self-test: valid line anchors rejected")
+    ok = false
+  }
+  let bad = "see src/a.mbt:L2-L9"
+  if anchor_errors(bad, "src/a.mbt", 3, "fixture").is_empty() {
+    println("[FAIL] self-test: out-of-range anchor accepted")
+    ok = false
+  }
+  if extract_version_after("| 文档版本 | v1.34（受控基线） |", "| 文档版本 |") !=
+    Some("v1.34") {
+    println("[FAIL] self-test: doc version extraction")
+    ok = false
+  }
+  if extract_version_after(
+    "见 [product-spec.md](product-spec.md) v2.34",
+    "product-spec.md](product-spec.md) ",
+  ) != Some("v2.34") {
+    println("[FAIL] self-test: reference version extraction")
+    ok = false
+  }
+  if adr_ref_errors("ADR-001～003 and ADR-001～002", 3, "fixture").is_empty() {
+    println("[FAIL] self-test: stale ADR ref accepted")
+    ok = false
+  }
+  ok
+}
+
+///|
+async fn main {
+  let args = @env.args()
+  let mut root = "."
+  let mut self_test_mode = false
+  let mut i = 1
+  while i < args.length() {
+    let a = args[i]
+    if a == "--root" && i + 1 < args.length() {
+      root = args[i + 1]
+      i += 2
+    } else if a == "--self-test" {
+      self_test_mode = true
+      i += 1
+    } else {
+      println("unknown or incomplete argument: " + a)
+      @env.exit(2)
+    }
+  }
+  if self_test_mode {
+    if self_test() {
+      println("[PASS] check_assets self-test")
+      @env.exit(0)
+    } else {
+      println("[FAIL] check_assets self-test")
+      @env.exit(1)
+    }
+    return
+  }
+  let mut failed = false
+  let doc_errors = check_docs_sync(root)
+  print_result("docs sync", doc_errors)
+  if doc_errors.length() > 0 { failed = true }
+  let fixture_errors = check_citation_fixture(root)
+  print_result("citation fixture", fixture_errors)
+  if fixture_errors.length() > 0 { failed = true }
+  let qrels_errors = check_qrels_hygiene(root)
+  print_result("qrels hygiene", qrels_errors)
+  if qrels_errors.length() > 0 { failed = true }
+  let slice_errors = check_unicode_slices(root)
+  print_result("unicode slice lint", slice_errors)
+  if slice_errors.length() > 0 { failed = true }
+  if failed {
+    println("[FAIL] asset checks")
+    @env.exit(1)
+  } else {
+    println("[PASS] asset checks")
+  }
+}

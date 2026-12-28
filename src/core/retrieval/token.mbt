@@ -180,7 +180,7 @@ fn emit_cjk_segment(
   let n = segment.length()
   let mut i = 0
   while i < n {
-    let single = String::from_array(segment[i:i + 1])
+    let single = String::from_array(segment[i:i + 1]) // allow-code-unit-slice: ArrayView[Char] scalar slice
     match accept_token(single, policy) {
       Some(token) => out.push(token)
       None => ()

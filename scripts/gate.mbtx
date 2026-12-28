@@ -214,21 +214,29 @@ async fn check_coverage(root : String, max_uncovered : Int) -> Bool {
   true
 }
 
-async fn note_dirty_tree(root : String) -> Unit {
+async fn note_dirty_tree(root : String) -> Bool {
   let result = try {
     @process.run("git", ["status", "--porcelain"], stdout=Collect, stderr=Collect, cwd=root)
   } catch {
-    _ => return
+    _ => return false
   }
   let stdout = try {
     result.stdout_text()
   } catch {
-    _ => return
+    _ => return false
   }
   if stdout.trim().to_owned().length() > 0 {
     println("[WARN] working tree is not clean; commit before shipping")
     print_tail("git status --porcelain", stdout)
+    true
+  } else {
+    false
   }
+}
+
+///|
+fn dirty_tree_gate_ok(quick : Bool, dirty : Bool, allow_dirty : Bool) -> Bool {
+  !dirty || quick || allow_dirty
 }
 
 struct StepResult {
@@ -629,6 +637,13 @@ fn gate_self_test() -> Bool {
     println("[FAIL] gate self-test: format_ms")
     ok = false
   }
+  if dirty_tree_gate_ok(false, true, false) ||
+    !dirty_tree_gate_ok(false, true, true) ||
+    !dirty_tree_gate_ok(true, true, false) ||
+    !dirty_tree_gate_ok(false, false, false) {
+    println("[FAIL] gate self-test: dirty tree policy")
+    ok = false
+  }
   ok
 }
 
@@ -638,6 +653,7 @@ async fn main {
   let mut coverage_max = 0
   let mut json = false
   let mut quick = false
+  let mut allow_dirty = false
   let mut self_test = false
   let mut i = 1
   while i < args.length() {
@@ -657,6 +673,9 @@ async fn main {
       i = i + 1
     } else if a == "--quick" {
       quick = true
+      i = i + 1
+    } else if a == "--allow-dirty" {
+      allow_dirty = true
       i = i + 1
     } else if a == "--self-test" {
       self_test = true
@@ -682,7 +701,13 @@ async fn main {
     @env.exit(2)
   }
   let run_started_ms = @async.now()
-  note_dirty_tree(root) |> ignore
+  let dirty = note_dirty_tree(root)
+  if !dirty_tree_gate_ok(quick, dirty, allow_dirty) {
+    println(
+      "[FAIL] working tree is not clean; commit/stash changes first or pass --allow-dirty explicitly",
+    )
+    @env.exit(1)
+  }
   let steps : Array[StepResult] = []
   let mut failed = false
   if !failed {
@@ -712,6 +737,34 @@ async fn main {
         ok: ok,
         duration_ms: elapsed_ms,
       },
+    )
+    failed = !ok
+  }
+  if !failed {
+    let (ok, elapsed_ms) = run_step(
+      root,
+      "asset checks self-test",
+      "moon",
+      ["run", "scripts/check_assets.mbtx", "--self-test"],
+    )
+    steps.push(
+      StepResult::{
+        name: "asset checks self-test",
+        ok: ok,
+        duration_ms: elapsed_ms,
+      },
+    )
+    failed = !ok
+  }
+  if !failed {
+    let (ok, elapsed_ms) = run_step(
+      root,
+      "asset checks",
+      "moon",
+      ["run", "scripts/check_assets.mbtx", "--root", "."],
+    )
+    steps.push(
+      StepResult::{ name: "asset checks", ok: ok, duration_ms: elapsed_ms },
     )
     failed = !ok
   }

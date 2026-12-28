@@ -86,7 +86,7 @@ node packaging/package_vsix.js --self-test     # 离线 VSIX 打包自测
 node packaging/package_vsix.js                 # 生成 packaging/dist/moonwiki-<ver>.vsix
 ```
 
-- 完整门禁含 `moon test` 全仓 2,377 项、依赖方向审计（26 packages / 0 violations）、L4 离线基准；示例见 [examples/quickstart](examples/quickstart/README.md)。
+- 完整门禁含 `moon test` 全仓测试、依赖方向审计、L4 离线基准；当前通过状态与测试计数只维护在 [docs/project-status.md](docs/project-status.md)，示例见 [examples/quickstart](examples/quickstart/README.md)。
 
 - 日常先读 [AGENTS.md](AGENTS.md)（唯一必读入口）；最小范围改动+回归测试；命令/坑位见 [docs/development-guide.md](docs/development-guide.md)。
 - Windows 全仓测试/门禁前设独立外部 TEMP（勿放 `_build`），不并发运行 `moon`；`moon fmt --check` 必须项目级不带路径。

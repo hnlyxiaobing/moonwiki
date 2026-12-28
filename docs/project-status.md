@@ -65,4 +65,5 @@
 4. **下一版本候选**：0.3.1 已收口 M1–M5；M2-2 `--structure-coverage` 默认仍 legacy，切换前离线评估小仓契约长度/页数/成本并另立 ADR；`--embed` 维持 No-Go（ADR-075），重新评估需满足其触发条件。
 5. **v1.0 筹备**：真实基准、索引/CLI 契约冻结评审、VS Code Marketplace 上架（publisher 身份/打包审计/隐私声明）、企业网络兼容矩阵；均按 ADR-021 另立 ADR，不夹带默认协议/state 变更。
 6. **文档治理**：以本索引单一真源为准；删除过时验收台账后，新证据只写本文件 §4/§6 与 `decisions.md`，不再维护多份状态清单。
-7. **检索评测复现性**：根 `.moonwiki.toml` 已排除 `benchmarks/bm25_qrels*` 并修复 TOML 数组解析；后续扩充/重跑 qrels 需重新生成当前快照 digest 与有效行区间，并优先收集真实用户查询样本；未获得代表性样本前保持 `--embed` No-Go。
+7. **检索评测复现性**：根 `.moonwiki.toml` 已排除 `benchmarks/bm25_qrels*` 并修复 TOML 数组解析；后续扩充/重跑 qrels 需重新生成当前快照 digest 与有效行区间，并优先收集真实用户查询样本；未获得代表性样本前保持 `--embed` No-Go；`src/eval --mode bm25-qrels` 现默认对 digest 不匹配向 stderr 告警，传入 `--strict-qrels` 直接 exit 1。
+8. **已知缺陷跟踪**：`model.temperature` 固定 `Some(0.0)` 对仅接受 `temperature=1` 的网关（如既有探测记录的 `kimi-k3.1-pro`）会 400（2026-12-28 审计 BUG-021，仍在 `generate`/`hybrid`/`planning` 三处）；需按 `ModelProfile` 温度能力或可信覆盖方案修复并同步缓存键。其余 2026-12-28 审计确认项按 [development-optimization-plan-2026-12-28.md](temp/development-optimization-plan-2026-12-28.md) 分批跟踪。

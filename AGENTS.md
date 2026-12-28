@@ -15,7 +15,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 ## 开发流程（精简）
 
 1. 读本文件 + 相关源码、测试与 `.mbti` 契约；不需要通读其他文档。
-2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例。
+2. 最小范围改动，保持公共接口兼容；新行为加回归测试，修 bug 先补失败用例；会话记忆只放临时事实，“待修复/待决策”当次必须落到 `project-status.md`/ADR/回归测试。
 3. 快速迭代用 `moon check --deny-warn`、按包 `moon test -p <pkg>`，或 `moon run scripts/gate.mbtx --quick`（受影响包及其反向依赖闭包测试 + 全部门禁步骤除可选覆盖率；非发布门禁）；交付前跑唯一完整门禁 `moon run scripts/gate.mbtx`。
 4. 文档默认只改**一个**相关文件，不做多文档同步/冗长仪式；但 `docs/product-spec.md`/`docs/system-architecture.md` 为受控基线（文首版本为准），规范级变更按 ADR-021（先 ADR、同变更升版本并同步条款）；其余重大且不可逆决策在 `docs/decisions.md` 追加一行即可。
 5. 评审按风险：局部改动自审；契约、安全、发布或跨包大改才需独立评审。提交只用具体文件（禁 `git add -A` 与历史改写），不要带入无关脏文件（如 `.qoder/`）。
@@ -38,7 +38,7 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 
 - 最新发布 `0.3.1`（2026-12-27）：GitHub Release `v0.3.1`（run `52122297547`，attempt 4）三平台归档 + `SHA256SUMS`、mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`；承载 M1–M5（ADR-069～076：依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。受控基线 `product-spec v1.34` / `system-architecture v2.34`（ADR-001～077）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
 - 默认 `llm`/BM25/零网络/协议 token/state v1/`api:spi@v2`/串行/G-MODEL=1/六 `model.*` 键不变；`mw search` 默认排序 `field_code`（历史 `baseline`/`path-code` 保留），`--structure-coverage` 默认 legacy。
-- 最新完整门禁 PASS（外部 TEMP）：全仓 **2377 passed/0 failed**、依赖审计 26 packages/0 violations、L4 离线基准通过；Node 测试 34/34；`examples/quickstart` 离线示例通过。
+- 最新完整门禁（外部 TEMP）**PASS**（具体测试计数、依赖审计包数与 Node 结果只维护在 [docs/project-status.md](docs/project-status.md) §1）；`moon fmt --check`、`check --deny-warn`、依赖审计、L4 离线基准、`examples/quickstart` 离线示例均通过。
 - 已发布能力、历史证据、已知限制、`unverified` 与下一步只维护在 [docs/project-status.md](docs/project-status.md)，其他文档不复制状态数字。
 
 ## 按需文档

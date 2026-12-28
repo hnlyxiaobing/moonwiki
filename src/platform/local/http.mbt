@@ -418,7 +418,7 @@ fn prepare_plan(
     let (name, value) = entry
     headers[@http.CaseInsensitiveString(name)] = value
   }
-  let proxy = match config.proxy() {
+  let proxy = match config.proxy_for_url(request.url()) {
     Some(url) =>
       Some(
         @http.Proxy::Proxy(

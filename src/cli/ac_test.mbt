@@ -995,7 +995,7 @@ test "AC-10: provider transport flags parse and credentials never leak" {
     "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://llm-gateway.corp/v1",
     "--model", "internal-doc-model", "--token-env", "MOONWIKI_TEST_AC10_TOKEN", "--proxy",
     "http://user:s3cret@proxy.corp:3128", "--ca-bundle", "./corp-root-ca.pem", "--json",
-    "--single-file", "--verbose",
+    "--single-file", "--allow-insecure-http", "--verbose",
   ])
   assert_true(flags.provider == "openai-compatible", msg="provider parsed")
   assert_true(
@@ -1014,6 +1014,7 @@ test "AC-10: provider transport flags parse and credentials never leak" {
   assert_true(flags.ca_bundle == "./corp-root-ca.pem", msg="CA bundle parsed")
   assert_true(flags.json, msg="json parsed")
   assert_true(flags.single_file, msg="single-file parsed")
+  assert_true(flags.allow_insecure_http, msg="insecure HTTP opt-in parsed")
   assert_true(flags.verbose, msg="verbose parsed")
   let token_env = "MOONWIKI_TEST_AC10_TOKEN"
   @env.set_env_var(token_env, "sk-ac10-secret-1234")
@@ -1066,6 +1067,57 @@ test "AC-10: provider transport flags parse and credentials never leak" {
     Ok(_) => abort("invalid proxy must be rejected")
     Err(c) =>
       assert_true(@cli.exit_code_of(c) == 2, msg="invalid proxy -> exit 2")
+  }
+}
+
+///|
+fn ac_outcome_text(outcome : @cli.CliOutcome) -> String {
+  match outcome {
+    @cli.ArgError(message) => message
+    @cli.SessionFailed(error) => error.message()
+    @cli.Internal(message) => message
+    _ => "exit=" + @cli.exit_code_of(outcome).to_string()
+  }
+}
+
+///|
+test "AC-10b: plaintext HTTP bearer is refused off-loopback unless explicitly opted in" {
+  let token_env = "MOONWIKI_TEST_AC10B_TOKEN"
+  @env.set_env_var(token_env, "sk-ac10b-secret")
+  defer @env.unset_env_var(token_env)
+  let rejected = ac_generate_flags([
+    "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://llm-gateway.corp/v1",
+    "--model", "m", "--token-env", token_env,
+  ])
+  match @cli.model_of_generate_flags(rejected) {
+    Ok(_) =>
+      abort("non-loopback plaintext HTTP bearer must be rejected by default")
+    Err(c) => {
+      assert_eq(@cli.exit_code_of(c), 2)
+      assert_true(
+        ac_str_contains(ac_outcome_text(c), "allow-insecure-http"),
+        msg="actionable opt-in hint: " + ac_outcome_text(c),
+      )
+    }
+  }
+  let opted_in = ac_generate_flags([
+    "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://llm-gateway.corp/v1",
+    "--model", "m", "--token-env", token_env, "--allow-insecure-http",
+  ])
+  match @cli.model_of_generate_flags(opted_in) {
+    Ok(_) => ()
+    Err(c) => abort("explicit opt-in should succeed: " + ac_outcome_text(c))
+  }
+  let loopback = ac_generate_flags([
+    "mw", "generate", ".", "--provider", "openai-compatible", "--base-url", "http://127.0.0.1:8080/v1",
+    "--model", "m", "--token-env", token_env,
+  ])
+  match @cli.model_of_generate_flags(loopback) {
+    Ok(_) => ()
+    Err(c) =>
+      abort(
+        "loopback plaintext HTTP should stay allowed: " + ac_outcome_text(c),
+      )
   }
 }
 

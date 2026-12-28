@@ -1,4 +1,104 @@
 ///|
+fn cli_url_host_lower(url : String) -> String {
+  let lowered = url.to_lower()
+  let rest = if lowered.has_prefix("https://") {
+    url[8:].to_owned()
+  } else if lowered.has_prefix("http://") {
+    url[7:].to_owned()
+  } else {
+    url
+  }
+  let mut end = 0
+  while end < rest.length() {
+    let c = rest.at(end)
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    end = end + 1
+  }
+  let mut authority = rest[:end].to_owned()
+  match authority.find("@") {
+    Some(pos) => authority = authority[pos + 1:].to_owned()
+    None => ()
+  }
+  let host = if authority.has_prefix("[") {
+    match authority.find("]") {
+      Some(close) => authority[1:close].to_owned()
+      None => authority
+    }
+  } else {
+    match authority.find(":") {
+      Some(colon) => authority[:colon].to_owned()
+      None => authority
+    }
+  }
+  host.to_lower()
+}
+
+///|
+fn warn_plaintext_model_http(
+  base_url : String,
+  token_env : String,
+  io : Stdio,
+) -> Unit {
+  let lower = base_url.to_lower()
+  if !lower.has_prefix("http://") {
+    return
+  }
+  let host = cli_url_host_lower(base_url)
+  let loopback = host == "localhost" ||
+    host == "127.0.0.1" ||
+    host == "::1" ||
+    host.has_prefix("127.")
+  if loopback {
+    return
+  }
+  let mut has_credential = false
+  if token_env.length() > 0 {
+    match @env.get_env_var(token_env) {
+      Some(value) => if value.length() > 0 { has_credential = true }
+      None => ()
+    }
+  }
+  if has_credential {
+    io.err(
+      "warning: plaintext HTTP to a non-loopback model host with a bearer token; pass --allow-insecure-http intentionally and prefer https://",
+    )
+  }
+}
+
+///|
+fn env_first_nonempty(names : Array[String]) -> String {
+  for name in names {
+    match @env.get_env_var(name) {
+      Some(value) => {
+        let trimmed = value.trim().to_owned()
+        if trimmed.length() > 0 {
+          return trimmed
+        }
+      }
+      None => ()
+    }
+  }
+  ""
+}
+
+///|
+fn env_proxy_for_url(url : String) -> String {
+  let lower = url.to_lower()
+  if lower.has_prefix("https://") {
+    env_first_nonempty(["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"])
+  } else {
+    env_first_nonempty(["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"])
+  }
+}
+
+///|
+fn env_no_proxy_hosts() -> String {
+  env_first_nonempty(["no_proxy", "NO_PROXY"])
+}
+
+///|
 fn model_settings_of_flags(
   provider_flag : String,
   model : String,
@@ -6,6 +106,7 @@ fn model_settings_of_flags(
   base_url_flag : String,
   proxy : String,
   no_proxy : Bool,
+  allow_insecure_http : Bool,
   ca_bundle : String,
   timeout_ms_flag : String,
   api_version : String,
@@ -31,8 +132,24 @@ fn model_settings_of_flags(
     return Err(ArgError("--base-url is required for provider " + provider))
   }
   let mut network = @session.NetworkSettings::make(base_url)
-  if !no_proxy && proxy.length() > 0 {
-    network = network.with_proxy(proxy)
+  let effective_proxy = if no_proxy {
+    ""
+  } else if proxy.length() > 0 {
+    proxy
+  } else {
+    env_proxy_for_url(base_url)
+  }
+  if effective_proxy.length() > 0 {
+    network = network.with_proxy(effective_proxy)
+  }
+  if !no_proxy {
+    let no_proxy_hosts = env_no_proxy_hosts()
+    if no_proxy_hosts.length() > 0 {
+      network = network.with_no_proxy(no_proxy_hosts)
+    }
+  }
+  if allow_insecure_http {
+    network = network.with_allow_insecure_http()
   }
   if ca_bundle.length() > 0 {
     network = network.with_ca_bundle(ca_bundle)
@@ -192,6 +309,7 @@ fn model_of_generate_flags_with_tracker(
       f.base_url,
       f.proxy,
       f.no_proxy,
+      f.allow_insecure_http,
       f.ca_bundle,
       match f.timeout_ms {
         Some(v) => v
@@ -241,8 +359,25 @@ fn model_of_generate_flags_with_tracker(
 ///|
 fn remote_settings_of_flags(f : GenerateFlags) -> @session.RemoteSettings {
   let mut remote = @session.RemoteSettings::none()
-  if !f.no_proxy && f.proxy.length() > 0 {
-    remote = remote.with_proxy(f.proxy)
+  let source_url = match f.source {
+    Some(value) => value
+    None => ""
+  }
+  let effective_proxy = if f.no_proxy {
+    ""
+  } else if f.proxy.length() > 0 {
+    f.proxy
+  } else {
+    env_proxy_for_url(source_url)
+  }
+  if effective_proxy.length() > 0 {
+    remote = remote.with_proxy(effective_proxy)
+  }
+  if !f.no_proxy {
+    let no_proxy_hosts = env_no_proxy_hosts()
+    if no_proxy_hosts.length() > 0 {
+      remote = remote.with_no_proxy(no_proxy_hosts)
+    }
   }
   if f.ca_bundle.length() > 0 {
     remote = remote.with_ca_bundle(f.ca_bundle)
@@ -319,9 +454,26 @@ pub fn[FS : FileSystem] resolve_generate_trusted_flags(
     io.err("config: using user-level trusted config " + user.path)
   }
   let f = apply_user_config_to_generate_flags(f, user)
+  match f.source {
+    Some(source) => warn_repo_config_location(fs, source, io)
+    None => ()
+  }
   let cfg = load_project_config(fs)
   report_project_config_warnings(cfg, io)
   let mut out = apply_repo_config_to_generate_flags(f, cfg)
+  warn_plaintext_model_http(out.base_url, out.token_env, io)
+  if out.ca_bundle.length() == 0 {
+    match env_first_nonempty(["MOONWIKI_CA_BUNDLE"]) {
+      value if value.length() > 0 => out = { ..out, ca_bundle: value, }
+      _ => ()
+    }
+  }
+  if out.ca_bundle.length() > 0 {
+    out = {
+      ..out,
+      ca_bundle: merge_ca_bundle_with_system(fs, out.ca_bundle, io),
+    }
+  }
   let load = load_pricing_table(fs, PRICING_CONFIG_PATH)
   for warning in load.warnings {
     warn_pricing(io, warning)
@@ -387,9 +539,26 @@ pub fn[FS : FileSystem] resolve_update_trusted_flags(
     io.err("config: using user-level trusted config " + user.path)
   }
   let f = apply_user_config_to_update_flags(f, user)
+  match f.source {
+    Some(source) => warn_repo_config_location(fs, source, io)
+    None => ()
+  }
   let cfg = load_project_config(fs)
   report_project_config_warnings(cfg, io)
   let mut out = apply_repo_config_to_update_flags(f, cfg)
+  warn_plaintext_model_http(out.base_url, out.token_env, io)
+  if out.ca_bundle.length() == 0 {
+    match env_first_nonempty(["MOONWIKI_CA_BUNDLE"]) {
+      value if value.length() > 0 => out = { ..out, ca_bundle: value, }
+      _ => ()
+    }
+  }
+  if out.ca_bundle.length() > 0 {
+    out = {
+      ..out,
+      ca_bundle: merge_ca_bundle_with_system(fs, out.ca_bundle, io),
+    }
+  }
   let load = load_pricing_table(fs, PRICING_CONFIG_PATH)
   for warning in load.warnings {
     warn_pricing(io, warning)

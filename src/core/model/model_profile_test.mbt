@@ -25,3 +25,25 @@ test "non-calibrated model profiles keep reasoning_effort None" {
     )
   }
 }
+
+///|
+test "fixed-temperature gateway omits temperature while default models keep 0.0" {
+  assert_true(
+    @model.model_temperature_for("kimi-k3.1-pro") is None,
+    msg="kimi-k3.1-pro must omit the temperature field",
+  )
+  assert_true(
+    @model.model_temperature_for("  kimi-k3.1-pro  ") is None,
+    msg="profile lookup trims model names",
+  )
+  assert_true(
+    @model.model_profile_for("kimi-k3.1-pro").temperature_mode()
+    is @model.ModelTemperatureMode::Omitted,
+    msg="profile exposes the omitted temperature mode",
+  )
+  match @model.model_temperature_for("gpt-4o-mini") {
+    Some(value) =>
+      assert_true(value == 0.0, msg="default temperature stays 0.0")
+    None => fail("default models must send temperature 0.0")
+  }
+}

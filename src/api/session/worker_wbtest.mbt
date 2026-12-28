@@ -59,6 +59,8 @@ fn worker_test_config(
     deployment: Some("deploy-a"),
     proxy_username: username,
     proxy_password: password,
+    no_proxy: None,
+    allow_insecure_http: false,
     reasoning_effort: None,
   }
 }
@@ -248,4 +250,44 @@ test "worker settings split proxy userinfo away from the serialized config" {
     serialized.contains("https://api.example.invalid/v1"),
     msg="base url is carried without credentials",
   )
+}
+
+///|
+test "worker config round-trips no_proxy and insecure HTTP opt-in and refuses plaintext tokens off-loopback" {
+  let network = NetworkSettings::make("http://gateway.example.invalid/v1")
+    .with_no_proxy("localhost, .corp.example")
+    .with_timeout_ms(45000)
+  let settings = ProviderSettings::make(
+      ProviderKind::OpenAiCompatible,
+      "model-a",
+      network,
+    )
+    .with_token_env("MOONWIKI_TEST_WORKER_INSECURE_TOKEN")
+    .with_capabilities(worker_test_caps())
+  let config = worker_config_of_settings(settings, worker_test_caps())
+  assert_eq(config.no_proxy, Some("localhost, .corp.example"))
+  assert_true(!config.allow_insecure_http, msg="opt-in defaults off")
+  let encoded = encode_worker_job(WORKER_AUTH, config, worker_test_request())
+  match decode_worker_job(encoded) {
+    Ok(job) => {
+      assert_eq(job.config.no_proxy, Some("localhost, .corp.example"))
+      assert_true(
+        !job.config.allow_insecure_http,
+        msg="default opt-in preserved",
+      )
+    }
+    Err(e) => abort("decode worker job: " + e)
+  }
+  let token_env = "MOONWIKI_TEST_WORKER_INSECURE_TOKEN"
+  @env.set_env_var(token_env, "worker-test-token")
+  match build_worker_dispatcher(config) {
+    Ok(_) => abort("plaintext non-loopback token must be refused")
+    Err(message) => assert_true(message.contains("plaintext HTTP"), msg=message)
+  }
+  let opted = { ..config, allow_insecure_http: true, }
+  match build_worker_dispatcher(opted) {
+    Ok(_) => ()
+    Err(message) => abort("explicit opt-in must be accepted: " + message)
+  }
+  @env.unset_env_var(token_env)
 }

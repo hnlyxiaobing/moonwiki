@@ -8,6 +8,7 @@ pub enum HttpConfigError {
   InvalidTimeout(Int32)
   InvalidConnectTimeout(Int32)
   InvalidApiKeyEnv(String)
+  InvalidNoProxy(String)
 }
 
 ///|
@@ -24,6 +25,7 @@ pub fn HttpConfigError::message(self : HttpConfigError) -> String {
       "connect timeout must be within 1..=600000 ms, got " + ms.to_string()
     InvalidApiKeyEnv(name) =>
       "invalid API-key environment variable name: " + name
+    InvalidNoProxy(reason) => "invalid no_proxy value: " + reason
   }
 }
 
@@ -41,6 +43,7 @@ pub fn default_connect_timeout_ms() -> Int32 {
 struct NetworkConfig {
   base_url : String
   proxy : String?
+  no_proxy : String?
   ca_bundle : String?
   timeout_ms : Int32
   connect_timeout_ms : Int32
@@ -60,6 +63,7 @@ pub fn NetworkConfig::new(
   Ok(NetworkConfig::{
     base_url,
     proxy: None,
+    no_proxy: None,
     ca_bundle: None,
     timeout_ms: default_response_timeout_ms(),
     connect_timeout_ms: default_connect_timeout_ms(),
@@ -78,6 +82,141 @@ pub fn NetworkConfig::with_proxy(
     Ok(_) => Ok({ ..self, proxy: Some(proxy_url), })
     Err(issue) => Err(proxy_issue(issue))
   }
+}
+
+///|
+pub fn NetworkConfig::with_no_proxy(
+  self : NetworkConfig,
+  hosts : String,
+) -> Result[NetworkConfig, HttpConfigError] {
+  if hosts.length() == 0 {
+    return Err(InvalidNoProxy("value is empty"))
+  }
+  if hosts.length() > 2048 {
+    return Err(InvalidNoProxy("value is longer than 2048 characters"))
+  }
+  if hosts.contains_code_unit(0) {
+    return Err(InvalidNoProxy("value contains a NUL byte"))
+  }
+  for c in hosts {
+    if c.to_int() < 0x20 || c.to_int() == 0x7f {
+      return Err(InvalidNoProxy("value contains a control character"))
+    }
+  }
+  Ok({ ..self, no_proxy: Some(hosts), })
+}
+
+///|
+pub fn NetworkConfig::no_proxy(self : NetworkConfig) -> String? {
+  self.no_proxy
+}
+
+///|
+pub fn NetworkConfig::proxy_for_url(
+  self : NetworkConfig,
+  url : String,
+) -> String? {
+  match self.proxy {
+    None => None
+    Some(proxy) =>
+      if no_proxy_matches(url, self.no_proxy) {
+        None
+      } else {
+        Some(proxy)
+      }
+  }
+}
+
+///|
+fn url_host_only(url : String) -> String {
+  let lowered = url.to_lower()
+  let rest = if lowered.has_prefix("https://") {
+    url[8:].to_owned()
+  } else if lowered.has_prefix("http://") {
+    url[7:].to_owned()
+  } else {
+    url
+  }
+  let mut end = 0
+  while end < rest.length() {
+    let c = rest.at(end)
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    end = end + 1
+  }
+  let mut authority = rest[:end].to_owned()
+  match authority.find("@") {
+    Some(pos) => authority = authority[pos + 1:].to_owned()
+    None => ()
+  }
+  let host = if authority.has_prefix("[") {
+    match authority.find("]") {
+      Some(close) => authority[1:close].to_owned()
+      None => authority
+    }
+  } else {
+    match authority.find(":") {
+      Some(colon) => authority[:colon].to_owned()
+      None => authority
+    }
+  }
+  host.to_lower()
+}
+
+///|
+fn no_proxy_entry_host(entry : String) -> String {
+  let e = entry.to_lower()
+  if e.has_prefix("[") {
+    match e.find("]") {
+      Some(close) => e[1:close].to_owned()
+      None => e
+    }
+  } else {
+    match e.find(":") {
+      Some(colon) => e[:colon].to_owned()
+      None => e
+    }
+  }
+}
+
+///|
+fn no_proxy_matches(url : String, no_proxy : String?) -> Bool {
+  let host = url_host_only(url)
+  if host.length() == 0 {
+    return false
+  }
+  if host == "localhost" ||
+    host == "127.0.0.1" ||
+    host == "::1" ||
+    host.has_prefix("127.") {
+    return true
+  }
+  let hosts = match no_proxy {
+    Some(value) => value
+    None => return false
+  }
+  for raw in hosts.split(",") {
+    let entry = raw.trim().to_owned().to_lower()
+    if entry.length() == 0 {
+      continue
+    }
+    if entry == "*" {
+      return true
+    }
+    let e = no_proxy_entry_host(entry)
+    if e.length() == 0 {
+      continue
+    }
+    if e.has_prefix(".") {
+      if host.has_suffix(e) {
+        return true
+      }
+    } else if host == e || host.has_suffix("." + e) {
+      return true
+    }
+  }
+  false
 }
 
 ///|

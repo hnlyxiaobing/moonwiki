@@ -418,3 +418,34 @@ test "a custom CA bundle is wired into TLS trust and never disables verification
   })
   inspect(kind.val, content="tls")
 }
+
+///|
+test "proxy_for_url no_proxy bypass is consumed by prepare_plan" {
+  let config = match NetworkConfig::new("http://api.example.com/v1") {
+    Ok(c) => c
+    Err(e) => fail("config fixture: " + e.message())
+  }
+  let proxied = match config.with_proxy("http://proxy.example.com:8080") {
+    Ok(c) => c
+    Err(e) => fail("proxy fixture: " + e.message())
+  }
+  let request = match
+    HttpRequest::make(Get, "http://api.example.com/v1/models") {
+    Ok(r) => r
+    Err(e) => fail("request fixture: " + e.message())
+  }
+  let plan = match prepare_plan(proxied, request) {
+    Ok(p) => p
+    Err(e) => fail("plan fixture: " + e.message())
+  }
+  assert_true(plan.proxy is Some(_), msg="proxy applies by default")
+  let bypassed = match proxied.with_no_proxy("api.example.com") {
+    Ok(c) => c
+    Err(e) => fail("no_proxy fixture: " + e.message())
+  }
+  let bypass_plan = match prepare_plan(bypassed, request) {
+    Ok(p) => p
+    Err(e) => fail("bypass plan fixture: " + e.message())
+  }
+  assert_true(bypass_plan.proxy is None, msg="no_proxy host bypasses the proxy")
+}

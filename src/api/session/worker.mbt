@@ -36,6 +36,8 @@ priv struct WorkerProviderConfig {
   deployment : String?
   proxy_username : String?
   proxy_password : String?
+  no_proxy : String?
+  allow_insecure_http : Bool
   reasoning_effort : String?
 }
 
@@ -80,6 +82,8 @@ fn worker_config_of_settings(
     deployment: settings.deployment,
     proxy_username,
     proxy_password,
+    no_proxy: settings.network.no_proxy,
+    allow_insecure_http: settings.network.allow_insecure_http,
     reasoning_effort: resolve_reasoning_effort(settings),
   }
 }
@@ -259,6 +263,13 @@ fn encode_worker_config(config : WorkerProviderConfig) -> Json {
     Some(proxy) => fields.push(("proxy", Json::string(proxy)))
     None => ()
   }
+  match config.no_proxy {
+    Some(hosts) => fields.push(("no_proxy", Json::string(hosts)))
+    None => ()
+  }
+  if config.allow_insecure_http {
+    fields.push(("allow_insecure_http", Json::boolean(true)))
+  }
   match config.ca_bundle {
     Some(ca) => fields.push(("ca_bundle", Json::string(ca)))
     None => ()
@@ -420,6 +431,16 @@ fn decode_worker_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let no_proxy = match wjson_optional_string(map, "no_proxy") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let allow_insecure_http = match
+    wjson_optional_bool(map, "allow_insecure_http") {
+    Ok(Some(value)) => value
+    Ok(None) => false
+    Err(error) => return Err(error)
+  }
   let ca_bundle = match wjson_optional_string(map, "ca_bundle") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -461,6 +482,8 @@ fn decode_worker_config(
     deployment,
     proxy_username: None,
     proxy_password: None,
+    no_proxy,
+    allow_insecure_http,
     reasoning_effort,
   })
 }
@@ -802,6 +825,13 @@ fn build_worker_dispatcher(
   match config.proxy {
     Some(proxy) => network = network.with_proxy(proxy)
     None => ()
+  }
+  match config.no_proxy {
+    Some(hosts) => network = network.with_no_proxy(hosts)
+    None => ()
+  }
+  if config.allow_insecure_http {
+    network = network.with_allow_insecure_http()
   }
   match config.ca_bundle {
     Some(path) => network = network.with_ca_bundle(path)

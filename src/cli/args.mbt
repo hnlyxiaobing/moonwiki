@@ -47,6 +47,7 @@ pub struct GenerateFlags {
   base_url : String
   proxy : String
   no_proxy : Bool
+  allow_insecure_http : Bool
   ca_bundle : String
   timeout_ms : String?
   concurrency : String?
@@ -121,6 +122,7 @@ pub struct UpdateFlags {
   base_url : String
   proxy : String
   no_proxy : Bool
+  allow_insecure_http : Bool
   ca_bundle : String
   timeout_ms : String?
   concurrency : String?
@@ -359,6 +361,7 @@ fn parse_generate(
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
+  let mut allow_insecure_http = false
   let mut ca_bundle = ""
   let mut timeout_ms : String? = None
   let mut concurrency : String? = None
@@ -676,6 +679,8 @@ fn parse_generate(
       embed = true
     } else if a == "--no-proxy" {
       no_proxy = true
+    } else if a == "--allow-insecure-http" {
+      allow_insecure_http = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -701,6 +706,7 @@ fn parse_generate(
     base_url,
     proxy,
     no_proxy,
+    allow_insecure_http,
     ca_bundle,
     timeout_ms,
     concurrency,
@@ -783,6 +789,7 @@ fn parse_update(
   let mut base_url = ""
   let mut proxy = ""
   let mut no_proxy = false
+  let mut allow_insecure_http = false
   let mut ca_bundle = ""
   let mut timeout_ms : String? = None
   let mut concurrency : String? = None
@@ -1063,6 +1070,8 @@ fn parse_update(
       no_cache = true
     } else if a == "--no-proxy" {
       no_proxy = true
+    } else if a == "--allow-insecure-http" {
+      allow_insecure_http = true
     } else if a == "--json" {
       json = true
     } else if a == "--verbose" {
@@ -1088,6 +1097,7 @@ fn parse_update(
     base_url,
     proxy,
     no_proxy,
+    allow_insecure_http,
     ca_bundle,
     timeout_ms,
     concurrency,

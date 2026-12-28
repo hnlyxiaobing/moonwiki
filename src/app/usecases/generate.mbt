@@ -2829,7 +2829,7 @@ fn build_page_request(
     None,
     schema,
     Some(options.language),
-    Some(0.0),
+    @model.model_temperature_for(options.model_name),
     Some(output_tokens),
     [system_msg, user_msg],
   )

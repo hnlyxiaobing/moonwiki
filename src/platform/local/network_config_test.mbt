@@ -214,3 +214,65 @@ test "describe redacts the proxy password and never echoes secrets" {
     content="Some(\"s3cret-proxy-password\")",
   )
 }
+
+///|
+test "no_proxy validates input and proxy_for_url matches host rules" {
+  let config = config_or_fail("https://api.example.com/v1")
+  match config.with_no_proxy("") {
+    Ok(_) => fail("empty no_proxy must be rejected")
+    Err(e) => assert_true(e is @local.InvalidNoProxy(_), msg=e.message())
+  }
+  match config.with_no_proxy("a\u{0}b") {
+    Ok(_) => fail("NUL no_proxy must be rejected")
+    Err(e) => assert_true(e is @local.InvalidNoProxy(_), msg=e.message())
+  }
+  match config.with_no_proxy("a\nb") {
+    Ok(_) => fail("control no_proxy must be rejected")
+    Err(e) => assert_true(e is @local.InvalidNoProxy(_), msg=e.message())
+  }
+  let long = StringBuilder()
+  let mut i = 0
+  while i < 2049 {
+    long.write_char('a')
+    i = i + 1
+  }
+  match config.with_no_proxy(long.to_string()) {
+    Ok(_) => fail("over-long no_proxy must be rejected")
+    Err(e) => assert_true(e is @local.InvalidNoProxy(_), msg=e.message())
+  }
+  let proxied = match config.with_proxy("http://proxy.corp:3128") {
+    Ok(c) => c
+    Err(e) => fail("proxy fixture: " + e.message())
+  }
+  assert_eq(
+    proxied.proxy_for_url("https://api.example.com/v1"),
+    Some("http://proxy.corp:3128"),
+  )
+  assert_eq(proxied.proxy_for_url("http://127.0.0.1:8080/v1"), None)
+  assert_eq(proxied.proxy_for_url("http://localhost/v1"), None)
+  assert_eq(proxied.proxy_for_url("http://[::1]:8080/v1"), None)
+  let bypassed = match
+    proxied.with_no_proxy(
+      "example.org, .corp.example, intranet:8080, [2001:db8::1]",
+    ) {
+    Ok(c) => c
+    Err(e) => fail("no_proxy fixture: " + e.message())
+  }
+  assert_eq(bypassed.proxy_for_url("https://example.org/x"), None)
+  assert_eq(bypassed.proxy_for_url("https://api.corp.example/x"), None)
+  assert_eq(
+    bypassed.proxy_for_url("https://corp.example.evil/x"),
+    Some("http://proxy.corp:3128"),
+  )
+  assert_eq(bypassed.proxy_for_url("http://intranet:8080/x"), None)
+  assert_eq(bypassed.proxy_for_url("https://[2001:db8::1]:443/x"), None)
+  assert_eq(
+    bypassed.proxy_for_url("https://api.example.com/v1"),
+    Some("http://proxy.corp:3128"),
+  )
+  let wildcard = match proxied.with_no_proxy("*") {
+    Ok(c) => c
+    Err(e) => fail("wildcard fixture: " + e.message())
+  }
+  assert_eq(wildcard.proxy_for_url("https://api.example.com/v1"), None)
+}

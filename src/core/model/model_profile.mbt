@@ -24,6 +24,7 @@ pub(all) struct ModelProfile {
   upstream_disconnect_observed_ms : Int32?
   may_exceed_requested_output_tokens : Bool
   reasoning_effort : String?
+  temperature_mode : ModelTemperatureMode
   note : String
 }
 
@@ -74,6 +75,30 @@ pub fn ModelProfile::is_slow(self : ModelProfile) -> Bool {
 }
 
 ///|
+
+///|
+#derive(Eq, Debug)
+pub(all) enum ModelTemperatureMode {
+  Configurable
+  Omitted
+}
+
+///|
+pub fn ModelProfile::temperature_mode(
+  self : ModelProfile,
+) -> ModelTemperatureMode {
+  self.temperature_mode
+}
+
+///|
+pub fn model_temperature_for(model : String) -> Double? {
+  match model_profile_for(model).temperature_mode {
+    Omitted => None
+    Configurable => Some(0.0)
+  }
+}
+
+///|
 pub fn model_profile_label(model : String) -> String {
   let profile = model_profile_for(model)
   profile.profile_id + "[" + profile.latency.label() + "]"
@@ -90,6 +115,7 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       upstream_disconnect_observed_ms: Some(300000),
       may_exceed_requested_output_tokens: true,
       reasoning_effort: None,
+      temperature_mode: Configurable,
       note: "slow-response profile: observed successful pages up to ~300 s, upstream close near ~300 s, and output tokens reported above requested max_output_tokens",
     }
   } else if id == "deepseek-v4.1-flash-1214" {
@@ -100,6 +126,7 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       upstream_disconnect_observed_ms: None,
       may_exceed_requested_output_tokens: false,
       reasoning_effort: None,
+      temperature_mode: Configurable,
       note: "no verified timing profile; using the safe generation default 300000 ms",
     }
   } else if id == "glm-5.3-flash" {
@@ -110,7 +137,19 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       upstream_disconnect_observed_ms: None,
       may_exceed_requested_output_tokens: false,
       reasoning_effort: Some("low"),
+      temperature_mode: Configurable,
       note: "probe-calibrated reasoning_effort default low (override with --reasoning-effort); unverified timing profile, using the safe generation default 300000 ms",
+    }
+  } else if id == "kimi-k3.1-pro" {
+    ModelProfile::{
+      profile_id: "kimi-k3.1-pro",
+      latency: Unverified,
+      recommended_response_timeout_ms: 300000,
+      upstream_disconnect_observed_ms: None,
+      may_exceed_requested_output_tokens: false,
+      reasoning_effort: None,
+      temperature_mode: Omitted,
+      note: "fixed-temperature gateway model: requests omit the temperature field (observed HTTP 400 when temperature was sent)",
     }
   } else {
     ModelProfile::{
@@ -120,6 +159,7 @@ pub fn model_profile_for(model : String) -> ModelProfile {
       upstream_disconnect_observed_ms: None,
       may_exceed_requested_output_tokens: false,
       reasoning_effort: None,
+      temperature_mode: Configurable,
       note: "unknown model; using the safe generation default 300000 ms",
     }
   }

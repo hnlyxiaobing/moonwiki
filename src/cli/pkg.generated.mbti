@@ -178,6 +178,8 @@ pub fn redact_secret(String) -> String
 
 pub fn repo_config_inventory_parts(RepoConfig) -> (Array[String], Array[String], Int32, Int32)
 
+pub fn repo_config_narrows(RepoConfig) -> Bool
+
 pub fn report_project_config_warnings(RepoConfig, Stdio) -> Unit
 
 pub fn[FS : FileSystem] resolve_generate_trusted_flags(GenerateFlags, FS, Stdio) -> GenerateFlags
@@ -328,6 +330,8 @@ pub fn validate_pricing_model_name(String) -> Result[Unit, String]
 
 pub fn visible_warnings(Array[String], Bool) -> Array[String]
 
+pub fn[FS : FileSystem] warn_repo_config_location(FS, String, Stdio) -> Unit
+
 pub fn[FS : FileSystem] write_user_config_value(FS, String, String) -> Result[Unit, FsError]
 
 // Errors
@@ -409,6 +413,7 @@ pub struct GenerateFlags {
   base_url : String
   proxy : String
   no_proxy : Bool
+  allow_insecure_http : Bool
   ca_bundle : String
   timeout_ms : String?
   concurrency : String?
@@ -501,6 +506,12 @@ pub struct JsonProgressSink {
 pub fn JsonProgressSink::make((String) -> Unit) -> Self
 pub fn JsonProgressSink::make_clocked((String) -> Unit, () -> Int64) -> Self
 
+pub(all) struct LimitedText {
+  text : String
+  truncated : Bool
+  size : Int64
+}
+
 pub struct McpConfig {
   source : String
   subdir : String
@@ -542,6 +553,7 @@ pub(all) struct PublishReceipt {
 
 pub(all) struct PublishRecoveryView {
   warnings : Array[String]
+  full_rebuild_required : String?
 }
 
 pub struct RealFileSystem {
@@ -613,6 +625,7 @@ pub struct UpdateFlags {
   base_url : String
   proxy : String
   no_proxy : Bool
+  allow_insecure_http : Bool
   ca_bundle : String
   timeout_ms : String?
   concurrency : String?
@@ -713,6 +726,9 @@ pub struct WorkspaceSearchFlags {
 // Traits
 pub trait FileSystem {
   fn read_file(Self, String) -> Result[String, FsError]
+  fn read_file_limited(Self, String, Int32) -> Result[LimitedText, FsError]
+  fn real_path(Self, String) -> Result[String, FsError]
+  fn remove_dir(Self, String) -> Result[Unit, FsError]
   fn write_file(Self, String, String) -> Result[Unit, FsError]
   fn list_dir(Self, String) -> Result[Array[String], FsError]
   fn exists(Self, String) -> Bool

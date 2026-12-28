@@ -48,6 +48,7 @@ pub(all) struct NetworkSettings {
   timeout_ms : Int32
   proxy_username : String?
   proxy_password : String?
+  allow_insecure_http : Bool
 }
 
 ///|
@@ -60,6 +61,7 @@ pub fn NetworkSettings::make(base_url : String) -> NetworkSettings {
     timeout_ms: 0,
     proxy_username: None,
     proxy_password: None,
+    allow_insecure_http: false,
   }
 }
 
@@ -77,6 +79,13 @@ pub fn NetworkSettings::with_no_proxy(
   hosts : String,
 ) -> NetworkSettings {
   { ..self, no_proxy: Some(hosts), }
+}
+
+///|
+pub fn NetworkSettings::with_allow_insecure_http(
+  self : NetworkSettings,
+) -> NetworkSettings {
+  { ..self, allow_insecure_http: true, }
 }
 
 ///|
@@ -236,6 +245,56 @@ fn conservative_provider_capabilities() -> @spi.ModelCapabilities {
 }
 
 ///|
+fn url_host_lower(url : String) -> String {
+  let lowered = url.to_lower()
+  let rest = if lowered.has_prefix("https://") {
+    url[8:].to_owned()
+  } else if lowered.has_prefix("http://") {
+    url[7:].to_owned()
+  } else {
+    url
+  }
+  let mut end = 0
+  while end < rest.length() {
+    let c = rest.at(end)
+    if c == '/' || c == '?' || c == '#' {
+      break
+    }
+    end = end + 1
+  }
+  let mut authority = rest[:end].to_owned()
+  match authority.find("@") {
+    Some(pos) => authority = authority[pos + 1:].to_owned()
+    None => ()
+  }
+  let host = if authority.has_prefix("[") {
+    match authority.find("]") {
+      Some(close) => authority[1:close].to_owned()
+      None => authority
+    }
+  } else {
+    match authority.find(":") {
+      Some(colon) => authority[:colon].to_owned()
+      None => authority
+    }
+  }
+  host.to_lower()
+}
+
+///|
+fn host_is_loopback(host : String) -> Bool {
+  host == "localhost" ||
+  host == "127.0.0.1" ||
+  host == "::1" ||
+  host.has_prefix("127.")
+}
+
+///|
+fn non_loopback_plaintext_http(url : String) -> Bool {
+  url.to_lower().has_prefix("http://") && !host_is_loopback(url_host_lower(url))
+}
+
+///|
 fn provider_error(e : @spi.SpiError) -> SessionError {
   UseCase(@usecases.from_spi(e))
 }
@@ -278,6 +337,15 @@ pub fn ModelDispatcher::make(
           )
       }
     None => None
+  }
+  if token is Some(_) &&
+    !settings.network.allow_insecure_http &&
+    non_loopback_plaintext_http(settings.network.base_url) {
+    return Err(
+      InvalidInput(
+        "refusing to send a bearer token over plaintext HTTP to a non-loopback host; use https:// or pass --allow-insecure-http to opt in explicitly",
+      ),
+    )
   }
   let network = match build_network_config(settings.network) {
     Ok(n) => n
@@ -645,6 +713,14 @@ fn build_network_config(
           }
       }
     }
+    None => ()
+  }
+  match settings.no_proxy {
+    Some(hosts) =>
+      config = match @local.NetworkConfig::with_no_proxy(config, hosts) {
+        Ok(c) => c
+        Err(e) => return Err(InvalidInput(e.message()))
+      }
     None => ()
   }
   match settings.ca_bundle {

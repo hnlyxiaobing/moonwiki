@@ -949,3 +949,24 @@ test "ModelProvider impl delegates to the inherent adapter" {
     Err(error) => abort("trait completion failed: " + error.message())
   }
 }
+
+///|
+test "request encoding omits temperature when the request temperature is None" {
+  let seen : Array[@local.HttpRequest] = []
+  let provider = provider_with_response(
+    test_config(test_base_url()),
+    seen,
+    json_response(200, success_body("hello", "stop")),
+  )
+  let request = test_request(max_output_tokens=256)
+  let _ = expect_success(provider, request)
+  let body = sent_body(sent_request(seen))
+  assert_true(
+    !has_field(body, "temperature"),
+    msg="temperature field is omitted for fixed-temperature models",
+  )
+  assert_true(
+    json_number_field(body, "max_tokens") == Some(256.0),
+    msg="other fields remain present",
+  )
+}

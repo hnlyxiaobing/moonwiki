@@ -1097,7 +1097,11 @@ pub fn[
     Some(c) => Some((c.now_ms)())
     None => None
   }
-  let startup_model = resolve_model(f.model)
+  let startup_model = if f.generator == "deterministic" {
+    "deterministic"
+  } else {
+    resolve_model(f.model)
+  }
   let effective_timeout_ms = match effective_generate_timeout_ms(f) {
     Ok(ms) => ms
     Err(_) => @session.default_response_timeout_ms()
@@ -1671,12 +1675,37 @@ pub fn print_usage(io : Stdio) -> Unit {
   io.err(
     "  --thin-max-bytes <4096..65536>  thin-package max eligible bytes (default: 4096)",
   )
+  io.err("  --max-pages <n|auto>  page cap (default auto; hard cap 30)")
+  io.err("  --max-tokens <n>    token budget cap (graceful partial exit 5)")
+  io.err(
+    "  --max-cost <usd>    cost cap (requires .moonwiki/pricing.toml; graceful partial exit 5)",
+  )
+  io.err("  --index <dir>       index directory (default: .moonwiki/index)")
+  io.err(
+    "  --include <glob> / --exclude <glob>  narrow repository inventory (repeatable)",
+  )
+  io.err(
+    "  --allow-large-repo  relax the 50,000-file / 1 GiB repository limits",
+  )
+  io.err(
+    "  --source-links <relative|none|remote>  citation link mode (remote requires --source-base and a commit)",
+  )
+  io.err("  --source-base <url> base URL for --source-links remote")
+  io.err(
+    "  --branch <ref> / --tag <ref> / --commit <sha>  remote revision selection (ignored for local paths)",
+  )
+  io.err(
+    "  --package <glob> / --exclude-package <glob>  monorepo package scope selection",
+  )
+  io.err(
+    "  --proxy <url> / --no-proxy / --ca-bundle <path> / --allow-insecure-http  network controls (also env proxy/CA)",
+  )
   io.err(
     "  validate --strict   fail on warnings, unverified pages, missing/invalid frontmatter, page contract or citation audit",
   )
   io.err("")
   io.err(
-    "EXIT CODES (product-spec 搂6.4): 0 ok | 2 arg/config | 3 repo access |",
+    "EXIT CODES (product-spec §6.4): 0 ok | 2 arg/config | 3 repo access |",
   )
   io.err(
     "  4 scope contracted | 5 budget cap | 6 validation | 7 model | 8 internal",

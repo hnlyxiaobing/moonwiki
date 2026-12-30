@@ -47,9 +47,9 @@ mw index rebuild sample-repo --json
 
 ## 预期结果
 
-- `mw generate` 退出码 0：生成 `wiki/`（`SUMMARY.md`、`overview/overview.md`、`architecture/greeter/greeter.md`、`coverage.md|json`、`report.json`）与 `.moonwiki/`（`state.json`、`scope.json`、`ir/`、`index/`）。
+- `mw generate` 退出码 0：生成 `wiki/`（`SUMMARY.md`、`overview/overview.md`、`architecture/greeter/greeter.md`、目录索引 `architecture/architecture.md`、`coverage.md|json`、`report.json`）与 `.moonwiki/`（`state.json`、`scope.json`、`ir/`、`index/`）。
 - `mw validate --strict` 退出码 0，输出 `error_pages: 0`、`is_ok: true`。
-- `mw search ... --json` 退出码 0：最后一行 `run_finished` 的 `hit_details` 命中 `sample-repo` 的 `greeter/src/*.py` 片段（查询词命中函数符号，`symbol` 字段为该函数名）。
+- `mw search ... --json` 退出码 0：最后一行 `run_finished` 的 `hits` 为 3、`index_source` 为 `prebuilt`；`hit_details` 命中 `sample-repo` 的 `greeter/src/*.py` 片段（`symbol` 为片段内首个函数声明符号，例如 `greeter_fn_0_0`）。
 - `mw index rebuild sample-repo --json` 退出码 0，重复运行产物字节一致。
 - 同一输入重复运行 `mw generate` 产物（`report.json`、`state.json`、`scope.json`、`wiki/`、`.moonwiki/index/`）字节一致。
 

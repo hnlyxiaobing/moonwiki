@@ -1906,3 +1906,27 @@ test "cp: old state missing citation_policy warns on stderr and JSON and falls b
   )
   session.close()
 }
+
+///|
+test "usage text uses a readable section sign and documents key flags" {
+  let (io, _out, err) = @cli.capturing_stdio()
+  @cli.print_usage(io)
+  assert_true(
+    cs_lines_contain(err, "product-spec §6.4"),
+    msg="usage section sign is readable: " + cs_dump(err),
+  )
+  assert_true(
+    !cs_lines_contain(err, "搂6.4"),
+    msg="usage contains no mojibake: " + cs_dump(err),
+  )
+  for
+    flag in [
+      "--max-pages", "--max-tokens", "--max-cost", "--index", "--source-links", "--allow-large-repo",
+      "--allow-insecure-http",
+    ] {
+    assert_true(
+      cs_lines_contain(err, flag),
+      msg="usage documents " + flag + ": " + cs_dump(err),
+    )
+  }
+}

@@ -7,7 +7,7 @@
 - 最新发布 **v0.3.1**（2026-12-27）：GitHub Release `v0.3.1`（run 52122297547，attempt 4；三平台归档 + `SHA256SUMS`）、mooncakes `moon install hnlyxiaobing/moonwiki/src/mw@0.3.1` 安装验证 `moonwiki 0.3.1`；承载 M1–M5（ADR-069～076）。上一版 `v0.3.0`（2026-12-26，run `51899668664`；Homebrew tap `441dd966`/Scoop bucket `37bc81f1` 已更新，Winget 不向第三方仓库提交 ADR-063）；更早 `0.2.2`（run `51765277889`）。
 - 受控基线：`product-spec v1.35` / `system-architecture v2.35`（ADR-001～078，索引见 [decisions.md](decisions.md)）；2026-12-28 离线审计修复批次（ADR-078，未发布）已收口 27 BUG + 4 RISK。
 - 当前契约不变：默认 `llm`、协议 token `page-json@1+citation-render@1+structure@2`、state v1、`api:spi@v2`、串行与 G-MODEL=1、六 `model.*` 可信键；`mw search` 默认排序为查询时 `field_code`（历史 `baseline`/`path-code` 诊断 profile 保留），`--structure-coverage` 默认仍 legacy；M5-1 embedding 决策门为 No-Go（ADR-075，见 §4/§7）；Homebrew/Scoop 清单未随 0.3.1 更新（待外部仓库提交授权）。
-- 最新完整门禁（外部 TEMP，`--allow-dirty`）**PASS**：`moon test` **2425 passed / 0 failed**，`moon fmt --check`、`check --deny-warn`、asset checks、依赖审计 27 packages/0 violations、gate/audit_deps/check_assets/retest_021/watch_run 自测、L4 离线基准通过；覆盖率棘轮默认 SKIP；`node --test editors/vscode/test/*.test.js` 35/35、`node packaging/package_vsix.js --self-test` OK；`examples/quickstart` 离线示例通过（generate / validate --strict / search / index rebuild）。
+- 最新完整门禁（外部 TEMP，`--allow-dirty`）**PASS**：`moon test` **2427 passed / 0 failed**，`moon fmt --check`、`check --deny-warn`、asset checks、依赖审计 27 packages/0 violations、gate/audit_deps/check_assets/retest_021/watch_run 自测、L4 离线基准通过；覆盖率棘轮默认 SKIP；`node --test editors/vscode/test/*.test.js` 35/35、`node packaging/package_vsix.js --self-test` OK；`examples/quickstart` 离线示例通过（generate / validate --strict / search / index rebuild）。
 
 ## 2. 已实现
 

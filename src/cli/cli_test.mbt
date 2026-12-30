@@ -1558,3 +1558,27 @@ test "parse: --source-username accepts valid values for generate and update and 
     )
   }
 }
+
+///|
+test "dry-run startup reports deterministic model when generator is deterministic" {
+  let (session, model) = fake_session()
+  let (io, _out, _err, status) = @cli.capturing_stdio_with_status()
+  let flags = must_generate([
+    "mw", "generate", "/tmp/repo", "--dry-run", "--generator", "deterministic", "--model",
+    "model-x",
+  ])
+  let outcome = @cli.run_generate(flags, session, io, @cli.default_control())
+  session.close()
+  assert_true(
+    @cli.exit_code_of(outcome) == 0,
+    msg="dry-run deterministic -> exit 0",
+  )
+  assert_true(
+    model.recorded_count() == 0,
+    msg="deterministic dry-run zero model calls",
+  )
+  assert_true(
+    any_contains(status, "model=deterministic"),
+    msg="startup line reports deterministic model: " + status.join(" | "),
+  )
+}

@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v2.35（受控基线，替代 v2.34） |
+| 文档版本 | v2.36（受控基线，替代 v2.35） |
 | 状态 | 现行架构契约：不变量、接口边界、流程、持久化、安全与评审清单 |
-| 日期 | 2026-12-28 |
-| 上游依据 | [product-spec.md](product-spec.md) v1.35 |
-| 适用版本 | v0.3.1 当前基线；v0.3 按 ADR-064 锚定的三项随 0.3.0 发布（`mw mcp` ADR-065、`mw init --ci` ADR-066、多仓库工作区 ADR-067；ADR-068），M1–M5 随 0.3.1 发布（ADR-069～077），兼顾 v1.0 演进边界 |
-| 变更依据 | ADR-001～ADR-078（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
+| 日期 | 2026-12-30 |
+| 上游依据 | [product-spec.md](product-spec.md) v1.36 |
+| 适用版本 | v0.3.2 当前基线；v0.3 按 ADR-064 锚定的三项随 0.3.0 发布（`mw mcp` ADR-065、`mw init --ci` ADR-066、多仓库工作区 ADR-067；ADR-068），M1–M5 随 0.3.1 发布（ADR-069～077），ADR-078 审计修复与 ADR-079 发布/CLI/文档修复随 0.3.2 发布，兼顾 v1.0 演进边界 |
+| 变更依据 | ADR-001～ADR-079（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
 
 > **职责与真源（ADR-021）**：本文定义“必须成立什么、如何证明做对”；现行生成实现、数据模型细节、页面模板/契约阈值与代码地图见 [wiki-generation-design.md](wiki-generation-design.md)；当前实现进度、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行/配置/发布见 [operations-and-release.md](operations-and-release.md)。文中函数与类型签名是契约示意，精确 MoonBit 签名以实现生成的 `.mbti` 为准。
 >
@@ -643,8 +643,8 @@ flowchart LR
 | M1：确定性底座 | Snapshot、清单、模块图降级、统一计划、BM25、索引、离线 validate/search、公共 Session 骨架 | 已完成 |
 | M2：可信生成 | 证据表、PageIR、所有 v0.1 provider 适配器、DAG、预算、重试、渲染、单文件、报告 | 主体与离线门禁已完成；真实 provider/网络分支待授权验证 |
 | M3：可持续更新 | manifest 比较、人工保护、pending、scope、发布事务、恢复、配置命令和 doctor | 主体完成（离线）；真实故障矩阵/大仓库未验证 |
-| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.3.0 已发布（2026-12-26，run 51899668664）与 v0.3.1 已发布（2026-12-27，ADR-077；上一版 0.3.0）；**严格验收未全部达标**：Phase 2 单样本 S/M/L 墙钟、M/L 页数、M strict validate 与旧覆盖率口径等未达，repowiki/人工/企业网络/真实私有远端未验证（详见 project-status §4/§6）；后续发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
-| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；v0.3（ADR-064）：MCP Server（已实现，ADR-065）、CI 模板（已实现，ADR-066）、多仓库工作区（已实现，ADR-067）；v0.3.1 M1–M5（ADR-069～076） | 0.2.1（质量收敛，R4 59/59 全过）与 0.2.2（VS Code 真实 Extension Host 验收/NDJSON 逐行刷新/语言子集/六因子/包管理模板）已发布；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` ADR-049/075 No-Go）；v0.3 范围/边界/验收由 ADR-064 锚定，`mw mcp`（ADR-065）、CI 模板（ADR-066）与多仓库工作区（ADR-067）已随 0.3.0 发布（ADR-068）；M1–M5（依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）随 0.3.1 发布（ADR-069～077）；真实远程 CI/第三方 MCP 客户端/多仓真实规模/包管理实际安装与 macOS 签名仍 `unverified`/blocked |
+| M4：发布候选 | 固定基准集、同口径竞品运行、质量与性能报告、校验和及干净环境安装 | v0.3.0 已发布（2026-12-26，run 51899668664）、v0.3.1 已发布（2026-12-27，ADR-077）与 v0.3.2 已发布（2026-12-30，ADR-079；随版收口 ADR-078 审计修复；上一版 0.3.1）；**严格验收未全部达标**：Phase 2 单样本 S/M/L 墙钟、M/L 页数、M strict validate 与旧覆盖率口径等未达，repowiki/人工/企业网络/真实私有远端未验证（详见 project-status §4/§6）；后续发版按 ADR-046 分层门槛执行（缺环境/人工项挂账 `unverified` 不改写为通过） |
+| M5：后续演进 | 生成质量收敛（0.2.1 先行）；VS Code 插件、多语言解析/六因子、可选 embedding、更多 provider；v0.3（ADR-064）：MCP Server（已实现，ADR-065）、CI 模板（已实现，ADR-066）、多仓库工作区（已实现，ADR-067）；v0.3.1 M1–M5（ADR-069～076）；v0.3.2 审计/CLI 修复（ADR-078/079） | 0.2.1（质量收敛，R4 59/59 全过）与 0.2.2（VS Code 真实 Extension Host 验收/NDJSON 逐行刷新/语言子集/六因子/包管理模板）已发布；功能包范围按 ADR-045 裁剪（Bedrock 暂缓、企业协议仅 spike、`--embed` ADR-049/075 No-Go）；v0.3 范围/边界/验收由 ADR-064 锚定，`mw mcp`（ADR-065）、CI 模板（ADR-066）与多仓库工作区（ADR-067）已随 0.3.0 发布（ADR-068）；M1–M5（依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）随 0.3.1 发布（ADR-069～077）；ADR-078 离线审计修复与 ADR-079 发布/CLI/文档修复随 0.3.2 发布；真实远程 CI/第三方 MCP 客户端/多仓真实规模/包管理实际安装与 macOS 签名仍 `unverified`/blocked |
 
 ---
 
@@ -664,7 +664,7 @@ flowchart LR
 | BM25、可选 embedding、RRF、版本化索引 | Retrieval SPI、独立 manifest、显式降级 | BM25 已实现；`--embed` 向量混合检索按 ADR-001/044 待 qrels 基线触发（未实现；生成器 hybrid 模式已离线实现，ADR-033） |
 | init/config/doctor/version/index rebuild | app/usecases + cli 唯一错误映射 | 命令/退出码契约测试覆盖 |
 | 中英输出、确定性、无隐式网络 | 版本化 prompt、canonical 数据、Session | L0/L1 覆盖 |
-| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0/0.2.1/0.2.2/0.3.0/0.3.1 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify；macOS hosted runner 容量紧张时需重试），macOS arm64 本地人工复核待做 |
+| Windows/Linux x86_64、macOS arm64 单二进制 | native 构建矩阵、平台路径/锁/TLS 适配 | 发布构建流程存在；0.2.0/0.2.1/0.2.2/0.3.0/0.3.1/0.3.2 mooncakes 与 GitHub Release 三平台归档已发布（CI clean-env verify；macOS hosted runner 容量紧张时需重试），macOS arm64 本地人工复核待做 |
 | 代理、自定义 CA、内网网关 | 可信网络配置、统一内部 HTTP、Git 同步网络策略（环境代理/no_proxy、CA 追加合并、明文 HTTP bearer opt-in） | AC-10 离线/loopback 测试覆盖（ADR-078）；真实企业网络与 Windows 原生 CA 导出 `unverified`；PAC/mTLS/NTLM/Kerberos 仅 spike（ADR-045） |
 | VS Code 插件 | 稳定 CLI + NDJSON + version 协商 | AC-9 已实现（0.2.2 仓库内薄插件；官方 VS Code 1.151.1 真实 Extension Host 验收通过，Marketplace 未上架，ADR-061；ADR-073 新增零模型只读检索 `moonwiki.search`；ADR-074 离线 VSIX 打包并在 VS Code 1.151.1/Qoder CN/Trae CN 安装，官方 VS Code 1.151.1 已安装 VSIX 真实 Extension Host 六命令/搜索通过，Marketplace 未上架） |
 | 库 API 与可替换 provider | Session + 4 类公共 SPI | 契约测试覆盖；embedding SPI 未启用 |

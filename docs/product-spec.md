@@ -3,15 +3,15 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | MoonWiki |
-| 文档版本 | v1.35（受控基线，替代 v1.34） |
-| 更新日期 | 2026-12-28 |
-| 变更依据 | ADR-001～ADR-078（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
+| 文档版本 | v1.36（受控基线，替代 v1.35） |
+| 更新日期 | 2026-12-30 |
+| 变更依据 | ADR-001～ADR-079（见 [decisions.md](decisions.md)；受控版本沿革与历史细节查 Git 历史） |
 | 产品形态 | MoonBit 原生 CLI + VS Code 插件（v0.2） |
 | 核心输入 | Git 仓库 URL 或本地目录（Git 仓库 / 非 Git 本地目录确定性快照） |
 | 核心输出 | 可提交、可增量更新、引用可校验的 Markdown Wiki + BM25 检索索引 |
 | 明确不做 | 问答聊天、Web UI、在线托管、PR 评论机器人、代码修改 |
 
-> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.35；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
+> **文档职责与真源（ADR-021）**：本文定义产品目标、范围、用户可见契约与验收口径；架构不变量、安全边界与接口契约见 [system-architecture.md](system-architecture.md) v2.36；现行生成实现见 [wiki-generation-design.md](wiki-generation-design.md)；当前状态、已验证证据、已知限制与 `unverified` 清单只维护在 [project-status.md](project-status.md)；运行、配置与发布操作细节以 [operations-and-release.md](operations-and-release.md) 为准。本文不重复完整 CLI 参数表与配置默认值，避免与实现漂移。
 >
 > **事实纪律**：已实现的能力写为契约，未实现或未验证的能力明确标记为“目标 / 未实现 / unverified”；不得把目标写成现状。基线文档采用受控变更：改变规范级条款必须先形成 ADR，并在同一变更中升版本、同步对应条款；历史版本在 Git 历史中可查。
 
@@ -747,7 +747,7 @@ output_usd_per_million = 0.0
 | 可观测 | `--json` 输出结构化 NDJSON 事件；人类状态行走 stderr；`report.json` 含 token 与校验/覆盖信息（真实耗时仅终端/事件） |
 | 可访问性 | 生成的 Markdown 使用语义化标题层级、表格有表头、图片有 alt |
 | 国际化 | 中文/英文输出；CLI 帮助英文，错误信息可本地化 |
-| 兼容性 | 索引 schema v1 向后兼容；CLI 参数向后兼容演进（0.2.x/0.3.x 系列补丁号允许含向后兼容的 additive 功能/字段、不含破坏性变更，显式偏离严格 SemVer 补丁语义见 ADR-041/077）；`api:spi@v2` 冻结；v0.3 系列自 `0.3.0` 起新增命令/标志均为 additive：`mw mcp`、CI 模板与多仓库工作区随 0.3.0 发布（ADR-065/066/067/068），M1–M5 随 0.3.1 发布（ADR-069～076；`mw search` 默认排序更新为 `field_code`，`--structure-coverage` 默认仍 legacy，`--embed` 仍拒绝） |
+| 兼容性 | 索引 schema v1 向后兼容；CLI 参数向后兼容演进（0.2.x/0.3.x 系列补丁号允许含向后兼容的 additive 功能/字段、不含破坏性变更，显式偏离严格 SemVer 补丁语义见 ADR-041/077）；`api:spi@v2` 冻结；v0.3 系列自 `0.3.0` 起新增命令/标志均为 additive：`mw mcp`、CI 模板与多仓库工作区随 0.3.0 发布（ADR-065/066/067/068），M1–M5 随 0.3.1 发布（ADR-069～076；`mw search` 默认排序更新为 `field_code`，`--structure-coverage` 默认仍 legacy，`--embed` 仍拒绝）；0.3.2 随 ADR-078/079 发布审计修复与 CLI/文档修复，无新增命令/标志、契约不变 |
 
 ---
 
@@ -776,13 +776,15 @@ output_usd_per_million = 0.0
 - `--embed` 混合检索（**条件触发目标/未实现**，ADR-001/044/049）：BM25 检索相关性 qrels 基线已离线建立（`benchmarks/bm25_qrels.json` 60 查询/6 类型，`src/eval --mode bm25-qrels` 输出 `benchmarks/bm25_qrels_results.json` 与 `benchmarks/bm25_qrels.md`）；基线裁决（ADR-049）为 **`--embed` 暂不触发向量实现**（英文自然语言 R@10=90%、concept/symbol R@10=100%，zh 自然语言 0% 与 path R@1=0% 主因为中文文档词元竞争与无路径字段加权等非语义瓶颈），`vectors.bin`、精确余弦+RRF、OS `moonwiki/embedding-cache` 与 `embedding.*` 四键仍仅为条件预案，当前可信配置仍为六个 `model.*` 键；预案细节为纯 MoonBit 二进制 `vectors.bin` + 精确余弦检索 + RRF、embedding 结果缓存入 OS 缓存目录、用户级独立 `embedding.*` 四键（严禁继承 chat `model.base_url`/`model.token_env`）。
 - 暂缓/仅评估项（ADR-045）：AWS Bedrock 暂缓（有真实需求与凭据环境另立 ADR）；PAC 自动发现、mTLS、代理 NTLM/Kerberos 仅做 3–5d spike 与可行性 ADR，不承诺本系列交付。
 
-### v0.3（`0.3.0` **已发布 2026-12-26**；`0.3.1` **已发布 2026-12-27**，ADR-064～077；MCP Server/CI 模板/多仓库工作区随 0.3.0，M1–M5 随 0.3.1；零模型离线能力）
+### v0.3（`0.3.0` **已发布 2026-12-26**；`0.3.1` **已发布 2026-12-27**；`0.3.2` **已发布 2026-12-30**，ADR-064～079；MCP Server/CI 模板/多仓库工作区随 0.3.0，M1–M5 随 0.3.1，审计修复与 CLI/文档修复随 0.3.2；零模型离线能力）
 
 > 系列与契约口径（ADR-064）：`0.3.0` 为 v0.3 系列起点，新增命令/标志均为 additive；`api:spi@v2` 冻结、`api:session@v2` 仅 additive、state v1、PageJson 协议 token、索引 schema v1、可信配置仍六 `model.*` 键、默认 `llm`/串行不变；确定性哈希不得包含时间戳/run ID/事件顺序/估算费用。
 >
 > 发布证据（ADR-068）：`gate.mbtx` PASS、`moon test` 2310 passed/0 failed（`src/cli` 275、`src/core/workspace` 8）；GitHub Release `v0.3.0`（run **51899668664**，attempt=1）三平台归档+SHA256SUMS（macOS arm64 `aac3a456...cd29`、Windows x86_64 `a992d6fb...552d`、Linux x86_64 `f3fb316b...3828`）；mooncakes `@0.3.0` 安装验证 `moonwiki 0.3.0`；Homebrew tap `441dd966`/Scoop bucket `37bc81f1` 已更新（Winget 不提交，ADR-063）；真实模型/L 级/第三方 MCP 客户端/真实远程 CI/包管理实际安装与 macOS 签名仍 `unverified`/blocked。
 >
 > 0.3.1 发布证据（ADR-077）：`gate.mbtx` PASS、`moon test` 2,377 passed/0 failed、VS Code Node 34/34、`examples/quickstart` 离线示例 `generate`/`validate --strict`/`search`/`index rebuild` 通过；GitHub Release `v0.3.1`（run 52122297547，attempt 4）三平台归档+SHA256SUMS（macOS `f3277ba1...87888`、Windows `5d5995d1...6837`、Linux `4f9dcac9...02f7`）、mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`（完整摘要与分发状态见 [project-status.md](project-status.md) §4）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。
+>
+> 0.3.2 发布证据（ADR-079）：`gate.mbtx` PASS、VS Code Node 35/35、`examples/quickstart` 离线示例通过；GitHub Release `v0.3.2` 三平台归档+SHA256SUMS、mooncakes `@0.3.2` 安装验证 `moonwiki 0.3.2`（完整摘要、run ID 与分发状态见 [project-status.md](project-status.md) §4）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。
 
 - **MCP Server（已发布 0.3.0，ADR-065）**：`mw mcp [source] [--subdir <path>] [--out <dir>] [--index <dir>]`（默认 `.`/`wiki`/`.moonwiki/index`）为只读 stdio JSON-RPC 2.0（换行分隔、UTF-8、stdout 只允许协议响应且逐行 flush、诊断只走 stderr、EOF exit 0），暴露 `search`/`read`/`coverage` 三个只读工具（`--workspace <path>` 时 `search`/`coverage` 跨成员聚合、`read` 必带 `member` 按成员索引 chunks+`<out>/` 白名单限制且与位置 source/`--subdir`/`--out`/`--index` 互斥 exit 2；单仓模式不变，ADR-067）；只读、零模型、零网络、零写文件、不读 `.moonwiki/` 内部 state、不新增可信配置键；`read` 仅允许索引源码路径或 `<out>/` 下 `.md`/`.json`（默认 120 行/上限 400 行/文件 ≤2 MiB/输出 ≤512 KiB），拒绝绝对路径、`..`、反斜杠、`.moonwiki/**`、`.git/**` 与未索引路径；不支持批量数组/HTTP/SSE/Streamable HTTP/resources/prompts/写工具（非目标；ADR-073/074 明确 MCP 定位为只读检索接口（复核历史申报书未要求 MCP 写工具），保留 search/read/coverage，不增加生成/更新/校验/配置/doctor 写工具；如需写能力另行 ADR + 威胁模型）；验收 AC-11、AC-13（离线测试+真实 native 管道冒烟通过）。
 - **CI 模板（已发布 0.3.0，ADR-066）**：`mw init --ci <template>` additive（无参数 `mw init` 行为/输出不变）；`github`/`gitlab` 写离线校验模板（`.github/workflows/moonwiki-validate.yml` / `.gitlab-ci.yml`，零凭据、下载 Release 二进制并校验 SHA256SUMS，运行 `mw --version` 与 `mw validate --strict --out wiki`）；`github-refresh`/`gitlab-refresh` 为 opt-in 刷新模板（schedule 触发，`wiki/` 与 `.moonwiki/state.json` 由 job token 提交并 `[skip ci]`）；模型凭据只经 CI secret/protected variable→环境变量名传递（`--token-env MOONWIKI_TOKEN`），显式 `--provider/--model/--base-url` 为待替换占位值，禁止明文密钥进入仓库/argv/URL；已存在文件绝不覆盖并报告 skipped；验收 AC-12。
@@ -871,3 +873,5 @@ output_usd_per_million = 0.0
 - CodeWiki 官方基准说明：https://github.com/FSoft-AI4Code/CodeWiki
 - Mermaid 安全配置与 parse API：https://mermaid.js.org/config/usage
 - Git 安全说明：https://git-scm.com/docs/git
+- **0.3.2（ADR-078/079）**：随 v0.3.2 发布 ADR-078 离线审计修复批次（27 BUG + 4 RISK：TOML 解析收敛、state 人工保留/pending、MCP realpath/有界读、search 收窄/partial、CI askpass+IR、恢复 fail-closed、环境代理/CA/明文 HTTP opt-in、固定温度等）与 CLI/文档修复（`--generator deterministic` 启动状态不依赖模型配置、`print_usage` `§` 编码与参数说明、根 README/quickstart 同步）；默认 `llm`/协议 token/state v1/`api:spi@v2`/串行/六 `model.*` 可信键不变，`--structure-coverage` 默认 legacy，`--embed` 仍 No-Go。
+- **已知缺陷（0.3.2）**：缺少模型配置且非 deterministic 的 `mw update . --dry-run` 当前返回内部错误 exit 8（应为参数/配置错误 exit 2），待后续补回归修复；详见 [project-status.md](project-status.md) §5/§7。

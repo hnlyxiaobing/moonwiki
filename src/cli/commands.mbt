@@ -233,7 +233,7 @@ pub fn dry_update_flags(source : String) -> UpdateFlags {
 }
 
 ///|
-const CLI_VERSION : String = "0.3.1"
+const CLI_VERSION : String = "0.3.2"
 
 ///|
 const DETERMINISTIC_GENERATED_AT : String = "1970-01-01T00:00:00Z"

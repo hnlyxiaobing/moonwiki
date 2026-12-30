@@ -83,3 +83,7 @@ python -I packaging/render_manifests.py \
 
 - VSIX：`node packaging/package_vsix.js --self-test` OK；`node packaging/package_vsix.js` 生成 `packaging/dist/moonwiki-0.3.1.vsix`（20,795 bytes，SHA-256 `695abad6a78632a02065dc431ceecdc20afa33839d520675d044484375a99e4d`，7 entries）；扩展代码未变，仅 `package.json` 版本随 CLI 同步 `0.3.1`；`node --test editors/vscode/test/*.test.js` 34/34。
 - 发布与分发：GitHub Release `v0.3.1`（run 52122297547，attempt 4）三平台 SHA256SUMS：macOS `f3277ba1a842a114754469b355679429b01147c4f683e05f3e1711466ab87888`、Windows `5d5995d1aa6dca41a10d4f9583bf849ef450e17b510cc2dd1d33bac710dd6837`、Linux `4f9dcac9d10edf110395ebc342038dce1821072868fea7c0ba052e22043b02f7`；离线渲染 `python -I packaging/render_manifests.py --self-test` OK，`--version 0.3.1 --sha256sums <SHA256SUMS> --out-dir packaging/dist` 生成 5 清单（许可统一 `Apache-2.0`）。Homebrew tap/Scoop bucket 未随本次更新（待显式授权）；Winget 仅仓库内模板，不向第三方仓库提交（ADR-063）。本机无 `brew`/`scoop`/`winget`，实际安装与 `brew audit`/`scoop checkver` 未执行；macOS 签名/公证 blocked。`moon install hnlyxiaobing/moonwiki/src/mw@0.3.1` 安装验证 `moonwiki 0.3.1`。
+
+## 8. 0.3.2 版本同步与离线打包记录（2026-12-30，ADR-079）
+
+- VSIX：`node packaging/package_vsix.js --self-test` OK；`node packaging/package_vsix.js` 生成 `packaging/dist/moonwiki-0.3.2.vsix`（20,991 bytes，SHA-256 `231cbc2978d3cf01c351be818a29e9bdececb32bcf11a20f704b39e06932f64c`，7 entries）；扩展代码未变，仅 `package.json` 版本随 CLI 同步 `0.3.2`；`node --test editors/vscode/test/*.test.js` 35/35。

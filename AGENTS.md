@@ -34,24 +34,24 @@ MoonWiki 是用 MoonBit 实现的 CLI：把 Git 仓库/本地目录转换为可�
 - `.qoder/**` 是其他工具生成的 Wiki 产物，已由根 `.moonwiki.toml` exclude；不要阅读、修改或提交它。
 - 更多工程坑位（中文字符串处理、POSIX 归档 chmod、CI 安装）见 `docs/development-guide.md`。
 
-## 当前快照（2026-12-28）
+## 当前快照（2026-12-30）
 
-- 最新发布 `0.3.1`（2026-12-27）：GitHub Release `v0.3.1`（run `52122297547`，attempt 4）三平台归档 + `SHA256SUMS`、mooncakes `@0.3.1` 安装验证 `moonwiki 0.3.1`；承载 M1–M5（ADR-069～076：依赖识别/HTTPS-only 远程与 symbol、产物契约/DAG/结构覆盖、VS Code 搜索/离线 VSIX、离线验收矩阵与 slug 冲突拒绝、field_code 检索与 `--embed` No-Go）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。受控基线 `product-spec v1.35` / `system-architecture v2.35`（ADR-001～078）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
+- 最新发布 `0.3.2`（2026-12-30）：GitHub Release `v0.3.2` 三平台归档 + `SHA256SUMS`、mooncakes `@0.3.2` 安装验证 `moonwiki 0.3.2`；随版发布 ADR-078 离线审计修复批次（27 BUG + 4 RISK）与 CLI/文档修复（ADR-079）；上一版 `0.3.1`（2026-12-27，run `52122297547`，attempt 4）承载 M1–M5（ADR-069～076）；Homebrew/Scoop 清单未随本次更新（待显式授权），Winget 不提交（ADR-063）。受控基线 `product-spec v1.36` / `system-architecture v2.36`（ADR-001～079）；≥90% 覆盖率挂 `graph_analyzed/eligible_code`。
 - 默认 `llm`/BM25/零网络/协议 token/state v1/`api:spi@v2`/串行/G-MODEL=1/六 `model.*` 键不变；`mw search` 默认排序 `field_code`（历史 `baseline`/`path-code` 保留），`--structure-coverage` 默认 legacy。
 - 最新完整门禁（外部 TEMP）**PASS**（具体测试计数、依赖审计包数与 Node 结果只维护在 [docs/project-status.md](docs/project-status.md) §1）；`moon fmt --check`、`check --deny-warn`、依赖审计、L4 离线基准、`examples/quickstart` 离线示例均通过。
-- 2026-12-28 离线审计修复批次（ADR-078，未发布）：27 BUG + 4 RISK 已离线修复并补回归（TOML 解析收敛、MCP realpath/有界读、search 如实性、CI askpass+IR、恢复 fail-closed、环境代理/CA 合并/明文 HTTP opt-in/温度省略等）；真实企业网络/Windows 原生 CA 导出等仍 `unverified`。
+- 2026-12-28 离线审计修复批次（ADR-078）已随 `0.3.2` 发布：27 BUG + 4 RISK 已修复并补回归（TOML 解析收敛、MCP realpath/有界读、search 如实性、CI askpass+IR、恢复 fail-closed、环境代理/CA 合并/明文 HTTP opt-in/温度省略等）；真实企业网络/Windows 原生 CA 导出等仍 `unverified`。
 - 已发布能力、历史证据、已知限制、`unverified` 与下一步只维护在 [docs/project-status.md](docs/project-status.md)，其他文档不复制状态数字。
 
 ## 按需文档
 
 | 文档 | 单一职责 |
 |---|---|
-| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.35：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
-| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.35：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
+| [docs/product-spec.md](docs/product-spec.md) | 受控基线 v1.36：产品目标、范围、用户可见契约与验收口径（受控变更同步） |
+| [docs/system-architecture.md](docs/system-architecture.md) | 受控基线 v2.36：架构不变量、接口/数据契约、安全与事务（受控变更同步） |
 | [docs/wiki-generation-design.md](docs/wiki-generation-design.md) | 现行实现、校验/预算/缓存细节 |
 | [docs/project-status.md](docs/project-status.md) | 当前状态、已验证证据、限制、unverified、下一步 |
 | [docs/operations-and-release.md](docs/operations-and-release.md) | 安装、配置、CLI、产物、发布与排障 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发命令、测试规范、工程坑位 |
-| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～078，一行一条） |
+| [docs/decisions.md](docs/decisions.md) | 决策索引（ADR-001～079，一行一条） |
 | [docs/artifact-contracts.md](docs/artifact-contracts.md) | 产物/schema 契约边界与版本兼容规则（ADR-070；机器可读 schema `docs/schemas/artifacts.schema.json`） |
 | [docs/moonwiki-application.md](docs/moonwiki-application.md) | 历史申报材料（原文保留、不改） |

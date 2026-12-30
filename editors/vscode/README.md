@@ -1,4 +1,4 @@
-# MoonWiki VS Code 薄插件（0.3.1 离线交付）
+# MoonWiki VS Code 薄插件（0.3.2 离线交付）
 
 `editors/vscode/` 是 MoonWiki 的 VS Code 客户端扩展，**只调用 MoonWiki CLI（`mw`）**，不复制任何生成、校验或引用核查业务逻辑，也不读取 `.moonwiki/state.json` 等内部状态文件。
 
@@ -52,8 +52,9 @@ npm test
   ```
 
   输出 `packaging/dist/moonwiki-<version>.vsix`（确定性打包）。包内结构：`extension.vsixmanifest`、`[Content_Types].xml`、`extension/package.json`、`extension/extension.js`、`extension/lib/core.js`、`extension/README.md`、`extension/LICENSE.txt`（仓库根 LICENSE）；`test/**`、`*.test.js`、`.gitignore` 等不进入包。`package.json` 许可为 `Apache-2.0`（与仓库及打包 LICENSE 一致）。
-- **安装到真实 VS Code / 类 VS Code 编辑器**：扩展视图 “Install from VSIX...” 或 CLI，例如 `code --install-extension packaging/dist/moonwiki-0.3.1.vsix`（Qoder CN IDE 用其 `code`/`qodercn`，Trae CN 用 `trae-cn`）。
+- **安装到真实 VS Code / 类 VS Code 编辑器**：扩展视图 “Install from VSIX...” 或 CLI，例如 `code --install-extension packaging/dist/moonwiki-0.3.2.vsix`（Qoder CN IDE 用其 `code`/`qodercn`，Trae CN 用 `trae-cn`）。
 - **真实编辑器安装与 Extension Host 验证（2026-12-27）**：在隔离的 `--extensions-dir`/`--user-data-dir` 下，官方 VS Code 1.151.1、Qoder CN IDE 1.46.0、Trae CN 1.107.1 均成功安装并列出 `moonwiki.moonwiki@0.3.0`；官方 VS Code 1.151.1 真实 Extension Host 从已安装 VSIX 的扩展目录激活通过：6 个命令全部注册，`moonwiki.search` 返回 QuickPick（`src/a.mbt:1-9 symbol=alpha_one`）并在工作区内打开源文件跳转到 `start_line`。
 - **0.3.1 版本同步（2026-12-27）**：扩展代码未变，仅 `package.json` 版本随 CLI 同步为 `0.3.1`；`node --test editors/vscode/test/*.test.js` 34/34 与 `node packaging/package_vsix.js --self-test` 复跑通过；`packaging/dist/moonwiki-0.3.1.vsix` 打包字节/哈希见 `packaging/README.md` §7。
+- **0.3.2 版本同步（2026-12-30）**：扩展代码未变，仅 `package.json` 版本随 CLI 同步为 `0.3.2`；`node --test editors/vscode/test/*.test.js` 35/35 与 `node packaging/package_vsix.js --self-test` 复跑通过；`packaging/dist/moonwiki-0.3.2.vsix`（20,991 bytes，SHA-256 `231cbc2978d3cf01c351be818a29e9bdececb32bcf11a20f704b39e06932f64c`，7 entries）见 `packaging/README.md` §8。
 - **历史真实 VS Code Extension Host 验收（2026-12-25，官方 VS Code 1.151.1，仓库外运行）**：五命令注册；`openWiki`/`showCoverageReport` 缺失与存在两路；`setModelApiKey` 写入真实 SecretStorage 并跨重启持久化（普通窗口驱动扩展，SHA-256 哈希一致，测试后清理）；真实 `mw` 生成/更新并打开 `SUMMARY.md`/`coverage.md`；`mw` 不在 PATH 时 `spawn mw ENOENT` 错误提示；长任务 5s 取消后无残留 `mw.exe`、已有 `wiki/SUMMARY.md` 哨兵原样保留、仅留空 `workspace.lock`（不阻塞后续运行）。验收同时发现并修复 `--json` NDJSON 在管道下被 libc 全缓冲的问题（`mw` 每行 `out` 后 `fflush(stdout)`，修复后 6s 内首事件 224ms 到达、取消前收到 5 条进度；`stdio_flush_wbtest.mbt` 覆盖）。
 - **Marketplace / Open VSX 上架**：真实账号发布与商店上架仍属外部动作，当前未执行、未上架（详见 `packaging/README.md` §3）；本地 VSIX 打包与安装已验证。

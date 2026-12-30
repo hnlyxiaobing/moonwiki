@@ -248,8 +248,15 @@ async fn msec_make_dir_link_fallback(link : String, target : String) -> Bool {
 ///|
 #cfg(not(platform="windows"))
 async fn msec_make_dir_link_fallback(link : String, target : String) -> Bool {
-  let _ = (link, target)
-  false
+  let result = @process.run(
+    "ln",
+    ["-s", target, link],
+    inherit_env=true,
+    stdin=Empty,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  result.exit_code == 0
 }
 
 ///|

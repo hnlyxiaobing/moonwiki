@@ -5,7 +5,7 @@
 把任意代码仓库变成可提交、可核对、可增量更新的 Markdown Wiki 与本地检索索引。
 
 ## 它是干什么的
-读陌生仓库、补文档、避免文档过期都费时。MoonWiki 一条命令把 Git 仓库或本地目录变成多页 Markdown Wiki，并把事实标回源码文件与行号；结果可 `diff`、提交、评审，也可离线检索。
+面对陌生仓库，摸清代码结构、补齐文档、防止内容过期，往往都很费时。MoonWiki 一条命令把 Git 仓库或本地目录变成多页 Markdown Wiki，并把事实标回源码文件与行号；结果可 `diff`、提交、评审，也可离线检索。
 
 ## 能做什么
 - **可提交的 Markdown Wiki**：多页导航、Overview/Architecture/模块页、coverage/report，直接进仓库评审。
